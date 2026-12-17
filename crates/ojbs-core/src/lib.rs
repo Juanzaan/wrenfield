@@ -1,0 +1,19 @@
+//! Platform-free core for ojbs: module registry, config, input tracking, hotkey dispatch.
+//!
+//! Everything here is deterministic and testable without a Windows session. The HUD binary
+//! feeds input events in and renders from the state this crate produces.
+
+pub mod clock;
+pub mod config;
+pub mod game_state;
+pub mod input;
+pub mod keys;
+pub mod modules;
+pub mod waypoints;
+
+pub use clock::{format_clock, LocalTime};
+pub use config::{Config, ConfigError, GeneralConfig, HotkeyAction, HudConfig, ModuleConfig, Theme};
+pub use game_state::{GameState, PotionEffect};
+pub use input::{CpsTracker, InputState, MouseButton};
+pub use modules::{find, Anchor, Category, ModuleDef, REGISTRY};
+pub use waypoints::{Location, RenderConfig, Waypoint, WaypointGroup, WaypointStore};

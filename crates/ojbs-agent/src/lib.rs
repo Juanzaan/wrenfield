@@ -1,0 +1,1401 @@
+//! Native agent loaded into the Minecraft 1.8.9 JVM via `-agentpath:ojbs_agent.dll`.
+//!
+//! Pipeline:
+//! - `Agent_OnLoad` wires JVMTI class-file-load hooks, class-prepare detection, breakpoint
+//!   events and VM lifecycle events.
+//! - `ClassFileLoadHook` filters loaded classes by prefix, optionally dumps raw bytes, and
+//!   parses them with `ojbs-decomp`'s class parser (the patch point for future transforms).
+//! - `ClassPrepare` arms JVMTI breakpoints on the 1.8.9 gameplay hooks (see `hooks.rs`).
+//! - `Breakpoint` intercepts chat (`bcy.a(fy)`), inbound custom payloads (`bcy.a(gg)`) and
+//!   outbound custom payloads (`bcy.a(ff)` when the packet is `im`), reading fields through
+//!   JNI without transforming bytecode. Chat lines are scanned for coordinates with the same
+//!   patterns Lunar ships in `waypoint-patterns.json` (the `/f rally` waypoint path).
+//! - `VMInit` / `VMDeath` / unload log lifecycle and counters to stderr.
+//!
+//! Agent options follow `-agentpath:<dll>=key=value,key=value`:
+//!   inspect=<prefix>|<prefix>   internal-name prefixes to inspect (default net/minecraft/|com/moonsworth/)
+//!   show=<prefix>|<prefix>      inspect matches to log individually (default: none; use log=classes for all)
+//!   log=classes|all|off         classes: log each inspected class; all: also list methods; off: silent
+//!   methods                     include method names/descriptors for shown classes
+//!   dump=<dir>                  write raw class bytes of inspected classes under <dir>/<internal/name>.class
+//!   hooks=chat|payload|send|tick  runtime hooks to arm (default chat|payload|send; `all` adds
+//!                               tick; `none` disables)
+//!   waypoints=<file>            persist chat-derived waypoints to a Lunar-format waypoints.json
+//!   server=<key>                store server key (default `mp:unknown`; e.g. `mp:astralmc.cc`)
+//!   world=<name>                store world folder (default `world`)
+//!   dimension=<i32>             store dimension for chat waypoints (default 0; nether -1, end 1)
+//!   state=<file>                write a live GameState snapshot (JSON, atomic) from the tick
+//!                               hook every ~100 ms; enables the tick hook automatically
+
+mod hooks;
+
+use std::collections::HashMap;
+use std::ffi::CStr;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, SyncSender};
+use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
+
+use hooks::{HookFlags, HookKind, HookState};
+use jvmti_bindings::prelude::*;
+use ojbs_core::game_state::GameState;
+use ojbs_core::waypoints::{Location, WaypointStore};
+
+const DEFAULT_INSPECT: &[&str] = &["net/minecraft/", "com/moonsworth/"];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Config {
+    inspect: Vec<String>,
+    show: Vec<String>,
+    log_classes: bool,
+    log_methods: bool,
+    quiet: bool,
+    dump: Option<PathBuf>,
+    hooks: HookFlags,
+    waypoints: Option<PathBuf>,
+    server: String,
+    world: String,
+    dimension: i32,
+    state: Option<PathBuf>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            inspect: DEFAULT_INSPECT.iter().map(|s| s.to_string()).collect(),
+            show: Vec::new(),
+            log_classes: false,
+            log_methods: false,
+            quiet: false,
+            dump: None,
+            hooks: HookFlags::default(),
+            waypoints: None,
+            server: "mp:unknown".to_string(),
+            world: "world".to_string(),
+            dimension: 0,
+            state: None,
+        }
+    }
+}
+
+fn normalize_prefixes(value: &str) -> Vec<String> {
+    value
+        .split('|')
+        .map(|part| part.trim().replace('.', "/"))
+        .filter(|part| !part.is_empty())
+        .collect()
+}
+
+fn parse_config(options: &str) -> Config {
+    let mut config = Config::default();
+    for part in options.split(',') {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        let Some((key, value)) = part.split_once('=') else {
+            match part.to_ascii_lowercase().as_str() {
+                "methods" => config.log_methods = true,
+                "off" | "quiet" => config.quiet = true,
+                _ => {}
+            }
+            continue;
+        };
+        let key = key.trim().to_ascii_lowercase();
+        let value = value.trim();
+        match key.as_str() {
+            "inspect" => config.inspect = normalize_prefixes(value),
+            "show" => config.show = normalize_prefixes(value),
+            "dump" => {
+                if !value.is_empty() {
+                    config.dump = Some(PathBuf::from(value));
+                }
+            }
+            "hooks" => config.hooks = HookFlags::parse(value),
+            "waypoints" => {
+                if !value.is_empty() {
+                    config.waypoints = Some(PathBuf::from(value));
+                }
+            }
+            "server" => {
+                if !value.is_empty() {
+                    config.server = value.to_string();
+                }
+            }
+            "world" => {
+                if !value.is_empty() {
+                    config.world = value.to_string();
+                }
+            }
+            "dimension" => {
+                if let Ok(dim) = value.parse::<i32>() {
+                    config.dimension = dim;
+                }
+            }
+            "state" => {
+                if !value.is_empty() {
+                    config.state = Some(PathBuf::from(value));
+                }
+            }
+            "log" => match value.to_ascii_lowercase().as_str() {
+                "classes" => config.log_classes = true,
+                "all" => {
+                    config.log_classes = true;
+                    config.log_methods = true;
+                }
+                "off" | "none" | "quiet" => config.quiet = true,
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+    // The state snapshot is fed from the tick hook; requesting a state file arms tick.
+    if config.state.is_some() {
+        config.hooks.tick = true;
+    }
+    config
+}
+
+impl Config {
+    fn inspect_match(&self, internal_name: &str) -> bool {
+        self.inspect
+            .iter()
+            .any(|prefix| internal_name.starts_with(prefix.as_str()))
+    }
+
+    fn show_match(&self, internal_name: &str) -> bool {
+        self.log_classes
+            || self
+                .show
+                .iter()
+                .any(|prefix| internal_name.starts_with(prefix.as_str()))
+    }
+}
+
+#[derive(Default)]
+struct Counters {
+    seen: AtomicU64,
+    inspected: AtomicU64,
+    parsed: AtomicU64,
+    parse_failed: AtomicU64,
+    bytes: AtomicU64,
+    dumped: AtomicU64,
+}
+
+/// A persistence job for the waypoint writer thread.
+enum WaypointJob {
+    Add {
+        text: String,
+        coords: Vec<hooks::Coords>,
+    },
+    /// Save pending state, acknowledge, and stop the worker.
+    Flush(mpsc::Sender<()>),
+}
+
+struct WaypointSink {
+    tx: SyncSender<WaypointJob>,
+    worker: Option<std::thread::JoinHandle<()>>,
+}
+
+/// Spawn the background writer. Chat breakpoints only enqueue; all store loads, saves and
+/// de-duplication happen here so the game thread never waits on the disk.
+fn spawn_waypoint_worker(
+    path: PathBuf,
+    server: String,
+    world: String,
+    dimension: i32,
+) -> WaypointSink {
+    let (tx, rx) = mpsc::sync_channel::<WaypointJob>(256);
+    let spawned = std::thread::Builder::new()
+        .name("ojbs-waypoints".to_string())
+        .spawn(move || {
+            let mut store = match WaypointStore::load_or_default(&path) {
+                Ok(store) => Some(store),
+                Err(e) => {
+                    eprintln!(
+                        "[ojbs-agent] waypoint store {} not loaded: {e}",
+                        path.display()
+                    );
+                    None
+                }
+            };
+            while let Ok(job) = rx.recv() {
+                match job {
+                    WaypointJob::Add { text, coords } => {
+                        let Some(store) = store.as_mut() else {
+                            continue;
+                        };
+                        let mut dirty = false;
+                        for c in coords {
+                            let location = Location::new(c.x, c.y, c.z);
+                            match store.add_from_chat(
+                                &server,
+                                &world,
+                                dimension,
+                                location,
+                                short_name(&text),
+                            ) {
+                                Some(wp) => {
+                                    dirty = true;
+                                    eprintln!(
+                                        "[ojbs-agent] waypoint stored id={} name=\"{}\" {} (server={server} world={world} dim={dimension})",
+                                        wp.id,
+                                        wp.name,
+                                        coords_label(c)
+                                    );
+                                }
+                                None => {
+                                    eprintln!(
+                                        "[ojbs-agent] waypoint duplicate {} in {server}/{world} dim={dimension}",
+                                        coords_label(c)
+                                    );
+                                }
+                            }
+                        }
+                        if dirty {
+                            if let Err(e) = store.save(&path) {
+                                eprintln!(
+                                    "[ojbs-agent] waypoint store save failed ({}): {e}",
+                                    path.display()
+                                );
+                            }
+                        }
+                    }
+                    WaypointJob::Flush(ack) => {
+                        let _ = ack.send(());
+                        break;
+                    }
+                }
+            }
+        });
+    match spawned {
+        Ok(worker) => WaypointSink {
+            tx,
+            worker: Some(worker),
+        },
+        Err(e) => {
+            eprintln!("[ojbs-agent] waypoint worker failed to start: {e}");
+            WaypointSink { tx, worker: None }
+        }
+    }
+}
+
+/// A state snapshot for the writer thread.
+enum StateJob {
+    Snapshot(GameState),
+    Stop(mpsc::Sender<()>),
+}
+
+struct StateSink {
+    tx: SyncSender<StateJob>,
+    worker: Option<std::thread::JoinHandle<()>>,
+}
+
+/// Spawn the background state writer. The tick callback builds a snapshot with JNI field reads
+/// and hands it over; all disk I/O (serialize + atomic rename) happens on this thread so the
+/// game thread never blocks on the filesystem.
+fn spawn_state_worker(path: PathBuf) -> StateSink {
+    let (tx, rx) = mpsc::sync_channel::<StateJob>(1);
+    let spawned = std::thread::Builder::new()
+        .name("ojbs-state".to_string())
+        .spawn(move || {
+            let mut last_error_logged = 0u32;
+            while let Ok(job) = rx.recv() {
+                match job {
+                    StateJob::Snapshot(state) => {
+                        if let Err(e) = state.save(&path) {
+                            // Throttle: at 10 Hz a persistent failure would flood stderr.
+                            last_error_logged += 1;
+                            if last_error_logged == 1 || last_error_logged % 100 == 0 {
+                                eprintln!(
+                                    "[ojbs-agent] state write failed ({}): {e}",
+                                    path.display()
+                                );
+                            }
+                        } else {
+                            last_error_logged = 0;
+                        }
+                    }
+                    StateJob::Stop(ack) => {
+                        let _ = ack.send(());
+                        break;
+                    }
+                }
+            }
+        });
+    match spawned {
+        Ok(worker) => StateSink {
+            tx,
+            worker: Some(worker),
+        },
+        Err(e) => {
+            eprintln!("[ojbs-agent] state worker failed to start: {e}");
+            StateSink { tx, worker: None }
+        }
+    }
+}
+
+pub struct OjbsAgent {
+    config: OnceLock<Config>,
+    counters: Counters,
+    hooks: Mutex<HookState>,
+    waypoint_sink: Mutex<Option<WaypointSink>>,
+    state_sink: Mutex<Option<StateSink>>,
+    /// Packet class -> is `im` (C17PacketCustomPayload), so the generic outbound breakpoint
+    /// does not pay a `GetClassSignature` JVMTI call for every packet.
+    payload_out_classes: Mutex<HashMap<usize, bool>>,
+}
+
+impl Default for OjbsAgent {
+    fn default() -> Self {
+        Self {
+            config: OnceLock::new(),
+            counters: Counters::default(),
+            hooks: Mutex::new(HookState::default()),
+            waypoint_sink: Mutex::new(None),
+            state_sink: Mutex::new(None),
+            payload_out_classes: Mutex::new(HashMap::new()),
+        }
+    }
+}
+
+impl OjbsAgent {
+    fn config(&self) -> &Config {
+        static FALLBACK: OnceLock<Config> = OnceLock::new();
+        self.config
+            .get()
+            .unwrap_or_else(|| FALLBACK.get_or_init(Config::default))
+    }
+
+    fn arm(&self, jvmti: &JvmtiRef<'_>, jni: &JniEnvRef<'_>, class: jni::jclass, name: &CStr, sig: &CStr, kind: HookKind) {
+        let display_name = name.to_string_lossy();
+        let display_sig = sig.to_string_lossy();
+        let mid = unsafe { jni.get_method_id_cstr(class, name, sig) };
+        let Some(mid) = mid else {
+            if jni.exception_check() {
+                jni.exception_clear();
+            }
+            eprintln!("[ojbs-agent] hook {} not armed: method {display_name}{display_sig} not found", kind.label());
+            return;
+        };
+        let start = match unsafe { jvmti.get_method_location(mid) } {
+            Ok((start, _end)) => start,
+            Err(e) => {
+                eprintln!("[ojbs-agent] hook {} location failed: {e:?}", kind.label());
+                return;
+            }
+        };
+        if let Err(e) = unsafe { jvmti.set_breakpoint(mid, start) } {
+            eprintln!("[ojbs-agent] hook {} set_breakpoint failed: {e:?}", kind.label());
+            return;
+        }
+        let armed = self.hooks.lock().map(|mut state| {
+            state.breakpoints.insert(mid as usize, kind);
+            state.armed += 1;
+        });
+        if armed.is_ok() {
+            eprintln!(
+                "[ojbs-agent] hook {} armed at {display_name}{display_sig}#{start}",
+                kind.label()
+            );
+        }
+    }
+
+    /// Handle an inbound chat packet (`fy`) at breakpoint on `bcy.a(Lfy;)V`.
+    fn on_chat(&self, jvmti: &JvmtiRef<'_>, jni: &JniEnvRef<'_>, thread: jni::jthread) {
+        unsafe {
+            let Ok(packet) = jvmti.get_local_object(thread, 0, 1) else {
+                return;
+            };
+            if packet.is_null() {
+                return;
+            }
+            let packet_cls = jni.get_object_class(packet);
+            let mut component = std::ptr::null_mut();
+            let mut chat_type = None;
+            let mut text = String::new();
+            if let Some(comp_fid) = jni.get_field_id_cstr(packet_cls, c"a", c"Leu;") {
+                component = jni.get_object_field(packet, comp_fid);
+                chat_type = jni
+                    .get_field_id_cstr(packet_cls, c"b", c"B")
+                    .map(|fid| jni.get_byte_field(packet, fid));
+                if jni.exception_check() {
+                    jni.exception_clear();
+                } else if !component.is_null() {
+                    text = component_text(jni, component, c"c")
+                        .or_else(|| component_text(jni, component, c"e"))
+                        .unwrap_or_default();
+                }
+            } else {
+                clear_exc(jni);
+            }
+            if !component.is_null() {
+                jni.delete_local_ref(component);
+            }
+            jni.delete_local_ref(packet_cls);
+            jni.delete_local_ref(packet);
+
+            let count = self
+                .hooks
+                .lock()
+                .map(|mut state| {
+                    state.chat_messages += 1;
+                    state.chat_messages
+                })
+                .unwrap_or(0);
+            let kind = chat_type.map(|t| t.to_string()).unwrap_or_else(|| "?".into());
+            eprintln!("[ojbs-agent] chat #{count} type={kind}: {text}");
+            let coords = hooks::extract_coords(&text);
+            for c in &coords {
+                eprintln!("[ojbs-agent] waypoint: {} (from chat)", coords_label(*c));
+            }
+            if !coords.is_empty() {
+                self.queue_chat_waypoints(&text, &coords);
+            }
+        }
+    }
+
+    /// Hand chat-derived coordinates to the background writer. The breakpoint callback only
+    /// enqueues; store loading, de-duplication and saving happen off the game thread.
+    fn queue_chat_waypoints(&self, text: &str, coords: &[hooks::Coords]) {
+        let config = self.config();
+        let Some(path) = config.waypoints.clone() else {
+            return;
+        };
+        let Ok(mut guard) = self.waypoint_sink.lock() else {
+            return;
+        };
+        if guard.is_none() {
+            *guard = Some(spawn_waypoint_worker(
+                path,
+                config.server.clone(),
+                config.world.clone(),
+                config.dimension,
+            ));
+        }
+        let Some(sink) = guard.as_ref() else {
+            return;
+        };
+        let job = WaypointJob::Add {
+            text: text.to_string(),
+            coords: coords.to_vec(),
+        };
+        match sink.tx.try_send(job) {
+            Ok(()) => {}
+            Err(mpsc::TrySendError::Full(_)) => {
+                eprintln!("[ojbs-agent] waypoint queue full; dropping chat waypoint");
+            }
+            Err(mpsc::TrySendError::Disconnected(_)) => {
+                eprintln!("[ojbs-agent] waypoint worker stopped; dropping chat waypoint");
+            }
+        }
+    }
+
+    /// Drain queued waypoint writes at shutdown and stop the worker.
+    fn flush_waypoints(&self) {
+        let sink = self
+            .waypoint_sink
+            .lock()
+            .ok()
+            .and_then(|mut guard| guard.take());
+        let Some(sink) = sink else {
+            return;
+        };
+        let (ack_tx, ack_rx) = mpsc::channel();
+        let sent = sink.tx.send(WaypointJob::Flush(ack_tx)).is_ok();
+        let flushed = sent && ack_rx.recv_timeout(Duration::from_secs(2)).is_ok();
+        if flushed {
+            if let Some(worker) = sink.worker {
+                let _ = worker.join();
+            }
+        } else {
+            eprintln!("[ojbs-agent] waypoint flush timed out; leaving the worker to finish");
+        }
+    }
+
+    /// Handle an inbound custom payload packet (`gg`) at breakpoint on `bcy.a(Lgg;)V`.
+    fn on_payload_in(&self, jvmti: &JvmtiRef<'_>, jni: &JniEnvRef<'_>, thread: jni::jthread) {
+        unsafe {
+            let Ok(packet) = jvmti.get_local_object(thread, 0, 1) else {
+                return;
+            };
+            if packet.is_null() {
+                return;
+            }
+            let cls = jni.get_object_class(packet);
+            let channel = read_string_field(jni, cls, packet, c"a").unwrap_or_else(|| "<null>".into());
+            let bytes = read_buffer_len(jni, cls, packet, c"b", c"Lem;");
+            jni.delete_local_ref(cls);
+            jni.delete_local_ref(packet);
+            let count = self
+                .hooks
+                .lock()
+                .map(|mut state| {
+                    state.payloads_in += 1;
+                    state.payloads_in
+                })
+                .unwrap_or(0);
+            eprintln!(
+                "[ojbs-agent] payload-in #{count} channel={channel} bytes={}",
+                bytes.map(|b| b.to_string()).unwrap_or_else(|| "?".into())
+            );
+        }
+    }
+
+    /// True when `cls` is `im` (C17PacketCustomPayload), cached per packet class so the
+    /// generic outbound breakpoint does not call `GetClassSignature` for every packet.
+    fn payload_out_class(&self, jvmti: &JvmtiRef<'_>, cls: jni::jclass) -> bool {
+        let key = cls as usize;
+        if let Ok(map) = self.payload_out_classes.lock() {
+            if let Some(is_im) = map.get(&key) {
+                return *is_im;
+            }
+        }
+        let is_im = match unsafe { jvmti.get_class_signature(cls) } {
+            Ok((sig, _)) => sig == "Lim;",
+            Err(_) => false,
+        };
+        if let Ok(mut map) = self.payload_out_classes.lock() {
+            if map.len() < 512 {
+                map.insert(key, is_im);
+            }
+        }
+        is_im
+    }
+
+    /// Handle an outbound packet at breakpoint on `bcy.a(Lff;)V` when the runtime class is `im`
+    /// (C17PacketCustomPayload).
+    fn on_payload_out(&self, jvmti: &JvmtiRef<'_>, jni: &JniEnvRef<'_>, thread: jni::jthread) {
+        unsafe {
+            let Ok(packet) = jvmti.get_local_object(thread, 0, 1) else {
+                return;
+            };
+            if packet.is_null() {
+                return;
+            }
+            let cls = jni.get_object_class(packet);
+            if !self.payload_out_class(jvmti, cls) {
+                jni.delete_local_ref(cls);
+                jni.delete_local_ref(packet);
+                return;
+            }
+            let channel = read_string_field(jni, cls, packet, c"a").unwrap_or_else(|| "<null>".into());
+            let bytes = read_buffer_len(jni, cls, packet, c"b", c"Lem;");
+            jni.delete_local_ref(cls);
+            jni.delete_local_ref(packet);
+            let count = self
+                .hooks
+                .lock()
+                .map(|mut state| {
+                    state.payloads_out += 1;
+                    state.payloads_out
+                })
+                .unwrap_or(0);
+            eprintln!(
+                "[ojbs-agent] payload-out #{count} channel={channel} bytes={}",
+                bytes.map(|b| b.to_string()).unwrap_or_else(|| "?".into())
+            );
+        }
+    }
+
+    /// Tick probe at breakpoint on `ave.s()V`. With `state=<file>` configured, every second
+    /// tick (10 Hz at 20 TPS) reads the local player/world through JNI and hands a snapshot to
+    /// the state writer thread.
+    fn on_tick(&self, _jvmti: &JvmtiRef<'_>, jni: &JniEnvRef<'_>, thread: jni::jthread) {
+        unsafe {
+            let Ok(this) = _jvmti.get_local_object(thread, 0, 0) else {
+                return;
+            };
+            if this.is_null() {
+                return;
+            }
+            let count = self
+                .hooks
+                .lock()
+                .map(|mut state| {
+                    state.ticks += 1;
+                    state.ticks
+                })
+                .unwrap_or(0);
+            if count % 20 == 0 {
+                eprintln!("[ojbs-agent] tick #{count}");
+            }
+            if self.config().state.is_some() && count % 2 == 0 {
+                let snapshot = read_game_state(_jvmti, jni, this);
+                self.queue_state(snapshot);
+            }
+            jni.delete_local_ref(this);
+        }
+    }
+
+    /// Hand a snapshot to the background state writer, spawning it on first use.
+    fn queue_state(&self, snapshot: GameState) {
+        let Some(path) = self.config().state.clone() else {
+            return;
+        };
+        let Ok(mut guard) = self.state_sink.lock() else {
+            return;
+        };
+        if guard.is_none() {
+            *guard = Some(spawn_state_worker(path));
+        }
+        let Some(sink) = guard.as_ref() else {
+            return;
+        };
+        match sink.tx.try_send(StateJob::Snapshot(snapshot)) {
+            Ok(()) => {}
+            // A queued snapshot is superseded by the next tick; dropping is correct.
+            Err(mpsc::TrySendError::Full(_)) => {}
+            Err(mpsc::TrySendError::Disconnected(_)) => {
+                eprintln!("[ojbs-agent] state worker stopped; state snapshots disabled");
+            }
+        }
+    }
+
+    /// Stop the state writer and wait briefly for the queued snapshot to land.
+    fn flush_state(&self) {
+        let sink = self.state_sink.lock().ok().and_then(|mut guard| guard.take());
+        let Some(sink) = sink else {
+            return;
+        };
+        let (ack_tx, ack_rx) = mpsc::channel();
+        let sent = sink.tx.send(StateJob::Stop(ack_tx)).is_ok();
+        let stopped = sent && ack_rx.recv_timeout(Duration::from_secs(1)).is_ok();
+        if stopped {
+            if let Some(worker) = sink.worker {
+                let _ = worker.join();
+            }
+        } else {
+            eprintln!("[ojbs-agent] state writer did not stop in time; leaving it to finish");
+        }
+    }
+}
+
+/// Read a live [`GameState`] from the `Minecraft` instance (`ave`).
+///
+/// Field map (verified against the 1.8.9 obfuscated jar):
+/// - `ave.ao` static int — debug FPS counter (`%d fps` debug string)
+/// - `ave.Q` `bde` — current server data: `b` = server IP, `e` = ping in ms
+/// - `ave.h` `bew` — the local player; `pk` fields `p/q/r` doubles = x/y/z, `y/z` floats =
+///   yaw/pitch; `pr.bn()F` = health; `wn.bB/bC/bD` = xp level/total/progress; `wn.bY()F` =
+///   armor fraction; `wn.cl()Lxg;` = FoodStats (`xg.a` food, `xg.b` saturation); `pr.bl()`
+///   returns the active `pf` potion effects (`a/b/c` = id/duration/amplifier)
+/// - `ave.f` `bdb` — the world; `adm.t` `anm` = world provider, `anm.q()I` = dimension id;
+///   `adm.x` `ato` = world info, `ato.k()String` = world name, `ato.g()J` = total world time
+///   (ticks, 24000 per day → 1-based `day`)
+/// - `java.lang.Runtime.getRuntime()` — `totalMemory()/freeMemory()/maxMemory()` → heap MB
+///
+/// Failing to find any one field leaves that field at its default; only a null player flips
+/// `in_game` off.
+unsafe fn read_game_state(
+    _jvmti: &JvmtiRef<'_>,
+    jni: &JniEnvRef<'_>,
+    minecraft: jni::jobject,
+) -> GameState {
+    let mut state = GameState {
+        updated_ms: ojbs_core::game_state::now_ms(),
+        ..Default::default()
+    };
+    unsafe {
+        let mc_cls = jni.get_object_class(minecraft);
+
+        if let Some(fid) = jni.get_static_field_id_cstr(mc_cls, c"ao", c"I") {
+            state.fps = jni.get_static_int_field(mc_cls, fid);
+        }
+        clear_exc(jni);
+
+        // Server data (null in singleplayer).
+        if let Some(fid) = jni.get_field_id_cstr(mc_cls, c"Q", c"Lbde;") {
+            let server = jni.get_object_field(minecraft, fid);
+            clear_exc(jni);
+            if !server.is_null() {
+                let scls = jni.get_object_class(server);
+                if let Some(f) = jni.get_field_id_cstr(scls, c"b", c"Ljava/lang/String;") {
+                    let ip = jni.get_object_field(server, f);
+                    clear_exc(jni);
+                    if !ip.is_null() {
+                        state.server = jni.get_string_lossy(ip).unwrap_or_default();
+                        jni.delete_local_ref(ip);
+                    }
+                }
+                if let Some(f) = jni.get_field_id_cstr(scls, c"e", c"J") {
+                    let ping = jni.get_long_field(server, f);
+                    state.ping = if (0..=i32::MAX as i64).contains(&ping) {
+                        ping as i32
+                    } else {
+                        -1
+                    };
+                }
+                clear_exc(jni);
+                jni.delete_local_ref(scls);
+                jni.delete_local_ref(server);
+            }
+        }
+        clear_exc(jni);
+
+        // Local player.
+        if let Some(fid) = jni.get_field_id_cstr(mc_cls, c"h", c"Lbew;") {
+            let player = jni.get_object_field(minecraft, fid);
+            clear_exc(jni);
+            if !player.is_null() {
+                let pcls = jni.get_object_class(player);
+                if let Some(f) = jni.get_field_id_cstr(pcls, c"p", c"D") {
+                    state.x = jni.get_double_field(player, f);
+                }
+                if let Some(f) = jni.get_field_id_cstr(pcls, c"q", c"D") {
+                    state.y = jni.get_double_field(player, f);
+                }
+                if let Some(f) = jni.get_field_id_cstr(pcls, c"r", c"D") {
+                    state.z = jni.get_double_field(player, f);
+                }
+                if let Some(f) = jni.get_field_id_cstr(pcls, c"y", c"F") {
+                    state.yaw = jni.get_float_field(player, f);
+                }
+                if let Some(f) = jni.get_field_id_cstr(pcls, c"z", c"F") {
+                    state.pitch = jni.get_float_field(player, f);
+                }
+                if let Some(mid) = jni.get_method_id_cstr(pcls, c"bn", c"()F") {
+                    state.health = jni.call_float_method(player, mid, &[]);
+                }
+                clear_exc(jni);
+
+                // XP: experienceLevel / experienceTotal / progress (`wn.bB`, `bC`, `bD`).
+                if let Some(f) = jni.get_field_id_cstr(pcls, c"bB", c"I") {
+                    state.xp_level = jni.get_int_field(player, f);
+                }
+                if let Some(f) = jni.get_field_id_cstr(pcls, c"bC", c"I") {
+                    state.xp_total = jni.get_int_field(player, f);
+                }
+                if let Some(f) = jni.get_field_id_cstr(pcls, c"bD", c"F") {
+                    state.xp_progress = jni.get_float_field(player, f);
+                }
+                clear_exc(jni);
+
+                // Armor: fraction of non-empty armor slots (`wn.bY()F`).
+                if let Some(mid) = jni.get_method_id_cstr(pcls, c"bY", c"()F") {
+                    state.armor = jni.call_float_method(player, mid, &[]);
+                }
+                clear_exc(jni);
+
+                // FoodStats (`wn.cl()Lxg;`): `a` = food level (0..20), `b` = saturation.
+                if let Some(mid) = jni.get_method_id_cstr(pcls, c"cl", c"()Lxg;") {
+                    let food = jni.call_object_method(player, mid, &[]);
+                    clear_exc(jni);
+                    if !food.is_null() {
+                        let fcls = jni.get_object_class(food);
+                        if let Some(f) = jni.get_field_id_cstr(fcls, c"a", c"I") {
+                            state.food = jni.get_int_field(food, f) as f32;
+                        }
+                        if let Some(f) = jni.get_field_id_cstr(fcls, c"b", c"F") {
+                            state.saturation = jni.get_float_field(food, f);
+                        }
+                        clear_exc(jni);
+                        jni.delete_local_ref(fcls);
+                        jni.delete_local_ref(food);
+                    }
+                }
+                clear_exc(jni);
+
+                // Active potion effects: `wn.bl()` (inherited from `pr`) returns a Collection
+                // of `pf` (PotionEffect); `a()` = potion id, `b()` = duration ticks, `c()` =
+                // amplifier. Copy into the snapshot array and release every local ref.
+                if let Some(mid) = jni.get_method_id_cstr(pcls, c"bl", c"()Ljava/util/Collection;") {
+                    let collection = jni.call_object_method(player, mid, &[]);
+                    clear_exc(jni);
+                    if !collection.is_null() {
+                        let ccls = jni.get_object_class(collection);
+                        if let Some(tmid) = jni.get_method_id_cstr(
+                            ccls,
+                            c"toArray",
+                            c"()[Ljava/lang/Object;",
+                        ) {
+                            let array = jni.call_object_method(collection, tmid, &[]);
+                            clear_exc(jni);
+                            if !array.is_null() {
+                                let len =
+                                    jni.get_array_length(array as jni::jarray).clamp(0, 32);
+                                for i in 0..len {
+                                    let effect = jni.get_object_array_element(
+                                        array as jni::jobjectArray,
+                                        i,
+                                    );
+                                    if effect.is_null() {
+                                        continue;
+                                    }
+                                    let ecls = jni.get_object_class(effect);
+                                    let mut e = ojbs_core::PotionEffect::default();
+                                    if let Some(g) = jni.get_method_id_cstr(ecls, c"a", c"()I") {
+                                        e.id = jni.call_int_method(effect, g, &[]);
+                                    }
+                                    if let Some(g) = jni.get_method_id_cstr(ecls, c"b", c"()I") {
+                                        e.duration = jni.call_int_method(effect, g, &[]);
+                                    }
+                                    if let Some(g) = jni.get_method_id_cstr(ecls, c"c", c"()I") {
+                                        e.amplifier = jni.call_int_method(effect, g, &[]);
+                                    }
+                                    clear_exc(jni);
+                                    jni.delete_local_ref(ecls);
+                                    jni.delete_local_ref(effect);
+                                    state.effects.push(e);
+                                }
+                                jni.delete_local_ref(array);
+                            }
+                        }
+                        clear_exc(jni);
+                        jni.delete_local_ref(ccls);
+                        jni.delete_local_ref(collection);
+                    }
+                }
+                clear_exc(jni);
+                state.in_game = true;
+
+                // World: dimension + level name.
+                if let Some(wf) = jni.get_field_id_cstr(mc_cls, c"f", c"Lbdb;") {
+                    let world = jni.get_object_field(minecraft, wf);
+                    clear_exc(jni);
+                    if !world.is_null() {
+                        let wcls = jni.get_object_class(world);
+                        if let Some(pf) = jni.get_field_id_cstr(wcls, c"t", c"Lanm;") {
+                            let provider = jni.get_object_field(world, pf);
+                            clear_exc(jni);
+                            if !provider.is_null() {
+                                let prov_cls = jni.get_object_class(provider);
+                                if let Some(mid) = jni.get_method_id_cstr(prov_cls, c"q", c"()I") {
+                                    state.dimension = jni.call_int_method(provider, mid, &[]);
+                                }
+                                clear_exc(jni);
+                                jni.delete_local_ref(prov_cls);
+                                jni.delete_local_ref(provider);
+                            }
+                        }
+                        if let Some(inf) = jni.get_field_id_cstr(wcls, c"x", c"Lato;") {
+                            let wi = jni.get_object_field(world, inf);
+                            clear_exc(jni);
+                            if !wi.is_null() {
+                                let wi_cls = jni.get_object_class(wi);
+                                if let Some(mid) =
+                                    jni.get_method_id_cstr(wi_cls, c"k", c"()Ljava/lang/String;")
+                                {
+                                    let name = jni.call_object_method(wi, mid, &[]);
+                                    clear_exc(jni);
+                                    if !name.is_null() {
+                                        state.world = jni.get_string_lossy(name).unwrap_or_default();
+                                        jni.delete_local_ref(name);
+                                    }
+                                }
+                                // Total world time in ticks (`WorldInfo.getTotalWorldTime`):
+                                // 24000 ticks per in-game day, day 1 on a fresh world.
+                                if let Some(mid) = jni.get_method_id_cstr(wi_cls, c"g", c"()J") {
+                                    let total = jni.call_long_method(wi, mid, &[]);
+                                    state.day = ((total.max(0) / 24000).min(i32::MAX as i64) + 1) as i32;
+                                }
+                                clear_exc(jni);
+                                jni.delete_local_ref(wi_cls);
+                                jni.delete_local_ref(wi);
+                            }
+                        }
+                        clear_exc(jni);
+                        jni.delete_local_ref(wcls);
+                        jni.delete_local_ref(world);
+                    }
+                }
+                clear_exc(jni);
+                jni.delete_local_ref(pcls);
+                jni.delete_local_ref(player);
+            }
+        }
+        clear_exc(jni);
+
+        // JVM heap (`java.lang.Runtime`): used = total - free, ceiling = max (fallback total).
+        if let Some(rt_cls) = jni.find_class_cstr(c"java/lang/Runtime") {
+            if let Some(gm) =
+                jni.get_static_method_id_cstr(rt_cls, c"getRuntime", c"()Ljava/lang/Runtime;")
+            {
+                let runtime = jni.call_static_object_method(rt_cls, gm, &[]);
+                clear_exc(jni);
+                if !runtime.is_null() {
+                    let rc = jni.get_object_class(runtime);
+                    let mut total = 0i64;
+                    let mut max = 0i64;
+                    let mut free = 0i64;
+                    if let Some(m) = jni.get_method_id_cstr(rc, c"totalMemory", c"()J") {
+                        total = jni.call_long_method(runtime, m, &[]);
+                    }
+                    if let Some(m) = jni.get_method_id_cstr(rc, c"maxMemory", c"()J") {
+                        max = jni.call_long_method(runtime, m, &[]);
+                    }
+                    if let Some(m) = jni.get_method_id_cstr(rc, c"freeMemory", c"()J") {
+                        free = jni.call_long_method(runtime, m, &[]);
+                    }
+                    clear_exc(jni);
+                    let used = (total - free).max(0) / (1024 * 1024);
+                    let ceiling = if max > 0 { max } else { total };
+                    state.memory_used_mb = used.min(u32::MAX as i64) as u32;
+                    state.memory_total_mb = (ceiling.max(0) / (1024 * 1024)).min(u32::MAX as i64) as u32;
+                    jni.delete_local_ref(rc);
+                    jni.delete_local_ref(runtime);
+                }
+            }
+            clear_exc(jni);
+            jni.delete_local_ref(rt_cls);
+        }
+        clear_exc(jni);
+        jni.delete_local_ref(mc_cls);
+    }
+    state
+}
+
+fn clear_exc(jni: &JniEnvRef<'_>) {
+    if jni.exception_check() {
+        jni.exception_clear();
+    }
+}
+
+/// Chat text as a waypoint name: trimmed, single-line, capped at 64 chars on a char boundary.
+fn short_name(text: &str) -> &str {
+    const MAX: usize = 64;
+    let trimmed = text.trim();
+    if trimmed.len() <= MAX {
+        return trimmed;
+    }
+    let mut end = MAX;
+    while end > 0 && !trimmed.is_char_boundary(end) {
+        end -= 1;
+    }
+    &trimmed[..end]
+}
+
+fn coords_label(c: hooks::Coords) -> String {
+    c.label()
+}
+
+/// Call a no-argument method returning `String` on `obj` and convert the result.
+unsafe fn component_text(jni: &JniEnvRef<'_>, obj: jni::jobject, name: &CStr) -> Option<String> {
+    unsafe {
+        let cls = jni.get_object_class(obj);
+        let mid = jni.get_method_id_cstr(cls, name, c"()Ljava/lang/String;");
+        let Some(mid) = mid else {
+            clear_exc(jni);
+            return None;
+        };
+        let result = jni.call_object_method(obj, mid, &[]);
+        if jni.exception_check() {
+            clear_exc(jni);
+            return None;
+        }
+        if result.is_null() {
+            return None;
+        }
+        let text = jni.get_string(result);
+        jni.delete_local_ref(result);
+        text
+    }
+}
+
+unsafe fn read_string_field(
+    jni: &JniEnvRef<'_>,
+    cls: jni::jclass,
+    obj: jni::jobject,
+    field: &CStr,
+) -> Option<String> {
+    unsafe {
+        let fid = jni.get_field_id_cstr(cls, field, c"Ljava/lang/String;");
+        let Some(fid) = fid else {
+            clear_exc(jni);
+            return None;
+        };
+        let value = jni.get_object_field(obj, fid);
+        if jni.exception_check() {
+            clear_exc(jni);
+            return None;
+        }
+        if value.is_null() {
+            return None;
+        }
+        let text = jni.get_string(value);
+        jni.delete_local_ref(value);
+        text
+    }
+}
+
+/// Read an `em` (PacketBuffer) field and ask `readableBytes()` for its payload size.
+unsafe fn read_buffer_len(
+    jni: &JniEnvRef<'_>,
+    cls: jni::jclass,
+    obj: jni::jobject,
+    field: &CStr,
+    descriptor: &CStr,
+) -> Option<i32> {
+    unsafe {
+        let fid = jni.get_field_id_cstr(cls, field, descriptor);
+        let Some(fid) = fid else {
+            clear_exc(jni);
+            return None;
+        };
+        let buf = jni.get_object_field(obj, fid);
+        if jni.exception_check() {
+            clear_exc(jni);
+            return None;
+        }
+        if buf.is_null() {
+            return None;
+        }
+        let buf_cls = jni.get_object_class(buf);
+        let mid = jni.get_method_id_cstr(buf_cls, c"readableBytes", c"()I");
+        let Some(mid) = mid else {
+            clear_exc(jni);
+            jni.delete_local_ref(buf);
+            return None;
+        };
+        let len = jni.call_int_method(buf, mid, &[]);
+        if jni.exception_check() {
+            clear_exc(jni);
+            jni.delete_local_ref(buf);
+            return None;
+        }
+        jni.delete_local_ref(buf);
+        Some(len)
+    }
+}
+
+impl Agent for OjbsAgent {
+    fn on_load(&self, context: AgentLoadContext<'_>) -> jni::jint {
+        let options = context.options_lossy().map(|s| s.to_string()).unwrap_or_default();
+        let config = parse_config(&options);
+        eprintln!(
+            "[ojbs-agent] load inspect={:?} show={:?} log_classes={} log_methods={} dump={:?} hooks={:?}",
+            config.inspect,
+            config.show,
+            config.log_classes,
+            config.log_methods,
+            config.dump.as_ref().map(|p| p.display().to_string()),
+            config.hooks
+        );
+        let _ = self.config.set(config.clone());
+
+        let Ok(jvmti) = context.vm().jvmti() else {
+            eprintln!("[ojbs-agent] GetEnv(JVMTI) failed");
+            return jni::JNI_ERR;
+        };
+
+        // Capabilities: class-file-load hook (inspection/transforms), breakpoints (runtime
+        // hooks armed from ClassPrepare), and local-variable access (reading `this`/args).
+        //
+        // Only a missing JVMTI environment is fatal. Everything past this point degrades: a
+        // rejected capability or event class logs which feature is off and lets the game run.
+        // Returning JNI_ERR here would abort VM startup over an optional hook.
+        let mut missing: Vec<&str> = Vec::new();
+        if let Err(e) = jvmti.add_capabilities_with(|caps| {
+            caps.set_can_generate_all_class_hook_events(true);
+            if config.hooks.any() {
+                caps.set_can_generate_breakpoint_events(true);
+                caps.set_can_access_local_variables(true);
+            }
+        }) {
+            eprintln!("[ojbs-agent] AddCapabilities rejected: {e:?} (inspection and hooks disabled)");
+            missing.push("capabilities");
+        }
+        if let Err(e) = jvmti.set_default_agent_callbacks() {
+            eprintln!("[ojbs-agent] SetEventCallbacks failed: {e:?} (agent callbacks disabled)");
+            missing.push("callbacks");
+        } else {
+            if let Err(e) = jvmti.enable_class_file_load_hook_events() {
+                eprintln!("[ojbs-agent] class hook enable failed: {e:?} (inspection disabled)");
+                missing.push("class-hook");
+            }
+            if let Err(e) = jvmti.enable_vm_lifecycle_events() {
+                eprintln!("[ojbs-agent] vm lifecycle enable failed: {e:?}");
+                missing.push("vm-lifecycle");
+            }
+            if config.hooks.any() {
+                if let Err(e) = jvmti.enable_events_global(&[
+                    jvmti::JVMTI_EVENT_CLASS_PREPARE,
+                    jvmti::JVMTI_EVENT_BREAKPOINT,
+                ]) {
+                    eprintln!("[ojbs-agent] hook events enable failed: {e:?} (runtime hooks disabled)");
+                    missing.push("hook-events");
+                }
+            }
+        }
+        if let Some(dir) = &config.dump {
+            if let Err(e) = std::fs::create_dir_all(dir) {
+                eprintln!("[ojbs-agent] cannot create dump dir {}: {e}", dir.display());
+            }
+        }
+        if missing.is_empty() {
+            eprintln!("[ojbs-agent] hooks armed (capabilities granted)");
+        } else {
+            eprintln!(
+                "[ojbs-agent] running degraded: {} unavailable ({})",
+                missing.join(", "),
+                missing.len()
+            );
+        }
+        jni::JNI_OK
+    }
+
+    fn vm_init(&self, _context: CallbackContext<'_>, _event: ThreadEvent) {
+        eprintln!(
+            "[ojbs-agent] VM initialized (classes seen so far: {})",
+            self.counters.seen.load(Ordering::Relaxed)
+        );
+    }
+
+    fn class_prepare(&self, context: CallbackContext<'_>, event: ClassEvent) {
+        let config = self.config();
+        if !config.hooks.any() {
+            return;
+        }
+        let Some(jni) = context.jni() else {
+            return;
+        };
+        let jvmti = context.jvmti();
+        let class = event.class();
+        let Ok((signature, _)) = (unsafe { jvmti.get_class_signature(class) }) else {
+            return;
+        };
+        let internal = signature.trim_start_matches('L').trim_end_matches(';');
+        if let Ok(mut state) = self.hooks.lock() {
+            state.classes_prepared += 1;
+        }
+        match internal {
+            "bcy" => {
+                if config.hooks.chat {
+                    self.arm(jvmti, jni, class, c"a", c"(Lfy;)V", HookKind::Chat);
+                }
+                if config.hooks.payload_in {
+                    self.arm(jvmti, jni, class, c"a", c"(Lgg;)V", HookKind::PayloadIn);
+                }
+                if config.hooks.payload_out {
+                    self.arm(jvmti, jni, class, c"a", c"(Lff;)V", HookKind::PayloadOut);
+                }
+            }
+            "ave" => {
+                if config.hooks.tick {
+                    self.arm(jvmti, jni, class, c"s", c"()V", HookKind::Tick);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn breakpoint(&self, context: CallbackContext<'_>, event: LocationEvent) {
+        let method = event.method() as usize;
+        let Some(kind) = self
+            .hooks
+            .lock()
+            .ok()
+            .and_then(|state| state.lookup(method))
+        else {
+            return;
+        };
+        let Some(jni) = context.jni() else {
+            return;
+        };
+        let jvmti = context.jvmti();
+        let thread = event.thread();
+        match kind {
+            HookKind::Chat => self.on_chat(jvmti, jni, thread),
+            HookKind::PayloadIn => self.on_payload_in(jvmti, jni, thread),
+            HookKind::PayloadOut => self.on_payload_out(jvmti, jni, thread),
+            HookKind::Tick => self.on_tick(jvmti, jni, thread),
+        }
+    }
+
+    fn class_file_load_hook<'callback>(
+        &self,
+        _context: CallbackContext<'callback>,
+        event: ClassFileLoadHookEvent<'callback>,
+    ) {
+        self.counters.seen.fetch_add(1, Ordering::Relaxed);
+        let Ok(Some(name)) = event.name_str() else {
+            return;
+        };
+        let config = self.config();
+        if config.quiet || !config.inspect_match(&name) {
+            return;
+        }
+        let data = event.class_data();
+        if data.is_empty() {
+            return;
+        }
+        self.counters.inspected.fetch_add(1, Ordering::Relaxed);
+        self.counters
+            .bytes
+            .fetch_add(data.len() as u64, Ordering::Relaxed);
+
+        if let Some(dir) = &config.dump {
+            let out = dir.join(format!("{name}.class"));
+            if let Some(parent) = out.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            if std::fs::write(&out, data).is_ok() {
+                self.counters.dumped.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+
+        match ojbs_decomp::classfile::ClassFile::parse(data) {
+            Ok(class) => {
+                self.counters.parsed.fetch_add(1, Ordering::Relaxed);
+                if config.show_match(&name) {
+                    eprintln!(
+                        "[ojbs-agent] class {name} bytes={} major={} fields={} methods={}",
+                        data.len(),
+                        class.major,
+                        class.fields.len(),
+                        class.methods.len()
+                    );
+                    if config.log_methods {
+                        for method in &class.methods {
+                            eprintln!("[ojbs-agent]   {} {}", method.name, method.descriptor);
+                        }
+                    }
+                }
+            }
+            Err(e) => {
+                self.counters.parse_failed.fetch_add(1, Ordering::Relaxed);
+                eprintln!("[ojbs-agent] parse failed {name}: {e}");
+            }
+        }
+    }
+
+    fn vm_death(&self, _context: CallbackContext<'_>) {
+        let (armed, chat, pin, pout, ticks) = self
+            .hooks
+            .lock()
+            .map(|s| (s.armed, s.chat_messages, s.payloads_in, s.payloads_out, s.ticks))
+            .unwrap_or((0, 0, 0, 0, 0));
+        eprintln!(
+            "[ojbs-agent] VM exiting: seen={} inspected={} parsed={} parse_failed={} bytes={} dumped={} armed={armed} chat={chat} payload_in={pin} payload_out={pout} ticks={ticks}",
+            self.counters.seen.load(Ordering::Relaxed),
+            self.counters.inspected.load(Ordering::Relaxed),
+            self.counters.parsed.load(Ordering::Relaxed),
+            self.counters.parse_failed.load(Ordering::Relaxed),
+            self.counters.bytes.load(Ordering::Relaxed),
+            self.counters.dumped.load(Ordering::Relaxed),
+        );
+    }
+
+    fn on_unload(&self, _context: AgentUnloadContext<'_>) {
+        // Drain queued waypoint writes before the VM goes away; the worker owns the store.
+        self.flush_waypoints();
+        self.flush_state();
+        eprintln!("[ojbs-agent] unloaded");
+    }
+}
+
+export_agent!(OjbsAgent);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_config() {
+        let config = parse_config("");
+        assert_eq!(config.inspect, vec!["net/minecraft/", "com/moonsworth/"]);
+        assert!(!config.log_classes);
+        assert!(!config.quiet);
+        assert!(config.dump.is_none());
+        assert!(config.hooks.chat && config.hooks.payload_in && config.hooks.payload_out);
+        assert!(!config.hooks.tick);
+        assert!(config.inspect_match("net/minecraft/client/main/Main"));
+        assert!(config.inspect_match("com/moonsworth/lunar/Foo"));
+        assert!(!config.inspect_match("java/lang/String"));
+    }
+
+    #[test]
+    fn parses_keys_and_prefixes() {
+        let config = parse_config(
+            "inspect=net.minecraft.client|avq,show=net/minecraft/client/Minecraft,methods,dump=C:/tmp/classes",
+        );
+        assert_eq!(config.inspect, vec!["net/minecraft/client", "avq"]);
+        assert_eq!(config.show, vec!["net/minecraft/client/Minecraft"]);
+        assert!(!config.log_classes);
+        assert!(config.log_methods);
+        assert_eq!(config.dump, Some(PathBuf::from("C:/tmp/classes")));
+        assert!(config.inspect_match("net/minecraft/client/Minecraft"));
+        assert!(config.inspect_match("avq"));
+        assert!(!config.inspect_match("avx"));
+        assert!(config.show_match("net/minecraft/client/Minecraft"));
+        assert!(config.show_match("net/minecraft/client/Minecraft$1"));
+        assert!(!config.show_match("net/minecraft/client/Other"));
+
+        // log=all turns every inspected class into a shown class.
+        let all = parse_config("log=all");
+        assert!(all.log_classes && all.log_methods);
+        assert!(all.show_match("net/minecraft/client/Other"));
+    }
+
+    #[test]
+    fn quiet_flag_and_log_classes() {
+        let quiet = parse_config("quiet,dump=");
+        assert!(quiet.quiet);
+        assert!(quiet.dump.is_none());
+        let classes = parse_config("log=classes");
+        assert!(classes.log_classes && !classes.log_methods);
+        assert!(classes.show_match("net/minecraft/anything"));
+    }
+
+    #[test]
+    fn hooks_option() {
+        let chat_only = parse_config("hooks=chat");
+        assert!(chat_only.hooks.chat);
+        assert!(!chat_only.hooks.payload_in && !chat_only.hooks.payload_out && !chat_only.hooks.tick);
+        let none = parse_config("hooks=none");
+        assert!(!none.hooks.any());
+        let all = parse_config("hooks=all");
+        assert!(all.hooks.any() && all.hooks.tick);
+        // `|` and `+` separate names inside the value; `,` separates options.
+        let config = parse_config("hooks=chat|send|tick,dump=C:/tmp/d");
+        assert!(config.hooks.chat && config.hooks.payload_out && !config.hooks.payload_in && config.hooks.tick);
+        assert_eq!(config.dump, Some(PathBuf::from("C:/tmp/d")));
+    }
+
+    #[test]
+    fn state_option_enables_tick_hook() {
+        let off = parse_config("");
+        assert_eq!(off.state, None);
+        assert!(!off.hooks.tick, "tick stays off unless asked for or needed by state=");
+        assert!(off.hooks.chat && off.hooks.payload_in && off.hooks.payload_out);
+
+        let on = parse_config("state=C:/tmp/state.json");
+        assert_eq!(on.state, Some(PathBuf::from("C:/tmp/state.json")));
+        assert!(on.hooks.tick, "state= arms the tick hook automatically");
+        assert!(on.hooks.chat, "other default hooks stay on");
+
+        let none = parse_config("hooks=none,state=C:/tmp/s.json");
+        assert!(none.hooks.tick && !none.hooks.chat && !none.hooks.payload_in);
+        let empty = parse_config("state=");
+        assert_eq!(empty.state, None);
+    }
+
+    #[test]
+    fn hook_state_lookup_uses_method_address() {
+        let mut state = HookState::default();
+        state.breakpoints.insert(0x1000, HookKind::Chat);
+        assert_eq!(state.lookup(0x1000), Some(HookKind::Chat));
+        assert_eq!(state.lookup(0x2000), None);
+    }
+
+    #[test]
+    fn waypoint_options_and_short_name() {
+        let cfg = parse_config(
+            "waypoints=C:/tmp/wp.json,server=mp:astralmc.cc,world=world_nether,dimension=-1,hooks=chat",
+        );
+        assert_eq!(cfg.waypoints, Some(PathBuf::from("C:/tmp/wp.json")));
+        assert_eq!(cfg.server, "mp:astralmc.cc");
+        assert_eq!(cfg.world, "world_nether");
+        assert_eq!(cfg.dimension, -1);
+        assert_eq!(
+            parse_config("hooks=chat").waypoints, None,
+            "persistence stays off unless waypoints= is passed"
+        );
+        assert_eq!(short_name("  [F] Rally  "), "[F] Rally");
+        let long = "é".repeat(40);
+        let cut = short_name(&long);
+        assert!(cut.len() <= 64 && cut.is_char_boundary(cut.len()));
+        assert_eq!(short_name("plain"), "plain");
+    }
+}

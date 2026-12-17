@@ -1,0 +1,9 @@
+[package]
+name = "ojbs-core"
+version.workspace = true
+edition.workspace = true
+description = "Platform-free module registry, config, input and hotkey core for ojbs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

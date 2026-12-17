@@ -1,0 +1,312 @@
+//! Tiny software renderer for the overlay. Pixels are stored premultiplied as 0xAARRGGBB,
+//! which is byte order B,G,R,A in memory — exactly what UpdateLayeredWindow(ULW_ALPHA)
+//! expects, so the canvas can be memcpy'd straight into the DIB.
+
+use fontdue::{Font, FontSettings};
+
+const MAX_TEXT_PX: f32 = 256.0;
+
+pub struct Canvas {
+    width: u32,
+    height: u32,
+    pixels: Vec<u32>,
+    font: Font,
+}
+
+impl Canvas {
+    pub fn new(width: u32, height: u32, font_bytes: &[u8]) -> Result<Self, String> {
+        let font = Font::from_bytes(font_bytes, FontSettings::default())
+            .map_err(|e| format!("font parse failed: {e}"))?;
+        Ok(Self {
+            width,
+            height,
+            pixels: vec![0; width as usize * height as usize],
+            font,
+        })
+    }
+
+    pub fn width(&self) -> u32 {
+        self.width
+    }
+
+    pub fn height(&self) -> u32 {
+        self.height
+    }
+
+    pub fn pixels(&self) -> &[u32] {
+        &self.pixels
+    }
+
+    pub fn clear(&mut self) {
+        self.pixels.fill(0);
+    }
+
+    pub fn resize(&mut self, width: u32, height: u32) {
+        self.width = width;
+        self.height = height;
+        self.pixels.resize(width as usize * height as usize, 0);
+        self.pixels.fill(0);
+    }
+
+    // ----- text -----
+
+    fn line(&self, px: f32) -> (f32, f32) {
+        let px = px.clamp(1.0, MAX_TEXT_PX);
+        match self.font.horizontal_line_metrics(px) {
+            // fontdue reports descent as a negative value below the baseline.
+            Some(lm) => (lm.ascent, -lm.descent),
+            None => (px * 0.8, px * 0.2),
+        }
+    }
+
+    #[cfg(test)]
+    pub fn line_height(&self, px: f32) -> f32 {
+        let (a, d) = self.line(px);
+        a + d
+    }
+
+    pub fn text_width(&self, text: &str, px: f32) -> f32 {
+        let px = px.clamp(1.0, MAX_TEXT_PX);
+        text.chars()
+            .map(|c| self.font.metrics(c, px).advance_width)
+            .sum()
+    }
+
+    /// Draws text with the top of the line box at `top_y`. Returns the advance width.
+    pub fn draw_text(&mut self, x: f32, top_y: f32, text: &str, px: f32, color: [u8; 4]) -> f32 {
+        let px = px.clamp(1.0, MAX_TEXT_PX);
+        let (ascent, _descent) = self.line(px);
+        let baseline = top_y + ascent;
+        let mut pen = x;
+        for ch in text.chars() {
+            let (metrics, bitmap) = self.font.rasterize(ch, px);
+            if metrics.width > 0 && metrics.height > 0 {
+                let gx = (pen + metrics.xmin as f32).round() as i32;
+                let gy = (baseline - metrics.ymin as f32 - metrics.height as f32).round() as i32;
+                for row in 0..metrics.height {
+                    let cy = gy + row as i32;
+                    if cy < 0 || cy >= self.height as i32 {
+                        continue;
+                    }
+                    for col in 0..metrics.width {
+                        let cov = bitmap[row * metrics.width + col];
+                        if cov != 0 {
+                            self.blend(gx + col as i32, cy, color, cov as f32 / 255.0);
+                        }
+                    }
+                }
+            }
+            pen += metrics.advance_width;
+        }
+        pen - x
+    }
+
+    /// Draws text with its line box vertically centered on `cy`; left edge at `x`.
+    pub fn draw_text_vcenter(&mut self, x: f32, cy: f32, text: &str, px: f32, color: [u8; 4]) -> f32 {
+        let (a, d) = self.line(px);
+        let top = cy - (a + d) * 0.5;
+        self.draw_text(x, top, text, px, color)
+    }
+
+    /// Draws text vertically centered on `cy` and horizontally centered on `cx`.
+    pub fn draw_text_vcenter_centered(&mut self, cx: f32, cy: f32, text: &str, px: f32, color: [u8; 4]) -> f32 {
+        let w = self.text_width(text, px);
+        self.draw_text_vcenter(cx - w * 0.5, cy, text, px, color);
+        w
+    }
+
+    // ----- rectangles -----
+
+    pub fn fill_rounded_rect(&mut self, x: f32, y: f32, w: f32, h: f32, radius: f32, color: [u8; 4]) {
+        if w <= 0.0 || h <= 0.0 || color[3] == 0 {
+            return;
+        }
+        let x0 = (x.floor() as i32 - 1).max(0);
+        let y0 = (y.floor() as i32 - 1).max(0);
+        let x1 = ((x + w).ceil() as i32 + 1).min(self.width as i32);
+        let y1 = ((y + h).ceil() as i32 + 1).min(self.height as i32);
+        for py in y0..y1 {
+            for px in x0..x1 {
+                let cov = rrect_coverage(px as f32 + 0.5, py as f32 + 0.5, x, y, w, h, radius);
+                if cov > 0.0 {
+                    self.blend(px, py, color, cov);
+                }
+            }
+        }
+    }
+
+    /// Border drawn inside the rounded rect edge.
+    pub fn stroke_rounded_rect(
+        &mut self,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        radius: f32,
+        thickness: f32,
+        color: [u8; 4],
+    ) {
+        if w <= 0.0 || h <= 0.0 || thickness <= 0.0 || color[3] == 0 {
+            return;
+        }
+        let t = thickness.min(w * 0.5).min(h * 0.5);
+        let x0 = (x.floor() as i32 - 1).max(0);
+        let y0 = (y.floor() as i32 - 1).max(0);
+        let x1 = ((x + w).ceil() as i32 + 1).min(self.width as i32);
+        let y1 = ((y + h).ceil() as i32 + 1).min(self.height as i32);
+        for py in y0..y1 {
+            for px in x0..x1 {
+                let fx = px as f32 + 0.5;
+                let fy = py as f32 + 0.5;
+                let outer = rrect_coverage(fx, fy, x, y, w, h, radius);
+                if outer <= 0.0 {
+                    continue;
+                }
+                let inner = rrect_coverage(
+                    fx,
+                    fy,
+                    x + t,
+                    y + t,
+                    w - 2.0 * t,
+                    h - 2.0 * t,
+                    (radius - t).max(0.0),
+                );
+                let cov = (outer - inner).max(0.0);
+                if cov > 0.0 {
+                    self.blend(px, py, color, cov);
+                }
+            }
+        }
+    }
+
+    // ----- compositing -----
+
+    fn blend(&mut self, x: i32, y: i32, color: [u8; 4], cov: f32) {
+        if x < 0 || y < 0 || x >= self.width as i32 || y >= self.height as i32 {
+            return;
+        }
+        let cov = cov.clamp(0.0, 1.0);
+        if cov <= 0.0 {
+            return;
+        }
+        let a_f = (color[3] as f32 / 255.0) * cov;
+        let s_a = a_f * 255.0;
+        let s_r = color[0] as f32 * a_f;
+        let s_g = color[1] as f32 * a_f;
+        let s_b = color[2] as f32 * a_f;
+        let inv = 1.0 - a_f;
+
+        let idx = (y as u32 * self.width + x as u32) as usize;
+        let d = self.pixels[idx];
+        let d_a = ((d >> 24) & 0xff) as f32;
+        let d_r = ((d >> 16) & 0xff) as f32;
+        let d_g = ((d >> 8) & 0xff) as f32;
+        let d_b = (d & 0xff) as f32;
+
+        let o_a = (s_a + d_a * inv).min(255.0).round() as u32;
+        // Clamp channels to alpha to keep the premultiplied invariant (c <= a).
+        let o_r = (s_r + d_r * inv).min(255.0).round().min(o_a as f32) as u32;
+        let o_g = (s_g + d_g * inv).min(255.0).round().min(o_a as f32) as u32;
+        let o_b = (s_b + d_b * inv).min(255.0).round().min(o_a as f32) as u32;
+        self.pixels[idx] = (o_a << 24) | (o_r << 16) | (o_g << 8) | o_b;
+    }
+}
+
+/// Coverage (0..1) of a rounded rectangle at pixel center (px, py), using a signed
+/// distance with a one-pixel antialias band.
+fn rrect_coverage(px: f32, py: f32, x: f32, y: f32, w: f32, h: f32, radius: f32) -> f32 {
+    if w <= 0.0 || h <= 0.0 {
+        return 0.0;
+    }
+    let r = radius.clamp(0.0, w * 0.5).min(h * 0.5);
+    let cx = x + w * 0.5;
+    let cy = y + h * 0.5;
+    let qx = (px - cx).abs() - (w * 0.5 - r);
+    let qy = (py - cy).abs() - (h * 0.5 - r);
+    let dx = qx.max(0.0);
+    let dy = qy.max(0.0);
+    let dist = (dx * dx + dy * dy).sqrt() + qx.max(qy).min(0.0) - r;
+    (0.5 - dist).clamp(0.0, 1.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn font_bytes() -> Vec<u8> {
+        let candidates = [
+            r"C:\Windows\Fonts\consolab.ttf",
+            r"C:\Windows\Fonts\segoeuib.ttf",
+            r"C:\Windows\Fonts\segoeui.ttf",
+        ];
+        for path in candidates {
+            if let Ok(bytes) = std::fs::read(path) {
+                return bytes;
+            }
+        }
+        panic!("no system font found for canvas tests");
+    }
+
+    #[test]
+    fn fill_sets_premultiplied_pixels_and_antialiases_corners() {
+        let mut c = Canvas::new(40, 40, &font_bytes()).unwrap();
+        c.fill_rounded_rect(4.0, 4.0, 32.0, 32.0, 8.0, [200, 100, 50, 255]);
+        // Center: fully opaque source color.
+        let center = c.pixels()[20 * 40 + 20];
+        assert_eq!(center, 0xFFC86432);
+        // Outside the rounded corner stays transparent.
+        assert_eq!(c.pixels()[4 * 40 + 4], 0);
+        // A pixel straddling the corner arc is partially covered.
+        let arc = c.pixels()[6 * 40 + 6];
+        let arc_a = (arc >> 24) & 0xff;
+        assert!(arc_a > 0 && arc_a < 255, "corner arc alpha {arc_a} should be partial");
+        // Premultiplied invariant on every pixel.
+        for &p in c.pixels() {
+            let (a, r, g, b) = ((p >> 24) & 0xff, (p >> 16) & 0xff, (p >> 8) & 0xff, p & 0xff);
+            assert!(r <= a && g <= a && b <= a);
+        }
+    }
+
+    #[test]
+    fn translucent_fill_blends_source_over() {
+        let mut c = Canvas::new(8, 8, &font_bytes()).unwrap();
+        c.fill_rounded_rect(0.0, 0.0, 8.0, 8.0, 0.0, [255, 0, 0, 255]);
+        c.fill_rounded_rect(0.0, 0.0, 8.0, 8.0, 0.0, [0, 0, 255, 128]);
+        let p = c.pixels()[0];
+        let (a, r, _g, b) = ((p >> 24) & 0xff, (p >> 16) & 0xff, (p >> 8) & 0xff, p & 0xff);
+        assert_eq!(a, 255);
+        assert!(r > 100 && r < 140, "red should be halved, got {r}");
+        assert!(b > 110 && b < 150, "blue should be ~half, got {b}");
+    }
+
+    #[test]
+    fn clipped_draws_do_not_panic() {
+        let mut c = Canvas::new(16, 16, &font_bytes()).unwrap();
+        c.fill_rounded_rect(-30.0, -30.0, 20.0, 20.0, 4.0, [255; 4]);
+        c.fill_rounded_rect(10.0, 10.0, 100.0, 100.0, 4.0, [255; 4]);
+        c.stroke_rounded_rect(-5.0, -5.0, 40.0, 40.0, 6.0, 2.0, [255; 4]);
+        c.draw_text(-10.0, -10.0, "clipped", 14.0, [255; 4]);
+        c.draw_text(12.0, 12.0, "clipped too", 20.0, [255; 4]);
+        c.draw_text_vcenter_centered(8.0, 8.0, "x", 12.0, [255; 4]);
+    }
+
+    #[test]
+    fn text_advances_and_marks_pixels() {
+        let mut c = Canvas::new(200, 60, &font_bytes()).unwrap();
+        let w = c.draw_text(4.0, 4.0, "ojbs 123", 20.0, [255, 255, 255, 255]);
+        assert!(w > 20.0 && w < 160.0, "unexpected text width {w}");
+        assert!(c.pixels().iter().any(|&p| p != 0), "text drew nothing");
+        assert!(c.text_width("ojbs 123", 20.0) > 0.0);
+        assert!(c.line_height(20.0) > 15.0);
+    }
+
+    #[test]
+    fn resize_clears_and_keeps_size() {
+        let mut c = Canvas::new(10, 10, &font_bytes()).unwrap();
+        c.fill_rounded_rect(0.0, 0.0, 10.0, 10.0, 0.0, [255; 4]);
+        c.resize(30, 20);
+        assert_eq!((c.width(), c.height()), (30, 20));
+        assert_eq!(c.pixels().len(), 600);
+        assert!(c.pixels().iter().all(|&p| p == 0));
+    }
+}

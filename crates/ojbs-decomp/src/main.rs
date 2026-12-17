@@ -1,0 +1,380 @@
+//! `ojbs-decomp` — command line front end for the JVM decompiler.
+//!
+//! ```text
+//! ojbs-decomp list   <jar> [--filter S] [--limit N]
+//! ojbs-decomp stat   <jar>
+//! ojbs-decomp verify <jar>
+//! ojbs-decomp dump   <jar> <class> [--no-insns]
+//! ojbs-decomp json   <jar> [--filter S] [--limit N] [--insns] [-o FILE]
+//! ojbs-decomp gen    <jar> --out DIR [--filter S] [--limit N]
+//! ojbs-decomp types  <descriptor>
+//! ```
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use ojbs_decomp::classfile::ClassFile;
+use ojbs_decomp::emit;
+use ojbs_decomp::zip::ZipArchive;
+
+fn main() -> ExitCode {
+    match run(std::env::args().skip(1).collect()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(message) => {
+            eprintln!("ojbs-decomp: {message}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+struct Args {
+    positional: Vec<String>,
+    flags: BTreeMap<String, String>,
+}
+
+impl Args {
+    fn parse(raw: Vec<String>) -> Result<Self, String> {
+        let mut positional = Vec::new();
+        let mut flags = BTreeMap::new();
+        let mut iter = raw.into_iter();
+        while let Some(arg) = iter.next() {
+            if let Some(name) = arg.strip_prefix("--") {
+                if name == "insns" || name == "no-insns" {
+                    flags.insert(name.to_string(), "true".to_string());
+                    continue;
+                }
+                let value = iter
+                    .next()
+                    .ok_or_else(|| format!("--{name} needs a value"))?;
+                flags.insert(name.to_string(), value);
+            } else {
+                positional.push(arg);
+            }
+        }
+        Ok(Self { positional, flags })
+    }
+
+    fn flag(&self, name: &str) -> bool {
+        self.flags.contains_key(name)
+    }
+
+    fn value(&self, name: &str) -> Option<&str> {
+        self.flags.get(name).map(String::as_str)
+    }
+
+    fn limit(&self) -> Option<usize> {
+        self.value("limit").and_then(|v| v.parse().ok())
+    }
+}
+
+fn run(raw: Vec<String>) -> Result<(), String> {
+    let args = Args::parse(raw)?;
+    let Some(command) = args.positional.first().cloned() else {
+        return Err(usage());
+    };
+    let Some(jar_path) = args.positional.get(1).cloned() else {
+        return Err(usage());
+    };
+    let path = PathBuf::from(&jar_path);
+
+    match command.as_str() {
+        "list" => list(&path, &args),
+        "stat" => stat(&path, &args),
+        "verify" => verify(&path),
+        "dump" => dump(&path, &args),
+        "json" => json(&path, &args),
+        "gen" => gen(&path, &args),
+        "types" => {
+            let descriptor = args
+                .positional
+                .get(1)
+                .ok_or_else(|| "types needs a descriptor".to_string())?;
+            println!("field: {}", emit::descriptor_to_rust(descriptor));
+            let (args, ret) = emit::method_types_rust(descriptor);
+            println!("method: ({}) -> {ret}", args.join(", "));
+            println!("java: {}", emit::descriptor_to_java(descriptor));
+            Ok(())
+        }
+        other => Err(format!("unknown command {other}\n{}", usage())),
+    }
+}
+
+fn usage() -> String {
+    "usage:
+  ojbs-decomp list   <jar> [--filter S] [--limit N]
+  ojbs-decomp stat   <jar>
+  ojbs-decomp verify <jar>
+  ojbs-decomp dump   <jar> <class> [--no-insns]
+  ojbs-decomp json   <jar> [--filter S] [--limit N] [--insns] [-o FILE]
+  ojbs-decomp gen    <jar> --out DIR [--filter S] [--limit N]
+  ojbs-decomp types  <descriptor>"
+        .to_string()
+}
+
+fn matches(name: &str, args: &Args) -> bool {
+    match args.value("filter") {
+        Some(filter) => name.contains(filter),
+        None => true,
+    }
+}
+
+fn list(path: &Path, args: &Args) -> Result<(), String> {
+    let archive = ZipArchive::open(path).map_err(|e| e.to_string())?;
+    let mut shown = 0usize;
+    let limit = args.limit().unwrap_or(usize::MAX);
+    for entry in archive.entries() {
+        let Some(name) = entry.class_name() else {
+            continue;
+        };
+        if !matches(&name, args) {
+            continue;
+        }
+        if shown >= limit {
+            break;
+        }
+        println!("{name}  ({} bytes)", entry.uncompressed_size);
+        shown += 1;
+    }
+    eprintln!("{shown} classes shown of {}", archive.len());
+    Ok(())
+}
+
+fn stat(path: &Path, args: &Args) -> Result<(), String> {
+    let mut archive = ZipArchive::open(path).map_err(|e| e.to_string())?;
+    let entries = archive.entries().to_vec();
+    let class_count = entries.iter().filter(|e| e.is_class()).count();
+    let mut total_bytes = 0u64;
+    let mut packages: BTreeMap<String, usize> = BTreeMap::new();
+    let mut failed = 0usize;
+    let mut methods = 0usize;
+    let mut instructions = 0usize;
+    let mut fields = 0usize;
+    let mut limit = args.limit().unwrap_or(usize::MAX);
+
+    for (index, entry) in entries.iter().enumerate() {
+        if !entry.is_class() {
+            continue;
+        }
+        if limit == 0 {
+            break;
+        }
+        limit -= 1;
+        total_bytes += entry.uncompressed_size;
+        let data = archive.read_index(index).map_err(|e| e.to_string())?;
+        match ClassFile::parse(&data) {
+            Ok(class) => {
+                *packages.entry(class.package().to_string()).or_insert(0) += 1;
+                methods += class.methods.len();
+                fields += class.fields.len();
+                instructions += class.instruction_count();
+            }
+            Err(_) => failed += 1,
+        }
+    }
+
+    println!("archive     {}", path.display());
+    println!("members     {}", entries.len());
+    println!("classes     {class_count} ({total_bytes} uncompressed bytes)");
+    println!("parse fails {failed}");
+    println!("fields      {fields}");
+    println!("methods     {methods}");
+    println!("insns       {instructions}");
+    println!("packages    {}", packages.len());
+    let mut top: Vec<(&String, &usize)> = packages.iter().collect();
+    top.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
+    for (package, count) in top.into_iter().take(15) {
+        let label = if package.is_empty() { "<default>" } else { package };
+        println!("  {count:6}  {label}");
+    }
+    Ok(())
+}
+
+fn verify(path: &Path) -> Result<(), String> {
+    let mut archive = ZipArchive::open(path).map_err(|e| e.to_string())?;
+    let entries = archive.entries().to_vec();
+    let mut ok = 0usize;
+    let mut bad = Vec::new();
+    for (index, entry) in entries.iter().enumerate() {
+        if !entry.is_class() {
+            continue;
+        }
+        match archive
+            .read_index(index)
+            .map_err(|e| e.to_string())
+            .and_then(|data| ClassFile::parse(&data).map_err(|e| e.to_string()))
+        {
+            Ok(_) => ok += 1,
+            Err(message) => bad.push(format!("{}: {message}", entry.name)),
+        }
+    }
+    for line in &bad {
+        println!("FAIL {line}");
+    }
+    println!("{ok} classes parsed, {} failed", bad.len());
+    if bad.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("{} classes failed to parse", bad.len()))
+    }
+}
+
+fn load_class(path: &Path, name: &str) -> Result<ClassFile, String> {
+    let mut archive = ZipArchive::open(path).map_err(|e| e.to_string())?;
+    let internal = name.replace('.', "/");
+    let candidates = [format!("{internal}.class"), format!("{name}.class")];
+    for candidate in candidates {
+        if archive.find(&candidate).is_some() {
+            let data = archive.read_named(&candidate).map_err(|e| e.to_string())?;
+            return ClassFile::parse(&data).map_err(|e| e.to_string());
+        }
+    }
+    // Fall back to suffix matching so an obfuscated package can be addressed by tail.
+    let entries = archive.entries().to_vec();
+    let needle = format!("{internal}.class");
+    let hit = entries
+        .iter()
+        .position(|e| e.name == needle || e.name.ends_with(&format!("/{needle}")));
+    let Some(index) = hit else {
+        return Err(format!("class {name} not found in {}", path.display()));
+    };
+    let data = archive.read_index(index).map_err(|e| e.to_string())?;
+    ClassFile::parse(&data).map_err(|e| e.to_string())
+}
+
+fn dump(path: &Path, args: &Args) -> Result<(), String> {
+    let name = args
+        .positional
+        .get(2)
+        .ok_or_else(|| "dump needs a class name".to_string())?;
+    let class = load_class(path, name)?;
+    let text = emit::disassemble(&class);
+    if args.flag("no-insns") {
+        // The header and member lists are the useful part for a quick look.
+        for line in text.lines() {
+            if line.starts_with("      ") && !line.contains("catch ") && !line.contains("line ") {
+                continue;
+            }
+            println!("{line}");
+        }
+    } else {
+        print!("{text}");
+    }
+    Ok(())
+}
+
+fn json(path: &Path, args: &Args) -> Result<(), String> {
+    let mut archive = ZipArchive::open(path).map_err(|e| e.to_string())?;
+    let entries = archive.entries().to_vec();
+    let mut out = String::from("[\n");
+    let mut written = 0usize;
+    let limit = args.limit().unwrap_or(usize::MAX);
+    let include_insns = args.flag("insns");
+    let mut first = true;
+    for (index, entry) in entries.iter().enumerate() {
+        let Some(name) = entry.class_name() else {
+            continue;
+        };
+        if !matches(&name, args) {
+            continue;
+        }
+        if written >= limit {
+            break;
+        }
+        let data = archive.read_index(index).map_err(|e| e.to_string())?;
+        let class = ClassFile::parse(&data).map_err(|e| e.to_string())?;
+        if !first {
+            out.push_str(",\n");
+        }
+        out.push_str("  ");
+        out.push_str(&emit::class_to_json(&class, include_insns));
+        first = false;
+        written += 1;
+    }
+    out.push_str("\n]\n");
+
+    match args.value("-o") {
+        Some(file) => {
+            fs::write(file, out).map_err(|e| format!("{file}: {e}"))?;
+            eprintln!("wrote {file} ({written} classes)");
+        }
+        None => print!("{out}"),
+    }
+    Ok(())
+}
+
+fn gen(path: &Path, args: &Args) -> Result<(), String> {
+    let out_dir = args
+        .value("out")
+        .ok_or_else(|| "gen needs --out DIR".to_string())?;
+    let out_dir = PathBuf::from(out_dir);
+    fs::create_dir_all(&out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))?;
+
+    let mut archive = ZipArchive::open(path).map_err(|e| e.to_string())?;
+    let entries = archive.entries().to_vec();
+    let limit = args.limit().unwrap_or(usize::MAX);
+    let mut modules: Vec<(String, String)> = Vec::new();
+    let mut taken: BTreeMap<String, usize> = BTreeMap::new();
+    let mut written = 0usize;
+    let mut failed = 0usize;
+
+    for (index, entry) in entries.iter().enumerate() {
+        let Some(name) = entry.class_name() else {
+            continue;
+        };
+        if !matches(&name, args) {
+            continue;
+        }
+        if written >= limit {
+            break;
+        }
+        let data = match archive.read_index(index) {
+            Ok(data) => data,
+            Err(_) => {
+                failed += 1;
+                continue;
+            }
+        };
+        let class = match ClassFile::parse(&data) {
+            Ok(class) => class,
+            Err(_) => {
+                failed += 1;
+                continue;
+            }
+        };
+        let base = emit::sanitize_ident(&class.name.replace('.', "_"));
+        let counter = taken.entry(base.clone()).or_insert(0);
+        let module = if *counter == 0 {
+            base.clone()
+        } else {
+            format!("{base}_{counter}")
+        };
+        *counter += 1;
+
+        let source = emit::class_to_rust(&class);
+        let file = out_dir.join(format!("{module}.rs"));
+        fs::write(&file, source).map_err(|e| format!("{}: {e}", file.display()))?;
+        modules.push((module, class.name.clone()));
+        written += 1;
+    }
+
+    let model = out_dir.join("model.rs");
+    fs::write(&model, emit::MODEL_RS).map_err(|e| format!("{}: {e}", model.display()))?;
+    let index_file = out_dir.join("mod.rs");
+    fs::write(&index_file, emit::index_rs(&modules))
+        .map_err(|e| format!("{}: {e}", index_file.display()))?;
+    let manifest = out_dir.join("manifest.json");
+    fs::write(&manifest, emit::manifest_json(&modules))
+        .map_err(|e| format!("{}: {e}", manifest.display()))?;
+
+    println!(
+        "wrote {written} class modules, {} parse failures, to {}",
+        failed,
+        out_dir.display()
+    );
+    let mut stdout = std::io::stdout();
+    let _ = stdout.flush();
+    Ok(())
+}

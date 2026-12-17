@@ -1,0 +1,884 @@
+//! HUD module drawing. Every module reads its state from the config and the input tracker;
+//! positions are resolved against the game client area with anchor + inward offsets.
+
+use std::time::Instant;
+
+use ojbs_core::{
+    format_clock, Anchor, Config, GameState, InputState, LocalTime, ModuleConfig, MouseButton, Theme,
+};
+
+use crate::canvas::Canvas;
+
+/// Virtual keys rendered by the keystrokes module.
+const VK_W: u16 = 0x57;
+const VK_A: u16 = 0x41;
+const VK_S: u16 = 0x53;
+const VK_D: u16 = 0x44;
+const VK_SPACE: u16 = 0x20;
+
+/// Fixed draw order (back to front).
+#[allow(clippy::too_many_arguments)]
+pub fn render(
+    canvas: &mut Canvas,
+    cfg: &Config,
+    input: &mut InputState,
+    now: Instant,
+    local: LocalTime,
+    state: Option<&GameState>,
+    playtime_secs: u64,
+) {
+    canvas.clear();
+    let s = cfg.hud.scale.clamp(0.5, 4.0);
+    draw_watermark(canvas, cfg, s);
+    draw_clock(canvas, cfg, s, local);
+    draw_cps(canvas, cfg, input, now, s);
+    draw_keystrokes(canvas, cfg, input, now, s);
+    draw_coordinates(canvas, cfg, state, s);
+    draw_direction(canvas, cfg, state, s);
+    draw_fps(canvas, cfg, state, s);
+    draw_ping(canvas, cfg, state, s);
+    draw_armor_status(canvas, cfg, state, s);
+    draw_potion_effects(canvas, cfg, state, s);
+    draw_saturation(canvas, cfg, state, s);
+    draw_potion_counter(canvas, cfg, state, s);
+    draw_day_counter(canvas, cfg, state, s);
+    draw_server_address(canvas, cfg, state, s);
+    draw_memory(canvas, cfg, state, s);
+    draw_playtime(canvas, cfg, state, s, playtime_secs);
+}
+
+fn enabled_module<'a>(cfg: &'a Config, id: &str) -> Option<&'a ModuleConfig> {
+    let m = cfg.module(id)?;
+    m.enabled.then_some(m)
+}
+
+fn resolve_position(m: &ModuleConfig, w: f32, h: f32, cw: f32, ch: f32) -> (f32, f32) {
+    let dx = m.dx as f32;
+    let dy = m.dy as f32;
+    match m.anchor {
+        Anchor::TopLeft => (dx, dy),
+        Anchor::TopRight => (cw - dx - w, dy),
+        Anchor::BottomLeft => (dx, ch - dy - h),
+        Anchor::BottomRight => (cw - dx - w, ch - dy - h),
+        Anchor::Center => ((cw - w) * 0.5 + dx, (ch - h) * 0.5 + dy),
+    }
+}
+
+fn draw_watermark(canvas: &mut Canvas, cfg: &Config, s: f32) {
+    let Some(m) = enabled_module(cfg, "watermark") else {
+        return;
+    };
+    let theme = &cfg.hud.theme;
+    let text = m.option_str("text").unwrap_or("ojbs");
+    let brand_px = 15.0 * s;
+    let sub_px = 11.0 * s;
+    let pad = 9.0 * s;
+    let h = 28.0 * s;
+    let brand_w = canvas.text_width(text, brand_px);
+    let sub_text = " rust";
+    let sub_w = canvas.text_width(sub_text, sub_px);
+    let w = pad * 2.0 + 3.0 * s + brand_w + sub_w;
+    let cw = canvas.width() as f32;
+    let ch = canvas.height() as f32;
+    let (x, y) = resolve_position(m, w, h, cw, ch);
+
+    canvas.fill_rounded_rect(x, y, w, h, 7.0 * s, theme.panel);
+    canvas.stroke_rounded_rect(x, y, w, h, 7.0 * s, 1.0, theme.border);
+    canvas.fill_rounded_rect(
+        x + 4.0 * s,
+        y + 6.0 * s,
+        2.5 * s,
+        h - 12.0 * s,
+        1.25 * s,
+        theme.accent,
+    );
+
+    let cy = y + h * 0.5;
+    let mut cx = x + pad + 3.0 * s;
+    cx += canvas.draw_text_vcenter(cx, cy, text, brand_px, theme.text);
+    canvas.draw_text_vcenter(cx, cy + 0.5 * s, sub_text, sub_px, theme.text_dim);
+}
+
+fn draw_clock(canvas: &mut Canvas, cfg: &Config, s: f32, local: LocalTime) {
+    let Some(m) = enabled_module(cfg, "clock") else {
+        return;
+    };
+    let theme = &cfg.hud.theme;
+    let use_24h = m.option_bool("use24h").unwrap_or(false);
+    let text = format_clock(local, use_24h);
+    let px = 13.0 * s;
+    let pad_x = 9.0 * s;
+    let h = 24.0 * s;
+    let w = canvas.text_width(&text, px) + pad_x * 2.0;
+    let cw = canvas.width() as f32;
+    let ch = canvas.height() as f32;
+    let (x, y) = resolve_position(m, w, h, cw, ch);
+
+    canvas.fill_rounded_rect(x, y, w, h, 6.0 * s, theme.panel);
+    canvas.stroke_rounded_rect(x, y, w, h, 6.0 * s, 1.0, theme.border);
+    canvas.draw_text_vcenter_centered(x + w * 0.5, y + h * 0.5, &text, px, theme.text);
+}
+
+fn draw_cps(
+    canvas: &mut Canvas,
+    cfg: &Config,
+    input: &mut InputState,
+    now: Instant,
+    s: f32,
+) {
+    let Some(m) = enabled_module(cfg, "cps") else {
+        return;
+    };
+    let theme = &cfg.hud.theme;
+    let (left, right) = input.cps_values(now);
+
+    let label_px = 10.5 * s;
+    let value_px = 13.0 * s;
+    let pad = 9.0 * s;
+    let gap = 7.0 * s;
+    let h = 24.0 * s;
+
+    let label = "CPS";
+    let left_text = format!("L {left:>2}");
+    let right_text = format!("R {right:>2}");
+    let content_w = canvas.text_width(label, label_px)
+        + gap
+        + canvas.text_width(&left_text, value_px)
+        + gap
+        + canvas.text_width(&right_text, value_px);
+    let w = pad * 2.0 + content_w;
+    let cw = canvas.width() as f32;
+    let ch = canvas.height() as f32;
+    let (x, y) = resolve_position(m, w, h, cw, ch);
+
+    canvas.fill_rounded_rect(x, y, w, h, 6.0 * s, theme.panel);
+    canvas.stroke_rounded_rect(x, y, w, h, 6.0 * s, 1.0, theme.border);
+
+    let cy = y + h * 0.5;
+    let mut cx = x + pad;
+    cx += canvas.draw_text_vcenter(cx, cy, label, label_px, theme.text_dim);
+    cx += gap;
+    let left_color = if left > 0 { theme.accent } else { theme.text };
+    cx += canvas.draw_text_vcenter(cx, cy, &left_text, value_px, left_color);
+    cx += gap;
+    let right_color = if right > 0 { theme.accent } else { theme.text };
+    canvas.draw_text_vcenter(cx, cy, &right_text, value_px, right_color);
+}
+
+fn draw_keystrokes(
+    canvas: &mut Canvas,
+    cfg: &Config,
+    input: &mut InputState,
+    now: Instant,
+    s: f32,
+) {
+    let Some(m) = enabled_module(cfg, "keystrokes") else {
+        return;
+    };
+    let theme = &cfg.hud.theme;
+    let (left_cps, right_cps) = input.cps_values(now);
+
+    let b = 24.0 * s;
+    let gap = 4.0 * s;
+    let radius = 5.0 * s;
+    let grid_w = b * 3.0 + gap * 2.0;
+    let space_h = 20.0 * s;
+    let total_h = b * 3.0 + space_h + gap * 3.0;
+    let cw = canvas.width() as f32;
+    let ch = canvas.height() as f32;
+    let (x, y) = resolve_position(m, grid_w, total_h, cw, ch);
+
+    let col = |i: f32| x + i * (b + gap);
+    let row = |i: f32| y + i * (b + gap);
+
+    // Row 0: W
+    draw_key(
+        canvas, theme, col(1.0), row(0.0), b, b, radius, input.key_held(VK_W), "W", None, b,
+    );
+    // Row 1: A S D
+    draw_key(canvas, theme, col(0.0), row(1.0), b, b, radius, input.key_held(VK_A), "A", None, b);
+    draw_key(canvas, theme, col(1.0), row(1.0), b, b, radius, input.key_held(VK_S), "S", None, b);
+    draw_key(canvas, theme, col(2.0), row(1.0), b, b, radius, input.key_held(VK_D), "D", None, b);
+    // Row 2: LMB / RMB with live CPS
+    let half_w = (grid_w - gap) * 0.5;
+    draw_key(
+        canvas,
+        theme,
+        x,
+        row(2.0),
+        half_w,
+        b,
+        radius,
+        input.mouse_held(MouseButton::Left),
+        "LMB",
+        Some(&format!("{left_cps} cps")),
+        b,
+    );
+    draw_key(
+        canvas,
+        theme,
+        x + half_w + gap,
+        row(2.0),
+        half_w,
+        b,
+        radius,
+        input.mouse_held(MouseButton::Right),
+        "RMB",
+        Some(&format!("{right_cps} cps")),
+        b,
+    );
+    // Row 3: space bar
+    draw_key(
+        canvas,
+        theme,
+        x,
+        row(3.0),
+        grid_w,
+        space_h,
+        radius,
+        input.key_held(VK_SPACE),
+        "SPACE",
+        None,
+        b,
+    );
+}
+
+/// Compass facing for a Minecraft yaw (0 = south/+Z, 90 = west/-X, +/-180 = north, -90 = east).
+pub fn compass_direction(yaw: f32) -> &'static str {
+    let sector = ((yaw / 90.0).round() as i32).rem_euclid(4);
+    ["S", "W", "N", "E"][sector as usize]
+}
+
+/// `XYZ 123, 64, -987` using floor for the block the player stands in.
+pub fn format_xyz(state: &GameState, labels: bool) -> String {
+    let x = state.x.floor() as i64;
+    let y = state.y.floor() as i64;
+    let z = state.z.floor() as i64;
+    if labels {
+        format!("XYZ {x}, {y}, {z}")
+    } else {
+        format!("{x}, {y}, {z}")
+    }
+}
+
+/// Draw a single-line status panel for `m` with the given text.
+fn draw_status_panel(canvas: &mut Canvas, theme: &Theme, m: &ModuleConfig, text: &str, s: f32) {
+    let px = 13.0 * s;
+    let pad_x = 9.0 * s;
+    let h = 24.0 * s;
+    let w = canvas.text_width(text, px) + pad_x * 2.0;
+    let cw = canvas.width() as f32;
+    let ch = canvas.height() as f32;
+    let (x, y) = resolve_position(m, w, h, cw, ch);
+    if m.option_bool("background").unwrap_or(true) {
+        canvas.fill_rounded_rect(x, y, w, h, 6.0 * s, theme.panel);
+        canvas.stroke_rounded_rect(x, y, w, h, 6.0 * s, 1.0, theme.border);
+    }
+    canvas.draw_text_vcenter_centered(x + w * 0.5, y + h * 0.5, text, px, theme.text);
+}
+
+fn draw_coordinates(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, s: f32) {
+    let Some(m) = enabled_module(cfg, "coordinates") else {
+        return;
+    };
+    let Some(state) = state.filter(|st| st.in_game) else {
+        return;
+    };
+    let labels = m.option_bool("labels").unwrap_or(true);
+    let text = format_xyz(state, labels);
+    draw_status_panel(canvas, &cfg.hud.theme, m, &text, s);
+}
+
+fn draw_direction(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, s: f32) {
+    let Some(m) = enabled_module(cfg, "direction") else {
+        return;
+    };
+    let Some(state) = state.filter(|st| st.in_game) else {
+        return;
+    };
+    let facing = compass_direction(state.yaw);
+    let text = format!("Facing {facing}  yaw {:.1} pitch {:.1}", state.yaw, state.pitch);
+    draw_status_panel(canvas, &cfg.hud.theme, m, &text, s);
+}
+
+fn draw_fps(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, s: f32) {
+    let Some(m) = enabled_module(cfg, "fps") else {
+        return;
+    };
+    let Some(state) = state else {
+        return;
+    };
+    let text = format!("FPS {}", state.fps);
+    draw_status_panel(canvas, &cfg.hud.theme, m, &text, s);
+}
+
+fn draw_ping(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, s: f32) {
+    let Some(m) = enabled_module(cfg, "ping") else {
+        return;
+    };
+    let Some(state) = state else {
+        return;
+    };
+    let text = if state.ping >= 0 {
+        format!("Ping {} ms", state.ping)
+    } else {
+        "Ping --".to_string()
+    };
+    draw_status_panel(canvas, &cfg.hud.theme, m, &text, s);
+}
+
+fn draw_armor_status(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, s: f32) {
+    let Some(m) = enabled_module(cfg, "armor-status") else {
+        return;
+    };
+    let Some(state) = state.filter(|st| st.in_game) else {
+        return;
+    };
+    let pct = (state.armor.clamp(0.0, 1.0) * 100.0).round() as i32;
+    let text = format!("Armor {pct}%");
+    draw_status_panel(canvas, &cfg.hud.theme, m, &text, s);
+}
+
+/// `H:MM:SS` for a playtime in seconds (hours are not truncated at 24).
+pub fn format_playtime(secs: u64) -> String {
+    format!(
+        "{}:{:02}:{:02}",
+        secs / 3600,
+        (secs % 3600) / 60,
+        secs % 60
+    )
+}
+
+fn draw_saturation(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, s: f32) {
+    let Some(m) = enabled_module(cfg, "saturation") else {
+        return;
+    };
+    let Some(state) = state.filter(|st| st.in_game) else {
+        return;
+    };
+    let text = format!("Saturation {:.1}  Food {:.0}", state.saturation, state.food);
+    draw_status_panel(canvas, &cfg.hud.theme, m, &text, s);
+}
+
+fn draw_potion_counter(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, s: f32) {
+    let Some(m) = enabled_module(cfg, "potion-counter") else {
+        return;
+    };
+    let Some(state) = state.filter(|st| st.in_game) else {
+        return;
+    };
+    let text = format!("Potions {}", state.effects.len());
+    draw_status_panel(canvas, &cfg.hud.theme, m, &text, s);
+}
+
+fn draw_day_counter(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, s: f32) {
+    let Some(m) = enabled_module(cfg, "day-counter") else {
+        return;
+    };
+    let Some(state) = state.filter(|st| st.in_game) else {
+        return;
+    };
+    let text = format!("Day {}", state.day.max(1));
+    draw_status_panel(canvas, &cfg.hud.theme, m, &text, s);
+}
+
+fn draw_server_address(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, s: f32) {
+    let Some(m) = enabled_module(cfg, "server-address") else {
+        return;
+    };
+    let Some(state) = state.filter(|st| st.in_game && !st.server.is_empty()) else {
+        return;
+    };
+    let text = format!("Server {}", state.server);
+    draw_status_panel(canvas, &cfg.hud.theme, m, &text, s);
+}
+
+fn draw_memory(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, s: f32) {
+    let Some(m) = enabled_module(cfg, "memory") else {
+        return;
+    };
+    let Some(state) = state.filter(|st| st.memory_total_mb > 0) else {
+        return;
+    };
+    let used = state.memory_used_mb.min(state.memory_total_mb);
+    let text = format!("Mem {} / {} MB", used, state.memory_total_mb);
+    draw_status_panel(canvas, &cfg.hud.theme, m, &text, s);
+}
+
+fn draw_playtime(
+    canvas: &mut Canvas,
+    cfg: &Config,
+    state: Option<&GameState>,
+    s: f32,
+    playtime_secs: u64,
+) {
+    let Some(m) = enabled_module(cfg, "playtime") else {
+        return;
+    };
+    let Some(_state) = state.filter(|st| st.in_game) else {
+        return;
+    };
+    let text = format!("Playtime {}", format_playtime(playtime_secs));
+    draw_status_panel(canvas, &cfg.hud.theme, m, &text, s);
+}
+
+fn draw_potion_effects(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, s: f32) {
+    let Some(m) = enabled_module(cfg, "potion-effects") else {
+        return;
+    };
+    let Some(state) = state.filter(|st| st.in_game) else {
+        return;
+    };
+    if state.effects.is_empty() {
+        return;
+    }
+    let theme = &cfg.hud.theme;
+    let px = 13.0 * s;
+    let pad_x = 9.0 * s;
+    let pad_y = 5.0 * s;
+    let row_h = 20.0 * s;
+    let labels: Vec<String> = state.effects.iter().map(|e| e.label()).collect();
+    let content_w = labels
+        .iter()
+        .map(|l| canvas.text_width(l, px))
+        .fold(0.0f32, f32::max);
+    let w = content_w + pad_x * 2.0;
+    let h = labels.len() as f32 * row_h + pad_y * 2.0;
+    let cw = canvas.width() as f32;
+    let ch = canvas.height() as f32;
+    let (x, y) = resolve_position(m, w, h, cw, ch);
+    if m.option_bool("background").unwrap_or(true) {
+        canvas.fill_rounded_rect(x, y, w, h, 6.0 * s, theme.panel);
+        canvas.stroke_rounded_rect(x, y, w, h, 6.0 * s, 1.0, theme.border);
+    }
+    for (i, label) in labels.iter().enumerate() {
+        let cy = y + pad_y + row_h * (i as f32 + 0.5);
+        canvas.draw_text_vcenter(x + pad_x, cy, label, px, theme.text);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_key(
+    canvas: &mut Canvas,
+    theme: &Theme,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    radius: f32,
+    pressed: bool,
+    label: &str,
+    sub: Option<&str>,
+    base: f32,
+) {
+    let bg = if pressed { theme.key_pressed } else { theme.key };
+    canvas.fill_rounded_rect(x, y, w, h, radius, bg);
+    canvas.stroke_rounded_rect(x, y, w, h, radius, 1.0, theme.border);
+
+    let cx = x + w * 0.5;
+    let label_px = base * 0.42;
+    match sub {
+        Some(sub) => {
+            canvas.draw_text_vcenter_centered(cx, y + h * 0.36, label, label_px, theme.text);
+            let sub_px = base * 0.28;
+            let sub_color = if pressed { [255, 255, 255, 235] } else { theme.text_dim };
+            canvas.draw_text_vcenter_centered(cx, y + h * 0.72, sub, sub_px, sub_color);
+        }
+        None => {
+            canvas.draw_text_vcenter_centered(cx, y + h * 0.5, label, label_px, theme.text);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ojbs_core::Config;
+
+    fn test_canvas() -> Canvas {
+        let bytes = std::fs::read(r"C:\Windows\Fonts\consolab.ttf")
+            .or_else(|_| std::fs::read(r"C:\Windows\Fonts\segoeui.ttf"))
+            .expect("system font");
+        Canvas::new(1280, 720, &bytes).unwrap()
+    }
+
+    fn count_painted(canvas: &Canvas) -> usize {
+        canvas.pixels().iter().filter(|&&p| p != 0).count()
+    }
+
+    #[test]
+    fn default_render_paints_all_four_modules() {
+        let mut canvas = test_canvas();
+        let cfg = Config::new();
+        let mut input = InputState::new();
+        let now = Instant::now();
+        render(&mut canvas, &cfg, &mut input, now, LocalTime::new(13, 5, 9), None, 0);
+
+        // Each module lives in its own corner region.
+        let painted = |x0: usize, y0: usize, x1: usize, y1: usize| -> usize {
+            let mut n = 0;
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    if canvas.pixels()[y * 1280 + x] != 0 {
+                        n += 1;
+                    }
+                }
+            }
+            n
+        };
+        assert!(painted(0, 0, 400, 110) > 500, "watermark + clock should paint top-left");
+        assert!(painted(0, 560, 400, 720) > 300, "cps should paint bottom-left");
+        assert!(painted(1000, 500, 1280, 720) > 800, "keystrokes should paint bottom-right");
+    }
+
+    #[test]
+    fn disabled_modules_draw_nothing_and_all_off_is_empty() {
+        let mut canvas = test_canvas();
+        let mut cfg = Config::new();
+        for def in ojbs_core::REGISTRY {
+            cfg.modules.get_mut(def.id).unwrap().enabled = false;
+        }
+        let mut input = InputState::new();
+        render(&mut canvas, &cfg, &mut input, Instant::now(), LocalTime::new(0, 0, 0), None, 0);
+        assert_eq!(count_painted(&canvas), 0);
+
+        // Enable only the clock: the keystrokes corner stays empty.
+        cfg.modules.get_mut("clock").unwrap().enabled = true;
+        render(&mut canvas, &cfg, &mut input, Instant::now(), LocalTime::new(0, 0, 0), None, 0);
+        let br: usize = (500..720)
+            .flat_map(|y| (1000..1280).map(move |x| (x, y)))
+            .filter(|&(x, y)| canvas.pixels()[y * 1280 + x] != 0)
+            .count();
+        assert_eq!(br, 0);
+        assert!(count_painted(&canvas) > 100);
+    }
+
+    #[test]
+    fn pressing_keys_and_clicking_adds_accent_pixels() {
+        let mut canvas = test_canvas();
+        // Only the keystrokes module, so the diff is purely key highlights.
+        let mut cfg = Config::new();
+        for def in ojbs_core::REGISTRY {
+            cfg.modules.get_mut(def.id).unwrap().enabled = def.id == "keystrokes";
+        }
+        let mut input = InputState::new();
+        let now = Instant::now();
+
+        render(&mut canvas, &cfg, &mut input, now, LocalTime::new(12, 0, 0), None, 0);
+        let idle = canvas.pixels().to_vec();
+        let accent = cfg.hud.theme.accent;
+        let count_accent = |px: &[u32]| -> usize {
+            px.iter()
+                .filter(|&&p| {
+                    let (r, g, b) = (((p >> 16) & 0xff) as i32, ((p >> 8) & 0xff) as i32, (p & 0xff) as i32);
+                    (r - accent[0] as i32).abs() < 40
+                        && (g - accent[1] as i32).abs() < 40
+                        && (b - accent[2] as i32).abs() < 40
+                })
+                .count()
+        };
+        assert_eq!(count_accent(&idle), 0, "idle keys should use the neutral key color");
+
+        input.key_down(VK_W, now);
+        input.mouse_down(MouseButton::Left, now);
+        input.mouse_down(MouseButton::Left, now);
+        render(&mut canvas, &cfg, &mut input, now + std::time::Duration::from_millis(10), LocalTime::new(12, 0, 0), None, 0);
+        let pressed = canvas.pixels().to_vec();
+        let lit = count_accent(&pressed);
+        assert!(lit > 600, "W + LMB pressed should light accent, got {lit}");
+        assert!(pressed != idle);
+
+        input.key_up(VK_W);
+        input.mouse_up(MouseButton::Left);
+        render(&mut canvas, &cfg, &mut input, now + std::time::Duration::from_millis(20), LocalTime::new(12, 0, 0), None, 0);
+        assert_eq!(count_accent(canvas.pixels()), 0, "released keys return to neutral");
+    }
+
+    #[test]
+    fn anchors_resolve_to_expected_corners() {
+        let mut m = ModuleConfig::from_def(ojbs_core::find("cps").unwrap());
+        m.dx = 10;
+        m.dy = 20;
+        m.anchor = Anchor::TopLeft;
+        assert_eq!(resolve_position(&m, 100.0, 30.0, 800.0, 600.0), (10.0, 20.0));
+        m.anchor = Anchor::TopRight;
+        assert_eq!(resolve_position(&m, 100.0, 30.0, 800.0, 600.0), (690.0, 20.0));
+        m.anchor = Anchor::BottomLeft;
+        assert_eq!(resolve_position(&m, 100.0, 30.0, 800.0, 600.0), (10.0, 550.0));
+        m.anchor = Anchor::BottomRight;
+        assert_eq!(resolve_position(&m, 100.0, 30.0, 800.0, 600.0), (690.0, 550.0));
+        m.anchor = Anchor::Center;
+        m.dx = 0;
+        m.dy = 0;
+        assert_eq!(resolve_position(&m, 100.0, 30.0, 800.0, 600.0), (350.0, 285.0));
+    }
+
+    #[test]
+    fn compass_and_xyz_formatting() {
+        assert_eq!(compass_direction(0.0), "S");
+        assert_eq!(compass_direction(90.0), "W");
+        assert_eq!(compass_direction(180.0), "N");
+        assert_eq!(compass_direction(-180.0), "N");
+        assert_eq!(compass_direction(-90.0), "E");
+        assert_eq!(compass_direction(44.0), "S");
+        assert_eq!(compass_direction(46.0), "W");
+        let state = GameState {
+            in_game: true,
+            x: 123.9,
+            y: 64.0,
+            z: -987.2,
+            ..Default::default()
+        };
+        assert_eq!(format_xyz(&state, true), "XYZ 123, 64, -988");
+        assert_eq!(format_xyz(&state, false), "123, 64, -988");
+    }
+
+    #[test]
+    fn state_modules_need_a_live_state() {
+        let mut canvas = test_canvas();
+        let mut cfg = Config::new();
+        for def in ojbs_core::REGISTRY {
+            let enabled = matches!(def.id, "coordinates" | "direction" | "fps" | "ping");
+            cfg.modules.get_mut(def.id).unwrap().enabled = enabled;
+        }
+        let mut input = InputState::new();
+        render(&mut canvas, &cfg, &mut input, Instant::now(), LocalTime::new(0, 0, 0), None, 0);
+        assert_eq!(count_painted(&canvas), 0, "no state means no state modules");
+
+        let state = GameState {
+            in_game: true,
+            x: 123.5,
+            y: 64.0,
+            z: -987.25,
+            yaw: 90.0,
+            pitch: 12.5,
+            health: 20.0,
+            fps: 240,
+            ping: 42,
+            updated_ms: 1,
+            ..Default::default()
+        };
+        render(
+            &mut canvas,
+            &cfg,
+            &mut input,
+            Instant::now(),
+            LocalTime::new(0, 0, 0),
+            Some(&state),
+            0,
+        );
+        fn painted(canvas: &Canvas, x0: usize, y0: usize, x1: usize, y1: usize) -> usize {
+            let mut n = 0;
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    if canvas.pixels()[y * 1280 + x] != 0 {
+                        n += 1;
+                    }
+                }
+            }
+            n
+        }
+        assert!(
+            painted(&canvas, 0, 70, 700, 220) > 200,
+            "coordinates + direction paint top-left below clock"
+        );
+        assert!(painted(&canvas, 800, 0, 1280, 160) > 200, "fps + ping paint top-right");
+
+        // Not in game: coordinates and direction disappear, fps/ping stay.
+        let mut idle = state.clone();
+        idle.in_game = false;
+        render(&mut canvas, &cfg, &mut input, Instant::now(), LocalTime::new(0, 0, 0), Some(&idle), 0);
+        assert_eq!(
+            painted(&canvas, 0, 70, 700, 220),
+            0,
+            "coordinates/direction hidden outside a world"
+        );
+        assert!(painted(&canvas, 800, 0, 1280, 160) > 100, "fps/ping still drawn");
+    }
+
+    #[test]
+    fn armor_and_potions_render_and_hide() {
+        let mut canvas = test_canvas();
+        let mut cfg = Config::new();
+        for def in ojbs_core::REGISTRY {
+            cfg.modules.get_mut(def.id).unwrap().enabled =
+                matches!(def.id, "armor-status" | "potion-effects");
+        }
+        let mut input = InputState::new();
+        fn painted(canvas: &Canvas, x0: usize, y0: usize, x1: usize, y1: usize) -> usize {
+            let mut n = 0;
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    if canvas.pixels()[y * 1280 + x] != 0 {
+                        n += 1;
+                    }
+                }
+            }
+            n
+        }
+        let mut state = GameState {
+            in_game: true,
+            armor: 0.75,
+            effects: vec![
+                ojbs_core::PotionEffect { id: 1, duration: 1234, amplifier: 1 },
+                ojbs_core::PotionEffect { id: 16, duration: 200, amplifier: 0 },
+            ],
+            ..Default::default()
+        };
+        render(
+            &mut canvas,
+            &cfg,
+            &mut input,
+            Instant::now(),
+            LocalTime::new(0, 0, 0),
+            Some(&state),
+            0,
+        );
+        assert!(painted(&canvas, 0, 150, 700, 190) > 100, "armor panel paints at dy 158");
+        assert!(painted(&canvas, 0, 190, 700, 300) > 200, "potion panel paints below armor");
+        assert_eq!(painted(&canvas, 0, 300, 700, 720), 0, "nothing spills below the panels");
+
+        // No active effects: the potion panel vanishes, armor stays.
+        state.effects.clear();
+        render(
+            &mut canvas,
+            &cfg,
+            &mut input,
+            Instant::now(),
+            LocalTime::new(0, 0, 0),
+            Some(&state),
+            0,
+        );
+        assert!(painted(&canvas, 0, 150, 700, 190) > 100, "armor still there");
+        assert_eq!(painted(&canvas, 0, 190, 700, 300), 0, "empty potion panel draws nothing");
+
+        // Outside a world both hide.
+        state.in_game = false;
+        render(
+            &mut canvas,
+            &cfg,
+            &mut input,
+            Instant::now(),
+            LocalTime::new(0, 0, 0),
+            Some(&state),
+            0,
+        );
+        assert_eq!(count_painted(&canvas), 0, "no armor or potions outside a world");
+    }
+
+    #[test]
+    fn saturation_counter_day_server_memory_and_playtime_render() {
+        let mut canvas = test_canvas();
+        let mut cfg = Config::new();
+        for def in ojbs_core::REGISTRY {
+            cfg.modules.get_mut(def.id).unwrap().enabled = matches!(
+                def.id,
+                "saturation"
+                    | "potion-counter"
+                    | "day-counter"
+                    | "server-address"
+                    | "memory"
+                    | "playtime"
+            );
+        }
+        let mut input = InputState::new();
+        fn painted(canvas: &Canvas, x0: usize, y0: usize, x1: usize, y1: usize) -> usize {
+            let mut n = 0;
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    if canvas.pixels()[y * 1280 + x] != 0 {
+                        n += 1;
+                    }
+                }
+            }
+            n
+        }
+        let state = GameState {
+            in_game: true,
+            food: 14.0,
+            saturation: 3.5,
+            effects: vec![
+                ojbs_core::PotionEffect { id: 1, duration: 1234, amplifier: 1 },
+                ojbs_core::PotionEffect { id: 16, duration: 200, amplifier: 0 },
+            ],
+            day: 42,
+            server: "mc.example.net:25565".into(),
+            memory_used_mb: 512,
+            memory_total_mb: 2048,
+            ..Default::default()
+        };
+        render(
+            &mut canvas,
+            &cfg,
+            &mut input,
+            Instant::now(),
+            LocalTime::new(0, 0, 0),
+            Some(&state),
+            3725,
+        );
+        assert!(
+            painted(&canvas, 0, 245, 700, 360) > 300,
+            "saturation, potion counter and day counter paint down the left column"
+        );
+        assert!(
+            painted(&canvas, 700, 80, 1280, 200) > 300,
+            "server, memory and playtime paint down the right column"
+        );
+
+        // Singleplayer (no server) and no heap figures: those panels vanish, playtime stays.
+        let mut bare = state.clone();
+        bare.server.clear();
+        bare.memory_used_mb = 0;
+        bare.memory_total_mb = 0;
+        render(
+            &mut canvas,
+            &cfg,
+            &mut input,
+            Instant::now(),
+            LocalTime::new(0, 0, 0),
+            Some(&bare),
+            0,
+        );
+        assert!(painted(&canvas, 0, 245, 700, 360) > 300, "left panels stay");
+        assert_eq!(painted(&canvas, 700, 80, 1280, 150), 0, "server and memory hide without data");
+        assert!(painted(&canvas, 700, 150, 1280, 200) > 50, "playtime still paints");
+
+        // Outside a world everything hides.
+        bare.in_game = false;
+        render(
+            &mut canvas,
+            &cfg,
+            &mut input,
+            Instant::now(),
+            LocalTime::new(0, 0, 0),
+            Some(&bare),
+            0,
+        );
+        assert_eq!(count_painted(&canvas), 0);
+    }
+
+    #[test]
+    fn playtime_formatting() {
+        assert_eq!(format_playtime(0), "0:00:00");
+        assert_eq!(format_playtime(59), "0:00:59");
+        assert_eq!(format_playtime(60), "0:01:00");
+        assert_eq!(format_playtime(3725), "1:02:05");
+        assert_eq!(format_playtime(360_000), "100:00:00");
+    }
+
+    #[test]
+    fn scale_change_grows_the_painted_area() {
+        let mut canvas = test_canvas();
+        let mut cfg = Config::new();
+        for def in ojbs_core::REGISTRY {
+            cfg.modules.get_mut(def.id).unwrap().enabled = def.id == "keystrokes";
+        }
+        let mut input = InputState::new();
+        render(&mut canvas, &cfg, &mut input, Instant::now(), LocalTime::new(1, 2, 3), None, 0);
+        let small = count_painted(&canvas);
+        cfg.hud.scale = 2.0;
+        render(&mut canvas, &cfg, &mut input, Instant::now(), LocalTime::new(1, 2, 3), None, 0);
+        let big = count_painted(&canvas);
+        assert!(big > small * 2, "2x scale should roughly quadruple area ({small} -> {big})");
+    }
+}

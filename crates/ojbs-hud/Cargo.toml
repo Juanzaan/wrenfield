@@ -1,0 +1,26 @@
+[package]
+name = "ojbs-hud"
+version.workspace = true
+edition.workspace = true
+description = "External Lunar-style HUD overlay for Minecraft, built in Rust"
+
+[[bin]]
+name = "ojbs-hud"
+path = "src/main.rs"
+
+[dependencies]
+ojbs-core = { path = "../ojbs-core" }
+serde_json = "1"
+fontdue = "0.9"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.58", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_LibraryLoader",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }

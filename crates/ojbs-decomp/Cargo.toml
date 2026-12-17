@@ -1,0 +1,17 @@
+[package]
+name = "ojbs-decomp"
+version.workspace = true
+edition.workspace = true
+description = "JVM artifact decompiler: zip/jar reader, class-file parser, bytecode disassembler, Rust emitter"
+
+[lib]
+name = "ojbs_decomp"
+path = "src/lib.rs"
+
+[[bin]]
+name = "ojbs-decomp"
+path = "src/main.rs"
+
+[dependencies]
+flate2 = "1"
+crc32fast = "1"

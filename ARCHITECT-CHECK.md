@@ -1,0 +1,435 @@
+# ARCHITECT-CHECK — native JVMTI agent feasibility, 1.8.9 hook map, Lunar channel findings
+
+Date: 2026-12-17. Scope: verify the planned `ojbs-launch` + Rust native agent (`-agentpath:`) architecture against
+the local assets, map the vanilla 1.8.9 obfuscated classes needed for hooks, and report what Lunar's jars
+actually contain. No files under `crates/` were modified. Scratch work:
+`C:\Users\jpzan\AppData\Local\Temp\ojbs-architect-check\`.
+
+Verdict: **the native-agent plan works as designed.** All required pieces were exercised on this machine
+(bundled Zulu 17 JRE + official obfuscated 1.8.9 jar + Rust cdylib, zero external deps). The remaining risk is
+in bytecode transformation/hook craft, not in the loading mechanism.
+
+---
+
+## 1. Native agent feasibility on the bundled Zulu 17 — VERIFIED
+
+### JRE
+`C:\Users\jpzan\.lunarclient\jre\c4515e204454410ef90d7ae04b36057d35ca66f7\zulu17.70.201-ca-jre17.0.21.1-win_x64\`
+- `bin\java.exe`, `bin\server\jvm.dll` (12,709,824 bytes), `bin\server\classes.jsa`.
+- `release`: `IMPLEMENTOR="Azul Systems, Inc."`, `IMPLEMENTOR_VERSION="Zulu17.70+201-CA"`, `JAVA_VERSION="17.0.21.1"`,
+  `MODULES` includes `java.instrument`, `jdk.jdwp.agent`. Full JRE (not a minimal jlink image).
+
+### Probe agent (throwaway crate, `...\ojbs-architect-check\agent\`)
+`Cargo.toml`: `[lib] crate-type = ["cdylib"]`, edition 2021, **no dependencies**, no build script.
+`src/lib.rs`: `#[no_mangle] pub extern "system" fn Agent_OnLoad(vm: *mut c_void, options: *mut c_char, reserved: *mut c_void) -> i32`.
+
+Build command (works as-is, no Developer Prompt needed — rustc found the MSVC linker itself; the BuildTools
+`vcvars64.bat` path also works):
+```
+cd C:\Users\jpzan\AppData\Local\Temp\ojbs-architect-check\plainbuild
+C:\Users\jpzan\.cargo\bin\cargo.exe build --release --offline
+```
+Output: `target\release\probe_agent.dll` (143,360 bytes). `dumpbin /exports`: `Agent_OnLoad`, `Agent_OnUnload`.
+`dumpbin /dependents`: `KERNEL32.dll`, `ntdll.dll`, `VCRUNTIME140.dll`, `api-ms-win-core-synch-l1-2-0.dll`,
+`api-ms-win-crt-{string,runtime,heap}-l1-1-0.dll`. `VCRUNTIME140.dll` ships in the JRE `bin\` and is already
+loaded by the JVM. (A fully CRT-static DLL via `-C target-feature=+crt-static` was not tested; not required.)
+
+`extern "system"` is correct for the x64 MSVC ABI; no `.def` file or linker flags were needed.
+
+### Runtime proof 1 — `-agentpath` loads into the bundled JRE
+```
+<JRE>\bin\java.exe -agentpath:<...>\probe_agent.dll=hook -version
+```
+Output: `openjdk version "17.0.21.1" ... OpenJDK 64-Bit Server VM Zulu17.70+201-CA ...`, exit 0.
+Agent log (env `OJBS_AGENT_LOG`):
+```
+=== Agent_OnLoad entered ===
+options = "hook"
+GetEnv(JVMTI 1.2) -> rc=0 env=...            (JVMTI_VERSION_1_2 = 0x30010200)
+GetPotentialCapabilities -> rc=0 word0=0xffffffff word1=0x00000fff
+can_generate_all_class_hook_events present = true
+AddCapabilities(class hook) -> rc=0
+GetLoadedClasses -> rc=112 count=0          (JVMTI_ERROR_NOT_AVAILABLE: not in live phase yet)
+SetEventCallbacks(size=280) -> rc=0
+SetEventNotificationMode(CLASS_FILE_LOAD_HOOK, ENABLE) -> rc=0
+=== Agent_OnLoad returning JNI_OK ===
+HOOK first classes: java/lang/invoke/StringConcatFactory (11731 bytes) ...
+=== Agent_OnUnload: class_file_load_hook fired 12 times ===
+```
+No `-Xcheck:jni`, no `--add-opens`, no `--add-exports` were passed.
+
+### Runtime proof 2 — the hook sees the real 1.8.9 `Minecraft` class
+Compiled a 12-line Java probe with `jdk-21 ...\javac.exe --release 8` in package `probe` (needed: putting
+classes in the default package alongside the signed 1.8.9 jar throws `SecurityException: signer information
+does not match`), then ran:
+```
+<JRE>\bin\java.exe -agentpath:<...>\probe_agent.dll=hook -cp <1.8.9.jar>;<probe dir> probe.Probe
+```
+`Class.forName("ave"...)` succeeded and the hook log showed:
+```
+HOOK TARGET SEEN: ave (63236 bytes)
+=== Agent_OnUnload: class_file_load_hook fired 811 times, target seen 1 times ===
+```
+Classes loaded by reflection in that run: `ave`, `bdb`, `bew`, `bet`, `adm`, `fy`, `gg`, `bcy`, `bfk`, `bhc`, `pk`.
+(`ek` failed to load only because Netty was not on that test classpath.)
+
+### JVMTI plumbing that was verified (JDK 8/17 headers in `C:\Users\jpzan\tools\jdk8\include\jvmti.h`)
+- `jvmtiInterface_1_` and `jvmtiEventCallbacks` are pure pointer tables; array index = header slot number − 1
+  (`jvmtiInterface_1_`: 1-based slot N), and for callbacks index = event number − 50 (struct starts at event 50 `VM_INIT`).
+  Verified indices used: `SetEventNotificationMode`=1, `Deallocate`=46, `GetClassSignature`=47,
+  `GetLoadedClasses`=77, `SetEventCallbacks`=121, `GetPotentialCapabilities`=139, `AddCapabilities`=141.
+  (Untested but by the same numbering: `RetransformClasses` = index 151; `DisposeEnvironment` = 126.)
+- `jvmtiCapabilities` on JDK 8..17 is a bitfield array; `can_generate_all_class_hook_events` = bit 26 of word 0
+  (0x04000000). `AddCapabilities` with that single bit returned JNI_OK on Zulu 17.
+- `jvmtiEventCallbacks` size passed: 280 bytes (35 pointer slots, events 50..84). That is the JDK 8..17 size.
+  JDK 21 added events (virtual threads) and its struct is larger — size the struct from the target JDK header.
+- `JVMTI_EVENT_CLASS_FILE_LOAD_HOOK` = 54; `JVMTI_ENABLE` = 1.
+- `JavaVM` vtable (JNIInvokeInterface): GetEnv is slot 6; JNIEnv* is not needed for the JVMTI path.
+
+### Limits found
+- `GetLoadedClasses` called inside `Agent_OnLoad` returns `JVMTI_ERROR_NOT_AVAILABLE` (112). It only works in the
+  live phase — enable `JVMTI_EVENT_VM_INIT` and call it from the callback if you need the class list, or skip it.
+- `Agent_OnUnload` is called on VM exit for `-agentpath` (observed).
+- `Agent_OnAttach` / late attach was not tested; only startup `-agentpath`.
+
+---
+
+## 2. Vanilla 1.8.9 hook map (official obfuscated jar)
+
+`C:\Users\jpzan\AppData\Roaming\.minecraft\versions\1.8.9\1.8.9.jar`: 5,597 members, **2,507 classes**,
+class file major 50, `packages`: `<default>` 2,474, `net.minecraft.realms` 25, `net.minecraft.server` 4,
+`net.minecraft.client.main` 3, `net.minecraft.client` 1. So `ave` is in the default package.
+Jar is signed (see probe gotcha above). Tools used: `ojbs-decomp` (`stat`/`list`/`json`) for the class index,
+`jdk-21 javap -p -c` for constant-pool-resolved disassembly.
+
+### 2.1 Client / lifecycle
+
+Entry from `net.minecraft.client.main.Main.main`: builds `bao` (GameConfiguration) then
+`new ave(bao); ave.a();` → `ave` is `Minecraft`, `ave.a()` is `run()`.
+
+| Obfuscated | Role | Evidence |
+|---|---|---|
+| `ave` (implements `od`, `os`) | `net.minecraft.client.Minecraft` | instantiated in `Main.main` (`invokespecial ave."<init>":(Lbao;)V`, then `invokevirtual ave.a`) |
+| `ave.a()` | `run()` | sets running flag, `invokespecial am()` (`startGame`, throws LWJGLException/IOException), loop calls `av()`, exit path calls `g()` |
+| `ave.am()` | `startGame()` | throws `LWJGLException, IOException`, called from `a()` |
+| `ave.av()` `private void` | `runGameLoop()` | profiler sections `root`, `tick`, `preRenderErrors`, `sound`, `render`; calls `s()`; calls `bfl.E()` / `bfl.m(int)` (RenderHelper); `bfw.a(boolean)` |
+| `ave.s()` `public void` | `runTick()` | called once per loop iteration from `av()` right after the tick-timer field `avl.b`, before profiler section `preRenderErrors` |
+| `ave.g()` `public void` | `shutdown()` | called on the normal exit path of `a()` (and in catch paths) |
+| `ave.l()` `private void` | exception-path cleanup (freeMemory / crash report; exact MCP name not confirmed) | called from catch blocks in `a()` |
+| `ave.A()` `public static ave` | `Minecraft.getMinecraft()` | static accessor returning the singleton field |
+| `ave.u()` `public bcy` | `getNetHandler()` (NetHandlerPlayClient) | in `Main.main` chain / matches `bcy` |
+| `ave` fields | `bdb f` = theWorld (WorldClient), `bew h` = thePlayer (EntityPlayerSP), `pk i` = an Entity (renderViewEntity per shape), `pk ad` = an Entity (pointedEntity per shape), `axu m` = currentScreen, `bfk o` = entityRenderer, `bfr g` = renderGlobal, `bda c` = PlayerControllerMP | field descriptors from `ojbs-decomp json`; roles from MCP 1.8.9 field order (types verified, field-role naming inferred) |
+| `bda` | `PlayerControllerMP` (has `ave` and `bcy` refs) | header + fields |
+| `net.minecraft.client.main.Main` | entry point; `main(String[])` 454 insns | un-obfuscated |
+| `net.minecraft.client.ClientBrandRetriever` | un-obfuscated helper | `list` |
+
+### 2.2 World / player
+
+| Obfuscated | Role | Evidence |
+|---|---|---|
+| `adm` | `World` (abstract, `List<pk> loadedEntityList`-shaped field `f`) | `bdb extends adm` |
+| `bdb` | `WorldClient` | `extends adm`; field `bcy a` = netHandler; referenced as `ave.f` |
+| `pk` | `Entity` (abstract; implements `m` = ICommandSender; `UUID`, `World o`, pos `p..w` doubles) | header/fields |
+| `bet` | `EntityPlayer` (`extends wn`) | header |
+| `bew` | `EntityPlayerSP` (`extends bet`; `bcy a`, `nb bJ`) | header; `ave.h` |
+| `wn` | `EntityLivingBase` | `bet extends wn` |
+| `axu` | `GuiScreen` (abstract; `extends avp implements awx`) | `bcy` field `axu e` (guiScreenServer); `ave.m` |
+
+### 2.3 Network / packets (chat + custom payload)
+
+| Obfuscated | Role | Evidence |
+|---|---|---|
+| `ff` | `Packet<T extends ep>` interface: `a(em)` readPacketData, `b(em)` writePacketData, `a(T)` processPacket | `javap ff` |
+| `em` | `PacketBuffer` (`extends io.netty.buffer.ByteBuf`, wraps `ByteBuf a`) | `javap em` |
+| `ek` | `NetworkManager` (`extends io.netty.channel.SimpleChannelInboundHandler<ff>`, static Logger + Markers, `AttributeKey<el> c`, contains `channelRead0`) | `javap ek`; string scan hit `channelRead0` in `ek` |
+| `ll` | `NetworkSystem` (static `NioEventLoopGroup`/`EpollEventLoopGroup`/`LocalEventLoopGroup`; contains pipeline names `packet_handler`, `splitter`, `prepender`) | `javap ll`; string scan |
+| `bcy` | `NetHandlerPlayClient` (`implements fj`; fields `ek c` netManager, `GameProfile d`, `axu e` guiScreenServer, `ave f`, `bdb g`, `Map<UUID,bdc> i`; `public ek a()` getNetworkManager) | `javap bcy` |
+| `fj` | `INetHandlerPlayClient` (clientbound packet handler interface, `extends ep`) | `javap fj` |
+| `ic` | `INetHandlerPlayServer` (serverbound) | `im implements ff<ic>`; `lm implements ic` |
+| `lm` | `NetHandlerPlayServer` (fields `ek a`, `MinecraftServer d`, `lf b`; contains `MC|BEdit`) | `javap lm` + string scan |
+| `fy` | **`S02PacketChat`** (clientbound chat): `implements ff<fj>`, fields `eu a` (IChatComponent), `byte b` (type) | `javap fy`; `eu implements Iterable<eu>` = IChatComponent |
+| `eu` | `IChatComponent` | `javap eu` |
+| `gg` | **`S3FPacketCustomPayload`** (clientbound): fields `String a` (channel), `em b` (PacketBuffer data); ctor `(String, em)` | `javap gg` |
+| `im` | **`C17PacketCustomPayload`** (serverbound, for sending): fields `String a` (channel), `em b` (data); ctor `(String, em)` | `javap im` (`implements ff<ic>`) |
+
+Entry points to hook inside `bcy` (all named `a`; descriptors disambiguate):
+- `public void a(fy)` — **inbound chat** (handleChat)
+- `public void a(gg)` — **inbound custom payload** (handleCustomPayload; compares channel name against `MC|Brand`, other `MC|*` strings live here)
+- `public void a(ff)` — the generic queue-send (`addToSendQueue`) overload; use for **sending** `im` (`C17PacketCustomPayload`) frames to register channels or talk to a server plugin channel
+- `public ek a()` — `getNetworkManager()`
+
+### 2.4 Plugin channel registration
+Scanned all 5,597 members of `1.8.9.jar` for `REGISTER`, `UNREGISTER`, `FML|HS`, `FML|`, `MC|Brand`, `MC|BEdit`,
+`custom_payload`, `channelRead0`, `packet_handler`, `splitter`, `prepender`:
+- Only hits: `MC|BEdit` in `ayo` (GuiScreenBook, `extends axu`), `lm` (NetHandlerPlayServer), `lx`; `MC|Brand` in
+  `bcy`, `lx`; `channelRead0` in `bdg$2$1`/`ek`; pipeline strings in `ek`, `ll`.
+- **No `REGISTER`, `UNREGISTER` or `FML` strings exist in vanilla 1.8.9.** Vanilla has no plugin-channel
+  registration path. If the agent needs to register a channel it must send it itself:
+  `new im("REGISTER", buf)` → `bcy.a(ff)` (or `ek` directly). The `MC|Brand` branch in `bcy.a(gg)` is the only
+  vanilla custom-payload consumer, and it only replies with brand.
+- FML/Forge registration strings only exist in the Lunar jars (`REGISTER` in `legacy-...jar`, see §3).
+
+### 2.5 World-to-screen inputs
+
+| Obfuscated | Role | Evidence |
+|---|---|---|
+| `bfk` | `EntityRenderer` (implements `bnj`) | `ave.o` (`private bfk o`) |
+| `bfr` | `RenderGlobal` (holds `List<bfr$a>`, `Set<akw>`, `bga` ViewFrustum, render lists, 6 doubles) | `ave.g`; fields shape |
+| `bhc` | **`ActiveRenderInfo`**: static `double b,c,d` = posX/Y/Z, static `pk g` = viewEntity, static `adm f` = world, static `float h,i` | `index` query for classes with ≥2 static doubles + `javap bhc` |
+| `biu` | **`RenderManager`** (instance doubles `o,p,q` + `h,i,j` = renderPos*/viewerPos*, `Map k,l`, `bmj a`, `adm b`) | field shape |
+| `bfl` | `RenderHelper` (static `E()`, `m(int)` used in `runGameLoop`) | `ave.txt` calls |
+| `arg` | `Frustum` (`double[25] a`, `double[26] g,h`) | index query |
+| `afh` | `AxisAlignedBB`-like (6 doubles B..G, `Lafh$b` fields) | index query (likely AABB) |
+| `ayd` / `auh` / `avh` / `avf` / `avi` / `avn` | other `Minecraft` fields (guiAchievement, etc.) | not investigated |
+
+Not verified: which `Minecraft` field (`ave.*`) actually holds the `RenderManager` instance; the class above is
+identified by shape only.
+
+---
+
+## 3. Lunar findings
+
+### 3.1 What `lunar-platform-mappings-v1_8.jar` is — NOT a name map
+`ojbs-decomp stat`: 384 members, 23 classes. Raw zip entries: 23 `com.moonsworth.ichor.merge.*` shim classes
+(AuthlibLegacyFabric, Sodium, IrisShaders, Vulkanmod, … each < 3 KB) plus **361 resources** under
+`META-INF/lunar-inflight-mc/`:
+- `<feature>/scope.txt` for ~55 features (`eventchat`, `eventplayer`, `eventrender`, `eventserver`, `eventworld`,
+  `extforge`, `extoptifine`, `featureapollo`, `featureapolloserverrule`, `featurecosmetics`, `featurehudcaching`,
+  `featurehypixel`, `featureoptimizations`, `featureoptions`, `libcore`, `libbridgeimpl`, …)
+- `lunar-inflight-mc.kin-index` (18,432 bytes, binary), `lunar-inflight-mc.modules` (702 bytes).
+
+Each `scope.txt` is a plain list of **obfuscated Lunar class paths** (`com/moonsworth/lunar/<random-looking>/…`)
+that the feature touches. Example `featureapollo/scope.txt`: 50+ lines like
+`com/moonsworth/lunar/cmnuokllkrlosk/tgortigbftbcst/iphbaoijskcqkw/…`. There is **no readable member-name
+mapping** in this jar. It is useful only as a feature→class index for for a deobfuscation effort.
+
+### 3.2 `lunar.jar` shape
+`lunar.jar` = 20,893 entries, **19,465 classes**. Two layers:
+- **Readable (not obfuscated):** `com.lunarclient.apollo.*` (Apollo API, module definitions, protobuf message
+  classes), `com.lunarclient.dfu.*`.
+- **Obfuscated:** `com.moonsworth.lunar.client.*`, `com.moonsworth.lunar.apollo.*`, etc.
+`legacy-0.1.0-SNAPSHOT-all-nomappings.jar` = 5,601 entries, 4,714 classes, same mixed pattern.
+
+So `lunar.jar` is *not* a deobfuscated game jar — it is Lunar's own client code, readable only where it ships
+un-obfuscated API/protobuf classes.
+
+### 3.3 Channels, waypoints and `/f rally`
+String scan of `lunar.jar` (19,465 classes) and `legacy-…jar` for `lunar:`, `apollo`, `apollo:json`, `lunarclient:`,
+`/lc_`, `waypoint`, `Waypoint`, `teamview`, `rally`, `Rally`, `REGISTER`, `waypoint-patterns`:
+
+| Literal | Where (class) | Meaning |
+|---|---|---|
+| `lunar:apollo` | `com.moonsworth.lunar.client.knhbakrabtjpmx.jfsirfzndwwttr` (Apollo module manager / plugin message handler, uses `com.google.protobuf.TypeRegistry`, `JsonFormat`) | main Apollo plugin channel (clientbound module payloads) |
+| `apollo:json` | same class | Apollo JSON variant channel |
+| `lunarclient:pm` | same class | Lunar client plugin message channel |
+| `lunarclient:` (prefix) | `com.moonsworth.lunar.client.{nmdiuynbtceezw, onhbhmvgdlusaw.ssjkmhglnxnvhc, util.yuwbictomkpqsz, vlspwwxersubbc.mobdkczbazfcjd, vlspwwxersubbc.ovgjspnoepvruf}` ; `…vlspwwxersubbc.ovgjspnoepvruf` also has `apollo:json` | other Lunar channels / handshake |
+| `waypoint-patterns.json`, `waypoints.json`, `/lc_waypoint_chat` | `com.moonsworth.lunar.client.fezrnkshcocqyz.ptqluowbnpxkso.qjiwccushmvpvl` (waypoint store; `waypoints.json` per-server/per-world `server`/`loadedWorld` structure, ids/names/isLegacyWaypoint) | loads the regex file and persists user waypoints |
+| `REGISTER` | legacy jar `com.moonsworth.lunar.dqzijt…` (4 classes) and `com.moonsworth.lunar.wokwxkjv…` (1 class) | Lunar registers plugin channels itself |
+
+Readable Apollo waypoint API (in `lunar.jar`):
+- `com.lunarclient.apollo.module.waypoint.WaypointModule` / `WaypointModuleImpl` — methods
+  `displayWaypoint(Recipients, Waypoint)`, `removeWaypoint(Recipients, String|Waypoint)`,
+  `resetWaypoints(Recipients)`, `showWaypoint(Recipients, String)`, `hideWaypoint(Recipients, String)`.
+- `com.lunarclient.apollo.waypoint.v1.*` protobuf: `DisplayWaypointMessage`, `ShowWaypointMessage`,
+  `HideWaypointMessage`, `RemoveWaypointMessage`, `ResetWaypointsMessage`, `WaypointTextStyle`, `SchemaProto`.
+  These are the wire shapes sent over the Apollo channel.
+- `com.lunarclient.apollo.mods.impl.ModWaypoints` options: `ADD_WAYPOINTS_FROM_CHAT`, `ADD_FROM_CHAT`,
+  `WAYPOINT_BEAMS`, `BOX_BORDER`, `SHOW_ICONS`, `DEATH_WAYPOINT`, `HIGHLIGHT_WAYPOINT_BLOCK`,
+  `ONLY_SHOW_WHEN_LOOKING_NEAR`, … with description strings ("Allows you to click coordinates in chat and create a
+  new waypoint from them").
+- `com.lunarclient.apollo.mods.Mods` lists `Waypoint` and `TeamView`; `com.lunarclient.apollo.mods.impl.ModTeamView`.
+
+Waypoint patterns (`C:\Users\jpzan\.lunarclient\offline\multiver\waypoint-patterns.json`, 191 bytes):
+```json
+{
+  "coordinates": "(?:X: ?)?(?<x>(?:-|)[0-9.]+),? (?:Y: ?)?(?<y>(?:-|)[0-9.]+),? (?:Z: ?)?(?<z>(?:-|)[0-9.]+)",
+  "hcf": "\\[(?<x>(?:-|)[0-9.]*), (?<y>(?:-|)[0-9.]*), (?<z>(?:-|)[0-9.]*)]"
+}
+```
+`hypixel\teamview.json` is a gametype allow/blacklist for the TeamView mod; `hypixel\bedwars.json`,
+`hypixel\quickplay.json` are Hypixel game data. None of them mention `rally`.
+
+**`/f rally` result: not a channel and not a special case.** There are **zero** occurrences of `rally` or `Rally`
+in `lunar.jar` or `legacy-…jar`. Lunar's `ADD_WAYPOINTS_FROM_CHAT` works by matching **chat text** against
+`waypoint-patterns.json` (generic coordinate regexes), which is exactly what a `/f rally` style chat line
+(`X: n, Y: n, Z: n` or `[x, y, z]`) is engineered to match. The waypoint is then stored locally
+(`waypoints.json`) and/or driven through Apollo `WaypointModule`. So for the Rust agent the waypoint path is:
+**hook `bcy.a(fy)` (S02PacketChat) → get `fy.a` (IChatComponent) → `getUnformattedText`/`getFormattedText` →
+run the two regexes → waypoint.** No client→server plugin channel is needed for chat-derived waypoints.
+Sending/displaying them the way Lunar does uses the `lunar:apollo` channel with protobuf `DisplayWaypointMessage`
+(only relevant if you also want to feed Lunar's renderer; the Rust agent would render its own).
+
+---
+
+## 4. Run-path pitfalls
+
+1. **Agent placement.** `ojbs-launch` already supports `agent_path` and `agent_options` and emits
+   `-agentpath:<path>` (and `=<options>`) among the JVM args **before** `-cp` (`crates/ojbs-launch/src/launch.rs:294-309`).
+   That is correct. The path is split on `=`, so an install path containing `=` would break the arg; avoid or quote.
+2. **`Agent_OnLoad` timing.** It runs on the main thread during VM init, before `Main` and before application
+   classes are loaded. Do not `FindClass` Minecraft classes there. Confirmed limits: `GetLoadedClasses` returns 112
+   at this point. Register for `JVMTI_EVENT_VM_INIT` (`SetEventNotificationMode(ENABLE, 50, null)`) and do
+   class lookups / JNI work in the callback (it receives `JNIEnv*`), or simply wait for
+   `ClassFileLoadHook` to see the class you want. `Agent_OnLoad` itself must only acquire the JVMTI env,
+   add capabilities and enable the hook.
+3. **No Java helper classes needed, and none were used.** The probe is a pure native cdylib; `-agentpath` vs
+   `-javaagent` only matters if you want a Java `premain`/`Instrumentation` — you don't. Everything (hook, patch,
+   JNI callbacks into the game) is reachable from native code.
+4. **No `--add-opens`/`--add-exports` needed** for the JVMTI/JNI path (direct native access, no reflection into
+   JDK internals). The launcher passes none and 1.8.9 boots on the bundled JRE. If the agent later injects
+   bytecode that does core reflection (e.g. on `java.lang`/`ClassLoader`), that code would need `--add-opens`
+   for JDK 17; direct JNI does not.
+5. **ClassFileLoadHook mechanics to respect:**
+   - The `name` argument is the internal name (`ave`, not `ave`-with-dots); `class_being_redefined` is null on
+     initial load.
+   - To rewrite: allocate `new_class_data` with JVMTI `Allocate` (index 45) and set `*new_class_data_len`;
+     the VM frees it. Do not return your own buffer.
+   - Do not call JNI/alloc-heavy code recklessly; the callback runs inside class loading (the probe wrote to a
+     file and returned untouched, which is the safe shape for a "snoop" mode).
+   - `can_generate_all_class_hook_events` (bit 26 of `capabilities[0]`) was granted and is enough for initial
+     loads. To re-transform an already-loaded class later you also need `can_retransform_classes` and
+     `RetransformClasses` (untested here; index 151 per header numbering).
+   - Only one agent should be the transformer; if Lunar's own agent is ever co-loaded it will also hook these
+     classes.
+6. **Signed jar gotcha (harness only).** Mixing your own test classes into the default package with the signed
+   1.8.9 jar throws `SecurityException: class ... signer information does not match`. Put any test harness class in
+   its own package. This does not affect the agent DLL.
+7. **JDK 17 vs 8 differences to keep in mind.** `jvmtiEventCallbacks` struct size is 280 on JDK 8..17 (JDK 21+ is
+   larger). `jvmtiCapabilities` word layout is the JDK 8..17 one. Class file version 50 (Java 6) verifies fine on 17.
+8. **Not verified:** full game launch with the agent attached (would open a game window; the launcher smoke test
+   by the other engineer is the reference for the 1.8.9 run itself); `-Xcheck:jni` run; `crt-static` build;
+   late attach (`Agent_OnAttach`); `RetransformClasses`.
+
+---
+
+## 5. Recommendations for the Rust agent implementer
+
+1. **Shape:** one cdylib crate `ojbs-agent` (crate-type `["cdylib"]`), zero external dependencies. Export
+   `Agent_OnLoad(vm, options, reserved) -> jint` and (optionally) `Agent_OnUnload(vm)`. `extern "system"`,
+   `#[no_mangle]`. Cargo `--release --offline` builds with no env setup on this machine.
+2. **Bring your own JVMTI FFI** (no jni/jvmti-sys crates needed offline): `JavaVM` → `GetEnv` (vtable slot 6,
+   `0x30010200`) → `jvmtiEnv` interface table; use `table[index]` with the 1-based slot numbers from `jvmti.h`.
+   Constants confirmed: `GetPotentialCapabilities` 139, `AddCapabilities` 141, `SetEventCallbacks` 121,
+   `SetEventNotificationMode` 1, `GetLoadedClasses` 77, `GetClassSignature` 47, `Deallocate` 46,
+   `JVMTI_EVENT_CLASS_FILE_LOAD_HOOK` 54, `JVMTI_EVENT_VM_INIT` 50, `JVMTI_ENABLE` 1.
+3. **Capabilities:** `caps[0] |= 1 << 26` (`can_generate_all_class_hook_events`) → `AddCapabilities`.
+   Register `ClassFileLoadHook` at callback slot 4 (`JVMtiEventCallbacks` array indexed by `event - 50`), pass size 280,
+   then `SetEventNotificationMode(ENABLE, 54, null)`.
+4. **First hook targets (all verified names):**
+   - `ave` → method `s` descriptor `()V` (tick) and/or `av` `()V` (game loop), `a` `()V` (run), `g` `()V` (shutdown).
+   - `bcy` → `a` `(Lfy;)V` (chat inbound), `a` `(Lgg;)V` (custom payload inbound),
+     `a` `(Lff;)V` (queue outbound packet — for `im` REGISTER / custom payload sends).
+   - `bfk` (EntityRenderer) if you need in-world rendering hooks; `bhc` (ActiveRenderInfo) and `biu` (RenderManager)
+     for camera/projection data feeding world-to-screen.
+   - `bhc` static fields: `b,c,d` = posX/Y/Z (doubles), `g` = viewEntity (`pk`), `f` = world (`adm`).
+5. **Bytecode transformation:** patch the target method's entry to `invokestatic` a native method registered
+   from `Agent_OnLoad` (or via `RegisterNatives` on a class once loaded), keeping stack map frames valid. Work on
+   the class bytes inside the hook; cache transformed bytes per class name to avoid double-patching.
+   For a first milestone just **snoop** (log class name + bytes, return unchanged) exactly like the probe did —
+   that path is proven here.
+6. **Chat → waypoint pipeline for `/f rally`:** hook `bcy.a(fy)`; read `fy.a` (`eu`), call
+   `getUnformattedText`-equivalent (check `eu` interface methods; `b()` exists), apply the two regexes from
+   `waypoint-patterns.json` (the `coordinates` one matches `X: n, Y: n, Z: n`), then feed your own waypoint store
+   (`%APPDATA%`-side config). No plugin channel required. TeamView/waypoint UI/hypixel metadata is in
+   `lunar-platform-mappings` and `hypixel\*.json` if you want parity later.
+7. **Channels to know about if you ever speak Lunar's protocol:** `lunar:apollo` (protobuf, message types in
+   `com.lunarclient.apollo.waypoint.v1.*`), `apollo:json`, `lunarclient:pm`. Vanilla 1.8.9 needs the agent to
+   send `C17PacketCustomPayload("REGISTER", …)` itself.
+
+---
+
+## 6. Quick reference — files used
+- Bundled JRE: `C:\Users\jpzan\.lunarclient\jre\c4515e204454410ef90d7ae04b36057d35ca66f7\zulu17.70.201-ca-jre17.0.21.1-win_x64\`
+- 1.8.9 jar: `C:\Users\jpzan\AppData\Roaming\.minecraft\versions\1.8.9\1.8.9.jar`
+- Lunar: `C:\Users\jpzan\.lunarclient\offline\multiver\{lunar.jar, legacy-0.1.0-SNAPSHOT-all-nomappings.jar, lunar-platform-mappings-v1_8.jar, waypoint-patterns.json, hypixel\teamview.json}`
+- Headers: `C:\Users\jpzan\tools\jdk8\include\{jni.h, jvmti.h}`, `C:\Users\jpzan\tools\jdk-21.0.12.1+1\bin\{javac.exe, javap.exe}`
+- Probe crate + logs: `C:\Users\jpzan\AppData\Local\Temp\ojbs-architect-check\{agent\, plainbuild\, probe\, probe-version.log, probe-game.log, index189.json, ave.txt, bcy.txt, lunar-scan*.txt, legacy-scan.txt}`
+
+## 7. Addendum — verified after this report (agent implementation, same day)
+
+- Full game launch with `ojbs_agent.dll` attached works: `ojbs-launch launch --agent <dll>`
+  booted Minecraft 1.8.9, class-file-load hooks saw/dumped/parsed the real classes
+  (`net/minecraft/client/main/Main`, `MinecraftServer`, …), and `ClassPrepare` + breakpoint on
+  `ave.s()V` armed and fired at 20 ticks/s (`tick #20..#240`, no crash, clean kill).
+- `bcy` (NetHandlerPlayClient) is loaded lazily — its chat/payload breakpoints arm on first
+  world/server join, not at the title screen.
+- Breakpoint hook reading verified end-to-end with a default-package Java harness exposing the
+  exact obfuscated names (`bcy.a(Lfy;)V`, `bcy.a(Lgg;)V`, `bcy.a(Lff;)V`, `fy.a:Leu;`, `gg/im.a/b`,
+  `eu.c()`): chat text extracted, `X: -123, Y: 64, Z: 456` and `[100, 64, -200]` parsed as
+  waypoints, `payload-in channel=lunar:apollo bytes=42`, `payload-out channel=REGISTER bytes=9`,
+  clean `VM exiting` counters.
+- Extra capabilities required for hooks: `can_generate_breakpoint_events` and
+  `can_access_local_variables` in addition to `can_generate_all_class_hook_events` (all granted
+  on Zulu 17).
+- The launcher now also auto-installs Mojang `jre-legacy` (Java 8) from Mojang's runtime index
+  when no Java is found (verified: 192 files, 143 MB, manifest SHA-1/size checked). `JAVA_HOME`
+  was found on this machine (`C:\Users\jpzan\tools\jdk-21.0.12.1+1`), so a runtime is present
+  locally without downloading.
+- Agent options use `,` as the option separator on the command line; list values such as hooks
+  use `|` or `+` (`hooks=chat|payload|send|tick`).
+
+## 8. Addendum — live telemetry field map (state snapshot, verified)
+
+`GameState` (`crates/ojbs-core/src/game_state.rs`) is written by the agent tick hook
+(`ave.s()V` → `on_tick` → `read_game_state`) to `state=<file>` every 2nd tick (~10 Hz), atomically
+via temp sibling + rename on a background writer thread (`StateJob` channel, `flush_state` on
+unload). The HUD reads it at most every 100 ms (`--state`, default `%APPDATA%\ojbs\state.json`).
+
+Verified against `1.8.9.jar` with `javap -p -c` and exercised end-to-end with a default-package
+harness exposing the exact obfuscated names (state JSON matched every field):
+
+| Class.member | Type / call | Role | Snapshot field |
+|---|---|---|---|
+| `ave.ao` | static `I` (`getstatic`) | debug FPS counter (`%d fps` debug string) | `fps` |
+| `ave.Q` | `bde` | current `ServerData` (null in singleplayer) | — |
+| `bde.b` | `String` | server IP (`host:port`) | `server` |
+| `bde.e` | `J` | ping ms (long) | `ping` (-1 if null/out of range) |
+| `ave.h` | `bew` | `EntityPlayerSP` local player | `in_game` (false if null) |
+| `pk.p/q/r` | `D` | posX/Y/Z (declared on `pk` = `Entity`) | `x`, `y`, `z` |
+| `pk.y/z` | `F` | yaw / pitch (declared on `pk` = `Entity`) | `yaw`, `pitch` |
+| `pr.bn()` | `()F` | health (`EntityLivingBase.getHealth`) | `health` |
+| `wn.bB` / `wn.bC` | `I` | experience level / total (`XpLevel`/`XpTotal` NBT names) | `xp_level`, `xp_total` |
+| `wn.bD` | `F` | experience progress 0..1 (`XpP` NBT name) | `xp_progress` |
+| `wn.bY()` | `()F` | non-null armor slots / `wm.b` length | `armor` (0.0..1.0) |
+| `wn.bl` | `xg` (protected; getter `wn.cl()Lxg;`) | `FoodStats` | — |
+| `xg.a` / `xg.b` | `I` / `F` | food level (default 20) / saturation (default 5.0) | `food`, `saturation` |
+| `pr.bl()` | `()Ljava/util/Collection;` | active `pf` potion effects map values | `effects` |
+| `pf.a()/b()/c()` | `()I` | potion id / duration ticks / amplifier | `effects[i].{id,duration,amplifier}` |
+| `ave.f` | `bdb` | `WorldClient` | — |
+| `adm.t` | `anm` | `WorldProvider` | — |
+| `anm.q()` | `()I` | dimension id (-1 nether, 0 overworld, 1 end) | `dimension` |
+| `adm.x` | `ato` | `WorldInfo` | — |
+| `ato.k()` | `()Ljava/lang/String;` | world/level name (`n` field) | `world` |
+| `ato.g()` | `()J` | total world time in ticks (`WorldInfo.totalTime`; 24000 ticks/day) | `day` (`total / 24000 + 1`) |
+| `java.lang.Runtime.getRuntime()` | static `()Ljava/lang/Runtime;` | JVM runtime singleton | — |
+| `Runtime.totalMemory()/freeMemory()` | `()J` | heap committed / unused bytes | `memory_used_mb` (`(total - free) / 1 MiB`) |
+| `Runtime.maxMemory()` | `()J` | heap ceiling (falls back to `totalMemory()`) | `memory_total_mb` |
+
+Notes:
+- JNI `GetFieldID` / `GetMethodID` on the runtime class (`bew`) resolves inherited members (`pk`,
+  `pr`, `wn` fields/methods), so only `ave`'s fields use `ave`'s own class.
+- `wn.a` / `wn.co()` is `yd` (ender chest inventory, `extends oq`), **not** FoodStats; the
+  FoodStats object is `wn.bl` (`xg`) reached through `wn.cl()`.
+- `wn.bl()` returns the live `Collection<pf>` (`activePotionsMap.values()`); the agent calls
+  `toArray()`, caps the copy at 32 entries, reads each `pf` via its getters, and deletes every
+  local ref plus clears exceptions between calls.
+- Potion ids → names (`potion_name`) and `M:SS` / Roman formatting live in `ojbs-core`
+  (`PotionEffect::{name, remaining_text, level_text, label}`).
+- Harness: `%TEMP%\ojbs-state-harness` (`ave`, `bde`, `bew`, `bdb`, `anm`, `ato`, `xg`, `pf`,
+  `Harness`); run with
+  `java -agentpath:<dll>=state=<file>,hooks=none -cp <dir> Harness` and compare `state.json`.
+
+## 9. Addendum — Lunar launcher settings and window arguments
+
+`ojbs-launch` reads the official launcher's `%APPDATA%\.lunarclient\settings\launcher.json`
+with a tolerant parser (`crates/ojbs-launch/src/profile.rs`):
+
+| JSON path | Type | Used as |
+|---|---|---|
+| `settings.allocatedMemory` | number (MB, int or float) or numeric string | default `-Xmx` (`3072M`) when `--xmx` is absent |
+| `settings.gameDirectory` | string path | default working dir / `--gameDir` when `--game-dir` is absent **and** `--mc-root` is still the default |
+
+`--width <px>`, `--height <px>` and `--fullscreen` are appended after the manifest's
+`minecraftArguments`; 1.8.9's `net.minecraft.client.main.Main` parses those flags directly
+(verified with `javap` against `1.8.9.jar`), so no `options.txt` rewrite is needed. Zero sizes
+are dropped. The `plan` output gains `heap` and `window` lines naming the source of each value.

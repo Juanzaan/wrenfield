@@ -1,0 +1,20 @@
+[package]
+name = "ojbs-accounts"
+version.workspace = true
+edition.workspace = true
+description = "Microsoft/Minecraft account importer and switcher: cookie jars, refresh tokens, access tokens"
+
+[lib]
+name = "ojbs_accounts"
+path = "src/lib.rs"
+
+[[bin]]
+name = "ojbs-accounts"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = "2"
+base64 = "0.22"
+uuid = { version = "1", features = ["v4"] }

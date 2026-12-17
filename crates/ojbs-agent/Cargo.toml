@@ -1,0 +1,14 @@
+[package]
+name = "ojbs-agent"
+version.workspace = true
+edition.workspace = true
+description = "Native JVMTI/JNI agent for Minecraft 1.8.9: class hooks, inspection, transformation and module runtime"
+
+[lib]
+name = "ojbs_agent"
+crate-type = ["cdylib"]
+
+[dependencies]
+jvmti-bindings = "3"
+ojbs-core = { path = "../ojbs-core" }
+ojbs-decomp = { path = "../ojbs-decomp" }
