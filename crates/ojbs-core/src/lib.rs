@@ -3,6 +3,7 @@
 //! Everything here is deterministic and testable without a Windows session. The HUD binary
 //! feeds input events in and renders from the state this crate produces.
 
+pub mod apollo;
 pub mod clock;
 pub mod config;
 pub mod game_state;

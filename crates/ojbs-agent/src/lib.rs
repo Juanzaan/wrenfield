@@ -26,6 +26,10 @@
 //!   dimension=<i32>             store dimension for chat waypoints (default 0; nether -1, end 1)
 //!   state=<file>                write a live GameState snapshot (JSON, atomic) from the tick
 //!                               hook every ~100 ms; enables the tick hook automatically
+//!   apollo=<file>               write the live Apollo server-waypoint snapshot (JSON, atomic)
+//!                               whenever a `lunar:apollo` message changes it
+//!   register=off                disable sending `REGISTER lunar:apollo` when the client sends
+//!                               its outbound `MC|Brand` packet on join (default on)
 
 mod hooks;
 
@@ -39,6 +43,7 @@ use std::time::Duration;
 
 use hooks::{HookFlags, HookKind, HookState};
 use jvmti_bindings::prelude::*;
+use ojbs_core::apollo::{self, ApolloWaypointSnapshot, ApolloWaypoints};
 use ojbs_core::game_state::GameState;
 use ojbs_core::waypoints::{Location, WaypointStore};
 
@@ -58,6 +63,8 @@ struct Config {
     world: String,
     dimension: i32,
     state: Option<PathBuf>,
+    apollo: Option<PathBuf>,
+    apollo_register: bool,
 }
 
 impl Default for Config {
@@ -75,6 +82,8 @@ impl Default for Config {
             world: "world".to_string(),
             dimension: 0,
             state: None,
+            apollo: None,
+            apollo_register: true,
         }
     }
 }
@@ -137,6 +146,17 @@ fn parse_config(options: &str) -> Config {
                 if !value.is_empty() {
                     config.state = Some(PathBuf::from(value));
                 }
+            }
+            "apollo" => {
+                if !value.is_empty() {
+                    config.apollo = Some(PathBuf::from(value));
+                }
+            }
+            "register" => {
+                config.apollo_register = !matches!(
+                    value.to_ascii_lowercase().as_str(),
+                    "off" | "false" | "0" | "no" | "none"
+                );
             }
             "log" => match value.to_ascii_lowercase().as_str() {
                 "classes" => config.log_classes = true,
@@ -336,12 +356,68 @@ fn spawn_state_worker(path: PathBuf) -> StateSink {
     }
 }
 
+/// A snapshot job for the Apollo waypoint writer thread.
+enum ApolloJob {
+    Snapshot(ApolloWaypointSnapshot),
+    Stop(mpsc::Sender<()>),
+}
+
+struct ApolloSink {
+    tx: SyncSender<ApolloJob>,
+    worker: Option<std::thread::JoinHandle<()>>,
+}
+
+/// Spawn the background Apollo snapshot writer. Plugin breakpoints only enqueue; the JSON
+/// serialization and atomic rename happen here so the game thread never blocks on disk.
+fn spawn_apollo_worker(path: PathBuf) -> ApolloSink {
+    let (tx, rx) = mpsc::sync_channel::<ApolloJob>(32);
+    let spawned = std::thread::Builder::new()
+        .name("ojbs-apollo".to_string())
+        .spawn(move || {
+            let mut last_error_logged = 0u32;
+            while let Ok(job) = rx.recv() {
+                match job {
+                    ApolloJob::Snapshot(snapshot) => {
+                        if let Err(e) = snapshot.save(&path) {
+                            last_error_logged += 1;
+                            if last_error_logged == 1 || last_error_logged % 100 == 0 {
+                                eprintln!(
+                                    "[ojbs-agent] apollo snapshot write failed ({}): {e}",
+                                    path.display()
+                                );
+                            }
+                        } else {
+                            last_error_logged = 0;
+                        }
+                    }
+                    ApolloJob::Stop(ack) => {
+                        let _ = ack.send(());
+                        break;
+                    }
+                }
+            }
+        });
+    match spawned {
+        Ok(worker) => ApolloSink {
+            tx,
+            worker: Some(worker),
+        },
+        Err(e) => {
+            eprintln!("[ojbs-agent] apollo worker failed to start: {e}");
+            ApolloSink { tx, worker: None }
+        }
+    }
+}
+
 pub struct OjbsAgent {
     config: OnceLock<Config>,
     counters: Counters,
     hooks: Mutex<HookState>,
     waypoint_sink: Mutex<Option<WaypointSink>>,
     state_sink: Mutex<Option<StateSink>>,
+    /// Live server-provided waypoints decoded from the `lunar:apollo` plugin channel.
+    apollo_waypoints: Mutex<ApolloWaypoints>,
+    apollo_sink: Mutex<Option<ApolloSink>>,
     /// Packet class -> is `im` (C17PacketCustomPayload), so the generic outbound breakpoint
     /// does not pay a `GetClassSignature` JVMTI call for every packet.
     payload_out_classes: Mutex<HashMap<usize, bool>>,
@@ -355,6 +431,8 @@ impl Default for OjbsAgent {
             hooks: Mutex::new(HookState::default()),
             waypoint_sink: Mutex::new(None),
             state_sink: Mutex::new(None),
+            apollo_waypoints: Mutex::new(ApolloWaypoints::new()),
+            apollo_sink: Mutex::new(None),
             payload_out_classes: Mutex::new(HashMap::new()),
         }
     }
@@ -525,7 +603,19 @@ impl OjbsAgent {
             }
             let cls = jni.get_object_class(packet);
             let channel = read_string_field(jni, cls, packet, c"a").unwrap_or_else(|| "<null>".into());
-            let bytes = read_buffer_len(jni, cls, packet, c"b", c"Lem;");
+            let is_apollo = channel == apollo::CHANNEL;
+            let apollo_bytes = if is_apollo {
+                read_buffer_bytes(jni, cls, packet, c"b", c"Lem;")
+            } else {
+                None
+            };
+            let len = if is_apollo {
+                apollo_bytes.as_ref().map(|b| b.len())
+            } else {
+                read_buffer_len(jni, cls, packet, c"b", c"Lem;")
+                    .filter(|n| *n >= 0)
+                    .map(|n| n as usize)
+            };
             jni.delete_local_ref(cls);
             jni.delete_local_ref(packet);
             let count = self
@@ -538,8 +628,84 @@ impl OjbsAgent {
                 .unwrap_or(0);
             eprintln!(
                 "[ojbs-agent] payload-in #{count} channel={channel} bytes={}",
-                bytes.map(|b| b.to_string()).unwrap_or_else(|| "?".into())
+                len.map(|b| b.to_string()).unwrap_or_else(|| "?".into())
             );
+            if is_apollo {
+                match apollo_bytes {
+                    Some(bytes) => match apollo::decode_any(&bytes) {
+                        Ok(message) => {
+                            eprintln!(
+                                "[ojbs-agent] apollo-in {} ({})",
+                                message.summary(),
+                                message.type_name()
+                            );
+                            self.apply_apollo(&message);
+                        }
+                        Err(e) => eprintln!(
+                            "[ojbs-agent] apollo decode failed ({} bytes): {e}",
+                            bytes.len()
+                        ),
+                    },
+                    None => eprintln!("[ojbs-agent] apollo payload unreadable"),
+                }
+            }
+        }
+    }
+
+    /// Apply a decoded Apollo message to the live server-waypoint state and persist the
+    /// snapshot when `apollo=<file>` is configured.
+    fn apply_apollo(&self, message: &apollo::ApolloMessage) {
+        let snapshot = match self.apollo_waypoints.lock() {
+            Ok(mut state) => {
+                if !state.apply(message) {
+                    return;
+                }
+                state.snapshot()
+            }
+            Err(_) => return,
+        };
+        let Some(path) = self.config().apollo.clone() else {
+            return;
+        };
+        let Ok(mut guard) = self.apollo_sink.lock() else {
+            return;
+        };
+        if guard.is_none() {
+            *guard = Some(spawn_apollo_worker(path));
+        }
+        let Some(sink) = guard.as_ref() else {
+            return;
+        };
+        match sink.tx.try_send(ApolloJob::Snapshot(snapshot)) {
+            Ok(()) => {}
+            Err(mpsc::TrySendError::Full(_)) => {
+                eprintln!("[ojbs-agent] apollo snapshot queue full; dropping update");
+            }
+            Err(mpsc::TrySendError::Disconnected(_)) => {
+                eprintln!("[ojbs-agent] apollo writer stopped; snapshot not written");
+            }
+        }
+    }
+
+    /// Drain queued Apollo snapshot writes at shutdown and stop the writer.
+    fn flush_apollo(&self) {
+        let sink = self
+            .apollo_sink
+            .lock()
+            .ok()
+            .and_then(|mut guard| guard.take());
+        let Some(sink) = sink else {
+            return;
+        };
+        let (ack_tx, ack_rx) = mpsc::channel();
+        let sent = sink.tx.send(ApolloJob::Stop(ack_tx)).is_ok();
+        let stopped = sent && ack_rx.recv_timeout(Duration::from_secs(2)).is_ok();
+        if stopped {
+            if let Some(worker) = sink.worker {
+                let _ = worker.join();
+            }
+        } else {
+            eprintln!("[ojbs-agent] apollo snapshot flush timed out; leaving the writer to finish");
         }
     }
 
@@ -582,6 +748,7 @@ impl OjbsAgent {
             }
             let channel = read_string_field(jni, cls, packet, c"a").unwrap_or_else(|| "<null>".into());
             let bytes = read_buffer_len(jni, cls, packet, c"b", c"Lem;");
+            let net_handler = jvmti.get_local_object(thread, 0, 0).ok().filter(|h| !h.is_null());
             jni.delete_local_ref(cls);
             jni.delete_local_ref(packet);
             let count = self
@@ -596,6 +763,16 @@ impl OjbsAgent {
                 "[ojbs-agent] payload-out #{count} channel={channel} bytes={}",
                 bytes.map(|b| b.to_string()).unwrap_or_else(|| "?".into())
             );
+            // The client sends `MC|Brand` once per join; register `lunar:apollo` right there so
+            // Apollo servers know they can send waypoint messages to us.
+            if channel == "MC|Brand" && self.config().apollo_register {
+                if let Some(handler) = net_handler {
+                    send_apollo_register(jni, handler);
+                    jni.delete_local_ref(handler);
+                } else {
+                    eprintln!("[ojbs-agent] apollo: REGISTER skipped (no NetHandlerPlayClient)");
+                }
+            }
         }
     }
 
@@ -1019,6 +1196,169 @@ unsafe fn read_string_field(
     }
 }
 
+/// Read an `em` (PacketBuffer) field's readable bytes without disturbing its reader index:
+/// `getBytes(readerIndex(), byte[])` (Netty ByteBuf, non-consuming). Refuses buffers larger
+/// than the Apollo frame cap. All local references created here are released.
+unsafe fn read_buffer_bytes(
+    jni: &JniEnvRef<'_>,
+    cls: jni::jclass,
+    obj: jni::jobject,
+    field: &CStr,
+    descriptor: &CStr,
+) -> Option<Vec<u8>> {
+    unsafe {
+        let fid = jni.get_field_id_cstr(cls, field, descriptor)?;
+        let buf = jni.get_object_field(obj, fid);
+        if jni.exception_check() {
+            clear_exc(jni);
+            return None;
+        }
+        if buf.is_null() {
+            return None;
+        }
+        let mut refs: Vec<jni::jobject> = vec![buf];
+        let result = (|| -> Option<Vec<u8>> {
+            let buf_cls = jni.get_object_class(buf);
+            refs.push(buf_cls);
+            let len_mid = jni.get_method_id_cstr(buf_cls, c"readableBytes", c"()I")?;
+            let len = jni.call_int_method(buf, len_mid, &[]);
+            if jni.exception_check() {
+                return None;
+            }
+            if len <= 0 || len as usize > apollo::MAX_MESSAGE_BYTES {
+                return None;
+            }
+            let idx_mid = jni.get_method_id_cstr(buf_cls, c"readerIndex", c"()I")?;
+            let idx = jni.call_int_method(buf, idx_mid, &[]);
+            if jni.exception_check() {
+                return None;
+            }
+            let arr = jni.new_byte_array(len)?;
+            refs.push(arr as jni::jobject);
+            let get_mid = jni.get_method_id_cstr(
+                buf_cls,
+                c"getBytes",
+                c"(I[B)Lio/netty/buffer/ByteBuf;",
+            )?;
+            let out = jni.call_object_method(
+                buf,
+                get_mid,
+                &[
+                    jni::jvalue { i: idx as jni::jint },
+                    jni::jvalue { l: arr as jni::jobject },
+                ],
+            );
+            if jni.exception_check() {
+                return None;
+            }
+            if !out.is_null() {
+                jni.delete_local_ref(out);
+            }
+            let mut raw: Vec<jni::jbyte> = vec![0; len as usize];
+            jni.get_byte_array_region(arr, 0, len, &mut raw);
+            if jni.exception_check() {
+                return None;
+            }
+            Some(raw.into_iter().map(|b| b as u8).collect())
+        })();
+        for r in refs.into_iter().rev() {
+            jni.delete_local_ref(r);
+        }
+        if result.is_none() {
+            clear_exc(jni);
+        }
+        result
+    }
+}
+
+/// Send `C17PacketCustomPayload("REGISTER", <lunar:apollo>)` through the client's
+/// `NetHandlerPlayClient.addToSendQueue` (`bcy.a(ff)`) from inside the breakpoint on the
+/// outbound `MC|Brand` packet, so the server sees our channel registration on join.
+///
+/// Constructs the packet exactly like the game would: `Unpooled.wrappedBuffer(byte[])` →
+/// `em(ByteBuf)` → `im(String, em)` → `bcy.a(ff)`. Returns `false` (and logs) if any class
+/// or constructor is missing; never throws into the game.
+unsafe fn send_apollo_register(jni: &JniEnvRef<'_>, net_handler: jni::jobject) -> bool {
+    unsafe {
+        if net_handler.is_null() {
+            return false;
+        }
+        let mut refs: Vec<jni::jobject> = Vec::new();
+        let result = (|| -> Option<()> {
+            let payload = apollo::CHANNEL.as_bytes();
+            let arr = jni.new_byte_array(payload.len() as jni::jsize)?;
+            refs.push(arr as jni::jobject);
+            let bytes: Vec<jni::jbyte> = payload.iter().map(|&b| b as i8).collect();
+            jni.set_byte_array_region(arr, 0, bytes.len() as jni::jsize, &bytes);
+            if jni.exception_check() {
+                return None;
+            }
+            let unpooled = jni.find_class_cstr(c"io/netty/buffer/Unpooled")?;
+            refs.push(unpooled);
+            let wrap = jni.get_static_method_id_cstr(
+                unpooled,
+                c"wrappedBuffer",
+                c"([B)Lio/netty/buffer/ByteBuf;",
+            )?;
+            let buf = jni.call_static_object_method(
+                unpooled,
+                wrap,
+                &[jni::jvalue { l: arr as jni::jobject }],
+            );
+            if buf.is_null() || jni.exception_check() {
+                clear_exc(jni);
+                return None;
+            }
+            refs.push(buf);
+            let em_cls = jni.find_class_cstr(c"em")?;
+            refs.push(em_cls);
+            let em_ctor =
+                jni.get_method_id_cstr(em_cls, c"<init>", c"(Lio/netty/buffer/ByteBuf;)V")?;
+            let em = jni.new_object(em_cls, em_ctor, &[jni::jvalue { l: buf }])?;
+            refs.push(em);
+            let im_cls = jni.find_class_cstr(c"im")?;
+            refs.push(im_cls);
+            let im_ctor =
+                jni.get_method_id_cstr(im_cls, c"<init>", c"(Ljava/lang/String;Lem;)V")?;
+            let channel = jni.new_string_utf("REGISTER")?;
+            refs.push(channel as jni::jobject);
+            let pkt = jni.new_object(
+                im_cls,
+                im_ctor,
+                &[
+                    jni::jvalue { l: channel as jni::jobject },
+                    jni::jvalue { l: em },
+                ],
+            )?;
+            refs.push(pkt);
+            if jni.exception_check() {
+                clear_exc(jni);
+                return None;
+            }
+            let nh_cls = jni.get_object_class(net_handler);
+            refs.push(nh_cls);
+            let send = jni.get_method_id_cstr(nh_cls, c"a", c"(Lff;)V")?;
+            jni.call_void_method(net_handler, send, &[jni::jvalue { l: pkt }]);
+            if jni.exception_check() {
+                clear_exc(jni);
+                return None;
+            }
+            Some(())
+        })();
+        for r in refs.into_iter().rev() {
+            jni.delete_local_ref(r);
+        }
+        if result.is_some() {
+            eprintln!("[ojbs-agent] apollo: sent REGISTER {}", apollo::CHANNEL);
+            true
+        } else {
+            clear_exc(jni);
+            eprintln!("[ojbs-agent] apollo: REGISTER send failed");
+            false
+        }
+    }
+}
+
 /// Read an `em` (PacketBuffer) field and ask `readableBytes()` for its payload size.
 unsafe fn read_buffer_len(
     jni: &JniEnvRef<'_>,
@@ -1281,6 +1621,7 @@ impl Agent for OjbsAgent {
         // Drain queued waypoint writes before the VM goes away; the worker owns the store.
         self.flush_waypoints();
         self.flush_state();
+        self.flush_apollo();
         eprintln!("[ojbs-agent] unloaded");
     }
 }
@@ -1369,6 +1710,18 @@ mod tests {
         assert!(none.hooks.tick && !none.hooks.chat && !none.hooks.payload_in);
         let empty = parse_config("state=");
         assert_eq!(empty.state, None);
+    }
+
+    #[test]
+    fn apollo_options() {
+        let cfg = parse_config("apollo=C:/tmp/apollo.json");
+        assert_eq!(cfg.apollo, Some(PathBuf::from("C:/tmp/apollo.json")));
+        assert!(cfg.apollo_register, "REGISTER lunar:apollo is on by default");
+        assert_eq!(parse_config("register=off").apollo_register, false);
+        assert_eq!(parse_config("register=0").apollo_register, false);
+        assert_eq!(parse_config("register=true").apollo_register, true);
+        assert_eq!(parse_config("apollo=").apollo, None);
+        assert_eq!(parse_config("").apollo, None);
     }
 
     #[test]

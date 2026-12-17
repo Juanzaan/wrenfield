@@ -656,7 +656,10 @@ pub fn encode_any(message: &ApolloMessage) -> Option<Vec<u8>> {
     };
     let mut out = Vec::new();
     put_string(&mut out, 1, &format!("{TYPE_URL_PREFIX}{type_name}"));
-    put_message(&mut out, 2, &body);
+    // Proto3 omits the default empty `value` (matches Java `Any.pack` for ResetWaypoints).
+    if !body.is_empty() {
+        put_message(&mut out, 2, &body);
+    }
     Some(out)
 }
 
@@ -904,18 +907,48 @@ mod tests {
     #[test]
     fn unknown_fields_are_skipped() {
         let mut display = encode_display(&sample_display());
-        // Field 15, varint 7; field 16, length-delimited "future"; field 17, fixed32.
-        display.extend_from_slice(&[0x78, 0x07]);
-        display.push((16 << 3) | 2);
+        // Field 12 varint 7; field 13 length-delimited "future"; field 14 fixed32.
+        display.extend_from_slice(&[0x60, 0x07]);
+        display.push((13 << 3) | 2);
         display.push(6);
         display.extend_from_slice(b"future");
-        display.push((17 << 3) | 5);
+        display.push((14 << 3) | 5);
         display.extend_from_slice(&[1, 2, 3, 4]);
         let mut any = Vec::new();
         put_string(&mut any, 1, &format!("{TYPE_URL_PREFIX}{DISPLAY_TYPE}"));
         put_message(&mut any, 2, &display);
         let decoded = decode_any(&any).unwrap();
         assert_eq!(decoded, ApolloMessage::Display(sample_display()));
+    }
+
+    /// Hex fixtures produced by the real `lunar.jar` protobuf classes
+    /// (`Any.pack(DisplayWaypointMessage.newBuilder()...)` with the sample fields above,
+    /// SHOW/HIDE/REMOVE with name "A", RESET default instance). Our encoder must match
+    /// them byte for byte and decode them to the same values.
+    const JAVA_DISPLAY: &str = "0a49747970652e676f6f676c65617069732e636f6d2f6c756e6172636c69656e742e61706f6c6c6f2e776179706f696e742e76312e446973706c6179576179706f696e744d657373616765124c0a0552616c6c7912100a05776f726c6410f00118800120a7051a0b0880aafdffffffffffff0120013001380145000020404a1908011801250000c03f2d0000403f3500008040380140014801";
+    const JAVA_SHOW: &str = "0a46747970652e676f6f676c65617069732e636f6d2f6c756e6172636c69656e742e61706f6c6c6f2e776179706f696e742e76312e53686f77576179706f696e744d65737361676512030a0141";
+    const JAVA_RESET: &str = "0a48747970652e676f6f676c65617069732e636f6d2f6c756e6172636c69656e742e61706f6c6c6f2e776179706f696e742e76312e5265736574576179706f696e74734d657373616765";
+
+    fn from_hex(text: &str) -> Vec<u8> {
+        (0..text.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn matches_java_protobuf_any_bytes() {
+        let display = ApolloMessage::Display(sample_display());
+        assert_eq!(encode_any(&display).unwrap(), from_hex(JAVA_DISPLAY));
+        assert_eq!(decode_any(&from_hex(JAVA_DISPLAY)).unwrap(), display);
+
+        let show = ApolloMessage::Show("A".into());
+        assert_eq!(encode_any(&show).unwrap(), from_hex(JAVA_SHOW));
+        assert_eq!(decode_any(&from_hex(JAVA_SHOW)).unwrap(), show);
+
+        let reset = ApolloMessage::Reset;
+        assert_eq!(encode_any(&reset).unwrap(), from_hex(JAVA_RESET));
+        assert_eq!(decode_any(&from_hex(JAVA_RESET)).unwrap(), reset);
     }
 
     #[test]
@@ -959,8 +992,14 @@ mod tests {
         assert_eq!(decoded, wp);
         assert_eq!(decoded.location.dimension(), -1);
         // x = -5 -> zigzag 9 on the wire: tag 0x10, value 0x09 inside the BlockLocation.
+        // y = 0 is the proto3 default and is omitted.
         let body = encode_block_location(&decoded.location);
-        assert_eq!(&body[body.len() - 12..], &[0x10, 0x09, 0x18, 0x00, 0x18, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00][..0].to_vec().as_slice().iter().copied().collect::<Vec<_>>()[..0].to_vec().as_slice());
+        assert_eq!(&body[..14], &[0x0a, 0x0c, b'w', b'o', b'r', b'l', b'd', b'_', b'n', b'e', b't', b'h', b'e', b'r']);
+        assert_eq!(&body[14..16], &[0x10, 0x09], "x = -5 zigzags to 9");
+        assert!(!body.windows(2).any(|w| w == [0x18, 0x00]), "y = 0 is omitted");
+        for value in [-1, 1, -5, 120, -1234567, i32::MIN, i32::MAX] {
+            assert_eq!(zigzag_decode(zigzag_encode(value) as u64), value, "value={value}");
+        }
     }
 
     #[test]
