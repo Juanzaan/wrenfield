@@ -8,6 +8,7 @@
 
 pub mod catalog;
 pub mod clips;
+pub mod emote_playback;
 pub mod emotes;
 pub mod sprays;
 pub mod wardrobe;

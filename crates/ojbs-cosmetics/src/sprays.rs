@@ -421,6 +421,543 @@ pub fn spray_quad(spec: &SpraySpec, block_face: &str) -> [[f32; 3]; 4] {
     ]
 }
 
+/// Maximum stacked sprays on one face (`vlkwwbzvzhmsee.vvvovdssjxnrpb`).
+pub const MAX_OVERLAP: u32 = 8;
+/// Default spray lifetime in ticks when the catalogue has none (`600`).
+pub const DEFAULT_DURATION_TICKS: u64 = 600;
+/// Minimum milliseconds between two placements.
+pub const PLACE_COOLDOWN_MS: u64 = 900;
+/// Normal-offset thickness of the cloth-like quad lift, in blocks.
+const SPRAY_NORMAL_LIFT: f32 = 0.005;
+/// Backstop on occlusion cells scanned per axis (real sprays are one block).
+pub const MAX_OCCLUSION_CELLS_PER_AXIS: i64 = 256;
+/// Backstop on the total occlusion cells scanned for one quad.
+pub const MAX_OCCLUSION_CELLS: usize = 65_536;
+
+/// Java's `Math.round`: `floor(x + 0.5)`.
+fn java_round(value: f32) -> f32 {
+    (value + 0.5).floor()
+}
+
+fn finite(value: f32) -> f32 {
+    if value.is_finite() {
+        value
+    } else {
+        0.0
+    }
+}
+
+/// Snap `value` to the `0.5` grid when it is within `0.1` of it
+/// (`hkhiruxhyiargw(v, 0.5, 0.1)`).
+pub fn snap_half_grid(value: f32) -> f32 {
+    if !value.is_finite() {
+        return 0.0;
+    }
+    let snapped = java_round(value / 0.5) * 0.5;
+    if (value - snapped).abs() <= 0.1 {
+        snapped
+    } else {
+        value
+    }
+}
+
+/// One axis of the hit-point placement (`zspatfptjawjvu`):
+/// the face-normal axis is kept, otherwise `floor(v + 0.5)` when snapping,
+/// the `0.5` grid when the smooth option is on, and the raw value otherwise.
+pub fn placement_axis(value: f32, normal_axis: bool, snap: bool, smooth: bool) -> f32 {
+    let value = finite(value);
+    if normal_axis {
+        value
+    } else if snap {
+        (value + 0.5).floor()
+    } else if smooth {
+        snap_half_grid(value)
+    } else {
+        value
+    }
+}
+
+/// The point a spray is anchored to (`lumeemnroqerun`):
+/// `block + (negative ? normal : 0) + normal * 0.005 - (normal == 0 ? 0.5 : 0)`
+/// per axis, then snapped by [`placement_axis`].
+///
+/// `facing` is a block-face name; an unknown name falls back to `north`.
+pub fn placement_point(block: [i32; 3], facing: &str, snap: bool, smooth: bool) -> [f32; 3] {
+    let normal = facing_normal(facing).unwrap_or([0.0, 0.0, -1.0]);
+    let mut point = [0.0f32; 3];
+    for axis in 0..3 {
+        let offset = normal[axis];
+        let mut value = block[axis] as f32;
+        if offset < 0.0 {
+            value += offset;
+        }
+        value += offset * SPRAY_NORMAL_LIFT;
+        if offset == 0.0 {
+            value -= 0.5;
+        }
+        point[axis] = placement_axis(value, offset != 0.0, snap, smooth);
+    }
+    point
+}
+
+/// Head yaw for a spray quad (`rhjeereivstxie`): only the up/down faces rotate,
+/// interpolated between the previous and current head yaw, negated for `down`,
+/// snapped to 90-degree steps when requested.
+pub fn spray_rotation(
+    facing: &str,
+    previous_head_yaw: f32,
+    head_yaw: f32,
+    partial: f32,
+    snap: bool,
+) -> f32 {
+    let normal = facing_normal(facing).unwrap_or([0.0, 0.0, -1.0]);
+    if normal[1] == 0.0 {
+        return 0.0;
+    }
+    let partial = if partial.is_finite() {
+        partial.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let previous = finite(previous_head_yaw);
+    let current = finite(head_yaw);
+    let mut yaw = previous + (current - previous) * partial;
+    if normal[1] < 0.0 {
+        yaw = -yaw;
+    }
+    if snap {
+        java_round(yaw / 90.0) * 90.0
+    } else {
+        yaw
+    }
+}
+
+/// Snap a rotation to a multiple of 90 when it is within `0.05` of one (or
+/// within `0.05` of the next one through the wrap, i.e. `>= 89.95` remainder).
+pub fn snap_rotation(rotation: f32, snap: bool) -> f32 {
+    if !snap || !rotation.is_finite() {
+        return rotation;
+    }
+    let remainder = rotation.rem_euclid(90.0);
+    if remainder <= 0.05 || remainder >= 89.95 {
+        java_round(rotation / 90.0) * 90.0
+    } else {
+        rotation
+    }
+}
+
+/// Row-major 4x4 matrix (column-vector convention: `p' = M * p`).
+pub type Mat4 = [[f32; 4]; 4];
+
+pub const IDENTITY_MAT4: Mat4 = [
+    [1.0, 0.0, 0.0, 0.0],
+    [0.0, 1.0, 0.0, 0.0],
+    [0.0, 0.0, 1.0, 0.0],
+    [0.0, 0.0, 0.0, 1.0],
+];
+
+/// `a * b` (apply `b` first).
+pub fn mat4_mul(a: &Mat4, b: &Mat4) -> Mat4 {
+    let mut out = [[0.0f32; 4]; 4];
+    for row in 0..4 {
+        for col in 0..4 {
+            let mut sum = 0.0f32;
+            for k in 0..4 {
+                sum += a[row][k] * b[k][col];
+            }
+            out[row][col] = sum;
+        }
+    }
+    out
+}
+
+pub fn mat4_translate(x: f32, y: f32, z: f32) -> Mat4 {
+    let mut m = IDENTITY_MAT4;
+    m[0][3] = x;
+    m[1][3] = y;
+    m[2][3] = z;
+    m
+}
+
+pub fn mat4_rotate_x(degrees: f32) -> Mat4 {
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    let mut m = IDENTITY_MAT4;
+    m[1][1] = cos;
+    m[1][2] = -sin;
+    m[2][1] = sin;
+    m[2][2] = cos;
+    m
+}
+
+pub fn mat4_rotate_y(degrees: f32) -> Mat4 {
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    let mut m = IDENTITY_MAT4;
+    m[0][0] = cos;
+    m[0][2] = sin;
+    m[2][0] = -sin;
+    m[2][2] = cos;
+    m
+}
+
+pub fn mat4_rotate_z(degrees: f32) -> Mat4 {
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    let mut m = IDENTITY_MAT4;
+    m[0][0] = cos;
+    m[0][1] = -sin;
+    m[1][0] = sin;
+    m[1][1] = cos;
+    m
+}
+
+/// The block face's `toYRot` (south 0, west 90, north 180, east 270).
+fn facing_y_rot(facing: &str) -> f32 {
+    match facing.trim().to_ascii_lowercase().as_str() {
+        "south" => 0.0,
+        "west" => 90.0,
+        "north" => 180.0,
+        "east" => 270.0,
+        _ => 0.0,
+    }
+}
+
+/// The placement matrix (`ctkcwonrpxcuve.giueeghnvtkste` / `method28`):
+/// translate to the lifted face point, rotate (horizontal: Y then Z;
+/// vertical: X by the direction, Y 180, Z), then translate by `-0.5` on every
+/// axis so the quad's `[0, 1]` coordinates are centred on the anchor.
+pub fn placement_matrix(pos: [f32; 3], facing: &str, rotation: f32) -> Mat4 {
+    let normal = facing_normal(facing).unwrap_or([0.0, 0.0, -1.0]);
+    let rotation = finite(rotation);
+    let mut m = mat4_translate(
+        pos[0] - 0.995 * normal[0] + 0.5,
+        pos[1] - 0.995 * normal[1] + 0.5,
+        pos[2] - 0.995 * normal[2] + 0.5,
+    );
+    if normal[1] == 0.0 {
+        m = mat4_mul(&m, &mat4_rotate_y(180.0 - facing_y_rot(facing)));
+        m = mat4_mul(&m, &mat4_rotate_z(180.0 + rotation));
+    } else {
+        let direction = if normal[1] > 0.0 { 1.0 } else { -1.0 };
+        m = mat4_mul(&m, &mat4_rotate_x(-90.0 * direction));
+        m = mat4_mul(&m, &mat4_rotate_y(180.0));
+        m = mat4_mul(&m, &mat4_rotate_z(rotation));
+    }
+    mat4_mul(&m, &mat4_translate(-0.5, -0.5, -0.5))
+}
+
+fn column(m: &Mat4, col: usize) -> [f32; 3] {
+    [m[0][col], m[1][col], m[2][col]]
+}
+
+fn translation(m: &Mat4) -> [f32; 3] {
+    [m[0][3], m[1][3], m[2][3]]
+}
+
+fn normalize3(v: [f32; 3]) -> [f32; 3] {
+    let length = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    if length > 0.0 && length.is_finite() {
+        [v[0] / length, v[1] / length, v[2] / length]
+    } else {
+        [0.0, 0.0, 1.0]
+    }
+}
+
+/// Quad corners from a placement matrix (`etxzepahdiifcv`): the matrix
+/// translation is the centre, shifted by `offset + half size` along the
+/// normalised right/up columns, then four corners at `± half` along them.
+///
+/// Corner order matches [`spray_quad`]: bottom-left, bottom-right, top-right,
+/// top-left as seen from outside.
+pub fn spray_quad_matrix(spec: &SpraySpec, matrix: &Mat4) -> [[f32; 3]; 4] {
+    let right = normalize3(column(matrix, 0));
+    let up = normalize3(column(matrix, 1));
+    let mut centre = translation(matrix);
+    let half_w = spec.width.max(1) as f32 * BLOCK_UNITS * 0.5;
+    let half_h = spec.height.max(1) as f32 * BLOCK_UNITS * 0.5;
+    for axis in 0..3 {
+        centre[axis] += right[axis] * (spec.offset_x + half_w)
+            + up[axis] * (spec.offset_y + half_h);
+    }
+    let corner = |sx: f32, sy: f32| {
+        [
+            centre[0] + right[0] * half_w * sx + up[0] * half_h * sy,
+            centre[1] + right[1] * half_w * sx + up[1] * half_h * sy,
+            centre[2] + right[2] * half_w * sx + up[2] * half_h * sy,
+        ]
+    };
+    [
+        corner(-1.0, -1.0),
+        corner(1.0, -1.0),
+        corner(1.0, 1.0),
+        corner(-1.0, 1.0),
+    ]
+}
+
+/// One drawn spray (`wgjdrjcomfmdfh`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SprayPlacement {
+    pub spec_id: i32,
+    pub pos: [f32; 3],
+    /// Unit face normal.
+    pub facing: [f32; 3],
+    /// Degrees, `0..360`.
+    pub rotation: f32,
+    pub corners: [[f32; 3]; 4],
+    pub expires_at_tick: u64,
+    /// Overlapping-spray index, `1..=8`.
+    pub layer: u32,
+}
+
+impl SprayPlacement {
+    /// True once the world tick reaches the expiry.
+    pub fn expired(&self, tick: u64) -> bool {
+        tick >= self.expires_at_tick
+    }
+
+    /// The draw-time shrink factor `1 - age_ms * 0.001`, floored at zero.
+    pub fn age_factor(&self, age_ms: f32) -> f32 {
+        if !age_ms.is_finite() {
+            return 1.0;
+        }
+        (1.0 - age_ms * 0.001).max(0.0)
+    }
+
+    /// The position the quad is drawn at, `age_ms` after placement:
+    /// `pos - ageFactor * offset + 0.5` per axis (`research/51` §6.5).
+    pub fn faded_position(&self, offset: [f32; 3], age_ms: f32) -> [f32; 3] {
+        let factor = self.age_factor(age_ms);
+        [
+            self.pos[0] - factor * offset[0] + 0.5,
+            self.pos[1] - factor * offset[1] + 0.5,
+            self.pos[2] - factor * offset[2] + 0.5,
+        ]
+    }
+}
+
+/// Result of the per-cell occlusion walk.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Occlusion {
+    /// True when no cell was clipped.
+    pub all_kept: bool,
+    /// Block cells that project inside the quad and are solid.
+    pub kept: Vec<[i32; 3]>,
+    /// A cell projected inside but was not solid (non-strict mode).
+    pub clipped: bool,
+    /// The scan hit the cell backstop.
+    pub truncated: bool,
+}
+
+fn aabb(corners: &[[f32; 3]; 4]) -> ([f32; 3], [f32; 3]) {
+    let mut min = [f32::INFINITY; 3];
+    let mut max = [f32::NEG_INFINITY; 3];
+    for corner in corners {
+        for axis in 0..3 {
+            min[axis] = min[axis].min(corner[axis]);
+            max[axis] = max[axis].max(corner[axis]);
+        }
+    }
+    (min, max)
+}
+
+/// Walk every block cell the quad's AABB touches and test whether its centre
+/// projects inside the quad.
+///
+/// `is_solid` decides whether a cell counts as blocking. In strict mode a
+/// non-solid cell that projects inside returns `None` (the spray would float);
+/// otherwise it marks [`Occlusion::clipped`]. Cells are scanned with a per-axis
+/// and total backstop so a hostile huge `width` cannot hang the caller; real
+/// one-block sprays never truncate.
+pub fn occlusion_cells(
+    corners: &[[f32; 3]; 4],
+    is_solid: impl Fn([i32; 3]) -> bool,
+    strict: bool,
+) -> Option<Occlusion> {
+    let (min, max) = aabb(corners);
+    if !min.iter().chain(max.iter()).all(|value| value.is_finite()) {
+        return Some(Occlusion {
+            all_kept: true,
+            ..Occlusion::default()
+        });
+    }
+    let centre = [
+        corners.iter().map(|c| c[0]).sum::<f32>() / 4.0,
+        corners.iter().map(|c| c[1]).sum::<f32>() / 4.0,
+        corners.iter().map(|c| c[2]).sum::<f32>() / 4.0,
+    ];
+    let right = normalize3([
+        corners[1][0] - corners[0][0],
+        corners[1][1] - corners[0][1],
+        corners[1][2] - corners[0][2],
+    ]);
+    let up = normalize3([
+        corners[3][0] - corners[0][0],
+        corners[3][1] - corners[0][1],
+        corners[3][2] - corners[0][2],
+    ]);
+    let half_w = 0.5 * ((corners[1][0] - corners[0][0]).powi(2)
+        + (corners[1][1] - corners[0][1]).powi(2)
+        + (corners[1][2] - corners[0][2]).powi(2))
+    .sqrt();
+    let half_h = 0.5 * ((corners[3][0] - corners[0][0]).powi(2)
+        + (corners[3][1] - corners[0][1]).powi(2)
+        + (corners[3][2] - corners[0][2]).powi(2))
+    .sqrt();
+
+    let mut result = Occlusion {
+        all_kept: true,
+        ..Occlusion::default()
+    };
+    let low = [
+        min[0].floor() as i64,
+        min[1].floor() as i64,
+        min[2].floor() as i64,
+    ];
+    let mut high = [
+        max[0].floor() as i64,
+        max[1].floor() as i64,
+        max[2].floor() as i64,
+    ];
+    for axis in 0..3 {
+        let span = high[axis].saturating_sub(low[axis]).saturating_add(1);
+        if span > MAX_OCCLUSION_CELLS_PER_AXIS {
+            high[axis] = low[axis].saturating_add(MAX_OCCLUSION_CELLS_PER_AXIS - 1);
+            result.truncated = true;
+        }
+    }
+    let mut scanned = 0usize;
+    let mut x = low[0];
+    while x <= high[0] {
+        let mut y = low[1];
+        while y <= high[1] {
+            let mut z = low[2];
+            while z <= high[2] {
+                if scanned >= MAX_OCCLUSION_CELLS {
+                    result.truncated = true;
+                    return Some(result);
+                }
+                scanned += 1;
+                let cell = [x as i32, y as i32, z as i32];
+                let point = [x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5];
+                let relative = [
+                    point[0] - centre[0],
+                    point[1] - centre[1],
+                    point[2] - centre[2],
+                ];
+                let along_right = relative[0] * right[0]
+                    + relative[1] * right[1]
+                    + relative[2] * right[2];
+                let along_up = relative[0] * up[0]
+                    + relative[1] * up[1]
+                    + relative[2] * up[2];
+                if along_right.abs() <= half_w && along_up.abs() <= half_h {
+                    if is_solid(cell) {
+                        result.kept.push(cell);
+                    } else if strict {
+                        return None;
+                    } else {
+                        result.clipped = true;
+                        result.all_kept = false;
+                    }
+                }
+                z = z.saturating_add(1);
+            }
+            y = y.saturating_add(1);
+        }
+        x = x.saturating_add(1);
+    }
+    Some(result)
+}
+
+fn boxes_overlap(a: &[[f32; 3]; 4], b: &[[f32; 3]; 4], facing: [f32; 3]) -> bool {
+    let (a_min, a_max) = aabb(a);
+    let (b_min, b_max) = aabb(b);
+    for axis in 0..3 {
+        // Projected-box test: the face-normal axis is the stacking axis and
+        // does not separate two sprays on the same face.
+        if facing[axis].abs() > 0.5 {
+            continue;
+        }
+        if a_min[axis] > b_max[axis] || b_min[axis] > a_max[axis] {
+            return false;
+        }
+    }
+    true
+}
+
+/// Overlap level for a new spray: one plus the number of already-placed sprays
+/// on the same facing whose quads overlap it, short-circuiting to `MAX_OVERLAP + 1`
+/// once eight overlap (`vibyyftmekqlqb`).
+///
+/// The source uses a projected-box test; this uses the corner AABBs, which is
+/// conservative for axis-aligned sprays and never under-counts a true overlap
+/// on the same plane.
+pub fn overlap_level(
+    existing: &[SprayPlacement],
+    facing: [f32; 3],
+    corners: &[[f32; 3]; 4],
+) -> u32 {
+    let mut overlapping = 0u32;
+    for placed in existing {
+        if placed.facing != facing {
+            continue;
+        }
+        if boxes_overlap(corners, &placed.corners, facing) {
+            overlapping += 1;
+            if overlapping >= MAX_OVERLAP {
+                return MAX_OVERLAP + 1;
+            }
+        }
+    }
+    overlapping + 1
+}
+
+/// Build a placement (`zxftppqtcixsbv`): overlap level first, then the strict
+/// occlusion test, then expiry `duration` ticks out (`600` when the spec has
+/// none). Returns `None` when the face is already full or the quad floats.
+pub fn place(
+    spec: &SpraySpec,
+    pos: [f32; 3],
+    facing: &str,
+    rotation: f32,
+    now_tick: u64,
+    existing: &[SprayPlacement],
+    is_solid: impl Fn([i32; 3]) -> bool,
+) -> Option<SprayPlacement> {
+    let normal = facing_normal(facing)?;
+    let matrix = placement_matrix(pos, facing, rotation);
+    let corners = spray_quad_matrix(spec, &matrix);
+    let layer = overlap_level(existing, normal, &corners);
+    if layer > MAX_OVERLAP {
+        return None;
+    }
+    occlusion_cells(&corners, is_solid, true)?;
+    let duration = if spec.duration_ticks > 0 {
+        spec.duration_ticks as u64
+    } else {
+        DEFAULT_DURATION_TICKS
+    };
+    Some(SprayPlacement {
+        spec_id: spec.id,
+        pos,
+        facing: normal,
+        rotation: finite(rotation).rem_euclid(360.0),
+        corners,
+        expires_at_tick: now_tick.saturating_add(duration),
+        layer,
+    })
+}
+
+/// Keep at most `max` active sprays: drop from the front, then push
+/// (`veqcetqhblgmbc`).
+pub fn push_placement(list: &mut Vec<SprayPlacement>, placement: SprayPlacement, max: usize) {
+    if max == 0 {
+        return;
+    }
+    while list.len() >= max {
+        list.remove(0);
+    }
+    list.push(placement);
+}
+
 /// Tolerant wire shape: every field optional, unknown keys ignored by serde.
 #[derive(Debug, Default, Deserialize)]
 struct RawSpray {
@@ -868,6 +1405,282 @@ mod tests {
             let dot = cross[0] * normal[0] + cross[1] * normal[1] + cross[2] * normal[2];
             assert!(dot > 0.0, "{face}: winding faces the normal, dot={dot}");
         }
+    }
+
+    #[test]
+    fn spray_placement_point_math() {
+        // North: normal -z, so z = block - 1 - 0.005 and x/y sit at -0.5.
+        assert_eq!(
+            placement_point([3, -60, 7], "north", false, false),
+            [2.5, -60.5, 5.995]
+        );
+        // Snapping rounds the two non-normal axes, the normal axis stays exact.
+        assert_eq!(
+            placement_point([3, -60, 7], "north", true, false),
+            [3.0, -60.0, 5.995]
+        );
+        // South: normal +z.
+        assert_eq!(
+            placement_point([3, -60, 7], "south", false, false),
+            [2.5, -60.5, 7.005]
+        );
+        // Up: normal +y, so y gets the tiny lift instead.
+        assert_eq!(
+            placement_point([3, -60, 7], "up", false, false),
+            [2.5, -59.995, 6.5]
+        );
+        assert_eq!(
+            placement_point([3, -60, 7], "up", true, false),
+            [3.0, -59.995, 7.0]
+        );
+        // Smooth mode only rounds to the half grid within 0.1.
+        assert_eq!(placement_point([3, -60, 7], "north", false, true), [2.5, -60.5, 5.995]);
+        assert_eq!(placement_axis(2.44, false, false, true), 2.5);
+        assert_eq!(placement_axis(2.39, false, false, true), 2.39);
+        assert_eq!(placement_axis(2.39, true, false, true), 2.39);
+        assert_eq!(snap_half_grid(0.4), 0.5);
+        assert_eq!(snap_half_grid(0.39), 0.39);
+        assert_eq!(snap_half_grid(-0.44), -0.5);
+        assert_eq!(snap_half_grid(f32::NAN), 0.0);
+    }
+
+    #[test]
+    fn spray_rotation_and_snapping() {
+        // Horizontal faces never rotate.
+        assert_eq!(spray_rotation("north", 10.0, 30.0, 0.5, false), 0.0);
+        assert_eq!(spray_rotation("south", 10.0, 30.0, 0.5, true), 0.0);
+        // Up: interpolated head yaw.
+        assert_eq!(spray_rotation("up", 10.0, 30.0, 0.5, false), 20.0);
+        assert_eq!(spray_rotation("up", 10.0, 30.0, 0.25, false), 15.0);
+        // Down negates it.
+        assert_eq!(spray_rotation("down", 10.0, 30.0, 0.5, false), -20.0);
+        // Snap rounds to 90-degree steps.
+        assert_eq!(spray_rotation("up", 20.0, 20.0, 0.0, true), 0.0);
+        assert_eq!(spray_rotation("up", 50.0, 50.0, 0.0, true), 90.0);
+        // Hostile partial clamps.
+        assert_eq!(spray_rotation("up", 0.0, 10.0, f32::NAN, false), 0.0);
+
+        assert_eq!(snap_rotation(90.03, true), 90.0);
+        assert_eq!(snap_rotation(89.97, true), 90.0);
+        assert_eq!(snap_rotation(45.0, true), 45.0);
+        assert_eq!(snap_rotation(0.02, true), 0.0);
+        assert_eq!(snap_rotation(359.99, true), 360.0);
+        assert_eq!(snap_rotation(89.97, false), 89.97);
+        assert!(snap_rotation(f32::NAN, true).is_nan());
+    }
+
+    #[test]
+    fn placement_matrix_and_quad_geometry() {
+        // South, rotation 0: origin maps to (x, y+1, z+0.005).
+        let m = placement_matrix([0.0, 64.0, 10.0], "south", 0.0);
+        let t = [m[0][3], m[1][3], m[2][3]];
+        assert!((t[0] - 0.0).abs() < 1e-5);
+        assert!((t[1] - 65.0).abs() < 1e-5);
+        assert!((t[2] - 10.005).abs() < 1e-4);
+
+        // North: the normal lift flips and the Y rotation is zero.
+        let m = placement_matrix([0.0, 0.0, 0.0], "north", 0.0);
+        assert!((m[0][3] - 1.0).abs() < 1e-5);
+        assert!((m[1][3] - 1.0).abs() < 1e-5);
+        assert!((m[2][3] - 0.995).abs() < 1e-4);
+
+        // Every face yields an orthonormal right/up basis with col2 = right x up.
+        for face in ["north", "south", "east", "west", "up", "down"] {
+            let m = placement_matrix([1.0, 2.0, 3.0], face, 27.0);
+            let right = normalize3(column(&m, 0));
+            let up = normalize3(column(&m, 1));
+            let forward = normalize3(column(&m, 2));
+            let dot = right[0] * up[0] + right[1] * up[1] + right[2] * up[2];
+            assert!(dot.abs() < 1e-5, "{face}: right . up = {dot}");
+            for v in [right, up, forward] {
+                let length = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+                assert!((length - 1.0).abs() < 1e-5, "{face}: unit");
+            }
+            let cross = [
+                right[1] * up[2] - right[2] * up[1],
+                right[2] * up[0] - right[0] * up[2],
+                right[0] * up[1] - right[1] * up[0],
+            ];
+            for axis in 0..3 {
+                assert!((cross[axis] - forward[axis]).abs() < 1e-5, "{face}: col2 = right x up");
+            }
+        }
+
+        // Quad: 2x1 at the south face; corners are a rectangle with the
+        // catalogue's width and height.
+        let spec = SpraySpec {
+            width: 2,
+            height: 1,
+            ..Default::default()
+        };
+        let m = placement_matrix([0.0, 64.0, 10.0], "south", 0.0);
+        let q = spray_quad_matrix(&spec, &m);
+        let edge = |a: [f32; 3], b: [f32; 3]| {
+            ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
+        };
+        assert!((edge(q[0], q[1]) - 2.0).abs() < 1e-5, "width edge");
+        assert!((edge(q[1], q[2]) - 1.0).abs() < 1e-5, "height edge");
+        assert!((edge(q[0], q[2]) - edge(q[1], q[3])).abs() < 1e-5, "rectangle diagonals");
+        for corner in &q {
+            assert!((corner[2] - 10.005).abs() < 1e-4, "all corners on the face plane");
+        }
+        // Offsets move the whole quad along the face axes.
+        let shifted = SpraySpec {
+            offset_x: 0.25,
+            offset_y: -0.5,
+            ..spec
+        };
+        let q2 = spray_quad_matrix(&shifted, &m);
+        assert!((q2[0][0] - (q[0][0] + 0.25)).abs() < 1e-5);
+        assert!((q2[0][1] - (q[0][1] + 0.5)).abs() < 1e-5);
+    }
+
+    #[test]
+    fn occlusion_walks_cells_and_respects_strict() {
+        let corners = [
+            [0.0, 0.0, 0.005],
+            [2.0, 0.0, 0.005],
+            [2.0, 2.0, 0.005],
+            [0.0, 2.0, 0.005],
+        ];
+        let result = occlusion_cells(&corners, |_| true, true).unwrap();
+        assert!(result.all_kept);
+        assert!(!result.clipped);
+        assert_eq!(result.kept.len(), 4, "cells 0..1 x 0..1 project inside");
+        assert!(result.kept.contains(&[0, 0, 0]));
+        assert!(result.kept.contains(&[1, 1, 0]));
+
+        // One non-solid cell: strict refuses, lenient marks clipped.
+        let hole = |cell: [i32; 3]| cell != [0, 1, 0];
+        assert!(occlusion_cells(&corners, hole, true).is_none());
+        let lenient = occlusion_cells(&corners, hole, false).unwrap();
+        assert!(!lenient.all_kept);
+        assert!(lenient.clipped);
+        assert_eq!(lenient.kept.len(), 3);
+
+        // Nothing solid at all, lenient: no kept cells.
+        let empty = occlusion_cells(&corners, |_| false, false).unwrap();
+        assert!(empty.kept.is_empty());
+        assert!(empty.clipped);
+
+        // A hostile huge quad is bounded and flagged as truncated.
+        let huge = [
+            [0.0, 0.0, 0.0],
+            [1000.0, 0.0, 0.0],
+            [1000.0, 0.001, 0.0],
+            [0.0, 0.001, 0.0],
+        ];
+        let bounded = occlusion_cells(&huge, |_| true, false).unwrap();
+        assert!(bounded.truncated);
+        assert!(bounded.kept.len() <= MAX_OCCLUSION_CELLS_PER_AXIS as usize);
+
+        // Non-finite corners: nothing to test, nothing kept.
+        let invalid = [[f32::NAN; 3], [1.0; 3], [2.0; 3], [3.0; 3]];
+        let result = occlusion_cells(&invalid, |_| true, true).unwrap();
+        assert!(result.all_kept && result.kept.is_empty());
+    }
+
+    fn placement_at(corners: [[f32; 3]; 4], facing: [f32; 3]) -> SprayPlacement {
+        SprayPlacement {
+            spec_id: 1,
+            pos: [0.0, 0.0, 0.0],
+            facing,
+            rotation: 0.0,
+            corners,
+            expires_at_tick: 600,
+            layer: 1,
+        }
+    }
+
+    #[test]
+    fn overlap_levels_cap_at_eight_and_place_enforces_it() {
+        let corners = [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+        ];
+        let south = [0.0, 0.0, 1.0];
+        assert_eq!(overlap_level(&[], south, &corners), 1);
+        let one = vec![placement_at(corners, south)];
+        assert_eq!(overlap_level(&one, south, &corners), 2);
+        // Another facing does not count.
+        assert_eq!(overlap_level(&one, [0.0, 0.0, -1.0], &corners), 1);
+        // Non-overlapping quads do not count.
+        let far = [
+            [10.0, 10.0, 0.0],
+            [11.0, 10.0, 0.0],
+            [11.0, 11.0, 0.0],
+            [10.0, 11.0, 0.0],
+        ];
+        assert_eq!(overlap_level(&one, south, &far), 1);
+        // Seven overlapping -> level 8 accepted; eight -> 9 rejected.
+        let seven = vec![placement_at(corners, south); 7];
+        assert_eq!(overlap_level(&seven, south, &corners), 8);
+        let eight = vec![placement_at(corners, south); 8];
+        assert_eq!(overlap_level(&eight, south, &corners), 9);
+
+        let spec = SpraySpec {
+            id: 42,
+            width: 1,
+            height: 1,
+            ..Default::default()
+        };
+        let placed = place(&spec, [0.0, 0.0, 0.0], "south", 45.0, 100, &[], |_| true).unwrap();
+        assert_eq!(placed.spec_id, 42);
+        assert_eq!(placed.expires_at_tick, 700, "default 600 ticks");
+        assert_eq!(placed.layer, 1);
+        assert!((placed.rotation - 45.0).abs() < 1e-6);
+        assert!(place(&spec, [0.0, 0.0, 0.0], "south", 0.0, 0, &eight, |_| true).is_none());
+        // Strict occlusion: a floating quad is refused.
+        assert!(place(&spec, [0.0, 0.0, 0.0], "south", 0.0, 0, &[], |_| false).is_none());
+        // Unknown facing is refused.
+        assert!(place(&spec, [0.0, 0.0, 0.0], "sideways", 0.0, 0, &[], |_| true).is_none());
+        // A catalogue duration wins over the default.
+        let timed = SpraySpec {
+            duration_ticks: 200,
+            ..spec
+        };
+        assert_eq!(
+            place(&timed, [0.0, 0.0, 0.0], "south", 0.0, 5, &[], |_| true)
+                .unwrap()
+                .expires_at_tick,
+            205
+        );
+    }
+
+    #[test]
+    fn placement_expiry_fade_and_list_trim() {
+        let placed = placement_at([[0.0; 3]; 4], [0.0, 0.0, 1.0]);
+        assert!(!placed.expired(599));
+        assert!(placed.expired(600));
+        assert!(placed.expired(601));
+        assert_eq!(placed.age_factor(0.0), 1.0);
+        assert!((placed.age_factor(250.0) - 0.75).abs() < 1e-6);
+        assert_eq!(placed.age_factor(2000.0), 0.0);
+        assert_eq!(placed.age_factor(f32::NAN), 1.0);
+        let faded = placed.faded_position([1.0, 2.0, 3.0], 250.0);
+        assert!((faded[0] + 0.25).abs() < 1e-6);
+        assert!((faded[1] + 1.0).abs() < 1e-6);
+        assert!((faded[2] + 1.75).abs() < 1e-6);
+
+        let mut list = Vec::new();
+        for id in 0..3 {
+            push_placement(
+                &mut list,
+                SprayPlacement {
+                    spec_id: id,
+                    ..placed.clone()
+                },
+                2,
+            );
+        }
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].spec_id, 1, "oldest dropped");
+        assert_eq!(list[1].spec_id, 2);
+        // A zero max keeps nothing.
+        push_placement(&mut list, placed.clone(), 0);
+        assert_eq!(list.len(), 2);
     }
 
     /// Reads the real Lunar indexes when this machine has them; skips otherwise.

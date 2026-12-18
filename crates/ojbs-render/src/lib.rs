@@ -7,14 +7,18 @@
 
 mod decode;
 mod error;
+pub mod anim_state;
 pub mod atlas;
 pub mod bobj;
+pub mod cloth;
 pub mod display_model;
+pub mod easing;
 pub mod emote_anim;
 pub mod gecko;
 mod image;
 pub mod molang;
 pub mod obj;
+pub mod skin;
 mod texture;
 
 pub use decode::{decode_webp, decode_webp_bytes, METADATA_MEMORY_LIMIT};
