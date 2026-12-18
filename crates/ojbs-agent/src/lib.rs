@@ -42,6 +42,11 @@
 //!                               (atomic, background writer, flushed on unload); default off
 //!   register=off                disable the Apollo `REGISTER` + `PlayerHandshakeMessage` sent on
 //!                               join (outbound `MC|Brand` / server `REGISTER`) (default on)
+//!   transform=<list>            class-file transform rules applied in order, `|` separated
+//!                               (default none): `noop`, `string:<from>=><to>` (exact String
+//!                               constant replacement). Capped at 64 rules, 64 MiB in/out and
+//!                               4 transforms per class; a failing rule leaves the class
+//!                               unchanged (see `transformer`).
 //!
 //! Route A appearance metadata (`cosmetics=on`; default off — no network, no files):
 //!   cosmetics=on|off            enable periodic Route A appearance refresh (default off). Every
@@ -81,6 +86,7 @@ mod appearance_display;
 mod hooks;
 mod render;
 mod render_scene;
+mod transformer;
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::CStr;
@@ -134,6 +140,7 @@ struct Config {
     cosmetics: bool,
     appearance: Option<PathBuf>,
     appearance_cache: Option<PathBuf>,
+    transform: Vec<String>,
 }
 
 impl Default for Config {
@@ -157,6 +164,7 @@ impl Default for Config {
             cosmetics: false,
             appearance: None,
             appearance_cache: None,
+            transform: Vec::new(),
         }
     }
 }
@@ -252,6 +260,14 @@ fn parse_config(options: &str) -> Config {
                     config.appearance_cache = Some(PathBuf::from(value));
                 }
             }
+            "transform" => {
+                config.transform = value
+                    .split('|')
+                    .map(str::trim)
+                    .filter(|rule| !rule.is_empty())
+                    .map(str::to_string)
+                    .collect();
+            }
             "log" => match value.to_ascii_lowercase().as_str() {
                 "classes" => config.log_classes = true,
                 "all" => {
@@ -322,6 +338,7 @@ struct Counters {
     parse_failed: AtomicU64,
     bytes: AtomicU64,
     dumped: AtomicU64,
+    transformed: AtomicU64,
     frame_exceptions: AtomicU64,
 }
 
@@ -961,6 +978,10 @@ pub struct OjbsAgent {
     apollo_handshake_sent: AtomicBool,
     /// Set after the first failed injected-payload send so a missing class/method logs once.
     apollo_send_failure_logged: AtomicBool,
+    /// Class-byte transform pipeline; armed from `transform=` at load time.
+    transformer: OnceLock<transformer::Transformer>,
+    /// Set after the first `Allocate` failure so a broken allocation logs once.
+    transform_set_failed: AtomicBool,
     /// Lazy in-game Java helper state (`ave.h()V` frame hook).
     render: Mutex<render::RenderState>,
     /// Route A appearance display strings: tick hook records `self_uuid`, the background
@@ -990,6 +1011,8 @@ impl Default for OjbsAgent {
             payload_out_classes: Mutex::new(HashMap::new()),
             apollo_handshake_sent: AtomicBool::new(false),
             apollo_send_failure_logged: AtomicBool::new(false),
+            transformer: OnceLock::new(),
+            transform_set_failed: AtomicBool::new(false),
             render: Mutex::new(render::RenderState::default()),
             appearance_display: Arc::new(Mutex::new(AppearanceDisplayState::default())),
             render_scene: Arc::new(Mutex::new(RenderSceneState::default())),
@@ -2964,7 +2987,7 @@ impl Agent for OjbsAgent {
             eprintln!("[ojbs-agent] {warning}");
         }
         eprintln!(
-            "[ojbs-agent] load inspect={:?} show={:?} log_classes={} log_methods={} dump={:?} hooks={:?} apollo={:?} apollo_state={:?} cosmetics={} appearance={:?} appearance_cache={:?}",
+            "[ojbs-agent] load inspect={:?} show={:?} log_classes={} log_methods={} dump={:?} hooks={:?} apollo={:?} apollo_state={:?} cosmetics={} appearance={:?} appearance_cache={:?} transform={:?}",
             config.inspect,
             config.show,
             config.log_classes,
@@ -2976,8 +2999,21 @@ impl Agent for OjbsAgent {
             config.cosmetics,
             config.appearance.as_ref().map(|p| p.display().to_string()),
             config.appearance_cache.as_ref().map(|p| p.display().to_string()),
+            config.transform,
         );
         let _ = self.config.set(config.clone());
+
+        // Transform rules are optional; a bad spec disables transforms and the game runs on.
+        if !config.transform.is_empty() {
+            match transformer::build_registry(&config.transform) {
+                Ok(registry) => {
+                    let rules = registry.rules().len();
+                    let _ = self.transformer.set(transformer::Transformer::new(registry));
+                    eprintln!("[ojbs-agent] transform armed rules={rules}");
+                }
+                Err(e) => eprintln!("[ojbs-agent] transform disabled: {e}"),
+            }
+        }
 
         let Ok(jvmti) = context.vm().jvmti() else {
             eprintln!("[ojbs-agent] GetEnv(JVMTI) failed");
@@ -3114,57 +3150,79 @@ impl Agent for OjbsAgent {
 
     fn class_file_load_hook<'callback>(
         &self,
-        _context: CallbackContext<'callback>,
-        event: ClassFileLoadHookEvent<'callback>,
+        context: CallbackContext<'callback>,
+        mut event: ClassFileLoadHookEvent<'callback>,
     ) {
         self.counters.seen.fetch_add(1, Ordering::Relaxed);
         let Ok(Some(name)) = event.name_str() else {
             return;
         };
         let config = self.config();
-        if config.quiet || !config.inspect_match(&name) {
-            return;
-        }
         let data = event.class_data();
         if data.is_empty() {
             return;
         }
-        self.counters.inspected.fetch_add(1, Ordering::Relaxed);
-        self.counters
-            .bytes
-            .fetch_add(data.len() as u64, Ordering::Relaxed);
 
-        if let Some(dir) = &config.dump {
-            let out = dir.join(format!("{name}.class"));
-            if let Some(parent) = out.parent() {
-                let _ = std::fs::create_dir_all(parent);
-            }
-            if std::fs::write(&out, data).is_ok() {
-                self.counters.dumped.fetch_add(1, Ordering::Relaxed);
-            }
-        }
+        // Inspection first: it only borrows `data`, while applying a transform needs the
+        // event mutably to hand the new bytes back through JVMTI `Allocate`.
+        if !config.quiet && config.inspect_match(&name) {
+            self.counters.inspected.fetch_add(1, Ordering::Relaxed);
+            self.counters
+                .bytes
+                .fetch_add(data.len() as u64, Ordering::Relaxed);
 
-        match ojbs_decomp::classfile::ClassFile::parse(data) {
-            Ok(class) => {
-                self.counters.parsed.fetch_add(1, Ordering::Relaxed);
-                if config.show_match(&name) {
-                    eprintln!(
-                        "[ojbs-agent] class {name} bytes={} major={} fields={} methods={}",
-                        data.len(),
-                        class.major,
-                        class.fields.len(),
-                        class.methods.len()
-                    );
-                    if config.log_methods {
-                        for method in &class.methods {
-                            eprintln!("[ojbs-agent]   {} {}", method.name, method.descriptor);
+            if let Some(dir) = &config.dump {
+                let out = dir.join(format!("{name}.class"));
+                if let Some(parent) = out.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                if std::fs::write(&out, data).is_ok() {
+                    self.counters.dumped.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+
+            match ojbs_decomp::classfile::ClassFile::parse(data) {
+                Ok(class) => {
+                    self.counters.parsed.fetch_add(1, Ordering::Relaxed);
+                    if config.show_match(&name) {
+                        eprintln!(
+                            "[ojbs-agent] class {name} bytes={} major={} fields={} methods={}",
+                            data.len(),
+                            class.major,
+                            class.fields.len(),
+                            class.methods.len()
+                        );
+                        if config.log_methods {
+                            for method in &class.methods {
+                                eprintln!("[ojbs-agent]   {} {}", method.name, method.descriptor);
+                            }
                         }
                     }
                 }
+                Err(e) => {
+                    self.counters.parse_failed.fetch_add(1, Ordering::Relaxed);
+                    eprintln!("[ojbs-agent] parse failed {name}: {e}");
+                }
             }
-            Err(e) => {
-                self.counters.parse_failed.fetch_add(1, Ordering::Relaxed);
-                eprintln!("[ojbs-agent] parse failed {name}: {e}");
+        }
+
+        // Transform last: a rule failure logs once inside the transformer and leaves the
+        // original bytes in place, so the JVM only ever sees a class it can verify.
+        if let Some(transformer) = self.transformer.get() {
+            let transformed = transformer.transform(&name, data);
+            if let Some(bytes) = transformed {
+                match event.set_transformed_class(&context, &bytes) {
+                    Ok(()) => {
+                        self.counters.transformed.fetch_add(1, Ordering::Relaxed);
+                    }
+                    Err(e) => {
+                        if !self.transform_set_failed.swap(true, Ordering::Relaxed) {
+                            eprintln!(
+                                "[ojbs-agent] transform allocation failed for {name}: {e:?} (original kept)"
+                            );
+                        }
+                    }
+                }
             }
         }
     }
@@ -3176,13 +3234,14 @@ impl Agent for OjbsAgent {
             .map(|s| (s.armed, s.chat_messages, s.payloads_in, s.payloads_out, s.ticks))
             .unwrap_or((0, 0, 0, 0, 0));
         eprintln!(
-            "[ojbs-agent] VM exiting: seen={} inspected={} parsed={} parse_failed={} bytes={} dumped={} armed={armed} chat={chat} payload_in={pin} payload_out={pout} ticks={ticks}",
+            "[ojbs-agent] VM exiting: seen={} inspected={} parsed={} parse_failed={} bytes={} dumped={} transformed={} armed={armed} chat={chat} payload_in={pin} payload_out={pout} ticks={ticks}",
             self.counters.seen.load(Ordering::Relaxed),
             self.counters.inspected.load(Ordering::Relaxed),
             self.counters.parsed.load(Ordering::Relaxed),
             self.counters.parse_failed.load(Ordering::Relaxed),
             self.counters.bytes.load(Ordering::Relaxed),
             self.counters.dumped.load(Ordering::Relaxed),
+            self.counters.transformed.load(Ordering::Relaxed),
         );
     }
 
@@ -3263,6 +3322,18 @@ mod tests {
         let config = parse_config("hooks=chat|send|tick,dump=C:/tmp/d");
         assert!(config.hooks.chat && config.hooks.payload_out && !config.hooks.payload_in && config.hooks.tick);
         assert_eq!(config.dump, Some(PathBuf::from("C:/tmp/d")));
+    }
+
+    #[test]
+    fn transform_option() {
+        assert!(parse_config("").transform.is_empty(), "transforms are off by default");
+        let config = parse_config("transform=noop|string:ojbs=>OJBS");
+        assert_eq!(
+            config.transform,
+            vec!["noop".to_string(), "string:ojbs=>OJBS".to_string()]
+        );
+        assert!(parse_config("transform=").transform.is_empty());
+        assert_eq!(parse_config("dump=C:/tmp/x").transform, Vec::<String>::new());
     }
 
     #[test]
