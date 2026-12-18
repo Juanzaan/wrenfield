@@ -1,0 +1,717 @@
+//! Lunar emote index: `emotes.json` parsing, lookup helpers and asset resolution.
+//!
+//! The index lives at `<lunar_root>/textures/assets/lunar/emotes/emotes.json`
+//! (44,375 B on the install this was written against) with four top-level keys:
+//!
+//! - `props`: 54 `lunar:` model paths,
+//! - `actions`: 188 `lunar:` model paths,
+//! - `meshes`: name -> `{visible, normals, texture}` (54 entries; some carry extra
+//!   keys such as `modern_texture` or `animated_texture`),
+//! - `emotes`: 184 `{id, name, duration, looping, author}` objects (some also
+//!   carry `morph`, `meshes`, `stopOnMove`, `renderCloak` or `particleEffect`).
+//!
+//! Parsing is tolerant: unknown keys are ignored and missing fields take
+//! defaults. It is also bounded: [`MAX_EMOTES`], [`MAX_MESHES`] and
+//! [`MAX_TEXT_CHARS`] turn a hostile file into a typed [`EmoteError::Limit`]
+//! instead of unbounded allocation. `duration` stays in the file's units (ticks,
+//! 1/20 s in game); negative or non-finite values are normalised to `0.0`.
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use ojbs_core::cosmetics::asset_candidates;
+use serde::Deserialize;
+
+/// Hard cap on parsed emote entries.
+pub const MAX_EMOTES: usize = 1024;
+/// Hard cap on parsed mesh entries.
+pub const MAX_MESHES: usize = 1024;
+/// Hard cap on one text field (name, author, resource path, mesh key, texture).
+pub const MAX_TEXT_CHARS: usize = 256;
+
+/// Why an emote index could not be used.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EmoteError {
+    /// The index file could not be read.
+    Io { path: PathBuf, error: String },
+    /// The index file is not valid JSON of the expected (tolerant) shape.
+    Json { path: PathBuf, error: String },
+    /// A container or text field exceeded its cap.
+    Limit {
+        what: &'static str,
+        count: usize,
+        max: usize,
+    },
+}
+
+impl fmt::Display for EmoteError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Io { path, error } => {
+                write!(f, "cannot read emote catalogue {}: {error}", path.display())
+            }
+            Self::Json { path, error } => {
+                write!(f, "invalid emote catalogue {}: {error}", path.display())
+            }
+            Self::Limit { what, count, max } => write!(f, "{what} over cap: {count} > {max}"),
+        }
+    }
+}
+
+impl std::error::Error for EmoteError {}
+
+/// One emote entry from `emotes`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct EmoteSpec {
+    pub id: i32,
+    pub name: String,
+    /// Length in the file's units (ticks, 1/20 s in game).
+    pub duration: f32,
+    pub looping: bool,
+    pub author: String,
+}
+
+/// One entry from `meshes`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MeshSpec {
+    pub visible: bool,
+    pub normals: bool,
+    pub texture: String,
+}
+
+/// Parsed `emotes.json`: the emote list, the prop/action model lists and the
+/// named mesh table.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct EmoteCatalog {
+    pub emotes: Vec<EmoteSpec>,
+    pub props: Vec<String>,
+    pub actions: Vec<String>,
+    pub meshes: BTreeMap<String, MeshSpec>,
+}
+
+/// `<lunar_root>/textures/assets/lunar/emotes/emotes.json`.
+pub fn emotes_path(lunar_root: &Path) -> PathBuf {
+    lunar_root
+        .join("textures")
+        .join("assets")
+        .join("lunar")
+        .join("emotes")
+        .join("emotes.json")
+}
+
+/// Load the emote index from a Lunar install root.
+pub fn load(lunar_root: &Path) -> Result<EmoteCatalog, EmoteError> {
+    EmoteCatalog::load(lunar_root)
+}
+
+impl EmoteCatalog {
+    /// Load and validate `<root>/textures/assets/lunar/emotes/emotes.json`.
+    pub fn load(lunar_root: &Path) -> Result<Self, EmoteError> {
+        let path = emotes_path(lunar_root);
+        let text = fs::read_to_string(&path).map_err(|error| EmoteError::Io {
+            path: path.clone(),
+            error: error.to_string(),
+        })?;
+        Self::from_json_str(&path, &text)
+    }
+
+    fn from_json_str(path: &Path, text: &str) -> Result<Self, EmoteError> {
+        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+        let json = |error: serde_json::Error| EmoteError::Json {
+            path: path.to_path_buf(),
+            error: error.to_string(),
+        };
+        let value: serde_json::Value = serde_json::from_str(text).map_err(json)?;
+        // serde would happily read a struct from a JSON array; the index is an object.
+        if !value.is_object() {
+            return Err(EmoteError::Json {
+                path: path.to_path_buf(),
+                error: "expected a JSON object".to_string(),
+            });
+        }
+        let raw: RawCatalog = serde_json::from_value(value).map_err(json)?;
+        Self::from_raw(raw)
+    }
+
+    fn from_raw(raw: RawCatalog) -> Result<Self, EmoteError> {
+        let props = raw.props.unwrap_or_default();
+        let actions = raw.actions.unwrap_or_default();
+        let raw_meshes = raw.meshes.unwrap_or_default();
+        let raw_emotes = raw.emotes.unwrap_or_default();
+
+        if raw_emotes.len() > MAX_EMOTES {
+            return Err(EmoteError::Limit {
+                what: "emotes",
+                count: raw_emotes.len(),
+                max: MAX_EMOTES,
+            });
+        }
+        if raw_meshes.len() > MAX_MESHES {
+            return Err(EmoteError::Limit {
+                what: "meshes",
+                count: raw_meshes.len(),
+                max: MAX_MESHES,
+            });
+        }
+        for prop in &props {
+            check_text("prop path", prop)?;
+        }
+        for action in &actions {
+            check_text("action path", action)?;
+        }
+
+        let mut meshes = BTreeMap::new();
+        for (name, mesh) in raw_meshes {
+            check_text("mesh name", &name)?;
+            let texture = mesh.texture.unwrap_or_default();
+            check_text("mesh texture", &texture)?;
+            meshes.insert(
+                name,
+                MeshSpec {
+                    visible: mesh.visible.unwrap_or(false),
+                    normals: mesh.normals.unwrap_or(false),
+                    texture,
+                },
+            );
+        }
+
+        let mut emotes = Vec::with_capacity(raw_emotes.len());
+        for raw in raw_emotes {
+            let name = raw.name.unwrap_or_default();
+            let author = raw.author.unwrap_or_default();
+            check_text("emote name", &name)?;
+            check_text("emote author", &author)?;
+            let duration = raw.duration.unwrap_or(0.0);
+            emotes.push(EmoteSpec {
+                id: raw.id.unwrap_or(0),
+                name,
+                duration: if duration.is_finite() && duration >= 0.0 {
+                    duration
+                } else {
+                    0.0
+                },
+                looping: raw.looping.unwrap_or(false),
+                author,
+            });
+        }
+
+        Ok(Self {
+            emotes,
+            props,
+            actions,
+            meshes,
+        })
+    }
+
+    /// First emote with `id` (catalogue order).
+    pub fn find(&self, id: i32) -> Option<&EmoteSpec> {
+        self.emotes.iter().find(|emote| emote.id == id)
+    }
+
+    /// First emote whose name matches `name` case-insensitively.
+    pub fn find_by_name(&self, name: &str) -> Option<&EmoteSpec> {
+        self.emotes
+            .iter()
+            .find(|emote| emote.name.eq_ignore_ascii_case(name))
+    }
+
+    /// Every looping emote, in catalogue order.
+    pub fn looping(&self) -> impl Iterator<Item = &EmoteSpec> {
+        self.emotes.iter().filter(|emote| emote.looping)
+    }
+
+    /// Longest emote by duration; the first one wins a tie.
+    pub fn longest(&self) -> Option<&EmoteSpec> {
+        let mut best: Option<&EmoteSpec> = None;
+        for emote in &self.emotes {
+            if best.map_or(true, |current| emote.duration > current.duration) {
+                best = Some(emote);
+            }
+        }
+        best
+    }
+
+    /// Shortest emote by duration; the first one wins a tie.
+    pub fn shortest(&self) -> Option<&EmoteSpec> {
+        let mut best: Option<&EmoteSpec> = None;
+        for emote in &self.emotes {
+            if best.map_or(true, |current| emote.duration < current.duration) {
+                best = Some(emote);
+            }
+        }
+        best
+    }
+
+    /// Resolve a `lunar:` resource inside the install, with the same namespace and
+    /// traversal rules as the cosmetic catalogue resolver (JIT cache first, then
+    /// the base textures tree). Returns `None` for other namespaces, absolute or
+    /// backslashed paths and `..` components.
+    pub fn resolve_asset(&self, lunar_root: &Path, resource: &str) -> Option<PathBuf> {
+        asset_candidates(lunar_root, resource)
+            .into_iter()
+            .find(|candidate| candidate.is_file())
+    }
+
+    /// One-line counts: emotes, props, actions, meshes, looping emotes and the
+    /// duration range in the file's units.
+    pub fn summary(&self) -> String {
+        let duration = match (self.shortest(), self.longest()) {
+            (Some(shortest), Some(longest)) => {
+                format!("{}..{}", shortest.duration, longest.duration)
+            }
+            _ => "none".to_string(),
+        };
+        format!(
+            "emotes={} props={} actions={} meshes={} looping={} duration={duration}",
+            self.emotes.len(),
+            self.props.len(),
+            self.actions.len(),
+            self.meshes.len(),
+            self.looping().count(),
+        )
+    }
+}
+
+fn check_text(what: &'static str, text: &str) -> Result<(), EmoteError> {
+    let count = text.chars().count();
+    if count > MAX_TEXT_CHARS {
+        return Err(EmoteError::Limit {
+            what,
+            count,
+            max: MAX_TEXT_CHARS,
+        });
+    }
+    Ok(())
+}
+
+/// Tolerant wire shape: every field optional, unknown keys ignored by serde.
+#[derive(Debug, Default, Deserialize)]
+struct RawCatalog {
+    #[serde(default)]
+    props: Option<Vec<String>>,
+    #[serde(default)]
+    actions: Option<Vec<String>>,
+    #[serde(default)]
+    meshes: Option<BTreeMap<String, RawMesh>>,
+    #[serde(default)]
+    emotes: Option<Vec<RawEmote>>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct RawMesh {
+    #[serde(default)]
+    visible: Option<bool>,
+    #[serde(default)]
+    normals: Option<bool>,
+    #[serde(default)]
+    texture: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct RawEmote {
+    #[serde(default)]
+    id: Option<i32>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    duration: Option<f32>,
+    #[serde(default)]
+    looping: Option<bool>,
+    #[serde(default)]
+    author: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SYNTHETIC: &str = r#"{
+        "props": [
+            "lunar:emotes/models/props/bench.bobj",
+            "minecraft:not/a/prop.bobj"
+        ],
+        "actions": ["lunar:emotes/models/actions/base.bobj"],
+        "meshes": {
+            "rocket": {"texture": "lunar:emotes/textures/rocket.webp"},
+            "bubble_bottle": {
+                "visible": false,
+                "normals": true,
+                "texture": "lunar:emotes/textures/bubbles.webp",
+                "animated_texture": true
+            },
+            "plain": {}
+        },
+        "emotes": [
+            {"id": 7, "name": "fresh", "duration": 101, "looping": true,
+             "author": "McHorse", "morph": "fresh", "meshes": [{"name": "x", "show_at": 1.0}]},
+            {"id": 8, "name": "Hype", "duration": 68, "looping": true, "author": "Acacia"},
+            {"id": 9, "name": "salute", "duration": 50, "looping": false, "author": "McHorse"},
+            {"id": 10, "name": "plain"},
+            {"id": 11, "name": "negative", "duration": -3, "looping": false, "author": ""}
+        ],
+        "unknown_top_level": {"ignored": true}
+    }"#;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "ojbs-cosmetics-emotes-{tag}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn write_index(root: &Path, json: &str) {
+        let path = emotes_path(root);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, json).unwrap();
+    }
+
+    fn root_with(dir: &Path, json: &str) -> PathBuf {
+        let root = dir.join("lunar");
+        write_index(&root, json);
+        root
+    }
+
+    fn load_str(dir: &Path, json: &str) -> Result<EmoteCatalog, EmoteError> {
+        let root = root_with(dir, json);
+        EmoteCatalog::load(&root)
+    }
+
+    #[test]
+    fn parses_synthetic_catalog_and_every_helper() {
+        let dir = temp_dir("helpers");
+        let root = root_with(&dir, SYNTHETIC);
+        let catalog = load(&root).unwrap();
+
+        assert_eq!(catalog.emotes.len(), 5);
+        assert_eq!(catalog.props.len(), 2);
+        assert_eq!(catalog.actions.len(), 1);
+        assert_eq!(catalog.meshes.len(), 3);
+
+        // find / find_by_name (case-insensitive) / misses.
+        assert_eq!(catalog.find(7).unwrap().name, "fresh");
+        assert_eq!(catalog.find(8).unwrap().duration, 68.0);
+        assert!(catalog.find(999).is_none());
+        assert_eq!(catalog.find_by_name("FRESH").unwrap().id, 7);
+        assert_eq!(catalog.find_by_name("hype").unwrap().id, 8);
+        assert!(catalog.find_by_name("nope").is_none());
+
+        // looping iterator.
+        let looping: Vec<i32> = catalog.looping().map(|emote| emote.id).collect();
+        assert_eq!(looping, vec![7, 8]);
+
+        // longest / shortest: first wins a duration tie (plain is the first 0).
+        assert_eq!(catalog.longest().unwrap().name, "fresh");
+        assert_eq!(catalog.shortest().unwrap().name, "plain");
+
+        // Missing fields default; negative duration normalises to 0.
+        let plain = catalog.find(10).unwrap();
+        assert_eq!(plain.duration, 0.0);
+        assert!(!plain.looping);
+        assert!(plain.author.is_empty());
+        assert_eq!(catalog.find(11).unwrap().duration, 0.0);
+
+        // Mesh defaults and sorted keys.
+        let names: Vec<&str> = catalog.meshes.keys().map(String::as_str).collect();
+        assert_eq!(names, vec!["bubble_bottle", "plain", "rocket"]);
+        let bottle = &catalog.meshes["bubble_bottle"];
+        assert!(!bottle.visible);
+        assert!(bottle.normals);
+        assert_eq!(bottle.texture, "lunar:emotes/textures/bubbles.webp");
+        let plain_mesh = &catalog.meshes["plain"];
+        assert!(!plain_mesh.visible);
+        assert!(!plain_mesh.normals);
+        assert!(plain_mesh.texture.is_empty());
+
+        assert_eq!(
+            catalog.summary(),
+            "emotes=5 props=2 actions=1 meshes=3 looping=2 duration=0..101"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn empty_catalog_helpers_are_safe() {
+        let catalog = EmoteCatalog::default();
+        assert!(catalog.find(1).is_none());
+        assert!(catalog.find_by_name("x").is_none());
+        assert_eq!(catalog.looping().count(), 0);
+        assert!(catalog.longest().is_none());
+        assert!(catalog.shortest().is_none());
+        assert_eq!(
+            catalog.summary(),
+            "emotes=0 props=0 actions=0 meshes=0 looping=0 duration=none"
+        );
+    }
+
+    #[test]
+    fn tolerant_json_ignores_unknown_keys_and_defaults_nulls() {
+        let dir = temp_dir("tolerant");
+        let catalog = load_str(
+            &dir,
+            r#"{
+                "props": null,
+                "emotes": [
+                    {"id": 1, "duration": null, "extra": [1, 2, 3]},
+                    {}
+                ],
+                "mystery": "ignored"
+            }"#,
+        )
+        .unwrap();
+        assert!(catalog.props.is_empty());
+        assert_eq!(catalog.emotes.len(), 2);
+        assert_eq!(catalog.emotes[0].id, 1);
+        assert_eq!(catalog.emotes[0].duration, 0.0);
+        assert_eq!(catalog.emotes[1].id, 0);
+        assert!(catalog.meshes.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resolves_lunar_assets_and_rejects_unsafe_paths() {
+        let dir = temp_dir("assets");
+        let root = root_with(&dir, SYNTHETIC);
+        let catalog = load(&root).unwrap();
+
+        // Base textures tree.
+        let base = root
+            .join("textures")
+            .join("assets")
+            .join("lunar")
+            .join("emotes")
+            .join("models")
+            .join("props");
+        std::fs::create_dir_all(&base).unwrap();
+        std::fs::write(base.join("bench.bobj"), b"bobj").unwrap();
+        let resolved = catalog
+            .resolve_asset(&root, "lunar:emotes/models/props/bench.bobj")
+            .unwrap();
+        assert!(resolved.ends_with("models/props/bench.bobj"));
+
+        // JIT cache is preferred over the base tree, exactly like cosmetics.
+        let jit = root
+            .join("jit")
+            .join("assets")
+            .join("lunar-jit")
+            .join("emotes")
+            .join("textures");
+        std::fs::create_dir_all(&jit).unwrap();
+        std::fs::write(jit.join("both.webp"), b"jit").unwrap();
+        let base_textures = root
+            .join("textures")
+            .join("assets")
+            .join("lunar")
+            .join("emotes")
+            .join("textures");
+        std::fs::create_dir_all(&base_textures).unwrap();
+        std::fs::write(base_textures.join("both.webp"), b"base").unwrap();
+        let resolved = catalog
+            .resolve_asset(&root, "lunar:emotes/textures/both.webp")
+            .unwrap();
+        assert!(
+            resolved.starts_with(root.join("jit")),
+            "jit cache wins: {}",
+            resolved.display()
+        );
+
+        // Missing file, wrong namespace, traversal, backslashes, drive letters.
+        for bad in [
+            "",
+            "emotes/models/props/bench.bobj",
+            "minecraft:textures/entity/wolf/wolf.png",
+            "lunar:",
+            "lunar:../escape.bobj",
+            "lunar:emotes/../../escape.bobj",
+            "lunar:emotes\\models\\props\\bench.bobj",
+            "lunar:C:/Windows/win.ini",
+            "C:\\Windows\\win.ini",
+            "lunar:emotes/./props.bobj",
+            "lunar:emotes//props.bobj",
+            "lunar:emotes/models/props/absent.bobj",
+        ] {
+            assert_eq!(
+                catalog.resolve_asset(&root, bad),
+                None,
+                "must reject or miss {bad:?}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn missing_index_is_an_io_error() {
+        let dir = temp_dir("missing");
+        let root = dir.join("lunar");
+        let error = EmoteCatalog::load(&root).unwrap_err();
+        match error {
+            EmoteError::Io { path, .. } => assert_eq!(path, emotes_path(&root)),
+            other => panic!("expected Io, got {other:?}"),
+        }
+        assert!(EmoteError::Io {
+            path: PathBuf::from("x"),
+            error: "denied".into()
+        }
+        .to_string()
+        .contains("cannot read"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn malformed_json_is_a_json_error() {
+        let dir = temp_dir("malformed");
+        for (tag, text) in [
+            ("empty", ""),
+            ("truncated", "{\"emotes\": ["),
+            ("top-level-array", "[]"),
+            ("wrong-type", "{\"emotes\": \"nope\"}"),
+            ("bad-id", "{\"emotes\": [{\"id\": \"seven\"}]}"),
+            ("mesh-not-object", "{\"meshes\": {\"m\": 4}}"),
+        ] {
+            match load_str(&dir, text) {
+                Err(EmoteError::Json { path, .. }) => {
+                    assert_eq!(path, emotes_path(&dir.join("lunar")), "{tag}")
+                }
+                other => panic!("{tag}: expected Json error, got {other:?}"),
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn emotes_json(count: usize) -> String {
+        let entries: Vec<String> = (0..count)
+            .map(|i| format!(r#"{{"id":{i},"name":"e{i}","duration":1}}"#))
+            .collect();
+        format!(r#"{{"emotes":[{}]}}"#, entries.join(","))
+    }
+
+    fn meshes_json(count: usize) -> String {
+        let entries: Vec<String> = (0..count)
+            .map(|i| format!(r#""m{i}":{{"texture":"lunar:emotes/textures/{i}.webp"}}"#))
+            .collect();
+        format!(r#"{{"meshes":{{{}}}}}"#, entries.join(","))
+    }
+
+    #[test]
+    fn enforces_caps_and_accepts_the_boundary() {
+        let dir = temp_dir("caps");
+
+        assert!(matches!(
+            load_str(&dir, &emotes_json(MAX_EMOTES)),
+            Ok(catalog) if catalog.emotes.len() == MAX_EMOTES
+        ));
+        assert_eq!(
+            load_str(&dir, &emotes_json(MAX_EMOTES + 1)).unwrap_err(),
+            EmoteError::Limit {
+                what: "emotes",
+                count: MAX_EMOTES + 1,
+                max: MAX_EMOTES
+            }
+        );
+
+        assert!(matches!(
+            load_str(&dir, &meshes_json(MAX_MESHES)),
+            Ok(catalog) if catalog.meshes.len() == MAX_MESHES
+        ));
+        assert_eq!(
+            load_str(&dir, &meshes_json(MAX_MESHES + 1)).unwrap_err(),
+            EmoteError::Limit {
+                what: "meshes",
+                count: MAX_MESHES + 1,
+                max: MAX_MESHES
+            }
+        );
+
+        // MAX_TEXT_CHARS counts characters, not bytes: 256 'é' (512 bytes) pass.
+        let exact = "é".repeat(MAX_TEXT_CHARS);
+        let catalog = load_str(
+            &dir,
+            &format!(r#"{{"emotes":[{{"id":1,"name":"{exact}"}}]}}"#),
+        )
+        .unwrap();
+        assert_eq!(catalog.emotes[0].name.chars().count(), MAX_TEXT_CHARS);
+
+        let long = "x".repeat(MAX_TEXT_CHARS + 1);
+        for (json, what) in [
+            (format!(r#"{{"emotes":[{{"id":1,"name":"{long}"}}]}}"#), "emote name"),
+            (format!(r#"{{"emotes":[{{"id":1,"author":"{long}"}}]}}"#), "emote author"),
+            (format!(r#"{{"props":["{long}"]}}"#), "prop path"),
+            (format!(r#"{{"actions":["{long}"]}}"#), "action path"),
+            (format!(r#"{{"meshes":{{"{long}":{{}}}}}}"#), "mesh name"),
+            (
+                format!(r#"{{"meshes":{{"m":{{"texture":"{long}"}}}}}}"#),
+                "mesh texture",
+            ),
+        ] {
+            assert_eq!(
+                load_str(&dir, &json).unwrap_err(),
+                EmoteError::Limit {
+                    what,
+                    count: MAX_TEXT_CHARS + 1,
+                    max: MAX_TEXT_CHARS
+                }
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Reads the real Lunar index when this machine has one; skips otherwise.
+    /// Counts are not pinned: a Lunar update may change them, which is not a failure.
+    #[test]
+    fn real_lunar_emotes_when_present() {
+        let Some(root) = ojbs_core::cosmetics::default_lunar_root() else {
+            eprintln!("skipping real emote test: no home directory");
+            return;
+        };
+        let path = emotes_path(&root);
+        if !path.is_file() {
+            eprintln!("skipping real emote test: {} not present", path.display());
+            return;
+        }
+        let catalog = EmoteCatalog::load(&root).expect("real emote catalogue loads");
+        assert!(
+            catalog.emotes.len() >= 150,
+            "real emote catalogue unexpectedly small: {}",
+            catalog.emotes.len()
+        );
+        assert!(!catalog.meshes.is_empty(), "real catalogue has meshes");
+        let first = &catalog.emotes[0];
+        assert!(catalog.find(first.id).is_some());
+        assert!(catalog.find_by_name(&first.name).is_some());
+        assert!(catalog.longest().is_some());
+        assert!(catalog.shortest().is_some());
+        assert!(catalog.looping().count() <= catalog.emotes.len());
+        assert!(catalog.summary().starts_with("emotes="));
+
+        let mut checked = 0usize;
+        let mut missing = 0usize;
+        let mut examples: Vec<&str> = Vec::new();
+        for resource in catalog.props.iter().chain(catalog.actions.iter()) {
+            if !resource.starts_with("lunar:") {
+                continue;
+            }
+            checked += 1;
+            if catalog.resolve_asset(&root, resource).is_none() {
+                missing += 1;
+                if examples.len() < 5 {
+                    examples.push(resource);
+                }
+            }
+        }
+        eprintln!(
+            "emote scan: emotes={} props={} actions={} meshes={} looping={} \
+             checked={checked} missing={missing} examples={examples:?} summary={:?}",
+            catalog.emotes.len(),
+            catalog.props.len(),
+            catalog.actions.len(),
+            catalog.meshes.len(),
+            catalog.looping().count(),
+            catalog.summary(),
+        );
+        assert!(checked > 0, "real catalogue has lunar: props/actions");
+    }
+}
