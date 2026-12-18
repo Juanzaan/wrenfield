@@ -12,7 +12,9 @@
 //! - `fy` = S02PacketChat: field `a` (`Leu;` IChatComponent, `c()` unformatted text), `b` (`B` type)
 //! - `gg` = S3FPacketCustomPayload: `a` (`Ljava/lang/String;` channel), `b` (`Lem;` buffer)
 //! - `im` = C17PacketCustomPayload: same fields as `gg`
-//! - `ave` = Minecraft: `s()V` = runTick
+//! - `ave` = Minecraft: `s()V` = runTick, `h()V` = updateDisplay
+//! - `biu` = RenderManager: `a(Lpk;DDDFFZ)Z` = per-entity dispatcher (see
+//!   `EntityRenderSlots`; the entity render hook fires once per rendered entity)
 
 use std::collections::HashMap;
 
@@ -25,6 +27,8 @@ pub struct HookFlags {
     pub tick: bool,
     /// Per-frame in-game helper (`ave.h()V` → `OjbsHelper.onFrame` HUD/menu POC).
     pub frame: bool,
+    /// Per-entity render hook (`biu.a(Lpk;DDDFFZ)Z` → `OjbsWorld.onEntityRender`).
+    pub entity: bool,
 }
 
 impl Default for HookFlags {
@@ -35,18 +39,19 @@ impl Default for HookFlags {
             payload_out: true,
             tick: false,
             frame: false,
+            entity: false,
         }
     }
 }
 
 impl HookFlags {
     pub fn any(&self) -> bool {
-        self.chat || self.payload_in || self.payload_out || self.tick || self.frame
+        self.chat || self.payload_in || self.payload_out || self.tick || self.frame || self.entity
     }
 
-    /// Parse `hooks=chat|payload|send|tick|frame` (also accepts `inbound`/`outbound`/`render`/
-    /// `hud`/`none`/`all`). `|` and `+` separate names because `,` separates agent options on
-    /// the command line.
+    /// Parse `hooks=chat|payload|send|tick|frame|entity` (also accepts `inbound`/`outbound`/
+    /// `render`/`hud`/`entities`/`model`/`entity-render`/`none`/`all`). `|` and `+` separate
+    /// names because `,` separates agent options on the command line.
     pub fn parse(value: &str) -> Self {
         let mut flags = Self {
             chat: false,
@@ -54,6 +59,7 @@ impl HookFlags {
             payload_out: false,
             tick: false,
             frame: false,
+            entity: false,
         };
         for part in value.split('|').flat_map(|p| p.split('+')).flat_map(|p| p.split(',')) {
             match part.trim().to_ascii_lowercase().as_str() {
@@ -61,6 +67,7 @@ impl HookFlags {
                     flags = Self::default();
                     flags.tick = true;
                     flags.frame = true;
+                    flags.entity = true;
                 }
                 "none" | "off" => flags = Self {
                     chat: false,
@@ -68,12 +75,14 @@ impl HookFlags {
                     payload_out: false,
                     tick: false,
                     frame: false,
+                    entity: false,
                 },
                 "chat" => flags.chat = true,
                 "payload" | "payload-in" | "payloadin" | "in" | "inbound" => flags.payload_in = true,
                 "payload-out" | "payloadout" | "out" | "outbound" | "send" => flags.payload_out = true,
                 "tick" => flags.tick = true,
                 "frame" | "render" | "hud" => flags.frame = true,
+                "entity" | "entities" | "model" | "entity-render" => flags.entity = true,
                 _ => {}
             }
         }
@@ -88,6 +97,7 @@ pub enum HookKind {
     PayloadOut,
     Tick,
     Frame,
+    EntityRender,
 }
 
 impl HookKind {
@@ -98,6 +108,7 @@ impl HookKind {
             HookKind::PayloadOut => "payload-out",
             HookKind::Tick => "tick",
             HookKind::Frame => "frame",
+            HookKind::EntityRender => "entity-render",
         }
     }
 }
@@ -113,11 +124,105 @@ pub struct HookState {
     pub payloads_in: u64,
     pub payloads_out: u64,
     pub ticks: u64,
+    pub entity_renders: u64,
 }
 
 impl HookState {
     pub fn lookup(&self, method: usize) -> Option<HookKind> {
         self.breakpoints.get(&method).copied()
+    }
+}
+
+/// One parameter of a method descriptor and the JVM local-variable slot it starts at.
+/// Test-only: it pins [`EntityRenderSlots::BIU`] to the descriptor layout.
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ParamSlot {
+    /// First character of the parameter type: `L` for an object or array, else `D`, `F`, `J`,
+    /// `I`, `Z`, ...
+    pub ty: char,
+    /// Local-variable slot at method entry (`0` holds `this` for an instance method).
+    pub slot: usize,
+}
+
+#[cfg(test)]
+impl ParamSlot {
+    /// Slots occupied by this parameter (`long`/`double` take two, JVMS §2.6.1).
+    pub fn width(&self) -> usize {
+        if self.ty == 'J' || self.ty == 'D' {
+            2
+        } else {
+            1
+        }
+    }
+}
+
+/// Local-variable slots of the `biu.a(Lpk;DDDFFZ)Z` arguments at breakpoint entry.
+///
+/// `RenderManager.a(Entity, double, double, double, float, float, boolean)` is an instance
+/// method, so slot 0 is `this` and the parameters start at 1. `double` occupies two slots, so
+/// x/y/z sit at 2/4/6 and the two floats at 8/9 (not 2/3/4/5/6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EntityRenderSlots {
+    pub entity: usize,
+    pub x: usize,
+    pub y: usize,
+    pub z: usize,
+    pub yaw: usize,
+    pub partial_ticks: usize,
+}
+
+impl EntityRenderSlots {
+    /// Descriptor armed for [`HookKind::EntityRender`] (test-only: the slot-layout test).
+    #[cfg(test)]
+    pub const DESCRIPTOR: &'static str = "(Lpk;DDDFFZ)Z";
+    /// `biu.a` - the per-entity dispatcher.
+    pub const BIU: EntityRenderSlots = EntityRenderSlots {
+        entity: 1,
+        x: 2,
+        y: 4,
+        z: 6,
+        yaw: 8,
+        partial_ticks: 9,
+    };
+
+    /// Split a method descriptor's parameter list into type/slot pairs. Pure: used to pin
+    /// [`Self::BIU`] in tests so a wrong hard-coded slot can never silently read half of a
+    /// `double`.
+    #[cfg(test)]
+    pub fn descriptor_params(descriptor: &str) -> Option<Vec<ParamSlot>> {
+        let rest = descriptor.strip_prefix('(')?;
+        let end = rest.find(')')?;
+        let params: Vec<char> = rest[..end].chars().collect();
+        let mut out = Vec::new();
+        let mut slot = 1usize;
+        let mut i = 0usize;
+        while i < params.len() {
+            // Array prefixes do not change the slot width; the component type decides it.
+            while i < params.len() && params[i] == '[' {
+                i += 1;
+            }
+            let ty = match params.get(i) {
+                Some('L') => {
+                    while i < params.len() && params[i] != ';' {
+                        i += 1;
+                    }
+                    if i < params.len() {
+                        i += 1;
+                    }
+                    'L'
+                }
+                Some(&primitive) => {
+                    i += 1;
+                    primitive
+                }
+                None => return None,
+            };
+            let param = ParamSlot { ty, slot };
+            slot += param.width();
+            out.push(param);
+        }
+        Some(out)
     }
 }
 
@@ -311,6 +416,64 @@ mod tests {
             assert!(parsed.frame && parsed.any(), "hooks={alias}");
             assert!(!parsed.chat && !parsed.payload_in && !parsed.payload_out && !parsed.tick);
         }
+        for alias in ["entity", "entities", "model", "entity-render", "ENTITY"] {
+            let parsed = HookFlags::parse(alias);
+            assert!(parsed.entity && parsed.any(), "hooks={alias}");
+            assert!(
+                !parsed.chat && !parsed.payload_in && !parsed.payload_out && !parsed.tick && !parsed.frame,
+                "hooks={alias} arms only the entity hook"
+            );
+        }
+        assert!(!defaults.entity, "the entity hook stays off unless requested");
+        assert!(HookFlags::parse("all").entity, "all includes the entity hook");
+        assert!(!HookFlags::parse("none").entity);
+        let mixed = HookFlags::parse("chat|entity");
+        assert!(mixed.chat && mixed.entity && !mixed.frame);
+    }
+
+    #[test]
+    fn entity_render_kind_labels() {
+        assert_eq!(HookKind::EntityRender.label(), "entity-render");
+        assert_eq!(HookKind::Frame.label(), "frame");
+    }
+
+    #[test]
+    fn entity_render_slots_follow_the_descriptor() {
+        let params = EntityRenderSlots::descriptor_params(EntityRenderSlots::DESCRIPTOR)
+            .expect("biu descriptor parses");
+        assert_eq!(
+            params.iter().map(|p| p.ty).collect::<Vec<_>>(),
+            vec!['L', 'D', 'D', 'D', 'F', 'F', 'Z']
+        );
+        // doubles occupy two slots each: 1, 2/3, 4/5, 6/7, then 8, 9, 10.
+        assert_eq!(
+            params.iter().map(|p| p.slot).collect::<Vec<_>>(),
+            vec![1, 2, 4, 6, 8, 9, 10]
+        );
+        let biu = EntityRenderSlots::BIU;
+        let pinned = [biu.entity, biu.x, biu.y, biu.z, biu.yaw, biu.partial_ticks];
+        assert_eq!(pinned, [1, 2, 4, 6, 8, 9]);
+        assert_eq!(
+            params[..6].iter().map(|p| p.slot).collect::<Vec<_>>(),
+            pinned.to_vec(),
+            "BIU must match the descriptor-derived slots"
+        );
+
+        // bln.a(Lbet;DDDFF)V - player render, same shape without the boolean.
+        let player = EntityRenderSlots::descriptor_params("(Lbet;DDDFF)V").expect("bln parses");
+        assert_eq!(
+            player.iter().map(|p| p.slot).collect::<Vec<_>>(),
+            vec![1, 2, 4, 6, 8, 9]
+        );
+
+        // long takes two slots too; a static descriptor would start at 0 (not used here).
+        let long = EntityRenderSlots::descriptor_params("(JIF)V").expect("long parses");
+        assert_eq!(
+            long.iter().map(|p| p.slot).collect::<Vec<_>>(),
+            vec![1, 3, 4]
+        );
+        assert!(EntityRenderSlots::descriptor_params("not a descriptor").is_none());
+        assert!(EntityRenderSlots::descriptor_params("()V").unwrap().is_empty());
     }
 
     #[test]

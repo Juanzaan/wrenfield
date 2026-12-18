@@ -24,10 +24,16 @@
 //!   log=classes|all|off         classes: log each inspected class; all: also list methods; off: silent
 //!   methods                     include method names/descriptors for shown classes
 //!   dump=<dir>                  write raw class bytes of inspected classes under <dir>/<internal/name>.class
-//!   hooks=chat|payload|send|tick|frame  runtime hooks to arm (default chat|payload|send;
-//!                               `all` adds tick + frame; `none` disables). `frame` (aliases
-//!                               `render`/`hud`) arms `ave.h()V` and loads the in-game Java 8
-//!                               helper (HUD paint + RSHIFT mod-menu shell POC).
+//!   hooks=chat|payload|send|tick|frame|entity  runtime hooks to arm (default
+//!                               chat|payload|send; `all` adds tick + frame + entity; `none`
+//!                               disables). `frame` (aliases `render`/`hud`) arms `ave.h()V`
+//!                               and loads the in-game Java 8 helper (HUD paint + RSHIFT
+//!                               mod-menu shell POC). `entity` (aliases `entities`/`model`/
+//!                               `entity-render`) arms `biu.a(Lpk;DDDFFZ)Z` (the RenderManager
+//!                               per-entity dispatcher) and forwards every rendered entity's
+//!                               camera-relative interpolated position to
+//!                               `OjbsWorld.onEntityRender`; `-Dojbs.entityDebug=true` makes
+//!                               the helper draw a wireframe box around each hooked player.
 //!   waypoints=<file>            persist chat-derived waypoints to a Lunar-format waypoints.json
 //!   server=<key>                store server key (default `mp:unknown`; e.g. `mp:astralmc.cc`)
 //!   world=<name>                store world folder (default `world`)
@@ -119,6 +125,9 @@ const MAX_APPEARANCE_NEARBY_PLAYERS: usize = 32;
 const MAX_LOGGED_UNSUPPORTED_TYPES: usize = 64;
 /// Longest unsupported type name kept (and logged); the wire field is server-controlled.
 const MAX_UNSUPPORTED_TYPE_NAME: usize = 256;
+/// Consecutive failures after which a render callback disables itself (matches the helper's
+/// `OjbsWorld.MAX_ERRORS`).
+const MAX_CONSECUTIVE_ERRORS: u32 = 5;
 
 const DEFAULT_INSPECT: &[&str] = &["net/minecraft/", "com/moonsworth/"];
 
@@ -1885,6 +1894,116 @@ impl OjbsAgent {
         }
     }
 
+    /// Per-entity render callback at breakpoint on `biu.a(Lpk;DDDFFZ)Z` (`RenderManager`,
+    /// the per-entity dispatcher: one call per rendered entity with the interpolated,
+    /// camera-relative position and partial ticks). Reads the arguments from the JVMTI locals
+    /// with [`hooks::EntityRenderSlots::BIU`] and forwards them to `Boot.onEntityRender`,
+    /// which anchors that player's cosmetics on the entity pass instead of the per-frame
+    /// player-list pass.
+    ///
+    /// The helper is initialized lazily here too (a launch with `hooks=entity` alone never
+    /// arms the frame hook). Every failure clears its JNI exception; after
+    /// `MAX_CONSECUTIVE_ERRORS` consecutive failures - or a helper build without
+    /// `Boot.onEntityRender` - the callback disables itself. No disk I/O.
+    fn on_entity_render(&self, jvmti: &JvmtiRef<'_>, jni: &JniEnvRef<'_>, thread: jni::jthread) {
+        let slots = hooks::EntityRenderSlots::BIU;
+        unsafe {
+            let Ok(entity) = jvmti.get_local_object(thread, 0, slots.entity as jni::jint) else {
+                return;
+            };
+            if entity.is_null() {
+                return;
+            }
+            let (x, y, z) = (
+                jvmti.get_local_double(thread, 0, slots.x as jni::jint),
+                jvmti.get_local_double(thread, 0, slots.y as jni::jint),
+                jvmti.get_local_double(thread, 0, slots.z as jni::jint),
+            );
+            let (Ok(x), Ok(y), Ok(z)) = (x, y, z) else {
+                jni.delete_local_ref(entity);
+                return;
+            };
+            let Ok(partial_ticks) =
+                jvmti.get_local_float(thread, 0, slots.partial_ticks as jni::jint)
+            else {
+                jni.delete_local_ref(entity);
+                return;
+            };
+            if let Ok(mut state) = self.hooks.lock() {
+                state.entity_renders += 1;
+            }
+            let helper = {
+                let Ok(mut state) = self.render.lock() else {
+                    jni.delete_local_ref(entity);
+                    return;
+                };
+                if !state.entity_disabled && !state.attempted {
+                    state.attempted = true;
+                    state.helper = render::init_helper(jni);
+                    match &state.helper {
+                        Some(_) => eprintln!(
+                            "[ojbs-agent] render helper ready (biu.a -> OjbsWorld.onEntityRender)"
+                        ),
+                        None => {
+                            eprintln!(
+                                "[ojbs-agent] render helper init failed; entity hook disabled"
+                            );
+                            state.entity_disabled = true;
+                        }
+                    }
+                }
+                if state.entity_disabled {
+                    None
+                } else {
+                    state.helper.as_ref().map(|h| (h.boot(), h.on_entity_render()))
+                }
+            };
+            let Some((boot, mid)) = helper else {
+                jni.delete_local_ref(entity);
+                return;
+            };
+            if mid.is_null() {
+                if let Ok(mut state) = self.render.lock() {
+                    if !state.entity_disabled {
+                        state.entity_disabled = true;
+                        eprintln!(
+                            "[ojbs-agent] entity hook disabled: helper has no Boot.onEntityRender"
+                        );
+                    }
+                }
+                jni.delete_local_ref(entity);
+                return;
+            }
+            let args = [
+                jni::jvalue { l: entity },
+                jni::jvalue { d: x },
+                jni::jvalue { d: y },
+                jni::jvalue { d: z },
+                jni::jvalue { f: partial_ticks },
+            ];
+            jni.call_static_void_method(boot, mid, &args);
+            let failed = jni.exception_check();
+            if failed {
+                jni.exception_clear();
+            }
+            if let Ok(mut state) = self.render.lock() {
+                if failed {
+                    state.entity_errors += 1;
+                    if state.entity_errors >= MAX_CONSECUTIVE_ERRORS && !state.entity_disabled {
+                        state.entity_disabled = true;
+                        eprintln!(
+                            "[ojbs-agent] entity hook disabled after {} consecutive failures",
+                            state.entity_errors
+                        );
+                    }
+                } else {
+                    state.entity_errors = 0;
+                }
+            }
+            jni.delete_local_ref(entity);
+        }
+    }
+
     /// Hand a snapshot to the background state writer, spawning it on first use.
     fn queue_state(&self, snapshot: GameState) {
         let Some(path) = self.config().state.clone() else {
@@ -3122,6 +3241,22 @@ impl Agent for OjbsAgent {
                     self.arm(jvmti, jni, class, c"h", c"()V", HookKind::Frame);
                 }
             }
+            // RenderManager per-entity dispatcher: one breakpoint per rendered entity with
+            // the interpolated camera-relative position already computed. `biv.a` (generic
+            // Render.doRender) and `bln.a` (RenderPlayer.doRender) are called from inside
+            // this method, so arming them too would draw every entity two or three times.
+            "biu" => {
+                if config.hooks.entity {
+                    self.arm(
+                        jvmti,
+                        jni,
+                        class,
+                        c"a",
+                        c"(Lpk;DDDFFZ)Z",
+                        HookKind::EntityRender,
+                    );
+                }
+            }
             _ => {}
         }
     }
@@ -3147,6 +3282,7 @@ impl Agent for OjbsAgent {
             HookKind::PayloadOut => self.on_payload_out(jvmti, jni, thread),
             HookKind::Tick => self.on_tick(jvmti, jni, thread),
             HookKind::Frame => self.on_frame(jvmti, jni, thread),
+            HookKind::EntityRender => self.on_entity_render(jvmti, jni, thread),
         }
     }
 
@@ -3230,13 +3366,22 @@ impl Agent for OjbsAgent {
     }
 
     fn vm_death(&self, _context: CallbackContext<'_>) {
-        let (armed, chat, pin, pout, ticks) = self
+        let (armed, chat, pin, pout, ticks, entities) = self
             .hooks
             .lock()
-            .map(|s| (s.armed, s.chat_messages, s.payloads_in, s.payloads_out, s.ticks))
-            .unwrap_or((0, 0, 0, 0, 0));
+            .map(|s| {
+                (
+                    s.armed,
+                    s.chat_messages,
+                    s.payloads_in,
+                    s.payloads_out,
+                    s.ticks,
+                    s.entity_renders,
+                )
+            })
+            .unwrap_or((0, 0, 0, 0, 0, 0));
         eprintln!(
-            "[ojbs-agent] VM exiting: seen={} inspected={} parsed={} parse_failed={} bytes={} dumped={} transformed={} armed={armed} chat={chat} payload_in={pin} payload_out={pout} ticks={ticks}",
+            "[ojbs-agent] VM exiting: seen={} inspected={} parsed={} parse_failed={} bytes={} dumped={} transformed={} armed={armed} chat={chat} payload_in={pin} payload_out={pout} ticks={ticks} entities={entities}",
             self.counters.seen.load(Ordering::Relaxed),
             self.counters.inspected.load(Ordering::Relaxed),
             self.counters.parsed.load(Ordering::Relaxed),

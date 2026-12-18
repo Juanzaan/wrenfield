@@ -31,6 +31,7 @@ public final class Boot {
     private static Method setBorderMethod;
     private static Method setHighlightMethod;
     private static Method setLabelMethod;
+    private static Method onEntityRenderMethod;
     private static ClassLoader helperLoader;
     private static boolean ready;
     private static boolean worldCallFailureLogged;
@@ -114,6 +115,12 @@ public final class Boot {
                                 double.class, double.class, int.class);
                     } catch (Throwable missing) {
                         setLabelMethod = null;
+                    }
+                    try {
+                        onEntityRenderMethod = world.getMethod("onEntityRender", Object.class,
+                                double.class, double.class, double.class, float.class);
+                    } catch (Throwable missing) {
+                        onEntityRenderMethod = null;
                     }
                 }
             }
@@ -335,6 +342,27 @@ public final class Boot {
         if (!worldCallFailureLogged) {
             worldCallFailureLogged = true;
             System.err.println("[ojbs-helper] Boot." + call + " failed: " + t);
+        }
+    }
+
+    /**
+     * Per-entity render callback from the agent's {@code biu.a(Lpk;DDDFFZ)Z} breakpoint: draw
+     * one entity's attached cosmetics at its interpolated camera-relative position. Never
+     * throws into the game.
+     */
+    public static void onEntityRender(Object entity, double x, double y, double z,
+            float partialTicks) {
+        if (!ready) {
+            return;
+        }
+        try {
+            Method method = onEntityRenderMethod;
+            if (method != null) {
+                method.invoke(null, entity, Double.valueOf(x), Double.valueOf(y),
+                        Double.valueOf(z), Float.valueOf(partialTicks));
+            }
+        } catch (Throwable t) {
+            logWorldCallFailure("onEntityRender", t);
         }
     }
 

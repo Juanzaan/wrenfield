@@ -45,6 +45,7 @@ pub const SET_LABEL_DESC: &str = "(Ljava/lang/String;DDDI)Z";
 pub struct RenderHelper {
     boot: usize,
     on_frame: usize,
+    on_entity_render: usize,
     set_hud_cosmetics: usize,
     set_cosmetics_panel: usize,
     world: WorldPushIds,
@@ -57,6 +58,12 @@ impl RenderHelper {
 
     pub fn on_frame(&self) -> jni::jmethodID {
         self.on_frame as jni::jmethodID
+    }
+
+    /// `Boot.onEntityRender(Object, double, double, double, float)`; null when the embedded
+    /// helper build predates the entity hook.
+    pub fn on_entity_render(&self) -> jni::jmethodID {
+        self.on_entity_render as jni::jmethodID
     }
 
     pub fn set_hud_cosmetics(&self) -> jni::jmethodID {
@@ -175,6 +182,12 @@ pub struct RenderState {
     pub last_waypoint_signature: u64,
     /// Frames left before the waypoint set is re-read even without a revision bump (expiry).
     pub waypoint_frames: u32,
+    /// Consecutive failed `Boot.onEntityRender` calls (reset on a clean one); the entity hook
+    /// disables itself at `MAX_CONSECUTIVE_ERRORS`.
+    pub entity_errors: u32,
+    /// Set once the entity hook disabled itself (repeated failures or a helper build that
+    /// predates `Boot.onEntityRender`).
+    pub entity_disabled: bool,
 }
 
 /// True when both cached `Boot` cosmetics setter IDs were resolved during [`init_helper`].
@@ -486,6 +499,15 @@ pub unsafe fn init_helper(jni: &JniEnvRef<'_>) -> Option<RenderHelper> {
 
             let on_frame =
                 jni.get_static_method_id_cstr(boot_cls, c"onFrame", c"(Ljava/lang/Object;)V")?;
+            // The entity hook entry point is optional: a helper build without it leaves the
+            // pending NoSuchMethodError cleared and the ID at 0 (the callback then disables
+            // itself once).
+            let on_entity_render = optional_static_method(
+                jni,
+                boot_cls,
+                c"onEntityRender",
+                c"(Ljava/lang/Object;DDDF)V",
+            );
             // Cosmetics setters and world wrappers are optional: an older Boot without them
             // leaves the pending NoSuchMethodError cleared and the IDs at 0 so the frame hook
             // still works without that subsystem.
@@ -564,6 +586,7 @@ pub unsafe fn init_helper(jni: &JniEnvRef<'_>) -> Option<RenderHelper> {
             Some(RenderHelper {
                 boot: global as usize,
                 on_frame: on_frame as usize,
+                on_entity_render,
                 set_hud_cosmetics: set_hud,
                 set_cosmetics_panel: set_panel,
                 world,
@@ -701,6 +724,7 @@ mod tests {
             ("setBorder", SET_BORDER_DESC),
             ("setHighlight", SET_HIGHLIGHT_DESC),
             ("setLabel", SET_LABEL_DESC),
+            ("onEntityRender", "(Ljava/lang/Object;DDDF)V"),
         ];
         for (name, descriptor) in expected {
             let found = class.methods.iter().any(|method| {

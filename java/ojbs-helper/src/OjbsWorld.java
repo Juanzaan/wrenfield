@@ -6,9 +6,11 @@ import java.nio.IntBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 import org.lwjgl.BufferUtils;
@@ -33,6 +35,11 @@ import org.lwjgl.opengl.GL11;
  * The world pass saves and restores its own GL state and matrices; any failure is caught,
  * counted, and after {@link #MAX_ERRORS} consecutive failures the in-world renderer disables
  * itself for the life of the JVM without touching the HUD helper.
+ *
+ * The per-entity hook ({@link #onEntityRender(Object, double, double, double, float)}) is
+ * called from the agent's {@code biu.a(Lpk;DDDFFZ)Z} (RenderManager) breakpoint: it anchors
+ * the same attachments on the entity pass and draws a wireframe box per hooked player when
+ * {@code -Dojbs.entityDebug=true}.
  *
  * Verified against 1.8.9.jar (see research/25-render-pipeline-bible.md):
  *   ave.d / ave.e           int display width/height (pixels)
@@ -85,6 +92,12 @@ public final class OjbsWorld {
     private static final int MAX_BEAM_HEIGHT = 256;
     private static final int MAX_BORDER_SPAN = 512;
     private static final float MAX_LINE_WIDTH = 4.0f;
+    /** Cap on UUIDs remembered as drawn by the entity hook (and logged once in debug). */
+    private static final int MAX_DRAWN_UUIDS = 128;
+    private static final int MAX_LOGGED_ENTITIES = 64;
+    /** Player box drawn by the debug wireframe (blocks). */
+    private static final double DEBUG_BOX_WIDTH = 0.7;
+    private static final double DEBUG_BOX_HEIGHT = 1.8;
 
     private static final int GL_CLAMP_TO_EDGE = 33071;
     private static final double NEAR = 0.05;
@@ -203,6 +216,21 @@ public final class OjbsWorld {
     private static boolean disabledLogged;
     private static boolean badTextureLogged;
     private static boolean uploadFailLogged;
+    // Entity hook state (agent breakpoint on the RenderManager per-entity dispatcher).
+    private static boolean entityDebug = readEntityDebug();
+    private static boolean entityDisabled;
+    private static int entityErrors;
+    private static boolean entityErrorLogged;
+    private static boolean entityDisabledLogged;
+    /** UUIDs drawn by the entity hook this frame; the player-list pass skips them. */
+    private static final Set<String> drawnThisFrame = new HashSet<String>();
+    /** UUIDs already logged by the debug hook (bounded). */
+    private static final Set<String> loggedEntities = new HashSet<String>();
+    private static boolean profileHandlesTried;
+    private static Field profileField;
+    private static Method profileGetter;
+    private static Method profileGetName;
+    private static Method profileGetId;
     private static boolean fovReflectionTried;
     private static Method fovMethod;
     private static boolean timerReflectionTried;
@@ -742,23 +770,87 @@ public final class OjbsWorld {
         return (setting > 1.0f && setting <= 180.0f) ? setting : 70.0f;
     }
 
+    /**
+     * Resolve the {@code wn} GameProfile field/getter and the authlib profile accessors once.
+     * Reflection avoids a compile-time dependency on authlib's GameProfile.
+     */
+    private static void resolveProfileHandles() {
+        if (profileHandlesTried) {
+            return;
+        }
+        profileHandlesTried = true;
+        try {
+            profileGetter = wn.class.getMethod("cd");
+        } catch (Throwable t) {
+            profileGetter = null;
+        }
+        try {
+            profileField = wn.class.getDeclaredField("bH");
+            profileField.setAccessible(true);
+        } catch (Throwable t) {
+            profileField = null;
+        }
+        try {
+            Class<?> profileClass = Class.forName("com.mojang.authlib.GameProfile");
+            profileGetName = profileClass.getMethod("getName");
+            profileGetId = profileClass.getMethod("getId");
+        } catch (Throwable t) {
+            profileGetName = null;
+            profileGetId = null;
+        }
+    }
+
+    /** The GameProfile of a player entity, or null (cached handles, never throws). */
+    private static Object profileOf(pk e) {
+        if (!(e instanceof wn)) {
+            return null;
+        }
+        resolveProfileHandles();
+        try {
+            if (profileGetter != null) {
+                return profileGetter.invoke(e);
+            }
+            if (profileField != null) {
+                return profileField.get(e);
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
     private static String uuidOf(pk e) {
         try {
             UUID id = e.aK();
             if (id != null) {
                 return id.toString().toLowerCase(Locale.ROOT);
             }
-            if (e instanceof wn) {
-                try {
-                    // Reflection avoids a compile-time dependency on authlib's GameProfile.
-                    Object profile = e.getClass().getMethod("cd").invoke(e);
-                    if (profile != null) {
-                        Object profileId = profile.getClass().getMethod("getId").invoke(profile);
-                        if (profileId instanceof UUID) {
-                            return profileId.toString().toLowerCase(Locale.ROOT);
-                        }
-                    }
-                } catch (Throwable ignored) {
+        } catch (Throwable ignored) {
+        }
+        Object profile = profileOf(e);
+        if (profile != null && profileGetId != null) {
+            try {
+                Object profileId = profileGetId.invoke(profile);
+                if (profileId instanceof UUID) {
+                    return profileId.toString().toLowerCase(Locale.ROOT);
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return null;
+    }
+
+    /** Bounded display name from the GameProfile, or null. */
+    private static String nameOf(pk e) {
+        Object profile = profileOf(e);
+        if (profile == null || profileGetName == null) {
+            return null;
+        }
+        try {
+            Object name = profileGetName.invoke(profile);
+            if (name instanceof String) {
+                String value = ((String) name).trim();
+                if (!value.isEmpty()) {
+                    return value.length() > 64 ? value.substring(0, 64) : value;
                 }
             }
         } catch (Throwable ignored) {
@@ -961,20 +1053,15 @@ public final class OjbsWorld {
                 continue;
             }
             String uuid = uuidOf(e);
-            if (uuid == null) {
+            // The entity hook already drew this player earlier in the same frame.
+            if (uuid == null || drawnThisFrame.contains(uuid)) {
                 continue;
             }
             List<Object[]> list = byUuid.get(uuid);
             if (list == null || list.isEmpty()) {
                 continue;
             }
-            float yaw;
-            if (e instanceof pr) {
-                pr player = (pr) e;
-                yaw = player.aJ + (player.aI - player.aJ) * pt;
-            } else {
-                yaw = e.A + (e.y - e.A) * pt;
-            }
+            float yaw = entityYaw(e, pt);
             if (!isFinite(yaw)) {
                 continue;
             }
@@ -985,31 +1072,171 @@ public final class OjbsWorld {
                 GL11.glTranslatef(0.0f, 0.2f, 0.0f);
             }
             try {
-                for (int a = 0; a < list.size(); a++) {
-                    Object[] att = list.get(a);
-                    String kind = (String) att[1];
-                    int slot = ((Integer) att[2]).intValue();
-                    if ("model".equals(kind)) {
-                        drawModel(slot, px, py, pz, yaw);
-                        continue;
-                    }
-                    int[] ids = ensureUploaded(slot);
-                    if (ids == null || ids.length == 0) {
-                        continue;
-                    }
-                    int fi = frameIndex(slot);
-                    if (fi < 0 || fi >= ids.length || ids[fi] <= 0) {
-                        continue;
-                    }
-                    GL11.glBindTexture(GL11.GL_TEXTURE_2D, ids[fi]);
-                    drawQuad(kind, px, py, pz, yaw);
-                }
+                drawAttachmentList(list, px, py, pz, yaw);
             } finally {
                 if (sneaking) {
                     GL11.glPopMatrix();
                 }
             }
         }
+        drawnThisFrame.clear();
+    }
+
+    /** Interpolated render yaw: body yaw for players, entity yaw otherwise. */
+    private static float entityYaw(pk e, float pt) {
+        if (e instanceof pr) {
+            pr player = (pr) e;
+            return player.aJ + (player.aI - player.aJ) * pt;
+        }
+        return e.A + (e.y - e.A) * pt;
+    }
+
+    /** Draw one player's queued attachments (cloak/wings quads or posed models). */
+    private static void drawAttachmentList(List<Object[]> list, double px, double py, double pz,
+            float yaw) {
+        for (int a = 0; a < list.size(); a++) {
+            Object[] att = list.get(a);
+            String kind = (String) att[1];
+            int slot = ((Integer) att[2]).intValue();
+            if ("model".equals(kind)) {
+                drawModel(slot, px, py, pz, yaw);
+                continue;
+            }
+            int[] ids = ensureUploaded(slot);
+            if (ids == null || ids.length == 0) {
+                continue;
+            }
+            int fi = frameIndex(slot);
+            if (fi < 0 || fi >= ids.length || ids[fi] <= 0) {
+                continue;
+            }
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, ids[fi]);
+            drawQuad(kind, px, py, pz, yaw);
+        }
+    }
+
+    /**
+     * Per-entity hook from the agent's {@code biu.a(Lpk;DDDFFZ)Z} (RenderManager dispatcher)
+     * breakpoint. Runs on the render thread inside the world pass with the camera matrix
+     * already applied, so the interpolated camera-relative {@code (x, y, z)} are drawable
+     * as-is. Draws the player's attached cosmetics from the same {@link #byUuid} scene data
+     * as the per-frame list pass (which then skips them) and, with
+     * {@code -Dojbs.entityDebug=true}, one wireframe box per hooked player.
+     * Never throws; after {@link #MAX_ERRORS} consecutive failures it disables itself.
+     */
+    public static void onEntityRender(Object entityObj, double x, double y, double z,
+            float partialTicks) {
+        if (disabled || entityDisabled || !(entityObj instanceof pk)) {
+            return;
+        }
+        try {
+            pk e = (pk) entityObj;
+            if (!isFinite(x) || !isFinite(y) || !isFinite(z)) {
+                return;
+            }
+            String uuid = (e instanceof wn) ? uuidOf(e) : null;
+            if (uuid == null) {
+                return;
+            }
+            List<Object[]> list = byUuid.get(uuid);
+            boolean hasAttachment = list != null && !list.isEmpty() && texCount > 0;
+            if (!hasAttachment && !entityDebug) {
+                return;
+            }
+            float pt = isFinite(partialTicks) ? partialTicks : 1.0f;
+            float yaw = entityYaw(e, pt);
+            if (!isFinite(yaw)) {
+                return;
+            }
+            GL11.glPushAttrib(GL11.GL_ALL_ATTRIB_BITS);
+            GL11.glPushMatrix();
+            try {
+                // Crouch compensation, same as the player-list pass.
+                if (e.av()) {
+                    GL11.glTranslatef(0.0f, 0.2f, 0.0f);
+                }
+                if (hasAttachment) {
+                    GL11.glEnable(GL11.GL_TEXTURE_2D);
+                    GL11.glEnable(GL11.GL_BLEND);
+                    GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+                    GL11.glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+                    drawAttachmentList(list, x, y, z, yaw);
+                    rememberDrawn(uuid);
+                }
+                if (entityDebug) {
+                    logEntityOnce(uuid, nameOf(e));
+                    drawEntityDebugBox(uuid, x, y, z);
+                }
+            } finally {
+                GL11.glPopMatrix();
+                GL11.glPopAttrib();
+            }
+            entityErrors = 0;
+        } catch (Throwable t) {
+            entityErrors++;
+            if (!entityErrorLogged) {
+                entityErrorLogged = true;
+                System.err.println("[ojbs-world] entity hook failed (disables after "
+                        + MAX_ERRORS + " consecutive errors): " + t);
+            }
+            if (entityErrors >= MAX_ERRORS && !entityDisabled) {
+                entityDisabled = true;
+                if (!entityDisabledLogged) {
+                    entityDisabledLogged = true;
+                    System.err.println("[ojbs-world] entity hook disabled after "
+                            + entityErrors + " consecutive failures");
+                }
+            }
+        }
+    }
+
+    private static void rememberDrawn(String uuid) {
+        if (drawnThisFrame.size() >= MAX_DRAWN_UUIDS) {
+            drawnThisFrame.clear();
+        }
+        drawnThisFrame.add(uuid);
+    }
+
+    /** One wireframe player box at the hook position, coloured from the UUID hash. */
+    private static void drawEntityDebugBox(String uuid, double x, double y, double z) {
+        int color = 0xFF000000 | (uuid.hashCode() & 0xFFFFFF);
+        GL11.glDisable(GL11.GL_TEXTURE_2D);
+        GL11.glDisable(GL11.GL_LIGHTING);
+        GL11.glDisable(GL11.GL_CULL_FACE);
+        GL11.glDisable(GL11.GL_DEPTH_TEST);
+        GL11.glEnable(GL11.GL_BLEND);
+        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+        GL11.glLineWidth(2.0f);
+        double half = DEBUG_BOX_WIDTH * 0.5;
+        drawBoxEdges(x - half, y, z - half, x + half, y + DEBUG_BOX_HEIGHT, z + half, color);
+        GL11.glLineWidth(1.0f);
+    }
+
+    /** One line per player the debug hook sees (bounded, never per frame). */
+    private static void logEntityOnce(String uuid, String name) {
+        if (loggedEntities.size() >= MAX_LOGGED_ENTITIES || loggedEntities.contains(uuid)) {
+            return;
+        }
+        loggedEntities.add(uuid);
+        System.err.println("[ojbs-world] entity hook: " + (name == null ? "?" : name) + " " + uuid);
+    }
+
+    /** Debug flag from {@code -Dojbs.entityDebug=true} (never throws). */
+    private static boolean readEntityDebug() {
+        try {
+            return Boolean.parseBoolean(System.getProperty("ojbs.entityDebug", "false"));
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** Toggle the entity-hook wireframe box at runtime. */
+    public static void setEntityDebug(boolean enabled) {
+        entityDebug = enabled;
+    }
+
+    public static boolean isEntityDebug() {
+        return entityDebug;
     }
 
     private static boolean isFinite(double value) {
