@@ -18,10 +18,14 @@
 //! clearWorldAttachments / setWorldModel / addWorldAttachment` wrappers before
 //! `Boot.onFrame` draws the frame. [`push_waypoints`] forwards the Apollo beams, borders,
 //! block highlights and labels through `Boot.clearWaypoints / setBeam / setBorder /
-//! setHighlight / setLabel` when that set changes.
+//! setHighlight / setLabel` when that set changes. [`push_apollo_extras`] forwards the
+//! remaining Apollo module families (holograms, markers, nametags, glow colours, limb masks,
+//! entity overrides, height limit, TNT countdown, vignette, cooldowns, notifications,
+//! titles, team roster) through their own `Boot` wrappers, one family per changed signature.
 
 use jvmti_bindings::prelude::*;
 
+use crate::apollo_modules::{ApolloRenderPush, NotificationPush};
 use crate::render_scene::{RenderKind, RenderScene};
 
 const BOOT_CLASS: &[u8] = include_bytes!("../../../java/ojbs-helper/out/ojbs/ingame/Boot.class");
@@ -39,6 +43,22 @@ pub const SET_BORDER_DESC: &str = "(IIIII)Z";
 pub const SET_HIGHLIGHT_DESC: &str = "(IIIIF)Z";
 pub const SET_LABEL_DESC: &str = "(Ljava/lang/String;DDDI)Z";
 
+// Apollo module wrappers. Every one is optional: a helper build without it leaves the cached
+// ID at 0 and that family is skipped once (see [`ApolloPushIds`]).
+pub const SET_HOLOGRAMS_DESC: &str = "([Ljava/lang/String;)Z";
+pub const SET_MARKERS_DESC: &str = "([Ljava/lang/String;)Z";
+pub const SET_NAMETAGS_DESC: &str = "([Ljava/lang/String;)Z";
+pub const SET_GLOW_COLORS_DESC: &str = "([Ljava/lang/String;)Z";
+pub const SET_LIMB_MASKS_DESC: &str = "([Ljava/lang/String;)Z";
+pub const SET_ENTITY_OVERRIDES_DESC: &str = "([Ljava/lang/String;)Z";
+pub const SET_HEIGHT_LIMIT_DESC: &str = "(ILjava/lang/String;)Z";
+pub const SET_TNT_COUNTDOWN_DESC: &str = "([Ljava/lang/String;)Z";
+pub const SET_VIGNETTE_DESC: &str = "(FI)Z";
+pub const SET_COOLDOWN_DESC: &str = "(Ljava/lang/String;JI)V";
+pub const SET_NOTIFICATION_DESC: &str = "(Ljava/lang/String;Ljava/lang/String;J)V";
+pub const SET_TITLE_DESC: &str = "(Ljava/lang/String;JF)V";
+pub const SET_TEAM_MEMBERS_DESC: &str = "([Ljava/lang/String;)V";
+
 /// Cached JNI handles for `ojbs.ingame.Boot`. Raw JNI pointers are stored as `usize` so the
 /// agent struct stays `Send + Sync`. Cosmetics setter IDs and world-renderer wrapper IDs are
 /// `0` when the embedded helper predates them (tolerated: the agent simply skips that push).
@@ -49,6 +69,7 @@ pub struct RenderHelper {
     set_hud_cosmetics: usize,
     set_cosmetics_panel: usize,
     world: WorldPushIds,
+    apollo: ApolloPushIds,
 }
 
 impl RenderHelper {
@@ -77,6 +98,12 @@ impl RenderHelper {
     /// Cached `OjbsWorld` wrapper IDs (every field `0` when the embedded helper predates it).
     pub fn world_ids(&self) -> WorldPushIds {
         self.world
+    }
+
+    /// Cached Apollo module wrapper IDs (every entry `0` when the embedded helper predates
+    /// that setter).
+    pub fn apollo_ids(&self) -> ApolloPushIds {
+        self.apollo
     }
 }
 
@@ -112,6 +139,175 @@ impl WorldPushIds {
             && self.set_border != 0
             && self.set_highlight != 0
             && self.set_label != 0
+    }
+}
+
+/// One Apollo module family bridged to the helper (one cached `Boot` wrapper each).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(usize)]
+pub enum ApolloFamily {
+    Holograms = 0,
+    Markers,
+    Nametags,
+    Glow,
+    Limb,
+    EntityOverrides,
+    HeightLimit,
+    Tnt,
+    Vignette,
+    Cooldowns,
+    Notifications,
+    Title,
+    TeamMembers,
+}
+
+impl ApolloFamily {
+    /// Number of bridged families (one per cached setter).
+    pub const COUNT: usize = 13;
+
+    /// Every family, in contract-table order.
+    pub const ALL: [ApolloFamily; Self::COUNT] = [
+        ApolloFamily::Holograms,
+        ApolloFamily::Markers,
+        ApolloFamily::Nametags,
+        ApolloFamily::Glow,
+        ApolloFamily::Limb,
+        ApolloFamily::EntityOverrides,
+        ApolloFamily::HeightLimit,
+        ApolloFamily::Tnt,
+        ApolloFamily::Vignette,
+        ApolloFamily::Cooldowns,
+        ApolloFamily::Notifications,
+        ApolloFamily::Title,
+        ApolloFamily::TeamMembers,
+    ];
+
+    /// The `Boot` wrapper (name + descriptor) and the helper setter it forwards to. The
+    /// wrapper is optional at runtime; the helper declaration is the real Java signature and
+    /// is asserted against the embedded class files.
+    pub fn contract(self) -> ApolloContract {
+        match self {
+            ApolloFamily::Holograms => contract(
+                "setHolograms",
+                SET_HOLOGRAMS_DESC,
+                "OjbsWorld",
+                "([Ljava/lang/String;)V",
+            ),
+            ApolloFamily::Markers => contract(
+                "setMarkers",
+                SET_MARKERS_DESC,
+                "OjbsWorld",
+                "([Ljava/lang/String;)V",
+            ),
+            ApolloFamily::Nametags => contract(
+                "setNametags",
+                SET_NAMETAGS_DESC,
+                "OjbsWorld",
+                "([Ljava/lang/String;)V",
+            ),
+            ApolloFamily::Glow => contract(
+                "setGlowColors",
+                SET_GLOW_COLORS_DESC,
+                "OjbsWorld",
+                "([Ljava/lang/String;)V",
+            ),
+            ApolloFamily::Limb => contract(
+                "setLimbMasks",
+                SET_LIMB_MASKS_DESC,
+                "OjbsWorld",
+                "([Ljava/lang/String;)V",
+            ),
+            ApolloFamily::EntityOverrides => contract(
+                "setEntityOverrides",
+                SET_ENTITY_OVERRIDES_DESC,
+                "OjbsWorld",
+                "([Ljava/lang/String;)V",
+            ),
+            ApolloFamily::HeightLimit => contract(
+                "setHeightLimit",
+                SET_HEIGHT_LIMIT_DESC,
+                "OjbsWorld",
+                "(ILjava/lang/String;)V",
+            ),
+            ApolloFamily::Tnt => contract(
+                "setTntCountdown",
+                SET_TNT_COUNTDOWN_DESC,
+                "OjbsWorld",
+                "([Ljava/lang/String;)V",
+            ),
+            ApolloFamily::Vignette => {
+                contract("setVignette", SET_VIGNETTE_DESC, "OjbsWorld", "(FI)V")
+            }
+            ApolloFamily::Cooldowns => contract(
+                "setCooldown",
+                SET_COOLDOWN_DESC,
+                "OjbsHelper",
+                "(Ljava/lang/String;JI)V",
+            ),
+            ApolloFamily::Notifications => contract(
+                "setNotification",
+                SET_NOTIFICATION_DESC,
+                "OjbsHelper",
+                "(Ljava/lang/String;Ljava/lang/String;J)V",
+            ),
+            ApolloFamily::Title => contract(
+                "setTitle",
+                SET_TITLE_DESC,
+                "OjbsHelper",
+                "(Ljava/lang/String;JF)V",
+            ),
+            ApolloFamily::TeamMembers => contract(
+                "setTeamMembers",
+                SET_TEAM_MEMBERS_DESC,
+                "OjbsHelper",
+                "([Ljava/lang/String;)V",
+            ),
+        }
+    }
+}
+
+/// One family's Java contract: the optional `Boot` wrapper the agent looks up and the
+/// `OjbsWorld` / `OjbsHelper` setter it forwards to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ApolloContract {
+    pub wrapper: &'static str,
+    pub wrapper_desc: &'static str,
+    pub owner: &'static str,
+    pub owner_desc: &'static str,
+}
+
+const fn contract(
+    wrapper: &'static str,
+    wrapper_desc: &'static str,
+    owner: &'static str,
+    owner_desc: &'static str,
+) -> ApolloContract {
+    ApolloContract {
+        wrapper,
+        wrapper_desc,
+        owner,
+        owner_desc,
+    }
+}
+
+/// Cached `Boot` wrapper IDs for the Apollo module families, indexed by [`ApolloFamily`].
+/// Raw JNI pointers are stored as `usize`; `0` means "setter not present in the embedded
+/// helper" and that family is skipped once and never retried.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ApolloPushIds([usize; ApolloFamily::COUNT]);
+
+impl ApolloPushIds {
+    pub fn get(&self, family: ApolloFamily) -> usize {
+        self.0[family as usize]
+    }
+
+    fn set(&mut self, family: ApolloFamily, id: usize) {
+        self.0[family as usize] = id;
+    }
+
+    /// True when the embedded helper exposes at least one Apollo setter.
+    pub fn any_present(&self) -> bool {
+        self.0.iter().any(|&id| id != 0)
     }
 }
 
@@ -188,6 +384,8 @@ pub struct RenderState {
     /// Set once the entity hook disabled itself (repeated failures or a helper build that
     /// predates `Boot.onEntityRender`).
     pub entity_disabled: bool,
+    /// Apollo module family gating (revision, per-family signatures, pushed entries).
+    pub apollo: ApolloPushState,
 }
 
 /// True when both cached `Boot` cosmetics setter IDs were resolved during [`init_helper`].
@@ -579,6 +777,19 @@ pub unsafe fn init_helper(jni: &JniEnvRef<'_>) -> Option<RenderHelper> {
                     &std::ffi::CString::new(SET_LABEL_DESC).expect("no NUL"),
                 ),
             };
+            // Apollo module wrappers: each one optional, a missing method leaves the ID at 0
+            // (pending NoSuchMethodError cleared) and that family is skipped once.
+            let mut apollo = ApolloPushIds::default();
+            for family in ApolloFamily::ALL {
+                let ApolloContract {
+                    wrapper,
+                    wrapper_desc,
+                    ..
+                } = family.contract();
+                let name = std::ffi::CString::new(wrapper).expect("no NUL");
+                let sig = std::ffi::CString::new(wrapper_desc).expect("no NUL");
+                apollo.set(family, optional_static_method(jni, boot_cls, &name, &sig));
+            }
             let global = jni.new_global_ref(boot_cls);
             if global.is_null() {
                 return None;
@@ -590,6 +801,7 @@ pub unsafe fn init_helper(jni: &JniEnvRef<'_>) -> Option<RenderHelper> {
                 set_hud_cosmetics: set_hud,
                 set_cosmetics_panel: set_panel,
                 world,
+                apollo,
             })
         })();
         for r in refs.into_iter().rev() {
@@ -692,6 +904,554 @@ pub unsafe fn push_waypoints(
     }
 }
 
+/// Hard ceiling on entries handed to one Apollo array setter (the Java side caps lower).
+const MAX_PUSH_ARRAY_ENTRIES: usize = 128;
+/// Hard ceiling on one Apollo entry's length in chars (the Java side caps each field).
+const MAX_PUSH_ENTRY_CHARS: usize = 2048;
+
+/// Truncate one server-controlled entry on a char boundary.
+fn bounded_entry(entry: &str) -> String {
+    match entry.char_indices().nth(MAX_PUSH_ENTRY_CHARS) {
+        Some((end, _)) => entry[..end].to_string(),
+        None => entry.to_string(),
+    }
+}
+
+/// Return kind of a `Boot` array wrapper: `boolean` for world calls, `void` for HUD calls.
+#[derive(Clone, Copy)]
+enum ArrayCall {
+    Bool,
+    Void,
+}
+
+/// FNV-1a signature builder shared by the waypoint and Apollo-family change gates.
+pub struct Sig(pub u64);
+
+impl Sig {
+    pub fn new() -> Self {
+        Sig(0xcbf2_9ce4_8422_2325)
+    }
+
+    pub fn bytes(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.0 ^= byte as u64;
+            self.0 = self.0.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+
+    pub fn int(&mut self, value: i64) {
+        self.bytes(&value.to_le_bytes());
+    }
+
+    pub fn float(&mut self, value: f32) {
+        self.int(value.to_bits() as i64);
+    }
+
+    pub fn double(&mut self, value: f64) {
+        self.int(value.to_bits() as i64);
+    }
+
+    pub fn text(&mut self, value: &str) {
+        self.int(value.len() as i64);
+        self.bytes(value.as_bytes());
+    }
+}
+
+/// Per-family signatures of one helper-ready Apollo projection (`0` = family empty).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ApolloPushSignatures([u64; ApolloFamily::COUNT]);
+
+impl ApolloPushSignatures {
+    /// Hash every family of `push`. An empty family hashes to `0`, the same value as "never
+    /// handed over", so an empty family is only pushed when the helper holds old content.
+    pub fn of(push: &ApolloRenderPush) -> Self {
+        let mut sig = Self::default();
+        sig.set(ApolloFamily::Holograms, text_signature(&push.holograms));
+        sig.set(ApolloFamily::Markers, text_signature(&push.markers));
+        sig.set(ApolloFamily::Nametags, text_signature(&push.nametags));
+        sig.set(ApolloFamily::Glow, text_signature(&push.glow));
+        sig.set(ApolloFamily::Limb, text_signature(&push.limb));
+        sig.set(
+            ApolloFamily::EntityOverrides,
+            text_signature(&push.entity_overrides),
+        );
+        sig.set(
+            ApolloFamily::HeightLimit,
+            push.height_limit.as_ref().map_or(0, |height| {
+                let mut hash = Sig::new();
+                hash.int(height.limit as i64);
+                hash.text(&height.display_name);
+                hash.0
+            }),
+        );
+        sig.set(ApolloFamily::Tnt, text_signature(&push.tnt));
+        sig.set(
+            ApolloFamily::Vignette,
+            push.vignette.as_ref().map_or(0, |vignette| {
+                let mut hash = Sig::new();
+                hash.float(vignette.opacity);
+                hash.int(vignette.color as i64);
+                hash.0
+            }),
+        );
+        sig.set(ApolloFamily::Cooldowns, {
+            if push.cooldowns.is_empty() {
+                0
+            } else {
+                let mut hash = Sig::new();
+                for entry in &push.cooldowns {
+                    hash.text(&entry.name);
+                    hash.int(entry.end_ms.min(i64::MAX as u64) as i64);
+                    hash.int(entry.color as i64);
+                }
+                hash.0
+            }
+        });
+        sig.set(ApolloFamily::Notifications, {
+            if push.notifications.is_empty() {
+                0
+            } else {
+                let mut hash = Sig::new();
+                for entry in &push.notifications {
+                    hash.int(notification_key(entry) as i64);
+                }
+                hash.0
+            }
+        });
+        sig.set(
+            ApolloFamily::Title,
+            push.title.as_ref().map_or(0, |title| {
+                let mut hash = Sig::new();
+                hash.text(&title.text);
+                hash.int(title.end_ms.min(i64::MAX as u64) as i64);
+                hash.float(title.scale);
+                hash.0
+            }),
+        );
+        sig.set(ApolloFamily::TeamMembers, text_signature(&push.team_members));
+        sig
+    }
+
+    pub fn get(self, family: ApolloFamily) -> u64 {
+        self.0[family as usize]
+    }
+
+    fn set(&mut self, family: ApolloFamily, value: u64) {
+        self.0[family as usize] = value;
+    }
+}
+
+/// FNV digest of a family's bounded text entries; `0` for an empty family.
+fn text_signature(entries: &[String]) -> u64 {
+    if entries.is_empty() {
+        return 0;
+    }
+    let mut sig = Sig::new();
+    for entry in entries {
+        sig.text(entry);
+    }
+    sig.0
+}
+
+/// Stable identity of one notification card: the setter is add-only, so a card is deduped by
+/// title + description + deadline.
+pub fn notification_key(entry: &NotificationPush) -> u64 {
+    let mut sig = Sig::new();
+    sig.text(&entry.title);
+    sig.text(&entry.description);
+    sig.int(entry.end_ms.min(i64::MAX as u64) as i64);
+    sig.0
+}
+
+/// Families selected for a push: payload changed, or a clear for data the helper still holds.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ApolloPushMask([bool; ApolloFamily::COUNT]);
+
+impl ApolloPushMask {
+    pub fn get(self, family: ApolloFamily) -> bool {
+        self.0[family as usize]
+    }
+
+    pub fn set(&mut self, family: ApolloFamily, selected: bool) {
+        self.0[family as usize] = selected;
+    }
+
+    pub fn is_empty(self) -> bool {
+        !self.0.iter().any(|&selected| selected)
+    }
+
+    /// Families whose payload differs from `last`. An empty family is selected only when the
+    /// helper still holds the previous content, so it can be cleared.
+    pub fn pending(now: &ApolloPushSignatures, last: &ApolloPushSignatures) -> Self {
+        let mut mask = Self::default();
+        for family in ApolloFamily::ALL {
+            let (now, last) = (now.get(family), last.get(family));
+            mask.set(family, now != last && (now != 0 || last != 0));
+        }
+        mask
+    }
+}
+
+/// Fold the families a push handled into the last accepted signatures.
+pub fn merge_signatures(
+    last: &ApolloPushSignatures,
+    now: &ApolloPushSignatures,
+    done: &ApolloPushMask,
+) -> ApolloPushSignatures {
+    let mut merged = *last;
+    for family in ApolloFamily::ALL {
+        if done.get(family) {
+            merged.set(family, now.get(family));
+        }
+    }
+    merged
+}
+
+/// Revision-gated Apollo module push state kept across frames (inside [`RenderState`]).
+#[derive(Debug, Clone, Default)]
+pub struct ApolloPushState {
+    /// `apollo_render_revision` last fully handled by the extras pass.
+    pub last_revision: u64,
+    /// Per-family signatures last accepted by the helper.
+    pub signatures: ApolloPushSignatures,
+    /// Notification card keys already handed over (that setter is add-only).
+    pub pushed_notifications: Vec<u64>,
+    /// Cooldown names already handed over (removal needs the name).
+    pub pushed_cooldowns: Vec<String>,
+    /// Consecutive frames with an unhandled Apollo push.
+    pub errors: u32,
+    /// Set once the extras pass disabled itself after repeated failures.
+    pub disabled: bool,
+}
+
+/// Build a Java `String[]` from bounded Rust strings and hand it to `call`, then release
+/// every local reference. Returns `None` when the array or one of the strings could not be
+/// created (the caller retries on the next frame).
+unsafe fn push_string_array(
+    jni: &JniEnvRef<'_>,
+    boot: jni::jclass,
+    mid: jni::jmethodID,
+    entries: &[String],
+    call: ArrayCall,
+) -> bool {
+    unsafe {
+        let len = entries.len().min(MAX_PUSH_ARRAY_ENTRIES);
+        // `java.lang.String` comes from a real string instance: FindClass has no native
+        // method frame to resolve against inside a breakpoint callback.
+        let Some(probe) = jni.new_string("") else {
+            clear_exception(jni);
+            return false;
+        };
+        let string_cls = jni.get_object_class(probe);
+        jni.delete_local_ref(probe);
+        if string_cls.is_null() {
+            clear_exception(jni);
+            return false;
+        }
+        let array = jni.new_object_array(len as jni::jsize, string_cls, std::ptr::null_mut());
+        jni.delete_local_ref(string_cls);
+        let Some(array) = array else {
+            clear_exception(jni);
+            return false;
+        };
+        let mut strings: Vec<jni::jstring> = Vec::with_capacity(len);
+        let mut complete = true;
+        for (index, entry) in entries.iter().take(len).enumerate() {
+            let Some(text) = jni.new_string(&bounded_entry(entry)) else {
+                complete = false;
+                break;
+            };
+            jni.set_object_array_element(array, index as jni::jsize, text);
+            strings.push(text);
+            if jni.exception_check() {
+                complete = false;
+                break;
+            }
+        }
+        if complete {
+            match call {
+                ArrayCall::Bool => {
+                    jni.call_static_boolean_method(boot, mid, &[jni::jvalue { l: array }]);
+                }
+                ArrayCall::Void => {
+                    jni.call_static_void_method(boot, mid, &[jni::jvalue { l: array }]);
+                }
+            }
+        }
+        let failed = jni.exception_check();
+        if failed {
+            jni.exception_clear();
+        }
+        for text in strings.into_iter().rev() {
+            jni.delete_local_ref(text);
+        }
+        jni.delete_local_ref(array);
+        complete && !failed
+    }
+}
+
+/// One `String[]` world wrapper (`0` ID counts as handled: the helper predates it).
+fn push_array(jni: &JniEnvRef<'_>, boot: jni::jclass, id: usize, entries: &[String]) -> bool {
+    if id == 0 {
+        return true;
+    }
+    unsafe { push_string_array(jni, boot, id as jni::jmethodID, entries, ArrayCall::Bool) }
+}
+
+/// One `String[]` HUD wrapper (`setTeamMembers` returns `void`).
+fn push_array_void(jni: &JniEnvRef<'_>, boot: jni::jclass, id: usize, entries: &[String]) -> bool {
+    if id == 0 {
+        return true;
+    }
+    unsafe { push_string_array(jni, boot, id as jni::jmethodID, entries, ArrayCall::Void) }
+}
+
+/// `OjbsWorld.setHeightLimit(int, String)`; `Integer.MIN_VALUE` clears.
+unsafe fn push_height_limit(
+    jni: &JniEnvRef<'_>,
+    boot: jni::jclass,
+    mid: jni::jmethodID,
+    limit: i32,
+    display_name: &str,
+) -> bool {
+    unsafe {
+        let Some(name) = jni.new_string(display_name) else {
+            clear_exception(jni);
+            return false;
+        };
+        jni.call_static_boolean_method(
+            boot,
+            mid,
+            &[jni::jvalue { i: limit }, jni::jvalue { l: name }],
+        );
+        let failed = jni.exception_check();
+        if failed {
+            jni.exception_clear();
+        }
+        jni.delete_local_ref(name);
+        !failed
+    }
+}
+
+/// `OjbsWorld.setVignette(float, int)`; an opacity of 0 clears.
+unsafe fn push_vignette(
+    jni: &JniEnvRef<'_>,
+    boot: jni::jclass,
+    mid: jni::jmethodID,
+    opacity: f32,
+    color: i32,
+) -> bool {
+    unsafe {
+        jni.call_static_boolean_method(
+            boot,
+            mid,
+            &[jni::jvalue { f: opacity }, jni::jvalue { i: color }],
+        );
+        if jni.exception_check() {
+            jni.exception_clear();
+            return false;
+        }
+        true
+    }
+}
+
+/// `OjbsHelper.setCooldown(String, long, int)`: adds/refreshes by name, and removes when the
+/// deadline is not in the future (`end_ms == 0` for a removed entry).
+unsafe fn push_cooldown(
+    jni: &JniEnvRef<'_>,
+    boot: jni::jclass,
+    mid: jni::jmethodID,
+    name: &str,
+    end_ms: u64,
+    color: i32,
+) -> bool {
+    unsafe {
+        let Some(text) = jni.new_string(&bounded_entry(name)) else {
+            clear_exception(jni);
+            return false;
+        };
+        let args = [
+            jni::jvalue { l: text },
+            jni::jvalue { j: end_ms.min(i64::MAX as u64) as jni::jlong },
+            jni::jvalue { i: color },
+        ];
+        jni.call_static_void_method(boot, mid, &args);
+        let failed = jni.exception_check();
+        if failed {
+            jni.exception_clear();
+        }
+        jni.delete_local_ref(text);
+        !failed
+    }
+}
+
+/// `OjbsHelper.setNotification(String, String, long)`: one card per call.
+unsafe fn push_notification(
+    jni: &JniEnvRef<'_>,
+    boot: jni::jclass,
+    mid: jni::jmethodID,
+    title: &str,
+    description: &str,
+    end_ms: u64,
+) -> bool {
+    unsafe {
+        let Some(title) = jni.new_string(&bounded_entry(title)) else {
+            clear_exception(jni);
+            return false;
+        };
+        let Some(description) = jni.new_string(&bounded_entry(description)) else {
+            clear_exception(jni);
+            jni.delete_local_ref(title);
+            return false;
+        };
+        let args = [
+            jni::jvalue { l: title },
+            jni::jvalue { l: description },
+            jni::jvalue { j: end_ms.min(i64::MAX as u64) as jni::jlong },
+        ];
+        jni.call_static_void_method(boot, mid, &args);
+        let failed = jni.exception_check();
+        if failed {
+            jni.exception_clear();
+        }
+        jni.delete_local_ref(title);
+        jni.delete_local_ref(description);
+        !failed
+    }
+}
+
+/// `OjbsHelper.setTitle(String, long, float)`; empty text clears.
+unsafe fn push_title(
+    jni: &JniEnvRef<'_>,
+    boot: jni::jclass,
+    mid: jni::jmethodID,
+    text: &str,
+    end_ms: u64,
+    scale: f32,
+) -> bool {
+    unsafe {
+        let Some(text) = jni.new_string(&bounded_entry(text)) else {
+            clear_exception(jni);
+            return false;
+        };
+        let args = [
+            jni::jvalue { l: text },
+            jni::jvalue { j: end_ms.min(i64::MAX as u64) as jni::jlong },
+            jni::jvalue { f: scale },
+        ];
+        jni.call_static_void_method(boot, mid, &args);
+        let failed = jni.exception_check();
+        if failed {
+            jni.exception_clear();
+        }
+        jni.delete_local_ref(text);
+        !failed
+    }
+}
+
+/// Hand one changed Apollo family set to the helper.
+///
+/// `mask` names the families whose payload changed since the last accepted push;
+/// `new_notifications` carries only the notification cards not handed over yet (that setter
+/// is add-only) and `removed_cooldowns` the names to drop (that setter is keyed). Returns the
+/// families that were handled: pushed cleanly, or skipped because the embedded helper
+/// predates the setter (ID 0) - those are never retried.
+pub unsafe fn push_apollo_extras(
+    jni: &JniEnvRef<'_>,
+    boot: jni::jclass,
+    ids: ApolloPushIds,
+    push: &ApolloRenderPush,
+    mask: ApolloPushMask,
+    new_notifications: &[NotificationPush],
+    removed_cooldowns: &[String],
+) -> ApolloPushMask {
+    unsafe {
+        let mut done = ApolloPushMask::default();
+        for family in ApolloFamily::ALL {
+            if !mask.get(family) {
+                continue;
+            }
+            let id = ids.get(family);
+            if id == 0 {
+                done.set(family, true);
+                continue;
+            }
+            let mid = id as jni::jmethodID;
+            let handled = match family {
+                ApolloFamily::Holograms => push_array(jni, boot, id, &push.holograms),
+                ApolloFamily::Markers => push_array(jni, boot, id, &push.markers),
+                ApolloFamily::Nametags => push_array(jni, boot, id, &push.nametags),
+                ApolloFamily::Glow => push_array(jni, boot, id, &push.glow),
+                ApolloFamily::Limb => push_array(jni, boot, id, &push.limb),
+                ApolloFamily::EntityOverrides => {
+                    push_array(jni, boot, id, &push.entity_overrides)
+                }
+                ApolloFamily::HeightLimit => {
+                    let (limit, name) = match &push.height_limit {
+                        Some(height) => (height.limit, height.display_name.as_str()),
+                        None => (i32::MIN, ""),
+                    };
+                    push_height_limit(jni, boot, mid, limit, name)
+                }
+                ApolloFamily::Tnt => push_array(jni, boot, id, &push.tnt),
+                ApolloFamily::Vignette => {
+                    let (opacity, color) = match &push.vignette {
+                        Some(vignette) => (vignette.opacity, vignette.color),
+                        None => (0.0, 0),
+                    };
+                    push_vignette(jni, boot, mid, opacity, color)
+                }
+                ApolloFamily::Cooldowns => {
+                    let mut ok = true;
+                    for name in removed_cooldowns {
+                        if !push_cooldown(jni, boot, mid, name, 0, 0) {
+                            ok = false;
+                            break;
+                        }
+                    }
+                    if ok {
+                        for entry in &push.cooldowns {
+                            if !push_cooldown(jni, boot, mid, &entry.name, entry.end_ms, entry.color)
+                            {
+                                ok = false;
+                                break;
+                            }
+                        }
+                    }
+                    ok
+                }
+                ApolloFamily::Notifications => {
+                    let mut ok = true;
+                    for entry in new_notifications {
+                        if !push_notification(
+                            jni,
+                            boot,
+                            mid,
+                            &entry.title,
+                            &entry.description,
+                            entry.end_ms,
+                        ) {
+                            ok = false;
+                            break;
+                        }
+                    }
+                    ok
+                }
+                ApolloFamily::Title => {
+                    let (text, end_ms, scale) = match &push.title {
+                        Some(title) => (title.text.as_str(), title.end_ms, title.scale),
+                        None => ("", 0, 1.0),
+                    };
+                    push_title(jni, boot, mid, text, end_ms, scale)
+                }
+                ApolloFamily::TeamMembers => push_array_void(jni, boot, id, &push.team_members),
+            };
+            done.set(family, handled);
+        }
+        done
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -712,6 +1472,16 @@ mod tests {
         }
     }
 
+    /// Every descriptor declared for one method name in an embedded class file.
+    fn declared<'a>(class: &'a ojbs_decomp::classfile::ClassFile, name: &str) -> Vec<&'a str> {
+        class
+            .methods
+            .iter()
+            .filter(|method| class.constant_pool().utf8(method.name_index) == Some(name))
+            .filter_map(|method| class.constant_pool().utf8(method.descriptor_index))
+            .collect()
+    }
+
     /// Descriptors in `init_helper` must match the real Java declarations. A `void`
     /// descriptor on a `boolean` method made every lookup return 0, which silently
     /// disabled the waypoint pass (review 2026-12-18, High finding).
@@ -727,11 +1497,165 @@ mod tests {
             ("onEntityRender", "(Ljava/lang/Object;DDDF)V"),
         ];
         for (name, descriptor) in expected {
-            let found = class.methods.iter().any(|method| {
-                class.constant_pool().utf8(method.name_index) == Some(name)
-                    && class.constant_pool().utf8(method.descriptor_index) == Some(descriptor)
-            });
-            assert!(found, "Boot.{name}{descriptor} is missing (agent descriptor mismatch)");
+            assert!(
+                declared(&class, name).contains(&descriptor),
+                "Boot.{name}{descriptor} is missing (agent descriptor mismatch)"
+            );
         }
+        // Apollo module wrappers are optional at runtime (a helper build without one leaves
+        // the cached ID at 0 and the family is skipped once). When the embedded Boot does
+        // declare one, the descriptor must match exactly or the lookup silently misses.
+        for family in ApolloFamily::ALL {
+            let ApolloContract {
+                wrapper,
+                wrapper_desc,
+                ..
+            } = family.contract();
+            let found = declared(&class, wrapper);
+            if found.is_empty() {
+                continue;
+            }
+            assert!(
+                found.contains(&wrapper_desc),
+                "Boot.{wrapper} declares {found:?}, agent expects {wrapper_desc} ({family:?})"
+            );
+        }
+    }
+
+    /// The setters forwarded to `OjbsWorld` / `OjbsHelper` must exist with exactly the
+    /// descriptors the push passes call: the wrapper is optional, the setter is the contract.
+    #[test]
+    fn apollo_setter_descriptors_match_the_embedded_helper_declarations() {
+        let world = ojbs_decomp::classfile::ClassFile::parse(WORLD_CLASS).expect("OjbsWorld parses");
+        let helper =
+            ojbs_decomp::classfile::ClassFile::parse(HELPER_CLASS).expect("OjbsHelper parses");
+        for family in ApolloFamily::ALL {
+            let ApolloContract {
+                wrapper,
+                owner,
+                owner_desc,
+                ..
+            } = family.contract();
+            let class = match owner {
+                "OjbsWorld" => &world,
+                "OjbsHelper" => &helper,
+                other => panic!("unknown helper class {other}"),
+            };
+            // The Boot wrapper forwards to the same-named static setter.
+            let found = declared(class, wrapper);
+            assert!(
+                found.contains(&owner_desc),
+                "{owner}.{wrapper} declares {found:?}, push expects {owner_desc} ({family:?})"
+            );
+        }
+    }
+
+    /// The family table is the single source for the wrapper lookups: every entry once, in
+    /// discriminant order.
+    #[test]
+    fn apollo_family_table_is_complete_and_unique() {
+        assert_eq!(ApolloFamily::ALL.len(), ApolloFamily::COUNT);
+        let mut wrappers: Vec<&str> = Vec::new();
+        for family in ApolloFamily::ALL {
+            assert_eq!(
+                family as usize,
+                wrappers.len(),
+                "ALL must be in discriminant order"
+            );
+            let ApolloContract { wrapper, .. } = family.contract();
+            assert!(
+                !wrappers.contains(&wrapper),
+                "duplicate wrapper {wrapper} in the family table"
+            );
+            wrappers.push(wrapper);
+        }
+    }
+
+    #[test]
+    fn apollo_push_ids_are_indexed_by_family_and_optional() {
+        let mut ids = ApolloPushIds::default();
+        assert!(!ids.any_present());
+        for family in ApolloFamily::ALL {
+            assert_eq!(ids.get(family), 0);
+        }
+        ids.set(ApolloFamily::Title, 0x1234);
+        ids.set(ApolloFamily::Holograms, 0x5678);
+        assert!(ids.any_present());
+        assert_eq!(ids.get(ApolloFamily::Title), 0x1234);
+        assert_eq!(ids.get(ApolloFamily::Holograms), 0x5678);
+        assert_eq!(ids.get(ApolloFamily::Markers), 0);
+    }
+
+    #[test]
+    fn apollo_push_gate_selects_only_changed_families() {
+        let empty = ApolloRenderPush::default();
+        let empty_sig = ApolloPushSignatures::of(&empty);
+        assert!(
+            ApolloPushMask::pending(&empty_sig, &ApolloPushSignatures::default()).is_empty(),
+            "an empty projection has nothing to push"
+        );
+
+        let mut push = ApolloRenderPush::default();
+        push.glow.push("uuid|color".into());
+        let glow_sig = ApolloPushSignatures::of(&push);
+        let mask = ApolloPushMask::pending(&glow_sig, &empty_sig);
+        assert!(mask.get(ApolloFamily::Glow));
+        assert!(!mask.get(ApolloFamily::Holograms));
+
+        // A family that emptied is pushed once more so the helper can clear it.
+        let cleared = ApolloPushMask::pending(&empty_sig, &glow_sig);
+        assert!(cleared.get(ApolloFamily::Glow));
+        assert!(!cleared.get(ApolloFamily::Markers));
+    }
+
+    #[test]
+    fn apollo_push_merge_keeps_unhandled_families_pending() {
+        let last = ApolloPushSignatures::default();
+        let push = ApolloRenderPush {
+            holograms: vec!["a|0|0|0|0\nline".into()],
+            markers: vec!["m|0|0|0|0|0".into()],
+            ..Default::default()
+        };
+        let now = ApolloPushSignatures::of(&push);
+        let mask = ApolloPushMask::pending(&now, &last);
+        assert!(mask.get(ApolloFamily::Holograms) && mask.get(ApolloFamily::Markers));
+
+        let mut done = ApolloPushMask::default();
+        done.set(ApolloFamily::Holograms, true);
+        let merged = merge_signatures(&last, &now, &done);
+        assert_eq!(
+            merged.get(ApolloFamily::Holograms),
+            now.get(ApolloFamily::Holograms)
+        );
+        assert_eq!(
+            merged.get(ApolloFamily::Markers),
+            0,
+            "a family that was not handled is retried"
+        );
+        let retry = ApolloPushMask::pending(&now, &merged);
+        assert!(!retry.get(ApolloFamily::Holograms));
+        assert!(retry.get(ApolloFamily::Markers));
+    }
+
+    #[test]
+    fn notification_keys_identify_cards() {
+        let card = NotificationPush {
+            title: "A".into(),
+            description: "B".into(),
+            end_ms: 5,
+        };
+        let mut later = card.clone();
+        later.end_ms = 6;
+        assert_eq!(notification_key(&card), notification_key(&card.clone()));
+        assert_ne!(notification_key(&card), notification_key(&later));
+    }
+
+    #[test]
+    fn bounded_entry_truncates_on_char_boundary() {
+        assert_eq!(bounded_entry("plain"), "plain");
+        let long = "é".repeat(MAX_PUSH_ENTRY_CHARS + 10);
+        let cut = bounded_entry(&long);
+        assert_eq!(cut.chars().count(), MAX_PUSH_ENTRY_CHARS);
+        assert!(long.starts_with(&cut));
     }
 }

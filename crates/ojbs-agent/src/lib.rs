@@ -86,7 +86,10 @@
 //!   `Boot.clearWorldAttachments / setWorldTexture / setWorldModel / addWorldAttachment`
 //!   before drawing the frame, and forwards the Apollo beams / borders / waypoints through
 //!   `Boot.clearWaypoints / setBeam / setBorder / setHighlight / setLabel` when that set
-//!   changes.
+//!   changes. The remaining Apollo module families (holograms, markers, nametags, glow,
+//!   limb masks, entity overrides, height limit, TNT countdown, vignette, cooldowns,
+//!   notifications, titles, team roster) go through their own optional `Boot` wrappers,
+//!   one family per changed signature.
 
 mod apollo_client;
 mod apollo_modules;
@@ -655,39 +658,6 @@ struct WaypointPush {
     labels: Vec<render::LabelPush>,
 }
 
-/// FNV-1a signature builder for the pushed waypoint batch.
-struct Sig(u64);
-
-impl Sig {
-    fn new() -> Self {
-        Sig(0xcbf2_9ce4_8422_2325)
-    }
-
-    fn bytes(&mut self, bytes: &[u8]) {
-        for &byte in bytes {
-            self.0 ^= byte as u64;
-            self.0 = self.0.wrapping_mul(0x0000_0100_0000_01b3);
-        }
-    }
-
-    fn int(&mut self, value: i64) {
-        self.bytes(&value.to_le_bytes());
-    }
-
-    fn float(&mut self, value: f32) {
-        self.int(value.to_bits() as i64);
-    }
-
-    fn double(&mut self, value: f64) {
-        self.int(value.to_bits() as i64);
-    }
-
-    fn text(&mut self, value: &str) {
-        self.int(value.len() as i64);
-        self.bytes(value.as_bytes());
-    }
-}
-
 fn waypoint_signature(
     beams: &[render::BeamPush],
     borders: &[render::BorderPush],
@@ -697,7 +667,7 @@ fn waypoint_signature(
     if beams.is_empty() && borders.is_empty() && highlights.is_empty() && labels.is_empty() {
         return 0;
     }
-    let mut sig = Sig::new();
+    let mut sig = render::Sig::new();
     for beam in beams {
         sig.int(beam.x as i64);
         sig.int(beam.y as i64);
@@ -1749,6 +1719,7 @@ impl OjbsAgent {
                         h.set_hud_cosmetics(),
                         h.set_cosmetics_panel(),
                         h.world_ids(),
+                        h.apollo_ids(),
                         state.last_pushed_revision,
                         state.last_scene_revision,
                         state.last_waypoint_revision,
@@ -1763,6 +1734,7 @@ impl OjbsAgent {
                 set_hud,
                 set_panel,
                 world,
+                apollo,
                 last_pushed,
                 last_scene,
                 last_waypoint_revision,
@@ -1879,6 +1851,110 @@ impl OjbsAgent {
                         let next = waypoint_frames - 1;
                         if state.waypoint_frames == waypoint_frames {
                             state.waypoint_frames = next;
+                        }
+                    }
+                }
+                // Apollo module families (holograms, markers, nametags, glow, limb masks,
+                // entity overrides, height limit, TNT countdown, vignette, cooldowns,
+                // notifications, titles, team roster): one bounded projection per revision,
+                // then per-family signature gating so unchanged data is never re-pushed.
+                // The gating state is copied out first: no lock is held across JNI. The
+                // per-frame read only takes the copy-able part; the pushed-entry lists are
+                // cloned inside the (rare) revision-changed branch.
+                let gating = self.render.lock().ok().map(|state| {
+                    (
+                        state.apollo.last_revision,
+                        state.apollo.signatures,
+                        state.apollo.disabled,
+                    )
+                });
+                if let Some((last_apollo_revision, last_apollo_signatures, apollo_disabled)) =
+                    gating
+                {
+                    if !apollo_disabled && apollo_revision != last_apollo_revision {
+                        if !apollo.any_present() {
+                            // No Apollo wrapper in this helper build: settle once, no
+                            // projection and no JNI per frame.
+                            if let Ok(mut state) = self.render.lock() {
+                                state.apollo.last_revision = apollo_revision;
+                            }
+                        } else {
+                            let (pushed_notifications, pushed_cooldowns) =
+                                match self.render.lock() {
+                                    Ok(state) => (
+                                        state.apollo.pushed_notifications.clone(),
+                                        state.apollo.pushed_cooldowns.clone(),
+                                    ),
+                                    Err(_) => (Vec::new(), Vec::new()),
+                                };
+                            let push = self.apollo_modules.render_push();
+                            let now = render::ApolloPushSignatures::of(&push);
+                            let mask = render::ApolloPushMask::pending(&now, &last_apollo_signatures);
+                            let new_notifications: Vec<apollo_modules::NotificationPush> = push
+                                .notifications
+                                .iter()
+                                .filter(|entry| {
+                                    !pushed_notifications
+                                        .contains(&render::notification_key(entry))
+                                })
+                                .cloned()
+                                .collect();
+                            let removed_cooldowns: Vec<String> = pushed_cooldowns
+                                .iter()
+                                .filter(|name| {
+                                    !push.cooldowns.iter().any(|entry| &entry.name == *name)
+                                })
+                                .cloned()
+                                .collect();
+                            let done = if mask.is_empty() {
+                                mask
+                            } else {
+                                render::push_apollo_extras(
+                                    jni,
+                                    boot,
+                                    apollo,
+                                    &push,
+                                    mask,
+                                    &new_notifications,
+                                    &removed_cooldowns,
+                                )
+                            };
+                            if let Ok(mut state) = self.render.lock() {
+                                state.apollo.signatures = render::merge_signatures(
+                                    &last_apollo_signatures,
+                                    &now,
+                                    &done,
+                                );
+                                if done.get(render::ApolloFamily::Notifications) {
+                                    state.apollo.pushed_notifications = push
+                                        .notifications
+                                        .iter()
+                                        .map(render::notification_key)
+                                        .collect();
+                                }
+                                if done.get(render::ApolloFamily::Cooldowns) {
+                                    state.apollo.pushed_cooldowns = push
+                                        .cooldowns
+                                        .iter()
+                                        .map(|entry| entry.name.clone())
+                                        .collect();
+                                }
+                                if done == mask {
+                                    state.apollo.last_revision = apollo_revision;
+                                    state.apollo.errors = 0;
+                                } else {
+                                    state.apollo.errors += 1;
+                                    if state.apollo.errors >= MAX_CONSECUTIVE_ERRORS
+                                        && !state.apollo.disabled
+                                    {
+                                        state.apollo.disabled = true;
+                                        eprintln!(
+                                            "[ojbs-agent] apollo extras disabled after {} consecutive failures",
+                                            state.apollo.errors
+                                        );
+                                    }
+                                }
+                            }
                         }
                     }
                 }
