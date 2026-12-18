@@ -792,6 +792,11 @@ pub(crate) fn run_job(
     let mut plan = plan;
     if !job.extra_game_args.is_empty() {
         plan.args.extend(job.extra_game_args.iter().cloned());
+        ctx.log(&format!(
+            "quickplay: {} extra game args ({})",
+            job.extra_game_args.len(),
+            job.extra_game_args.join(" ")
+        ));
     }
 
     // ---- Stage: Spawn -----------------------------------------------------
@@ -899,18 +904,59 @@ fn run_spawned(plan: &LaunchPlan, ctx: &mut Ctx, game_log_path: &Path) {
     ctx.emit(WorkerEvent::Exited { code, secs });
 }
 
+/// Choose the windowed JVM launcher next to `java`: `javaw.exe` (no console window, normal
+/// LWJGL window creation). Falling back to `java.exe` keeps `CREATE_NO_WINDOW`, which has been
+/// reported to hide LWJGL's window on Win11, so `javaw.exe` is strongly preferred whenever it
+/// exists (it ships beside `java.exe` in every standard JRE/JDK).
+pub fn windowed_java(java: &Path) -> (PathBuf, u32) {
+    let sibling = java.with_file_name("javaw.exe");
+    if sibling.is_file() {
+        (sibling, 0)
+    } else {
+        (java.to_path_buf(), CREATE_NO_WINDOW)
+    }
+}
+
 /// Spawn the planned JVM with no console window and piped stdout/stderr.
 pub fn spawn_piped(plan: &LaunchPlan) -> Result<Child, String> {
     use std::os::windows::process::CommandExt;
-    Command::new(&plan.java)
+    let (exe, flags) = windowed_java(&plan.java);
+    let mut command = Command::new(&exe);
+    command
         .args(&plan.args)
         .current_dir(&plan.cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn()
-        .map_err(|e| e.to_string())
+        .stderr(Stdio::piped());
+    if flags != 0 {
+        command.creation_flags(flags);
+    }
+    command.spawn().map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod windowed_java_tests {
+    use super::*;
+
+    #[test]
+    fn prefers_javaw_sibling_and_falls_back_to_java() {
+        let dir = std::env::temp_dir().join(format!("ojbs-javaw-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let java = dir.join("java.exe");
+        fs::write(&java, b"stub").unwrap();
+
+        let (exe, flags) = windowed_java(&java);
+        assert_eq!(exe, java, "without javaw.exe, keep java.exe + CREATE_NO_WINDOW");
+        assert_eq!(flags, CREATE_NO_WINDOW);
+
+        let javaw = dir.join("javaw.exe");
+        fs::write(&javaw, b"stub").unwrap();
+        let (exe, flags) = windowed_java(&java);
+        assert_eq!(exe, javaw, "javaw.exe preferred so LWJGL window is not hidden");
+        assert_eq!(flags, 0);
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
 
 fn open_shared_game_log(path: &Path, ctx: &mut Ctx) -> Arc<Mutex<Option<File>>> {

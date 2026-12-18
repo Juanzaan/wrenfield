@@ -38,17 +38,18 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetMessageW, GetSystemMetrics, IsZoomed, KillTimer, LoadCursorW, LoadIconW, MessageBoxW,
     PostMessageW, PostQuitMessage, RegisterClassW, SetCursor, SetForegroundWindow, SetTimer,
     SetWindowPos, ShowWindow, TranslateMessage, CS_HREDRAW, CS_VREDRAW, HTCLIENT, HWND_TOP,
-    IDC_ARROW, IDC_HAND, IDI_APPLICATION, IDYES, MB_ICONERROR, MB_ICONWARNING, MB_OK, MB_YESNO,
-    MINMAXINFO, MSG, SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOZORDER, SW_MINIMIZE,
-    SW_SHOWNORMAL, SW_SHOW, WM_APP, WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND,
-    WM_GETMINMAXINFO, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR, WM_SIZE,
-    WM_TIMER, WNDCLASSW, WS_OVERLAPPEDWINDOW,
+    IDC_ARROW, IDC_HAND, IDC_IBEAM, IDI_APPLICATION, IDYES, MB_ICONERROR, MB_ICONWARNING, MB_OK,
+    MB_YESNO, MINMAXINFO, MSG, SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOZORDER,
+    SW_MINIMIZE, SW_SHOWNORMAL, SW_SHOW, WM_APP, WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DPICHANGED,
+    WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    WM_PAINT, WM_SETCURSOR, WM_SIZE, WM_TIMER, WNDCLASSW, WS_OVERLAPPEDWINDOW,
 };
 
 /// `WM_MOUSELEAVE` (not exposed by `windows 0.58`'s WindowsAndMessaging constants).
 const WM_MOUSELEAVE: u32 = 0x02A3;
 
-use super::app::{AfterLaunch, App, External};
+use super::accounts;
+use super::app::{AfterLaunch, App, CursorStyle, External};
 use super::config::{ConfigPaths, GuiConfig, WINDOW_MAX_H, WINDOW_MAX_W, WINDOW_MIN_H, WINDOW_MIN_W};
 use super::render::Renderer;
 use super::theme::{self, Metrics};
@@ -218,6 +219,15 @@ fn drain_external(hwnd: HWND, st: &mut GuiState) -> bool {
                 // Drain anything the worker already produced (e.g. immediate thread failure).
                 st.app.drain_worker();
                 unsafe { sync_timers(hwnd, st) };
+            }
+            External::StartRefresh {
+                accounts_path,
+                local_id,
+            } => {
+                let handle = accounts::start_refresh(hwnd, accounts_path, local_id);
+                st.app.attach_refresh(handle);
+                // Drain anything the refresh worker already produced (instant failures).
+                st.app.drain_refresh();
             }
             External::AfterLaunch(action) => match action {
                 // No tray icon in this slice: SW_HIDE would strand the launcher with no way
@@ -470,11 +480,11 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
         }
         WM_SETCURSOR => {
             if (lparam.0 & 0xFFFF) as u32 == HTCLIENT {
-                let hand = state().map_or(false, |st| st.app.wants_hand_cursor());
-                let cursor = if hand {
-                    LoadCursorW(None, IDC_HAND)
-                } else {
-                    LoadCursorW(None, IDC_ARROW)
+                let style = state().map_or(CursorStyle::Arrow, |st| st.app.cursor_style());
+                let cursor = match style {
+                    CursorStyle::Hand => LoadCursorW(None, IDC_HAND),
+                    CursorStyle::IBeam => LoadCursorW(None, IDC_IBEAM),
+                    CursorStyle::Arrow => LoadCursorW(None, IDC_ARROW),
                 };
                 if let Ok(c) = cursor {
                     SetCursor(c);
@@ -482,6 +492,23 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                 return LRESULT(1);
             }
             DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
+        WM_CHAR => {
+            if let Some(st) = state() {
+                if st.app.on_char(wparam.0 as u32) {
+                    let _ = InvalidateRect(hwnd, None, false);
+                }
+            }
+            LRESULT(0)
+        }
+        WM_KEYDOWN => {
+            if let Some(st) = state() {
+                if st.app.on_key_down(wparam.0 as u32) {
+                    drain_external(hwnd, st);
+                    let _ = InvalidateRect(hwnd, None, false);
+                }
+            }
+            LRESULT(0)
         }
         WM_TIMER => {
             match wparam.0 {
@@ -513,12 +540,16 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
         }
         WM_APP_WAKE => {
             if let Some(st) = state() {
-                // Clear the coalescing flag before draining so a send during the drain posts
+                // Clear the coalescing flags before draining so a send during the drain posts
                 // another wake and nothing is left unread.
                 if let Some(w) = &st.app.worker {
                     w.pending_wake.store(false, Ordering::Release);
                 }
+                if let Some(h) = &st.app.refresh {
+                    h.pending_wake.store(false, Ordering::Release);
+                }
                 st.app.drain_worker();
+                st.app.drain_refresh();
                 drain_external(hwnd, st);
                 sync_timers(hwnd, st);
                 let _ = InvalidateRect(hwnd, None, false);

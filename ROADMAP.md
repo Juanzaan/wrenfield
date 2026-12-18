@@ -23,12 +23,16 @@ Evidence and hook maps live in `ARCHITECT-CHECK.md`; house norms are in `AGENTS.
       verified, path-traversal guarded), verified downloading + installing 192 files / 143 MB.
 - [x] Accounts: active/named Lunar `accounts.json` account, offline identity, explicit
       username/uuid/token.
-- [~] Launcher UI: pure-Win32 `ojbs-launch-gui` shell (cached `windows 0.58`, no new crates) —
-      1120×720 DIP dark window, DPI-aware, double-buffered GDI, rail (Home/Profiles/Servers/
-      Logs/Settings), Home launch card + status strip, Settings memory ±256 MB + folder
-      shortcuts, `%APPDATA%\ojbs\launcher.json` persistence with Lunar defaults read-only
-      (19 new tests). Remaining: Day 3–4 launch worker/piped logs/progress, accounts drawer,
-      Profiles tab, Servers tab, version picker.
+- [~] Launcher UI: pure-Win32 `ojbs-launch-gui` (cached `windows 0.58`, no new crates) —
+      1120×720 DIP dark DPI-aware double-buffered GDI window, rail (Home/Profiles/Servers/Logs/
+      Settings). Day 3–4 wired: `gui/worker.rs` launch worker (GuiConfig→LaunchRequest, shared
+      `accounts_flow`, build_plan progress parsing, piped JVM spawn via sibling `javaw.exe`,
+      stdout/stderr readers, 100 ms waiter, cancel/Stop, logs), Play state machine + progress
+      bars + elapsed clock + failure card (Copy info/Open logs/Retry), Logs tab 5k buffer,
+      Accounts drawer (list/Use/Refresh/offline, no token display), Profiles tab (tolerant
+      profile_manager + per-profile summaries, read-only), Servers tab (`servers.json` +
+      quickplay args), installed-version picker; 101 launch tests. Remaining: drawer scrolling
+      (`+N more`), tray icon + true Hide, real-network refresh/GUI-launch test, Day 5 polish.
 - [x] Offline/online auth refresh flow via `ojbs-accounts` integrated into launch: access-token
       expiry from `accessTokenExpiresAt`/JWT `exp`, refresh within 5 minutes of expiry through
       the Microsoft refresh-token flow, rotated tokens written back to Lunar's
@@ -99,9 +103,11 @@ Evidence and hook maps live in `ARCHITECT-CHECK.md`; house norms are in `AGENTS.
       item counters, cooldown/effects, damage tint, armor HUD).
 - [~] Cosmetics (Route A): public `GET /v1/user/{uuid}/appearance` client with 60 s cache / 429
       backoff, local Lunar catalogue parser (5866 entries, 1518 GeckoLib) + safe local asset
-      resolver, `ojbs-cosmetics` CLI; live probe succeeded (equipped cosmetics resolved against
-      catalogue). In-game cosmetics renderer + appearance worker integration pending; own
-      emote/spray system later.
+      resolver, `ojbs-cosmetics` CLI; live probe succeeded. Agent worker (`cosmetics=on`) now
+      collects local + nearby UUIDs (verified `pk.aq`, `adm.f`, `wn.bH`) and writes
+      `AppearanceSnapshot` (`%APPDATA%\ojbs\appearance-resolved.json`) off-thread; harness
+      verified. Remaining: in-game display (HUD/cosmetics tab), model renderer (WebP VP8L via
+      vendored permissive decoder + cloak/wing quads + GeckoLib/OBJ), own emote/spray system.
 - [ ] Config system shared between launcher/HUD/agent (per-profile, atomic save, BOM tolerant —
       `ojbs-core` already has the base).
 - [ ] Module registry expansion in `ojbs-core` so HUD/agent modules are declared once and

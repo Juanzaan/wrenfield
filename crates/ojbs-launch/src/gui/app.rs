@@ -1,8 +1,9 @@
-//! Launcher GUI state and painting (Day 3: launch worker, live logs, failure card).
+//! Launcher GUI state and painting (Day 4: accounts drawer, profiles, servers, version picker).
 //!
-//! `App` owns the UI state and GDI painting; Win32 calls are confined to `win32.rs` and
-//! `worker.rs`. External effects (opening folders, clipboard, starting the worker, after-launch
-//! window action) are queued as [`External`] values and drained by `win32.rs`.
+//! `App` owns the UI state and GDI painting; Win32 calls are confined to `win32.rs`,
+//! `worker.rs` and `accounts.rs`. External effects (opening folders, clipboard, starting the
+//! launch or refresh workers, after-launch window action) are queued as [`External`] values
+//! and drained by `win32.rs`.
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -13,9 +14,15 @@ use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::COLORREF;
 
-use super::config::{ConfigPaths, GuiConfig, MEMORY_MAX_MB, MEMORY_MIN_MB, MEMORY_STEP_MB};
+use super::accounts::{self, AccountRow, ExpiryState, RefreshEvent, RefreshHandle};
+use super::config::{
+    ConfigPaths, GuiConfig, MEMORY_MAX_MB, MEMORY_MIN_MB, MEMORY_STEP_MB,
+};
+use super::profiles::{self, ProfileSummary};
 use super::render::{Align, FontRole, Rect, Renderer};
+use super::servers::{self, ServerEntry};
 use super::theme::{self, Metrics};
+use super::versions;
 use super::worker::{self, LaunchJob, Stage, Stream, WorkerEvent, WorkerHandle};
 use crate::profile::LunarLauncherSettings;
 
@@ -23,9 +30,13 @@ use crate::profile::LunarLauncherSettings;
 pub const LOG_CAP: usize = 5000;
 /// Number of trailing launcher lines captured in the failure card / Copy info block.
 pub const TAIL_LINES: usize = 15;
+/// Accounts drawer width in DIPs (report §4.3).
+pub const DRAWER_W: i32 = 340;
+/// Recent refresh status lines kept for the Accounts drawer.
+pub const REFRESH_LINES_CAP: usize = 4;
 
 /// Sidebar destinations. `Settings` sits at the bottom of the rail; the other three are the
-/// main list. `Logs` becomes the Mission-Control-lite view on Day 3.
+/// main list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Screen {
     Home,
@@ -57,35 +68,65 @@ impl Screen {
             Screen::Settings => "Memory, paths and launcher defaults for this install.",
         }
     }
+}
 
-    pub fn placeholder_bullets(self) -> &'static [&'static str] {
+/// Text input fields owned by `App` (keyboard focus).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Field {
+    OfflineName,
+    ServerName,
+    ServerAddress,
+    ServerPort,
+    ServerNote,
+}
+
+impl Field {
+    /// Tab order within the field's own form.
+    pub fn next(self) -> Field {
         match self {
-            Screen::Home => &[],
-            Screen::Profiles => &[
-                "Lists profiles from Lunar's profile_manager.json (read-only).",
-                "Mod counts from mods.json and per-mod override files.",
-                "Use profile switches the active launch profile.",
-            ],
-            Screen::Servers => &[
-                "Editable list stored in %APPDATA%\\ojbs\\servers.json.",
-                "Click a row to launch straight into the server.",
-                "Default rows: Hypixel (mc.hypixel.net), astralmc.cc.",
-            ],
-            Screen::Logs => &[
-                "Streams launcher stages and game stdout/stderr live.",
-                "Filter box, Copy info, Open logs folder.",
-                "Writes %APPDATA%\\ojbs\\logs\\launcher-*.log and game-*.log.",
-            ],
-            Screen::Settings => &[],
+            Field::OfflineName => Field::OfflineName,
+            Field::ServerName => Field::ServerAddress,
+            Field::ServerAddress => Field::ServerPort,
+            Field::ServerPort => Field::ServerNote,
+            Field::ServerNote => Field::ServerName,
         }
     }
 
-    pub fn placeholder_title(self) -> &'static str {
+    pub fn max_len(self) -> usize {
         match self {
-            Screen::Profiles => "Profiles arrives with the Day 4 slice.",
-            Screen::Servers => "Servers arrives with the Day 4 slice.",
-            Screen::Logs => "Mission Control lite arrives with the Day 3 slice.",
-            _ => "",
+            Field::OfflineName => 16,
+            Field::ServerName => servers::MAX_NAME_LEN,
+            Field::ServerAddress => servers::MAX_ADDRESS_LEN,
+            Field::ServerPort => 5,
+            Field::ServerNote => servers::MAX_NOTE_LEN,
+        }
+    }
+}
+
+/// Cursor shape requested by the hovered hit region.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CursorStyle {
+    Arrow,
+    Hand,
+    IBeam,
+}
+
+/// Editable fields of the Servers tab form.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ServerForm {
+    pub name: String,
+    pub address: String,
+    pub port: String,
+    pub note: String,
+}
+
+impl ServerForm {
+    pub fn from_entry(entry: &ServerEntry) -> Self {
+        Self {
+            name: entry.name.clone(),
+            address: entry.address.clone(),
+            port: entry.port.map(|p| p.to_string()).unwrap_or_default(),
+            note: entry.note.clone().unwrap_or_default(),
         }
     }
 }
@@ -99,7 +140,27 @@ pub enum Action {
     CopyInfo,
     LogFilter(LogFilter),
     VersionChip,
+    DismissVersionMenu,
+    SelectVersion(usize),
+    VersionPrev,
+    VersionNext,
     AccountChip,
+    CloseDrawer,
+    DrawerDismiss,
+    UseAccount(usize),
+    RefreshAccount(usize),
+    ReloadAccounts,
+    FocusField(Field),
+    UseOffline,
+    SelectProfile(usize),
+    UseProfile(usize),
+    OpenProfileFolder(usize),
+    ReloadProfiles,
+    SelectServer(usize),
+    JoinServer(usize),
+    SaveServer,
+    NewServer,
+    RemoveServer,
     GoSettings,
     MemoryDown,
     MemoryUp,
@@ -133,6 +194,11 @@ pub enum External {
     OpenPath(PathBuf),
     /// Start one launch worker; `win32.rs` attaches the returned handle back onto `App`.
     StartLaunch(Box<LaunchJob>),
+    /// Start one background token refresh (network); `win32.rs` attaches the handle.
+    StartRefresh {
+        accounts_path: PathBuf,
+        local_id: String,
+    },
     /// Hide / minimize / keep the launcher window when the game spawns.
     AfterLaunch(AfterLaunch),
     /// Copy text to the clipboard (failure card "Copy info").
@@ -263,9 +329,37 @@ pub struct App {
     pub last_line: Option<String>,
     pub cancel_requested: bool,
     pub worker: Option<WorkerHandle>,
+    // -- Accounts drawer --
+    pub drawer_open: bool,
+    pub accounts: Vec<AccountRow>,
+    pub accounts_error: Option<String>,
+    pub accounts_notice: Option<(Tone, String)>,
+    pub accounts_restart_note: Option<String>,
+    pub offline_input: String,
+    pub refresh_lines: VecDeque<String>,
+    pub refresh: Option<RefreshHandle>,
+    pub refreshing: Option<String>,
+    // -- Profiles tab --
+    pub profiles: Vec<ProfileSummary>,
+    pub profiles_error: Option<String>,
+    pub selected_profile: Option<usize>,
+    // -- Servers tab --
+    pub servers: Vec<ServerEntry>,
+    pub servers_error: Option<String>,
+    pub selected_server: Option<usize>,
+    pub server_form: ServerForm,
+    // -- Version picker --
+    /// `.minecraft` root scanned for installed versions (defaults to `%APPDATA%\.minecraft`).
+    pub mc_root: PathBuf,
+    pub installed_versions: Vec<String>,
+    pub versions: Vec<String>,
+    pub version_menu_open: bool,
+    // -- Keyboard focus --
+    pub focus: Option<Field>,
     pulse: u32,
     lunar_defaults: LunarLauncherSettings,
     lunar_found: bool,
+    version_chip_rect: Option<Rect>,
     hits: Vec<Hit>,
     layout: Option<Layout>,
     pending: Vec<External>,
@@ -275,7 +369,9 @@ impl App {
     pub fn new(config: GuiConfig, paths: ConfigPaths) -> Self {
         let lunar_defaults = crate::profile::load(&paths.lunar_settings);
         let lunar_found = paths.lunar_settings.is_file();
-        Self {
+        let offline_input = config.account.offline_name.clone();
+        let mc_root = worker::default_mc_root();
+        let mut app = Self {
             config,
             paths,
             screen: Screen::Home,
@@ -290,12 +386,208 @@ impl App {
             last_line: None,
             cancel_requested: false,
             worker: None,
+            drawer_open: false,
+            accounts: Vec::new(),
+            accounts_error: None,
+            accounts_notice: None,
+            accounts_restart_note: None,
+            offline_input,
+            refresh_lines: VecDeque::new(),
+            refresh: None,
+            refreshing: None,
+            profiles: Vec::new(),
+            profiles_error: None,
+            selected_profile: None,
+            servers: Vec::new(),
+            servers_error: None,
+            selected_server: None,
+            server_form: ServerForm::default(),
+            mc_root,
+            installed_versions: Vec::new(),
+            versions: Vec::new(),
+            version_menu_open: false,
+            focus: None,
             pulse: 0,
             lunar_defaults,
             lunar_found,
+            version_chip_rect: None,
             hits: Vec::new(),
             layout: None,
             pending: Vec::new(),
+        };
+        app.reload_accounts();
+        app.reload_profiles();
+        app.load_servers_initial();
+        app.rescan_versions();
+        app
+    }
+
+    // -- Day 4 data loading --------------------------------------------------
+
+    fn accounts_path(&self) -> PathBuf {
+        ojbs_accounts::lunar::accounts_path(&self.paths.lunar_dir)
+    }
+
+    fn servers_path(&self) -> PathBuf {
+        servers::servers_path(&self.paths.data_dir)
+    }
+
+    /// Re-read Lunar accounts into safe rows (read-only).
+    pub fn reload_accounts(&mut self) {
+        match accounts::load_rows(&self.accounts_path()) {
+            Ok(rows) => {
+                self.accounts = rows;
+                self.accounts_error = None;
+            }
+            Err(e) => {
+                self.accounts.clear();
+                self.accounts_error = Some(format!("No usable Lunar accounts: {e}"));
+            }
+        }
+    }
+
+    /// Re-read Lunar's `profile_manager.json` and summarize every profile (read-only).
+    pub fn reload_profiles(&mut self) {
+        let view = profiles::load_profiles(&self.paths.lunar_dir);
+        self.profiles = view.profiles;
+        self.profiles_error = view.error;
+        if self.profiles.is_empty() {
+            self.selected_profile = None;
+        } else {
+            let keep = self.selected_profile.filter(|i| *i < self.profiles.len());
+            self.selected_profile = keep.or_else(|| {
+                self.profiles
+                    .iter()
+                    .position(|p| p.entry.active)
+                    .or_else(|| self.profiles.iter().position(|p| p.entry.default))
+                    .or(Some(0))
+            });
+        }
+    }
+
+    fn load_servers_initial(&mut self) {
+        let load = servers::load_servers(&self.servers_path());
+        self.servers = load.entries;
+        self.servers_error = load.error;
+        self.selected_server = None;
+        self.server_form = ServerForm::default();
+    }
+
+    /// Rescan `%APPDATA%\.minecraft\versions` for the Home dropdown / Settings picker.
+    pub fn rescan_versions(&mut self) {
+        let mc_root = self.mc_root.clone();
+        self.rescan_versions_from(&mc_root);
+    }
+
+    /// Same as [`App::rescan_versions`] with an explicit `.minecraft` root (also remembers it
+    /// for later rescans; used by tests).
+    pub fn rescan_versions_from(&mut self, mc_root: &Path) {
+        self.mc_root = mc_root.to_path_buf();
+        self.installed_versions = versions::installed_versions(mc_root);
+        self.versions = versions::with_current(
+            self.installed_versions.clone(),
+            &self.config.version_id,
+        );
+    }
+
+    /// Label for the top-right account chip: offline name, active Lunar account, query or Guest.
+    pub fn active_account_label(&self) -> String {
+        if self.config.account.mode.trim().eq_ignore_ascii_case("offline") {
+            let name = self.config.account.offline_name.trim();
+            return if name.is_empty() { "Player" } else { name }.to_string();
+        }
+        if let Some(active) = self.accounts.iter().find(|a| a.active) {
+            return active.display_name.clone();
+        }
+        let query = self.config.account.query.trim();
+        if !query.is_empty() {
+            query.to_string()
+        } else {
+            "Guest".to_string()
+        }
+    }
+
+    // -- refresh worker plumbing ---------------------------------------------
+
+    /// Attach the refresh worker started by `win32.rs` for an `External::StartRefresh`.
+    pub fn attach_refresh(&mut self, handle: RefreshHandle) {
+        self.refresh = Some(handle);
+    }
+
+    fn drop_refresh(&mut self) {
+        if let Some(mut handle) = self.refresh.take() {
+            accounts::join_bounded(&mut handle, Duration::from_millis(150));
+        }
+    }
+
+    /// Drain queued refresh events (called on `WM_APP_WAKE`).
+    pub fn drain_refresh(&mut self) {
+        let mut batch = Vec::new();
+        let mut disconnected = false;
+        if let Some(handle) = &self.refresh {
+            loop {
+                match handle.rx.try_recv() {
+                    Ok(ev) => batch.push(ev),
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        disconnected = true;
+                        break;
+                    }
+                }
+            }
+        }
+        for ev in batch {
+            self.handle_refresh_event(ev);
+        }
+        if disconnected && self.refresh.is_some() {
+            if let Some(local_id) = self.refreshing.clone() {
+                self.handle_refresh_event(RefreshEvent::Done {
+                    local_id,
+                    ok: false,
+                    message: "Refresh failed: worker stopped unexpectedly.".to_string(),
+                });
+            } else {
+                self.drop_refresh();
+            }
+        }
+    }
+
+    fn push_refresh_line(&mut self, line: String) {
+        if self.refresh_lines.len() >= REFRESH_LINES_CAP {
+            self.refresh_lines.pop_front();
+        }
+        self.refresh_lines.push_back(line);
+    }
+
+    /// Process one refresh worker event. Public so tests can drive it without threads.
+    pub fn handle_refresh_event(&mut self, ev: RefreshEvent) {
+        match ev {
+            RefreshEvent::Progress(line) => {
+                self.push_refresh_line(line.clone());
+                let stamp = worker::clock_stamp(worker::unix_secs_now());
+                self.push_log(LogKind::Launcher, format!("[{stamp}] {line}"));
+                self.last_line = Some(format!("[{stamp}] {line}"));
+            }
+            RefreshEvent::Done {
+                local_id: _,
+                ok,
+                message,
+            } => {
+                self.refreshing = None;
+                let tone = if ok { Tone::Ok } else { Tone::Error };
+                self.accounts_notice = Some((tone, message.clone()));
+                self.reload_accounts();
+                self.drop_refresh();
+                self.set_status("Accounts", message, tone);
+            }
+        }
+    }
+
+    fn close_drawer(&mut self) {
+        self.drawer_open = false;
+        self.accounts_restart_note = None;
+        if self.focus == Some(Field::OfflineName) {
+            self.focus = None;
         }
     }
 
@@ -675,7 +967,7 @@ impl App {
         }
     }
 
-    fn start_launch_job(&mut self) {
+    fn start_launch_job(&mut self, extra_game_args: Vec<String>) {
         if !self.can_play() {
             return;
         }
@@ -684,7 +976,8 @@ impl App {
         let exe_dir = std::env::current_exe()
             .ok()
             .and_then(|p| p.parent().map(Path::to_path_buf));
-        let job = LaunchJob::from_config(cfg, self.paths.clone(), exe_dir);
+        let mut job = LaunchJob::from_config(cfg, self.paths.clone(), exe_dir);
+        job.extra_game_args = extra_game_args;
         self.launch = LaunchState::Preparing {
             stage: Stage::Account,
             progress: None,
@@ -694,6 +987,7 @@ impl App {
         self.last_line = None;
         // The Logs tab is per launch; previous sessions stay on disk as launcher-*.log.
         self.logs.clear();
+        self.version_menu_open = false;
         self.refresh_status();
         self.pending.push(External::StartLaunch(Box::new(job)));
     }
@@ -790,6 +1084,134 @@ impl App {
         self.status_tone = tone;
     }
 
+    // -- text fields / keyboard ---------------------------------------------
+
+    fn field_text(&self, field: Field) -> &str {
+        match field {
+            Field::OfflineName => &self.offline_input,
+            Field::ServerName => &self.server_form.name,
+            Field::ServerAddress => &self.server_form.address,
+            Field::ServerPort => &self.server_form.port,
+            Field::ServerNote => &self.server_form.note,
+        }
+    }
+
+    fn field_text_mut(&mut self, field: Field) -> &mut String {
+        match field {
+            Field::OfflineName => &mut self.offline_input,
+            Field::ServerName => &mut self.server_form.name,
+            Field::ServerAddress => &mut self.server_form.address,
+            Field::ServerPort => &mut self.server_form.port,
+            Field::ServerNote => &mut self.server_form.note,
+        }
+    }
+
+    /// Printable character typed while a field is focused. Returns true when repaint is needed.
+    pub fn on_char(&mut self, code: u32) -> bool {
+        let Some(field) = self.focus else {
+            return false;
+        };
+        let Some(ch) = char::from_u32(code) else {
+            return false;
+        };
+        if ch.is_control() {
+            return false;
+        }
+        let max = field.max_len();
+        let text = self.field_text_mut(field);
+        if text.chars().count() >= max {
+            return false;
+        }
+        text.push(ch);
+        true
+    }
+
+    /// Special key (`VK_BACK`, `VK_TAB`, `VK_RETURN`, `VK_ESCAPE`). Returns true when handled.
+    pub fn on_key_down(&mut self, vk: u32) -> bool {
+        const VK_BACK: u32 = 0x08;
+        const VK_TAB: u32 = 0x09;
+        const VK_RETURN: u32 = 0x0D;
+        const VK_ESCAPE: u32 = 0x1B;
+        match vk {
+            VK_ESCAPE => {
+                if self.version_menu_open {
+                    self.version_menu_open = false;
+                    return true;
+                }
+                if self.drawer_open {
+                    self.close_drawer();
+                    self.hover = None;
+                    self.pressed = None;
+                    return true;
+                }
+                self.focus.take().is_some()
+            }
+            VK_BACK => {
+                if let Some(field) = self.focus {
+                    self.field_text_mut(field).pop();
+                    true
+                } else {
+                    false
+                }
+            }
+            VK_TAB => {
+                if let Some(field) = self.focus {
+                    self.focus = Some(field.next());
+                    true
+                } else {
+                    false
+                }
+            }
+            VK_RETURN => {
+                if let Some(field) = self.focus {
+                    match field {
+                        Field::OfflineName => self.perform(Action::UseOffline),
+                        Field::ServerName
+                        | Field::ServerAddress
+                        | Field::ServerPort
+                        | Field::ServerNote => self.perform(Action::SaveServer),
+                    }
+                    true
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        }
+    }
+
+    /// Cursor style for the hovered hit region.
+    pub fn cursor_style(&self) -> CursorStyle {
+        match self.hover {
+            Some(Action::FocusField(_)) => CursorStyle::IBeam,
+            Some(_) => CursorStyle::Hand,
+            None => CursorStyle::Arrow,
+        }
+    }
+
+    fn persist_config(&mut self) -> Result<(), String> {
+        self.config.sanitize();
+        self.config
+            .save(&self.paths.own)
+            .map_err(|e| format!("Could not save {}: {e}", self.paths.own.display()))
+    }
+
+    fn set_version(&mut self, version: String) {
+        if self.config.version_id != version {
+            self.config.version_id = version.clone();
+            match self.persist_config() {
+                Ok(()) => self.set_status(
+                    "Version",
+                    format!("Version set to {version}. Launch validates the manifest on Play."),
+                    Tone::Ok,
+                ),
+                Err(e) => self.set_error(e),
+            }
+        }
+        self.version_menu_open = false;
+        self.rescan_versions();
+    }
+
     // -- input --------------------------------------------------------------
 
     fn action_at(&self, x: i32, y: i32) -> Option<Action> {
@@ -844,18 +1266,30 @@ impl App {
 
     /// Run a click action. Public so tests can drive it without a window.
     pub fn perform(&mut self, action: Action) {
+        if !matches!(action, Action::FocusField(_)) {
+            self.focus = None;
+        }
         match action {
             Action::Nav(screen) => {
                 self.screen = screen;
                 self.hover = None;
                 self.pressed = None;
+                self.version_menu_open = false;
+                if matches!(screen, Screen::Home | Screen::Settings) {
+                    self.rescan_versions();
+                }
+                if screen == Screen::Profiles {
+                    self.reload_profiles();
+                }
             }
             Action::GoSettings => {
                 self.screen = Screen::Settings;
                 self.hover = None;
                 self.pressed = None;
+                self.version_menu_open = false;
+                self.rescan_versions();
             }
-            Action::Play => self.start_launch_job(),
+            Action::Play => self.start_launch_job(Vec::new()),
             Action::CancelLaunch => self.request_stop(),
             Action::CopyInfo => {
                 let text = self.build_copy_info();
@@ -865,16 +1299,100 @@ impl App {
                 }
             }
             Action::LogFilter(filter) => self.log_filter = filter,
-            Action::VersionChip => self.set_status(
-                "Version",
-                "Only Minecraft 1.8.9 is wired in this slice; version picking arrives with Profiles on Day 4.",
-                Tone::Info,
-            ),
-            Action::AccountChip => self.set_status(
-                "Accounts",
-                "The account chip is a placeholder; the Lunar account drawer lands on Day 4.",
-                Tone::Info,
-            ),
+            // -- version picker ---------------------------------------------
+            Action::VersionChip => {
+                self.rescan_versions();
+                self.version_menu_open = !self.version_menu_open;
+                self.focus = None;
+            }
+            Action::DismissVersionMenu => self.version_menu_open = false,
+            Action::SelectVersion(index) => {
+                if let Some(version) = self.versions.get(index).cloned() {
+                    self.set_version(version);
+                }
+            }
+            Action::VersionPrev | Action::VersionNext => {
+                self.rescan_versions();
+                let delta = if matches!(action, Action::VersionPrev) { -1 } else { 1 };
+                if let Some(next) =
+                    versions::step_version(&self.versions, &self.config.version_id, delta)
+                {
+                    self.set_version(next);
+                }
+            }
+            // -- accounts drawer --------------------------------------------
+            Action::AccountChip => {
+                if self.drawer_open {
+                    self.close_drawer();
+                } else {
+                    self.drawer_open = true;
+                    self.version_menu_open = false;
+                    self.reload_accounts();
+                    self.accounts_restart_note = None;
+                    self.focus = None;
+                }
+            }
+            Action::CloseDrawer | Action::DrawerDismiss => {
+                self.close_drawer();
+                self.hover = None;
+                self.pressed = None;
+            }
+            Action::UseAccount(index) => self.do_use_account(index),
+            Action::RefreshAccount(index) => self.do_refresh_account(index),
+            Action::ReloadAccounts => {
+                self.reload_accounts();
+                let msg = match &self.accounts_error {
+                    Some(e) => e.clone(),
+                    None => format!(
+                        "Reloaded {} account(s) from {}.",
+                        self.accounts.len(),
+                        self.accounts_path().display()
+                    ),
+                };
+                let tone = if self.accounts_error.is_some() {
+                    Tone::Error
+                } else {
+                    Tone::Info
+                };
+                self.accounts_notice = Some((tone, msg.clone()));
+                self.set_status("Accounts", msg, tone);
+            }
+            Action::FocusField(field) => {
+                self.focus = Some(field);
+            }
+            Action::UseOffline => self.do_use_offline(),
+            // -- profiles tab -----------------------------------------------
+            Action::SelectProfile(index) => {
+                if index < self.profiles.len() {
+                    self.selected_profile = Some(index);
+                }
+            }
+            Action::ReloadProfiles => {
+                self.reload_profiles();
+                let msg = match &self.profiles_error {
+                    Some(e) => e.clone(),
+                    None => format!("Reloaded {} Lunar profile(s) (read-only).", self.profiles.len()),
+                };
+                let tone = if self.profiles_error.is_some() {
+                    Tone::Warn
+                } else {
+                    Tone::Info
+                };
+                self.set_status("Profiles", msg, tone);
+            }
+            Action::UseProfile(index) => self.do_use_profile(index),
+            Action::OpenProfileFolder(index) => self.do_open_profile_folder(index),
+            // -- servers tab -------------------------------------------------
+            Action::SelectServer(index) => self.do_select_server(index),
+            Action::NewServer => {
+                self.selected_server = None;
+                self.server_form = ServerForm::default();
+                self.focus = None;
+            }
+            Action::SaveServer => self.do_save_server(),
+            Action::RemoveServer => self.do_remove_server(),
+            Action::JoinServer(index) => self.do_join_server(index),
+            // -- settings ----------------------------------------------------
             Action::MemoryDown => self.step_memory(-(MEMORY_STEP_MB as i32)),
             Action::MemoryUp => self.step_memory(MEMORY_STEP_MB as i32),
             Action::ResetFromLunar => {
@@ -917,6 +1435,241 @@ impl App {
                 }
             }
         }
+    }
+
+    fn do_use_account(&mut self, index: usize) {
+        let Some(row) = self.accounts.get(index).cloned() else {
+            return;
+        };
+        let accounts_path = self.accounts_path();
+        match accounts::switch_active(&accounts_path, &self.paths.lunar_dir, &row.local_id) {
+            Ok(outcome) => {
+                self.config.account.mode = "lunar".to_string();
+                self.config.account.query.clear();
+                let save = self.persist_config();
+                self.reload_accounts();
+                let tone = if save.is_ok() { Tone::Ok } else { Tone::Warn };
+                let msg = match save {
+                    Ok(()) => format!(
+                        "Active account set to {}{}.",
+                        outcome.display_name,
+                        if outcome.saved { " (Lunar accounts.json updated, backup kept)" } else { "" }
+                    ),
+                    Err(e) => format!(
+                        "Switched Lunar active account to {}, but launcher.json was not saved: {e}",
+                        outcome.display_name
+                    ),
+                };
+                self.accounts_notice = Some((tone, msg.clone()));
+                self.accounts_restart_note = if outcome.running_pids.is_empty() {
+                    None
+                } else {
+                    let pids: Vec<String> = outcome.running_pids.iter().map(|p| p.to_string()).collect();
+                    Some(format!(
+                        "Lunar Client is running (pid {}). Restart Lunar for the new active account to take effect.",
+                        pids.join(", ")
+                    ))
+                };
+                self.set_status("Accounts", msg, tone);
+            }
+            Err(e) => {
+                let msg = format!("Could not switch active account: {e}");
+                self.accounts_notice = Some((Tone::Error, msg.clone()));
+                self.set_status("Accounts", msg, Tone::Error);
+            }
+        }
+    }
+
+    fn do_refresh_account(&mut self, index: usize) {
+        let Some(row) = self.accounts.get(index).cloned() else {
+            return;
+        };
+        if self.refreshing.is_some() {
+            let msg = "A token refresh is already running — wait for it to finish.".to_string();
+            self.accounts_notice = Some((Tone::Warn, msg.clone()));
+            self.set_status("Accounts", msg, Tone::Warn);
+            return;
+        }
+        if !row.has_refresh_token {
+            let msg = format!(
+                "{} has no refresh token stored; sign in with Lunar Client to renew it.",
+                row.display_name
+            );
+            self.accounts_notice = Some((Tone::Error, msg.clone()));
+            self.set_status("Accounts", msg, Tone::Error);
+            return;
+        }
+        self.refreshing = Some(row.local_id.clone());
+        self.refresh_lines.clear();
+        let msg = format!("Refreshing token for {}…", row.display_name);
+        self.accounts_notice = Some((Tone::Info, msg.clone()));
+        self.set_status("Accounts", msg, Tone::Info);
+        self.pending.push(External::StartRefresh {
+            accounts_path: self.accounts_path(),
+            local_id: row.local_id,
+        });
+    }
+
+    fn do_use_offline(&mut self) {
+        match crate::accounts_flow::validate_offline_name(&self.offline_input) {
+            Ok(name) => {
+                self.config.account.mode = "offline".to_string();
+                self.config.account.offline_name = name.clone();
+                self.config.account.query.clear();
+                self.offline_input = name.clone();
+                let msg = format!("Offline mode active — player name {name}. Lunar accounts untouched.");
+                match self.persist_config() {
+                    Ok(()) => {
+                        self.accounts_notice = Some((Tone::Ok, msg.clone()));
+                        self.set_status("Accounts", msg, Tone::Ok);
+                    }
+                    Err(e) => {
+                        self.accounts_notice = Some((Tone::Error, e.clone()));
+                        self.set_error(e);
+                    }
+                }
+                self.focus = None;
+            }
+            Err(e) => {
+                self.accounts_notice = Some((Tone::Error, e.clone()));
+                self.set_status("Accounts", e, Tone::Error);
+            }
+        }
+    }
+
+    fn do_use_profile(&mut self, index: usize) {
+        let Some(summary) = self.profiles.get(index).cloned() else {
+            return;
+        };
+        let name = summary.entry.name.clone();
+        self.config.profile_name = name.clone();
+        match self.persist_config() {
+            Ok(()) => self.set_status(
+                "Profiles",
+                format!(
+                    "Launcher profile set to \"{name}\" (stored in launcher.json; Lunar files untouched)."
+                ),
+                Tone::Ok,
+            ),
+            Err(e) => self.set_error(e),
+        }
+    }
+
+    fn do_open_profile_folder(&mut self, index: usize) {
+        let Some(summary) = self.profiles.get(index).cloned() else {
+            return;
+        };
+        if summary.folder.is_dir() {
+            let folder = summary.folder.clone();
+            self.pending.push(External::OpenPath(folder.clone()));
+            self.set_status(
+                "Profiles",
+                format!("Opened profile folder: {}", folder.display()),
+                Tone::Info,
+            );
+        } else {
+            self.set_status(
+                "Profiles",
+                format!("Profile folder not found at {}.", summary.folder.display()),
+                Tone::Error,
+            );
+        }
+    }
+
+    fn do_select_server(&mut self, index: usize) {
+        let Some(entry) = self.servers.get(index).cloned() else {
+            return;
+        };
+        self.selected_server = Some(index);
+        self.server_form = ServerForm::from_entry(&entry);
+        self.focus = None;
+    }
+
+    fn do_save_server(&mut self) {
+        let form = self.server_form.clone();
+        let entry = match servers::form_to_entry(&form.name, &form.address, &form.port, &form.note) {
+            Ok(entry) => entry,
+            Err(e) => {
+                self.set_status("Servers", e, Tone::Error);
+                return;
+            }
+        };
+        let index = servers::upsert_server(&mut self.servers, self.selected_server, entry);
+        let path = self.servers_path();
+        match servers::save_servers(&path, &self.servers) {
+            Ok(()) => {
+                self.servers_error = None;
+                self.selected_server = Some(index);
+                let saved = self.servers[index].clone();
+                self.server_form = ServerForm::from_entry(&saved);
+                self.focus = None;
+                self.set_status(
+                    "Servers",
+                    format!(
+                        "Saved \"{}\" ({}) to {}.",
+                        saved.name,
+                        saved.address_label(),
+                        path.display()
+                    ),
+                    Tone::Ok,
+                );
+            }
+            Err(e) => {
+                // Roll the in-memory list back so the UI matches disk again.
+                self.load_servers_initial();
+                self.set_status(
+                    "Servers",
+                    format!("Could not save {}: {e}", path.display()),
+                    Tone::Error,
+                );
+            }
+        }
+    }
+
+    fn do_remove_server(&mut self) {
+        let Some(index) = self.selected_server else {
+            return;
+        };
+        if index >= self.servers.len() {
+            self.selected_server = None;
+            return;
+        }
+        let removed = self.servers.remove(index);
+        let path = self.servers_path();
+        match servers::save_servers(&path, &self.servers) {
+            Ok(()) => {
+                self.servers_error = None;
+                self.selected_server = None;
+                self.server_form = ServerForm::default();
+                self.focus = None;
+                self.set_status(
+                    "Servers",
+                    format!("Removed \"{}\" from {}.", removed.name, path.display()),
+                    Tone::Info,
+                );
+            }
+            Err(e) => {
+                self.load_servers_initial();
+                self.set_status(
+                    "Servers",
+                    format!("Could not save {}: {e}", path.display()),
+                    Tone::Error,
+                );
+            }
+        }
+    }
+
+    fn do_join_server(&mut self, index: usize) {
+        let Some(entry) = self.servers.get(index).cloned() else {
+            return;
+        };
+        if !self.can_play() {
+            return;
+        }
+        if self.drawer_open {
+            self.close_drawer();
+        }
+        self.start_launch_job(servers::quickplay_args(&entry));
     }
 
     fn step_memory(&mut self, delta: i32) {
@@ -990,6 +1743,7 @@ impl App {
     /// Paint one frame into `r`. Rebuilds the hit-region table from the same layout pass.
     pub fn paint(&mut self, r: &mut Renderer, w: i32, h: i32) {
         self.hits.clear();
+        self.version_chip_rect = None;
         r.clear(theme::BG);
         let layout = self.compute_layout(r, w, h);
         self.paint_top_bar(r, &layout);
@@ -997,11 +1751,18 @@ impl App {
         let saved = r.push_clip(layout.content);
         match self.screen {
             Screen::Home => self.paint_home(r, &layout),
+            Screen::Profiles => self.paint_profiles(r, &layout),
+            Screen::Servers => self.paint_servers(r, &layout),
             Screen::Logs => self.paint_logs(r, &layout),
             Screen::Settings => self.paint_settings(r, &layout),
-            other => self.paint_placeholder(r, &layout, other),
         }
         r.pop_clip(saved);
+        if self.version_menu_open && self.screen == Screen::Home {
+            self.paint_version_menu(r, &layout);
+        }
+        if self.drawer_open {
+            self.paint_accounts_drawer(r, &layout);
+        }
         self.layout = Some(layout);
     }
 
@@ -1114,12 +1875,8 @@ impl App {
             Align::Left,
         );
 
-        // Account chip placeholder (top right).
-        let account_label = if self.config.account.mode == "offline" {
-            self.config.account.offline_name.clone()
-        } else {
-            "Guest".to_string()
-        };
+        // Account chip (top right) — opens the Accounts drawer.
+        let account_label = self.active_account_label();
         let chip_h = m.px(32);
         let chip_w = m.px(34) + r.text_width(&account_label, FontRole::BodySemibold) + m.px(36);
         let chip = Rect::new(
@@ -1513,6 +2270,7 @@ impl App {
             FontRole::BodySemibold,
             Action::VersionChip,
         );
+        self.version_chip_rect = Some(chip);
         let settings = Rect::new(chip.right() + m.px(12), btn_y, m.px(120), btn_h);
         self.button(
             r,
@@ -1844,82 +2602,1109 @@ impl App {
         r.pop_clip(saved);
     }
 
-    fn paint_placeholder(&mut self, r: &mut Renderer, l: &Layout, screen: Screen) {
+    fn paint_input_field(
+        &mut self,
+        r: &mut Renderer,
+        rect: Rect,
+        field: Field,
+        placeholder: &str,
+        role: FontRole,
+    ) {
+        let m = r.metrics();
+        let focused = self.focus == Some(field);
+        let radius = m.px(theme::RADIUS_BUTTON);
+        r.fill_round_rect(rect, radius, theme::RAISED);
+        r.stroke_round_rect(rect, radius, if focused { theme::ACCENT } else { theme::BORDER }, 1);
+        let pad = m.px(10);
+        let inner = Rect::new(rect.x + pad, rect.y, (rect.w - pad * 2).max(0), rect.h);
+        let text = self.field_text(field).to_string();
+        if text.is_empty() {
+            r.text(placeholder, inner, role, theme::TEXT_MUTED, Align::Left);
+        } else {
+            r.text(&text, inner, role, theme::TEXT, Align::Left);
+        }
+        if focused {
+            let tw = r.text_width(&text, role).min(inner.w);
+            let cx = (inner.x + tw + m.px(2)).min(rect.right() - m.px(4));
+            let caret_h = m.px(16);
+            r.fill_rect(
+                Rect::new(cx, rect.y + (rect.h - caret_h) / 2, m.px(1).max(1), caret_h),
+                theme::TEXT,
+            );
+        }
+        self.register(rect, Action::FocusField(field));
+    }
+
+    fn paint_labeled_input(
+        &mut self,
+        r: &mut Renderer,
+        x: i32,
+        y: i32,
+        w: i32,
+        label: &str,
+        field: Field,
+        placeholder: &str,
+    ) -> i32 {
+        let m = r.metrics();
+        r.text(
+            label,
+            Rect::new(x, y, w, m.px(16)),
+            FontRole::Caption,
+            theme::TEXT_DIM,
+            Align::Left,
+        );
+        let rect = Rect::new(x, y + m.px(18), w, m.px(30));
+        self.paint_input_field(r, rect, field, placeholder, FontRole::Body);
+        rect.bottom()
+    }
+
+    fn paint_version_menu(&mut self, r: &mut Renderer, l: &Layout) {
+        let m = l.m;
+        // Dismiss layer under the menu rows: any click outside a row closes the dropdown.
+        self.register(Rect::new(0, 0, l.w, l.h), Action::DismissVersionMenu);
+        let Some(anchor) = self.version_chip_rect else {
+            return;
+        };
+        let items = self.versions.clone();
+        if items.is_empty() {
+            return;
+        }
+        let pad = m.px(6);
+        let item_h = m.px(32);
+        let installed = self.installed_versions.clone();
+        let text_w = items
+            .iter()
+            .map(|v| r.text_width(v, FontRole::BodySemibold))
+            .max()
+            .unwrap_or(0);
+        let suffix_w = r.text_width(" (not installed)", FontRole::Caption);
+        let menu_w = anchor
+            .w
+            .max(text_w + suffix_w + pad * 2 + m.px(26))
+            .min(m.px(260));
+        let menu_h = pad * 2 + item_h * items.len() as i32;
+        let x = anchor
+            .x
+            .clamp(m.px(8), (l.w - menu_w - m.px(8)).max(m.px(8)));
+        let mut y = anchor.bottom() + m.px(4);
+        if y + menu_h > l.h - m.px(8) {
+            y = (anchor.y - menu_h - m.px(4)).max(m.px(8));
+        }
+        let menu = Rect::new(x, y, menu_w, menu_h);
+        let radius = m.px(theme::RADIUS_BUTTON);
+        r.fill_round_rect(menu, radius, theme::PANEL);
+        r.stroke_round_rect(menu, radius, theme::BORDER, 1);
+        let mut iy = menu.y + pad;
+        for (i, version) in items.iter().enumerate() {
+            let row = Rect::new(menu.x + m.px(4), iy, menu.w - m.px(8), item_h);
+            let current = *version == self.config.version_id;
+            let action = Action::SelectVersion(i);
+            let (hovered, pressed) = self.button_state(action);
+            let is_installed = installed.iter().any(|v| v == version);
+            if current || hovered || pressed {
+                let bg = if pressed {
+                    theme::RAISED
+                } else if hovered {
+                    theme::HOVER
+                } else {
+                    theme::RAISED
+                };
+                r.fill_round_rect(row, m.px(6), bg);
+            }
+            let tx = row.x + m.px(10);
+            let tw = r.text_width(version, FontRole::BodySemibold);
+            r.text(
+                version,
+                Rect::new(tx, row.y, tw + m.px(4), row.h),
+                FontRole::BodySemibold,
+                if current { theme::ACCENT } else { theme::TEXT },
+                Align::Left,
+            );
+            if !is_installed {
+                r.text(
+                    " (not installed)",
+                    Rect::new(
+                        tx + tw + m.px(2),
+                        row.y,
+                        (row.w - (tx - row.x) - tw - m.px(4)).max(0),
+                        row.h,
+                    ),
+                    FontRole::Caption,
+                    theme::TEXT_MUTED,
+                    Align::Left,
+                );
+            } else if current {
+                let cx = row.right() - m.px(14);
+                let cy = row.y + row.h / 2;
+                let a = m.px(5);
+                r.line(cx - a, cy, cx - m.px(1), cy + m.px(4), theme::ACCENT);
+                r.line(cx - m.px(1), cy + m.px(4), cx + a, cy - m.px(4), theme::ACCENT);
+            }
+            self.register(row, action);
+            iy += item_h;
+        }
+    }
+
+    fn paint_profiles(&mut self, r: &mut Renderer, l: &Layout) {
         let m = l.m;
         let inner = l.inner;
-        let y = self.paint_screen_header(r, l, screen.label(), screen.subtitle());
-        let pad = m.px(theme::CARD_PAD);
-        let card_h = m.px(300).min((inner.bottom() - y).max(0));
-        let card = Rect::new(inner.x, y, inner.w, card_h);
-        self.paint_card(r, card);
+        let y = self.paint_screen_header(r, l, "Profiles", Screen::Profiles.subtitle());
+        let gap = m.px(12);
+        let body_h = (inner.bottom() - y).max(0);
+        if body_h < m.px(80) {
+            return;
+        }
+        let list_w = m.px(280).min(inner.w - m.px(240)).max(m.px(200));
+        let list = Rect::new(inner.x, y, list_w, body_h);
+        let detail = Rect::new(list.right() + gap, y, (inner.w - list_w - gap).max(0), body_h);
+        let pad = m.px(14);
+        let eyebrow_h = m.px(16);
 
-        let x = card.x + pad;
-        let mut cy = card.y + pad;
+        // ---- list card ----------------------------------------------------
+        self.paint_card(r, list);
+        let lx = list.x + pad;
+        let lw = list.w - pad * 2;
+        let mut ly = list.y + pad;
         r.text(
-            "PLANNED  ·  DAY 3–4",
-            Rect::new(x, cy, card.w - pad * 2, m.px(16)),
+            "LUNAR PROFILES",
+            Rect::new(lx, ly, lw, eyebrow_h),
             FontRole::CaptionSemibold,
             theme::ACCENT,
             Align::Left,
         );
-        cy += m.px(16) + m.px(10);
+        let count = format!("{} profile(s)", self.profiles.len());
+        let cw = r.text_width(&count, FontRole::Caption);
         r.text(
-            screen.placeholder_title(),
-            Rect::new(x, cy, card.w - pad * 2, m.px(24)),
+            &count,
+            Rect::new(lx + lw - cw - m.px(2), ly, cw + m.px(4), eyebrow_h),
+            FontRole::Caption,
+            theme::TEXT_MUTED,
+            Align::Right,
+        );
+        ly += eyebrow_h + m.px(4);
+        r.text(
+            "profile_manager.json (read-only)",
+            Rect::new(lx, ly, lw, m.px(16)),
+            FontRole::Caption,
+            theme::TEXT_MUTED,
+            Align::Left,
+        );
+        ly += m.px(20);
+
+        let btn_h = m.px(30);
+        let footer_h = btn_h + m.px(6) + m.px(30);
+        let footer_y = list.bottom() - pad - footer_h;
+        let rows_bottom = (footer_y - m.px(8)).max(ly);
+        if let Some(err) = self.profiles_error.clone() {
+            r.text_block(
+                &err,
+                Rect::new(lx, ly, lw, (rows_bottom - ly).max(0)),
+                FontRole::Caption,
+                theme::TEXT_MUTED,
+            );
+        }
+        let rows_area = Rect::new(lx, ly, lw, (rows_bottom - ly).max(0));
+        let saved_clip = r.push_clip(rows_area);
+        let row_h = m.px(46);
+        let mut ry = rows_area.y;
+        let entries: Vec<(usize, String, String, bool, bool, bool)> = self
+            .profiles
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                (
+                    i,
+                    p.entry.display_name.clone(),
+                    p.entry.status_label(),
+                    p.entry.active,
+                    p.entry.default,
+                    self.config.profile_name == p.entry.name,
+                )
+            })
+            .collect();
+        for (i, name, status, active, default, in_use) in entries {
+            if ry + row_h > rows_area.bottom() {
+                break;
+            }
+            let row = Rect::new(rows_area.x, ry, rows_area.w, row_h - m.px(4));
+            let selected = self.selected_profile == Some(i);
+            let action = Action::SelectProfile(i);
+            let (hovered, pressed) = self.button_state(action);
+            if selected || hovered || pressed {
+                let bg = if selected {
+                    theme::RAISED
+                } else if pressed {
+                    theme::RAISED
+                } else {
+                    theme::HOVER
+                };
+                r.fill_round_rect(row, m.px(6), bg);
+            }
+            if selected {
+                r.fill_round_rect(
+                    Rect::new(row.x, row.y + m.px(6), m.px(3), row.h - m.px(12)),
+                    m.px(2),
+                    theme::ACCENT,
+                );
+            }
+            let dot_color = if active {
+                theme::SUCCESS
+            } else if default {
+                theme::ACCENT
+            } else {
+                theme::TEXT_MUTED
+            };
+            let dot_x = row.x + m.px(15);
+            let dot_y = row.y + row.h / 2;
+            r.fill_circle(dot_x, dot_y, m.px(4), dot_color);
+            let tx = dot_x + m.px(14);
+            let tw = (row.right() - tx - m.px(8)).max(0);
+            r.text(
+                &name,
+                Rect::new(tx, row.y + m.px(4), tw, m.px(20)),
+                FontRole::BodySemibold,
+                if selected { theme::TEXT } else { theme::TEXT_DIM },
+                Align::Left,
+            );
+            let sub = if in_use {
+                format!("{status} · in launcher")
+            } else {
+                status
+            };
+            r.text(
+                &sub,
+                Rect::new(tx, row.y + m.px(24), tw, m.px(14)),
+                FontRole::Caption,
+                if active {
+                    theme::SUCCESS
+                } else {
+                    theme::TEXT_MUTED
+                },
+                Align::Left,
+            );
+            self.register(row, action);
+            ry += row_h;
+        }
+        r.pop_clip(saved_clip);
+
+        let reload_label = "Reload";
+        let rw = m.px(92);
+        let reload_rect = Rect::new(lx, footer_y, rw, btn_h);
+        self.button(
+            r,
+            reload_rect,
+            reload_label,
+            ButtonKind::Secondary,
             FontRole::BodySemibold,
+            Action::ReloadProfiles,
+        );
+        r.text(
+            "Reads Lunar files only — never writes them.",
+            Rect::new(lx, footer_y + btn_h + m.px(6), lw, m.px(14)),
+            FontRole::Caption,
+            theme::TEXT_MUTED,
+            Align::Left,
+        );
+        r.text(
+            "Use in launcher sets launcher.json profileName.",
+            Rect::new(lx, footer_y + btn_h + m.px(20), lw, m.px(14)),
+            FontRole::Caption,
+            theme::TEXT_MUTED,
+            Align::Left,
+        );
+
+        // ---- detail card --------------------------------------------------
+        self.paint_card(r, detail);
+        let dx = detail.x + pad;
+        let dw = (detail.w - pad * 2).max(0);
+        let mut dy = detail.y + pad;
+        let Some(index) = self.selected_profile.filter(|i| *i < self.profiles.len()) else {
+            r.text(
+                "NO PROFILE SELECTED",
+                Rect::new(dx, dy, dw, eyebrow_h),
+                FontRole::CaptionSemibold,
+                theme::ACCENT,
+                Align::Left,
+            );
+            dy += eyebrow_h + m.px(10);
+            let msg = if self.profiles.is_empty() {
+                "No Lunar profiles found. Open Lunar Client once so it writes profile_manager.json, then press Reload."
+            } else {
+                "Select a profile on the left to see its summary."
+            };
+            r.text_block(
+                msg,
+                Rect::new(dx, dy, dw, m.px(64)),
+                FontRole::Body,
+                theme::TEXT_DIM,
+            );
+            return;
+        };
+        let summary = self.profiles[index].clone();
+        let entry = summary.entry.clone();
+        let btn_h = m.px(32);
+        let open_label = "Open folder";
+        let ow = r.text_width(open_label, FontRole::BodySemibold) + m.px(24);
+        let use_label = "Use in launcher";
+        let uw = r.text_width(use_label, FontRole::BodySemibold) + m.px(24);
+        let open_rect = Rect::new(dx + dw - ow, dy, ow, btn_h);
+        let use_rect = Rect::new(open_rect.x - m.px(8) - uw, dy, uw, btn_h);
+        let title_w = (use_rect.x - m.px(12) - dx).max(m.px(40));
+        let in_launcher = self.config.profile_name == entry.name;
+        r.text(
+            &entry.display_name,
+            Rect::new(dx, dy, title_w, btn_h),
+            FontRole::Heading,
             theme::TEXT,
             Align::Left,
         );
-        cy += m.px(24) + m.px(10);
+        self.button(
+            r,
+            use_rect,
+            use_label,
+            if in_launcher {
+                ButtonKind::Secondary
+            } else {
+                ButtonKind::Primary
+            },
+            FontRole::BodySemibold,
+            Action::UseProfile(index),
+        );
+        self.button(
+            r,
+            open_rect,
+            open_label,
+            ButtonKind::Secondary,
+            FontRole::BodySemibold,
+            Action::OpenProfileFolder(index),
+        );
+        dy += btn_h + m.px(8);
+        let icon = if entry.icon_name.is_empty() {
+            "(none)"
+        } else {
+            entry.icon_name.as_str()
+        };
+        let server = if entry.server.is_empty() {
+            "(none)"
+        } else {
+            entry.server.as_str()
+        };
+        let status_line = format!(
+            "{}  ·  icon: {icon}  ·  server: {server}{}",
+            entry.status_label(),
+            if in_launcher { "  ·  in use by launcher" } else { "" }
+        );
+        r.text(
+            &status_line,
+            Rect::new(dx, dy, dw, m.px(18)),
+            FontRole::Caption,
+            if in_launcher {
+                theme::SUCCESS
+            } else {
+                theme::TEXT_DIM
+            },
+            Align::Left,
+        );
+        dy += m.px(19);
+        r.text(
+            &summary.folder.display().to_string(),
+            Rect::new(dx, dy, dw, m.px(18)),
+            FontRole::Mono,
+            theme::TEXT_MUTED,
+            Align::Left,
+        );
+        dy += m.px(24);
 
-        for bullet in screen.placeholder_bullets() {
-            let d_r = m.px(3);
-            r.fill_circle(x + d_r + m.px(2), cy + m.px(11), d_r, theme::TEXT_MUTED);
+        let box_h = m.px(148);
+        let summary_box = Rect::new(dx, dy, dw, box_h.min((detail.bottom() - pad - dy).max(0)));
+        r.fill_round_rect(summary_box, m.px(8), theme::RAISED);
+        r.stroke_round_rect(summary_box, m.px(8), theme::BORDER, 1);
+        let bx = summary_box.x + m.px(14);
+        let bw = (summary_box.w - m.px(28)).max(0);
+        let mut by = summary_box.y + m.px(12);
+        let line_h = m.px(24);
+        let rows = [
+            format!(
+                "Mods enabled: {} / {}  (from mods.json)",
+                summary.mods_enabled, summary.mods_total
+            ),
+            format!(
+                "Override files: {}  (mods\\*.json with settings beyond the header)",
+                summary.mod_overrides
+            ),
+            format!(
+                "General: {} keys{}",
+                summary.general_keys,
+                if summary.has_general {
+                    ""
+                } else {
+                    " (general.json missing)"
+                }
+            ),
+            format!("Controls: {} bindings", summary.control_bindings),
+            format!("Performance: {} keys", summary.performance_keys),
+        ];
+        for (i, line) in rows.iter().enumerate() {
+            if by + line_h > summary_box.bottom() {
+                break;
+            }
             r.text(
-                bullet,
-                Rect::new(x + m.px(18), cy, card.w - pad * 2 - m.px(18), m.px(22)),
-                FontRole::Body,
-                theme::TEXT_DIM,
+                line,
+                Rect::new(bx, by, bw, line_h),
+                if i == 0 {
+                    FontRole::BodySemibold
+                } else {
+                    FontRole::Body
+                },
+                if i == 0 { theme::TEXT } else { theme::TEXT_DIM },
                 Align::Left,
             );
-            cy += m.px(26);
+            by += line_h;
         }
-
-        if screen == Screen::Logs {
-            // Preview of the dark log surface reserved for Mission Control lite.
-            cy += m.px(6);
-            let log_h = m.px(92);
-            if cy + log_h <= card.bottom() - pad {
-                let log = Rect::new(x, cy, card.w - pad * 2, log_h);
-                r.fill_round_rect(log, m.px(theme::RADIUS_BUTTON), theme::LOG_BG);
-                r.stroke_round_rect(log, m.px(theme::RADIUS_BUTTON), theme::BORDER, 1);
-                let lines = [
-                    "launcher  waiting for Day 3 worker",
-                    "game      stdout / stderr stream placeholder",
-                    "logs      %APPDATA%\\ojbs\\logs\\",
-                ];
-                let mut ly = log.y + m.px(12);
-                for line in lines {
-                    r.text(
-                        line,
-                        Rect::new(log.x + m.px(14), ly, log.w - m.px(28), m.px(20)),
-                        FontRole::Mono,
-                        theme::LOG_FG,
-                        Align::Left,
-                    );
-                    ly += m.px(22);
-                }
-            }
-        } else {
-            cy += m.px(6);
+        dy = summary_box.bottom() + m.px(10);
+        r.text(
+            &format!(
+                "Game version: {}  (set on Home / Settings → Version)",
+                self.config.version_id
+            ),
+            Rect::new(dx, dy, dw, m.px(18)),
+            FontRole::Body,
+            theme::TEXT_DIM,
+            Align::Left,
+        );
+        dy += m.px(22);
+        if dy + m.px(18) <= detail.bottom() - pad + m.px(4) {
             r.text(
-                "Use the rail to return to Home or Settings in this shell.",
-                Rect::new(x, cy, card.w - pad * 2, m.px(18)),
+                "Metadata for now: Lunar's mods/controls stay untouched and are not consumed by the Rust client yet.",
+                Rect::new(dx, dy, dw, m.px(18)),
                 FontRole::Caption,
                 theme::TEXT_MUTED,
                 Align::Left,
             );
         }
+    }
+
+    fn paint_servers(&mut self, r: &mut Renderer, l: &Layout) {
+        let m = l.m;
+        let inner = l.inner;
+        let y = self.paint_screen_header(r, l, "Servers", Screen::Servers.subtitle());
+        let gap = m.px(12);
+        let body_h = (inner.bottom() - y).max(0);
+        if body_h < m.px(80) {
+            return;
+        }
+        let list_w = m.px(300).min(inner.w - m.px(260)).max(m.px(200));
+        let list = Rect::new(inner.x, y, list_w, body_h);
+        let detail = Rect::new(list.right() + gap, y, (inner.w - list_w - gap).max(0), body_h);
+        let pad = m.px(14);
+        let eyebrow_h = m.px(16);
+
+        // ---- list card ----------------------------------------------------
+        self.paint_card(r, list);
+        let lx = list.x + pad;
+        let lw = list.w - pad * 2;
+        let mut ly = list.y + pad;
+        r.text(
+            "SAVED SERVERS",
+            Rect::new(lx, ly, lw, eyebrow_h),
+            FontRole::CaptionSemibold,
+            theme::ACCENT,
+            Align::Left,
+        );
+        let count = format!("{} server(s)", self.servers.len());
+        let cw = r.text_width(&count, FontRole::Caption);
+        r.text(
+            &count,
+            Rect::new(lx + lw - cw - m.px(2), ly, cw + m.px(4), eyebrow_h),
+            FontRole::Caption,
+            theme::TEXT_MUTED,
+            Align::Right,
+        );
+        ly += eyebrow_h + m.px(8);
+
+        let btn_h = m.px(30);
+        let footer_h = btn_h + m.px(8) + m.px(16) + m.px(16);
+        let footer_y = list.bottom() - pad - footer_h;
+        let rows_bottom = (footer_y - m.px(8)).max(ly);
+        let rows_area = Rect::new(lx, ly, lw, (rows_bottom - ly).max(0));
+        let saved_clip = r.push_clip(rows_area);
+        let row_h = m.px(56);
+        let can_play = self.can_play();
+        let entries: Vec<(usize, String, String, String)> = self
+            .servers
+            .iter()
+            .enumerate()
+            .map(|(i, s)| {
+                (
+                    i,
+                    s.name.clone(),
+                    s.address_label(),
+                    s.note.clone().unwrap_or_default(),
+                )
+            })
+            .collect();
+        let mut ry = rows_area.y;
+        if entries.is_empty() {
+            r.text_block(
+                "No servers saved yet. Fill the form on the right and press Add server.",
+                Rect::new(rows_area.x, ry, rows_area.w, m.px(40)),
+                FontRole::Caption,
+                theme::TEXT_MUTED,
+            );
+        }
+        for (i, name, address, note) in entries {
+            if ry + row_h > rows_area.bottom() + m.px(4) {
+                break;
+            }
+            let row = Rect::new(rows_area.x, ry, rows_area.w, row_h - m.px(6));
+            let selected = self.selected_server == Some(i);
+            let row_action = Action::SelectServer(i);
+            let (hovered, pressed) = self.button_state(row_action);
+            if selected || hovered || pressed {
+                let bg = if selected {
+                    theme::RAISED
+                } else if pressed {
+                    theme::RAISED
+                } else {
+                    theme::HOVER
+                };
+                r.fill_round_rect(row, m.px(6), bg);
+            }
+            let jw = m.px(64);
+            let join_rect = Rect::new(
+                row.right() - m.px(8) - jw,
+                row.y + (row.h - m.px(28)) / 2,
+                jw,
+                m.px(28),
+            );
+            let text_w = (join_rect.x - m.px(10) - (row.x + m.px(12))).max(0);
+            r.text(
+                &name,
+                Rect::new(row.x + m.px(12), row.y + m.px(7), text_w, m.px(20)),
+                FontRole::BodySemibold,
+                theme::TEXT,
+                Align::Left,
+            );
+            let sub = if note.is_empty() {
+                address
+            } else {
+                format!("{address}  ·  {note}")
+            };
+            r.text(
+                &sub,
+                Rect::new(row.x + m.px(12), row.y + m.px(27), text_w, m.px(16)),
+                FontRole::Caption,
+                theme::TEXT_DIM,
+                Align::Left,
+            );
+            self.register(row, row_action);
+            if can_play {
+                self.button(
+                    r,
+                    join_rect,
+                    "Join",
+                    ButtonKind::Primary,
+                    FontRole::BodySemibold,
+                    Action::JoinServer(i),
+                );
+            } else {
+                self.paint_disabled_button(r, join_rect, "Join", FontRole::BodySemibold);
+            }
+            ry += row_h;
+        }
+        r.pop_clip(saved_clip);
+
+        let new_rect = Rect::new(lx, footer_y, m.px(84), btn_h);
+        self.button(
+            r,
+            new_rect,
+            "+ New",
+            ButtonKind::Secondary,
+            FontRole::BodySemibold,
+            Action::NewServer,
+        );
+        let rm_rect = Rect::new(new_rect.right() + m.px(8), footer_y, m.px(92), btn_h);
+        if self.selected_server.is_some() {
+            self.button(
+                r,
+                rm_rect,
+                "Remove",
+                ButtonKind::Secondary,
+                FontRole::BodySemibold,
+                Action::RemoveServer,
+            );
+        } else {
+            self.paint_disabled_button(r, rm_rect, "Remove", FontRole::BodySemibold);
+        }
+        let path_text = format!("Stored in {}", self.servers_path().display());
+        r.text(
+            &path_text,
+            Rect::new(lx, footer_y + btn_h + m.px(8), lw, m.px(16)),
+            FontRole::Mono,
+            theme::TEXT_MUTED,
+            Align::Left,
+        );
+        r.text(
+            "Click a row to edit; Join launches with --server/--port.",
+            Rect::new(lx, footer_y + btn_h + m.px(24), lw, m.px(16)),
+            FontRole::Caption,
+            theme::TEXT_MUTED,
+            Align::Left,
+        );
+
+        // ---- detail / form card -------------------------------------------
+        self.paint_card(r, detail);
+        let dx = detail.x + pad;
+        let dw = (detail.w - pad * 2).max(0);
+        let mut dy = detail.y + pad;
+        let title = match self.selected_server {
+            Some(i) if i < self.servers.len() => format!("EDIT SERVER  ·  {}", self.servers[i].name),
+            _ => "ADD SERVER".to_string(),
+        };
+        r.text(
+            &title,
+            Rect::new(dx, dy, dw, eyebrow_h),
+            FontRole::CaptionSemibold,
+            theme::ACCENT,
+            Align::Left,
+        );
+        dy += eyebrow_h + m.px(10);
+
+        let b = self.paint_labeled_input(
+            r,
+            dx,
+            dy,
+            dw,
+            "Name (optional — defaults to the address)",
+            Field::ServerName,
+            "Hypixel",
+        );
+        dy = b + m.px(8);
+        let port_w = m.px(112);
+        let addr_w = (dw - port_w - m.px(10)).max(m.px(80));
+        let b1 = self.paint_labeled_input(
+            r,
+            dx,
+            dy,
+            addr_w,
+            "Address (required)",
+            Field::ServerAddress,
+            "mc.hypixel.net",
+        );
+        let b2 = self.paint_labeled_input(
+            r,
+            dx + addr_w + m.px(10),
+            dy,
+            port_w,
+            "Port (optional)",
+            Field::ServerPort,
+            "25565",
+        );
+        dy = b1.max(b2) + m.px(8);
+        let b = self.paint_labeled_input(
+            r,
+            dx,
+            dy,
+            dw,
+            "Note (optional)",
+            Field::ServerNote,
+            "Hypixel Network",
+        );
+        dy = b + m.px(12);
+
+        let save_label = if self.selected_server.is_some() {
+            "Save changes"
+        } else {
+            "Add server"
+        };
+        let save_rect = Rect::new(dx, dy, m.px(124), m.px(32));
+        self.button(
+            r,
+            save_rect,
+            save_label,
+            ButtonKind::Primary,
+            FontRole::BodySemibold,
+            Action::SaveServer,
+        );
+        let clear_rect = Rect::new(save_rect.right() + m.px(8), dy, m.px(104), m.px(32));
+        self.button(
+            r,
+            clear_rect,
+            "Clear form",
+            ButtonKind::Secondary,
+            FontRole::BodySemibold,
+            Action::NewServer,
+        );
+        dy = save_rect.bottom() + m.px(12);
+
+        if let Some(err) = self.servers_error.clone() {
+            let h = r.text_block(
+                &err,
+                Rect::new(dx, dy, dw, (detail.bottom() - pad - dy).min(m.px(44)).max(0)),
+                FontRole::Caption,
+                theme::DANGER,
+            );
+            dy += h + m.px(6);
+        }
+        let hint = "Join appends quickplay args to Minecraft 1.8.9 Main: --server <address> --port <port> (blank port = 25565). The game still needs to be installed in .minecraft; Play/Join validate the version manifest.";
+        if dy + m.px(16) <= detail.bottom() - pad {
+            r.text_block(
+                hint,
+                Rect::new(dx, dy, dw, (detail.bottom() - pad - dy).max(0)),
+                FontRole::Caption,
+                theme::TEXT_MUTED,
+            );
+        }
+    }
+
+    fn paint_accounts_drawer(&mut self, r: &mut Renderer, l: &Layout) {
+        let m = l.m;
+        let drawer_w = m.px(DRAWER_W).min(l.w);
+        let top = l.top_bar.bottom();
+        let drawer = Rect::new(l.w - drawer_w, top, drawer_w, (l.h - top).max(0));
+        if drawer.h <= 0 {
+            return;
+        }
+        // Dismiss region: content/rail left of the drawer (top bar stays live for the chip).
+        self.register(Rect::new(0, top, drawer.x, drawer.h), Action::DrawerDismiss);
+        r.fill_rect(drawer, theme::PANEL);
+        r.line(drawer.x, drawer.y, drawer.x, drawer.bottom(), theme::BORDER);
+
+        let saved = r.push_clip(drawer);
+        let pad = m.px(16);
+        let x = drawer.x + pad;
+        let cw = (drawer.w - pad * 2).max(0);
+        let mut y = drawer.y + pad;
+
+        // Header.
+        let header_h = m.px(30);
+        r.text(
+            "Accounts",
+            Rect::new(x, y, (cw - m.px(36)).max(0), header_h),
+            FontRole::Heading,
+            theme::TEXT,
+            Align::Left,
+        );
+        let close = Rect::new(drawer.right() - pad - m.px(28), y + m.px(1), m.px(28), m.px(28));
+        self.button(
+            r,
+            close,
+            "x",
+            ButtonKind::Secondary,
+            FontRole::BodySemibold,
+            Action::CloseDrawer,
+        );
+        y += header_h + m.px(4);
+
+        // Source path / import note.
+        r.text(
+            "Read directly from Lunar accounts.json (no copy step):",
+            Rect::new(x, y, cw, m.px(16)),
+            FontRole::Caption,
+            theme::TEXT_DIM,
+            Align::Left,
+        );
+        y += m.px(17);
+        let path_text = self.accounts_path().display().to_string();
+        r.text(
+            &path_text,
+            Rect::new(x, y, cw, m.px(18)),
+            FontRole::Mono,
+            theme::TEXT_MUTED,
+            Align::Left,
+        );
+        y += m.px(18) + m.px(8);
+        r.line(x, y, x + cw, y, theme::BORDER);
+        y += m.px(8);
+
+        // Bottom-anchored geometry.
+        let footer_h = m.px(84);
+        let footer_y = drawer.bottom() - pad - footer_h;
+        let offline_h = m.px(156);
+        let offline_y = footer_y - m.px(8) - offline_h;
+        if offline_y > y {
+            r.line(x, offline_y, x + cw, offline_y, theme::BORDER);
+        }
+        let list_bottom = (offline_y - m.px(8)).max(y);
+        let rows_area = Rect::new(x, y, cw, (list_bottom - y).max(0));
+
+        // ---- account rows --------------------------------------------------
+        let saved_list = r.push_clip(rows_area);
+        let restart_h = if self.accounts_restart_note.is_some() {
+            m.px(46)
+        } else {
+            0
+        };
+        let rows_limit = (rows_area.bottom() - restart_h).max(rows_area.y);
+        let mut ly = rows_area.y;
+        let row_h = m.px(86);
+        if let Some(err) = self.accounts_error.clone() {
+            let h = r.text_block(
+                &err,
+                Rect::new(rows_area.x, ly, rows_area.w, (rows_limit - ly).min(m.px(56)).max(0)),
+                FontRole::Caption,
+                theme::WARNING,
+            );
+            ly += h + m.px(4);
+            if ly + m.px(16) <= rows_limit {
+                r.text_block(
+                    "Use offline mode below, or open Lunar Client once to sign in.",
+                    Rect::new(rows_area.x, ly, rows_area.w, (rows_limit - ly).max(0)),
+                    FontRole::Caption,
+                    theme::TEXT_MUTED,
+                );
+            }
+        } else if self.accounts.is_empty() {
+            r.text_block(
+                "No accounts in Lunar's accounts.json yet. Sign in with Lunar Client, then press Reload below.",
+                Rect::new(rows_area.x, ly, rows_area.w, (rows_limit - ly).max(0)),
+                FontRole::Caption,
+                theme::TEXT_MUTED,
+            );
+        } else {
+            let rows: Vec<(usize, AccountRow)> = self.accounts.iter().cloned().enumerate().collect();
+            let now = worker::unix_secs_now();
+            let mut drawn = 0usize;
+            for (i, row) in &rows {
+                if ly + row_h > rows_limit {
+                    break;
+                }
+                let card = Rect::new(rows_area.x, ly, rows_area.w, row_h - m.px(8));
+                let radius = m.px(theme::RADIUS_BUTTON);
+                r.fill_round_rect(card, radius, theme::RAISED);
+                r.stroke_round_rect(
+                    card,
+                    radius,
+                    if row.active { theme::ACCENT } else { theme::BORDER },
+                    1,
+                );
+                let ar = m.px(12);
+                let acx = card.x + m.px(14) + ar;
+                let acy = card.y + m.px(12) + ar;
+                r.fill_circle(acx, acy, ar, if row.active { theme::ACCENT } else { theme::HOVER });
+                r.text(
+                    &row.avatar_glyph(),
+                    Rect::new(acx - ar, acy - ar, ar * 2, ar * 2),
+                    FontRole::CaptionSemibold,
+                    if row.active { theme::BG } else { theme::TEXT },
+                    Align::Center,
+                );
+                let name_x = acx + ar + m.px(10);
+                let use_w = m.px(56);
+                let use_h = m.px(26);
+                let use_rect = Rect::new(card.right() - m.px(10) - use_w, card.y + m.px(9), use_w, use_h);
+                let name_w = (use_rect.x - m.px(8) - name_x).max(0);
+                r.text(
+                    &row.display_name,
+                    Rect::new(name_x, card.y + m.px(8), name_w, m.px(22)),
+                    FontRole::BodySemibold,
+                    theme::TEXT,
+                    Align::Left,
+                );
+                r.text(
+                    &row.type_line(),
+                    Rect::new(name_x, card.y + m.px(29), name_w, m.px(16)),
+                    FontRole::Caption,
+                    if row.active { theme::SUCCESS } else { theme::TEXT_DIM },
+                    Align::Left,
+                );
+                self.button(
+                    r,
+                    use_rect,
+                    "Use",
+                    if row.active { ButtonKind::Secondary } else { ButtonKind::Primary },
+                    FontRole::CaptionSemibold,
+                    Action::UseAccount(*i),
+                );
+                let (exp_text, exp_state) = accounts::expiry_text(row.expiry_unix, now);
+                let exp_color = match exp_state {
+                    ExpiryState::Valid => theme::SUCCESS,
+                    ExpiryState::Expiring => theme::WARNING,
+                    ExpiryState::Expired => theme::DANGER,
+                    ExpiryState::Unknown => theme::TEXT_MUTED,
+                };
+                let refreshing_this = self.refreshing.as_deref() == Some(row.local_id.as_str());
+                let refresh_w = if refreshing_this { m.px(96) } else { m.px(66) };
+                let refresh_h = m.px(22);
+                let refresh_rect = Rect::new(
+                    card.right() - m.px(10) - refresh_w,
+                    card.bottom() - refresh_h - m.px(9),
+                    refresh_w,
+                    refresh_h,
+                );
+                let exp_w = (refresh_rect.x - m.px(8) - name_x).max(0);
+                r.text(
+                    &exp_text,
+                    Rect::new(name_x, card.y + m.px(50), exp_w, m.px(18)),
+                    FontRole::Caption,
+                    exp_color,
+                    Align::Left,
+                );
+                if refreshing_this {
+                    self.paint_disabled_button(r, refresh_rect, "Refreshing…", FontRole::CaptionSemibold);
+                } else if row.has_refresh_token {
+                    self.button(
+                        r,
+                        refresh_rect,
+                        "Refresh",
+                        ButtonKind::Secondary,
+                        FontRole::CaptionSemibold,
+                        Action::RefreshAccount(*i),
+                    );
+                } else {
+                    r.text(
+                        "no refresh token",
+                        Rect::new(refresh_rect.x, refresh_rect.y, refresh_rect.w, refresh_rect.h),
+                        FontRole::Caption,
+                        theme::TEXT_MUTED,
+                        Align::Center,
+                    );
+                }
+                ly += row_h;
+                drawn += 1;
+            }
+            if drawn < rows.len() && ly + m.px(18) <= rows_limit {
+                r.text(
+                    &format!("+{} more account(s) not shown", rows.len() - drawn),
+                    Rect::new(rows_area.x, ly, rows_area.w, m.px(18)),
+                    FontRole::Caption,
+                    theme::TEXT_MUTED,
+                    Align::Left,
+                );
+                ly += m.px(20);
+            }
+        }
+        // Refresh progress/result lines.
+        for line in self.refresh_lines.clone() {
+            if ly + m.px(16) > rows_limit {
+                break;
+            }
+            r.text(
+                &line,
+                Rect::new(rows_area.x, ly, rows_area.w, m.px(16)),
+                FontRole::Caption,
+                theme::TEXT_DIM,
+                Align::Left,
+            );
+            ly += m.px(16);
+        }
+        // Restart-Lunar warning (reserved strip at the bottom of the list area).
+        if let Some(note) = self.accounts_restart_note.clone() {
+            let note_y = rows_limit + m.px(4);
+            let note_h = (rows_area.bottom() - note_y).max(0);
+            if note_h > m.px(10) {
+                r.text_block(
+                    &note,
+                    Rect::new(rows_area.x, note_y, rows_area.w, note_h),
+                    FontRole::Caption,
+                    theme::WARNING,
+                );
+            }
+        }
+        r.pop_clip(saved_list);
+
+        // ---- offline mode --------------------------------------------------
+        let mut oy = offline_y + m.px(10);
+        r.text(
+            "OFFLINE MODE",
+            Rect::new(x, oy, cw / 2, m.px(16)),
+            FontRole::CaptionSemibold,
+            theme::ACCENT,
+            Align::Left,
+        );
+        let mode_text = format!("active: {}", self.account_summary());
+        let mode_w = r.text_width(&mode_text, FontRole::Caption);
+        let offline_active = self.config.account.mode.trim().eq_ignore_ascii_case("offline");
+        r.text(
+            &mode_text,
+            Rect::new(x + cw - mode_w - m.px(2), oy, mode_w + m.px(4), m.px(16)),
+            FontRole::Caption,
+            if offline_active {
+                theme::SUCCESS
+            } else {
+                theme::TEXT_MUTED
+            },
+            Align::Right,
+        );
+        oy += m.px(20);
+        let obw = m.px(104);
+        let obh = m.px(32);
+        let ob_rect = Rect::new(x + cw - obw, oy, obw, obh);
+        let input_rect = Rect::new(x, oy, (cw - obw - m.px(8)).max(m.px(80)), obh);
+        self.paint_input_field(r, input_rect, Field::OfflineName, "Player", FontRole::Body);
+        self.button(
+            r,
+            ob_rect,
+            "Use offline",
+            if offline_active {
+                ButtonKind::Secondary
+            } else {
+                ButtonKind::Primary
+            },
+            FontRole::BodySemibold,
+            Action::UseOffline,
+        );
+        oy += obh + m.px(8);
+        r.text(
+            "1–16 characters, stored in launcher.json. Pick any Lunar account above to switch back online.",
+            Rect::new(x, oy, cw, m.px(16)),
+            FontRole::Caption,
+            theme::TEXT_MUTED,
+            Align::Left,
+        );
+        oy += m.px(16) + m.px(6);
+        if let Some((tone, note)) = self.accounts_notice.clone() {
+            let max_h = (footer_y - m.px(4) - oy).max(0);
+            if max_h > m.px(12) {
+                r.text_block(
+                    &note,
+                    Rect::new(x, oy, cw, max_h),
+                    FontRole::Caption,
+                    tone_color(tone),
+                );
+            }
+        }
+
+        // ---- footer --------------------------------------------------------
+        let reload_rect = Rect::new(x, footer_y, m.px(92), m.px(28));
+        self.button(
+            r,
+            reload_rect,
+            "Reload",
+            ButtonKind::Secondary,
+            FontRole::CaptionSemibold,
+            Action::ReloadAccounts,
+        );
+        let mode_caption = if offline_active {
+            "offline mode — Lunar files untouched"
+        } else {
+            "Lunar-backed accounts"
+        };
+        let mcw = r.text_width(mode_caption, FontRole::Caption);
+        r.text(
+            mode_caption,
+            Rect::new(x + cw - mcw - m.px(2), footer_y, mcw + m.px(4), m.px(28)),
+            FontRole::Caption,
+            theme::TEXT_MUTED,
+            Align::Right,
+        );
+        let notes = [
+            "Use: switches Lunar's active account, keeps backup.",
+            "Refresh: rotates tokens on a worker; saves on success.",
+            "Read-only otherwise; no token material is ever shown.",
+        ];
+        let mut ny = footer_y + m.px(28) + m.px(6);
+        for line in notes {
+            r.text(
+                line,
+                Rect::new(x, ny, cw, m.px(14)),
+                FontRole::Caption,
+                theme::TEXT_MUTED,
+                Align::Left,
+            );
+            ny += m.px(14);
+        }
+        r.pop_clip(saved);
     }
 
     fn paint_settings(&mut self, r: &mut Renderer, l: &Layout) {
@@ -1942,7 +3727,7 @@ impl App {
         let row_h = m.px(36);
         let eyebrow_h = m.px(16);
         let hint_h = m.px(18);
-        let game_h = pad + eyebrow_h + m.px(6) + row_h * 3 + m.px(2) + hint_h + m.px(14);
+        let game_h = pad + eyebrow_h + m.px(6) + row_h * 4 + m.px(2) + hint_h + m.px(14);
         let game = Rect::new(inner.x, y, inner.w, game_h);
         self.paint_card(r, game);
         let gx = game.x + pad;
@@ -2008,18 +3793,57 @@ impl App {
         );
         gy += row_h;
 
-        // Row 3: version / profile.
+        // Row 3: version picker (installed versions under .minecraft\versions).
         let row3 = Rect::new(gx, gy, gw, row_h);
         r.text(
-            "Version / profile",
+            "Version",
             Rect::new(row3.x, row3.y, m.px(200), row_h),
             FontRole::Body,
             theme::TEXT_DIM,
             Align::Left,
         );
+        let ver_step = m.px(34);
+        let ver_val_w = m.px(220);
+        let ver_plus = Rect::new(row3.right() - ver_step, row3.y + (row_h - ver_step) / 2, ver_step, ver_step);
+        let ver_minus = Rect::new(
+            ver_plus.x - m.px(6) - ver_val_w - m.px(6) - ver_step,
+            ver_plus.y,
+            ver_step,
+            ver_step,
+        );
+        let ver_value = Rect::new(ver_minus.right() + m.px(6), row3.y, ver_val_w, row_h);
+        let ver_installed = self.installed_versions.iter().any(|v| v == &version);
+        let can_cycle = self.versions.len() > 1;
+        self.stepper_button(r, ver_minus, "<", Action::VersionPrev, can_cycle);
         r.text(
-            &format!("{version}  ·  {profile}"),
-            Rect::new(val_x, row3.y, row3.right() - val_x, row_h),
+            &format!(
+                "{version}{}",
+                if ver_installed { "" } else { "  (not installed)" }
+            ),
+            ver_value,
+            if ver_installed {
+                FontRole::BodySemibold
+            } else {
+                FontRole::Body
+            },
+            if ver_installed { theme::TEXT } else { theme::WARNING },
+            Align::Center,
+        );
+        self.stepper_button(r, ver_plus, ">", Action::VersionNext, can_cycle);
+        gy += row_h;
+
+        // Row 4: launcher profile (metadata; picked on the Profiles tab).
+        let row4 = Rect::new(gx, gy, gw, row_h);
+        r.text(
+            "Profile",
+            Rect::new(row4.x, row4.y, m.px(200), row_h),
+            FontRole::Body,
+            theme::TEXT_DIM,
+            Align::Left,
+        );
+        r.text(
+            &profile,
+            Rect::new(val_x, row4.y, row4.right() - val_x, row_h),
             FontRole::BodySemibold,
             theme::TEXT,
             Align::Right,
@@ -2032,7 +3856,8 @@ impl App {
         };
         r.text(
             &format!(
-                "Steps of {MEMORY_STEP_MB} MB ({MEMORY_MIN_MB}–{MEMORY_MAX_MB}). Lunar launcher.json allocatedMemory: {lunar_mem_text} (read-only default)."
+                "Steps of {MEMORY_STEP_MB} MB ({MEMORY_MIN_MB}–{MEMORY_MAX_MB}). Lunar allocatedMemory: {lunar_mem_text}. Installed versions: {}.",
+                self.installed_versions.len()
             ),
             Rect::new(gx, gy, gw, hint_h),
             FontRole::Caption,
@@ -2399,9 +4224,12 @@ mod tests {
             assert!(!s.label().is_empty());
             assert!(!s.subtitle().is_empty());
         }
-        assert!(Screen::Profiles.placeholder_bullets().len() >= 3);
-        assert!(Screen::Servers.placeholder_bullets().len() >= 3);
-        assert!(Screen::Logs.placeholder_bullets().len() >= 3);
+        assert_eq!(Field::OfflineName.next(), Field::OfflineName);
+        assert_eq!(Field::ServerName.next(), Field::ServerAddress);
+        assert_eq!(Field::ServerAddress.next(), Field::ServerPort);
+        assert_eq!(Field::ServerPort.next(), Field::ServerNote);
+        assert_eq!(Field::ServerNote.next(), Field::ServerName);
+        assert_eq!(Field::OfflineName.max_len(), 16);
     }
 
     #[test]
@@ -2887,6 +4715,15 @@ mod tests {
             app.screen = screen;
             app.paint(&mut r, 1120, 720);
         }
+        // Version dropdown open on Home.
+        app.screen = Screen::Home;
+        app.perform(Action::VersionChip);
+        app.paint(&mut r, 1120, 720);
+        app.perform(Action::DismissVersionMenu);
+        // Accounts drawer open on Home.
+        app.perform(Action::AccountChip);
+        app.paint(&mut r, 1120, 720);
+        app.perform(Action::DrawerDismiss);
         // Empty Logs tab paints its hint.
         let (_root2, _paths2, mut empty) = fresh_app("paint-empty");
         empty.screen = Screen::Logs;
@@ -2930,5 +4767,603 @@ mod tests {
         assert!(app.logs.iter().any(|e| e.text.contains("version manifest not found")));
         assert!(!paths.lunar_dir.exists(), "no writes under .lunarclient");
         assert!(paths.logs_dir.is_dir(), "launcher log directory created");
+    }
+
+    // -----------------------------------------------------------------------
+    // Day 4: accounts drawer, profiles, servers, version picker
+    // -----------------------------------------------------------------------
+
+    const LOCAL_A: &str = "aaaa0000000000000000000000000001";
+    const LOCAL_B: &str = "bbbb0000000000000000000000000002";
+    const UUID_A: &str = "a125a7904a344c52be4ef104e3ea6d6e";
+    const UUID_B: &str = "b125a7904a344c52be4ef104e3ea6d6f";
+    const SECRET_TOKEN: &str = "opaque-access-token-DO-NOT-SHOW";
+
+    fn lunar_accounts_path(paths: &ConfigPaths) -> PathBuf {
+        ojbs_accounts::lunar::accounts_path(&paths.lunar_dir)
+    }
+
+    fn write_accounts_fixture(paths: &ConfigPaths, active: Option<&str>, alpha_expiry: &str, beta_expiry: &str) {
+        let path = lunar_accounts_path(paths);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut root = serde_json::json!({
+            "accounts": {
+                LOCAL_A: {
+                    "accessToken": SECRET_TOKEN,
+                    "accessTokenExpiresAt": alpha_expiry,
+                    "localId": LOCAL_A,
+                    "refreshToken": "rt-alpha-SECRET",
+                    "minecraftProfile": { "id": UUID_A, "name": "Alpha" },
+                    "type": "Xbox",
+                    "username": "Alpha"
+                },
+                LOCAL_B: {
+                    "accessToken": SECRET_TOKEN,
+                    "accessTokenExpiresAt": beta_expiry,
+                    "localId": LOCAL_B,
+                    "refreshToken": "rt-beta-SECRET",
+                    "minecraftProfile": { "id": UUID_B, "name": "Beta" },
+                    "type": "Xbox",
+                    "username": "Beta"
+                }
+            }
+        });
+        if let Some(id) = active {
+            root["activeAccountLocalId"] = serde_json::Value::String(id.to_string());
+        }
+        std::fs::write(&path, serde_json::to_vec_pretty(&root).unwrap()).unwrap();
+    }
+
+    fn index_of(app: &App, local_id: &str) -> usize {
+        app.accounts
+            .iter()
+            .position(|r| r.local_id == local_id)
+            .expect("account row present")
+    }
+
+    #[test]
+    fn accounts_drawer_lists_rows_switches_active_and_warns_about_running_lunar() {
+        let root = TempRoot::new("drawer-switch");
+        let paths = test_paths(&root.0);
+        let far_future = "2099-01-01T00:00:00.000Z";
+        let expired = "2000-01-01T00:00:00.000Z";
+        write_accounts_fixture(&paths, Some(LOCAL_A), far_future, expired);
+        std::fs::write(
+            paths.lunar_dir.join("running-instances.json"),
+            br#"[{"pid": 4321}]"#,
+        )
+        .unwrap();
+        let cfg = GuiConfig::load(&paths.own, &paths.lunar_settings);
+        let mut app = App::new(cfg, paths.clone());
+
+        // Read-only startup load: active row first, expiry mapped, no token material.
+        assert_eq!(app.accounts.len(), 2);
+        assert_eq!(app.accounts[0].local_id, LOCAL_A);
+        assert_eq!(app.active_account_label(), "Alpha");
+        assert_eq!(app.accounts[1].local_id, LOCAL_B);
+        assert_eq!(app.accounts[1].expiry_unix, Some(946_684_800));
+        let dump = format!("{:?}{:?}", app.accounts, app.accounts_notice);
+        assert!(!dump.contains("SECRET"), "drawer rows never hold tokens: {dump}");
+
+        // Chip toggles the overlay drawer; Escape closes it.
+        app.perform(Action::AccountChip);
+        assert!(app.drawer_open);
+        assert!(app.on_key_down(0x1B));
+        assert!(!app.drawer_open);
+
+        // Use on the non-active account rewrites Lunar with backup + saves our mode.
+        app.perform(Action::AccountChip);
+        let account_file = lunar_accounts_path(&paths);
+        let original = std::fs::read(&account_file).unwrap();
+        let idx_b = index_of(&app, LOCAL_B);
+        app.perform(Action::UseAccount(idx_b));
+        assert_eq!(app.config.account.mode, "lunar");
+        assert_eq!(
+            GuiConfig::load(&paths.own, &paths.lunar_settings).account.mode,
+            "lunar"
+        );
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&account_file).unwrap()).unwrap();
+        assert_eq!(saved["activeAccountLocalId"], LOCAL_B);
+        assert_eq!(
+            std::fs::read(paths.lunar_dir.join("settings").join("game").join("accounts.json.ojbs.bak")).unwrap(),
+            original,
+            "store keeps its .ojbs.bak backup"
+        );
+        assert_eq!(app.active_account_label(), "Beta");
+        let (tone, notice) = app.accounts_notice.clone().unwrap();
+        assert_eq!(tone, Tone::Ok);
+        assert!(notice.contains("Active account set to Beta"), "{notice}");
+        let restart = app.accounts_restart_note.clone().unwrap();
+        assert!(restart.contains("4321") && restart.contains("Restart Lunar"), "{restart}");
+        assert!(!format!("{notice}{restart}").contains("SECRET"));
+        // Rows reloaded: Beta is now the active row.
+        assert_eq!(app.accounts[0].local_id, LOCAL_B);
+        assert!(app.accounts[0].active);
+
+        // Offline mode then Use on the active account switches back without rewriting Lunar.
+        app.perform(Action::FocusField(Field::OfflineName));
+        app.offline_input = "Steve".to_string();
+        app.perform(Action::UseOffline);
+        assert_eq!(app.config.account.mode, "offline");
+        assert_eq!(app.active_account_label(), "Steve");
+        let before = std::fs::read(&account_file).unwrap();
+        let idx_active = index_of(&app, LOCAL_B);
+        app.perform(Action::UseAccount(idx_active));
+        assert_eq!(app.config.account.mode, "lunar");
+        assert_eq!(std::fs::read(&account_file).unwrap(), before, "already-active click is a no-op write");
+        let (_, notice) = app.accounts_notice.clone().unwrap();
+        assert!(notice.contains("Active account set to Beta"), "{notice}");
+        assert!(!notice.contains("backup kept"));
+
+        // Closing the drawer clears the restart warning and unfocuses the offline field.
+        app.perform(Action::FocusField(Field::OfflineName));
+        app.perform(Action::CloseDrawer);
+        assert!(!app.drawer_open);
+        assert!(app.accounts_restart_note.is_none());
+        assert_eq!(app.focus, None);
+    }
+
+    #[test]
+    fn accounts_drawer_offline_field_typing_validation_and_persistence() {
+        let root = TempRoot::new("drawer-offline");
+        let paths = test_paths(&root.0);
+        let cfg = GuiConfig::load(&paths.own, &paths.lunar_settings);
+        let mut app = App::new(cfg, paths.clone());
+        assert!(!paths.lunar_dir.exists(), "no Lunar dir created by startup");
+        app.perform(Action::AccountChip);
+        assert!(app.accounts_error.is_some(), "missing Lunar store explained in drawer");
+
+        app.perform(Action::FocusField(Field::OfflineName));
+        assert_eq!(app.cursor_style(), CursorStyle::Arrow, "no hover yet");
+        // Clear "Player" with backspaces, then type a new name; control chars ignored.
+        for _ in 0..6 {
+            assert!(app.on_key_down(0x08));
+        }
+        assert_eq!(app.offline_input, "");
+        assert!(!app.on_char(0x0D), "control characters are rejected");
+        for ch in "Notch".chars() {
+            assert!(app.on_char(ch as u32));
+        }
+        assert_eq!(app.offline_input, "Notch");
+        // Field caps at 16 characters.
+        app.offline_input.clear();
+        for _ in 0..20 {
+            app.on_char('a' as u32);
+        }
+        assert_eq!(app.offline_input.len(), 16);
+
+        // Invalid names never switch the mode and never write Lunar files.
+        app.offline_input = "   ".to_string();
+        app.perform(Action::UseOffline);
+        assert_eq!(app.config.account.mode, "lunar");
+        let (tone, notice) = app.accounts_notice.clone().unwrap();
+        assert_eq!(tone, Tone::Error);
+        assert!(notice.contains("1-16 characters"), "{notice}");
+
+        // Valid name switches to offline, persists in launcher.json only.
+        app.perform(Action::FocusField(Field::OfflineName));
+        app.offline_input.clear();
+        for ch in "Steve".chars() {
+            app.on_char(ch as u32);
+        }
+        app.perform(Action::UseOffline);
+        assert_eq!(app.config.account.mode, "offline");
+        assert_eq!(app.config.account.offline_name, "Steve");
+        assert_eq!(app.active_account_label(), "Steve");
+        let saved = GuiConfig::load(&paths.own, &paths.lunar_settings);
+        assert_eq!(saved.account.mode, "offline");
+        assert_eq!(saved.account.offline_name, "Steve");
+        assert!(!paths.lunar_dir.exists(), "offline mode never creates .lunarclient");
+        assert_eq!(app.accounts_notice.as_ref().unwrap().0, Tone::Ok);
+        let dump = format!("{:?}", app.accounts_notice);
+        assert!(!dump.contains("SECRET"));
+    }
+
+    #[test]
+    fn refresh_action_queues_worker_refuses_parallel_and_applies_events() {
+        let root = TempRoot::new("drawer-refresh");
+        let paths = test_paths(&root.0);
+        let far_future = "2099-01-01T00:00:00.000Z";
+        let soon = ojbs_accounts::jwt::format_iso8601(worker::unix_secs_now() + 120);
+        write_accounts_fixture(&paths, Some(LOCAL_A), &soon, far_future);
+        let cfg = GuiConfig::load(&paths.own, &paths.lunar_settings);
+        let mut app = App::new(cfg, paths.clone());
+        app.perform(Action::AccountChip);
+
+        let idx_a = index_of(&app, LOCAL_A);
+        app.perform(Action::RefreshAccount(idx_a));
+        assert_eq!(app.refreshing.as_deref(), Some(LOCAL_A));
+        let ops = app.take_external();
+        match ops.as_slice() {
+            [External::StartRefresh { accounts_path, local_id }] => {
+                assert_eq!(accounts_path, &lunar_accounts_path(&paths));
+                assert_eq!(local_id, LOCAL_A);
+            }
+            other => panic!("expected StartRefresh, got {other:?}"),
+        }
+        assert_eq!(app.accounts_notice.as_ref().unwrap().0, Tone::Info);
+
+        // A second click while refreshing is refused without queueing another worker.
+        let idx_b = index_of(&app, LOCAL_B);
+        app.perform(Action::RefreshAccount(idx_b));
+        assert_eq!(app.accounts_notice.as_ref().unwrap().0, Tone::Warn);
+        assert!(app.take_external().is_empty());
+        assert_eq!(app.refreshing.as_deref(), Some(LOCAL_A));
+
+        // Progress line lands in drawer lines + launcher log.
+        app.handle_refresh_event(RefreshEvent::Progress(
+            "accounts: refreshing token for Alpha…".to_string(),
+        ));
+        assert_eq!(app.refresh_lines.len(), 1);
+        assert!(app.logs.iter().any(|e| e.text.contains("accounts: refreshing token for Alpha")));
+
+        // Simulate the offline refresh store update, then deliver Done.
+        let account_path = lunar_accounts_path(&paths);
+        let outcome = accounts::refresh_account_at(&account_path, LOCAL_A, true, worker::unix_secs_now(), &mut |rt| {
+            assert_eq!(rt, "rt-alpha-SECRET");
+            Ok(ojbs_accounts::auth::MinecraftProfile {
+                name: "Alpha".to_string(),
+                uuid: UUID_A.to_string(),
+                access_token: "e30.eyJleHAiOjQxMDI0NDQ4MDB9.sig".to_string(),
+                refresh_token: "rotated-refresh".to_string(),
+            })
+        })
+        .unwrap();
+        assert!(matches!(outcome, accounts::RefreshOutcome::Refreshed { .. }));
+        app.handle_refresh_event(RefreshEvent::Done {
+            local_id: LOCAL_A.to_string(),
+            ok: true,
+            message: "Refreshed token for Alpha; new expiry 2099-12-31 23:59 UTC.".to_string(),
+        });
+        assert_eq!(app.refreshing, None);
+        assert!(app.refresh.is_none());
+        let (tone, notice) = app.accounts_notice.clone().unwrap();
+        assert_eq!(tone, Tone::Ok);
+        assert!(notice.contains("Refreshed token for Alpha"), "{notice}");
+        assert_eq!(app.status_title, "Accounts");
+        assert_eq!(app.status_tone, Tone::Ok);
+        let alpha = app.accounts.iter().find(|r| r.local_id == LOCAL_A).unwrap();
+        assert_eq!(alpha.expiry_unix, Some(4_102_444_800));
+        assert!(accounts::expiry_text(alpha.expiry_unix, worker::unix_secs_now()).0.contains("valid until"));
+
+        // Accounts without a refresh token are refused before any worker starts.
+        let doc = serde_json::json!({
+            "activeAccountLocalId": LOCAL_A,
+            "accounts": {
+                LOCAL_A: {
+                    "accessToken": "opaque",
+                    "accessTokenExpiresAt": far_future,
+                    "localId": LOCAL_A,
+                    "refreshToken": "",
+                    "minecraftProfile": { "id": UUID_A, "name": "Alpha" },
+                    "type": "Xbox"
+                }
+            }
+        });
+        std::fs::write(&account_path, serde_json::to_vec(&doc).unwrap()).unwrap();
+        app.reload_accounts();
+        assert!(!app.accounts[0].has_refresh_token);
+        app.perform(Action::RefreshAccount(0));
+        assert_eq!(app.refreshing, None);
+        assert!(app.take_external().is_empty());
+        assert_eq!(app.accounts_notice.as_ref().unwrap().0, Tone::Error);
+        assert!(app.accounts_notice.as_ref().unwrap().1.contains("no refresh token"));
+    }
+
+    #[test]
+    fn profiles_tab_uses_profile_locally_and_opens_folder_without_writing_lunar() {
+        let root = TempRoot::new("profiles");
+        let paths = test_paths(&root.0);
+        let game = profiles::game_settings_dir(&paths.lunar_dir);
+        std::fs::create_dir_all(game.join("Default")).unwrap();
+        std::fs::create_dir_all(game.join("Arena PvP").join("mods")).unwrap();
+        let manager = game.join("profile_manager.json");
+        std::fs::write(
+            &manager,
+            serde_json::to_vec(&serde_json::json!([
+                {"name": "Default", "displayName": "Default", "default": true, "active": true, "iconName": "", "server": ""},
+                {"name": "Arena PvP", "displayName": "Arena PvP", "default": false, "active": false, "iconName": "crossed-swords", "server": ""}
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+        std::fs::write(game.join("Arena PvP").join("general.json"), br#"{"nametag":true,"chatHeight":true}"#).unwrap();
+        std::fs::write(
+            game.join("Arena PvP").join("mods.json"),
+            br#"{"version":44,"coreVersion":4,"FPS":{"enabled":true},"CPS":{"enabled":true},"UHC":{"enabled":false}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            game.join("Arena PvP").join("mods").join("FPS.json"),
+            br#"{"version":44,"coreVersion":4,"enabled":true}"#,
+        )
+        .unwrap();
+        let manager_before = std::fs::read(&manager).unwrap();
+
+        let cfg = GuiConfig::load(&paths.own, &paths.lunar_settings);
+        let mut app = App::new(cfg, paths.clone());
+        assert_eq!(app.profiles.len(), 2);
+        assert_eq!(app.selected_profile, Some(0));
+        assert!(app.profiles_error.is_none());
+
+        app.perform(Action::Nav(Screen::Profiles));
+        app.perform(Action::SelectProfile(1));
+        assert_eq!(app.selected_profile, Some(1));
+        let summary = app.profiles[1].clone();
+        assert_eq!(summary.entry.display_name, "Arena PvP");
+        assert_eq!(summary.entry.icon_name, "crossed-swords");
+        assert_eq!(summary.general_keys, 2);
+        assert_eq!((summary.mods_enabled, summary.mods_total, summary.mod_overrides), (2, 3, 1));
+
+        // Use in launcher writes only our launcher.json profileName.
+        app.perform(Action::UseProfile(1));
+        assert_eq!(app.config.profile_name, "Arena PvP");
+        let saved = GuiConfig::load(&paths.own, &paths.lunar_settings);
+        assert_eq!(saved.profile_name, "Arena PvP");
+        assert_eq!(std::fs::read(&manager).unwrap(), manager_before, "Lunar file untouched");
+        assert_eq!(app.status_tone, Tone::Ok);
+
+        // Open folder queues ShellExecuteW path when the folder exists.
+        app.perform(Action::OpenProfileFolder(1));
+        assert_eq!(
+            app.take_external(),
+            vec![External::OpenPath(game.join("Arena PvP"))]
+        );
+
+        // Missing folder -> error, nothing queued.
+        std::fs::remove_dir_all(game.join("Arena PvP")).unwrap();
+        app.perform(Action::OpenProfileFolder(1));
+        assert_eq!(app.status_tone, Tone::Error);
+        assert!(app.take_external().is_empty());
+
+        // Reload picks up a deleted profile_manager.json as an error state.
+        std::fs::remove_file(&manager).unwrap();
+        app.perform(Action::ReloadProfiles);
+        assert!(app.profiles.is_empty());
+        assert!(app.selected_profile.is_none());
+        assert!(app.profiles_error.is_some());
+        // Out-of-range actions are safe no-ops.
+        app.perform(Action::UseProfile(9));
+        assert_eq!(app.config.profile_name, "Arena PvP");
+    }
+
+    #[test]
+    fn servers_tab_crud_persists_and_join_passes_quickplay_args() {
+        let root = TempRoot::new("servers");
+        let paths = test_paths(&root.0);
+        let cfg = GuiConfig::load(&paths.own, &paths.lunar_settings);
+        let mut app = App::new(cfg, paths.clone());
+        let path = servers::servers_path(&paths.data_dir);
+        assert!(path.is_file(), "first run seeds servers.json");
+        assert_eq!(app.servers.len(), 2);
+        assert_eq!(app.selected_server, None);
+        assert!(!paths.lunar_dir.exists());
+
+        app.perform(Action::Nav(Screen::Servers));
+
+        // Add a new entry through the form + keyboard path.
+        app.perform(Action::NewServer);
+        assert_eq!(app.server_form, ServerForm::default());
+        app.perform(Action::FocusField(Field::ServerName));
+        for ch in "Local Test".chars() {
+            app.on_char(ch as u32);
+        }
+        assert!(app.on_key_down(0x09), "Tab moves to the next field");
+        assert_eq!(app.focus, Some(Field::ServerAddress));
+        for ch in "127.0.0.1".chars() {
+            app.on_char(ch as u32);
+        }
+        app.perform(Action::FocusField(Field::ServerPort));
+        for ch in "25567".chars() {
+            app.on_char(ch as u32);
+        }
+        app.perform(Action::SaveServer);
+        assert_eq!(app.servers.len(), 3);
+        assert_eq!(app.selected_server, Some(2));
+        assert_eq!(app.status_tone, Tone::Ok);
+        assert_eq!(app.focus, None, "saving clears focus");
+        let saved = servers::load_servers(&path);
+        assert_eq!(saved.entries.len(), 3);
+        assert_eq!(saved.entries[2].name, "Local Test");
+        assert_eq!(saved.entries[2].port, Some(25567));
+
+        // Invalid form is rejected without touching list or disk.
+        let before = std::fs::read(&path).unwrap();
+        app.perform(Action::NewServer);
+        app.server_form.address = "bad address".to_string();
+        app.perform(Action::SaveServer);
+        assert_eq!(app.status_tone, Tone::Error);
+        assert_eq!(app.servers.len(), 3);
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+
+        // Select + edit the default Hypixel row (set explicit port 25566) and save.
+        app.perform(Action::SelectServer(0));
+        assert_eq!(app.server_form.name, "Hypixel");
+        assert_eq!(app.server_form.address, "mc.hypixel.net");
+        assert_eq!(app.server_form.port, "");
+        app.perform(Action::FocusField(Field::ServerPort));
+        for ch in "25566".chars() {
+            app.on_char(ch as u32);
+        }
+        app.perform(Action::SaveServer);
+        assert_eq!(app.servers[0].port, Some(25566));
+        assert_eq!(servers::load_servers(&path).entries[0].port, Some(25566));
+
+        // Join launches with quickplay args appended to the worker job.
+        app.perform(Action::JoinServer(0));
+        assert!(app.launch_is_busy());
+        let ops = app.take_external();
+        match ops.as_slice() {
+            [External::StartLaunch(job)] => {
+                assert_eq!(
+                    job.extra_game_args,
+                    vec!["--server", "mc.hypixel.net", "--port", "25566"]
+                );
+                assert_eq!(job.config.account.mode, "lunar");
+            }
+            other => panic!("expected StartLaunch, got {other:?}"),
+        }
+        // Join while a launch is active is ignored.
+        app.perform(Action::JoinServer(1));
+        assert!(app.take_external().is_empty());
+        app.handle_worker_event(WorkerEvent::Cancelled { stage: Stage::Account });
+
+        // Remove the selected third row; persisted and selection cleared.
+        app.perform(Action::SelectServer(2));
+        app.perform(Action::RemoveServer);
+        assert_eq!(app.servers.len(), 2);
+        assert_eq!(app.selected_server, None);
+        assert_eq!(app.server_form, ServerForm::default());
+        assert_eq!(servers::load_servers(&path).entries.len(), 2);
+        // Removing with nothing selected is a no-op.
+        app.perform(Action::RemoveServer);
+        assert_eq!(app.servers.len(), 2);
+    }
+
+    #[test]
+    fn version_picker_lists_installed_dirs_selects_and_cycles_persisting_config() {
+        let root = TempRoot::new("versions");
+        let paths = test_paths(&root.0);
+        let mc = root.0.join("mc");
+        for id in ["1.8.9", "1.12.2"] {
+            let dir = mc.join("versions").join(id);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join(format!("{id}.json")), b"{}").unwrap();
+        }
+        std::fs::create_dir_all(mc.join("versions").join("no-json")).unwrap();
+
+        let cfg = GuiConfig::load(&paths.own, &paths.lunar_settings);
+        let mut app = App::new(cfg, paths.clone());
+        app.rescan_versions_from(&mc);
+        assert_eq!(app.installed_versions, vec!["1.8.9", "1.12.2"]);
+        assert_eq!(app.versions, vec!["1.8.9", "1.12.2"]);
+
+        // Home chip opens the dropdown; selecting updates config + launcher.json.
+        app.perform(Action::VersionChip);
+        assert!(app.version_menu_open);
+        app.perform(Action::SelectVersion(1));
+        assert!(!app.version_menu_open);
+        assert_eq!(app.config.version_id, "1.12.2");
+        assert_eq!(
+            GuiConfig::load(&paths.own, &paths.lunar_settings).version_id,
+            "1.12.2"
+        );
+        assert_eq!(app.status_tone, Tone::Ok);
+        assert_eq!(app.versions, vec!["1.8.9", "1.12.2"]);
+
+        // Settings stepper cycles with wrap-around; configured version stays listed even if
+        // it is not installed under .minecraft.
+        app.perform(Action::VersionNext);
+        assert_eq!(app.config.version_id, "1.8.9");
+        app.perform(Action::VersionPrev);
+        assert_eq!(app.config.version_id, "1.12.2");
+        app.perform(Action::DismissVersionMenu);
+        app.perform(Action::VersionChip);
+        app.perform(Action::DismissVersionMenu);
+        assert!(!app.version_menu_open);
+
+        app.config.version_id = "1.20.1".to_string();
+        app.rescan_versions();
+        assert_eq!(app.installed_versions, vec!["1.8.9", "1.12.2"]);
+        assert_eq!(app.versions, vec!["1.8.9", "1.12.2", "1.20.1"]);
+        // Selecting an out-of-range index is a safe no-op.
+        app.perform(Action::VersionChip);
+        app.perform(Action::SelectVersion(99));
+        assert_eq!(app.config.version_id, "1.20.1");
+
+        // Empty .minecraft still shows the configured default 1.8.9.
+        app.config.version_id = "1.8.9".to_string();
+        app.rescan_versions_from(&root.0.join("empty-mc"));
+        assert!(app.installed_versions.is_empty());
+        assert_eq!(app.versions, vec!["1.8.9"]);
+        assert!(app.installed_versions.iter().all(|v| v != "no-json"));
+    }
+
+    #[test]
+    fn paint_smoke_day4_with_fixtures_and_small_window() {
+        let root = TempRoot::new("paint-day4");
+        let paths = test_paths(&root.0);
+        write_accounts_fixture(&paths, Some(LOCAL_A), "2026-12-18T05:36:38.503Z", "2026-12-17T22:04:26.002Z");
+        let game = profiles::game_settings_dir(&paths.lunar_dir);
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::write(
+            game.join("profile_manager.json"),
+            serde_json::to_vec(&serde_json::json!([
+                {"name": "Default", "displayName": "Default", "default": true, "active": true},
+                {"name": "Arena PvP", "displayName": "Arena PvP", "iconName": "crossed-swords"}
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+        std::fs::create_dir_all(game.join("Arena PvP").join("mods")).unwrap();
+        std::fs::write(game.join("Arena PvP").join("mods.json"), br#"{"FPS":{"enabled":true}}"#).unwrap();
+        let cfg = GuiConfig::load(&paths.own, &paths.lunar_settings);
+        let mut app = App::new(cfg, paths.clone());
+
+        let Ok(mut r) = Renderer::new(1120, 720, 96) else {
+            return;
+        };
+        let Ok(mut small) = Renderer::new(940, 620, 96) else {
+            return;
+        };
+
+        // Drawer open with rows, notice, restart warning and offline typing.
+        app.perform(Action::AccountChip);
+        app.perform(Action::UseAccount(index_of(&app, LOCAL_B)));
+        app.accounts_restart_note = Some("Lunar Client is running (pid 4321). Restart Lunar for the new active account to take effect.".into());
+        app.perform(Action::FocusField(Field::OfflineName));
+        app.on_char('A' as u32);
+        app.load_servers_initial();
+        app.paint(&mut r, 1120, 720);
+        app.paint(&mut small, 940, 620);
+        // Hover over a drawer field gives the I-beam cursor via hit testing.
+        app.paint(&mut r, 1120, 720);
+        let field_hit = app
+            .hits
+            .iter()
+            .find(|h| matches!(h.action, Action::FocusField(Field::OfflineName)))
+            .map(|h| (h.rect.x + h.rect.w / 2, h.rect.y + h.rect.h / 2));
+        if let Some((x, y)) = field_hit {
+            app.on_mouse_move(x, y);
+            assert_eq!(app.cursor_style(), CursorStyle::IBeam);
+        }
+        app.perform(Action::CloseDrawer);
+
+        // Profiles with data, selected second profile.
+        app.perform(Action::Nav(Screen::Profiles));
+        app.perform(Action::SelectProfile(1));
+        app.paint(&mut r, 1120, 720);
+        app.paint(&mut small, 940, 620);
+
+        // Servers with data, selected row + form fields + error line.
+        app.perform(Action::Nav(Screen::Servers));
+        app.perform(Action::SelectServer(0));
+        app.servers_error = Some("example error line".into());
+        app.perform(Action::FocusField(Field::ServerAddress));
+        app.paint(&mut r, 1120, 720);
+        app.paint(&mut small, 940, 620);
+
+        // Empty states.
+        let (_root2, _paths2, mut empty) = fresh_app("paint-day4-empty");
+        for screen in [Screen::Profiles, Screen::Servers] {
+            empty.screen = screen;
+            empty.paint(&mut r, 1120, 720);
+            empty.paint(&mut small, 940, 620);
+        }
+        empty.perform(Action::AccountChip);
+        empty.paint(&mut r, 1120, 720);
+
+        // Home with version menu open and non-installed version current.
+        app.perform(Action::Nav(Screen::Home));
+        app.config.version_id = "1.20.1".into();
+        app.rescan_versions_from(&root.0.join("mc"));
+        app.perform(Action::VersionChip);
+        app.paint(&mut r, 1120, 720);
+        app.paint(&mut small, 940, 620);
+        // Settings with version row.
+        app.perform(Action::Nav(Screen::Settings));
+        app.paint(&mut r, 1120, 720);
+        app.paint(&mut small, 940, 620);
     }
 }

@@ -52,8 +52,8 @@ Binaries land in `target\release\ojbs-hud.exe`, `target\release\ojbs-accounts.ex
 `target\release\ojbs-cosmetics.exe`, `target\release\ojbs-decomp.exe` and
 `target\release\ojbs_agent.dll`.
 
-Test status at the time of writing: 252 tests pass (52 `ojbs-accounts`, 88 `ojbs-core`,
-8 `ojbs-cosmetics`, 17 `ojbs-decomp`, 15 `ojbs-hud`, 48 `ojbs-launch`, 24 `ojbs-agent`). Live-network auth code is
+Test status at the time of writing: 315 tests pass (52 `ojbs-accounts`, 90 `ojbs-core`,
+13 `ojbs-cosmetics`, 17 `ojbs-decomp`, 15 `ojbs-hud`, 101 `ojbs-launch`, 27 `ojbs-agent`). Live-network auth code is
 exercised only through unit tests for response parsing plus a negative test (synthetic token →
 clean error); no real account tokens were rotated during development. The launcher, the agent and
 the runtime hooks were smoke-tested against the real 1.8.9 jar and a default-package hook harness
@@ -282,7 +282,13 @@ here touches Lunar's authenticated account WebSocket.
   backoff, atomic save), `CosmeticCatalog` for Lunar's local `cosmetics.json`
   (`textures/assets/lunar/cosmetics.json`), and safe `lunar:` resource path resolution against
   `jit/assets/lunar-jit` then `textures/assets/lunar` (rejects traversal / foreign namespaces).
-- `ojbs-cosmetics`: ureq client (`fetch_outcome`), pure batch refresh (`refresh_many`) and CLI.
+- `ojbs-cosmetics`: ureq client (`fetch_outcome`), pure `AppearanceRefresher`/`refresh_many`
+  cycle logic with injectable fetch, and CLI. `ojbs-agent` embeds it for the `cosmetics=on`
+  worker: verified 1.8.9 JNI reads `pk.aq` (UUID; fallback `pk.aK()Ljava/util/UUID;`),
+  `adm.f` (`List<pk>` world players via `toArray()`, cap 32 + self, dedupe), `wn.bH`
+  (`GameProfile`); output snapshot `AppearanceSnapshot` in `ojbs-core::cosmetics` (all cached
+  users incl. negative `hasProfile:false` entries), atomic save/load, harness-verified offline
+  with a synthetic cache/catalog (3 users, resolved `localAsset` paths, second run 0 requests).
 - Live probe on this machine (2026-12-17): `3a870b6c-7b93-40e7-acb4-26f566360637` →
   `ThatKawaiiSam`, rank Developer, badge Trophy, 6 equipped cosmetics resolved through the local
   catalogue (cloak/bodywear image + pet/aura/companion GeckoLib). Local cache holds 267 of 5866
@@ -326,12 +332,22 @@ here touches Lunar's authenticated account WebSocket.
   lines with the resolved values.
 - `plan` prints the resolved command without spawning; `launch` spawns and waits.
 - `ojbs-launch-gui.exe` (bin `ojbs-launch-gui`) is the pure-Win32 (cached `windows 0.58`, no new
-  crates) launcher shell from the Day 1–2 slice: 1120×720 DIP dark window, DPI-aware,
-  double-buffered GDI, left rail (Home / Profiles / Servers / Logs / Settings bottom), Home
-  launch card + status strip, Settings with memory ±256 MB and folder shortcuts, persisted
-  `%APPDATA%\ojbs\launcher.json` (Lunar `settings\launcher.json` read-only defaults; Lunar
-  files never written). Day 3–4 wiring (launch worker/piped logs, accounts drawer, Profiles,
-  Servers) is still pending.
+  crates) launcher GUI: 1120×720 DIP dark window, DPI-aware, double-buffered GDI, left rail
+  (Home / Profiles / Servers / Logs / Settings bottom). Day 3–4 wiring is in: `gui/worker.rs`
+  (`GuiConfig` → `LaunchRequest`, shared `accounts_flow.rs` account/refresh logic, `build_plan`
+  log → Stage/Progress parsing, piped JVM spawn, stdout/stderr reader threads, 100 ms waiter,
+  cancel/Stop, launcher + game logs under `%APPDATA%\ojbs\logs`), Play state machine
+  Idle→Preparing→Launching→Running→Exited/Failed with progress bars, elapsed clock, failure card
+  (Copy info / Open logs / Retry), Logs tab (5k-line live buffer, All/Launcher/Game chips),
+  Accounts drawer (Lunar accounts list/Use/Refresh/offline name, no token display; `.ojbs.bak`
+  backup via `LunarStore`), Profiles tab (tolerant `profile_manager.json` + per-profile
+  general/controls/performance/mods summaries read-only, Use in launcher, Open folder), Servers
+  tab (`%APPDATA%\ojbs\servers.json` seed/add/edit/remove, quickplay `--server/--port`),
+  installed-version picker. Spawn prefers sibling `javaw.exe` + flags 0 (avoids Win11
+  `CREATE_NO_WINDOW` hiding LWJGL's window; falls back to `java.exe` + `CREATE_NO_WINDOW`).
+  `%APPDATA%\ojbs\launcher.json` persists settings; Lunar files are read-only defaults.
+  Remaining: accounts drawer scrolling beyond a screen of rows (`+N more`), tray icon, true
+  Hide after-launch (minimizes for now), live network refresh/GUI-launch test on dev machine.
 
 ## `ojbs-agent` — native JVMTI/JNI agent (v0.1)
 
@@ -353,6 +369,9 @@ here touches Lunar's authenticated account WebSocket.
 | `state=<file>` | Write a live `GameState` JSON snapshot every ~100 ms (atomic rename) from the tick hook; arms `tick` automatically. Fields: `in_game, x, y, z, yaw, pitch, dimension, health, food, saturation, xp_level, xp_total, xp_progress, armor, effects[{id,duration,amplifier}], fps, ping, server, world, day, memory_used_mb, memory_total_mb, updated_ms`. |
 | `apollo=<file>` | Write the live Apollo server-waypoint snapshot (`ApolloWaypoints`: Display/Show/Hide/Remove/Reset over `lunar:apollo`) atomically whenever a message changes it. |
 | `register=off` | Disable sending `REGISTER lunar:apollo\0apollo:json\0lunarclient:pm` + `PlayerHandshakeMessage` on join (outbound `MC\|Brand` or server `REGISTER`) (default on). |
+| `cosmetics=on\|off` | Route A appearance refresh worker (default off; `on` arms the tick hook). Every 20 ticks collects local + nearby player UUIDs (verified fields `pk.aq` UUID, `adm.f` player list cap 32, `wn.bH` profile check) into a bounded `sync_channel(1)`, refreshes the 60 s-cached public `/v1/user/{uuid}/appearance` metadata off-thread (max 4 requests, 429 backoff), saves cache + resolved snapshot atomically only on change. |
+| `appearance=<file>` | Resolved snapshot JSON output (default `%APPDATA%\ojbs\appearance-resolved.json` when `cosmetics=on`): `{version, updated_ms, lunar_root, users{uuid:{username, rank, badge, colors, has_profile, fetched_ms, stale, cosmetics[{id,name,category,image_url,catalog,local_asset}]}}}`. |
+| `appearance-cache=<file>` | Appearance cache JSON path (default `%APPDATA%\ojbs\appearance-cache.json`). |
 
 The class-file-load hook parses each inspected class with `ojbs-decomp` and counts
 seen/inspected/parsed/failed/dumped; `VMInit`/`VMDeath`/unload are logged.
