@@ -64,6 +64,20 @@ public final class Boot {
     private static Method setBorderMethod;
     private static Method setHighlightMethod;
     private static Method setLabelMethod;
+    // Apollo module wrappers: optional like the rest, an older helper leaves them null.
+    private static Method setHologramsMethod;
+    private static Method setMarkersMethod;
+    private static Method setNametagsMethod;
+    private static Method setGlowColorsMethod;
+    private static Method setLimbMasksMethod;
+    private static Method setEntityOverridesMethod;
+    private static Method setHeightLimitMethod;
+    private static Method setTntCountdownMethod;
+    private static Method setVignetteMethod;
+    private static Method setCooldownMethod;
+    private static Method setNotificationMethod;
+    private static Method setTitleMethod;
+    private static Method setTeamMembersMethod;
     private static Method onEntityRenderMethod;
     private static ClassLoader helperLoader;
     private static ClassLoader lunarLoader;
@@ -110,6 +124,30 @@ public final class Boot {
                 setCosmeticsPanelMethod = helper.getMethod("setCosmeticsPanel", String.class);
             } catch (Throwable missing) {
                 setCosmeticsPanelMethod = null;
+            }
+            // Apollo HUD wrappers: resolved one by one so an older OjbsHelper still boots.
+            try {
+                setCooldownMethod = helper.getMethod("setCooldown", String.class, long.class,
+                        int.class);
+            } catch (Throwable missing) {
+                setCooldownMethod = null;
+            }
+            try {
+                setNotificationMethod = helper.getMethod("setNotification", String.class,
+                        String.class, long.class);
+            } catch (Throwable missing) {
+                setNotificationMethod = null;
+            }
+            try {
+                setTitleMethod = helper.getMethod("setTitle", String.class, long.class,
+                        float.class);
+            } catch (Throwable missing) {
+                setTitleMethod = null;
+            }
+            try {
+                setTeamMembersMethod = helper.getMethod("setTeamMembers", String[].class);
+            } catch (Throwable missing) {
+                setTeamMembersMethod = null;
             }
             // Optional in-world renderer: define only when bytes were provided and resolvable.
             if (worldBytes != null && worldBytes.length > 0) {
@@ -168,6 +206,55 @@ public final class Boot {
                                 double.class, double.class, double.class, float.class);
                     } catch (Throwable missing) {
                         onEntityRenderMethod = null;
+                    }
+                    // Apollo world wrappers: optional one by one (see the family table).
+                    try {
+                        setHologramsMethod = world.getMethod("setHolograms", String[].class);
+                    } catch (Throwable missing) {
+                        setHologramsMethod = null;
+                    }
+                    try {
+                        setMarkersMethod = world.getMethod("setMarkers", String[].class);
+                    } catch (Throwable missing) {
+                        setMarkersMethod = null;
+                    }
+                    try {
+                        setNametagsMethod = world.getMethod("setNametags", String[].class);
+                    } catch (Throwable missing) {
+                        setNametagsMethod = null;
+                    }
+                    try {
+                        setGlowColorsMethod = world.getMethod("setGlowColors", String[].class);
+                    } catch (Throwable missing) {
+                        setGlowColorsMethod = null;
+                    }
+                    try {
+                        setLimbMasksMethod = world.getMethod("setLimbMasks", String[].class);
+                    } catch (Throwable missing) {
+                        setLimbMasksMethod = null;
+                    }
+                    try {
+                        setEntityOverridesMethod =
+                                world.getMethod("setEntityOverrides", String[].class);
+                    } catch (Throwable missing) {
+                        setEntityOverridesMethod = null;
+                    }
+                    try {
+                        setHeightLimitMethod =
+                                world.getMethod("setHeightLimit", int.class, String.class);
+                    } catch (Throwable missing) {
+                        setHeightLimitMethod = null;
+                    }
+                    try {
+                        setTntCountdownMethod =
+                                world.getMethod("setTntCountdown", String[].class);
+                    } catch (Throwable missing) {
+                        setTntCountdownMethod = null;
+                    }
+                    try {
+                        setVignetteMethod = world.getMethod("setVignette", float.class, int.class);
+                    } catch (Throwable missing) {
+                        setVignetteMethod = null;
                     }
                 }
             }
@@ -401,6 +488,233 @@ public final class Boot {
         } catch (Throwable t) {
             logWorldCallFailure("setLabel", t);
             return false;
+        }
+    }
+
+    // ---- Apollo module wrappers ----------------------------------------------------------
+    // The agent caches these by name+descriptor (family table in ojbs-agent render.rs).
+    // Each is optional: an older embedded helper leaves the Method null and the wrapper
+    // answers false (or does nothing), so the family is skipped once and never retried.
+
+    /** Replaces the hologram set; forwards to {@code OjbsWorld.setHolograms}. */
+    public static boolean setHolograms(String[] entries) {
+        if (!ready) {
+            return false;
+        }
+        try {
+            Method method = setHologramsMethod;
+            if (method == null) {
+                return false;
+            }
+            method.invoke(null, (Object) entries);
+            return true;
+        } catch (Throwable t) {
+            logWorldCallFailure("setHolograms", t);
+            return false;
+        }
+    }
+
+    /** Replaces the marker billboards; forwards to {@code OjbsWorld.setMarkers}. */
+    public static boolean setMarkers(String[] entries) {
+        if (!ready) {
+            return false;
+        }
+        try {
+            Method method = setMarkersMethod;
+            if (method == null) {
+                return false;
+            }
+            method.invoke(null, (Object) entries);
+            return true;
+        } catch (Throwable t) {
+            logWorldCallFailure("setMarkers", t);
+            return false;
+        }
+    }
+
+    /** Replaces the nametags; forwards to {@code OjbsWorld.setNametags}. */
+    public static boolean setNametags(String[] entries) {
+        if (!ready) {
+            return false;
+        }
+        try {
+            Method method = setNametagsMethod;
+            if (method == null) {
+                return false;
+            }
+            method.invoke(null, (Object) entries);
+            return true;
+        } catch (Throwable t) {
+            logWorldCallFailure("setNametags", t);
+            return false;
+        }
+    }
+
+    /** Replaces the glow colours; forwards to {@code OjbsWorld.setGlowColors}. */
+    public static boolean setGlowColors(String[] entries) {
+        if (!ready) {
+            return false;
+        }
+        try {
+            Method method = setGlowColorsMethod;
+            if (method == null) {
+                return false;
+            }
+            method.invoke(null, (Object) entries);
+            return true;
+        } catch (Throwable t) {
+            logWorldCallFailure("setGlowColors", t);
+            return false;
+        }
+    }
+
+    /** Replaces the limb masks; forwards to {@code OjbsWorld.setLimbMasks}. */
+    public static boolean setLimbMasks(String[] entries) {
+        if (!ready) {
+            return false;
+        }
+        try {
+            Method method = setLimbMasksMethod;
+            if (method == null) {
+                return false;
+            }
+            method.invoke(null, (Object) entries);
+            return true;
+        } catch (Throwable t) {
+            logWorldCallFailure("setLimbMasks", t);
+            return false;
+        }
+    }
+
+    /** Replaces the per-entity overrides; forwards to {@code OjbsWorld.setEntityOverrides}. */
+    public static boolean setEntityOverrides(String[] entries) {
+        if (!ready) {
+            return false;
+        }
+        try {
+            Method method = setEntityOverridesMethod;
+            if (method == null) {
+                return false;
+            }
+            method.invoke(null, (Object) entries);
+            return true;
+        } catch (Throwable t) {
+            logWorldCallFailure("setEntityOverrides", t);
+            return false;
+        }
+    }
+
+    /** Sets (or clears, {@code Integer.MIN_VALUE}) the height limit plane and HUD box. */
+    public static boolean setHeightLimit(int limit, String displayName) {
+        if (!ready) {
+            return false;
+        }
+        try {
+            Method method = setHeightLimitMethod;
+            if (method == null) {
+                return false;
+            }
+            method.invoke(null, Integer.valueOf(limit), displayName);
+            return true;
+        } catch (Throwable t) {
+            logWorldCallFailure("setHeightLimit", t);
+            return false;
+        }
+    }
+
+    /** Replaces the TNT fuse countdowns; forwards to {@code OjbsWorld.setTntCountdown}. */
+    public static boolean setTntCountdown(String[] entries) {
+        if (!ready) {
+            return false;
+        }
+        try {
+            Method method = setTntCountdownMethod;
+            if (method == null) {
+                return false;
+            }
+            method.invoke(null, (Object) entries);
+            return true;
+        } catch (Throwable t) {
+            logWorldCallFailure("setTntCountdown", t);
+            return false;
+        }
+    }
+
+    /** Sets (or clears, opacity 0) the screen vignette; forwards to {@code OjbsWorld.setVignette}. */
+    public static boolean setVignette(float opacity, int color) {
+        if (!ready) {
+            return false;
+        }
+        try {
+            Method method = setVignetteMethod;
+            if (method == null) {
+                return false;
+            }
+            method.invoke(null, Float.valueOf(opacity), Integer.valueOf(color));
+            return true;
+        } catch (Throwable t) {
+            logWorldCallFailure("setVignette", t);
+            return false;
+        }
+    }
+
+    /** Adds/refreshes one cooldown bar (or removes it when the deadline passed). */
+    public static void setCooldown(String name, long endMillis, int color) {
+        if (!ready) {
+            return;
+        }
+        try {
+            Method method = setCooldownMethod;
+            if (method != null) {
+                method.invoke(null, name, Long.valueOf(endMillis), Integer.valueOf(color));
+            }
+        } catch (Throwable t) {
+            System.err.println("[ojbs-helper] Boot.setCooldown failed: " + t);
+        }
+    }
+
+    /** Pushes one notification card; forwards to {@code OjbsHelper.setNotification}. */
+    public static void setNotification(String title, String description, long endMillis) {
+        if (!ready) {
+            return;
+        }
+        try {
+            Method method = setNotificationMethod;
+            if (method != null) {
+                method.invoke(null, title, description, Long.valueOf(endMillis));
+            }
+        } catch (Throwable t) {
+            System.err.println("[ojbs-helper] Boot.setNotification failed: " + t);
+        }
+    }
+
+    /** Sets the centered title/subtitle; forwards to {@code OjbsHelper.setTitle}. */
+    public static void setTitle(String text, long endMillis, float scale) {
+        if (!ready) {
+            return;
+        }
+        try {
+            Method method = setTitleMethod;
+            if (method != null) {
+                method.invoke(null, text, Long.valueOf(endMillis), Float.valueOf(scale));
+            }
+        } catch (Throwable t) {
+            System.err.println("[ojbs-helper] Boot.setTitle failed: " + t);
+        }
+    }
+
+    /** Replaces the team roster; forwards to {@code OjbsHelper.setTeamMembers}. */
+    public static void setTeamMembers(String[] names) {
+        if (!ready) {
+            return;
+        }
+        try {
+            Method method = setTeamMembersMethod;
+            if (method != null) {
+                method.invoke(null, (Object) names);
+            }
+        } catch (Throwable t) {
+            System.err.println("[ojbs-helper] Boot.setTeamMembers failed: " + t);
         }
     }
 
