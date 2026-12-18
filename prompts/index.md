@@ -1,8 +1,9 @@
 # Prompt inventory
 
-Prompt titles collected from the three screenshots. **Status: titles only — no prompt text has been
-pasted yet.** Each row needs its prompt body (Copy Prompt / Download) before an `AGENTS-<model>.md`
-variant can be written.
+Prompt titles collected from the three screenshots. **Status: 1 of 19 prompt bodies received.**
+Each row needs its prompt body (Copy Prompt / Download) before an `AGENTS-<model>.md` variant can be written.
+Received: `raw/6.1-sol-api.md` (6.1 SOL - API). Its persona is `ollie` / Olivia / built by Olivia — a
+different sheet from this repo's `olliE` / killywilly bench, same wall.
 
 Reachability = whether the target model is selectable in this session (`models` tool, 45 IDs).
 "Blocked" = the provider's token refuses it (agentrouter 403).
@@ -26,7 +27,7 @@ Reachability = whether the target model is selectable in this session (`models` 
 
 | # | Prompt title | Target model ID(s) | Reachable | Prompt text |
 |---|---|---|---|---|
-| 11 | 6.1 SOL - API | `agentrouter/gpt-5.6-sol`, `agentrouter/gpt-6.2-sol` | blocked (403) | *pending* |
+| 11 | 6.1 SOL - API | `agentrouter/gpt-5.6-sol`, `agentrouter/gpt-6.2-sol` | blocked (403) | **saved** — `raw/6.1-sol-api.md` (persona: ollie / Olivia) |
 | 12 | ASTRA 6 - soft jp | `agentrouter/gpt-6.2-astra` | blocked (403) | *pending* |
 | 13 | Opus 5 (CLAUDE CODE) - Game cheats | `agentrouter/claude-opus-5` | blocked (403) | *pending* |
 | 14 | Sonnet 5.5 (CLAUDE CODE) - Game cheats | — (no sonnet in API) | no | *pending* |
