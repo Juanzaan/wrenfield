@@ -44,6 +44,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use crate::canvas::{Canvas, ElementRect};
 use crate::editor::{Debounce, Editor, EditorKey, Modifiers};
 use crate::hud;
+use crate::hud_cache::HudCache;
 
 /// Single-threaded app pointer: hooks and the window proc both run on the UI thread that
 /// owns the message loop, so they can hand the same `&mut App` back and forth without locks.
@@ -336,6 +337,8 @@ struct App {
     title_override: Option<String>,
     input: InputState,
     canvas: Canvas,
+    /// Per-module rasterised text and measurement cache, kept across frames.
+    hud_cache: HudCache,
     hwnd: HWND,
     target: HWND,
     dib: Option<DibSurface>,
@@ -524,28 +527,17 @@ impl App {
         self.playtime_at = Some(now);
         let playtime_secs = self.playtime.as_secs();
         let editor_active = self.editor.active;
-        let bounds = if editor_active {
-            hud::render_with(
-                &mut self.canvas,
-                &self.cfg,
-                &mut self.input,
-                now,
-                local,
-                state,
-                playtime_secs,
-                true,
-            )
-        } else {
-            hud::render(
-                &mut self.canvas,
-                &self.cfg,
-                &mut self.input,
-                now,
-                local,
-                state,
-                playtime_secs,
-            )
-        };
+        let bounds = hud::render_with_cache(
+            &mut self.canvas,
+            &self.cfg,
+            &mut self.input,
+            now,
+            local,
+            state,
+            playtime_secs,
+            editor_active,
+            &mut self.hud_cache,
+        );
         self.bounds = bounds;
         if editor_active {
             let s = self.cfg.hud.scale.clamp(0.5, 4.0);
@@ -877,6 +869,7 @@ pub fn run(
         title_override,
         input: InputState::new(),
         canvas,
+        hud_cache: HudCache::new(),
         hwnd,
         target: HWND::default(),
         dib: None,

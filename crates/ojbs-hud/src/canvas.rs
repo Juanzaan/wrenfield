@@ -37,6 +37,28 @@ impl ElementRect {
     }
 }
 
+/// Rasterised alpha coverage of one string at one pixel size. Stored by the HUD cache
+/// so a redraw re-blends the same coverage instead of rasterising every glyph again.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TextBitmap {
+    /// Pixel offset from the pen origin to the bitmap's left edge.
+    pub offset_x: i32,
+    /// Pixel offset from the line-box top to the bitmap's top edge.
+    pub offset_y: i32,
+    pub width: u32,
+    pub height: u32,
+    /// Advance width in pixels.
+    pub advance: f32,
+    /// One coverage byte (`0..=255`) per pixel, row-major.
+    pub coverage: Vec<u8>,
+}
+
+impl TextBitmap {
+    pub fn byte_len(&self) -> usize {
+        self.coverage.len()
+    }
+}
+
 pub struct Canvas {
     width: u32,
     height: u32,
@@ -152,6 +174,111 @@ impl Canvas {
             pen += metrics.advance_width;
         }
         pen - x
+    }
+
+    /// Rasterises `text` at `px` into a reusable coverage bitmap positioned relative to
+    /// the pen origin and the top of the line box. Matches [`Canvas::draw_text`] glyph
+    /// placement and advance width.
+    pub fn rasterize_text(&self, text: &str, px: f32) -> TextBitmap {
+        let px = px.clamp(1.0, MAX_TEXT_PX);
+        let (ascent, _descent) = self.line(px);
+        let baseline = ascent;
+        let mut glyphs: Vec<(i32, i32, u32, u32, Vec<u8>)> = Vec::new();
+        let mut pen = 0.0f32;
+        let mut min_x = i32::MAX;
+        let mut min_y = i32::MAX;
+        let mut max_x = i32::MIN;
+        let mut max_y = i32::MIN;
+        for ch in text.chars() {
+            let (metrics, bitmap) = self.font.rasterize(ch, px);
+            if metrics.width > 0 && metrics.height > 0 {
+                let gx = (pen + metrics.xmin as f32).round() as i32;
+                let gy = (baseline - metrics.ymin as f32 - metrics.height as f32).round() as i32;
+                min_x = min_x.min(gx);
+                min_y = min_y.min(gy);
+                max_x = max_x.max(gx + metrics.width as i32);
+                max_y = max_y.max(gy + metrics.height as i32);
+                glyphs.push((
+                    gx,
+                    gy,
+                    metrics.width as u32,
+                    metrics.height as u32,
+                    bitmap,
+                ));
+            }
+            pen += metrics.advance_width;
+        }
+        if glyphs.is_empty() {
+            return TextBitmap {
+                offset_x: 0,
+                offset_y: 0,
+                width: 0,
+                height: 0,
+                advance: pen,
+                coverage: Vec::new(),
+            };
+        }
+        let width = (max_x - min_x) as u32;
+        let height = (max_y - min_y) as u32;
+        let mut coverage = vec![0u8; width as usize * height as usize];
+        for (gx, gy, gw, gh, bitmap) in glyphs {
+            let bx = (gx - min_x) as usize;
+            let by = (gy - min_y) as usize;
+            for row in 0..gh as usize {
+                for col in 0..gw as usize {
+                    let cov = bitmap[row * gw as usize + col];
+                    if cov != 0 {
+                        let idx = (by + row) * width as usize + (bx + col);
+                        if cov > coverage[idx] {
+                            coverage[idx] = cov;
+                        }
+                    }
+                }
+            }
+        }
+        TextBitmap {
+            offset_x: min_x,
+            offset_y: min_y,
+            width,
+            height,
+            advance: pen,
+            coverage,
+        }
+    }
+
+    /// Blits a cached [`TextBitmap`] with its pen origin at `x` and the line-box top at
+    /// `top_y`. Returns the advance width.
+    pub fn draw_text_bitmap(
+        &mut self,
+        x: f32,
+        top_y: f32,
+        bitmap: &TextBitmap,
+        color: [u8; 4],
+    ) -> f32 {
+        if bitmap.width == 0 || bitmap.height == 0 {
+            return bitmap.advance;
+        }
+        let bx = x.round() as i32 + bitmap.offset_x;
+        let by = top_y.round() as i32 + bitmap.offset_y;
+        for row in 0..bitmap.height as i32 {
+            let cy = by.saturating_add(row);
+            if cy < 0 || cy >= self.height as i32 {
+                continue;
+            }
+            let row_base = (row as u32 * bitmap.width) as usize;
+            for col in 0..bitmap.width as i32 {
+                let cov = bitmap.coverage[row_base + col as usize];
+                if cov != 0 {
+                    self.blend(
+                        bx.saturating_add(col),
+                        cy,
+                        color,
+                        cov as f32 / 255.0,
+                    );
+                }
+            }
+        }
+        bitmap.advance
     }
 
     /// Draws text with its line box vertically centered on `cy`; left edge at `x`.

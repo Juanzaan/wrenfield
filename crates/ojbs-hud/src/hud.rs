@@ -1,15 +1,23 @@
 //! HUD module drawing. Every module reads its state from the config and the input tracker;
 //! positions are resolved against the game client area with anchor + inward offsets.
+//!
+//! Implemented modules are registered in [`crate::hud_modules`] and draw through the
+//! shared style ([`HudStyle`]) and text cache ([`HudCache`]); inert catalog rows still get
+//! a bounded placeholder panel.
 
+use std::cell::RefCell;
 use std::time::Instant;
 
 use ojbs_core::{
-    find, format_clock, Anchor, Config, GameState, InputState, LocalTime, ModuleConfig, ModuleDef,
-    MouseButton, Theme, REGISTRY,
+    find, Anchor, Config, GameState, InputState, LocalTime, ModuleConfig, ModuleDef, MouseButton,
+    Theme, REGISTRY,
 };
 use serde_json::Value;
 
 use crate::canvas::{Canvas, ElementRect};
+use crate::hud_cache::HudCache;
+use crate::hud_modules::{registry, HudContext};
+use crate::hud_style::HudStyle;
 
 /// Virtual keys rendered by the keystrokes module.
 const VK_W: u16 = 0x57;
@@ -17,9 +25,6 @@ const VK_A: u16 = 0x41;
 const VK_S: u16 = 0x53;
 const VK_D: u16 = 0x44;
 const VK_SPACE: u16 = 0x20;
-
-/// Longest list-panel title kept from config before it is truncated with `...`.
-const MAX_LIST_TITLE_CHARS: usize = 64;
 
 /// Most placeholder panels drawn in one frame. The registry declares every Lunar
 /// catalog mod, and a user can enable many of them at once; past this cap the overlay
@@ -62,6 +67,9 @@ pub fn render(
 
 /// Same as [`render`], but `editor` keeps a placeholder box for every enabled module that
 /// has no live content, so empty panels stay selectable while the layout is being edited.
+///
+/// A thread-local cache backs this entry point so existing callers keep the cheaper
+/// redraws; the platform loop calls [`render_with_cache`] with its own persistent cache.
 #[allow(clippy::too_many_arguments)]
 pub fn render_with(
     canvas: &mut Canvas,
@@ -73,13 +81,45 @@ pub fn render_with(
     playtime_secs: u64,
     editor: bool,
 ) -> Vec<ElementRect> {
+    thread_local! {
+        static CACHE: RefCell<HudCache> = RefCell::new(HudCache::new());
+    }
+    CACHE.with(|cache| {
+        render_with_cache(
+            canvas,
+            cfg,
+            input,
+            now,
+            local,
+            state,
+            playtime_secs,
+            editor,
+            &mut cache.borrow_mut(),
+        )
+    })
+}
+
+/// Renders one frame using `cache` for per-module rasterised text and measurements.
+#[allow(clippy::too_many_arguments)]
+pub fn render_with_cache(
+    canvas: &mut Canvas,
+    cfg: &Config,
+    input: &mut InputState,
+    now: Instant,
+    local: LocalTime,
+    state: Option<&GameState>,
+    playtime_secs: u64,
+    editor: bool,
+    cache: &mut HudCache,
+) -> Vec<ElementRect> {
     canvas.clear();
     let base = cfg.hud.scale;
     let mut placeholders = 0usize;
+    let modules = registry();
     // panelIndex orders the stack (Lunar `fxusgpcgbaixqy`); ties and unset modules keep
     // registry order, so a config without the option draws exactly as before. The loop is
-    // the registry: every declared row is visited, real rows dispatch to their draw path
-    // and the rest get a bounded placeholder.
+    // the registry: every declared row is visited, registered rows dispatch through the
+    // HUD module registry and the rest get a bounded placeholder.
     for id in ordered_ids(cfg) {
         let Some(def) = find(id) else {
             continue;
@@ -91,17 +131,16 @@ pub fn render_with(
             continue;
         }
         let s = element_scale(base, m);
-        if draw_module(
-            canvas,
-            cfg,
-            input,
-            now,
-            local,
-            state,
-            playtime_secs,
-            id,
-            s,
-        ) {
+        if let Some(module) = modules.get(id) {
+            let mut ctx = HudContext {
+                cfg,
+                input: &mut *input,
+                now,
+                local,
+                state,
+                playtime_secs,
+            };
+            module.draw(canvas, &mut ctx, cache, s);
             continue;
         }
         if placeholders < MAX_PLACEHOLDER_PANELS && draw_placeholder(canvas, cfg, def, s) {
@@ -135,52 +174,6 @@ pub fn render_with(
     canvas.bounds().to_vec()
 }
 
-/// Dispatches one registry id to its real draw function.
-///
-/// Returns `false` when the id has no draw path (an inert catalog row, or a row the HUD
-/// does not know yet); the caller then draws the placeholder. A `true` return means the
-/// id was handled, even if its draw function chose to paint nothing for lack of data.
-#[allow(clippy::too_many_arguments)]
-fn draw_module(
-    canvas: &mut Canvas,
-    cfg: &Config,
-    input: &mut InputState,
-    now: Instant,
-    local: LocalTime,
-    state: Option<&GameState>,
-    playtime_secs: u64,
-    id: &'static str,
-    s: f32,
-) -> bool {
-    match id {
-        "watermark" => draw_watermark(canvas, cfg, s),
-        "clock" => draw_clock(canvas, cfg, s, local),
-        "cps" => draw_cps(canvas, cfg, input, now, s),
-        "keystrokes" => draw_keystrokes(canvas, cfg, input, now, s),
-        "coordinates" => draw_coordinates(canvas, cfg, state, s),
-        "direction" => draw_direction(canvas, cfg, state, s),
-        "fps" => draw_fps(canvas, cfg, state, s),
-        "ping" => draw_ping(canvas, cfg, state, s),
-        "armor-status" => draw_armor_status(canvas, cfg, state, s),
-        "potion-effects" => draw_potion_effects(canvas, cfg, state, s),
-        "saturation" => draw_saturation(canvas, cfg, state, s),
-        "potion-counter" => draw_potion_counter(canvas, cfg, state, s),
-        "day-counter" => draw_day_counter(canvas, cfg, state, s),
-        "server-address" => draw_server_address(canvas, cfg, state, s),
-        "memory" => draw_memory(canvas, cfg, state, s),
-        "playtime" => draw_playtime(canvas, cfg, state, s, playtime_secs),
-        "velocity" => draw_velocity(canvas, cfg, state, s),
-        "reach" => draw_reach(canvas, cfg, state, s),
-        "item_counter" => draw_item_counter(canvas, cfg, state, s),
-        "scoreboard" => draw_scoreboard(canvas, cfg, state, s),
-        "staff_list" => draw_staff_list(canvas, cfg, state, s),
-        "xp_bar" => draw_xp_bar(canvas, cfg, state, s),
-        "food_bar" => draw_food_bar(canvas, cfg, state, s),
-        _ => return false,
-    }
-    true
-}
-
 /// Compact stand-in panel for a registry row without live content: the module name and
 /// a dim `soon` tag. Uses the module's own anchor, offsets, scale and `background` /
 /// `textShadow` options, so it lays out exactly like a real panel would.
@@ -191,6 +184,7 @@ fn draw_placeholder(canvas: &mut Canvas, cfg: &Config, def: &ModuleDef, s: f32) 
         return false;
     };
     let theme = &cfg.hud.theme;
+    let style = HudStyle::from_config(cfg, m);
     let name_px = 12.0 * s;
     let tag_px = 9.0 * s;
     let pad_x = 8.0 * s;
@@ -213,10 +207,10 @@ fn draw_placeholder(canvas: &mut Canvas, cfg: &Config, def: &ModuleDef, s: f32) 
     let x = x.clamp(0.0, (cw - w).max(0.0));
     let y = y.clamp(0.0, (ch - h).max(0.0));
     canvas.note_bounds(def.id, x, y, w, h);
-    draw_panel(canvas, theme, m, x, y, w, h, s);
-    let shadow = m.option_bool("textShadow").unwrap_or(true);
+    draw_panel_styled(canvas, &style, x, y, w, h, s);
+    let shadow = style.shadow;
     let top = crate::canvas::lunar_text_top(y, h, line_h);
-    draw_optional_shadow(canvas, x + pad_x, top, &name, name_px, theme.text, shadow, s);
+    draw_optional_shadow(canvas, x + pad_x, top, &name, name_px, style.text_rgba(), shadow, s);
     draw_optional_shadow(
         canvas,
         x + pad_x + name_w + gap,
@@ -565,49 +559,232 @@ fn corner_radius(m: &ModuleConfig, s: f32) -> f32 {
     }
 }
 
-/// Shared panel chrome: the `background` fill plus the optional `border`, both at
-/// Lunar's radius. Every HUD panel goes through here so radius, fill and border cannot
+/// Shared panel chrome: the `background` fill plus the optional `border`, both at the
+/// style's radius. Every HUD panel goes through here so radius, fill and border cannot
 /// drift apart between elements.
-fn draw_panel(
+pub(crate) fn draw_panel_styled(
     canvas: &mut Canvas,
-    theme: &Theme,
-    m: &ModuleConfig,
+    style: &HudStyle,
     x: f32,
     y: f32,
     w: f32,
     h: f32,
     s: f32,
 ) {
-    if !m.option_bool("background").unwrap_or(true) {
-        return;
+    let r = if style.rounded {
+        style.radius * s
+    } else {
+        0.0
+    };
+    if style.background {
+        canvas.fill_rounded_rect(x, y, w, h, r, style.panel_rgba());
     }
-    let r = corner_radius(m, s);
-    canvas.fill_rounded_rect(x, y, w, h, r, theme.panel);
-    if m.option_bool("border").unwrap_or(false) {
-        canvas.stroke_rounded_rect(x, y, w, h, r, 1.0, theme.border);
+    if style.border {
+        canvas.stroke_rounded_rect(x, y, w, h, r, 1.0, style.border_rgba());
     }
 }
 
-fn draw_watermark(canvas: &mut Canvas, cfg: &Config, s: f32) {
+/// Measures `text` through the cache using the module's style revision.
+pub(crate) fn cached_measure(
+    canvas: &Canvas,
+    cache: &mut HudCache,
+    module: &'static str,
+    slot: u32,
+    text: &str,
+    px: f32,
+    style_rev: u64,
+) -> crate::hud_cache::CachedMetrics {
+    cache.measure(canvas, module, slot, text, px, style_rev)
+}
+
+/// Draws `text` through the cache, optionally with the dark one-pixel shadow copy.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn cached_draw(
+    canvas: &mut Canvas,
+    cache: &mut HudCache,
+    module: &'static str,
+    slot: u32,
+    x: f32,
+    top_y: f32,
+    text: &str,
+    px: f32,
+    color: [u8; 4],
+    shadow: bool,
+    s: f32,
+    style_rev: u64,
+) -> f32 {
+    cache.draw_text(
+        canvas,
+        module,
+        slot,
+        text,
+        x,
+        top_y,
+        px,
+        style_rev,
+        color,
+        if shadow { Some(s) } else { None },
+    )
+}
+
+/// Shared single-line text panel: styles the box and draws one centred line.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_text_hud(
+    canvas: &mut Canvas,
+    cache: &mut HudCache,
+    id: &'static str,
+    m: &ModuleConfig,
+    style: &HudStyle,
+    style_rev: u64,
+    text: &str,
+    s: f32,
+) {
+    let px = 13.0 * s;
+    let pad = style.pad * s;
+    let metrics = cached_measure(canvas, cache, id, 0, text, px, style_rev);
+    let w = metrics.width + pad * 2.0;
+    let h = metrics.line_height + pad * 2.0;
+    let cw = canvas.width() as f32;
+    let ch = canvas.height() as f32;
+    let (x, y) = place(canvas, id, m, w, h, cw, ch, s);
+    draw_panel_styled(canvas, style, x, y, w, h, s);
+    let top = crate::canvas::lunar_text_top(y, h, metrics.line_height);
+    let tx = x + w * 0.5 - metrics.width * 0.5;
+    cached_draw(
+        canvas,
+        cache,
+        id,
+        0,
+        tx,
+        top,
+        text,
+        px,
+        style.text_rgba(),
+        style.shadow,
+        s,
+        style_rev,
+    );
+}
+
+/// Shared multi-line panel (optional accent title + body rows), pinned inside the canvas
+/// with rows capped to the canvas height so oversized sidebar/tab data never throws it
+/// off-screen.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_lines_hud(
+    canvas: &mut Canvas,
+    cache: &mut HudCache,
+    id: &'static str,
+    m: &ModuleConfig,
+    style: &HudStyle,
+    style_rev: u64,
+    title: Option<&str>,
+    rows: &[String],
+    accent: [u8; 4],
+    s: f32,
+) {
+    let title = title.unwrap_or("");
+    if rows.is_empty() && title.is_empty() {
+        return;
+    }
+    let px = 12.0 * s;
+    let pad = style.pad * s;
+    let line_h = canvas.line_height(px);
+    let row_h = (line_h + 4.0 * s).max(1.0);
+    let cw = canvas.width() as f32;
+    let ch = canvas.height() as f32;
+
+    // Keep only the rows that fit vertically; the title always keeps its row.
+    let title_row = usize::from(!title.is_empty());
+    let max_lines = (((ch - pad * 2.0) / row_h).floor().max(1.0)) as usize;
+    let rows = &rows[..rows.len().min(max_lines.saturating_sub(title_row))];
+    if rows.is_empty() && title.is_empty() {
+        return;
+    }
+
+    // Longest line decides the panel width; nothing is allowed to exceed the canvas.
+    let max_text_w = (cw - pad * 2.0).max(0.0);
+    let title = fit_text(canvas, title, px, max_text_w);
+    let rows: Vec<String> = rows
+        .iter()
+        .map(|row| fit_text(canvas, row, px, max_text_w))
+        .collect();
+    let mut widest = if title.is_empty() {
+        0.0f32
+    } else {
+        cached_measure(canvas, cache, id, 0, &title, px, style_rev).width
+    };
+    for (i, row) in rows.iter().enumerate() {
+        let w = cached_measure(canvas, cache, id, (i + 1) as u32, row, px, style_rev).width;
+        widest = widest.max(w);
+    }
+    let w = (widest + pad * 2.0).min(cw);
+    let line_count = rows.len() + usize::from(!title.is_empty());
+    let h = line_count as f32 * row_h + pad * 2.0;
+    let (x, y) = resolve_position(m, w, h, cw, ch, s);
+    // Pin inside the canvas: oversized panels hug the top-left instead of running off it.
+    let x = x.clamp(0.0, (cw - w).max(0.0));
+    let y = y.clamp(0.0, (ch - h).max(0.0));
+    canvas.note_bounds(id, x, y, w, h);
+    draw_panel_styled(canvas, style, x, y, w, h, s);
+    let mut index = 0usize;
+    if !title.is_empty() {
+        let top = crate::canvas::lunar_multiline_top(y, h, line_h, line_count, index);
+        cached_draw(
+            canvas, cache, id, 0, x + pad, top, &title, px, accent, style.shadow, s, style_rev,
+        );
+        index += 1;
+    }
+    for (i, row) in rows.iter().enumerate() {
+        let top = crate::canvas::lunar_multiline_top(y, h, line_h, line_count, index);
+        cached_draw(
+            canvas,
+            cache,
+            id,
+            (i + 1) as u32,
+            x + pad,
+            top,
+            row,
+            px,
+            style.text_rgba(),
+            style.shadow,
+            s,
+            style_rev,
+        );
+        index += 1;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Bespoke modules
+// ---------------------------------------------------------------------------
+
+pub(crate) fn draw_watermark_custom(
+    canvas: &mut Canvas,
+    ctx: &mut HudContext<'_>,
+    cache: &mut HudCache,
+    s: f32,
+) {
+    let cfg = ctx.cfg;
     let Some(m) = enabled_module(cfg, "watermark") else {
         return;
     };
     let theme = &cfg.hud.theme;
+    let style = HudStyle::from_config(cfg, m);
+    let style_rev = style.revision();
     let text = m.option_str("text").unwrap_or("ojbs");
     let brand_px = 15.0 * s;
     let sub_px = 11.0 * s;
     let pad = 9.0 * s;
     let h = 28.0 * s;
-    let brand_w = canvas.text_width(text, brand_px);
+    let brand_metrics = cached_measure(canvas, cache, "watermark", 0, text, brand_px, style_rev);
     let sub_text = " rust";
-    let sub_w = canvas.text_width(sub_text, sub_px);
-    let w = pad * 2.0 + 3.0 * s + brand_w + sub_w;
+    let sub_metrics = cached_measure(canvas, cache, "watermark", 1, sub_text, sub_px, style_rev);
+    let w = pad * 2.0 + 3.0 * s + brand_metrics.width + sub_metrics.width;
     let cw = canvas.width() as f32;
     let ch = canvas.height() as f32;
     let (x, y) = place(canvas, "watermark", m, w, h, cw, ch, s);
-    let shadow = m.option_bool("textShadow").unwrap_or(true);
 
-    draw_panel(canvas, theme, m, x, y, w, h, s);
+    draw_panel_styled(canvas, &style, x, y, w, h, s);
     canvas.fill_rounded_rect(
         x + 4.0 * s,
         y + 6.0 * s,
@@ -617,33 +794,17 @@ fn draw_watermark(canvas: &mut Canvas, cfg: &Config, s: f32) {
         theme.accent,
     );
 
-    let line_h = canvas.line_height(brand_px).max(canvas.line_height(sub_px));
+    let line_h = brand_metrics.line_height.max(sub_metrics.line_height);
     let top = crate::canvas::lunar_text_top(y, h, line_h);
     let mut cx = x + pad + 3.0 * s;
-    cx += draw_optional_shadow(canvas, cx, top, text, brand_px, theme.text, shadow, s);
-    draw_optional_shadow(canvas, cx, top, sub_text, sub_px, theme.text_dim, shadow, s);
-}
-
-fn draw_clock(canvas: &mut Canvas, cfg: &Config, s: f32, local: LocalTime) {
-    let Some(m) = enabled_module(cfg, "clock") else {
-        return;
-    };
-    let theme = &cfg.hud.theme;
-    let use_24h = m.option_bool("use24h").unwrap_or(false);
-    let text = format_clock(local, use_24h);
-    let px = 13.0 * s;
-    let pad_x = 9.0 * s;
-    let h = 24.0 * s;
-    let w = canvas.text_width(&text, px) + pad_x * 2.0;
-    let cw = canvas.width() as f32;
-    let ch = canvas.height() as f32;
-    let (x, y) = place(canvas, "clock", m, w, h, cw, ch, s);
-    let shadow = m.option_bool("textShadow").unwrap_or(true);
-
-    draw_panel(canvas, theme, m, x, y, w, h, s);
-    let top = crate::canvas::lunar_text_top(y, h, canvas.line_height(px));
-    let tx = x + w * 0.5 - canvas.text_width(&text, px) * 0.5;
-    draw_optional_shadow(canvas, tx, top, &text, px, theme.text, shadow, s);
+    cx += cached_draw(
+        canvas, cache, "watermark", 0, cx, top, text, brand_px, theme.text, style.shadow, s,
+        style_rev,
+    );
+    cached_draw(
+        canvas, cache, "watermark", 1, cx, top, sub_text, sub_px, theme.text_dim, style.shadow,
+        s, style_rev,
+    );
 }
 
 /// Lunar's CPS line: `0 | 0 CPS`.
@@ -651,18 +812,20 @@ pub fn format_cps(left: usize, right: usize) -> String {
     format!("{left} | {right} CPS")
 }
 
-fn draw_cps(
+pub(crate) fn draw_cps_custom(
     canvas: &mut Canvas,
-    cfg: &Config,
-    input: &mut InputState,
-    now: Instant,
+    ctx: &mut HudContext<'_>,
+    cache: &mut HudCache,
     s: f32,
 ) {
+    let cfg = ctx.cfg;
     let Some(m) = enabled_module(cfg, "cps") else {
         return;
     };
     let theme = &cfg.hud.theme;
-    let (left, right) = input.cps_values(now);
+    let style = HudStyle::from_config(cfg, m);
+    let style_rev = style.revision();
+    let (left, right) = ctx.input.cps_values(ctx.now);
 
     let px = 13.0 * s;
     let pad = 9.0 * s;
@@ -673,43 +836,56 @@ fn draw_cps(
     let sep = " | ";
     let right_text = right.to_string();
     let suffix = " CPS";
-    let content_w = canvas.text_width(&format_cps(left, right), px);
-    let w = pad * 2.0 + content_w;
+    let whole = format_cps(left, right);
+    let whole_metrics = cached_measure(canvas, cache, "cps", 0, &whole, px, style_rev);
+    let w = pad * 2.0 + whole_metrics.width;
     let cw = canvas.width() as f32;
     let ch = canvas.height() as f32;
     let (x, y) = place(canvas, "cps", m, w, h, cw, ch, s);
-    let shadow = m.option_bool("textShadow").unwrap_or(true);
 
-    draw_panel(canvas, theme, m, x, y, w, h, s);
+    draw_panel_styled(canvas, &style, x, y, w, h, s);
 
-    let top = crate::canvas::lunar_text_top(y, h, canvas.line_height(px));
+    let top = crate::canvas::lunar_text_top(y, h, whole_metrics.line_height);
     let mut cx = x + pad;
     let left_color = if left > 0 { theme.accent } else { theme.text };
-    cx += draw_optional_shadow(canvas, cx, top, &left_text, px, left_color, shadow, s);
-    cx += draw_optional_shadow(canvas, cx, top, sep, px, theme.text_dim, shadow, s);
+    cx += cached_draw(
+        canvas, cache, "cps", 1, cx, top, &left_text, px, left_color, style.shadow, s, style_rev,
+    );
+    cx += cached_draw(
+        canvas, cache, "cps", 2, cx, top, sep, px, theme.text_dim, style.shadow, s, style_rev,
+    );
     let right_color = if right > 0 { theme.accent } else { theme.text };
-    cx += draw_optional_shadow(canvas, cx, top, &right_text, px, right_color, shadow, s);
-    draw_optional_shadow(canvas, cx, top, suffix, px, theme.text, shadow, s);
+    cx += cached_draw(
+        canvas, cache, "cps", 3, cx, top, &right_text, px, right_color, style.shadow, s, style_rev,
+    );
+    cached_draw(
+        canvas, cache, "cps", 4, cx, top, suffix, px, theme.text, style.shadow, s, style_rev,
+    );
 }
 
-fn draw_keystrokes(
+pub(crate) fn draw_keystrokes_custom(
     canvas: &mut Canvas,
-    cfg: &Config,
-    input: &mut InputState,
-    now: Instant,
+    ctx: &mut HudContext<'_>,
+    _cache: &mut HudCache,
     s: f32,
 ) {
+    let cfg = ctx.cfg;
     let Some(m) = enabled_module(cfg, "keystrokes") else {
         return;
     };
     let theme = &cfg.hud.theme;
-    let (left_cps, right_cps) = input.cps_values(now);
+    let style = HudStyle::from_config(cfg, m);
+    let (left_cps, right_cps) = ctx.input.cps_values(ctx.now);
 
     // Lunar's key solver (research/56 §2): 18 px boxes, 1 px gaps, W over the A/S/D
     // column, SPACE under it, mouse pair below SPACE.
     let b = 18.0 * s;
     let gap = 1.0 * s;
-    let radius = corner_radius(m, s);
+    let radius = if style.rounded {
+        style.radius * s
+    } else {
+        0.0
+    };
     let grid_w = b * 3.0 + gap * 2.0;
     let total_h = b * 4.0 + gap * 3.0;
     let cw = canvas.width() as f32;
@@ -721,15 +897,15 @@ fn draw_keystrokes(
 
     // Row 0: W above the middle column.
     draw_key(
-        canvas, theme, col(1.0), row(0.0), b, b, radius, input.key_held(VK_W), "W", None, b,
+        canvas, theme, col(1.0), row(0.0), b, b, radius, ctx.input.key_held(VK_W), "W", None, b,
     );
     // Row 1: A S D.
-    draw_key(canvas, theme, col(0.0), row(1.0), b, b, radius, input.key_held(VK_A), "A", None, b);
-    draw_key(canvas, theme, col(1.0), row(1.0), b, b, radius, input.key_held(VK_S), "S", None, b);
-    draw_key(canvas, theme, col(2.0), row(1.0), b, b, radius, input.key_held(VK_D), "D", None, b);
+    draw_key(canvas, theme, col(0.0), row(1.0), b, b, radius, ctx.input.key_held(VK_A), "A", None, b);
+    draw_key(canvas, theme, col(1.0), row(1.0), b, b, radius, ctx.input.key_held(VK_S), "S", None, b);
+    draw_key(canvas, theme, col(2.0), row(1.0), b, b, radius, ctx.input.key_held(VK_D), "D", None, b);
     // Row 2: SPACE spans the whole width under A/S/D.
     draw_key(
-        canvas, theme, x, row(2.0), grid_w, b, radius, input.key_held(VK_SPACE), "SPACE", None, b,
+        canvas, theme, x, row(2.0), grid_w, b, radius, ctx.input.key_held(VK_SPACE), "SPACE", None, b,
     );
     // Row 3: LMB / RMB with live CPS.
     let half_w = (grid_w - gap) * 0.5;
@@ -741,7 +917,7 @@ fn draw_keystrokes(
         half_w,
         b,
         radius,
-        input.mouse_held(MouseButton::Left),
+        ctx.input.mouse_held(MouseButton::Left),
         "LMB",
         Some(&format!("{left_cps} cps")),
         b,
@@ -754,7 +930,7 @@ fn draw_keystrokes(
         half_w,
         b,
         radius,
-        input.mouse_held(MouseButton::Right),
+        ctx.input.mouse_held(MouseButton::Right),
         "RMB",
         Some(&format!("{right_cps} cps")),
         b,
@@ -791,94 +967,9 @@ pub fn format_xyz(state: &GameState, labels: bool) -> String {
     }
 }
 
-/// Draw a single-line status panel for `m` with the given text.
-fn draw_status_panel(
-    canvas: &mut Canvas,
-    theme: &Theme,
-    id: &'static str,
-    m: &ModuleConfig,
-    text: &str,
-    s: f32,
-) {
-    let px = 13.0 * s;
-    let pad_x = 9.0 * s;
-    let h = 24.0 * s;
-    let w = canvas.text_width(text, px) + pad_x * 2.0;
-    let cw = canvas.width() as f32;
-    let ch = canvas.height() as f32;
-    let (x, y) = place(canvas, id, m, w, h, cw, ch, s);
-    draw_panel(canvas, theme, m, x, y, w, h, s);
-    let shadow = m.option_bool("textShadow").unwrap_or(true);
-    let top = crate::canvas::lunar_text_top(y, h, canvas.line_height(px));
-    let tx = x + w * 0.5 - canvas.text_width(text, px) * 0.5;
-    draw_optional_shadow(canvas, tx, top, text, px, theme.text, shadow, s);
-}
-
-fn draw_coordinates(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, s: f32) {
-    let Some(m) = enabled_module(cfg, "coordinates") else {
-        return;
-    };
-    let Some(state) = state.filter(|st| st.in_game) else {
-        return;
-    };
-    let labels = m.option_bool("labels").unwrap_or(true);
-    let text = format_xyz(state, labels);
-    draw_status_panel(canvas, &cfg.hud.theme, "coordinates", m, &text, s);
-}
-
-fn draw_direction(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, s: f32) {
-    let Some(m) = enabled_module(cfg, "direction") else {
-        return;
-    };
-    let Some(state) = state.filter(|st| st.in_game) else {
-        return;
-    };
-    let facing = compass_direction(state.yaw);
-    let text = format!("Facing {facing}  yaw {:.1} pitch {:.1}", state.yaw, state.pitch);
-    draw_status_panel(canvas, &cfg.hud.theme, "direction", m, &text, s);
-}
-
 /// Lunar's FPS line: `60 FPS` (the number first).
 pub fn format_fps(fps: i32) -> String {
     format!("{fps} FPS")
-}
-
-fn draw_fps(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, s: f32) {
-    let Some(m) = enabled_module(cfg, "fps") else {
-        return;
-    };
-    let Some(state) = state else {
-        return;
-    };
-    let text = format_fps(state.fps);
-    draw_status_panel(canvas, &cfg.hud.theme, "fps", m, &text, s);
-}
-
-fn draw_ping(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, s: f32) {
-    let Some(m) = enabled_module(cfg, "ping") else {
-        return;
-    };
-    let Some(state) = state else {
-        return;
-    };
-    let text = if state.ping >= 0 {
-        format!("Ping {} ms", state.ping)
-    } else {
-        "Ping --".to_string()
-    };
-    draw_status_panel(canvas, &cfg.hud.theme, "ping", m, &text, s);
-}
-
-fn draw_armor_status(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, s: f32) {
-    let Some(m) = enabled_module(cfg, "armor-status") else {
-        return;
-    };
-    let Some(state) = state.filter(|st| st.in_game) else {
-        return;
-    };
-    let pct = (state.armor.clamp(0.0, 1.0) * 100.0).round() as i32;
-    let text = format!("Armor {pct}%");
-    draw_status_panel(canvas, &cfg.hud.theme, "armor-status", m, &text, s);
 }
 
 /// `H:MM:SS` for a playtime in seconds (hours are not truncated at 24).
@@ -891,123 +982,9 @@ pub fn format_playtime(secs: u64) -> String {
     )
 }
 
-fn draw_saturation(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, s: f32) {
-    let Some(m) = enabled_module(cfg, "saturation") else {
-        return;
-    };
-    let Some(state) = state.filter(|st| st.in_game) else {
-        return;
-    };
-    let text = format!("Saturation {:.1}  Food {:.0}", state.saturation, state.food);
-    draw_status_panel(canvas, &cfg.hud.theme, "saturation", m, &text, s);
-}
-
-fn draw_potion_counter(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, s: f32) {
-    let Some(m) = enabled_module(cfg, "potion-counter") else {
-        return;
-    };
-    let Some(state) = state.filter(|st| st.in_game) else {
-        return;
-    };
-    let text = format!("Potions {}", state.effects.len());
-    draw_status_panel(canvas, &cfg.hud.theme, "potion-counter", m, &text, s);
-}
-
 /// `Day N` for the real world day, including day 0 at world start.
 pub fn format_day(day: i32) -> String {
     format!("Day {day}")
-}
-
-fn draw_day_counter(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, s: f32) {
-    let Some(m) = enabled_module(cfg, "day-counter") else {
-        return;
-    };
-    let Some(state) = state.filter(|st| st.in_game) else {
-        return;
-    };
-    let text = format_day(state.day);
-    draw_status_panel(canvas, &cfg.hud.theme, "day-counter", m, &text, s);
-}
-
-fn draw_server_address(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, s: f32) {
-    let Some(m) = enabled_module(cfg, "server-address") else {
-        return;
-    };
-    let Some(state) = state.filter(|st| st.in_game && !st.server.is_empty()) else {
-        return;
-    };
-    let text = format!("Server {}", state.server);
-    draw_status_panel(canvas, &cfg.hud.theme, "server-address", m, &text, s);
-}
-
-fn draw_memory(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, s: f32) {
-    let Some(m) = enabled_module(cfg, "memory") else {
-        return;
-    };
-    let Some(state) = state.filter(|st| st.memory_total_mb > 0) else {
-        return;
-    };
-    let used = state.memory_used_mb.min(state.memory_total_mb);
-    let text = format!("Mem {} / {} MB", used, state.memory_total_mb);
-    draw_status_panel(canvas, &cfg.hud.theme, "memory", m, &text, s);
-}
-
-fn draw_playtime(
-    canvas: &mut Canvas,
-    cfg: &Config,
-    state: Option<&GameState>,
-    s: f32,
-    playtime_secs: u64,
-) {
-    let Some(m) = enabled_module(cfg, "playtime") else {
-        return;
-    };
-    let Some(_state) = state.filter(|st| st.in_game) else {
-        return;
-    };
-    let text = format!("Playtime {}", format_playtime(playtime_secs));
-    draw_status_panel(canvas, &cfg.hud.theme, "playtime", m, &text, s);
-}
-
-fn draw_potion_effects(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, s: f32) {
-    let Some(m) = enabled_module(cfg, "potion-effects") else {
-        return;
-    };
-    let Some(state) = state.filter(|st| st.in_game) else {
-        return;
-    };
-    if state.effects.is_empty() {
-        return;
-    }
-    let theme = &cfg.hud.theme;
-    let px = 13.0 * s;
-    let pad_x = 9.0 * s;
-    let pad_y = 5.0 * s;
-    let row_h = 20.0 * s;
-    let cw = canvas.width() as f32;
-    let ch = canvas.height() as f32;
-    // The snapshot is untrusted: only build rows the canvas can actually show.
-    let max_rows = (((ch - pad_y * 2.0) / row_h).floor().max(1.0)) as usize;
-    let labels: Vec<String> = state
-        .effects
-        .iter()
-        .take(max_rows)
-        .map(|e| e.label())
-        .collect();
-    let content_w = labels
-        .iter()
-        .map(|l| canvas.text_width(l, px))
-        .fold(0.0f32, f32::max);
-    let w = content_w + pad_x * 2.0;
-    let h = labels.len() as f32 * row_h + pad_y * 2.0;
-    let (x, y) = place(canvas, "potion-effects", m, w, h, cw, ch, s);
-    draw_panel(canvas, theme, m, x, y, w, h, s);
-    let shadow = m.option_bool("textShadow").unwrap_or(true);
-    let line_h = canvas.line_height(px);
-    for (i, label) in labels.iter().enumerate() {
-        let top = crate::canvas::lunar_multiline_top(y, h, line_h, labels.len(), i);
-        draw_optional_shadow(canvas, x + pad_x, top, label, px, theme.text, shadow, s);
-    }
 }
 
 /// Horizontal speed in blocks per second from the tick motion vector, clamped to 0..=100
@@ -1043,42 +1020,6 @@ pub fn format_held_item(name: &str, count: i32) -> String {
     } else {
         name
     }
-}
-
-fn draw_velocity(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, s: f32) {
-    let Some(m) = enabled_module(cfg, "velocity") else {
-        return;
-    };
-    let Some(state) = state.filter(|st| st.in_game) else {
-        return;
-    };
-    let text = format_velocity(state.motion_x, state.motion_y, state.motion_z);
-    draw_status_panel(canvas, &cfg.hud.theme, "velocity", m, &text, s);
-}
-
-fn draw_reach(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, s: f32) {
-    let Some(m) = enabled_module(cfg, "reach") else {
-        return;
-    };
-    let Some(state) = state.filter(|st| st.in_game) else {
-        return;
-    };
-    let text = format_reach(state.reach);
-    draw_status_panel(canvas, &cfg.hud.theme, "reach", m, &text, s);
-}
-
-fn draw_item_counter(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, s: f32) {
-    let Some(m) = enabled_module(cfg, "item_counter") else {
-        return;
-    };
-    let Some(state) = state.filter(|st| st.in_game) else {
-        return;
-    };
-    let text = format_held_item(&state.held_item, state.held_count);
-    if text.is_empty() {
-        return;
-    }
-    draw_status_panel(canvas, &cfg.hud.theme, "item_counter", m, &text, s);
 }
 
 /// Truncates `text` with a trailing `...` until it fits `max_w` at `px`. Used so a hostile
@@ -1128,142 +1069,16 @@ fn draw_optional_shadow(
     canvas.draw_text(x, top_y, text, px, color)
 }
 
-/// Draws a multi-line panel (title + rows) at the module's anchor. The panel is pinned inside
-/// the canvas and its rows are capped to the canvas height, so oversized sidebar/tab data can
-/// make it huge but never throw it off-screen. Shared by the scoreboard and staff-list modules.
-#[allow(clippy::too_many_arguments)]
-fn draw_list_panel(
-    canvas: &mut Canvas,
-    theme: &Theme,
-    id: &'static str,
-    m: &ModuleConfig,
-    title: &str,
-    rows: &[String],
-    s: f32,
-) {
-    if rows.is_empty() && title.is_empty() {
-        return;
-    }
-    let px = 12.0 * s;
-    let pad_x = 8.0 * s;
-    let pad_y = 5.0 * s;
-    let row_h = (canvas.line_height(px) + 4.0 * s).max(1.0);
-    let cw = canvas.width() as f32;
-    let ch = canvas.height() as f32;
-
-    // Keep only the rows that fit vertically; the title always keeps its row.
-    let title_row = usize::from(!title.is_empty());
-    let max_lines = (((ch - pad_y * 2.0) / row_h).floor().max(1.0)) as usize;
-    let rows = &rows[..rows.len().min(max_lines.saturating_sub(title_row))];
-    if rows.is_empty() && title.is_empty() {
-        return;
-    }
-
-    // Longest line decides the panel width; nothing is allowed to exceed the canvas.
-    let max_text_w = (cw - pad_x * 2.0).max(0.0);
-    let title = fit_text(canvas, title, px, max_text_w);
-    let rows: Vec<String> = rows
-        .iter()
-        .map(|row| fit_text(canvas, row, px, max_text_w))
-        .collect();
-    let mut widest = if title.is_empty() {
-        0.0f32
-    } else {
-        canvas.text_width(&title, px)
-    };
-    for row in &rows {
-        widest = widest.max(canvas.text_width(row, px));
-    }
-    let w = (widest + pad_x * 2.0).min(cw);
-    let lines = rows.len() + usize::from(!title.is_empty());
-    let h = lines as f32 * row_h + pad_y * 2.0;
-    let (x, y) = resolve_position(m, w, h, cw, ch, s);
-    // Pin inside the canvas: oversized panels hug the top-left instead of running off it.
-    let x = x.clamp(0.0, (cw - w).max(0.0));
-    let y = y.clamp(0.0, (ch - h).max(0.0));
-    canvas.note_bounds(id, x, y, w, h);
-    draw_panel(canvas, theme, m, x, y, w, h, s);
-    let shadow = m.option_bool("textShadow").unwrap_or(true);
-    let line_h = canvas.line_height(px);
-    let lines = rows.len() + usize::from(!title.is_empty());
-    let mut index = 0usize;
-    if !title.is_empty() {
-        let top = crate::canvas::lunar_multiline_top(y, h, line_h, lines, index);
-        draw_optional_shadow(canvas, x + pad_x, top, &title, px, theme.accent, shadow, s);
-        index += 1;
-    }
-    for row in &rows {
-        let top = crate::canvas::lunar_multiline_top(y, h, line_h, lines, index);
-        draw_optional_shadow(canvas, x + pad_x, top, row, px, theme.text, shadow, s);
-        index += 1;
-    }
-}
-
-fn draw_scoreboard(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, s: f32) {
-    let Some(m) = enabled_module(cfg, "scoreboard") else {
-        return;
-    };
-    let Some(state) = state.filter(|st| st.in_game) else {
-        return;
-    };
-    let title = ojbs_core::game_state::clean_display_text(
-        &state.sidebar_title,
-        ojbs_core::game_state::MAX_SIDEBAR_TITLE_CHARS,
-    );
-    let rows: Vec<String> = state
-        .sidebar_lines
-        .iter()
-        .take(ojbs_core::game_state::MAX_SIDEBAR_LINES)
-        .map(|line| {
-            ojbs_core::game_state::clean_display_text(
-                line,
-                ojbs_core::game_state::MAX_SIDEBAR_LINE_CHARS,
-            )
-        })
-        .filter(|line| !line.is_empty())
-        .collect();
-    if rows.is_empty() {
-        return;
-    }
-    draw_list_panel(canvas, &cfg.hud.theme, "scoreboard", m, &title, &rows, s);
-}
-
-fn draw_staff_list(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, s: f32) {
-    let Some(m) = enabled_module(cfg, "staff_list") else {
-        return;
-    };
-    let Some(state) = state.filter(|st| st.in_game) else {
-        return;
-    };
-    let title = ojbs_core::game_state::clean_display_text(
-        m.option_str("title").unwrap_or("Staff List"),
-        MAX_LIST_TITLE_CHARS,
-    );
-    let rows: Vec<String> = state
-        .tab_players
-        .iter()
-        .take(ojbs_core::game_state::MAX_TAB_PLAYERS)
-        .map(|name| {
-            ojbs_core::game_state::clean_display_text(
-                name,
-                ojbs_core::game_state::MAX_TAB_PLAYER_CHARS,
-            )
-        })
-        .filter(|name| !name.is_empty())
-        .collect();
-    if rows.is_empty() {
-        return;
-    }
-    draw_list_panel(canvas, &cfg.hud.theme, "staff_list", m, &title, &rows, s);
-}
-
 /// Filled fraction bar (background track + accent fill) used by the XP and food modules.
 #[allow(clippy::too_many_arguments)]
-fn draw_progress_bar(
+fn draw_progress_bar_styled(
     canvas: &mut Canvas,
+    cache: &mut HudCache,
     theme: &Theme,
     id: &'static str,
     m: &ModuleConfig,
+    style: &HudStyle,
+    style_rev: u64,
     label: &str,
     fraction: f32,
     s: f32,
@@ -1283,10 +1098,22 @@ fn draw_progress_bar(
     let cw = canvas.width() as f32;
     let ch = canvas.height() as f32;
     let (x, y) = place(canvas, id, m, w, h, cw, ch, s);
-    draw_panel(canvas, theme, m, x, y, w, h, s);
+    draw_panel_styled(canvas, style, x, y, w, h, s);
     let label = fit_text(canvas, label, px, (w - pad_x * 2.0).max(0.0));
-    let shadow = m.option_bool("textShadow").unwrap_or(true);
-    draw_optional_shadow(canvas, x + pad_x, y + pad_y, &label, px, theme.text, shadow, s);
+    cached_draw(
+        canvas,
+        cache,
+        id,
+        0,
+        x + pad_x,
+        y + pad_y,
+        &label,
+        px,
+        style.text_rgba(),
+        style.shadow,
+        s,
+        style_rev,
+    );
     let track_y = y + pad_y + label_h + 3.0 * s;
     let track_w = w - pad_x * 2.0;
     canvas.fill_rounded_rect(x + pad_x, track_y, track_w, bar_h, bar_h * 0.5, theme.border);
@@ -1302,25 +1129,52 @@ fn draw_progress_bar(
     }
 }
 
-fn draw_xp_bar(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, s: f32) {
+pub(crate) fn draw_xp_bar_custom(
+    canvas: &mut Canvas,
+    ctx: &mut HudContext<'_>,
+    cache: &mut HudCache,
+    s: f32,
+) {
+    let cfg = ctx.cfg;
     let Some(m) = enabled_module(cfg, "xp_bar") else {
         return;
     };
-    let Some(state) = state.filter(|st| st.in_game) else {
+    let Some(state) = ctx.state.filter(|st| st.in_game) else {
         return;
     };
+    let style = HudStyle::from_config(cfg, m);
+    let style_rev = style.revision();
     let next_level = state.xp_level.saturating_mul(10).saturating_add(10);
     let label = format!("XP {} ({}/{})", state.xp_level, state.xp_total, next_level);
-    draw_progress_bar(canvas, &cfg.hud.theme, "xp_bar", m, &label, state.xp_progress, s);
+    draw_progress_bar_styled(
+        canvas,
+        cache,
+        &cfg.hud.theme,
+        "xp_bar",
+        m,
+        &style,
+        style_rev,
+        &label,
+        state.xp_progress,
+        s,
+    );
 }
 
-fn draw_food_bar(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, s: f32) {
+pub(crate) fn draw_food_bar_custom(
+    canvas: &mut Canvas,
+    ctx: &mut HudContext<'_>,
+    cache: &mut HudCache,
+    s: f32,
+) {
+    let cfg = ctx.cfg;
     let Some(m) = enabled_module(cfg, "food_bar") else {
         return;
     };
-    let Some(state) = state.filter(|st| st.in_game) else {
+    let Some(state) = ctx.state.filter(|st| st.in_game) else {
         return;
     };
+    let style = HudStyle::from_config(cfg, m);
+    let style_rev = style.revision();
     let food = if state.food.is_finite() {
         state.food.clamp(0.0, 20.0)
     } else {
@@ -1332,7 +1186,18 @@ fn draw_food_bar(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, s
         0.0
     };
     let label = format!("Food {food:.0}/20  Sat {saturation:.1}");
-    draw_progress_bar(canvas, &cfg.hud.theme, "food_bar", m, &label, food / 20.0, s);
+    draw_progress_bar_styled(
+        canvas,
+        cache,
+        &cfg.hud.theme,
+        "food_bar",
+        m,
+        &style,
+        style_rev,
+        &label,
+        food / 20.0,
+        s,
+    );
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1367,6 +1232,7 @@ fn draw_key(
         }
     }
 }
+
 
 #[cfg(test)]
 mod tests {

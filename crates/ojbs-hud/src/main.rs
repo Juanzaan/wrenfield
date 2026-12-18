@@ -1,6 +1,9 @@
 mod canvas;
 mod editor;
 mod hud;
+mod hud_cache;
+mod hud_modules;
+mod hud_style;
 mod lunar;
 mod platform;
 
