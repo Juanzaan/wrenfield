@@ -14,7 +14,7 @@
 use std::fmt;
 
 use ojbs_core::apollo::{
-    self, ApolloAnyMessage, ApolloMessage, BeamMessage, BlockLocation, CooldownMessage,
+    self, ApolloAnyMessage, ApolloMessage, BeamMessage, BlockLocation, BorderMessage, CooldownMessage,
     DisplayBeaconBeam, DisplayCooldown, DisplayNotification, DisplayTitle, DisplayWaypoint,
     Duration, Location, NotificationMessage, TeamMember, TeamMessage, TitleMessage,
     UpdateTeamMembers, Uuid,
@@ -407,6 +407,251 @@ fn decode_json_message(name: &str, value: &Value) -> ApolloAnyMessage {
             }))
         }
         apollo::RESET_TEAM_MEMBERS_TYPE => ApolloAnyMessage::Team(TeamMessage::Reset),
+        apollo::DISPLAY_BORDER_TYPE => {
+            ApolloAnyMessage::Border(BorderMessage::Display(apollo::DisplayBorder {
+                id: json_string(value, "id"),
+                world: json_string(value, "world"),
+                cancel_entry: json_bool(value, "cancelEntry"),
+                cancel_exit: json_bool(value, "cancelExit"),
+                can_shrink_or_expand: json_bool(value, "canShrinkOrExpand"),
+                color: json_u32_color(value.get("color")),
+                bounds: json_cuboid2d(value.get("bounds")),
+                duration_ticks: json_i32(value, "durationTicks"),
+            }))
+        }
+        apollo::REMOVE_BORDER_TYPE => {
+            ApolloAnyMessage::Border(BorderMessage::Remove(json_string(value, "id")))
+        }
+        apollo::RESET_BORDERS_TYPE => ApolloAnyMessage::Border(BorderMessage::Reset),
+        apollo::DISPLAY_HOLOGRAM_TYPE => {
+            ApolloAnyMessage::Hologram(apollo::HologramMessage::Display(apollo::DisplayHologram {
+                id: json_string(value, "id"),
+                location: json_location(value.get("location")),
+                lines: Vec::new(),
+                show_through_walls: json_bool(value, "showThroughWalls"),
+                show_shadow: json_bool(value, "showShadow"),
+                show_background: json_bool(value, "showBackground"),
+                adventure_json_lines: json_string_array(value, "adventureJsonLines"),
+            }))
+        }
+        apollo::REMOVE_HOLOGRAM_TYPE => {
+            ApolloAnyMessage::Hologram(apollo::HologramMessage::Remove(json_string(value, "id")))
+        }
+        apollo::RESET_HOLOGRAMS_TYPE => ApolloAnyMessage::Hologram(apollo::HologramMessage::Reset),
+        apollo::OVERRIDE_GLOW_EFFECT_TYPE => {
+            ApolloAnyMessage::Glow(apollo::GlowMessage::Override(apollo::OverrideGlowEffect {
+                player_uuid: json_uuid(value.get("playerUuid")),
+                color: json_u32_color(value.get("color")),
+            }))
+        }
+        apollo::RESET_GLOW_EFFECT_TYPE => {
+            ApolloAnyMessage::Glow(apollo::GlowMessage::Reset(apollo::ResetGlowEffect {
+                player_uuid: json_uuid(value.get("playerUuid")),
+            }))
+        }
+        apollo::RESET_GLOW_EFFECTS_TYPE => ApolloAnyMessage::Glow(apollo::GlowMessage::ResetAll),
+        apollo::OVERRIDE_HEIGHT_LIMIT_TYPE => ApolloAnyMessage::HeightLimit(
+            apollo::HeightLimitMessage::Override(apollo::OverrideHeightLimit {
+                world: json_string(value, "world"),
+                limit: json_i32(value, "limit"),
+                display_name_adventure_json_lines: json_string(
+                    value,
+                    "displayNameAdventureJsonLines",
+                ),
+            }),
+        ),
+        apollo::REMOVE_HEIGHT_LIMIT_TYPE => ApolloAnyMessage::HeightLimit(
+            apollo::HeightLimitMessage::Remove(apollo::RemoveHeightLimit {
+                world: json_string(value, "world"),
+            }),
+        ),
+        apollo::RESET_HEIGHT_LIMITS_TYPE => {
+            ApolloAnyMessage::HeightLimit(apollo::HeightLimitMessage::Reset)
+        }
+        apollo::SET_TNT_COUNTDOWN_TYPE => ApolloAnyMessage::TntCountdown(
+            apollo::TntCountdownMessage::Set(apollo::SetTntCountdown {
+                entity_id: json_entity_id(value.get("entityId")),
+                duration_ticks: json_i32(value, "durationTicks"),
+            }),
+        ),
+        apollo::DISPLAY_VIGNETTE_TYPE => {
+            ApolloAnyMessage::Vignette(apollo::VignetteMessage::Display(apollo::DisplayVignette {
+                resource_location: json_string(value, "resourceLocation"),
+                opacity: json_f32(value, "opacity"),
+            }))
+        }
+        apollo::RESET_VIGNETTE_TYPE => {
+            ApolloAnyMessage::Vignette(apollo::VignetteMessage::Reset)
+        }
+        apollo::OVERRIDE_COLORED_FIRE_TYPE => ApolloAnyMessage::ColoredFire(
+            apollo::ColoredFireMessage::Override(apollo::OverrideColoredFire {
+                player_uuid: json_uuid(value.get("playerUuid")),
+                color: json_u32_color(value.get("color")),
+            }),
+        ),
+        apollo::RESET_COLORED_FIRE_TYPE => ApolloAnyMessage::ColoredFire(
+            apollo::ColoredFireMessage::Reset(apollo::ResetColoredFire {
+                player_uuid: json_uuid(value.get("playerUuid")),
+            }),
+        ),
+        apollo::RESET_COLORED_FIRES_TYPE => {
+            ApolloAnyMessage::ColoredFire(apollo::ColoredFireMessage::ResetAll)
+        }
+        apollo::ENABLE_STAFF_MODS_TYPE => {
+            ApolloAnyMessage::StaffMod(apollo::StaffModMessage::Enable(apollo::EnableStaffMods {
+                staff_mods: json_i32_array(value, "staffMods"),
+                enabled_by_default: json_bool(value, "enabledByDefault"),
+            }))
+        }
+        apollo::DISABLE_STAFF_MODS_TYPE => ApolloAnyMessage::StaffMod(
+            apollo::StaffModMessage::Disable(apollo::DisableStaffMods {
+                staff_mods: json_i32_array(value, "staffMods"),
+            }),
+        ),
+        apollo::OVERRIDE_RAINBOW_SHEEP_TYPE => {
+            ApolloAnyMessage::Entity(apollo::EntityMessage::OverrideRainbowSheep(apollo::OverrideRainbowSheep {
+                entity_ids: json_entity_ids(value.get("entityIds")),
+            }))
+        }
+        apollo::RESET_RAINBOW_SHEEP_TYPE => {
+            ApolloAnyMessage::Entity(apollo::EntityMessage::ResetRainbowSheep(apollo::ResetRainbowSheep {
+                entity_ids: json_entity_ids(value.get("entityIds")),
+            }))
+        }
+        apollo::FLIP_ENTITY_TYPE => {
+            ApolloAnyMessage::Entity(apollo::EntityMessage::Flip(apollo::FlipEntity {
+                entity_ids: json_entity_ids(value.get("entityIds")),
+            }))
+        }
+        apollo::RESET_FLIPED_ENTITY_TYPE => {
+            ApolloAnyMessage::Entity(apollo::EntityMessage::ResetFliped(apollo::ResetFlipedEntity {
+                entity_ids: json_entity_ids(value.get("entityIds")),
+            }))
+        }
+        apollo::HIDE_ARMOR_PIECES_TYPE => {
+            ApolloAnyMessage::Limb(apollo::LimbMessage::HideArmor(apollo::HideArmorPieces {
+                player_uuid: json_uuid(value.get("playerUuid")),
+                armor_pieces: json_i32_array(value, "armorPieces"),
+            }))
+        }
+        apollo::RESET_ARMOR_PIECES_TYPE => {
+            ApolloAnyMessage::Limb(apollo::LimbMessage::ResetArmor(apollo::ResetArmorPieces {
+                player_uuid: json_uuid(value.get("playerUuid")),
+                armor_pieces: json_i32_array(value, "armorPieces"),
+            }))
+        }
+        apollo::HIDE_BODY_PART_TYPE => {
+            ApolloAnyMessage::Limb(apollo::LimbMessage::HideBody(apollo::HideBodyPart {
+                player_uuid: json_uuid(value.get("playerUuid")),
+                body_parts: json_i32_array(value, "bodyParts"),
+            }))
+        }
+        apollo::RESET_BODY_PART_TYPE => {
+            ApolloAnyMessage::Limb(apollo::LimbMessage::ResetBody(apollo::ResetBodyPart {
+                player_uuid: json_uuid(value.get("playerUuid")),
+                body_parts: json_i32_array(value, "bodyParts"),
+            }))
+        }
+        apollo::OVERRIDE_NAMETAG_TYPE => {
+            ApolloAnyMessage::Nametag(apollo::NametagMessage::Override(apollo::OverrideNametag {
+                player_uuid: json_uuid(value.get("playerUuid")),
+                lines: Vec::new(),
+                adventure_json_lines: json_string_array(value, "adventureJsonLines"),
+                visibility_override: json_i32(value, "visibilityOverride"),
+            }))
+        }
+        apollo::RESET_NAMETAG_TYPE => {
+            ApolloAnyMessage::Nametag(apollo::NametagMessage::Reset(apollo::ResetNametag {
+                player_uuid: json_uuid(value.get("playerUuid")),
+            }))
+        }
+        apollo::RESET_NAMETAGS_TYPE => {
+            ApolloAnyMessage::Nametag(apollo::NametagMessage::ResetAll)
+        }
+        apollo::DISPLAY_MARKER_TYPE => {
+            ApolloAnyMessage::Marker(apollo::MarkerMessage::Display(apollo::DisplayMarker {
+                id: json_string(value, "id"),
+                location: json_location(value.get("location")),
+                owner_id: json_uuid(value.get("ownerId")),
+                owner_name: json_string(value, "ownerName"),
+                duration: json_duration(value.get("duration")),
+                in_game_notification: json_bool(value, "inGameNotification"),
+                chat_notify: json_bool(value, "chatNotify"),
+                middle_click_remove: json_bool(value, "middleClickRemove"),
+                style: json_marker_style(value.get("style")),
+                ..Default::default()
+            }))
+        }
+        apollo::REMOVE_MARKER_TYPE => {
+            ApolloAnyMessage::Marker(apollo::MarkerMessage::Remove(json_string(value, "id")))
+        }
+        apollo::RESET_MARKERS_TYPE => ApolloAnyMessage::Marker(apollo::MarkerMessage::Reset),
+        apollo::UPDATE_PLAYER_WORLD_TYPE => {
+            ApolloAnyMessage::PlayerWorld(apollo::UpdatePlayerWorld {
+                world: json_string(value, "world"),
+            })
+        }
+        apollo::TOTEM_COUNTER_TYPE => ApolloAnyMessage::TotemCounter(
+            apollo::TotemCounterMessage::Counter(json_totem_counter(value)),
+        ),
+        apollo::OVERRIDE_TOTEM_COUNTERS_TYPE => ApolloAnyMessage::TotemCounter(
+            apollo::TotemCounterMessage::Override(apollo::OverrideTotemCounters {
+                totem_counters: json_array(value, "totemCounters")
+                    .iter()
+                    .map(|counter| json_totem_counter(counter))
+                    .collect(),
+            }),
+        ),
+        apollo::RESET_TOTEM_COUNTER_TYPE => ApolloAnyMessage::TotemCounter(
+            apollo::TotemCounterMessage::Reset(apollo::ResetTotemCounter {
+                player_uuids: json_uuid_array(value, "playerUuids"),
+            }),
+        ),
+        apollo::RESET_TOTEM_COUNTERS_TYPE => {
+            ApolloAnyMessage::TotemCounter(apollo::TotemCounterMessage::ResetAll)
+        }
+        apollo::OVERRIDE_NICK_HIDER_TYPE => {
+            ApolloAnyMessage::NickHider(apollo::NickHiderMessage::Override(apollo::OverrideNickHider {
+                nick: json_string(value, "nick"),
+            }))
+        }
+        apollo::RESET_NICK_HIDER_TYPE => ApolloAnyMessage::NickHider(apollo::NickHiderMessage::Reset),
+        apollo::OVERRIDE_SERVER_RICH_PRESENCE_TYPE => {
+            ApolloAnyMessage::RichPresence(apollo::RichPresenceMessage::Override(
+                apollo::OverrideServerRichPresence {
+                    game_name: json_string(value, "gameName"),
+                    game_variant_name: json_string(value, "gameVariantName"),
+                    game_state: json_string(value, "gameState"),
+                    player_state: json_string(value, "playerState"),
+                    map_name: json_string(value, "mapName"),
+                    sub_server: json_string(value, "subServer"),
+                    team_current_size: json_i32(value, "teamCurrentSize"),
+                    team_max_size: json_i32(value, "teamMaxSize"),
+                },
+            ))
+        }
+        apollo::RESET_SERVER_RICH_PRESENCE_TYPE => {
+            ApolloAnyMessage::RichPresence(apollo::RichPresenceMessage::Reset)
+        }
+        apollo::SERVER_LINK_TYPE => ApolloAnyMessage::ServerLink(
+            apollo::ServerLinkMessage::Link(json_server_link(value)),
+        ),
+        apollo::ADD_SERVER_LINK_TYPE => ApolloAnyMessage::ServerLink(
+            apollo::ServerLinkMessage::Add(apollo::AddServerLink {
+                server_links: json_array(value, "serverLinks")
+                    .iter()
+                    .map(|link| json_server_link(link))
+                    .collect(),
+            }),
+        ),
+        apollo::REMOVE_SERVER_LINK_TYPE => ApolloAnyMessage::ServerLink(
+            apollo::ServerLinkMessage::Remove(apollo::RemoveServerLink {
+                server_link_ids: json_string_array(value, "serverLinkIds"),
+            }),
+        ),
+        apollo::RESET_SERVER_LINKS_TYPE => {
+            ApolloAnyMessage::ServerLink(apollo::ServerLinkMessage::Reset)
+        }
         other => ApolloAnyMessage::Unsupported(other.to_string()),
     }
 }
@@ -425,6 +670,33 @@ fn json_string(value: &Value, key: &str) -> String {
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string()
+}
+
+fn json_string_array(value: &Value, key: &str) -> Vec<String> {
+    json_array(value, key)
+        .iter()
+        .filter_map(|item| item.as_str())
+        .map(str::to_string)
+        .collect()
+}
+
+fn json_i32(value: &Value, key: &str) -> i32 {
+    value.get(key).map(json_i32_value).unwrap_or(0)
+}
+
+fn json_i32_value(value: &Value) -> i32 {
+    match value {
+        Value::Number(number) => number.as_i64().unwrap_or(0) as i32,
+        Value::String(text) => text.parse().unwrap_or(0),
+        _ => 0,
+    }
+}
+
+fn json_i32_array(value: &Value, key: &str) -> Vec<i32> {
+    json_array(value, key)
+        .iter()
+        .map(|item| json_i32_value(item))
+        .collect()
 }
 
 fn json_bool(value: &Value, key: &str) -> bool {
@@ -517,6 +789,100 @@ fn json_uuid(value: Option<&Value>) -> Option<Uuid> {
         high64: map.get("high64").map(json_u64).unwrap_or(0),
         low64: map.get("low64").map(json_u64).unwrap_or(0),
     })
+}
+
+fn json_entity_id(value: Option<&Value>) -> Option<apollo::EntityId> {
+    let map = value?.as_object()?;
+    Some(apollo::EntityId {
+        entity_id: map.get("entityId").map(json_i32_value).unwrap_or(0),
+        entity_uuid: json_uuid(map.get("entityUuid")),
+    })
+}
+
+fn json_entity_ids(value: Option<&Value>) -> Vec<apollo::EntityId> {
+    value
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .take(MAX_JSON_ARRAY_ITEMS)
+                .filter_map(|item| json_entity_id(Some(item)))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn json_uuid_array(value: &Value, key: &str) -> Vec<Uuid> {
+    json_array(value, key)
+        .iter()
+        .filter_map(|item| json_uuid(Some(*item)))
+        .collect()
+}
+
+fn json_totem_counter(value: &Value) -> apollo::TotemCounter {
+    apollo::TotemCounter {
+        player_uuid: json_uuid(value.get("playerUuid")),
+        pops: json_i32(value, "pops"),
+    }
+}
+
+fn json_server_link(value: &Value) -> apollo::ServerLink {
+    apollo::ServerLink {
+        id: json_string(value, "id"),
+        display_name_adventure_json_lines: json_string(
+            value,
+            "displayNameAdventureJsonLines",
+        ),
+        url: json_string(value, "url"),
+    }
+}
+
+fn json_cuboid2d(value: Option<&Value>) -> Option<apollo::Cuboid2D> {
+    let map = value?.as_object()?;
+    Some(apollo::Cuboid2D {
+        min_x: map.get("minX").and_then(Value::as_f64).unwrap_or(0.0),
+        min_z: map.get("minZ").and_then(Value::as_f64).unwrap_or(0.0),
+        max_x: map.get("maxX").and_then(Value::as_f64).unwrap_or(0.0),
+        max_z: map.get("maxZ").and_then(Value::as_f64).unwrap_or(0.0),
+    })
+}
+
+fn json_marker_style(value: Option<&Value>) -> Option<apollo::MarkerStyle> {
+    let map = value?.as_object()?;
+    Some(apollo::MarkerStyle {
+        scale: map.get("scale").map(json_f32_value).unwrap_or(0.0),
+        animate_marker_on_hover: map
+            .get("animateMarkerOnHover")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        compact_mode: map
+            .get("compactMode")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        text_shadow: map
+            .get("textShadow")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        owner_suffix: map
+            .get("ownerSuffix")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        owner_display: map.get("ownerDisplay").map(json_i32_value).unwrap_or(0),
+        show_owner: map.get("showOwner").map(json_i32_value).unwrap_or(0),
+        show_coordinates: map.get("showCoordinates").map(json_i32_value).unwrap_or(0),
+        show_distance: map.get("showDistance").map(json_i32_value).unwrap_or(0),
+        show_description: map.get("showDescription").map(json_i32_value).unwrap_or(0),
+        description_display: map.get("descriptionDisplay").map(json_i32_value).unwrap_or(0),
+    })
+}
+
+fn json_f32_value(value: &Value) -> f32 {
+    match value {
+        Value::Number(number) => number.as_f64().unwrap_or(0.0) as f32,
+        Value::String(text) => text.parse().unwrap_or(0.0),
+        _ => 0.0,
+    }
 }
 
 /// `google.protobuf.Duration` as the protobuf JSON string (`"1.500s"`), the `{seconds, nanos}`
@@ -1018,15 +1384,197 @@ mod json_tests {
     }
 
     #[test]
+    fn json_message_reads_border_hologram_and_marker() {
+        let border = decode(&any(
+            apollo::DISPLAY_BORDER_TYPE,
+            json!({
+                "id": "arena",
+                "world": "world",
+                "cancelEntry": true,
+                "cancelExit": false,
+                "canShrinkOrExpand": true,
+                "color": 255,
+                "bounds": { "minX": -1.0, "minZ": -2.0, "maxX": 3.0, "maxZ": 4.0 },
+                "durationTicks": 200
+            }),
+        ));
+        let ApolloAnyMessage::Border(BorderMessage::Display(border)) = border.message else {
+            panic!("expected border display");
+        };
+        assert_eq!(border.id, "arena");
+        assert_eq!(border.world, "world");
+        assert!(border.cancel_entry && border.can_shrink_or_expand);
+        assert_eq!(border.color, Some(255));
+        assert_eq!(border.bounds.unwrap().max_z, 4.0);
+        assert_eq!(border.duration_ticks, 200);
+
+        let hologram = decode(&any(
+            apollo::DISPLAY_HOLOGRAM_TYPE,
+            json!({
+                "id": "h1",
+                "location": { "world": "world", "x": 1.5, "y": 64.0, "z": -2.0 },
+                "showThroughWalls": true,
+                "showShadow": true,
+                "adventureJsonLines": ["one", "two"]
+            }),
+        ));
+        let ApolloAnyMessage::Hologram(apollo::HologramMessage::Display(hologram)) =
+            hologram.message
+        else {
+            panic!("expected hologram display");
+        };
+        assert_eq!(hologram.id, "h1");
+        assert_eq!(hologram.location.unwrap().y, 64.0);
+        assert!(hologram.show_through_walls && hologram.show_shadow);
+        assert_eq!(hologram.adventure_json_lines, vec!["one", "two"]);
+
+        let marker = decode(&any(
+            apollo::DISPLAY_MARKER_TYPE,
+            json!({
+                "id": "m1",
+                "location": { "world": "world", "x": 2.0, "y": 3.0, "z": 4.0 },
+                "ownerName": "Steve",
+                "duration": "1.5s",
+                "style": { "scale": 2.0, "showDistance": 3 },
+                "inGameNotification": true
+            }),
+        ));
+        let ApolloAnyMessage::Marker(apollo::MarkerMessage::Display(marker)) = marker.message
+        else {
+            panic!("expected marker display");
+        };
+        assert_eq!(marker.id, "m1");
+        assert_eq!(marker.owner_name, "Steve");
+        assert_eq!(marker.duration, Some(Duration::from_millis(1_500)));
+        assert_eq!(marker.style.unwrap().scale, 2.0);
+        assert!(marker.in_game_notification);
+    }
+
+    #[test]
+    fn json_message_reads_glow_limb_entity_and_height_limit() {
+        let glow = decode(&any(
+            apollo::OVERRIDE_GLOW_EFFECT_TYPE,
+            json!({ "playerUuid": { "high64": "1", "low64": "2" }, "color": 255 }),
+        ));
+        let ApolloAnyMessage::Glow(apollo::GlowMessage::Override(glow)) = glow.message else {
+            panic!("expected glow override");
+        };
+        assert_eq!(glow.player_uuid, Some(Uuid { high64: 1, low64: 2 }));
+        assert_eq!(glow.color, Some(255));
+
+        let limb = decode(&any(
+            apollo::HIDE_BODY_PART_TYPE,
+            json!({ "playerUuid": { "low64": "9" }, "bodyParts": [1, 2, 3] }),
+        ));
+        let ApolloAnyMessage::Limb(apollo::LimbMessage::HideBody(limb)) = limb.message else {
+            panic!("expected limb hide body");
+        };
+        assert_eq!(limb.player_uuid.unwrap().low64, 9);
+        assert_eq!(limb.body_parts, vec![1, 2, 3]);
+
+        let entity = decode(&any(
+            apollo::FLIP_ENTITY_TYPE,
+            json!({ "entityIds": [{ "entityId": 7 }, { "entityId": 8, "entityUuid": { "low64": "10" } }] }),
+        ));
+        let ApolloAnyMessage::Entity(apollo::EntityMessage::Flip(entity)) = entity.message else {
+            panic!("expected entity flip");
+        };
+        assert_eq!(entity.entity_ids.len(), 2);
+        assert_eq!(entity.entity_ids[0].entity_id, 7);
+        assert_eq!(entity.entity_ids[1].entity_uuid.unwrap().low64, 10);
+
+        let height = decode(&any(
+            apollo::OVERRIDE_HEIGHT_LIMIT_TYPE,
+            json!({ "world": "world", "limit": 180, "displayNameAdventureJsonLines": "roof" }),
+        ));
+        let ApolloAnyMessage::HeightLimit(apollo::HeightLimitMessage::Override(height)) =
+            height.message
+        else {
+            panic!("expected height limit override");
+        };
+        assert_eq!(height.world, "world");
+        assert_eq!(height.limit, 180);
+    }
+
+    #[test]
+    fn json_message_reads_vignette_tnt_and_colored_fire() {
+        let vignette = decode(&any(
+            apollo::DISPLAY_VIGNETTE_TYPE,
+            json!({ "resourceLocation": "textures/misc/vignette.png", "opacity": 0.25 }),
+        ));
+        let ApolloAnyMessage::Vignette(apollo::VignetteMessage::Display(vignette)) =
+            vignette.message
+        else {
+            panic!("expected vignette display");
+        };
+        assert_eq!(vignette.opacity, 0.25);
+        assert_eq!(vignette.resource_location, "textures/misc/vignette.png");
+
+        let tnt = decode(&any(
+            apollo::SET_TNT_COUNTDOWN_TYPE,
+            json!({ "entityId": { "entityId": 4, "entityUuid": { "low64": "5" } }, "durationTicks": 60 }),
+        ));
+        let ApolloAnyMessage::TntCountdown(apollo::TntCountdownMessage::Set(tnt)) = tnt.message
+        else {
+            panic!("expected tnt countdown");
+        };
+        assert_eq!(tnt.entity_id.unwrap().entity_id, 4);
+        assert_eq!(tnt.duration_ticks, 60);
+
+        let fire = decode(&any(
+            apollo::OVERRIDE_COLORED_FIRE_TYPE,
+            json!({ "playerUuid": { "low64": "11" }, "color": "0x00ff00" }),
+        ));
+        let ApolloAnyMessage::ColoredFire(apollo::ColoredFireMessage::Override(fire)) =
+            fire.message
+        else {
+            panic!("expected colored fire override");
+        };
+        assert_eq!(fire.player_uuid.unwrap().low64, 11);
+        assert_eq!(fire.color, Some(0x00ff00));
+    }
+
+    #[test]
+    fn json_message_reads_staff_mods_and_nametag() {
+        let staff = decode(&any(
+            apollo::ENABLE_STAFF_MODS_TYPE,
+            json!({ "staffMods": [1, 2, 2], "enabledByDefault": true }),
+        ));
+        let ApolloAnyMessage::StaffMod(apollo::StaffModMessage::Enable(staff)) = staff.message
+        else {
+            panic!("expected staff mods enable");
+        };
+        assert_eq!(staff.staff_mods, vec![1, 2, 2]);
+        assert!(staff.enabled_by_default);
+
+        let nametag = decode(&any(
+            apollo::OVERRIDE_NAMETAG_TYPE,
+            json!({
+                "playerUuid": { "low64": "12" },
+                "adventureJsonLines": ["one", "two"],
+                "visibilityOverride": 2
+            }),
+        ));
+        let ApolloAnyMessage::Nametag(apollo::NametagMessage::Override(nametag)) =
+            nametag.message
+        else {
+            panic!("expected nametag override");
+        };
+        assert_eq!(nametag.player_uuid.unwrap().low64, 12);
+        assert_eq!(nametag.adventure_json_lines, vec!["one", "two"]);
+        assert_eq!(nametag.visibility_override, 2);
+    }
+
+    #[test]
     fn json_message_unknown_type_is_unsupported() {
         let decoded = decode(&any(
-            "lunarclient.apollo.border.v1.DisplayBorderMessage",
+            "lunarclient.apollo.unknown.v1.NotARealMessage",
             json!({ "id": "arena" }),
         ));
         assert!(decoded.is_unsupported());
         assert_eq!(
             decoded.type_name(),
-            "lunarclient.apollo.border.v1.DisplayBorderMessage"
+            "lunarclient.apollo.unknown.v1.NotARealMessage"
         );
         assert!(decoded.message.summary().contains("unsupported"));
         // The type URL prefix is optional, like the binary codec.
