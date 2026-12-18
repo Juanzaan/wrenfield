@@ -10,6 +10,7 @@ pub mod config;
 pub mod cosmetics;
 pub mod game_state;
 pub mod hud_model;
+pub mod hypixel;
 pub mod input;
 pub mod keys;
 pub mod lunar_import;
