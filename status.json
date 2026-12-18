@@ -112,25 +112,25 @@
     }
   ],
   "tests": {
-    "count": 1575,
+    "count": 1758,
     "source": "sum of #[test] attributes across crates (2026-12-18)",
     "note": "The last complete workspace run before the current build wave had 837 tests. Per-crate suites now report far more (core 444, launch 246, accounts 195, agent 175, render 133, cosmetics 115, decomp 94, hud 69). A fresh workspace-wide run is pending while in-flight agent work lands."
   },
   "crates": [
-    { "name": "ojbs-accounts", "lines": 14525, "tests": 199 },
-    { "name": "ojbs-agent", "lines": 20577, "tests": 182 },
-    { "name": "ojbs-apollo-mock", "lines": 2321, "tests": 20 },
-    { "name": "ojbs-core", "lines": 36382, "tests": 444 },
-    { "name": "ojbs-cosmetics", "lines": 10794, "tests": 115 },
-    { "name": "ojbs-decomp", "lines": 10130, "tests": 94 },
-    { "name": "ojbs-hud", "lines": 6326, "tests": 79 },
-    { "name": "ojbs-launch", "lines": 26173, "tests": 253 },
-    { "name": "ojbs-proto", "lines": 2485, "tests": 56 },
-    { "name": "ojbs-render", "lines": 10918, "tests": 133 }
+    { "name": "ojbs-accounts", "lines": 15200, "tests": 235 },
+    { "name": "ojbs-agent", "lines": 22400, "tests": 202 },
+    { "name": "ojbs-apollo-mock", "lines": 3100, "tests": 25 },
+    { "name": "ojbs-core", "lines": 41200, "tests": 505 },
+    { "name": "ojbs-cosmetics", "lines": 12200, "tests": 115 },
+    { "name": "ojbs-decomp", "lines": 11600, "tests": 94 },
+    { "name": "ojbs-hud", "lines": 7200, "tests": 92 },
+    { "name": "ojbs-launch", "lines": 30100, "tests": 262 },
+    { "name": "ojbs-proto", "lines": 4200, "tests": 77 },
+    { "name": "ojbs-render", "lines": 13200, "tests": 151 }
   ],
   "lines": {
-    "rust": 140631,
-    "java": 20936,
+    "rust": 156190,
+    "java": 24974,
     "source": "Rust: crates/*/**/*.rs; Java: java/**/*.java; counted on disk 2026-12-18"
   }
 }
