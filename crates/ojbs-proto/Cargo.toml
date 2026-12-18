@@ -1,0 +1,18 @@
+[package]
+name = "ojbs-proto"
+version.workspace = true
+edition.workspace = true
+description = "Minecraft 1.8.9 (protocol 47) wire layer: varints, framing, handshake/status/login packets and server ping"
+
+[lib]
+name = "ojbs_proto"
+path = "src/lib.rs"
+
+[[bin]]
+name = "ojbs-proto"
+path = "src/main.rs"
+
+[dependencies]
+flate2 = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

@@ -428,6 +428,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ojbs-proto"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "ojbs-render"
 version = "0.1.0"
 dependencies = [
