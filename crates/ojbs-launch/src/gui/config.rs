@@ -4,19 +4,27 @@
 //! via [`crate::profile::load`]). Lunar files are never written from here. Saves are atomic:
 //! write `<name>.tmp`, `sync_all`, rename over the destination.
 
+use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use super::launch_options::{cap_jvm_args_text, ProfileLaunchOptions};
 use crate::profile::{self, LunarLauncherSettings};
 
 pub const CONFIG_VERSION: u32 = 1;
 pub const MEMORY_MIN_MB: u32 = 512;
-pub const MEMORY_MAX_MB: u32 = 65536;
-pub const MEMORY_STEP_MB: u32 = 256;
+pub const MEMORY_MAX_MB: u32 = 8192;
+pub const MEMORY_STEP_MB: u32 = 512;
 pub const DEFAULT_MEMORY_MB: u32 = 2048;
+pub const GAME_WIDTH_MIN: u32 = 320;
+pub const GAME_WIDTH_MAX: u32 = 3840;
+pub const GAME_HEIGHT_MIN: u32 = 240;
+pub const GAME_HEIGHT_MAX: u32 = 2160;
+pub const GAME_RES_STEP: u32 = 10;
+pub const MAX_EXTRA_JVM_ARGS_CHARS: usize = 512;
 pub const WINDOW_MIN_W: u32 = 940;
 pub const WINDOW_MIN_H: u32 = 620;
 pub const WINDOW_MAX_W: u32 = 3840;
@@ -25,10 +33,11 @@ pub const WINDOW_MAX_H: u32 = 2160;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ResolutionConfig {
-    /// 0 = leave the game default.
+    /// 0 = leave the game default (Lunar has no resolution setting to follow).
     pub width: u32,
     pub height: u32,
     pub fullscreen: bool,
+    /// Legacy flag from older documents; forwarding only looks at width/height.
     pub apply: bool,
 }
 
@@ -110,8 +119,15 @@ pub struct GuiConfig {
     pub version: u32,
     pub profile_name: String,
     pub version_id: String,
-    pub memory_mb: u32,
+    /// Heap override; `None` follows Lunar's `allocatedMemory` (then 2048 MB).
+    pub memory_mb: Option<u32>,
     pub resolution: ResolutionConfig,
+    /// Free-form extra JVM args (`-XX:+UseG1GC -Dfoo="bar baz"`), appended after ours.
+    pub extra_jvm_args: String,
+    /// Put each version's game files under `<gameDir>\versions\<version>`.
+    pub isolate_versions: bool,
+    /// Per-profile launch overrides keyed by profile name (Profiles tab toggle).
+    pub profile_overrides: BTreeMap<String, ProfileLaunchOptions>,
     pub game_dir: String,
     pub assets_mode: String,
     pub account: AccountConfig,
@@ -137,8 +153,11 @@ impl Default for GuiConfig {
             version: CONFIG_VERSION,
             profile_name: "Default".to_string(),
             version_id: "1.8.9".to_string(),
-            memory_mb: DEFAULT_MEMORY_MB,
+            memory_mb: None,
             resolution: ResolutionConfig::default(),
+            extra_jvm_args: String::new(),
+            isolate_versions: false,
+            profile_overrides: BTreeMap::new(),
             game_dir: String::new(),
             assets_mode: "default".to_string(),
             account: AccountConfig::default(),
@@ -157,12 +176,11 @@ impl Default for GuiConfig {
 }
 
 impl GuiConfig {
-    /// Built-in defaults with `memoryMb` / `gameDir` seeded from Lunar's launcher settings.
+    /// Built-in defaults with `gameDir` seeded from Lunar's launcher settings. `memoryMb`
+    /// stays empty so the heap keeps following Lunar's `allocatedMemory` until the user
+    /// steps it.
     pub fn defaults_from(lunar: &LunarLauncherSettings) -> Self {
         let mut cfg = Self::default();
-        if let Some(mb) = lunar.allocated_memory_mb {
-            cfg.memory_mb = mb;
-        }
         if let Some(dir) = &lunar.game_directory {
             cfg.game_dir = dir.to_string_lossy().into_owned();
         }
@@ -186,7 +204,20 @@ impl GuiConfig {
     /// Clamp user-editable values into supported ranges.
     pub fn sanitize(&mut self) {
         self.version = CONFIG_VERSION;
-        self.memory_mb = self.memory_mb.clamp(MEMORY_MIN_MB, MEMORY_MAX_MB);
+        if let Some(mb) = self.memory_mb {
+            self.memory_mb = Some(mb.clamp(MEMORY_MIN_MB, MEMORY_MAX_MB));
+        }
+        if self.resolution.width > 0 {
+            self.resolution.width = self.resolution.width.clamp(GAME_WIDTH_MIN, GAME_WIDTH_MAX);
+        }
+        if self.resolution.height > 0 {
+            self.resolution.height = self.resolution.height.clamp(GAME_HEIGHT_MIN, GAME_HEIGHT_MAX);
+        }
+        self.extra_jvm_args = cap_jvm_args_text(&self.extra_jvm_args);
+        self.profile_overrides.retain(|name, _| !name.trim().is_empty());
+        for options in self.profile_overrides.values_mut() {
+            options.sanitize();
+        }
         self.window.width = self.window.width.clamp(WINDOW_MIN_W, WINDOW_MAX_W);
         self.window.height = self.window.height.clamp(WINDOW_MIN_H, WINDOW_MAX_H);
         if self.version_id.trim().is_empty() {
@@ -367,7 +398,10 @@ mod tests {
         assert_eq!(cfg.version, 1);
         assert_eq!(cfg.version_id, "1.8.9");
         assert_eq!(cfg.profile_name, "Default");
-        assert_eq!(cfg.memory_mb, 2048);
+        assert_eq!(cfg.memory_mb, None, "empty heap follows Lunar's launcher.json");
+        assert_eq!(cfg.extra_jvm_args, "");
+        assert!(!cfg.isolate_versions);
+        assert!(cfg.profile_overrides.is_empty());
         assert_eq!(cfg.game_dir, "");
         assert_eq!(cfg.assets_mode, "default");
         assert_eq!(cfg.account.mode, "lunar");
@@ -392,7 +426,12 @@ mod tests {
         let own = tmp.path().join("appdata").join("ojbs").join("launcher.json");
 
         let cfg = GuiConfig::load(&own, &lunar_file);
-        assert_eq!(cfg.memory_mb, 3072);
+        assert_eq!(cfg.memory_mb, None);
+        assert_eq!(
+            crate::gui::launch_options::resolve_memory(cfg.memory_mb, None, Some(3072)),
+            3072,
+            "empty memoryMb follows Lunar's allocatedMemory"
+        );
         assert_eq!(cfg.game_dir, r"C:\Users\dev\AppData\Roaming\.minecraft");
         assert!(!own.exists(), "loading must not create our config file");
         assert_eq!(fs::read(&lunar_file).unwrap(), before, "Lunar file untouched");
@@ -413,7 +452,7 @@ mod tests {
         let tmp = TempDir::new("roundtrip");
         let own = tmp.path().join("nested").join("ojbs").join("launcher.json");
         let mut cfg = GuiConfig::default();
-        cfg.memory_mb = 4096;
+        cfg.memory_mb = Some(4096);
         cfg.game_dir = r"D:\mc".to_string();
         cfg.profile_name = "Arena PvP".to_string();
         cfg.resolution.width = 1600;
@@ -421,10 +460,24 @@ mod tests {
         cfg.window.width = 1280;
         cfg.window.height = 800;
         cfg.java.extra_args = vec!["-XX:+UseG1GC".to_string()];
+        cfg.extra_jvm_args = "-Dfoo=\"bar baz\" -Xss1M".to_string();
+        cfg.isolate_versions = true;
+        cfg.profile_overrides.insert(
+            "Arena PvP".to_string(),
+            ProfileLaunchOptions {
+                memory_mb: Some(6144),
+                width: Some(1920),
+                height: Some(1080),
+                fullscreen: Some(true),
+                extra_jvm_args: Some("-Dprofile=1".to_string()),
+            },
+        );
         cfg.save(&own).unwrap();
 
         let loaded = GuiConfig::load(&own, &tmp.path().join("absent.json"));
         assert_eq!(loaded, cfg);
+        assert_eq!(loaded.profile_overrides["Arena PvP"].memory_mb, Some(6144));
+        assert!(loaded.isolate_versions);
         let leftovers: Vec<_> = fs::read_dir(own.parent().unwrap())
             .unwrap()
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
@@ -432,9 +485,12 @@ mod tests {
         assert_eq!(leftovers, vec!["launcher.json".to_string()]);
 
         // A second save over the existing file replaces it atomically.
-        cfg.memory_mb = 2560;
+        cfg.memory_mb = Some(2560);
         cfg.save(&own).unwrap();
-        assert_eq!(GuiConfig::load(&own, &tmp.path().join("absent.json")).memory_mb, 2560);
+        assert_eq!(
+            GuiConfig::load(&own, &tmp.path().join("absent.json")).memory_mb,
+            Some(2560)
+        );
     }
 
     #[test]
@@ -446,7 +502,7 @@ mod tests {
         let own = tmp.path().join("own").join("launcher.json");
 
         let mut cfg = GuiConfig::load(&own, &lunar_file);
-        cfg.memory_mb = 5120;
+        cfg.memory_mb = Some(5120);
         cfg.save(&own).unwrap();
 
         assert_eq!(fs::read(&lunar_file).unwrap(), before);
@@ -464,7 +520,11 @@ mod tests {
         let own = tmp.path().join("launcher.json");
         fs::write(&own, b"{ not json").unwrap();
         let cfg = GuiConfig::load(&own, &lunar_file);
-        assert_eq!(cfg.memory_mb, 3584);
+        assert_eq!(cfg.memory_mb, None, "corrupt own file falls back to Lunar-following defaults");
+        assert_eq!(
+            crate::gui::launch_options::resolve_memory(cfg.memory_mb, None, Some(3584)),
+            3584
+        );
         assert_eq!(cfg.game_dir, r"E:\game");
         // The corrupt file is left in place until the user saves.
         assert_eq!(fs::read(&own).unwrap(), b"{ not json");
@@ -480,7 +540,7 @@ mod tests {
         )
         .unwrap();
         let cfg = GuiConfig::load(&own, &tmp.path().join("absent.json"));
-        assert_eq!(cfg.memory_mb, MEMORY_MIN_MB);
+        assert_eq!(cfg.memory_mb, Some(MEMORY_MIN_MB));
         assert_eq!(cfg.window.width, WINDOW_MIN_W);
         assert_eq!(cfg.window.height, WINDOW_MAX_H);
         assert_eq!(cfg.profile_name, "Default");
@@ -491,19 +551,73 @@ mod tests {
         assert_eq!(cfg.update_manifest_path, "", "new update fields default empty");
         assert_eq!(cfg.update_source_dir, "");
         assert_eq!(cfg.install_dir, "");
+        assert_eq!(cfg.extra_jvm_args, "");
+        assert!(!cfg.isolate_versions);
+        assert!(cfg.profile_overrides.is_empty());
+    }
+
+    #[test]
+    fn legacy_launcher_json_still_loads() {
+        let tmp = TempDir::new("legacy");
+        let own = tmp.path().join("launcher.json");
+        // Shape written by the previous launcher: numeric memoryMb, resolution with apply.
+        fs::write(
+            &own,
+            br#"{
+                "version": 1,
+                "profileName": "Default",
+                "versionId": "1.8.9",
+                "memoryMb": 3072,
+                "resolution": {"width": 1600, "height": 900, "fullscreen": true, "apply": true},
+                "gameDir": "C:\\mc",
+                "afterLaunch": "hide"
+            }"#,
+        )
+        .unwrap();
+        let cfg = GuiConfig::load(&own, &tmp.path().join("absent.json"));
+        assert_eq!(cfg.memory_mb, Some(3072), "a number loads as Some(number)");
+        assert_eq!(
+            cfg.resolution,
+            ResolutionConfig {
+                width: 1600,
+                height: 900,
+                fullscreen: true,
+                apply: true
+            }
+        );
+        assert_eq!(cfg.extra_jvm_args, "", "new string field defaults empty");
+        assert!(!cfg.isolate_versions, "new bool defaults false");
+        assert!(cfg.profile_overrides.is_empty(), "new map defaults empty");
+
+        // A null memoryMb is the explicit "follow Lunar" spelling.
+        fs::write(&own, br#"{"memoryMb": null}"#).unwrap();
+        assert_eq!(
+            GuiConfig::load(&own, &tmp.path().join("absent.json")).memory_mb,
+            None
+        );
     }
 
     #[test]
     fn sanitize_clamps_memory_and_window() {
         let mut cfg = GuiConfig::default();
-        cfg.memory_mb = u32::MAX;
+        cfg.memory_mb = Some(u32::MAX);
+        cfg.resolution.width = u32::MAX;
+        cfg.resolution.height = 1;
+        cfg.extra_jvm_args = "x".repeat(MAX_EXTRA_JVM_ARGS_CHARS + 10);
         cfg.window.width = 0;
         cfg.window.height = 0;
         cfg.version_id = " ".to_string();
         cfg.sanitize();
-        assert_eq!(cfg.memory_mb, MEMORY_MAX_MB);
+        assert_eq!(cfg.memory_mb, Some(MEMORY_MAX_MB));
         assert_eq!((cfg.window.width, cfg.window.height), (WINDOW_MIN_W, WINDOW_MIN_H));
+        assert_eq!(cfg.resolution.width, GAME_WIDTH_MAX);
+        assert_eq!(cfg.resolution.height, GAME_HEIGHT_MIN);
+        assert_eq!(cfg.extra_jvm_args.chars().count(), MAX_EXTRA_JVM_ARGS_CHARS);
         assert_eq!(cfg.version_id, "1.8.9");
+        // An unset heap stays unset through sanitize.
+        cfg.memory_mb = None;
+        cfg.sanitize();
+        assert_eq!(cfg.memory_mb, None);
     }
 
     #[test]

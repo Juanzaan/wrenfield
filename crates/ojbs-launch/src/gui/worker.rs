@@ -31,6 +31,7 @@ use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
 use super::config::{ConfigPaths, GuiConfig, JavaConfig};
+use super::launch_options::{resolve_launch_options, version_game_dir};
 use super::win32::WM_APP_WAKE;
 use crate::accounts_flow;
 use crate::launch::{build_plan, Account, LaunchPlan, LaunchRequest};
@@ -106,6 +107,8 @@ pub struct LaunchJob {
     pub exe_dir: Option<PathBuf>,
     /// Auto-refresh Lunar tokens before launch (GUI always does; tests disable it).
     pub refresh_tokens: bool,
+    /// Lunar's `allocatedMemory` (read-only default when `memoryMb` is empty).
+    pub lunar_memory_mb: Option<u32>,
     /// Extra game args appended after the manifest args (quickplay `--server/--port` on Day 4).
     pub extra_game_args: Vec<String>,
 }
@@ -120,6 +123,7 @@ impl LaunchJob {
             accounts_path,
             exe_dir,
             refresh_tokens: true,
+            lunar_memory_mb: None,
             extra_game_args: Vec::new(),
         }
     }
@@ -216,9 +220,10 @@ pub fn request_from_config(
     lunar_dir: &Path,
     exe_dir: Option<&Path>,
     account: Account,
+    lunar_memory_mb: Option<u32>,
 ) -> LaunchRequest {
     let assets_dir = resolve_assets_dir(&cfg.assets_mode, lunar_dir);
-    request_with_assets(cfg, mc_root, exe_dir, assets_dir, account)
+    request_with_assets(cfg, mc_root, exe_dir, assets_dir, account, lunar_memory_mb)
 }
 
 fn request_with_assets(
@@ -227,6 +232,7 @@ fn request_with_assets(
     exe_dir: Option<&Path>,
     assets_dir: Option<PathBuf>,
     account: Account,
+    lunar_memory_mb: Option<u32>,
 ) -> LaunchRequest {
     let version_id = {
         let v = cfg.version_id.trim();
@@ -244,6 +250,9 @@ fn request_with_assets(
             PathBuf::from(raw)
         }
     };
+    // Version isolation only changes the working directory; with the flag off the game
+    // keeps sharing one instance folder exactly as before.
+    let game_dir = version_game_dir(&game_dir, &version_id, cfg.isolate_versions);
     let java = {
         let raw = cfg.java.path.trim();
         if raw.is_empty() {
@@ -253,7 +262,13 @@ fn request_with_assets(
         }
     };
     let (agent_path, agent_options) = resolve_agent(&cfg.java, exe_dir);
-    let resolution = &cfg.resolution;
+    let options = resolve_launch_options(
+        cfg,
+        cfg.profile_overrides.get(cfg.profile_name.trim()),
+        lunar_memory_mb,
+    );
+    let mut extra_jvm_args = clean_extra_args(&cfg.java.extra_args);
+    extra_jvm_args.extend(options.extra_jvm_args.iter().cloned());
     LaunchRequest {
         version_id,
         mc_root: mc_root.to_path_buf(),
@@ -261,14 +276,14 @@ fn request_with_assets(
         assets_dir,
         java,
         account,
-        xmx: format!("{}M", cfg.memory_mb),
-        extra_jvm_args: clean_extra_args(&cfg.java.extra_args),
+        xmx: options.xmx(),
+        extra_jvm_args,
         agent_path,
         agent_options,
         auto_download_java: cfg.java.auto_download,
-        width: (resolution.width > 0).then_some(resolution.width),
-        height: (resolution.height > 0).then_some(resolution.height),
-        fullscreen: resolution.fullscreen,
+        width: options.width,
+        height: options.height,
+        fullscreen: options.fullscreen,
     }
 }
 
@@ -637,11 +652,16 @@ pub(crate) fn run_job(
     }
     ctx.log(&format!("launcher log: {}", ctx.launcher_path.display()));
     let cfg = job.config.clone();
+    let job_options = resolve_launch_options(
+        &cfg,
+        cfg.profile_overrides.get(cfg.profile_name.trim()),
+        job.lunar_memory_mb,
+    );
     ctx.log(&format!(
         "job: version {} profile \"{}\" heap {} MB account mode {}",
         cfg.version_id.trim(),
         cfg.profile_name.trim(),
-        cfg.memory_mb,
+        job_options.memory_mb,
         {
             let m = cfg.account.mode.trim();
             if m.is_empty() {
@@ -707,7 +727,14 @@ pub(crate) fn run_job(
             missing.display()
         ));
     }
-    let request = request_with_assets(&cfg, &job.mc_root, job.exe_dir.as_deref(), assets_dir, resolved.account);
+    let request = request_with_assets(
+        &cfg,
+        &job.mc_root,
+        job.exe_dir.as_deref(),
+        assets_dir,
+        resolved.account,
+        job.lunar_memory_mb,
+    );
     ctx.log(&format!(
         "request: version {}  heap {}  gameDir {}  mcRoot {}  assets {}",
         request.version_id,
@@ -1141,7 +1168,7 @@ mod tests {
         let mc_root = tmp.0.join("mc");
 
         let mut cfg = GuiConfig::default();
-        cfg.memory_mb = 3072;
+        cfg.memory_mb = Some(3072);
         cfg.version_id = "1.8.9".to_string();
         cfg.game_dir = "  ".to_string();
         cfg.resolution = ResolutionConfig {
@@ -1150,6 +1177,7 @@ mod tests {
             fullscreen: true,
             apply: true,
         };
+        cfg.extra_jvm_args = " -Dextra=\"a b\" -Xss2M ".to_string();
         cfg.java.path = " C:\\jre\\bin\\java.exe ".to_string();
         cfg.java.auto_download = false;
         cfg.java.extra_args = vec![
@@ -1162,14 +1190,24 @@ mod tests {
         cfg.java.agent_options = " hooks=chat|send ".to_string();
         cfg.assets_mode = "default".to_string();
 
-        let req = request_from_config(&cfg, &mc_root, &lunar_dir, Some(&exe_dir), Account::offline("Dev"));
+        let req = request_from_config(
+            &cfg,
+            &mc_root,
+            &lunar_dir,
+            Some(&exe_dir),
+            Account::offline("Dev"),
+            None,
+        );
         assert_eq!(req.version_id, "1.8.9");
         assert_eq!(req.mc_root, mc_root);
         assert_eq!(req.game_dir, mc_root, "blank gameDir falls back to mc_root");
         assert_eq!(req.xmx, "3072M");
         assert_eq!(req.java.as_deref(), Some(Path::new("C:\\jre\\bin\\java.exe")));
         assert!(!req.auto_download_java);
-        assert_eq!(req.extra_jvm_args, vec!["-XX:+UseG1GC", "-Dfoo=bar"]);
+        assert_eq!(
+            req.extra_jvm_args,
+            vec!["-XX:+UseG1GC", "-Dfoo=bar", "-Dextra=a b", "-Xss2M"]
+        );
         assert_eq!(req.agent_path.as_deref(), Some(exe_dir.join(DEFAULT_AGENT_DLL).as_path()));
         assert_eq!(req.agent_options.as_deref(), Some("hooks=chat|send"));
         assert_eq!((req.width, req.height, req.fullscreen), (Some(1280), Some(720), true));
@@ -1186,7 +1224,14 @@ mod tests {
         };
         cfg.java.agent_enabled = false;
         cfg.java.agent_options.clear();
-        let req = request_from_config(&cfg, &mc_root, &lunar_dir, Some(&exe_dir), Account::offline("Dev"));
+        let req = request_from_config(
+            &cfg,
+            &mc_root,
+            &lunar_dir,
+            Some(&exe_dir),
+            Account::offline("Dev"),
+            None,
+        );
         assert_eq!(req.game_dir, PathBuf::from("D:\\instances\\pvp"));
         assert_eq!((req.width, req.height, req.fullscreen), (None, Some(900), false));
         assert_eq!((req.agent_path, req.agent_options), (None, None));
@@ -1195,14 +1240,146 @@ mod tests {
         cfg.java.agent_enabled = true;
         cfg.java.agent_dll = " C:\\dlls\\my_agent.dll ".to_string();
         cfg.java.agent_options = "  ".to_string();
-        let req = request_from_config(&cfg, &mc_root, &lunar_dir, None, Account::offline("Dev"));
+        let req = request_from_config(
+            &cfg,
+            &mc_root,
+            &lunar_dir,
+            None,
+            Account::offline("Dev"),
+            None,
+        );
         assert_eq!(req.agent_path, Some(PathBuf::from("C:\\dlls\\my_agent.dll")));
         assert_eq!(req.agent_options, None);
 
         // Missing auto-detected DLL leaves the agent off.
         cfg.java.agent_dll.clear();
-        let req = request_from_config(&cfg, &mc_root, &lunar_dir, Some(&tmp.0), Account::offline("Dev"));
+        let req = request_from_config(
+            &cfg,
+            &mc_root,
+            &lunar_dir,
+            Some(&tmp.0),
+            Account::offline("Dev"),
+            None,
+        );
         assert_eq!(req.agent_path, None);
+    }
+
+    #[test]
+    fn launch_options_resolve_profile_global_lunar_and_isolate_versions() {
+        let tmp = TempDir::new("options");
+        let lunar_dir = tmp.0.join("lunar");
+        let mc_root = tmp.0.join("mc");
+
+        let mut cfg = GuiConfig::default();
+        cfg.memory_mb = Some(4096);
+        cfg.resolution = ResolutionConfig {
+            width: 1600,
+            height: 900,
+            fullscreen: false,
+            apply: false,
+        };
+        cfg.extra_jvm_args = "-Dglobal=1".to_string();
+        cfg.profile_name = "Arena PvP".to_string();
+        cfg.version_id = "1.8.9".to_string();
+        cfg.game_dir = tmp.0.join("game").to_string_lossy().into_owned();
+        cfg.profile_overrides.insert(
+            "Arena PvP".to_string(),
+            crate::gui::launch_options::ProfileLaunchOptions {
+                memory_mb: Some(6144),
+                width: Some(1920),
+                height: Some(1080),
+                fullscreen: Some(true),
+                extra_jvm_args: Some("-Dprofile=2".to_string()),
+            },
+        );
+
+        let req = request_from_config(
+            &cfg,
+            &mc_root,
+            &lunar_dir,
+            None,
+            Account::offline("Dev"),
+            Some(3072),
+        );
+        assert_eq!(req.xmx, "6144M", "profile override beats global and Lunar");
+        assert_eq!((req.width, req.height, req.fullscreen), (Some(1920), Some(1080), true));
+        assert_eq!(req.extra_jvm_args, vec!["-Dprofile=2"]);
+
+        // Exact spawn-argument assembly: heap first, extras after, then the display flags.
+        let mut jvm = vec![format!("-Xmx{}", req.xmx)];
+        jvm.extend(req.extra_jvm_args.iter().cloned());
+        assert_eq!(jvm, vec!["-Xmx6144M", "-Dprofile=2"]);
+        assert_eq!(
+            crate::launch::display_args(req.width, req.height, req.fullscreen),
+            vec!["--width", "1920", "--height", "1080", "--fullscreen"]
+        );
+
+        // Without the override the global value wins; without that, Lunar.
+        cfg.profile_overrides.clear();
+        let req = request_from_config(
+            &cfg,
+            &mc_root,
+            &lunar_dir,
+            None,
+            Account::offline("Dev"),
+            Some(3072),
+        );
+        assert_eq!(req.xmx, "4096M");
+        let mut cfg_lunar = cfg.clone();
+        cfg_lunar.memory_mb = None;
+        let req = request_from_config(
+            &cfg_lunar,
+            &mc_root,
+            &lunar_dir,
+            None,
+            Account::offline("Dev"),
+            Some(3072),
+        );
+        assert_eq!(req.xmx, "3072M");
+        let req = request_from_config(
+            &cfg_lunar,
+            &mc_root,
+            &lunar_dir,
+            None,
+            Account::offline("Dev"),
+            None,
+        );
+        assert_eq!(req.xmx, "2048M", "built-in default when nothing is set");
+        // Out-of-range values clamp instead of reaching the JVM.
+        cfg.memory_mb = Some(99_999);
+        let req = request_from_config(
+            &cfg,
+            &mc_root,
+            &lunar_dir,
+            None,
+            Account::offline("Dev"),
+            None,
+        );
+        assert_eq!(req.xmx, "8192M");
+
+        // isolateVersions moves the working directory under versions\<id>.
+        let mut cfg = cfg.clone();
+        cfg.memory_mb = Some(2048);
+        cfg.isolate_versions = false;
+        let req = request_from_config(
+            &cfg,
+            &mc_root,
+            &lunar_dir,
+            None,
+            Account::offline("Dev"),
+            None,
+        );
+        assert_eq!(req.game_dir, tmp.0.join("game"));
+        cfg.isolate_versions = true;
+        let req = request_from_config(
+            &cfg,
+            &mc_root,
+            &lunar_dir,
+            None,
+            Account::offline("Dev"),
+            None,
+        );
+        assert_eq!(req.game_dir, tmp.0.join("game").join("versions").join("1.8.9"));
     }
 
     #[test]
@@ -1244,6 +1421,7 @@ mod tests {
             accounts_path: ojbs_accounts::lunar::accounts_path(&paths.lunar_dir),
             exe_dir: None,
             refresh_tokens: false,
+            lunar_memory_mb: None,
             extra_game_args: Vec::new(),
         }
     }

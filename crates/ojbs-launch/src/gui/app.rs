@@ -16,9 +16,11 @@ use windows::Win32::Foundation::COLORREF;
 
 use super::accounts::{self, AccountRow, ExpiryState, RefreshEvent, RefreshHandle};
 use super::config::{
-    ConfigPaths, GuiConfig, MEMORY_MAX_MB, MEMORY_MIN_MB, MEMORY_STEP_MB,
+    ConfigPaths, GuiConfig, GAME_HEIGHT_MAX, GAME_HEIGHT_MIN, GAME_RES_STEP, GAME_WIDTH_MAX,
+    GAME_WIDTH_MIN, MEMORY_MAX_MB, MEMORY_MIN_MB, MEMORY_STEP_MB,
 };
 use super::integration::{self, UpdateLevel};
+use super::launch_options::{self, ProfileLaunchOptions};
 use super::profiles::{self, ProfileSummary};
 use super::render::{Align, FontRole, Rect, Renderer};
 use super::servers::{self, ServerEntry};
@@ -82,6 +84,7 @@ pub enum Field {
     ServerAddress,
     ServerPort,
     ServerNote,
+    ExtraJvmArgs,
 }
 
 impl Field {
@@ -93,6 +96,7 @@ impl Field {
             Field::ServerAddress => Field::ServerPort,
             Field::ServerPort => Field::ServerNote,
             Field::ServerNote => Field::ServerName,
+            Field::ExtraJvmArgs => Field::ExtraJvmArgs,
         }
     }
 
@@ -103,6 +107,7 @@ impl Field {
             Field::ServerAddress => servers::MAX_ADDRESS_LEN,
             Field::ServerPort => 5,
             Field::ServerNote => servers::MAX_NOTE_LEN,
+            Field::ExtraJvmArgs => super::config::MAX_EXTRA_JVM_ARGS_CHARS,
         }
     }
 }
@@ -168,6 +173,13 @@ pub enum Action {
     GoSettings,
     MemoryDown,
     MemoryUp,
+    ResolutionWidthDown,
+    ResolutionWidthUp,
+    ResolutionHeightDown,
+    ResolutionHeightUp,
+    ToggleFullscreen,
+    ToggleIsolateVersions,
+    ToggleProfileOptions,
     OpenDataFolder,
     OpenLogsFolder,
     OpenLunarFolder,
@@ -1231,6 +1243,7 @@ impl App {
             .ok()
             .and_then(|p| p.parent().map(Path::to_path_buf));
         let mut job = LaunchJob::from_config(cfg, self.paths.clone(), exe_dir);
+        job.lunar_memory_mb = self.lunar_defaults.allocated_memory_mb;
         job.extra_game_args = extra_game_args;
         self.launch = LaunchState::Preparing {
             stage: Stage::Account,
@@ -1269,7 +1282,7 @@ impl App {
         out.push_str(&format!("os: windows ({})\n", std::env::consts::ARCH));
         out.push_str(&format!("version: {}\n", self.config.version_id));
         out.push_str(&format!("profile: {}\n", self.config.profile_name));
-        out.push_str(&format!("heap: {} MB\n", self.config.memory_mb));
+        out.push_str(&format!("heap: {} MB\n", self.effective_memory_mb()));
         out.push_str(&format!("gameDir: {}\n", self.config.effective_game_dir()));
         out.push_str(&format!("account: {}\n", self.account_summary()));
         out.push_str(&format!("logs: {}\n", self.paths.logs_dir.display()));
@@ -1347,6 +1360,7 @@ impl App {
             Field::ServerAddress => &self.server_form.address,
             Field::ServerPort => &self.server_form.port,
             Field::ServerNote => &self.server_form.note,
+            Field::ExtraJvmArgs => &self.config.extra_jvm_args,
         }
     }
 
@@ -1357,6 +1371,7 @@ impl App {
             Field::ServerAddress => &mut self.server_form.address,
             Field::ServerPort => &mut self.server_form.port,
             Field::ServerNote => &mut self.server_form.note,
+            Field::ExtraJvmArgs => &mut self.config.extra_jvm_args,
         }
     }
 
@@ -1424,6 +1439,7 @@ impl App {
                         | Field::ServerAddress
                         | Field::ServerPort
                         | Field::ServerNote => self.perform(Action::SaveServer),
+                        Field::ExtraJvmArgs => self.persist_config_quiet(),
                     }
                     true
                 } else {
@@ -1541,7 +1557,11 @@ impl App {
     /// Run a click action. Public so tests can drive it without a window.
     pub fn perform(&mut self, action: Action) {
         if !matches!(action, Action::FocusField(_)) {
+            let commit_args = self.focus == Some(Field::ExtraJvmArgs);
             self.focus = None;
+            if commit_args {
+                self.persist_config_quiet();
+            }
         }
         match action {
             Action::Nav(screen) => {
@@ -1669,11 +1689,26 @@ impl App {
             // -- settings ----------------------------------------------------
             Action::MemoryDown => self.step_memory(-(MEMORY_STEP_MB as i32)),
             Action::MemoryUp => self.step_memory(MEMORY_STEP_MB as i32),
+            Action::ResolutionWidthDown => self.step_resolution_width(-(GAME_RES_STEP as i32)),
+            Action::ResolutionWidthUp => self.step_resolution_width(GAME_RES_STEP as i32),
+            Action::ResolutionHeightDown => self.step_resolution_height(-(GAME_RES_STEP as i32)),
+            Action::ResolutionHeightUp => self.step_resolution_height(GAME_RES_STEP as i32),
+            Action::ToggleFullscreen => {
+                self.config.resolution.fullscreen = !self.config.resolution.fullscreen;
+                let on = self.config.resolution.fullscreen;
+                self.persist(&format!("Fullscreen {}.", if on { "on" } else { "off" }));
+            }
+            Action::ToggleIsolateVersions => {
+                self.config.isolate_versions = !self.config.isolate_versions;
+                let on = self.config.isolate_versions;
+                self.persist(&format!(
+                    "Version isolation {}.",
+                    if on { "on (game dir under versions\\<version>)" } else { "off" }
+                ));
+            }
+            Action::ToggleProfileOptions => self.toggle_profile_options(),
             Action::ResetFromLunar => {
-                self.config.memory_mb = self
-                    .lunar_defaults
-                    .allocated_memory_mb
-                    .unwrap_or(super::config::DEFAULT_MEMORY_MB);
+                self.config.memory_mb = None;
                 self.config.game_dir = self
                     .lunar_defaults
                     .game_directory
@@ -1965,12 +2000,95 @@ impl App {
     }
 
     fn step_memory(&mut self, delta: i32) {
-        let next = step_memory(self.config.memory_mb, delta);
-        if next == self.config.memory_mb {
+        let current = self.global_memory_mb();
+        let next = step_memory(current, delta);
+        if next == current && self.config.memory_mb.is_some() {
             return;
         }
-        self.config.memory_mb = next;
+        self.config.memory_mb = Some(next);
         self.persist(&format!("Memory set to {next} MB."));
+    }
+
+    /// Heap from the global setting and Lunar only (ignores a profile override so the
+    /// Settings stepper always moves the value it edits).
+    fn global_memory_mb(&self) -> u32 {
+        launch_options::resolve_memory(
+            self.config.memory_mb,
+            None,
+            self.lunar_defaults.allocated_memory_mb,
+        )
+    }
+
+    /// One width-stepper click; an unset width starts from the game's 1280 default.
+    fn step_resolution_width(&mut self, delta: i32) {
+        let current = if self.config.resolution.width == 0 {
+            1280
+        } else {
+            self.config.resolution.width
+        };
+        let next = step_clamped(current, delta, GAME_WIDTH_MIN, GAME_WIDTH_MAX, GAME_RES_STEP);
+        if next == self.config.resolution.width {
+            return;
+        }
+        self.config.resolution.width = next;
+        self.persist(&format!("Game width set to {next}."));
+    }
+
+    /// One height-stepper click; an unset height starts from the game's 720 default.
+    fn step_resolution_height(&mut self, delta: i32) {
+        let current = if self.config.resolution.height == 0 {
+            720
+        } else {
+            self.config.resolution.height
+        };
+        let next = step_clamped(current, delta, GAME_HEIGHT_MIN, GAME_HEIGHT_MAX, GAME_RES_STEP);
+        if next == self.config.resolution.height {
+            return;
+        }
+        self.config.resolution.height = next;
+        self.persist(&format!("Game height set to {next}."));
+    }
+
+    /// Enable/disable the selected profile's launch override. Enabling captures the current
+    /// effective options and also makes that profile the launcher's profile, so the override
+    /// is what the next launch resolves.
+    fn toggle_profile_options(&mut self) {
+        let Some(index) = self.selected_profile.filter(|i| *i < self.profiles.len()) else {
+            self.set_status("Profiles", "Select a profile first.", Tone::Warn);
+            return;
+        };
+        let name = self.profiles[index].entry.name.clone();
+        if self.config.profile_overrides.remove(&name).is_some() {
+            self.persist(&format!("Per-profile launch options off for \"{name}\"."));
+            return;
+        }
+        let captured = ProfileLaunchOptions::capture(&self.config, self.lunar_defaults.allocated_memory_mb);
+        self.config.profile_overrides.insert(name.clone(), captured);
+        self.config.profile_name = name.clone();
+        self.persist(&format!(
+            "Per-profile launch options on for \"{name}\" (captured the current options)."
+        ));
+    }
+
+    /// Heap the next launch will use: profile override > global setting > Lunar > 2048.
+    pub fn effective_memory_mb(&self) -> u32 {
+        self.resolved_launch_options().memory_mb
+    }
+
+    /// Fully resolved launch options for the current profile.
+    pub fn resolved_launch_options(&self) -> launch_options::LaunchOptions {
+        launch_options::resolve_launch_options(
+            &self.config,
+            self.config.profile_overrides.get(self.config.profile_name.trim()),
+            self.lunar_defaults.allocated_memory_mb,
+        )
+    }
+
+    /// True when the selected profile has a stored launch override.
+    pub fn selected_profile_override(&self) -> Option<&ProfileLaunchOptions> {
+        let index = self.selected_profile?;
+        let name = &self.profiles.get(index)?.entry.name;
+        self.config.profile_overrides.get(name)
     }
 
     fn open_folder(&mut self, dir: PathBuf, label: &str) {
@@ -2427,7 +2545,7 @@ impl App {
         let pad = m.px(theme::CARD_PAD);
         let title = self.config.profile_name.clone();
         let version = self.config.version_id.clone();
-        let memory = self.config.memory_mb;
+        let memory = self.effective_memory_mb();
         let resolution = self.config.resolution_summary();
         let agent = if self.config.java.agent_enabled {
             "agent on"
@@ -2532,9 +2650,23 @@ impl App {
             Align::Left,
         );
         let meta_y = sub_y + sub_h + m.px(2);
+        let resolved = self.resolved_launch_options();
+        let extra = if resolved.extra_jvm_args.is_empty() {
+            String::new()
+        } else {
+            format!("  ·  {} JVM arg(s)", resolved.extra_jvm_args.len())
+        };
+        let isolate = if self.config.isolate_versions {
+            "  ·  isolated"
+        } else {
+            ""
+        };
         let meta = match &self.quickplay {
-            Some(server) => format!("Heap {memory} MB  ·  {resolution}  ·  quickplay {}", server.label()),
-            None => format!("Heap {memory} MB  ·  {resolution}"),
+            Some(server) => format!(
+                "Heap {memory} MB  ·  {resolution}{extra}{isolate}  ·  quickplay {}",
+                server.label()
+            ),
+            None => format!("Heap {memory} MB  ·  {resolution}{extra}{isolate}"),
         };
         r.text(
             &meta,
@@ -2819,7 +2951,75 @@ impl App {
                 }
             }
         } else {
-            let footer_y = strip.bottom() + m.px(16);
+            // Compact launch-options card: the full editors live on Settings.
+            let card_y = strip.bottom() + gap;
+            let card_h = m.px(104).min((inner.bottom() - card_y).max(0));
+            let mut footer_y = strip.bottom() + m.px(16);
+            if card_h >= m.px(72) {
+                let card = Rect::new(inner.x, card_y, inner.w, card_h);
+                self.paint_card(r, card);
+                let ox = card.x + pad;
+                let ow = card.w - pad * 2;
+                let mut oy = card.y + m.px(14);
+                r.text(
+                    "LAUNCH OPTIONS",
+                    Rect::new(ox, oy, ow, m.px(16)),
+                    FontRole::CaptionSemibold,
+                    theme::ACCENT,
+                    Align::Left,
+                );
+                let edit_label = "Edit";
+                let ew = self.button_width(r, edit_label);
+                let edit = Rect::new(card.right() - pad - ew, oy - m.px(6), ew, m.px(26));
+                self.button(
+                    r,
+                    edit,
+                    edit_label,
+                    ButtonKind::Secondary,
+                    FontRole::CaptionSemibold,
+                    Action::GoSettings,
+                );
+                oy += m.px(24);
+                let opts = self.resolved_launch_options();
+                let res = match (opts.width, opts.height) {
+                    (Some(w), Some(h)) => format!("{w}×{h}"),
+                    (Some(w), None) => format!("{w}×auto"),
+                    (None, Some(h)) => format!("auto×{h}"),
+                    (None, None) => "game default".to_string(),
+                };
+                let mode = if opts.fullscreen { "fullscreen" } else { "windowed" };
+                r.text(
+                    &format!(
+                        "Heap {} MB  ·  {res} {mode}  ·  isolate versions {}",
+                        opts.memory_mb,
+                        if self.config.isolate_versions { "on" } else { "off" }
+                    ),
+                    Rect::new(ox, oy, ow, m.px(18)),
+                    FontRole::Body,
+                    theme::TEXT_DIM,
+                    Align::Left,
+                );
+                oy += m.px(20);
+                let override_line = match self.config.profile_overrides.get(&self.config.profile_name) {
+                    Some(_) => format!(
+                        "Profile override on for \"{}\"  ·  {} extra JVM arg(s)",
+                        self.config.profile_name,
+                        opts.extra_jvm_args.len()
+                    ),
+                    None => format!(
+                        "Profile override off  ·  {} extra JVM arg(s)",
+                        opts.extra_jvm_args.len()
+                    ),
+                };
+                r.text(
+                    &override_line,
+                    Rect::new(ox, oy, ow, m.px(18)),
+                    FontRole::Caption,
+                    theme::TEXT_MUTED,
+                    Align::Left,
+                );
+                footer_y = card.bottom() + m.px(12);
+            }
             if footer_y + m.px(18) <= inner.bottom() {
                 r.text(
                     &format!("{}  ·  pure Win32/GDI  ·  launch worker live", theme::VERSION_LABEL),
@@ -3342,6 +3542,48 @@ impl App {
             Align::Left,
         );
         dy += m.px(24);
+
+        // Per-profile launch override: on = the profile's stored options win over global.
+        let override_options = self.selected_profile_override().cloned();
+        let override_active = override_options.is_some();
+        let toggle_label = if override_active {
+            "Use profile: on"
+        } else {
+            "Use profile: off"
+        };
+        let toggle_w = r.text_width(toggle_label, FontRole::BodySemibold) + m.px(24);
+        let toggle_rect = Rect::new(dx, dy, toggle_w, m.px(28));
+        self.chip_button(
+            r,
+            toggle_rect,
+            toggle_label,
+            override_active,
+            Action::ToggleProfileOptions,
+        );
+        let summary_text = match &override_options {
+            Some(options) => {
+                let resolved = launch_options::resolve_launch_options(
+                    &self.config,
+                    Some(options),
+                    self.lunar_defaults.allocated_memory_mb,
+                );
+                format!("Profile launch options: {}", resolved.summary())
+            }
+            None => "Profile launch options: inherit the global settings.".to_string(),
+        };
+        r.text(
+            &summary_text,
+            Rect::new(
+                toggle_rect.right() + m.px(10),
+                dy,
+                (dw - toggle_w - m.px(10)).max(0),
+                m.px(28),
+            ),
+            FontRole::Caption,
+            theme::TEXT_MUTED,
+            Align::Left,
+        );
+        dy += m.px(34);
 
         let box_h = m.px(148);
         let summary_box = Rect::new(dx, dy, dw, box_h.min((detail.bottom() - pad - dy).max(0)));
@@ -4070,25 +4312,41 @@ impl App {
         let inner = l.inner;
         let pad = m.px(16);
 
-        let memory = self.config.memory_mb;
         let version = self.config.version_id.clone();
         let profile = self.config.profile_name.clone();
         let game_dir = self.config.effective_game_dir();
         let own_path = self.paths.own.display().to_string();
         let lunar_dir = self.paths.lunar_dir.display().to_string();
         let lunar_found = self.lunar_found;
-        let lunar_mem = self.lunar_defaults.allocated_memory_mb;
 
-        let mut y = self.paint_screen_header(r, l, "Settings", Screen::Settings.subtitle());
+        let y = self.paint_screen_header(r, l, "Settings", Screen::Settings.subtitle());
 
-        // ---- GAME card ----------------------------------------------------
         let row_h = m.px(36);
         let eyebrow_h = m.px(16);
         let hint_h = m.px(18);
-        let game_h = pad + eyebrow_h + m.px(6) + row_h * 4 + m.px(2) + hint_h + m.px(14);
         let col_gap = m.px(12);
         let game_w = ((inner.w - col_gap) / 2).max(m.px(280));
-        let game = Rect::new(inner.x, y, game_w, game_h);
+
+        // Launch options card: memory / resolution / fullscreen rows, the JVM args field
+        // and the version-isolation toggle.
+        let launch_pad = m.px(14);
+        let jvm_input_h = m.px(28);
+        let launch_h = launch_pad
+            + eyebrow_h
+            + m.px(6)
+            + row_h * 3
+            + m.px(4)
+            + m.px(16)
+            + jvm_input_h
+            + m.px(4)
+            + row_h
+            + m.px(4)
+            + m.px(16)
+            + launch_pad;
+        let row1_h = launch_h;
+
+        // ---- GAME card ----------------------------------------------------
+        let game = Rect::new(inner.x, y, game_w, row1_h);
         self.paint_card(r, game);
         let gx = game.x + pad;
         let gw = game.w - pad * 2;
@@ -4102,76 +4360,44 @@ impl App {
         );
         gy += eyebrow_h + m.px(6);
 
-        // Row 1: Allocated memory with stepper.
+        // Row 1: Game directory.
         let row1 = Rect::new(gx, gy, gw, row_h);
         r.text(
-            "Allocated memory",
+            "Game directory",
             Rect::new(row1.x, row1.y, m.px(96), row_h),
             FontRole::Body,
             theme::TEXT_DIM,
             Align::Left,
         );
-        let step = m.px(30);
-        let value_w = m.px(90);
-        let plus = Rect::new(row1.right() - step, row1.y + (row_h - step) / 2, step, step);
-        let minus = Rect::new(
-            plus.x - m.px(6) - value_w - m.px(6) - step,
-            plus.y,
-            step,
-            step,
-        );
-        let value = Rect::new(minus.right() + m.px(6), row1.y, value_w, row_h);
-        let can_down = memory > MEMORY_MIN_MB;
-        let can_up = memory < MEMORY_MAX_MB;
-        self.stepper_button(r, minus, "-", Action::MemoryDown, can_down);
-        r.text(
-            &format!("{memory} MB"),
-            value,
-            FontRole::BodySemibold,
-            theme::TEXT,
-            Align::Center,
-        );
-        self.stepper_button(r, plus, "+", Action::MemoryUp, can_up);
-        gy += row_h;
-
-        // Row 2: Game directory.
-        let row2 = Rect::new(gx, gy, gw, row_h);
-        r.text(
-            "Game directory",
-            Rect::new(row2.x, row2.y, m.px(96), row_h),
-            FontRole::Body,
-            theme::TEXT_DIM,
-            Align::Left,
-        );
-        let val_x = row2.x + m.px(100);
+        let val_x = row1.x + m.px(100);
         r.text(
             &game_dir,
-            Rect::new(val_x, row2.y, row2.right() - val_x, row_h),
+            Rect::new(val_x, row1.y, row1.right() - val_x, row_h),
             FontRole::Mono,
             theme::TEXT_DIM,
             Align::Right,
         );
         gy += row_h;
 
-        // Row 3: version picker (installed versions under .minecraft\versions).
-        let row3 = Rect::new(gx, gy, gw, row_h);
+        // Row 2: version picker (installed versions under .minecraft\versions).
+        let row2 = Rect::new(gx, gy, gw, row_h);
         r.text(
             "Version",
-            Rect::new(row3.x, row3.y, m.px(96), row_h),
+            Rect::new(row2.x, row2.y, m.px(96), row_h),
             FontRole::Body,
             theme::TEXT_DIM,
             Align::Left,
         );
         let ver_step = m.px(30);
         let ver_val_w = m.px(150);
-        let ver_plus = Rect::new(row3.right() - ver_step, row3.y + (row_h - ver_step) / 2, ver_step, ver_step);
+        let ver_plus = Rect::new(row2.right() - ver_step, row2.y + (row_h - ver_step) / 2, ver_step, ver_step);
         let ver_minus = Rect::new(
             ver_plus.x - m.px(6) - ver_val_w - m.px(6) - ver_step,
             ver_plus.y,
             ver_step,
             ver_step,
         );
-        let ver_value = Rect::new(ver_minus.right() + m.px(6), row3.y, ver_val_w, row_h);
+        let ver_value = Rect::new(ver_minus.right() + m.px(6), row2.y, ver_val_w, row_h);
         let ver_installed = self.installed_versions.iter().any(|v| v == &version);
         let can_cycle = self.versions.len() > 1;
         self.stepper_button(r, ver_minus, "<", Action::VersionPrev, can_cycle);
@@ -4192,31 +4418,27 @@ impl App {
         self.stepper_button(r, ver_plus, ">", Action::VersionNext, can_cycle);
         gy += row_h;
 
-        // Row 4: launcher profile (metadata; picked on the Profiles tab).
-        let row4 = Rect::new(gx, gy, gw, row_h);
+        // Row 3: launcher profile (metadata; picked on the Profiles tab).
+        let row3 = Rect::new(gx, gy, gw, row_h);
         r.text(
             "Profile",
-            Rect::new(row4.x, row4.y, m.px(96), row_h),
+            Rect::new(row3.x, row3.y, m.px(96), row_h),
             FontRole::Body,
             theme::TEXT_DIM,
             Align::Left,
         );
         r.text(
             &profile,
-            Rect::new(val_x, row4.y, row4.right() - val_x, row_h),
+            Rect::new(val_x, row3.y, row3.right() - val_x, row_h),
             FontRole::BodySemibold,
             theme::TEXT,
             Align::Right,
         );
         gy += row_h + m.px(2);
 
-        let lunar_mem_text = match lunar_mem {
-            Some(mb) => format!("{mb} MB"),
-            None => "not found".to_string(),
-        };
         r.text(
             &format!(
-                "Steps of {MEMORY_STEP_MB} MB ({MEMORY_MIN_MB}–{MEMORY_MAX_MB}). Lunar allocatedMemory: {lunar_mem_text}. Installed versions: {}.",
+                "Installed versions: {}. Heap, resolution and JVM args live in Launch options.",
                 self.installed_versions.len()
             ),
             Rect::new(gx, gy, gw, hint_h),
@@ -4225,8 +4447,22 @@ impl App {
             Align::Left,
         );
 
-        // ---- UPDATES card (right column, same height as GAME) --------------
-        let updates = Rect::new(game.right() + col_gap, y, (inner.w - game_w - col_gap).max(0), game_h);
+        // ---- LAUNCH OPTIONS card ------------------------------------------
+        let launch = Rect::new(
+            game.right() + col_gap,
+            y,
+            (inner.w - game_w - col_gap).max(0),
+            row1_h,
+        );
+        self.paint_card(r, launch);
+        self.paint_launch_options(r, launch);
+
+        // ---- row 2 ---------------------------------------------------------
+        let row2_y = game.bottom() + m.px(10);
+
+        // ---- UPDATES card --------------------------------------------------
+        let updates_h = m.px(194);
+        let updates = Rect::new(inner.x, row2_y, game_w, updates_h);
         self.paint_card(r, updates);
         let ux = updates.x + pad;
         let uw = (updates.w - pad * 2).max(0);
@@ -4341,11 +4577,15 @@ impl App {
         }
 
         // ---- LAUNCHER card ------------------------------------------------
-        y = game.bottom() + m.px(10);
         let btn_h = m.px(34);
         let path_h = m.px(18);
         let launcher_h = pad + eyebrow_h + m.px(6) + btn_h + m.px(8) + btn_h + m.px(8) + path_h + m.px(14);
-        let launcher = Rect::new(inner.x, y, inner.w, launcher_h);
+        let launcher = Rect::new(
+            updates.right() + col_gap,
+            row2_y,
+            (inner.w - game_w - col_gap).max(0),
+            launcher_h,
+        );
         self.paint_card(r, launcher);
         let lx = launcher.x + pad;
         let lw = launcher.w - pad * 2;
@@ -4407,10 +4647,9 @@ impl App {
         );
 
         // ---- ABOUT card ---------------------------------------------------
-        y = launcher.bottom() + m.px(10);
         let line_h = m.px(20);
         let about_h = pad + eyebrow_h + m.px(6) + line_h * 2 + m.px(14);
-        let about = Rect::new(inner.x, y, inner.w, about_h);
+        let about = Rect::new(launcher.x, launcher.bottom() + m.px(10), launcher.w, about_h);
         self.paint_card(r, about);
         let ax = about.x + pad;
         let aw = about.w - pad * 2;
@@ -4452,6 +4691,193 @@ impl App {
         );
     }
 
+    /// Memory / resolution / fullscreen steppers, the extra JVM args field and the
+    /// per-version isolation toggle (one card on Settings).
+    fn paint_launch_options(&mut self, r: &mut Renderer, card: Rect) {
+        let m = r.metrics();
+        let pad = m.px(14);
+        let row_h = m.px(36);
+        let eyebrow_h = m.px(16);
+        let x = card.x + pad;
+        let w = (card.w - pad * 2).max(0);
+        let mut y = card.y + pad;
+
+        r.text(
+            "LAUNCH OPTIONS",
+            Rect::new(x, y, w, eyebrow_h),
+            FontRole::CaptionSemibold,
+            theme::ACCENT,
+            Align::Left,
+        );
+        y += eyebrow_h + m.px(6);
+
+        // ---- memory -------------------------------------------------------
+        let row = Rect::new(x, y, w, row_h);
+        r.text(
+            "Memory",
+            Rect::new(row.x, row.y, m.px(76), row_h),
+            FontRole::Body,
+            theme::TEXT_DIM,
+            Align::Left,
+        );
+        let step = m.px(28);
+        let value_w = m.px(66);
+        let plus = Rect::new(row.right() - step, row.y + (row_h - step) / 2, step, step);
+        let minus = Rect::new(
+            plus.x - m.px(6) - value_w - m.px(6) - step,
+            plus.y,
+            step,
+            step,
+        );
+        let value = Rect::new(minus.right() + m.px(6), row.y, value_w, row_h);
+        let memory = self.global_memory_mb();
+        let phys_text = match launch_options::physical_memory_mb() {
+            Some(mb) => format!("of {mb}m phys"),
+            None => "of -- phys".to_string(),
+        };
+        let phys_x = row.x + m.px(82);
+        r.text(
+            &phys_text,
+            Rect::new(phys_x, row.y, (minus.x - m.px(8) - phys_x).max(0), row_h),
+            FontRole::Caption,
+            theme::TEXT_MUTED,
+            Align::Left,
+        );
+        self.stepper_button(r, minus, "-", Action::MemoryDown, memory > MEMORY_MIN_MB);
+        r.text(
+            &format!("{memory}m"),
+            value,
+            FontRole::BodySemibold,
+            theme::TEXT,
+            Align::Center,
+        );
+        self.stepper_button(r, plus, "+", Action::MemoryUp, memory < MEMORY_MAX_MB);
+        y += row_h;
+
+        // ---- resolution ---------------------------------------------------
+        let row = Rect::new(x, y, w, row_h);
+        r.text(
+            "Resolution",
+            Rect::new(row.x, row.y, m.px(76), row_h),
+            FontRole::Body,
+            theme::TEXT_DIM,
+            Align::Left,
+        );
+        let s_step = m.px(24);
+        let s_val = m.px(44);
+        let s_gap = m.px(3);
+        let sy = row.y + (row_h - s_step) / 2;
+        let wm = Rect::new(row.x + m.px(82), sy, s_step, s_step);
+        let wv = Rect::new(wm.right() + s_gap, row.y, s_val, row_h);
+        let wp = Rect::new(wv.right() + s_gap, sy, s_step, s_step);
+        let hm = Rect::new(wp.right() + m.px(10), sy, s_step, s_step);
+        let hv = Rect::new(hm.right() + s_gap, row.y, s_val, row_h);
+        let hp = Rect::new(hv.right() + s_gap, sy, s_step, s_step);
+        let width = self.config.resolution.width;
+        let height = self.config.resolution.height;
+        self.stepper_button(r, wm, "-", Action::ResolutionWidthDown, true);
+        r.text(
+            &if width == 0 { "auto".to_string() } else { width.to_string() },
+            wv,
+            FontRole::BodySemibold,
+            theme::TEXT,
+            Align::Center,
+        );
+        self.stepper_button(r, wp, "+", Action::ResolutionWidthUp, true);
+        self.stepper_button(r, hm, "-", Action::ResolutionHeightDown, true);
+        r.text(
+            &if height == 0 { "auto".to_string() } else { height.to_string() },
+            hv,
+            FontRole::BodySemibold,
+            theme::TEXT,
+            Align::Center,
+        );
+        self.stepper_button(r, hp, "+", Action::ResolutionHeightUp, true);
+        y += row_h;
+
+        // ---- fullscreen ---------------------------------------------------
+        let row = Rect::new(x, y, w, row_h);
+        r.text(
+            "Fullscreen",
+            Rect::new(row.x, row.y, m.px(96), row_h),
+            FontRole::Body,
+            theme::TEXT_DIM,
+            Align::Left,
+        );
+        let fs_on = self.config.resolution.fullscreen;
+        let chip = Rect::new(
+            row.right() - m.px(64),
+            row.y + (row_h - m.px(26)) / 2,
+            m.px(64),
+            m.px(26),
+        );
+        self.chip_button(
+            r,
+            chip,
+            if fs_on { "On" } else { "Off" },
+            fs_on,
+            Action::ToggleFullscreen,
+        );
+        y += row_h + m.px(4);
+
+        // ---- extra JVM args ----------------------------------------------
+        r.text(
+            "Extra JVM args (space-split, quotes group, max 512 chars)",
+            Rect::new(x, y, w, m.px(16)),
+            FontRole::Caption,
+            theme::TEXT_MUTED,
+            Align::Left,
+        );
+        y += m.px(16);
+        let input = Rect::new(x, y, w, m.px(28));
+        self.paint_input_field(
+            r,
+            input,
+            Field::ExtraJvmArgs,
+            "-XX:+UseG1GC -Dfoo=\"bar baz\"",
+            FontRole::Mono,
+        );
+        y += m.px(28) + m.px(4);
+
+        // ---- version isolation -------------------------------------------
+        let row = Rect::new(x, y, w, row_h);
+        r.text(
+            "Isolate versions",
+            Rect::new(row.x, row.y, m.px(120), row_h),
+            FontRole::Body,
+            theme::TEXT_DIM,
+            Align::Left,
+        );
+        let iso_on = self.config.isolate_versions;
+        let chip = Rect::new(
+            row.right() - m.px(64),
+            row.y + (row_h - m.px(26)) / 2,
+            m.px(64),
+            m.px(26),
+        );
+        self.chip_button(
+            r,
+            chip,
+            if iso_on { "On" } else { "Off" },
+            iso_on,
+            Action::ToggleIsolateVersions,
+        );
+        y += row_h + m.px(4);
+
+        let lunar_text = match self.lunar_defaults.allocated_memory_mb {
+            Some(mb) => format!("{mb} MB"),
+            None => "not found".to_string(),
+        };
+        r.text(
+            &format!(
+                "Heap steps {MEMORY_STEP_MB} MB ({MEMORY_MIN_MB}–{MEMORY_MAX_MB}). Lunar allocatedMemory: {lunar_text}."
+            ),
+            Rect::new(x, y, w, m.px(16)),
+            FontRole::Caption,
+            theme::TEXT_MUTED,
+            Align::Left,
+        );
+    }
     fn stepper_button(
         &mut self,
         r: &mut Renderer,
@@ -4492,8 +4918,16 @@ impl App {
 
 /// One memory-stepper click, clamped to the supported range.
 pub fn step_memory(current: u32, delta: i32) -> u32 {
+    step_clamped(current, delta, MEMORY_MIN_MB, MEMORY_MAX_MB, MEMORY_STEP_MB)
+}
+
+/// One stepper click on a `step`-grid value, clamped to `min..=max`.
+pub fn step_clamped(current: u32, delta: i32, min: u32, max: u32, step: u32) -> u32 {
     let next = current as i64 + delta as i64;
-    next.clamp(MEMORY_MIN_MB as i64, MEMORY_MAX_MB as i64) as u32
+    let clamped = next.clamp(min as i64, max as i64) as u32;
+    // Snap onto the grid so a Lunar-provided odd value lands on a stepper position.
+    let offset = clamped.saturating_sub(min);
+    min + (offset / step.max(1)) * step.max(1)
 }
 
 /// Clamp a list scroll offset to `0..=len - visible` (0 when everything fits).
@@ -4723,11 +5157,16 @@ mod tests {
 
     #[test]
     fn step_memory_clamps_and_steps() {
-        assert_eq!(step_memory(3072, 256), 3328);
-        assert_eq!(step_memory(3072, -256), 2816);
-        assert_eq!(step_memory(MEMORY_MIN_MB, -256), MEMORY_MIN_MB);
-        assert_eq!(step_memory(MEMORY_MAX_MB, 256), MEMORY_MAX_MB);
+        assert_eq!(step_memory(3072, 512), 3584);
+        assert_eq!(step_memory(3072, -512), 2560);
+        assert_eq!(step_memory(MEMORY_MIN_MB, -512), MEMORY_MIN_MB);
+        assert_eq!(step_memory(MEMORY_MAX_MB, 512), MEMORY_MAX_MB);
         assert_eq!(step_memory(MEMORY_MIN_MB, 0), MEMORY_MIN_MB);
+        // The grid snaps odd values onto a stepper position.
+        assert_eq!(step_memory(3300, 512), 3584);
+        assert_eq!(step_clamped(100, 0, 320, 3840, 10), 320);
+        assert_eq!(step_clamped(1280, 10, 320, 3840, 10), 1290);
+        assert_eq!(step_clamped(3840, 10, 320, 3840, 10), 3840);
     }
 
     #[test]
@@ -4763,7 +5202,8 @@ mod tests {
         let cfg = GuiConfig::load(&paths.own, &paths.lunar_settings);
         let mut app = App::new(cfg, paths.clone());
         assert_eq!(app.screen, Screen::Home);
-        assert_eq!(app.config.memory_mb, 3072);
+        assert_eq!(app.config.memory_mb, None, "heap follows Lunar until stepped");
+        assert_eq!(app.effective_memory_mb(), 3072);
         assert_eq!(app.status_tone, Tone::Idle);
         assert!(!paths.own.exists());
 
@@ -4785,19 +5225,19 @@ mod tests {
         let mut app = App::new(cfg, paths.clone());
 
         app.perform(Action::MemoryUp);
-        assert_eq!(app.config.memory_mb, 3328);
+        assert_eq!(app.config.memory_mb, Some(3584));
         assert_eq!(app.status_tone, Tone::Ok);
         assert!(paths.own.is_file());
         let saved = GuiConfig::load(&paths.own, &paths.lunar_settings);
-        assert_eq!(saved.memory_mb, 3328);
+        assert_eq!(saved.memory_mb, Some(3584));
         assert_eq!(saved.game_dir, r"C:\mc");
 
         app.perform(Action::MemoryDown);
         app.perform(Action::MemoryDown);
-        assert_eq!(app.config.memory_mb, 2816);
+        assert_eq!(app.config.memory_mb, Some(2560));
         assert_eq!(
             GuiConfig::load(&paths.own, &paths.lunar_settings).memory_mb,
-            2816
+            Some(2560)
         );
         assert_eq!(
             std::fs::read(&paths.lunar_settings).unwrap(),
@@ -4807,20 +5247,144 @@ mod tests {
     }
 
     #[test]
+    fn launch_option_controls_step_clamp_and_persist() {
+        let (_root, paths, mut app) = fresh_app("launch-options");
+        // Resolution starts unset, so the steppers start from the game defaults.
+        app.perform(Action::ResolutionWidthUp);
+        assert_eq!(app.config.resolution.width, 1290);
+        app.perform(Action::ResolutionHeightDown);
+        assert_eq!(app.config.resolution.height, 710);
+        app.perform(Action::ToggleFullscreen);
+        assert!(app.config.resolution.fullscreen);
+        app.perform(Action::ToggleIsolateVersions);
+        assert!(app.config.isolate_versions);
+        let saved = GuiConfig::load(&paths.own, &paths.lunar_settings);
+        assert_eq!(saved.resolution.width, 1290);
+        assert_eq!(saved.resolution.height, 710);
+        assert!(saved.resolution.fullscreen);
+        assert!(saved.isolate_versions);
+
+        // Both ends clamp instead of wrapping.
+        app.config.resolution.width = GAME_WIDTH_MAX;
+        app.perform(Action::ResolutionWidthUp);
+        assert_eq!(app.config.resolution.width, GAME_WIDTH_MAX);
+        app.config.resolution.height = GAME_HEIGHT_MIN;
+        app.perform(Action::ResolutionHeightDown);
+        assert_eq!(app.config.resolution.height, GAME_HEIGHT_MIN);
+    }
+
+    #[test]
+    fn jvm_args_field_types_caps_persists_and_splits_quoted() {
+        let (_root, paths, mut app) = fresh_app("jvm-args");
+        app.perform(Action::FocusField(Field::ExtraJvmArgs));
+        for ch in "-Dfoo=\"bar baz\" ".chars() {
+            assert!(app.on_char(ch as u32));
+        }
+        assert_eq!(app.config.extra_jvm_args, "-Dfoo=\"bar baz\" ");
+        assert!(app.on_key_down(0x0D), "Enter commits the field");
+        let saved = GuiConfig::load(&paths.own, &paths.lunar_settings);
+        assert_eq!(saved.extra_jvm_args, "-Dfoo=\"bar baz\" ");
+        assert_eq!(
+            launch_options::split_jvm_args(&saved.extra_jvm_args),
+            vec!["-Dfoo=bar baz"]
+        );
+
+        // The field caps at 512 characters.
+        app.perform(Action::FocusField(Field::ExtraJvmArgs));
+        app.config.extra_jvm_args.clear();
+        for _ in 0..600 {
+            app.on_char('a' as u32);
+        }
+        assert_eq!(app.config.extra_jvm_args.chars().count(), 512);
+        // Blurring the field commits too.
+        app.perform(Action::Nav(Screen::Home));
+        let saved = GuiConfig::load(&paths.own, &paths.lunar_settings);
+        assert_eq!(saved.extra_jvm_args.chars().count(), 512);
+    }
+
+    #[test]
+    fn profile_use_toggle_stores_an_override_and_it_wins_resolution() {
+        let root = TempRoot::new("profile-options");
+        let paths = test_paths(&root.0);
+        let game = profiles::game_settings_dir(&paths.lunar_dir);
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::write(
+            game.join("profile_manager.json"),
+            serde_json::to_vec(&serde_json::json!([
+                {"name": "Default", "displayName": "Default", "default": true, "active": true},
+                {"name": "Arena PvP", "displayName": "Arena PvP"}
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+        let mut app = App::new(GuiConfig::load(&paths.own, &paths.lunar_settings), paths.clone());
+        app.config.memory_mb = Some(4096);
+        app.config.resolution.width = 1600;
+        app.config.resolution.height = 900;
+        app.perform(Action::Nav(Screen::Profiles));
+        app.perform(Action::SelectProfile(1));
+        app.perform(Action::ToggleProfileOptions);
+        assert!(app.selected_profile_override().is_some());
+        assert_eq!(app.config.profile_name, "Arena PvP", "the override implies the profile");
+        let saved = GuiConfig::load(&paths.own, &paths.lunar_settings);
+        assert_eq!(saved.profile_overrides["Arena PvP"].memory_mb, Some(4096));
+        assert_eq!(saved.profile_overrides["Arena PvP"].width, Some(1600));
+        assert_eq!(app.resolved_launch_options().memory_mb, 4096);
+
+        // A later global change does not move the pinned profile override.
+        app.config.memory_mb = Some(2048);
+        assert_eq!(app.resolved_launch_options().memory_mb, 4096);
+
+        // Toggling off deletes the entry; the global value applies again.
+        app.perform(Action::ToggleProfileOptions);
+        assert!(app.selected_profile_override().is_none());
+        assert_eq!(app.resolved_launch_options().memory_mb, 2048);
+        assert!(GuiConfig::load(&paths.own, &paths.lunar_settings)
+            .profile_overrides
+            .is_empty());
+    }
+
+    #[test]
+    fn play_passes_lunar_memory_and_unresolved_options_to_the_job() {
+        let root = TempRoot::new("job-options");
+        let paths = test_paths(&root.0);
+        write_lunar(&paths, 3072, r"C:\mc");
+        let mut app = App::new(GuiConfig::load(&paths.own, &paths.lunar_settings), paths.clone());
+        app.config.resolution = crate::gui::config::ResolutionConfig {
+            width: 1280,
+            height: 720,
+            fullscreen: true,
+            apply: true,
+        };
+        app.config.extra_jvm_args = "-Dfoo=\"a b\"".to_string();
+        app.perform(Action::Play);
+        match app.take_external().as_slice() {
+            [External::StartLaunch(job)] => {
+                assert_eq!(job.lunar_memory_mb, Some(3072), "Lunar default rides along");
+                assert_eq!(job.config.memory_mb, None, "global stays unresolved");
+                assert_eq!(job.config.resolution.width, 1280);
+                assert_eq!(job.config.extra_jvm_args, "-Dfoo=\"a b\"");
+            }
+            other => panic!("expected StartLaunch, got {other:?}"),
+        }
+    }
+
+    #[test]
     fn reset_restores_lunar_defaults_and_saves() {
         let root = TempRoot::new("reset");
         let paths = test_paths(&root.0);
         write_lunar(&paths, 3072, r"C:\mc");
         let mut cfg = GuiConfig::load(&paths.own, &paths.lunar_settings);
-        cfg.memory_mb = 8192;
+        cfg.memory_mb = Some(8192);
         cfg.game_dir = r"D:\other".to_string();
         let mut app = App::new(cfg, paths.clone());
 
         app.perform(Action::ResetFromLunar);
-        assert_eq!(app.config.memory_mb, 3072);
+        assert_eq!(app.config.memory_mb, None, "reset goes back to following Lunar");
+        assert_eq!(app.effective_memory_mb(), 3072);
         assert_eq!(app.config.game_dir, r"C:\mc");
         let saved = GuiConfig::load(&paths.own, &paths.lunar_settings);
-        assert_eq!(saved.memory_mb, 3072);
+        assert_eq!(saved.memory_mb, None);
         assert_eq!(saved.game_dir, r"C:\mc");
     }
 
@@ -4875,7 +5439,7 @@ mod tests {
     #[test]
     fn play_queues_launch_job_and_enters_preparing() {
         let (_root, paths, mut app) = fresh_app("play");
-        app.config.memory_mb = 3072;
+        app.config.memory_mb = Some(3072);
         app.perform(Action::Play);
         assert_eq!(app.status_title, "Preparing");
         assert_eq!(app.status_tone, Tone::Info);
@@ -4895,7 +5459,7 @@ mod tests {
         assert_eq!(ops.len(), 1, "one StartLaunch op expected: {ops:?}");
         match &ops[0] {
             External::StartLaunch(job) => {
-                assert_eq!(job.config.memory_mb, 3072);
+                assert_eq!(job.config.memory_mb, Some(3072));
                 assert_eq!(job.paths.own, paths.own);
                 assert_eq!(job.accounts_path, paths.lunar_dir.join("settings").join("game").join("accounts.json"));
                 assert!(job.refresh_tokens);
@@ -5261,6 +5825,7 @@ mod tests {
             accounts_path: paths.lunar_dir.join("settings").join("game").join("accounts.json"),
             exe_dir: None,
             refresh_tokens: false,
+            lunar_memory_mb: None,
             extra_game_args: Vec::new(),
         };
         // Null HWND: the wake PostMessage fails harmlessly; the test polls the worker instead.
