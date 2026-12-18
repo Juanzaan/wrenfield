@@ -2258,7 +2258,7 @@ impl App {
         r.fill_rect(bar, theme::BG);
         r.line(bar.x, bar.bottom() - 1, bar.right(), bar.bottom() - 1, theme::BORDER_SOFT);
 
-        // Brand: accent orbital mark + "ojbs" + muted "launcher".
+        // Brand: accent orbital mark + "Lunar One" + muted "launcher".
         let pad = m.px(20);
         let logo_size = m.px(24);
         let logo = Rect::new(

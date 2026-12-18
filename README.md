@@ -1,4 +1,6 @@
-# ojbs
+# Lunar One
+
+**Rust-native Minecraft 1.8.9 client — 1:1 Lunar Client parity + OneClient + extra modules.** (Internal crate/executable names remain `ojbs-*`.)
 
 **Rust-native Minecraft 1.8.9 client workbench** - a Rust launcher, a JVMTI/JNI agent that runs inside the real game, an external HUD overlay, Lunar-compatible account tooling, and the class/deobf pipeline behind it all.
 
