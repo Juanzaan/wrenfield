@@ -3367,6 +3367,15 @@ public final class OjbsHelper {
             if (hudEnabled && mc.m == null) {
                 drawHud(mc);
             }
+            // Chat overlay: its own GUI-unit pass, independent of the HUD toggle, only while
+            // no screen is open (vanilla draws the chat inside GuiChat otherwise).
+            if (chatOverlayEnabled && mc.m == null) {
+                try {
+                    renderChatOverlay(mc);
+                } catch (Throwable ignored) {
+                    // Chat is decorative: never let it trip the helper fail-safe.
+                }
+            }
             // In-world cosmetics pass runs after the vanilla HUD, outside the HUD toggle, and
             // only while no screen is open. OjbsWorld.render never throws; the guard is
             // belt-and-braces so a missing/broken world class cannot kill the HUD helper.
@@ -3921,4 +3930,3496 @@ public final class OjbsHelper {
             GL11.glDisable(cap);
         }
     }
+
+    // ---- Lunar chat: model ---------------------------------------------------------------
+    // Port of Lunar's chat overlay (research/65 §1): a bounded ring of stored lines, the
+    // inbound pipeline (filters -> ping -> emoji -> timestamp -> stacking -> heads), the
+    // render model (per-line 200-tick fade, chatOpacity*0.9+0.1, 12 px lift, scrollbar,
+    // ease-out-quart smooth offset), the option table with Lunar's defaults, the input
+    // field model and the tab strip. Parallel arrays only: the helper has a fixed class
+    // list and no per-line object exists.
+
+    /** Stored chat history cap with unlimitedChat on (research/29 §2.5). */
+    public static final int CHAT_MAX_HISTORY = 8192;
+    /** Stored history cap with unlimitedChat off. */
+    public static final int CHAT_MAX_HISTORY_LIMITED = 100;
+    /** Hard cap of lines drawn in one frame (research/29 §2.5). */
+    public static final int CHAT_MAX_DRAWN = 500;
+    /** Maximum characters kept from one stored chat line. */
+    public static final int CHAT_MAX_LINE_LENGTH = 512;
+    /** Vanilla line height: {@code fontRenderer.FONT_HEIGHT}. */
+    public static final int CHAT_LINE_HEIGHT = 9;
+    /** Per-line fade length in ticks. */
+    public static final int CHAT_FADE_TICKS = 200;
+    /** Chat lift in GUI pixels when the chatHeight option is on. */
+    public static final int CHAT_LIFT = 12;
+    /** Maximum chat tabs kept. */
+    public static final int CHAT_MAX_TABS = 16;
+    /** Maximum stored chat popups. */
+    public static final int CHAT_MAX_POPUPS = 20;
+    /** Maximum options carried by one popup. */
+    public static final int CHAT_MAX_POPUP_OPTIONS = 3;
+    /** Number of built-in popup rules (friend/party/guild/duel request, tpaccept). */
+    public static final int CHAT_POPUP_RULES = 5;
+    /** Maximum live Apollo chat buttons. */
+    public static final int CHAT_MAX_BUTTONS = 25;
+    /** Maximum Apollo buttons processed per message. */
+    public static final int CHAT_MAX_BUTTONS_PER_MESSAGE = 100;
+    /** Maximum custom profanity entries. */
+    public static final int CHAT_MAX_FILTER_WORDS = 64;
+    /** Maximum emoji shortcodes registered. */
+    public static final int CHAT_MAX_EMOJI = 64;
+    /** Maximum sent-message history entries. */
+    public static final int CHAT_MAX_SENT_HISTORY = 100;
+    /** Maximum player-head texture entries. */
+    public static final int CHAT_MAX_HEADS = 64;
+    /** Maximum wrapped segments kept for one message. */
+    public static final int CHAT_WRAP_MAX = 16;
+    /** Vanilla input cap. */
+    public static final int CHAT_INPUT_MAX = 100;
+    /** Input cap in singleplayer with longChatSingleplayer. */
+    public static final int CHAT_INPUT_MAX_MESSAGE = 10000;
+    /** Input cap on Hypixel with modernChatLengthHypixel. */
+    public static final int CHAT_INPUT_MAX_COMMAND = 256;
+
+    /** Tab kinds: the ALL tab, private messages, one player, one custom rule set. */
+    public static final int CHAT_TAB_ALL = 0;
+    public static final int CHAT_TAB_PM = 1;
+    public static final int CHAT_TAB_PLAYER = 2;
+    public static final int CHAT_TAB_CUSTOM = 3;
+
+    /** {@link #chatInputKey(int)} results. */
+    public static final int CHAT_INPUT_IGNORED = 0;
+    public static final int CHAT_INPUT_CONSUMED = 1;
+    public static final int CHAT_INPUT_SUBMIT = 2;
+    public static final int CHAT_INPUT_CLOSE = 3;
+    public static final int CHAT_INPUT_COMPLETE = 4;
+
+    /** Popup anchor ids, Lunar's enum order. */
+    public static final int CHAT_POPUP_TOP_CENTER = 0;
+    public static final int CHAT_POPUP_TOP_LEFT = 1;
+    public static final int CHAT_POPUP_TOP_RIGHT = 2;
+    public static final int CHAT_POPUP_BOTTOM_LEFT = 3;
+    public static final int CHAT_POPUP_BOTTOM_RIGHT = 4;
+
+    private static final int CHAT_MAX_VISIBLE_LINES = 64;
+    private static final long CHAT_TICK_MILLIS = 50L;
+
+    private static final Object CHAT_LOCK = new Object();
+    // Ring of stored lines; chatHead is the newest slot, age a lives at chatSlot(a).
+    private static final String[] chatTexts = new String[CHAT_MAX_HISTORY];
+    private static final long[] chatTimes = new long[CHAT_MAX_HISTORY];
+    private static final int[] chatIds = new int[CHAT_MAX_HISTORY];
+    private static final int[] chatStacks = new int[CHAT_MAX_HISTORY];
+    private static final int[] chatTabMasks = new int[CHAT_MAX_HISTORY];
+    private static final int[] chatStampLengths = new int[CHAT_MAX_HISTORY];
+    private static final boolean[] chatPings = new boolean[CHAT_MAX_HISTORY];
+    private static final String[] chatSenders = new String[CHAT_MAX_HISTORY];
+    private static int chatHead;
+    private static int chatCount;
+    private static int chatIdCounter = 1;
+
+    // Options, Lunar defaults from research/65 §1.7.
+    private static boolean chatOverlayEnabled = true;
+    private static boolean chatUnlimited = true;
+    private static boolean chatModernLengthHypixel;
+    private static boolean chatLongSingleplayer;
+    private static boolean chatStackMessages;
+    private static boolean chatStackTimeBased = true;
+    private static int chatStackWindowSeconds = 10;
+    private static boolean chatStackIgnoreBlank;
+    private static boolean chatStackIgnoreBreak;
+    private static boolean chatLift;
+    private static boolean chatShadow = true;
+    private static boolean chatDisable;
+    private static boolean chatNoClose = true;
+    private static boolean chatPingEnabled = true;
+    private static boolean chatPingExact;
+    private static boolean chatPingSound = true;
+    private static boolean chatHeads;
+    private static boolean chatHeadsFetchUnknown;
+    private static boolean chatEmojiEnabled = true;
+    private static boolean chatEmojiUnicodeOnly;
+    private static boolean chatEmojiConvertShortcodes = true;
+    private static boolean chatSmooth = true;
+    private static int chatSmoothSpeed = 3;
+    private static boolean chatHidden;
+    private static boolean chatPeekHeld;
+    private static float chatOpacity = 1.0f;
+    private static float chatBackgroundOpacity = 1.0f;
+    private static int chatInputOpacity = 5;
+    private static float chatScale = 1.0f;
+    private static float chatWidthSetting = 1.0f;
+    private static float chatHeightFocused = 1.0f;
+    private static float chatHeightUnfocused = 0.5f;
+    private static int chatMaxLines;
+    private static boolean chatTimestamps;
+    private static boolean chatTimestamp12h = true;
+    private static boolean chatTimestampAmPm;
+    private static boolean chatTimestampSeconds;
+    private static boolean chatTimestampBrackets = true;
+    private static boolean chatTimestampItalic = true;
+    private static boolean chatTimestampBold;
+    private static int chatTimestampColor = 0xFFAAAAAA;
+    private static int chatBracketsColor = 0xFFAAAAAA;
+    private static boolean chatNameBold;
+    private static boolean chatNameItalic;
+    private static boolean chatNameUnderline;
+    private static boolean chatNameStrikethrough;
+    private static boolean chatNameObfuscated;
+    private static int chatNameColor;
+    private static boolean chatCopyEnabled;
+    private static boolean chatCopyRightClick = true;
+    private static boolean chatHoverImagePreview;
+    private static boolean chatPersistOptions = true;
+
+    // Scroll and smooth-chat state.
+    private static int chatScrollPos;
+    private static boolean chatScrolled;
+    private static float chatSmoothPercent = 1.0f;
+    private static long chatSmoothLastMillis;
+
+    // Mention state.
+    private static String chatLocalPlayerName = "";
+    private static String chatNickname = "";
+    private static String chatLastPingText = "";
+    private static int chatPingSequence;
+    private static int chatPingPlayedSequence;
+    private static long chatLastPingMillis;
+
+    // Channel and profanity filters.
+    private static final String[] chatFilterWords = new String[CHAT_MAX_FILTER_WORDS];
+    private static int chatFilterCount;
+    private static int chatProfanityLevel;
+    private static boolean chatStopProfane;
+    private static boolean chatShortChannelNames;
+    private static boolean chatRemoveLobbyStatuses;
+    private static boolean chatHideTeamChat;
+    private static boolean chatHideGuildChat;
+    private static boolean chatHidePartyChat;
+    private static boolean chatHideShout;
+    private static boolean chatHideSpectatorChat;
+    private static boolean chatHideJoinMessages;
+    private static boolean chatHideLeaveMessages;
+    private static boolean chatHidePrivateMessages;
+
+    // Emoji shortcode table.
+    private static final String[] chatEmojiNames = new String[CHAT_MAX_EMOJI];
+    private static final String[] chatEmojiGlyphs = new String[CHAT_MAX_EMOJI];
+    private static int chatEmojiCount;
+    private static boolean chatEmojiDefaults;
+
+    // Tab strip.
+    private static final String[] chatTabNames = new String[CHAT_MAX_TABS];
+    private static final String[] chatTabPrefixes = new String[CHAT_MAX_TABS];
+    private static final String[] chatTabPatterns = new String[CHAT_MAX_TABS];
+    private static final int[] chatTabKinds = new int[CHAT_MAX_TABS];
+    private static final int[] chatTabUnread = new int[CHAT_MAX_TABS];
+    private static int chatTabCount;
+    private static int chatActiveTab;
+    private static int chatTabScrollOffset;
+    private static boolean chatTabsActive = true;
+    private static boolean chatShowTabOutsideChat = true;
+    private static boolean chatTabsRemember = true;
+    private static boolean chatTabCloseOnSwitch;
+    private static boolean chatTabLockRecipient = true;
+    private static final int[] chatTabLayX = new int[CHAT_MAX_TABS];
+    private static final int[] chatTabLayW = new int[CHAT_MAX_TABS];
+    private static final int[] chatTabLayIndex = new int[CHAT_MAX_TABS];
+    private static int chatTabLayCount;
+    private static boolean chatTabOverflow;
+    private static int chatTabArrowLeftX;
+    private static int chatTabArrowRightX;
+
+    // Input field.
+    private static final StringBuilder chatInput = new StringBuilder(256);
+    private static int chatInputCursor;
+    private static boolean chatInputOpen;
+    private static final String[] chatSent = new String[CHAT_MAX_SENT_HISTORY];
+    private static int chatSentCount;
+    private static int chatSentHead;
+    private static int chatHistoryIndex = -1;
+    private static String chatDraft = "";
+    private static int chatCompleteIndex;
+    private static String chatCompleteToken = "";
+    private static String chatServerBrand = "";
+    private static boolean chatSingleplayer;
+    private static int chatServerMaxLength;
+
+    // Popups.
+    private static final String[] chatPopupIds = new String[CHAT_MAX_POPUPS];
+    private static final String[] chatPopupTitles = new String[CHAT_MAX_POPUPS];
+    private static final String[][] chatPopupOptions =
+            new String[CHAT_MAX_POPUPS][CHAT_MAX_POPUP_OPTIONS];
+    private static final long[] chatPopupEnds = new long[CHAT_MAX_POPUPS];
+    private static int chatPopupCount;
+    private static int chatPopupsMaxShown = 5;
+    private static int chatPopupsDurationSeconds = 15;
+    private static boolean chatPopupsOverrideDuration;
+    private static int chatPopupsPosition = CHAT_POPUP_TOP_CENTER;
+    private static final String[] chatPopupRulePatterns = new String[CHAT_POPUP_RULES];
+    private static final long[] chatPopupRuleSeconds = new long[CHAT_POPUP_RULES];
+
+    // Apollo chat buttons.
+    private static final String[] chatButtonLabels = new String[CHAT_MAX_BUTTONS];
+    private static final String[] chatButtonActions = new String[CHAT_MAX_BUTTONS];
+    private static int chatButtonCount;
+
+    // Player heads.
+    private static final String[] chatHeadNames = new String[CHAT_MAX_HEADS];
+    private static final String[] chatHeadPaths = new String[CHAT_MAX_HEADS];
+    private static final int[] chatHeadTextureIds = new int[CHAT_MAX_HEADS];
+    private static int chatHeadCount;
+
+    // Wrapped-segment scratch for one message (render thread only).
+    private static final int[] chatWrapStart = new int[CHAT_WRAP_MAX];
+    private static final int[] chatWrapEnd = new int[CHAT_WRAP_MAX];
+    private static int chatWrapCount;
+
+    static {
+        chatTabNames[0] = "ALL";
+        chatTabKinds[0] = CHAT_TAB_ALL;
+        chatTabCount = 1;
+        chatPopupRulePatterns[0] = "friend request";
+        chatPopupRuleSeconds[0] = 300L;
+        chatPopupRulePatterns[1] = "party";
+        chatPopupRuleSeconds[1] = 60L;
+        chatPopupRulePatterns[2] = "guild";
+        chatPopupRuleSeconds[2] = 300L;
+        chatPopupRulePatterns[3] = "duel";
+        chatPopupRuleSeconds[3] = 60L;
+        chatPopupRulePatterns[4] = "tpaccept";
+        chatPopupRuleSeconds[4] = 120L;
+    }
+
+    private static int chatClampInt(int value, int min, int max) {
+        return value < min ? min : (value > max ? max : value);
+    }
+
+    private static float chatClampFloat(float value, float min, float max) {
+        if (!(value >= min)) {
+            return min;
+        }
+        return value > max ? max : value;
+    }
+
+    private static void chatPersist(String key, String value) {
+        if (chatPersistOptions) {
+            addModEdit("chat", key, value);
+        }
+    }
+
+    /**
+     * Turns option persistence off while the agent applies stored config, so pushing the
+     * saved values back in does not queue them as fresh edits. Default on.
+     */
+    public static void setChatPersistOptions(boolean persist) {
+        chatPersistOptions = persist;
+    }
+
+    public static boolean isChatPersistOptions() {
+        return chatPersistOptions;
+    }
+
+    /** Master switch for the chat overlay; on by default. */
+    public static void setChatOverlayEnabled(boolean enabled) {
+        chatOverlayEnabled = enabled;
+        chatPersist("enabled", Boolean.toString(enabled));
+    }
+
+    public static boolean isChatOverlayEnabled() {
+        return chatOverlayEnabled;
+    }
+
+    /** unlimitedChat: history cap 8192 instead of 100 (default true). */
+    public static void setChatUnlimited(boolean unlimited) {
+        chatUnlimited = unlimited;
+        chatPersist("unlimitedChat", Boolean.toString(unlimited));
+    }
+
+    public static boolean isChatUnlimited() {
+        return chatUnlimited;
+    }
+
+    /** modernChatLengthHypixel: 256-char input cap on Hypixel (default false). */
+    public static void setChatModernLengthHypixel(boolean modern) {
+        chatModernLengthHypixel = modern;
+        chatPersist("modernChatLengthHypixel", Boolean.toString(modern));
+    }
+
+    public static boolean isChatModernLengthHypixel() {
+        return chatModernLengthHypixel;
+    }
+
+    /** longChatSingleplayer: 10000-char input cap in singleplayer (default false). */
+    public static void setChatLongSingleplayer(boolean longChat) {
+        chatLongSingleplayer = longChat;
+        chatPersist("longChatSingleplayer", Boolean.toString(longChat));
+    }
+
+    public static boolean isChatLongSingleplayer() {
+        return chatLongSingleplayer;
+    }
+
+    /** stackMessages: merge consecutive equal lines into {@code [xN]} (default false). */
+    public static void setChatStackMessages(boolean stack) {
+        chatStackMessages = stack;
+        chatPersist("stackMessages", Boolean.toString(stack));
+    }
+
+    public static boolean isChatStackMessages() {
+        return chatStackMessages;
+    }
+
+    /** stackMessagesTimeBased: stacking expires after the window (default true). */
+    public static void setChatStackTimeBased(boolean timeBased) {
+        chatStackTimeBased = timeBased;
+        chatPersist("stackMessagesTimeBased", Boolean.toString(timeBased));
+    }
+
+    public static boolean isChatStackTimeBased() {
+        return chatStackTimeBased;
+    }
+
+    /** timeBasedStackMessagesTimeframe in seconds, 1..60, default 10. */
+    public static void setChatStackWindowSeconds(int seconds) {
+        chatStackWindowSeconds = chatClampInt(seconds, 1, 60);
+        chatPersist("timeBasedStackMessagesTimeframe", Integer.toString(chatStackWindowSeconds));
+    }
+
+    public static int getChatStackWindowSeconds() {
+        return chatStackWindowSeconds;
+    }
+
+    public static void setChatStackIgnoreBlank(boolean ignore) {
+        chatStackIgnoreBlank = ignore;
+        chatPersist("chatStackIgnoreBlank", Boolean.toString(ignore));
+    }
+
+    public static boolean isChatStackIgnoreBlank() {
+        return chatStackIgnoreBlank;
+    }
+
+    public static void setChatStackIgnoreBreak(boolean ignore) {
+        chatStackIgnoreBreak = ignore;
+        chatPersist("chatStackIgnoreBreak", Boolean.toString(ignore));
+    }
+
+    public static boolean isChatStackIgnoreBreak() {
+        return chatStackIgnoreBreak;
+    }
+
+    /** chatHeight: lifts the chat 12 px (default false). */
+    public static void setChatLift(boolean lift) {
+        chatLift = lift;
+        chatPersist("chatHeight", Boolean.toString(lift));
+    }
+
+    public static boolean isChatLift() {
+        return chatLift;
+    }
+
+    /** chatShadow: text shadow on chat lines (default true). */
+    public static void setChatShadow(boolean shadow) {
+        chatShadow = shadow;
+        chatPersist("chatShadow", Boolean.toString(shadow));
+    }
+
+    public static boolean isChatShadow() {
+        return chatShadow;
+    }
+
+    /** disableChat: drop every inbound line (default false). */
+    public static void setChatDisabled(boolean disable) {
+        chatDisable = disable;
+        chatPersist("disableChat", Boolean.toString(disable));
+    }
+
+    public static boolean isChatDisabled() {
+        return chatDisable;
+    }
+
+    /** noCloseMyChat: the game cannot clear the chat (default true). */
+    public static void setChatNoClose(boolean noClose) {
+        chatNoClose = noClose;
+        chatPersist("noCloseMyChat", Boolean.toString(noClose));
+    }
+
+    public static boolean isChatNoClose() {
+        return chatNoClose;
+    }
+
+    /** chatPingSound: mention detection runs at all (default true). */
+    public static void setChatPing(boolean ping) {
+        chatPingEnabled = ping;
+        chatPersist("chatPingSound", Boolean.toString(ping));
+    }
+
+    public static boolean isChatPing() {
+        return chatPingEnabled;
+    }
+
+    /** chatPingExactMatch: word match instead of substring (default false). */
+    public static void setChatPingExact(boolean exact) {
+        chatPingExact = exact;
+        chatPersist("chatPingExactMatch", Boolean.toString(exact));
+    }
+
+    public static boolean isChatPingExact() {
+        return chatPingExact;
+    }
+
+    /** chatPingSound: ask the caller to play the mention sound (default true). */
+    public static void setChatPingSound(boolean sound) {
+        chatPingSound = sound;
+        chatPersist("chatPingPlaySound", Boolean.toString(sound));
+    }
+
+    public static boolean isChatPingSound() {
+        return chatPingSound;
+    }
+
+    /** chatHeads: player-head avatars in front of chat lines (default false). */
+    public static void setChatHeads(boolean heads) {
+        chatHeads = heads;
+        chatPersist("chatHeads", Boolean.toString(heads));
+    }
+
+    public static boolean isChatHeads() {
+        return chatHeads;
+    }
+
+    public static void setChatHeadsFetchUnknown(boolean fetch) {
+        chatHeadsFetchUnknown = fetch;
+        chatPersist("chatHeadsFetchUnknown", Boolean.toString(fetch));
+    }
+
+    public static boolean isChatHeadsFetchUnknown() {
+        return chatHeadsFetchUnknown;
+    }
+
+    /** chatEmoji: emoji transform on inbound lines (default true). */
+    public static void setChatEmoji(boolean emoji) {
+        chatEmojiEnabled = emoji;
+        chatPersist("chatEmoji", Boolean.toString(emoji));
+    }
+
+    public static boolean isChatEmoji() {
+        return chatEmojiEnabled;
+    }
+
+    public static void setChatEmojiUnicodeOnly(boolean unicodeOnly) {
+        chatEmojiUnicodeOnly = unicodeOnly;
+        chatPersist("chatEmojiUnicodeOnly", Boolean.toString(unicodeOnly));
+    }
+
+    public static boolean isChatEmojiUnicodeOnly() {
+        return chatEmojiUnicodeOnly;
+    }
+
+    public static void setChatEmojiConvertShortcodes(boolean convert) {
+        chatEmojiConvertShortcodes = convert;
+        chatPersist("chatEmojiConvertShortcodes", Boolean.toString(convert));
+    }
+
+    public static boolean isChatEmojiConvertShortcodes() {
+        return chatEmojiConvertShortcodes;
+    }
+
+    /** smoothChat: rising-line animation (default true). */
+    public static void setChatSmooth(boolean smooth) {
+        chatSmooth = smooth;
+        chatPersist("smoothChat", Boolean.toString(smooth));
+    }
+
+    public static boolean isChatSmooth() {
+        return chatSmooth;
+    }
+
+    /** smoothChatSpeed 1..10 (default 3), maps to a 0.001..0.01 lerp. */
+    public static void setChatSmoothSpeed(int speed) {
+        chatSmoothSpeed = chatClampInt(speed, 1, 10);
+        chatPersist("smoothChatSpeed", Integer.toString(chatSmoothSpeed));
+    }
+
+    public static int getChatSmoothSpeed() {
+        return chatSmoothSpeed;
+    }
+
+    /** Hidden mode: cancels the whole chat draw, toggled by chatVisibilityKeybind. */
+    public static void setChatHidden(boolean hidden) {
+        chatHidden = hidden;
+        chatPersist("chatHidden", Boolean.toString(hidden));
+    }
+
+    public static boolean isChatHidden() {
+        return chatHidden;
+    }
+
+    public static boolean toggleChatVisibility() {
+        chatHidden = !chatHidden;
+        chatPersist("chatHidden", Boolean.toString(chatHidden));
+        return chatHidden;
+    }
+
+    /** Peek: draws the chat visually without opening the input (chatPeekKeybind held). */
+    public static void setChatPeekHeld(boolean held) {
+        chatPeekHeld = held;
+    }
+
+    public static boolean isChatPeekHeld() {
+        return chatPeekHeld;
+    }
+
+    /** chatOpacity 0..1, Lunar default 1.0 (multiplied as opacity*0.9+0.1). */
+    public static void setChatOpacity(float opacity) {
+        chatOpacity = chatClampFloat(opacity, 0.0f, 1.0f);
+        chatPersist("chatOpacity", Float.toString(chatOpacity));
+    }
+
+    public static float getChatOpacity() {
+        return chatOpacity;
+    }
+
+    /** chatBackgroundOpacity 0..1, default 1.0; multiplies the per-line and big fills. */
+    public static void setChatBackgroundOpacity(float opacity) {
+        chatBackgroundOpacity = chatClampFloat(opacity, 0.0f, 1.0f);
+        chatPersist("chatBackgroundOpacity", Float.toString(chatBackgroundOpacity));
+    }
+
+    public static float getChatBackgroundOpacity() {
+        return chatBackgroundOpacity;
+    }
+
+    /** inputFieldOpacity 0..10, default 5; 5 and above is fully opaque. */
+    public static void setChatInputOpacity(int opacity) {
+        chatInputOpacity = chatClampInt(opacity, 0, 10);
+        chatPersist("inputFieldOpacity", Integer.toString(chatInputOpacity));
+    }
+
+    public static int getChatInputOpacity() {
+        return chatInputOpacity;
+    }
+
+    /** chatScale 0.25..2, default 1.0. */
+    public static void setChatScale(float scale) {
+        chatScale = chatClampFloat(scale, 0.25f, 2.0f);
+        chatPersist("chatScale", Float.toString(chatScale));
+    }
+
+    public static float getChatScale() {
+        return chatScale;
+    }
+
+    /** chatWidth 0..1, default 1.0; width in GUI px is {@code s*(320-40)+40}. */
+    public static void setChatWidth(float width) {
+        chatWidthSetting = chatClampFloat(width, 0.0f, 1.0f);
+        chatPersist("chatWidth", Float.toString(chatWidthSetting));
+    }
+
+    public static float getChatWidth() {
+        return chatWidthSetting;
+    }
+
+    /** chatHeightFocused 0..1, default 1.0; height is {@code s*(180-20)+20}. */
+    public static void setChatHeightFocused(float height) {
+        chatHeightFocused = chatClampFloat(height, 0.0f, 1.0f);
+        chatPersist("chatHeightFocused", Float.toString(chatHeightFocused));
+    }
+
+    public static float getChatHeightFocused() {
+        return chatHeightFocused;
+    }
+
+    /** chatHeightUnfocused 0..1, default 0.5. */
+    public static void setChatHeightUnfocused(float height) {
+        chatHeightUnfocused = chatClampFloat(height, 0.0f, 1.0f);
+        chatPersist("chatHeightUnfocused", Float.toString(chatHeightUnfocused));
+    }
+
+    public static float getChatHeightUnfocused() {
+        return chatHeightUnfocused;
+    }
+
+    /** Explicit visible-line cap, 0 (default) derives it from the height. */
+    public static void setChatMaxLines(int lines) {
+        chatMaxLines = chatClampInt(lines, 0, 64);
+        chatPersist("chatMaxLines", Integer.toString(chatMaxLines));
+    }
+
+    public static int getChatMaxLines() {
+        return chatMaxLines;
+    }
+
+    /** chatTimestamps (default false). */
+    public static void setChatTimestamps(boolean timestamps) {
+        chatTimestamps = timestamps;
+        chatPersist("chatTimestamps", Boolean.toString(timestamps));
+    }
+
+    public static boolean isChatTimestamps() {
+        return chatTimestamps;
+    }
+
+    /** twelveHourClock (default true). */
+    public static void setChatTimestamp12h(boolean twelveHour) {
+        chatTimestamp12h = twelveHour;
+        chatPersist("twelveHourClock", Boolean.toString(twelveHour));
+    }
+
+    public static boolean isChatTimestamp12h() {
+        return chatTimestamp12h;
+    }
+
+    /** showAmPm (default false; only meaningful on the 12-hour clock). */
+    public static void setChatTimestampAmPm(boolean amPm) {
+        chatTimestampAmPm = amPm;
+        chatPersist("showAmPm", Boolean.toString(amPm));
+    }
+
+    public static boolean isChatTimestampAmPm() {
+        return chatTimestampAmPm;
+    }
+
+    /** showSeconds (default false). */
+    public static void setChatTimestampSeconds(boolean seconds) {
+        chatTimestampSeconds = seconds;
+        chatPersist("showSeconds", Boolean.toString(seconds));
+    }
+
+    public static boolean isChatTimestampSeconds() {
+        return chatTimestampSeconds;
+    }
+
+    /** showBrackets (default true). */
+    public static void setChatTimestampBrackets(boolean brackets) {
+        chatTimestampBrackets = brackets;
+        chatPersist("showBrackets", Boolean.toString(brackets));
+    }
+
+    public static boolean isChatTimestampBrackets() {
+        return chatTimestampBrackets;
+    }
+
+    /** timestampItalics (default true; kept for parity, plain lines carry one style). */
+    public static void setChatTimestampItalic(boolean italic) {
+        chatTimestampItalic = italic;
+        chatPersist("timestampItalics", Boolean.toString(italic));
+    }
+
+    public static boolean isChatTimestampItalic() {
+        return chatTimestampItalic;
+    }
+
+    /** timestampBold (default false; kept for parity). */
+    public static void setChatTimestampBold(boolean bold) {
+        chatTimestampBold = bold;
+        chatPersist("timestampBold", Boolean.toString(bold));
+    }
+
+    public static boolean isChatTimestampBold() {
+        return chatTimestampBold;
+    }
+
+    /** timestampColor ARGB (default NamedTextColor.GRAY). */
+    public static void setChatTimestampColor(int argb) {
+        chatTimestampColor = normalizeColor(argb);
+        chatPersist("timestampColor", Integer.toHexString(chatTimestampColor));
+    }
+
+    public static int getChatTimestampColor() {
+        return chatTimestampColor;
+    }
+
+    /** bracketsColor ARGB (default NamedTextColor.GRAY). */
+    public static void setChatBracketsColor(int argb) {
+        chatBracketsColor = normalizeColor(argb);
+        chatPersist("bracketsColor", Integer.toHexString(chatBracketsColor));
+    }
+
+    public static int getChatBracketsColor() {
+        return chatBracketsColor;
+    }
+
+    /** chatNameColor, 0 = OFF (default). */
+    public static void setChatNameColor(int argb) {
+        chatNameColor = argb;
+        chatPersist("chatNameColor", Integer.toHexString(argb));
+    }
+
+    public static int getChatNameColor() {
+        return chatNameColor;
+    }
+
+    public static void setChatNameBold(boolean bold) {
+        chatNameBold = bold;
+        chatPersist("chatNameBold", Boolean.toString(bold));
+    }
+
+    public static boolean isChatNameBold() {
+        return chatNameBold;
+    }
+
+    public static void setChatNameItalic(boolean italic) {
+        chatNameItalic = italic;
+        chatPersist("chatNameItalic", Boolean.toString(italic));
+    }
+
+    public static boolean isChatNameItalic() {
+        return chatNameItalic;
+    }
+
+    public static void setChatNameUnderline(boolean underline) {
+        chatNameUnderline = underline;
+        chatPersist("chatNameUnderline", Boolean.toString(underline));
+    }
+
+    public static boolean isChatNameUnderline() {
+        return chatNameUnderline;
+    }
+
+    public static void setChatNameStrikethrough(boolean strike) {
+        chatNameStrikethrough = strike;
+        chatPersist("chatNameStrikethrough", Boolean.toString(strike));
+    }
+
+    public static boolean isChatNameStrikethrough() {
+        return chatNameStrikethrough;
+    }
+
+    public static void setChatNameObfuscated(boolean obfuscated) {
+        chatNameObfuscated = obfuscated;
+        chatPersist("chatNameObfuscated", Boolean.toString(obfuscated));
+    }
+
+    public static boolean isChatNameObfuscated() {
+        return chatNameObfuscated;
+    }
+
+    /** Tabs on by default; off hides the whole strip. */
+    public static void setChatTabsActive(boolean active) {
+        chatTabsActive = active;
+        chatPersist("tabsActive", Boolean.toString(active));
+    }
+
+    public static boolean isChatTabsActive() {
+        return chatTabsActive;
+    }
+
+    /** showTabOutsideChat: the strip stays visible while chat is closed. */
+    public static void setChatShowTabOutsideChat(boolean show) {
+        chatShowTabOutsideChat = show;
+        chatPersist("showTabOutsideChat", Boolean.toString(show));
+    }
+
+    public static boolean isChatShowTabOutsideChat() {
+        return chatShowTabOutsideChat;
+    }
+
+    /** chatTabsRememberTab: reopen on the last tab (default true). */
+    public static void setChatTabsRemember(boolean remember) {
+        chatTabsRemember = remember;
+        chatPersist("chatTabsRememberTab", Boolean.toString(remember));
+    }
+
+    public static boolean isChatTabsRemember() {
+        return chatTabsRemember;
+    }
+
+    /** chatTabCloseOnSwitch (default false). */
+    public static void setChatTabCloseOnSwitch(boolean close) {
+        chatTabCloseOnSwitch = close;
+        chatPersist("chatTabCloseOnSwitch", Boolean.toString(close));
+    }
+
+    public static boolean isChatTabCloseOnSwitch() {
+        return chatTabCloseOnSwitch;
+    }
+
+    /** chatTabLockRecipient: keep the last PM partner as the /r target (default true). */
+    public static void setChatTabLockRecipient(boolean lock) {
+        chatTabLockRecipient = lock;
+        chatPersist("chatTabLockRecipient", Boolean.toString(lock));
+    }
+
+    public static boolean isChatTabLockRecipient() {
+        return chatTabLockRecipient;
+    }
+
+    /** chatPopupsMaxShown 1..10, default 5. */
+    public static void setChatPopupsMaxShown(int max) {
+        chatPopupsMaxShown = chatClampInt(max, 1, 10);
+        chatPersist("chatPopupsMaxShown", Integer.toString(chatPopupsMaxShown));
+    }
+
+    public static int getChatPopupsMaxShown() {
+        return chatPopupsMaxShown;
+    }
+
+    /** chatPopupsDurationSeconds 5..60, default 15. */
+    public static void setChatPopupsDurationSeconds(int seconds) {
+        chatPopupsDurationSeconds = chatClampInt(seconds, 5, 60);
+        chatPersist("chatPopupsDurationSeconds", Integer.toString(chatPopupsDurationSeconds));
+    }
+
+    public static int getChatPopupsDurationSeconds() {
+        return chatPopupsDurationSeconds;
+    }
+
+    public static void setChatPopupsOverrideDuration(boolean override) {
+        chatPopupsOverrideDuration = override;
+        chatPersist("chatPopupsOverrideDuration", Boolean.toString(override));
+    }
+
+    public static boolean isChatPopupsOverrideDuration() {
+        return chatPopupsOverrideDuration;
+    }
+
+    /** chatPopupsPosition: 0 topCenter, 1 topLeft, 2 topRight, 3 bottomLeft, 4 bottomRight. */
+    public static void setChatPopupsPosition(int position) {
+        chatPopupsPosition = chatClampInt(position, 0, 4);
+        chatPersist("chatPopupsPosition", Integer.toString(chatPopupsPosition));
+    }
+
+    public static int getChatPopupsPosition() {
+        return chatPopupsPosition;
+    }
+
+    public static void setChatCopy(boolean copy) {
+        chatCopyEnabled = copy;
+        chatPersist("copyChat", Boolean.toString(copy));
+    }
+
+    public static boolean isChatCopy() {
+        return chatCopyEnabled;
+    }
+
+    public static void setChatCopyRightClick(boolean rightClick) {
+        chatCopyRightClick = rightClick;
+        chatPersist("copyChatRightClick", Boolean.toString(rightClick));
+    }
+
+    public static boolean isChatCopyRightClick() {
+        return chatCopyRightClick;
+    }
+
+    public static void setChatHoverImagePreview(boolean preview) {
+        chatHoverImagePreview = preview;
+        chatPersist("hoverImagePreview", Boolean.toString(preview));
+    }
+
+    public static boolean isChatHoverImagePreview() {
+        return chatHoverImagePreview;
+    }
+
+    /** profanity level: 0 OFF, 1 NORMAL, 2 HIGH, 3 CUSTOM. */
+    public static void setChatProfanityLevel(int level) {
+        chatProfanityLevel = chatClampInt(level, 0, 3);
+        chatPersist("profanity", Integer.toString(chatProfanityLevel));
+    }
+
+    public static int getChatProfanityLevel() {
+        return chatProfanityLevel;
+    }
+
+    /** stopProfaneMessages: cancel instead of masking (default false). */
+    public static void setChatStopProfane(boolean stop) {
+        chatStopProfane = stop;
+        chatPersist("stopProfaneMessages", Boolean.toString(stop));
+    }
+
+    public static boolean isChatStopProfane() {
+        return chatStopProfane;
+    }
+
+    // ---- Lunar chat: inbound pipeline ----------------------------------------------------
+
+    /** Built-in profanity words, used by the NORMAL/HIGH levels (the custom list adds to them). */
+    private static final String[] CHAT_PROFANITY_WORDS = {
+        "fuck", "shit", "bitch", "asshole", "damn", "cunt", "dick", "pussy", "bastard", "whore"
+    };
+
+    /** Sets the local player name used by mention detection; null or blank disables it. */
+    public static void setChatLocalPlayerName(String name) {
+        chatLocalPlayerName = name == null ? "" : truncate(name.trim(), 16);
+    }
+
+    public static String getChatLocalPlayerName() {
+        return chatLocalPlayerName;
+    }
+
+    /** Optional account nickname; matched the same way as the player name. */
+    public static void setChatNickname(String nickname) {
+        chatNickname = nickname == null ? "" : truncate(nickname.trim(), 16);
+    }
+
+    public static String getChatNickname() {
+        return chatNickname;
+    }
+
+    /** Singleplayer flag, feeds the 10000-char input cap. */
+    public static void setChatSingleplayer(boolean singleplayer) {
+        chatSingleplayer = singleplayer;
+    }
+
+    public static boolean isChatSingleplayer() {
+        return chatSingleplayer;
+    }
+
+    /** Server brand (lower case compares: {@code hypixel}), feeds the 256-char cap. */
+    public static void setChatServerBrand(String brand) {
+        chatServerBrand = brand == null ? "" : truncate(brand.trim(), 32);
+    }
+
+    public static String getChatServerBrand() {
+        return chatServerBrand;
+    }
+
+    /** Server rule override of the input cap; 0 means no override. */
+    public static void setChatServerMaxLength(int maxLength) {
+        chatServerMaxLength = maxLength < 0 ? 0 : (maxLength > CHAT_INPUT_MAX_MESSAGE ? CHAT_INPUT_MAX_MESSAGE : maxLength);
+    }
+
+    public static int getChatServerMaxLength() {
+        return chatServerMaxLength;
+    }
+
+    /** Adds one custom profanity/filter literal (CUSTOM level and all levels for masking). */
+    public static boolean addChatFilterWord(String word) {
+        String clean = cleanLine(word, 32);
+        if (clean == null) {
+            return false;
+        }
+        synchronized (CHAT_LOCK) {
+            for (int i = 0; i < chatFilterCount; i++) {
+                if (clean.equalsIgnoreCase(chatFilterWords[i])) {
+                    return false;
+                }
+            }
+            if (chatFilterCount >= CHAT_MAX_FILTER_WORDS) {
+                return false;
+            }
+            chatFilterWords[chatFilterCount++] = clean;
+            return true;
+        }
+    }
+
+    public static void clearChatFilterWords() {
+        synchronized (CHAT_LOCK) {
+            for (int i = 0; i < CHAT_MAX_FILTER_WORDS; i++) {
+                chatFilterWords[i] = null;
+            }
+            chatFilterCount = 0;
+        }
+    }
+
+    public static int getChatFilterCount() {
+        synchronized (CHAT_LOCK) {
+            return chatFilterCount;
+        }
+    }
+
+    /**
+     * Channel filter toggle by index (research/29 §4 order): 0 short channel names,
+     * 1 remove lobby statuses, 2 team, 3 guild, 4 party, 5 shout, 6 spectator,
+     * 7 join messages, 8 leave messages, 9 private messages.
+     */
+    public static void setChatChannelFilter(int index, boolean enabled) {
+        switch (index) {
+            case 0: chatShortChannelNames = enabled; break;
+            case 1: chatRemoveLobbyStatuses = enabled; break;
+            case 2: chatHideTeamChat = enabled; break;
+            case 3: chatHideGuildChat = enabled; break;
+            case 4: chatHidePartyChat = enabled; break;
+            case 5: chatHideShout = enabled; break;
+            case 6: chatHideSpectatorChat = enabled; break;
+            case 7: chatHideJoinMessages = enabled; break;
+            case 8: chatHideLeaveMessages = enabled; break;
+            case 9: chatHidePrivateMessages = enabled; break;
+            default: break;
+        }
+    }
+
+    public static boolean getChatChannelFilter(int index) {
+        switch (index) {
+            case 0: return chatShortChannelNames;
+            case 1: return chatRemoveLobbyStatuses;
+            case 2: return chatHideTeamChat;
+            case 3: return chatHideGuildChat;
+            case 4: return chatHidePartyChat;
+            case 5: return chatHideShout;
+            case 6: return chatHideSpectatorChat;
+            case 7: return chatHideJoinMessages;
+            case 8: return chatHideLeaveMessages;
+            case 9: return chatHidePrivateMessages;
+            default: return false;
+        }
+    }
+
+    public static String getChatChannelFilterLabel(int index) {
+        switch (index) {
+            case 0: return "Short channel names";
+            case 1: return "Remove lobby statuses";
+            case 2: return "Hide team chat";
+            case 3: return "Hide guild chat";
+            case 4: return "Hide party chat";
+            case 5: return "Hide shout";
+            case 6: return "Hide spectator chat";
+            case 7: return "Hide join messages";
+            case 8: return "Hide leave messages";
+            case 9: return "Hide private messages";
+            default: return "";
+        }
+    }
+
+    /** Number of channel filter toggles. */
+    public static int getChatChannelFilterCount() {
+        return 10;
+    }
+
+    /**
+     * The inbound pipeline (research/65 §1.2): filters, ping detection, emoji expansion,
+     * timestamp, stacking, head lookup and storage. Returns the line's Lunar id, or -1 when
+     * the line was dropped. Null-safe, bounded, never throws.
+     */
+    public static int addChatMessage(String message) {
+        return addChatMessage(message, null);
+    }
+
+    /** Same as {@link #addChatMessage(String)} with a sender name for player tabs and heads. */
+    public static int addChatMessage(String message, String sender) {
+        if (message == null) {
+            return -1;
+        }
+        String text = message.replace('\r', ' ').replace('\n', ' ').trim();
+        if (text.isEmpty()) {
+            return -1;
+        }
+        text = truncate(text, CHAT_MAX_LINE_LENGTH);
+        String name = sender == null ? "" : truncate(sender.trim(), 16);
+        long now = System.currentTimeMillis();
+        synchronized (CHAT_LOCK) {
+            if (chatDisable) {
+                return -1;
+            }
+            text = chatMaskProfanity(text);
+            if (text == null) {
+                return -1;
+            }
+            text = chatApplyChannelFilters(text);
+            if (text == null) {
+                return -1;
+            }
+            boolean ping = false;
+            if (chatPingEnabled && chatIsMention(text) && !chatIsLobbyMessage(text)
+                    && !text.equals(chatLastPingText)) {
+                ping = true;
+                chatLastPingText = text;
+                chatLastPingMillis = now;
+                if (chatPingSound) {
+                    chatPingSequence++;
+                }
+            }
+            if (chatEmojiEnabled) {
+                text = chatExpandEmoji(text);
+            }
+            int stampLength = 0;
+            if (chatTimestamps) {
+                String stamp = chatBuildTimestamp(now);
+                stampLength = stamp.length();
+                text = stamp + text;
+            }
+            if (chatStackMessages && chatCount > 0) {
+                int newest = chatSlot(0);
+                long window = chatStackWindowSeconds * 1000L;
+                boolean same = text.equals(chatTexts[newest]);
+                boolean fresh = !chatStackTimeBased || now - chatTimes[newest] <= window;
+                boolean stackable = !(chatStackIgnoreBlank && chatIsBlank(text))
+                        && !(chatStackIgnoreBreak && chatIsBreak(text));
+                if (same && fresh && stackable) {
+                    if (chatStacks[newest] < 999) {
+                        chatStacks[newest]++;
+                    }
+                    chatTimes[newest] = now;
+                    return chatIds[newest];
+                }
+            }
+            if (chatCount == 0) {
+                chatHead = 0;
+                chatCount = 1;
+            } else {
+                chatHead = (chatHead + 1) % CHAT_MAX_HISTORY;
+                if (chatCount < CHAT_MAX_HISTORY) {
+                    chatCount++;
+                }
+            }
+            int slot = chatHead;
+            chatTexts[slot] = text;
+            chatTimes[slot] = now;
+            chatIds[slot] = chatIdCounter;
+            chatIdCounter++;
+            if (chatIdCounter < 1) {
+                chatIdCounter = 1;
+            }
+            chatStacks[slot] = 1;
+            chatStampLengths[slot] = stampLength;
+            chatPings[slot] = ping;
+            chatSenders[slot] = name.isEmpty() ? null : name;
+            chatTabMasks[slot] = chatRouteTabsLocked(text, name);
+            int cap = chatUnlimited ? CHAT_MAX_HISTORY : CHAT_MAX_HISTORY_LIMITED;
+            if (chatCount > cap) {
+                chatCount = cap;
+            }
+            if (chatScrollPos > chatCount) {
+                chatScrollPos = chatCount;
+            }
+            chatSmoothPercent = 0.0f;
+            return chatIds[slot];
+        }
+    }
+
+    /** Ring index of an entry by age, 0 = newest. Caller holds CHAT_LOCK or accepts a race. */
+    private static int chatSlot(int age) {
+        return (chatHead - age + CHAT_MAX_HISTORY * 2) % CHAT_MAX_HISTORY;
+    }
+
+    private static String chatTextAt(int age) {
+        synchronized (CHAT_LOCK) {
+            if (age < 0 || age >= chatCount) {
+                return null;
+            }
+            return chatTexts[chatSlot(age)];
+        }
+    }
+
+    private static long chatTimeAt(int age) {
+        synchronized (CHAT_LOCK) {
+            if (age < 0 || age >= chatCount) {
+                return 0L;
+            }
+            return chatTimes[chatSlot(age)];
+        }
+    }
+
+    private static int chatStackAt(int age) {
+        synchronized (CHAT_LOCK) {
+            if (age < 0 || age >= chatCount) {
+                return 1;
+            }
+            int n = chatStacks[chatSlot(age)];
+            return n < 1 ? 1 : n;
+        }
+    }
+
+    private static int chatStampAt(int age) {
+        synchronized (CHAT_LOCK) {
+            if (age < 0 || age >= chatCount) {
+                return 0;
+            }
+            return chatStampLengths[chatSlot(age)];
+        }
+    }
+
+    private static boolean chatPingAt(int age) {
+        synchronized (CHAT_LOCK) {
+            return age >= 0 && age < chatCount && chatPings[chatSlot(age)];
+        }
+    }
+
+    private static String chatSenderAt(int age) {
+        synchronized (CHAT_LOCK) {
+            if (age < 0 || age >= chatCount) {
+                return null;
+            }
+            return chatSenders[chatSlot(age)];
+        }
+    }
+
+    private static int chatTabMaskAt(int age) {
+        synchronized (CHAT_LOCK) {
+            if (age < 0 || age >= chatCount) {
+                return 1;
+            }
+            return chatTabMasks[chatSlot(age)];
+        }
+    }
+
+    /** Number of stored lines (bounded by the history cap). */
+    public static int getChatMessageCount() {
+        synchronized (CHAT_LOCK) {
+            return chatCount;
+        }
+    }
+
+    /** Stored text at age (0 = newest), or null when out of range or deleted. */
+    public static String getChatMessage(int age) {
+        return chatTextAt(age);
+    }
+
+    public static long getChatMessageTime(int age) {
+        return chatTimeAt(age);
+    }
+
+    public static int getChatMessageId(int age) {
+        synchronized (CHAT_LOCK) {
+            return age >= 0 && age < chatCount ? chatIds[chatSlot(age)] : 0;
+        }
+    }
+
+    public static int getChatMessageStack(int age) {
+        return chatStackAt(age);
+    }
+
+    public static boolean isChatMessagePing(int age) {
+        return chatPingAt(age);
+    }
+
+    public static String getChatMessageSender(int age) {
+        return chatSenderAt(age);
+    }
+
+    /** Bit mask of tabs carrying the line at age; bit 0 is ALL. */
+    public static int getChatMessageTabMask(int age) {
+        return chatTabMaskAt(age);
+    }
+
+    /** Lunar-style id delete (used by time-based stacking and Apollo); holes are skipped. */
+    public static boolean deleteChatMessage(int id) {
+        synchronized (CHAT_LOCK) {
+            for (int age = 0; age < chatCount; age++) {
+                int slot = chatSlot(age);
+                if (chatIds[slot] == id && chatTexts[slot] != null) {
+                    chatTexts[slot] = null;
+                    chatSenders[slot] = null;
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+
+    /**
+     * Clears stored lines. Honours noCloseMyChat (default true) unless {@code forced}, which
+     * is exactly Lunar's anti-clear behaviour.
+     */
+    public static void clearChatMessages(boolean forced) {
+        synchronized (CHAT_LOCK) {
+            if (!forced && chatNoClose) {
+                return;
+            }
+            for (int i = 0; i < CHAT_MAX_HISTORY; i++) {
+                chatTexts[i] = null;
+                chatSenders[i] = null;
+                chatStacks[i] = 0;
+                chatPings[i] = false;
+            }
+            chatCount = 0;
+            chatHead = 0;
+            chatScrollPos = 0;
+            chatScrolled = false;
+            for (int t = 0; t < CHAT_MAX_TABS; t++) {
+                chatTabUnread[t] = 0;
+            }
+        }
+    }
+
+    /** Ping sequence; increments once per detected mention when the ping sound is on. */
+    public static int getChatPingSequence() {
+        return chatPingSequence;
+    }
+
+    /** True once per ping, for the caller that plays the mention sound. */
+    public static boolean consumeChatPing() {
+        synchronized (CHAT_LOCK) {
+            if (chatPingPlayedSequence == chatPingSequence) {
+                return false;
+            }
+            chatPingPlayedSequence = chatPingSequence;
+            return true;
+        }
+    }
+
+    public static long getChatLastPingMillis() {
+        return chatLastPingMillis;
+    }
+
+    /** Minecraft sound id for the mention ping on 1.8.9. */
+    public static String getChatPingSoundName() {
+        return "random.orb";
+    }
+
+    // ---- Lunar chat: filters and text helpers --------------------------------------------
+
+    private static String chatMaskProfanity(String text) {
+        if (chatProfanityLevel <= 0) {
+            return text;
+        }
+        boolean matched = false;
+        String out = text;
+        if (chatProfanityLevel != 3) {
+            for (int i = 0; i < CHAT_PROFANITY_WORDS.length; i++) {
+                String masked = chatMaskWord(out, CHAT_PROFANITY_WORDS[i]);
+                if (!masked.equals(out)) {
+                    matched = true;
+                    out = masked;
+                }
+            }
+        }
+        for (int i = 0; i < chatFilterCount; i++) {
+            String masked = chatMaskWord(out, chatFilterWords[i]);
+            if (!masked.equals(out)) {
+                matched = true;
+                out = masked;
+            }
+        }
+        if (matched && chatStopProfane) {
+            return null;
+        }
+        return out;
+    }
+
+    /** Masks whole-word occurrences with {@code *} of the same length. */
+    private static String chatMaskWord(String text, String word) {
+        if (text == null || word == null || word.isEmpty()) {
+            return text;
+        }
+        StringBuilder sb = null;
+        int from = 0;
+        while (from < text.length()) {
+            int at = chatIndexOfIgnoreCase(text, word, from);
+            if (at < 0) {
+                break;
+            }
+            int end = at + word.length();
+            boolean leftOk = at == 0 || !chatIsWordChar(text.charAt(at - 1));
+            boolean rightOk = end >= text.length() || !chatIsWordChar(text.charAt(end));
+            if (leftOk && rightOk) {
+                if (sb == null) {
+                    sb = new StringBuilder(text);
+                }
+                for (int i = at; i < end; i++) {
+                    sb.setCharAt(i, '*');
+                }
+            }
+            from = end;
+        }
+        return sb == null ? text : sb.toString();
+    }
+
+    private static boolean chatIsWordChar(char c) {
+        return Character.isLetterOrDigit(c) || c == '_';
+    }
+
+    /** Channel rewrites and hides (research/29 §4); null drops the line. */
+    private static String chatApplyChannelFilters(String text) {
+        String t = text;
+        if (chatShortChannelNames) {
+            t = chatShortenChannel(t);
+        }
+        if (chatRemoveLobbyStatuses && chatIsLobbyMessage(t)) {
+            return null;
+        }
+        if (chatHideJoinMessages && chatIsJoinMessage(t)) {
+            return null;
+        }
+        if (chatHideLeaveMessages && chatIsLeaveMessage(t)) {
+            return null;
+        }
+        if (chatHidePrivateMessages && (t.startsWith("From ") || t.startsWith("To ")
+                || t.startsWith("From:") || t.startsWith("To:"))) {
+            return null;
+        }
+        if (chatHideTeamChat && (t.startsWith("[TEAM]") || t.contains("[TEAM] "))) {
+            return null;
+        }
+        if (chatHideGuildChat && (t.startsWith("Guild >") || t.startsWith("G >"))) {
+            return null;
+        }
+        if (chatHidePartyChat && (t.startsWith("Party >") || t.startsWith("P >"))) {
+            return null;
+        }
+        if (chatHideShout && (t.startsWith("Shout") || t.contains("[SHOUT]"))) {
+            return null;
+        }
+        if (chatHideSpectatorChat && t.startsWith("Spectator >")) {
+            return null;
+        }
+        return t;
+    }
+
+    private static String chatShortenChannel(String text) {
+        if (text.startsWith("Party >")) {
+            return "P >" + text.substring(7);
+        }
+        if (text.startsWith("Guild >")) {
+            return "G >" + text.substring(7);
+        }
+        if (text.startsWith("Friend >")) {
+            return "F >" + text.substring(8);
+        }
+        if (text.startsWith("Officer >")) {
+            return "O >" + text.substring(9);
+        }
+        return text;
+    }
+
+    private static boolean chatIsLobbyMessage(String text) {
+        return text.contains("spooked into the lobby!")
+                || text.contains("joined the lobby!")
+                || text.contains("has joined");
+    }
+
+    private static boolean chatIsJoinMessage(String text) {
+        return text.endsWith(" joined the game") || text.endsWith(" joined.");
+    }
+
+    private static boolean chatIsLeaveMessage(String text) {
+        return text.endsWith(" left the game") || text.endsWith(" left.");
+    }
+
+    /** Mention detection: substring by default, whole word with chatPingExactMatch. */
+    private static boolean chatIsMention(String text) {
+        return chatMatchesName(text, chatLocalPlayerName) || chatMatchesName(text, chatNickname);
+    }
+
+    private static boolean chatMatchesName(String text, String name) {
+        if (name == null || name.isEmpty()) {
+            return false;
+        }
+        return chatPingExact ? chatContainsWord(text, name) : chatContainsIgnoreCase(text, name);
+    }
+
+    private static boolean chatContainsIgnoreCase(String text, String needle) {
+        return chatIndexOfIgnoreCase(text, needle, 0) >= 0;
+    }
+
+    private static boolean chatContainsWord(String text, String word) {
+        if (text == null || word == null || word.isEmpty()) {
+            return false;
+        }
+        int from = 0;
+        while (from < text.length()) {
+            int at = chatIndexOfIgnoreCase(text, word, from);
+            if (at < 0) {
+                return false;
+            }
+            int end = at + word.length();
+            boolean leftOk = at == 0 || !chatIsWordChar(text.charAt(at - 1));
+            boolean rightOk = end >= text.length() || !chatIsWordChar(text.charAt(end));
+            if (leftOk && rightOk) {
+                return true;
+            }
+            from = end;
+        }
+        return false;
+    }
+
+    private static int chatIndexOfIgnoreCase(String text, String needle, int from) {
+        if (text == null || needle == null || needle.isEmpty()) {
+            return -1;
+        }
+        int last = text.length() - needle.length();
+        for (int i = Math.max(0, from); i <= last; i++) {
+            boolean match = true;
+            for (int j = 0; j < needle.length(); j++) {
+                if (!chatCharEqualsIgnoreCase(text.charAt(i + j), needle.charAt(j))) {
+                    match = false;
+                    break;
+                }
+            }
+            if (match) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private static boolean chatCharEqualsIgnoreCase(char a, char b) {
+        if (a == b) {
+            return true;
+        }
+        return Character.toUpperCase(a) == Character.toUpperCase(b)
+                || Character.toLowerCase(a) == Character.toLowerCase(b);
+    }
+
+    private static boolean chatStartsWithIgnoreCase(String text, String prefix) {
+        if (text == null || prefix == null || text.length() < prefix.length()) {
+            return false;
+        }
+        for (int i = 0; i < prefix.length(); i++) {
+            if (!chatCharEqualsIgnoreCase(text.charAt(i), prefix.charAt(i))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean chatIsBlank(String text) {
+        if (text == null) {
+            return true;
+        }
+        for (int i = 0; i < text.length(); i++) {
+            if (text.charAt(i) != ' ') {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** True for separator lines: only spaces, {@code -} or {@code ▬}. */
+    private static boolean chatIsBreak(String text) {
+        if (text == null || text.isEmpty()) {
+            return false;
+        }
+        boolean sawBreak = false;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == ' ') {
+                continue;
+            }
+            if (c == '-' || c == '\u25AC') {
+                sawBreak = true;
+                continue;
+            }
+            return false;
+        }
+        return sawBreak;
+    }
+
+    // ---- Lunar chat: emoji ---------------------------------------------------------------
+
+    /** Registers one shortcode, e.g. {@code heart} -> {@code ♥}; replaces an existing name. */
+    public static boolean registerChatEmoji(String name, String glyph) {
+        String clean = cleanLine(name, 32);
+        if (clean == null || glyph == null || glyph.isEmpty()) {
+            return false;
+        }
+        String value = truncate(glyph, 8);
+        synchronized (CHAT_LOCK) {
+            for (int i = 0; i < chatEmojiCount; i++) {
+                if (clean.equalsIgnoreCase(chatEmojiNames[i])) {
+                    chatEmojiGlyphs[i] = value;
+                    return true;
+                }
+            }
+            if (chatEmojiCount >= CHAT_MAX_EMOJI) {
+                return false;
+            }
+            chatEmojiNames[chatEmojiCount] = clean;
+            chatEmojiGlyphs[chatEmojiCount] = value;
+            chatEmojiCount++;
+            return true;
+        }
+    }
+
+    public static void clearChatEmoji() {
+        synchronized (CHAT_LOCK) {
+            for (int i = 0; i < CHAT_MAX_EMOJI; i++) {
+                chatEmojiNames[i] = null;
+                chatEmojiGlyphs[i] = null;
+            }
+            chatEmojiCount = 0;
+            chatEmojiDefaults = false;
+        }
+    }
+
+    public static int getChatEmojiCount() {
+        synchronized (CHAT_LOCK) {
+            chatEnsureEmojiDefaultsLocked();
+            return chatEmojiCount;
+        }
+    }
+
+    public static String getChatEmojiName(int index) {
+        synchronized (CHAT_LOCK) {
+            chatEnsureEmojiDefaultsLocked();
+            return index >= 0 && index < chatEmojiCount ? chatEmojiNames[index] : null;
+        }
+    }
+
+    public static String getChatEmojiGlyph(int index) {
+        synchronized (CHAT_LOCK) {
+            chatEnsureEmojiDefaultsLocked();
+            return index >= 0 && index < chatEmojiCount ? chatEmojiGlyphs[index] : null;
+        }
+    }
+
+    /** The emoji font is a Lunar asset; when absent shortcodes fall back to plain glyphs. */
+    public static boolean isChatEmojiFontAvailable() {
+        return false;
+    }
+
+    private static void chatEnsureEmojiDefaults() {
+        synchronized (CHAT_LOCK) {
+            chatEnsureEmojiDefaultsLocked();
+        }
+    }
+
+    /** Fills the plain-text fallback table once; Lunar's 1912 shortcodes are agent-loaded. */
+    private static void chatEnsureEmojiDefaultsLocked() {
+        if (chatEmojiDefaults) {
+            return;
+        }
+        chatEmojiDefaults = true;
+        chatPutEmojiLocked("heart", "\u2665");
+        chatPutEmojiLocked("star", "\u2605");
+        chatPutEmojiLocked("skull", "\u2620");
+        chatPutEmojiLocked("sun", "\u2600");
+        chatPutEmojiLocked("snow", "\u2744");
+        chatPutEmojiLocked("note", "\u266a");
+        chatPutEmojiLocked("arrow", "\u2192");
+        chatPutEmojiLocked("check", "\u2714");
+        chatPutEmojiLocked("x", "\u2716");
+        chatPutEmojiLocked("smile", "\u263a");
+        chatPutEmojiLocked("sad", "\u2639");
+        chatPutEmojiLocked("diamond", "\u2666");
+        chatPutEmojiLocked("club", "\u2663");
+        chatPutEmojiLocked("spade", "\u2660");
+        chatPutEmojiLocked("dot", "\u2022");
+        chatPutEmojiLocked("ellipsis", "\u2026");
+    }
+
+    private static void chatPutEmojiLocked(String name, String glyph) {
+        if (chatEmojiCount >= CHAT_MAX_EMOJI) {
+            return;
+        }
+        chatEmojiNames[chatEmojiCount] = name;
+        chatEmojiGlyphs[chatEmojiCount] = glyph;
+        chatEmojiCount++;
+    }
+
+    private static String chatEmojiGlyph(String name) {
+        if (name == null || name.isEmpty()) {
+            return null;
+        }
+        synchronized (CHAT_LOCK) {
+            for (int i = 0; i < chatEmojiCount; i++) {
+                if (name.equalsIgnoreCase(chatEmojiNames[i])) {
+                    return chatEmojiGlyphs[i];
+                }
+            }
+        }
+        return null;
+    }
+
+    private static boolean chatIsShortcodeChar(char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+                || c == '_' || c == '+' || c == '-';
+    }
+
+    /** Expands {@code :name:} shortcodes, one pass, bounded by the registered table. */
+    private static String chatExpandEmoji(String text) {
+        chatEnsureEmojiDefaults();
+        if (chatEmojiUnicodeOnly || !chatEmojiConvertShortcodes) {
+            return text;
+        }
+        StringBuilder out = new StringBuilder(text.length());
+        int i = 0;
+        boolean changed = false;
+        while (i < text.length()) {
+            char c = text.charAt(i);
+            if (c == ':') {
+                int limit = Math.min(text.length(), i + 34);
+                int end = -1;
+                for (int j = i + 1; j < limit; j++) {
+                    char d = text.charAt(j);
+                    if (d == ':') {
+                        end = j;
+                        break;
+                    }
+                    if (!chatIsShortcodeChar(d)) {
+                        break;
+                    }
+                }
+                if (end > i + 1) {
+                    String glyph = chatEmojiGlyph(text.substring(i + 1, end));
+                    if (glyph != null) {
+                        out.append(glyph);
+                        i = end + 1;
+                        changed = true;
+                        continue;
+                    }
+                }
+            }
+            out.append(c);
+            i++;
+        }
+        return changed ? out.toString() : text;
+    }
+
+    /** Converts registered glyphs back to {@code :name:} for sending; bounded one pass. */
+    public static String chatEmojiToShortcodes(String text) {
+        if (text == null || text.isEmpty()) {
+            return text == null ? "" : text;
+        }
+        synchronized (CHAT_LOCK) {
+            chatEnsureEmojiDefaultsLocked();
+            String out = text;
+            for (int i = 0; i < chatEmojiCount; i++) {
+                String glyph = chatEmojiGlyphs[i];
+                if (glyph != null && !glyph.isEmpty()) {
+                    out = out.replace(glyph, ":" + chatEmojiNames[i] + ":");
+                }
+            }
+            return out;
+        }
+    }
+
+    // ---- Lunar chat: timestamps ----------------------------------------------------------
+
+    /**
+     * Timestamp prefix (research/65 §1.2.3): {@code [h:mm]} on the 12-hour clock,
+     * {@code [HH:mm]} on the 24-hour one, optional {@code :ss} and {@code a} suffix.
+     */
+    private static String chatBuildTimestamp(long now) {
+        java.util.Calendar cal = java.util.Calendar.getInstance();
+        cal.setTimeInMillis(now);
+        int hour = cal.get(java.util.Calendar.HOUR_OF_DAY);
+        int minute = cal.get(java.util.Calendar.MINUTE);
+        int second = cal.get(java.util.Calendar.SECOND);
+        StringBuilder sb = new StringBuilder(12);
+        if (chatTimestampBrackets) {
+            sb.append('[');
+        }
+        if (chatTimestamp12h) {
+            int h12 = hour % 12;
+            if (h12 == 0) {
+                h12 = 12;
+            }
+            sb.append(h12);
+        } else {
+            if (hour < 10) {
+                sb.append('0');
+            }
+            sb.append(hour);
+        }
+        sb.append(':');
+        if (minute < 10) {
+            sb.append('0');
+        }
+        sb.append(minute);
+        if (chatTimestampSeconds) {
+            sb.append(':');
+            if (second < 10) {
+                sb.append('0');
+            }
+            sb.append(second);
+        }
+        if (chatTimestampAmPm) {
+            sb.append(hour < 12 ? " AM" : " PM");
+        }
+        if (chatTimestampBrackets) {
+            sb.append(']');
+        }
+        sb.append(' ');
+        return sb.toString();
+    }
+
+    // ---- Lunar chat: tabs routing --------------------------------------------------------
+
+    private static void chatEnsureTabs() {
+        synchronized (CHAT_LOCK) {
+            if (chatTabCount > 0) {
+                return;
+            }
+            chatTabNames[0] = "ALL";
+            chatTabKinds[0] = CHAT_TAB_ALL;
+            chatTabCount = 1;
+        }
+    }
+
+    private static int chatRouteTabsLocked(String text, String sender) {
+        int mask = 1;
+        for (int t = 1; t < chatTabCount && t < 31; t++) {
+            if (chatTabMatches(t, text, sender)) {
+                mask |= 1 << t;
+                if (t != chatActiveTab && chatTabUnread[t] < 999) {
+                    chatTabUnread[t]++;
+                }
+            }
+        }
+        return mask;
+    }
+
+    private static boolean chatTabMatches(int tab, String text, String sender) {
+        int kind = chatTabKinds[tab];
+        if (kind == CHAT_TAB_PM) {
+            return text.startsWith("From ") || text.startsWith("To ") || text.startsWith("From:")
+                    || text.startsWith("To:") || (sender != null && text.contains(sender + " whispers"));
+        }
+        if (kind == CHAT_TAB_PLAYER) {
+            String name = chatTabNames[tab];
+            if (name == null || name.isEmpty()) {
+                return false;
+            }
+            if (sender != null && sender.equalsIgnoreCase(name)) {
+                return true;
+            }
+            return chatContainsIgnoreCase(text, name);
+        }
+        if (kind == CHAT_TAB_CUSTOM) {
+            return chatPatternsMatch(chatTabPatterns[tab], text);
+        }
+        return false;
+    }
+
+    /** Wildcard rule set: {@code ;}-separated, {@code -} prefix negates, {@code *}/{@code ?} wildcards. */
+    private static boolean chatPatternsMatch(String patterns, String text) {
+        if (patterns == null || patterns.isEmpty() || text == null) {
+            return false;
+        }
+        boolean anyPositive = false;
+        boolean positiveHit = false;
+        int start = 0;
+        while (start <= patterns.length()) {
+            int sep = patterns.indexOf(';', start);
+            String raw = (sep < 0 ? patterns.substring(start) : patterns.substring(start, sep)).trim();
+            start = sep < 0 ? patterns.length() + 1 : sep + 1;
+            if (raw.isEmpty()) {
+                continue;
+            }
+            boolean negate = raw.charAt(0) == '-';
+            String pattern = negate ? raw.substring(1).trim() : raw;
+            if (pattern.isEmpty()) {
+                continue;
+            }
+            boolean hit = chatWildcardMatch(pattern, text);
+            if (negate) {
+                if (hit) {
+                    return false;
+                }
+            } else {
+                anyPositive = true;
+                if (hit) {
+                    positiveHit = true;
+                }
+            }
+        }
+        return !anyPositive || positiveHit;
+    }
+
+    /** Case-insensitive {@code *}/{@code ?} match; falls back to a substring test with no wildcard. */
+    private static boolean chatWildcardMatch(String pattern, String text) {
+        int p = 0;
+        int t = 0;
+        int star = -1;
+        int mark = 0;
+        int pl = pattern.length();
+        int tl = text.length();
+        while (t < tl) {
+            if (p < pl && (pattern.charAt(p) == '?'
+                    || chatCharEqualsIgnoreCase(pattern.charAt(p), text.charAt(t)))) {
+                p++;
+                t++;
+            } else if (p < pl && pattern.charAt(p) == '*') {
+                star = p;
+                p++;
+                mark = t;
+            } else if (star >= 0) {
+                p = star + 1;
+                mark++;
+                t = mark;
+            } else {
+                break;
+            }
+        }
+        while (p < pl && pattern.charAt(p) == '*') {
+            p++;
+        }
+        if (p == pl && t == tl) {
+            return true;
+        }
+        return pattern.indexOf('*') < 0 && pattern.indexOf('?') < 0
+                && chatContainsIgnoreCase(text, pattern);
+    }
+
+    // ---- Lunar chat: input field ---------------------------------------------------------
+
+    /** Opens the input model; the caller renders it and forwards keys. */
+    public static void openChatInput() {
+        chatInputOpen = true;
+        chatHistoryIndex = -1;
+        chatCompleteIndex = 0;
+        chatCompleteToken = "";
+        if (!chatTabsRemember) {
+            chatSelectTab(0);
+        }
+        chatScrollPos = 0;
+        chatScrolled = false;
+    }
+
+    /** Closes the input, dropping the draft (vanilla GuiChat behaviour). */
+    public static void closeChatInput() {
+        chatInputOpen = false;
+        chatInput.setLength(0);
+        chatInputCursor = 0;
+        chatHistoryIndex = -1;
+        chatDraft = "";
+        chatCompleteIndex = 0;
+        chatCompleteToken = "";
+        chatScrollPos = 0;
+        chatScrolled = false;
+    }
+
+    public static boolean isChatInputOpen() {
+        return chatInputOpen;
+    }
+
+    /** True while the chat draws open: input field open or the peek key held. */
+    public static boolean isChatOpen() {
+        return chatInputOpen || chatPeekHeld;
+    }
+
+    public static String getChatInputText() {
+        return chatInput.toString();
+    }
+
+    /** Replaces the draft and puts the cursor at its end; capped at the current maximum. */
+    public static void setChatInputText(String text) {
+        chatInput.setLength(0);
+        if (text != null) {
+            chatInput.append(truncate(text, getChatInputMaxLength()));
+        }
+        chatInputCursor = chatInput.length();
+        chatHistoryIndex = -1;
+    }
+
+    public static int getChatInputCursor() {
+        return chatInputCursor;
+    }
+
+    /** Raw cap before the tab prefix: 100 vanilla, 256 Hypixel, 10000 singleplayer. */
+    public static int getChatInputRawMaxLength() {
+        int max = CHAT_INPUT_MAX;
+        if (chatLongSingleplayer && chatSingleplayer) {
+            max = CHAT_INPUT_MAX_MESSAGE;
+        } else if (chatModernLengthHypixel && "hypixel".equalsIgnoreCase(chatServerBrand)) {
+            max = CHAT_INPUT_MAX_COMMAND;
+        }
+        if (chatServerMaxLength > 0) {
+            max = chatServerMaxLength;
+        }
+        return max < 1 ? 1 : max;
+    }
+
+    /** Cap of the typed text: the raw cap reduced by the active tab prefix. */
+    public static int getChatInputMaxLength() {
+        int room = getChatInputRawMaxLength() - getChatInputPrefix().length();
+        return room < 1 ? 1 : room;
+    }
+
+    /** Prefix for the active tab: {@code /r } for PM, {@code /msg <name> } for players. */
+    public static String getChatInputPrefix() {
+        chatEnsureTabs();
+        int t = chatActiveTab;
+        if (t <= 0 || t >= chatTabCount) {
+            return "";
+        }
+        if (chatTabKinds[t] == CHAT_TAB_PM) {
+            return "/r ";
+        }
+        if (chatTabKinds[t] == CHAT_TAB_PLAYER) {
+            String name = chatTabNames[t];
+            return name == null ? "" : "/msg " + name + " ";
+        }
+        String custom = chatTabPrefixes[t];
+        return custom == null ? "" : custom;
+    }
+
+    /**
+     * Handles one key press on the input model. Returns one of the CHAT_INPUT_* codes;
+     * Enter reports SUBMIT (call {@link #chatInputSubmit()} to get the outgoing line) and
+     * Tab reports COMPLETE (call {@link #chatComplete(String[])}).
+     */
+    public static int chatInputKey(int keyCode) {
+        if (!chatInputOpen) {
+            return CHAT_INPUT_IGNORED;
+        }
+        switch (keyCode) {
+            case Keyboard.KEY_ESCAPE:
+                closeChatInput();
+                return CHAT_INPUT_CLOSE;
+            case Keyboard.KEY_RETURN:
+            case Keyboard.KEY_NUMPADENTER:
+                return CHAT_INPUT_SUBMIT;
+            case Keyboard.KEY_BACK:
+                if (chatInputCursor > 0) {
+                    chatInput.deleteCharAt(chatInputCursor - 1);
+                    chatInputCursor--;
+                }
+                return CHAT_INPUT_CONSUMED;
+            case Keyboard.KEY_DELETE:
+                if (chatInputCursor < chatInput.length()) {
+                    chatInput.deleteCharAt(chatInputCursor);
+                }
+                return CHAT_INPUT_CONSUMED;
+            case Keyboard.KEY_LEFT:
+                if (chatInputCursor > 0) {
+                    chatInputCursor--;
+                }
+                return CHAT_INPUT_CONSUMED;
+            case Keyboard.KEY_RIGHT:
+                if (chatInputCursor < chatInput.length()) {
+                    chatInputCursor++;
+                }
+                return CHAT_INPUT_CONSUMED;
+            case Keyboard.KEY_HOME:
+                chatInputCursor = 0;
+                return CHAT_INPUT_CONSUMED;
+            case Keyboard.KEY_END:
+                chatInputCursor = chatInput.length();
+                return CHAT_INPUT_CONSUMED;
+            case Keyboard.KEY_UP:
+                chatHistoryUp();
+                return CHAT_INPUT_CONSUMED;
+            case Keyboard.KEY_DOWN:
+                chatHistoryDown();
+                return CHAT_INPUT_CONSUMED;
+            case Keyboard.KEY_TAB:
+                return CHAT_INPUT_COMPLETE;
+            default:
+                return CHAT_INPUT_IGNORED;
+        }
+    }
+
+    /** Inserts one printable character at the cursor; false when full or not open. */
+    public static boolean chatInputChar(char c) {
+        if (!chatInputOpen || c < ' ' || c == '\u007f') {
+            return false;
+        }
+        if (chatInput.length() >= getChatInputMaxLength()) {
+            return false;
+        }
+        chatInput.insert(chatInputCursor, c);
+        chatInputCursor++;
+        chatHistoryIndex = -1;
+        return true;
+    }
+
+    /**
+     * Builds the outgoing line (tab prefix applied, capped at the raw maximum), records it
+     * in the sent history and closes the input. Returns null for an empty draft.
+     */
+    public static String chatInputSubmit() {
+        if (!chatInputOpen) {
+            return null;
+        }
+        String typed = chatInput.toString();
+        if (typed.trim().isEmpty()) {
+            closeChatInput();
+            return null;
+        }
+        String full = getChatInputPrefix() + typed;
+        int max = getChatInputRawMaxLength();
+        if (full.length() > max) {
+            full = full.substring(0, max);
+        }
+        chatRecordSent(full);
+        closeChatInput();
+        return full;
+    }
+
+    private static void chatSetInput(String text) {
+        chatInput.setLength(0);
+        if (text != null) {
+            chatInput.append(truncate(text, getChatInputMaxLength()));
+        }
+        chatInputCursor = chatInput.length();
+    }
+
+    private static void chatRecordSent(String line) {
+        if (line == null || line.isEmpty()) {
+            return;
+        }
+        if (chatSentCount > 0) {
+            String last = chatSentHistoryAt(0);
+            if (line.equals(last)) {
+                return;
+            }
+        }
+        chatSent[chatSentHead % CHAT_MAX_SENT_HISTORY] = line;
+        chatSentHead++;
+        if (chatSentCount < CHAT_MAX_SENT_HISTORY) {
+            chatSentCount++;
+        }
+    }
+
+    private static String chatSentHistoryAt(int age) {
+        if (age < 0 || age >= chatSentCount) {
+            return "";
+        }
+        int slot = (chatSentHead - 1 - age + CHAT_MAX_SENT_HISTORY * 2) % CHAT_MAX_SENT_HISTORY;
+        String line = chatSent[slot];
+        return line == null ? "" : line;
+    }
+
+    private static void chatHistoryUp() {
+        if (chatSentCount <= 0) {
+            return;
+        }
+        if (chatHistoryIndex < 0) {
+            chatDraft = chatInput.toString();
+            chatHistoryIndex = 0;
+        } else if (chatHistoryIndex < chatSentCount - 1) {
+            chatHistoryIndex++;
+        }
+        chatSetInput(chatSentHistoryAt(chatHistoryIndex));
+    }
+
+    private static void chatHistoryDown() {
+        if (chatHistoryIndex < 0) {
+            return;
+        }
+        if (chatHistoryIndex > 0) {
+            chatHistoryIndex--;
+            chatSetInput(chatSentHistoryAt(chatHistoryIndex));
+        } else {
+            chatHistoryIndex = -1;
+            chatSetInput(chatDraft);
+            chatDraft = "";
+        }
+    }
+
+    public static int getChatSentHistoryCount() {
+        return chatSentCount;
+    }
+
+    public static String getChatSentHistory(int age) {
+        return chatSentHistoryAt(age);
+    }
+
+    /**
+     * Tab-completes the token before the cursor against {@code candidates} (at most 32 are
+     * read). Repeated calls cycle through the matching candidates.
+     */
+    public static boolean chatComplete(String[] candidates) {
+        if (candidates == null || candidates.length == 0 || !chatInputOpen) {
+            return false;
+        }
+        int start = chatInputCursor;
+        while (start > 0 && chatInput.charAt(start - 1) != ' ') {
+            start--;
+        }
+        String token = chatInput.substring(start, chatInputCursor);
+        if (!chatCompleteToken.isEmpty() && chatStartsWithIgnoreCase(token, chatCompleteToken)) {
+            // Mid-cycle: strip the applied candidate back to the base token and match again.
+            if (token.length() > chatCompleteToken.length()) {
+                chatInput.replace(start, chatInputCursor, chatCompleteToken);
+                chatInputCursor = start + chatCompleteToken.length();
+                token = chatCompleteToken;
+            }
+        } else {
+            chatCompleteToken = token;
+            chatCompleteIndex = 0;
+        }
+        int limit = Math.min(candidates.length, 32);
+        for (int n = 0; n < limit; n++) {
+            int i = (chatCompleteIndex + n) % limit;
+            String candidate = candidates[i];
+            if (candidate == null || candidate.isEmpty()) {
+                continue;
+            }
+            if (!chatStartsWithIgnoreCase(candidate, token)) {
+                continue;
+            }
+            chatInput.replace(start, chatInputCursor, candidate);
+            chatInputCursor = start + candidate.length();
+            chatCompleteIndex = (i + 1) % limit;
+            return true;
+        }
+        return false;
+    }
+
+    // ---- Lunar chat: tabs ----------------------------------------------------------------
+
+    /** Adds a tab; returns its index or -1 when full or the name is blank. */
+    public static int addChatTab(String name, int kind, String prefix, String patterns) {
+        String clean = cleanLine(name, 24);
+        if (clean == null) {
+            return -1;
+        }
+        chatEnsureTabs();
+        synchronized (CHAT_LOCK) {
+            if (chatTabCount >= CHAT_MAX_TABS) {
+                return -1;
+            }
+            int t = chatTabCount;
+            chatTabNames[t] = clean;
+            chatTabKinds[t] = kind >= CHAT_TAB_ALL && kind <= CHAT_TAB_CUSTOM ? kind : CHAT_TAB_CUSTOM;
+            chatTabPrefixes[t] = prefix == null ? null : truncate(prefix.trim(), 48);
+            chatTabPatterns[t] = patterns == null ? null : truncate(patterns.trim(), 128);
+            chatTabUnread[t] = 0;
+            chatTabCount++;
+            return t;
+        }
+    }
+
+    /** Removes tab {@code index}; the ALL tab at 0 cannot be removed. */
+    public static boolean removeChatTab(int index) {
+        synchronized (CHAT_LOCK) {
+            if (index <= 0 || index >= chatTabCount) {
+                return false;
+            }
+            for (int i = index; i < chatTabCount - 1; i++) {
+                chatTabNames[i] = chatTabNames[i + 1];
+                chatTabKinds[i] = chatTabKinds[i + 1];
+                chatTabPrefixes[i] = chatTabPrefixes[i + 1];
+                chatTabPatterns[i] = chatTabPatterns[i + 1];
+                chatTabUnread[i] = chatTabUnread[i + 1];
+            }
+            int last = chatTabCount - 1;
+            chatTabNames[last] = null;
+            chatTabKinds[last] = 0;
+            chatTabPrefixes[last] = null;
+            chatTabPatterns[last] = null;
+            chatTabUnread[last] = 0;
+            chatTabCount = last;
+            if (chatActiveTab == index) {
+                chatActiveTab = 0;
+            } else if (chatActiveTab > index) {
+                chatActiveTab--;
+            }
+            return true;
+        }
+    }
+
+    public static int getChatTabCount() {
+        chatEnsureTabs();
+        synchronized (CHAT_LOCK) {
+            return chatTabCount;
+        }
+    }
+
+    public static String getChatTabName(int index) {
+        synchronized (CHAT_LOCK) {
+            return index >= 0 && index < chatTabCount ? chatTabNames[index] : null;
+        }
+    }
+
+    public static int getChatTabKind(int index) {
+        synchronized (CHAT_LOCK) {
+            return index >= 0 && index < chatTabCount ? chatTabKinds[index] : CHAT_TAB_ALL;
+        }
+    }
+
+    public static int getChatTabUnread(int index) {
+        synchronized (CHAT_LOCK) {
+            return index >= 0 && index < chatTabCount ? chatTabUnread[index] : 0;
+        }
+    }
+
+    public static String getChatTabPrefix(int index) {
+        synchronized (CHAT_LOCK) {
+            return index >= 0 && index < chatTabCount ? chatTabPrefixes[index] : null;
+        }
+    }
+
+    public static String getChatTabPatterns(int index) {
+        synchronized (CHAT_LOCK) {
+            return index >= 0 && index < chatTabCount ? chatTabPatterns[index] : null;
+        }
+    }
+
+    public static int getChatActiveTab() {
+        return chatActiveTab;
+    }
+
+    /** Selects a tab, clears its unread count and resets scroll. */
+    public static void chatSelectTab(int tab) {
+        synchronized (CHAT_LOCK) {
+            if (tab < 0 || tab >= chatTabCount) {
+                return;
+            }
+            int prev = chatActiveTab;
+            chatActiveTab = tab;
+            chatTabUnread[tab] = 0;
+            if (chatTabCloseOnSwitch && prev != tab && chatTabKinds[prev] == CHAT_TAB_PLAYER) {
+                removeChatTab(prev);
+            }
+            chatScrollPos = 0;
+            chatScrolled = false;
+        }
+    }
+
+    /** Cycles the active tab by {@code dir} (+1/-1), wrapping over the ALL tab. */
+    public static int chatCycleTab(int dir) {
+        synchronized (CHAT_LOCK) {
+            if (chatTabCount <= 1) {
+                return chatActiveTab;
+            }
+            int next = (chatActiveTab + (dir >= 0 ? 1 : -1) + chatTabCount) % chatTabCount;
+            chatActiveTab = next;
+            chatTabUnread[next] = 0;
+            return next;
+        }
+    }
+
+    /** Selects the nth tab for the 1..9 keys; false when that tab does not exist. */
+    public static boolean chatSelectTabNumber(int number) {
+        int index = number - 1;
+        if (index < 0 || index >= getChatTabCount()) {
+            return false;
+        }
+        chatSelectTab(index);
+        return true;
+    }
+
+    // ---- Lunar chat: popups --------------------------------------------------------------
+
+    /** Pushes one popup; id replaces an existing entry. Duration 0 uses the option/rule value. */
+    public static boolean addChatPopup(String id, String title, String[] options, long durationMillis) {
+        String cleanId = cleanLine(id, 32);
+        String cleanTitle = cleanLine(title, 96);
+        if (cleanId == null || cleanTitle == null) {
+            return false;
+        }
+        long now = System.currentTimeMillis();
+        long end;
+        if (durationMillis > 0L) {
+            end = now + durationMillis;
+        } else if (chatPopupsOverrideDuration) {
+            end = now + chatPopupsDurationSeconds * 1000L;
+        } else {
+            end = now + chatPopupDefaultSeconds(cleanTitle) * 1000L;
+        }
+        if (end <= now) {
+            return false;
+        }
+        synchronized (CHAT_LOCK) {
+            // Drop expired entries first so a full store never keeps dead popups.
+            int write = 0;
+            for (int read = 0; read < chatPopupCount; read++) {
+                if (chatPopupTitles[read] == null || chatPopupEnds[read] <= now) {
+                    continue;
+                }
+                if (write != read) {
+                    chatPopupIds[write] = chatPopupIds[read];
+                    chatPopupTitles[write] = chatPopupTitles[read];
+                    chatPopupOptions[write] = chatPopupOptions[read];
+                    chatPopupEnds[write] = chatPopupEnds[read];
+                }
+                write++;
+            }
+            for (int i = write; i < chatPopupCount; i++) {
+                chatPopupIds[i] = null;
+                chatPopupTitles[i] = null;
+                chatPopupOptions[i] = null;
+                chatPopupEnds[i] = 0L;
+            }
+            chatPopupCount = write;
+            int slot = -1;
+            for (int i = 0; i < chatPopupCount; i++) {
+                if (cleanId.equals(chatPopupIds[i])) {
+                    slot = i;
+                    break;
+                }
+            }
+            if (slot < 0) {
+                if (chatPopupCount >= CHAT_MAX_POPUPS) {
+                    for (int i = 0; i < CHAT_MAX_POPUPS - 1; i++) {
+                        chatPopupIds[i] = chatPopupIds[i + 1];
+                        chatPopupTitles[i] = chatPopupTitles[i + 1];
+                        chatPopupOptions[i] = chatPopupOptions[i + 1];
+                        chatPopupEnds[i] = chatPopupEnds[i + 1];
+                    }
+                    slot = CHAT_MAX_POPUPS - 1;
+                } else {
+                    slot = chatPopupCount;
+                    chatPopupCount++;
+                }
+            }
+            chatPopupIds[slot] = cleanId;
+            chatPopupTitles[slot] = cleanTitle;
+            chatPopupEnds[slot] = end;
+            String[] stored = new String[CHAT_MAX_POPUP_OPTIONS];
+            if (options != null) {
+                for (int o = 0; o < options.length && o < CHAT_MAX_POPUP_OPTIONS; o++) {
+                    stored[o] = cleanLine(options[o], 48);
+                }
+            }
+            chatPopupOptions[slot] = stored;
+            return true;
+        }
+    }
+
+    public static void clearChatPopups() {
+        synchronized (CHAT_LOCK) {
+            for (int i = 0; i < CHAT_MAX_POPUPS; i++) {
+                chatPopupIds[i] = null;
+                chatPopupTitles[i] = null;
+                chatPopupOptions[i] = null;
+                chatPopupEnds[i] = 0L;
+            }
+            chatPopupCount = 0;
+        }
+    }
+
+    public static int getChatPopupCount() {
+        synchronized (CHAT_LOCK) {
+            return chatPopupCount;
+        }
+    }
+
+    public static String getChatPopupId(int index) {
+        synchronized (CHAT_LOCK) {
+            return index >= 0 && index < chatPopupCount ? chatPopupIds[index] : null;
+        }
+    }
+
+    public static String getChatPopupTitle(int index) {
+        synchronized (CHAT_LOCK) {
+            return index >= 0 && index < chatPopupCount ? chatPopupTitles[index] : null;
+        }
+    }
+
+    public static long getChatPopupEndMillis(int index) {
+        synchronized (CHAT_LOCK) {
+            return index >= 0 && index < chatPopupCount ? chatPopupEnds[index] : 0L;
+        }
+    }
+
+    public static String getChatPopupOption(int index, int option) {
+        synchronized (CHAT_LOCK) {
+            if (index < 0 || index >= chatPopupCount || chatPopupOptions[index] == null
+                    || option < 0 || option >= CHAT_MAX_POPUP_OPTIONS) {
+                return null;
+            }
+            return chatPopupOptions[index][option];
+        }
+    }
+
+    /** Default duration for a rule-matched popup title, in seconds. */
+    public static long getChatPopupRuleSeconds(String text) {
+        return chatPopupDefaultSeconds(text == null ? "" : text);
+    }
+
+    private static long chatPopupDefaultSeconds(String text) {
+        for (int i = 0; i < CHAT_POPUP_RULES; i++) {
+            if (chatPopupRulePatterns[i] != null
+                    && chatContainsIgnoreCase(text, chatPopupRulePatterns[i])) {
+                return chatPopupRuleSeconds[i];
+            }
+        }
+        return 15L;
+    }
+
+    // ---- Lunar chat: Apollo buttons ------------------------------------------------------
+
+    /** Adds one server chat button ({@code action} is command/openUrl/clientAction). */
+    public static boolean addChatButton(String label, String action, String value) {
+        String cleanLabel = cleanLine(label, 64);
+        String cleanAction = cleanLine(action, 16);
+        if (cleanLabel == null || cleanAction == null) {
+            return false;
+        }
+        String cleanValue = value == null ? "" : truncate(value.trim(), 256);
+        synchronized (CHAT_LOCK) {
+            if (chatButtonCount >= CHAT_MAX_BUTTONS) {
+                return false;
+            }
+            chatButtonLabels[chatButtonCount] = cleanLabel;
+            chatButtonActions[chatButtonCount] = cleanAction + ":" + cleanValue;
+            chatButtonCount++;
+            return true;
+        }
+    }
+
+    /** Rows of {@code label|action|value}; at most 100 are processed, 25 stay live. */
+    public static int addChatButtons(String[] rows) {
+        if (rows == null) {
+            return 0;
+        }
+        int added = 0;
+        int limit = Math.min(rows.length, CHAT_MAX_BUTTONS_PER_MESSAGE);
+        for (int i = 0; i < limit; i++) {
+            String row = rows[i];
+            if (row == null) {
+                continue;
+            }
+            String[] f = row.split("\\|", -1);
+            if (f.length < 2) {
+                continue;
+            }
+            if (addChatButton(f[0], f[1], f.length > 2 ? f[2] : "")) {
+                added++;
+            }
+        }
+        return added;
+    }
+
+    public static void clearChatButtons() {
+        synchronized (CHAT_LOCK) {
+            for (int i = 0; i < CHAT_MAX_BUTTONS; i++) {
+                chatButtonLabels[i] = null;
+                chatButtonActions[i] = null;
+            }
+            chatButtonCount = 0;
+        }
+    }
+
+    public static int getChatButtonCount() {
+        synchronized (CHAT_LOCK) {
+            return chatButtonCount;
+        }
+    }
+
+    public static String getChatButtonLabel(int index) {
+        synchronized (CHAT_LOCK) {
+            return index >= 0 && index < chatButtonCount ? chatButtonLabels[index] : null;
+        }
+    }
+
+    public static String getChatButtonAction(int index) {
+        synchronized (CHAT_LOCK) {
+            return index >= 0 && index < chatButtonCount ? chatButtonActions[index] : null;
+        }
+    }
+
+    // ---- Lunar chat: player heads --------------------------------------------------------
+
+    /** Registers a skin texture path for a sender; blank clears it. */
+    public static void setChatHeadTexture(String player, String texturePath) {
+        String name = cleanLine(player, 16);
+        if (name == null) {
+            return;
+        }
+        synchronized (CHAT_LOCK) {
+            int slot = chatHeadSlotOrCreate(name);
+            if (slot < 0) {
+                return;
+            }
+            chatHeadPaths[slot] = texturePath == null || texturePath.trim().isEmpty()
+                    ? null : truncate(texturePath.trim(), 128);
+        }
+    }
+
+    /** Registers a bound GL texture id for a sender's head; 0 clears it. */
+    public static void setChatHeadTextureId(String player, int textureId) {
+        String name = cleanLine(player, 16);
+        if (name == null) {
+            return;
+        }
+        synchronized (CHAT_LOCK) {
+            int slot = chatHeadSlotOrCreate(name);
+            if (slot < 0) {
+                return;
+            }
+            chatHeadTextureIds[slot] = textureId;
+        }
+    }
+
+    public static void clearChatHeads() {
+        synchronized (CHAT_LOCK) {
+            for (int i = 0; i < CHAT_MAX_HEADS; i++) {
+                chatHeadNames[i] = null;
+                chatHeadPaths[i] = null;
+                chatHeadTextureIds[i] = 0;
+            }
+            chatHeadCount = 0;
+        }
+    }
+
+    public static int getChatHeadCount() {
+        synchronized (CHAT_LOCK) {
+            return chatHeadCount;
+        }
+    }
+
+    public static String getChatHeadTexturePath(int index) {
+        synchronized (CHAT_LOCK) {
+            return index >= 0 && index < chatHeadCount ? chatHeadPaths[index] : null;
+        }
+    }
+
+    private static int chatHeadSlotOrCreate(String name) {
+        for (int i = 0; i < chatHeadCount; i++) {
+            if (name.equalsIgnoreCase(chatHeadNames[i])) {
+                return i;
+            }
+        }
+        if (chatHeadCount >= CHAT_MAX_HEADS) {
+            return -1;
+        }
+        chatHeadNames[chatHeadCount] = name;
+        chatHeadPaths[chatHeadCount] = null;
+        chatHeadTextureIds[chatHeadCount] = 0;
+        return chatHeadCount++;
+    }
+
+    /** Slot with a usable head (path or texture id), or -1. Caller holds CHAT_LOCK. */
+    private static int chatHeadSlot(String sender) {
+        if (sender == null) {
+            return -1;
+        }
+        for (int i = 0; i < chatHeadCount; i++) {
+            if (!sender.equalsIgnoreCase(chatHeadNames[i])) {
+                continue;
+            }
+            if (chatHeadTextureIds[i] != 0 || chatHeadPaths[i] != null) {
+                return i;
+            }
+            return -1;
+        }
+        return -1;
+    }
+
+    // ---- Lunar chat: rendering -----------------------------------------------------------
+    // The overlay draws after the vanilla HUD and after our HUD pass, in GUI units (vanilla's
+    // scaled resolution), with its own GL state save/restore: the same set drawHud saves.
+
+    private static void renderChatOverlay(ave mc) {
+        avn fr = mc.k;
+        if (fr == null || chatHidden || !chatOverlayEnabled) {
+            return;
+        }
+        avr sr = new avr(mc);
+        int sw = sr.a();
+        int sh = sr.b();
+        if (sw <= 0 || sh <= 0) {
+            return;
+        }
+        if (colorBuf == null) {
+            colorBuf = BufferUtils.createFloatBuffer(16);
+            lineBuf = BufferUtils.createFloatBuffer(16);
+            intBuf = BufferUtils.createIntBuffer(16);
+        }
+
+        intBuf.clear();
+        GL11.glGetInteger(GL11.GL_MATRIX_MODE, intBuf);
+        int prevMatrixMode = intBuf.get(0);
+        boolean prevBlend = GL11.glIsEnabled(GL11.GL_BLEND);
+        boolean prevDepth = GL11.glIsEnabled(GL11.GL_DEPTH_TEST);
+        boolean prevLighting = GL11.glIsEnabled(GL11.GL_LIGHTING);
+        boolean prevFog = GL11.glIsEnabled(GL11.GL_FOG);
+        boolean prevAlpha = GL11.glIsEnabled(GL11.GL_ALPHA_TEST);
+        boolean prevTexture = GL11.glIsEnabled(GL11.GL_TEXTURE_2D);
+        boolean prevCull = GL11.glIsEnabled(GL11.GL_CULL_FACE);
+        intBuf.clear();
+        GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D, intBuf);
+        int prevTextureId = intBuf.get(0);
+        intBuf.clear();
+        GL11.glGetInteger(GL11.GL_BLEND_SRC, intBuf);
+        int prevBlendSrc = intBuf.get(0);
+        intBuf.clear();
+        GL11.glGetInteger(GL11.GL_BLEND_DST, intBuf);
+        int prevBlendDst = intBuf.get(0);
+        colorBuf.clear();
+        GL11.glGetFloat(GL11.GL_CURRENT_COLOR, colorBuf);
+        float prevR = colorBuf.get(0);
+        float prevG = colorBuf.get(1);
+        float prevB = colorBuf.get(2);
+        float prevA = colorBuf.get(3);
+        lineBuf.clear();
+        GL11.glGetFloat(GL11.GL_LINE_WIDTH, lineBuf);
+        float prevLineWidth = lineBuf.get(0);
+
+        GL11.glMatrixMode(GL11.GL_PROJECTION);
+        GL11.glPushMatrix();
+        GL11.glLoadIdentity();
+        GL11.glOrtho(0.0, sw, sh, 0.0, 1000.0, 3000.0);
+        GL11.glMatrixMode(GL11.GL_MODELVIEW);
+        GL11.glPushMatrix();
+        GL11.glLoadIdentity();
+        GL11.glTranslatef(0.0f, 0.0f, -2000.0f);
+        try {
+            GL11.glDisable(GL11.GL_DEPTH_TEST);
+            GL11.glDisable(GL11.GL_LIGHTING);
+            GL11.glDisable(GL11.GL_FOG);
+            GL11.glDisable(GL11.GL_ALPHA_TEST);
+            GL11.glDisable(GL11.GL_CULL_FACE);
+            GL11.glDisable(GL11.GL_TEXTURE_2D);
+            GL11.glEnable(GL11.GL_BLEND);
+            GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+            GL11.glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+            chatDraw(fr, mc, sw, sh);
+        } finally {
+            GL11.glMatrixMode(GL11.GL_MODELVIEW);
+            GL11.glPopMatrix();
+            GL11.glMatrixMode(GL11.GL_PROJECTION);
+            GL11.glPopMatrix();
+            GL11.glMatrixMode(prevMatrixMode);
+            restoreEnabled(GL11.GL_BLEND, prevBlend);
+            restoreEnabled(GL11.GL_DEPTH_TEST, prevDepth);
+            restoreEnabled(GL11.GL_LIGHTING, prevLighting);
+            restoreEnabled(GL11.GL_FOG, prevFog);
+            restoreEnabled(GL11.GL_ALPHA_TEST, prevAlpha);
+            restoreEnabled(GL11.GL_CULL_FACE, prevCull);
+            restoreEnabled(GL11.GL_TEXTURE_2D, prevTexture);
+            GL11.glBlendFunc(prevBlendSrc, prevBlendDst);
+            GL11.glLineWidth(prevLineWidth);
+            GL11.glColor4f(prevR, prevG, prevB, prevA);
+            if (prevTextureId != 0) {
+                GL11.glBindTexture(GL11.GL_TEXTURE_2D, prevTextureId);
+            }
+        }
+    }
+
+    /** Draws the chat stack, tabs, input, popups and buttons once per frame. */
+    private static void chatDraw(avn fr, ave mc, int sw, int sh) {
+        boolean open = isChatOpen();
+        long now = System.currentTimeMillis();
+        float f = chatClampFloat(chatOpacity, 0.0f, 1.0f) * 0.9f + 0.1f;
+        float scale = chatClampFloat(chatScale, 0.25f, 2.0f);
+        int chatWidth = (int) (chatClampFloat(chatWidthSetting, 0.0f, 1.0f) * (320 - 40) + 40);
+        int chatHeight = (int) ((open
+                ? chatClampFloat(chatHeightFocused, 0.0f, 1.0f)
+                : chatClampFloat(chatHeightUnfocused, 0.0f, 1.0f)) * (180 - 20) + 20);
+        int visibleLines = chatHeight / CHAT_LINE_HEIGHT;
+        if (chatMaxLines > 0 && chatMaxLines < visibleLines) {
+            visibleLines = chatMaxLines;
+        }
+        visibleLines = chatClampInt(visibleLines, 1, CHAT_MAX_VISIBLE_LINES);
+        int innerWidth = (int) Math.ceil(chatWidth / scale);
+
+        chatUpdateSmooth(now);
+
+        int mouseX = -1;
+        int mouseY = -1;
+        try {
+            int dw = Math.max(1, mc.d);
+            int dh = Math.max(1, mc.e);
+            mouseX = Mouse.getX() * sw / dw;
+            mouseY = sh - Mouse.getY() * sh / dh - 1;
+        } catch (Throwable ignored) {
+            // Headless or no mouse: hover states stay off.
+        }
+
+        GL11.glPushMatrix();
+        try {
+            GL11.glTranslatef(2.0f, sh - 28 - (chatLift ? CHAT_LIFT : 0), 0.0f);
+            GL11.glScalef(scale, scale, 1.0f);
+            if (chatSmooth && !chatScrolled) {
+                GL11.glTranslatef(0.0f,
+                        CHAT_LINE_HEIGHT - CHAT_LINE_HEIGHT * chatSmoothPercent, 0.0f);
+            }
+            if (open) {
+                chatDrawOpenBackground(innerWidth, visibleLines);
+            }
+            int drawn = chatDrawLines(fr, innerWidth, visibleLines, open, now);
+            if (open && drawn > 0 && getChatMessageCount() > drawn) {
+                chatDrawScrollbar(drawn);
+            }
+        } finally {
+            GL11.glPopMatrix();
+        }
+
+        if (chatTabsActive && (open || chatShowTabOutsideChat) && getChatTabCount() > 0) {
+            chatDrawTabs(fr, sw, sh, open, f, now, mouseX, mouseY);
+        }
+        if (open && chatInputOpen) {
+            chatDrawInput(fr, sw, sh, now);
+        }
+        chatDrawPopups(fr, sw, sh, now);
+        if (open && getChatButtonCount() > 0) {
+            chatDrawButtons(fr, sw, sh);
+        }
+    }
+
+    /** Advances the ease-out-quart smooth offset: speed 1..10 maps to a 0.001..0.01 lerp. */
+    private static void chatUpdateSmooth(long now) {
+        if (chatSmoothLastMillis == 0L) {
+            chatSmoothLastMillis = now;
+        }
+        long delta = now - chatSmoothLastMillis;
+        chatSmoothLastMillis = now;
+        if (delta < 0L) {
+            delta = 0L;
+        } else if (delta > 100L) {
+            delta = 100L;
+        }
+        float speedLerp = 0.001f + (chatClampInt(chatSmoothSpeed, 1, 10) - 1) / 9.0f * 0.009f;
+        chatSmoothPercent += speedLerp * delta;
+        chatSmoothPercent = chatClampFloat(chatSmoothPercent, 0.0f, 1.0f);
+    }
+
+    /** Visible line budget from the height options (no font needed). */
+    public static int chatVisibleLineCount() {
+        boolean open = isChatOpen();
+        int height = (int) ((open
+                ? chatClampFloat(chatHeightFocused, 0.0f, 1.0f)
+                : chatClampFloat(chatHeightUnfocused, 0.0f, 1.0f)) * (180 - 20) + 20);
+        int lines = height / CHAT_LINE_HEIGHT;
+        if (chatMaxLines > 0 && chatMaxLines < lines) {
+            lines = chatMaxLines;
+        }
+        return chatClampInt(lines, 1, CHAT_MAX_VISIBLE_LINES);
+    }
+
+    /** Mouse wheel over chat: 7 lines per notch, 1 with Shift (chatPeekScrolling gate). */
+    public static void chatWheel(int notches, boolean shift) {
+        if (notches == 0) {
+            return;
+        }
+        int visible = chatVisibleLineCount();
+        synchronized (CHAT_LOCK) {
+            if (chatCount <= visible) {
+                chatScrollPos = 0;
+                chatScrolled = false;
+                return;
+            }
+            chatScrollPos += notches * (shift ? 1 : 7);
+            int max = chatCount - visible;
+            chatScrollPos = chatClampInt(chatScrollPos, 0, max);
+            chatScrolled = chatScrollPos > 0;
+        }
+    }
+
+    public static int getChatScrollPos() {
+        return chatScrollPos;
+    }
+
+    public static boolean isChatScrolled() {
+        return chatScrolled;
+    }
+
+    public static void resetChatScroll() {
+        chatScrollPos = 0;
+        chatScrolled = false;
+    }
+
+    /** Draws stored lines newest-first from the anchor upward; returns the rows drawn. */
+    private static int chatDrawLines(avn fr, int width, int visibleLines, boolean open, long now) {
+        int drawn = 0;
+        int row = 0;
+        int age = chatScrollPos;
+        int limit = getChatMessageCount();
+        float eased = 1.0f - (float) Math.pow(1.0 - chatSmoothPercent, 4.0);
+        while (row < visibleLines && age < limit && drawn < CHAT_MAX_DRAWN) {
+            String text = chatTextAt(age);
+            if (text == null) {
+                age++;
+                continue;
+            }
+            long time = chatTimeAt(age);
+            int stack = chatStackAt(age);
+            String sender = chatSenderAt(age);
+            int stampLength = chatStampAt(age);
+            int ageTicks = (int) ((now - time) / CHAT_TICK_MILLIS);
+            if (ageTicks < 0) {
+                ageTicks = 0;
+            }
+            if (ageTicks >= CHAT_FADE_TICKS && !open) {
+                age++;
+                continue;
+            }
+            double d = ageTicks / (double) CHAT_FADE_TICKS;
+            d = 1.0 - d;
+            d *= 10.0;
+            d = d < 0.0 ? 0.0 : (d > 1.0 ? 1.0 : d);
+            d *= d;
+            int alpha = (int) (255.0 * d);
+            if (open) {
+                alpha = 255;
+            }
+            alpha = (int) (alpha * (chatClampFloat(chatOpacity, 0.0f, 1.0f) * 0.9f + 0.1f));
+            if (chatSmooth && !chatScrolled && age == chatScrollPos) {
+                alpha = (int) (alpha * eased);
+            }
+            boolean hasHead = chatHeads && chatHasHead(sender);
+            int textInset = hasHead ? 12 : 0;
+            int wrapWidth = width - textInset;
+            if (wrapWidth < 8) {
+                wrapWidth = 8;
+            }
+            String display = stack > 1 ? text + " [x" + stack + "]" : text;
+            int segments = chatWrap(fr, display, wrapWidth);
+            for (int seg = 0; seg < segments && row < visibleLines && drawn < CHAT_MAX_DRAWN; seg++) {
+                if (alpha > 3) {
+                    int bg = (int) ((alpha / 2) * chatClampFloat(chatBackgroundOpacity, 0.0f, 1.0f));
+                    if (bg > 0) {
+                        fillRect(0.0f, -row * CHAT_LINE_HEIGHT - CHAT_LINE_HEIGHT,
+                                width + 4.0f, CHAT_LINE_HEIGHT, bg << 24);
+                    }
+                    float lineY = -row * CHAT_LINE_HEIGHT - 8;
+                    if (hasHead && seg == segments - 1) {
+                        chatDrawHead(fr, sender, 0.0f, -row * CHAT_LINE_HEIGHT - CHAT_LINE_HEIGHT,
+                                alpha);
+                    }
+                    chatDrawSegmentText(fr, display, chatWrapStart[seg], chatWrapEnd[seg],
+                            stampLength, text.length(), textInset, lineY, alpha,
+                            isChatMessagePing(age));
+                }
+                row++;
+                drawn++;
+            }
+            age++;
+        }
+        return drawn;
+    }
+
+    /**
+     * Draws one wrapped segment splitting the timestamp range (timestamp colour), the body
+     * (white, or the ping tint) and the {@code [xN]} suffix (gray).
+     */
+    private static void chatDrawSegmentText(avn fr, String display, int segStart, int segEnd,
+            int stampLength, int textLength, float x, float y, int alpha, boolean ping) {
+        int white = (alpha << 24) | 0xFFFFFF;
+        int stampColor = (alpha << 24) | (chatTimestampColor & 0xFFFFFF);
+        int bracketColor = (alpha << 24) | (chatBracketsColor & 0xFFFFFF);
+        int suffixColor = (alpha << 24) | 0xAAAAAA;
+        int pos = segStart;
+        while (pos < segEnd) {
+            int color;
+            int end;
+            if (pos < stampLength) {
+                end = Math.min(segEnd, stampLength);
+                // Per character so the brackets and the time can differ in colour.
+                for (int i = pos; i < end; i++) {
+                    char c = display.charAt(i);
+                    String part = String.valueOf(c);
+                    int charColor = c == '[' || c == ']' ? bracketColor : stampColor;
+                    chatText(fr, part, x, y, charColor, chatShadow);
+                    x += fr.a(part);
+                }
+                pos = end;
+                continue;
+            } else if (pos < textLength) {
+                end = Math.min(segEnd, textLength);
+                color = ping ? ((alpha << 24) | 0xFFFF55) : white;
+            } else {
+                end = segEnd;
+                color = suffixColor;
+            }
+            String part = display.substring(pos, end);
+            chatText(fr, part, x, y, color, chatShadow);
+            x += fr.a(part);
+            pos = end;
+        }
+    }
+
+    /** Text run with the chat pass's texture toggling. */
+    private static void chatText(avn fr, String text, float x, float y, int color, boolean shadow) {
+        if (fr == null || text == null || text.isEmpty()) {
+            return;
+        }
+        GL11.glEnable(GL11.GL_TEXTURE_2D);
+        try {
+            fr.a(text, x, y, color, shadow);
+        } finally {
+            GL11.glDisable(GL11.GL_TEXTURE_2D);
+        }
+    }
+
+    /** 8x8 face plus hat overlay from a 64x64 skin, or a generated placeholder face. */
+    private static void chatDrawHead(avn fr, String sender, float x, float y, int alpha) {
+        int tex;
+        synchronized (CHAT_LOCK) {
+            int slot = chatHeadSlot(sender);
+            if (slot < 0) {
+                return;
+            }
+            tex = chatHeadTextureIds[slot];
+        }
+        if (tex != 0) {
+            GL11.glEnable(GL11.GL_TEXTURE_2D);
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, tex);
+            GL11.glColor4f(1.0f, 1.0f, 1.0f, alpha / 255.0f);
+            try {
+                chatTexturedQuad(x, y, 8.0f, 8.0f, 8.0f / 64.0f, 8.0f / 64.0f,
+                        16.0f / 64.0f, 16.0f / 64.0f);
+                chatTexturedQuad(x, y, 8.0f, 8.0f, 40.0f / 64.0f, 8.0f / 64.0f,
+                        48.0f / 64.0f, 16.0f / 64.0f);
+            } finally {
+                GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0);
+                GL11.glDisable(GL11.GL_TEXTURE_2D);
+                GL11.glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+            }
+            return;
+        }
+        int face = chatHeadColor(sender);
+        fillRect(x, y, 8.0f, 8.0f, (face & 0xFFFFFF) | (alpha << 24));
+        fillRect(x, y, 8.0f, 3.0f, 0xFFFFFF | (alpha << 24));
+        fillRect(x + 2.0f, y + 4.0f, 1.0f, 1.0f, 0x202020 | (alpha << 24));
+        fillRect(x + 5.0f, y + 4.0f, 1.0f, 1.0f, 0x202020 | (alpha << 24));
+    }
+
+    /** Stable per-name face colour: the name hash picks a hue. */
+    private static int chatHeadColor(String name) {
+        int hash = name == null ? 0 : name.hashCode();
+        float hue = ((hash % 360) + 360) % 360 / 360.0f;
+        return hsbToRgb(hue, 0.55f, 0.85f);
+    }
+
+    private static boolean chatHasHead(String sender) {
+        synchronized (CHAT_LOCK) {
+            return chatHeadSlot(sender) >= 0;
+        }
+    }
+
+    private static void chatTexturedQuad(float x, float y, float w, float h,
+            float u1, float v1, float u2, float v2) {
+        GL11.glBegin(GL11.GL_QUADS);
+        try {
+            GL11.glTexCoord2f(u1, v1);
+            GL11.glVertex2f(x, y);
+            GL11.glTexCoord2f(u2, v1);
+            GL11.glVertex2f(x + w, y);
+            GL11.glTexCoord2f(u2, v2);
+            GL11.glVertex2f(x + w, y + h);
+            GL11.glTexCoord2f(u1, v2);
+            GL11.glVertex2f(x, y + h);
+        } finally {
+            GL11.glEnd();
+        }
+    }
+
+    /** Open-chat backdrop: 127*opacity alpha over the drawn area (research/65 §1.3.2). */
+    private static void chatDrawOpenBackground(int width, int visibleLines) {
+        int bg = (int) (127.0f * chatClampFloat(chatOpacity, 0.0f, 1.0f)
+                * chatClampFloat(chatBackgroundOpacity, 0.0f, 1.0f));
+        if (bg <= 0) {
+            return;
+        }
+        int bottom = visibleLines * CHAT_LINE_HEIGHT + 1;
+        fillRect(0.0f, chatLift ? -CHAT_LIFT : 0.0f, width + 4.0f, bottom, bg << 24);
+    }
+
+    /** Vanilla scrollbar: total/shown/pos/thumb maths, drawn 3 px left of the text origin. */
+    private static void chatDrawScrollbar(int drawn) {
+        int total = getChatMessageCount() * CHAT_LINE_HEIGHT + getChatMessageCount();
+        int shown = drawn * CHAT_LINE_HEIGHT + drawn;
+        if (total <= 0 || shown <= 0) {
+            return;
+        }
+        int pos = chatScrollPos * shown / total;
+        int thumb = shown * shown / total;
+        if (thumb < 1) {
+            thumb = 1;
+        }
+        if (thumb > shown) {
+            thumb = shown;
+        }
+        int alpha = pos > 0 ? 170 : 96;
+        GL11.glPushMatrix();
+        try {
+            GL11.glTranslatef(-3.0f, 0.0f, 0.0f);
+            fillRect(0.0f, -pos - thumb, 2.0f, thumb,
+                    (chatScrolled ? 0xCC3333 : 0x3333AA) | (alpha << 24));
+            fillRect(2.0f, -pos - thumb, 1.0f, thumb, 0xCCCCCC | (alpha << 24));
+        } finally {
+            GL11.glPopMatrix();
+        }
+    }
+
+    /**
+     * Word-wraps one message into the scratch segment tables; returns the segment count.
+     * Width is measured word by word (font width is additive), so the cost is linear in
+     * words, and the segment cap keeps a hostile line bounded.
+     */
+    private static int chatWrap(avn fr, String text, int width) {
+        chatWrapCount = 0;
+        if (fr == null || text == null || text.isEmpty() || width <= 0) {
+            return 0;
+        }
+        int length = text.length();
+        int pos = 0;
+        while (pos < length && chatWrapCount < CHAT_WRAP_MAX) {
+            int lineStart = pos;
+            int lineEnd = pos;
+            int lineWidth = 0;
+            while (lineEnd < length) {
+                int wordEnd = lineEnd;
+                while (wordEnd < length && text.charAt(wordEnd) != ' ') {
+                    wordEnd++;
+                }
+                String word = text.substring(lineEnd, wordEnd);
+                int wordWidth = fr.a(word);
+                int spaceWidth = lineEnd == lineStart ? 0 : fr.a(" ");
+                if (lineWidth + spaceWidth + wordWidth > width && lineEnd > lineStart) {
+                    break;
+                }
+                if (wordWidth > width && lineEnd == lineStart) {
+                    // One word wider than the line: split it by characters.
+                    int fit = lineStart;
+                    int w = 0;
+                    while (fit < wordEnd) {
+                        int cw = fr.a(text.charAt(fit));
+                        if (w + cw > width && fit > lineStart) {
+                            break;
+                        }
+                        w += cw;
+                        fit++;
+                    }
+                    lineEnd = fit;
+                    break;
+                }
+                lineWidth += spaceWidth + wordWidth;
+                lineEnd = wordEnd;
+                while (lineEnd < length && text.charAt(lineEnd) == ' ') {
+                    lineEnd++;
+                }
+            }
+            if (lineEnd == lineStart) {
+                lineEnd = lineStart + 1;
+            }
+            chatWrapStart[chatWrapCount] = lineStart;
+            chatWrapEnd[chatWrapCount] = lineEnd;
+            chatWrapCount++;
+            pos = lineEnd;
+        }
+        return chatWrapCount;
+    }
+
+    // ---- Lunar chat: strip, input, popups and buttons ------------------------------------
+
+    /** Lays out the visible tab strip; shared by the draw and the click test. */
+    private static void chatTabLayout(avn fr, int sw) {
+        chatEnsureTabs();
+        int startX = 2;
+        int gap = 2;
+        int arrow = 11;
+        int rightLimit = sw - 2;
+        int total = 0;
+        synchronized (CHAT_LOCK) {
+            for (int t = 0; t < chatTabCount; t++) {
+                total += chatTabWidth(fr, t) + (t > 0 ? gap : 0);
+            }
+        }
+        chatTabOverflow = total > rightLimit - startX;
+        int left = startX + (chatTabOverflow ? arrow + gap : 0);
+        int right = rightLimit - (chatTabOverflow ? arrow + gap : 0);
+        chatTabArrowLeftX = startX;
+        chatTabArrowRightX = rightLimit - arrow;
+        chatTabLayCount = 0;
+        int drawX = left;
+        synchronized (CHAT_LOCK) {
+            int start = chatClampInt(chatTabScrollOffset, 0, Math.max(0, chatTabCount - 1));
+            for (int t = start; t < chatTabCount; t++) {
+                int w = chatTabWidth(fr, t);
+                if (drawX + w > right || chatTabLayCount >= CHAT_MAX_TABS) {
+                    break;
+                }
+                chatTabLayIndex[chatTabLayCount] = t;
+                chatTabLayX[chatTabLayCount] = drawX;
+                chatTabLayW[chatTabLayCount] = w;
+                chatTabLayCount++;
+                drawX += w + gap;
+            }
+        }
+    }
+
+    private static int chatTabWidth(avn fr, int t) {
+        String name = chatTabNames[t] == null ? "" : chatTabNames[t];
+        int w = fr.a(name) + 7;
+        if (chatTabKinds[t] == CHAT_TAB_PLAYER) {
+            w += 9;
+        }
+        return w < 7 ? 7 : w;
+    }
+
+    /** Tab strip (research/29 §2.2): 12 px row at [H-27, H-15), 2 px gaps, 11 px arrows. */
+    private static void chatDrawTabs(avn fr, int sw, int sh, boolean open, float f, long now,
+            int mouseX, int mouseY) {
+        chatTabLayout(fr, sw);
+        int y = sh - 27;
+        float fade = open ? 1.0f : chatTabFade(now);
+        int alpha = (int) (fade * f * 255.0f);
+        if (alpha <= 3) {
+            return;
+        }
+        if (chatTabOverflow) {
+            chatDrawTabArrow(fr, chatTabArrowLeftX, y, false, alpha, mouseX, mouseY);
+            chatDrawTabArrow(fr, chatTabArrowRightX, y, true, alpha, mouseX, mouseY);
+        }
+        for (int i = 0; i < chatTabLayCount; i++) {
+            int t = chatTabLayIndex[i];
+            int x = chatTabLayX[i];
+            int w = chatTabLayW[i];
+            boolean hovered = mouseX >= x && mouseX < x + w && mouseY >= y && mouseY < y + 12;
+            fillRect(x, y, w, 12.0f, (alpha / 2) << 24);
+            if (hovered) {
+                fillRect(x, y, w, 12.0f, 0x33FFFFFF);
+            }
+            int textColor;
+            if (t == chatActiveTab) {
+                textColor = chatTabPulseColor(now, alpha);
+            } else if (hovered) {
+                textColor = (alpha << 24) | 0xFFFFA0;
+            } else {
+                textColor = (alpha << 24) | 0xA0A0A0;
+            }
+            String name = chatTabNames[t] == null ? "" : chatTabNames[t];
+            chatText(fr, fitText(fr, name, w - 8), x + 4.0f, y + 2.0f, textColor, false);
+            if (chatTabKinds[t] == CHAT_TAB_PLAYER) {
+                boolean closeHover = mouseX >= x + w - 8 && mouseX < x + w
+                        && mouseY >= y + 2 && mouseY < y + 10;
+                chatText(fr, "x", x + w - 8.0f, y + 2.0f,
+                        closeHover ? 0xFFFF5555 : 0xFF808080, false);
+            }
+            if (chatTabUnread[t] > 0) {
+                hudRoundedRect(x + w - 3.0f, y - 1.0f, 4.0f, 4.0f, 2.0f, 0xFFED4245);
+            }
+        }
+    }
+
+    private static void chatDrawTabArrow(avn fr, int x, int y, boolean right, int alpha,
+            int mouseX, int mouseY) {
+        boolean hovered = mouseX >= x && mouseX < x + 11 && mouseY >= y && mouseY < y + 12;
+        int color = (alpha << 24) | (hovered ? 0xFFFFFF : 0xA0A0A0);
+        chatText(fr, right ? ">" : "<", x + 3.0f, y + 2.0f, color, false);
+    }
+
+    /** Active tab pulse: 1200 ms span, 300 ms period, squared easing, FF -> A0. */
+    private static int chatTabPulseColor(long now, int rowAlpha) {
+        float period = 300.0f;
+        float t = (now % 1200L) / period;
+        float phase = t % 2.0f;
+        if (phase > 1.0f) {
+            phase = 2.0f - phase;
+        }
+        phase = chatClampFloat(phase, 0.0f, 1.0f);
+        float eased = phase * phase;
+        int a = (int) ((255.0f - eased * 95.0f) * rowAlpha / 255.0f);
+        return (a << 24) | 0xFFFFFF;
+    }
+
+    /** Outside-chat tab fade: same 200-tick curve as the lines, from the newest message. */
+    private static float chatTabFade(long now) {
+        if (getChatMessageCount() <= 0) {
+            return 0.0f;
+        }
+        long ageTicks = (now - chatTimeAt(0)) / CHAT_TICK_MILLIS;
+        if (ageTicks < 0) {
+            ageTicks = 0;
+        }
+        if (ageTicks >= CHAT_FADE_TICKS) {
+            return 0.0f;
+        }
+        float a = (1.0f - ageTicks / (float) CHAT_FADE_TICKS) * 10.0f;
+        a = chatClampFloat(a, 0.0f, 1.0f);
+        return a * a;
+    }
+
+    /** Input line: backing rect at (2, H-14, W-2, H-2), text at (4, H-12), blinking caret. */
+    private static void chatDrawInput(avn fr, int sw, int sh, long now) {
+        float factor = chatClampFloat(chatInputOpacity / 5.0f, 0.0f, 1.0f);
+        int alpha = (int) (128 * factor);
+        if (alpha > 0) {
+            fillRect(2.0f, sh - 14.0f, sw - 4.0f, 12.0f, alpha << 24);
+        }
+        String prefix = getChatInputPrefix();
+        String text = chatInput.toString();
+        int maxWidth = sw - 8;
+        int prefixWidth = fr.a(prefix);
+        int start = 0;
+        while (start < chatInputCursor
+                && prefixWidth + fr.a(text.substring(start, chatInputCursor)) > maxWidth) {
+            start++;
+        }
+        int x = 4 + prefixWidth;
+        if (!prefix.isEmpty()) {
+            chatText(fr, prefix, 4.0f, sh - 12.0f, 0xFFAAAAAA, chatShadow);
+        }
+        String shown = text.substring(start);
+        chatText(fr, shown, x, sh - 12.0f, 0xFFFFFFFF, chatShadow);
+        if ((now / 300L) % 2L == 0L) {
+            int caret = x + fr.a(text.substring(start, chatInputCursor));
+            fillRect(caret, sh - 13.0f, 1.0f, 10.0f, 0xFFD0D0D0);
+        }
+    }
+
+    /** Card height of one popup: title plus one row per option, 4 px pad. */
+    private static int chatPopupCardHeight(avn fr, int index) {
+        int lines = 1;
+        for (int o = 0; o < CHAT_MAX_POPUP_OPTIONS; o++) {
+            if (getChatPopupOption(index, o) != null) {
+                lines++;
+            }
+        }
+        return 8 + lines * (fr.a + 1);
+    }
+
+    private static float chatPopupX(int sw) {
+        int w = 180;
+        switch (chatPopupsPosition) {
+            case CHAT_POPUP_TOP_LEFT:
+            case CHAT_POPUP_BOTTOM_LEFT:
+                return 4.0f;
+            case CHAT_POPUP_TOP_RIGHT:
+            case CHAT_POPUP_BOTTOM_RIGHT:
+                return sw - w - 4.0f;
+            default:
+                return (sw - w) / 2.0f;
+        }
+    }
+
+    private static float chatPopupY(int sh, int shown, int cardH) {
+        if (chatPopupsPosition == CHAT_POPUP_BOTTOM_LEFT
+                || chatPopupsPosition == CHAT_POPUP_BOTTOM_RIGHT) {
+            return sh - 40 - cardH - shown * (cardH + 2.0f);
+        }
+        return 24.0f + shown * (cardH + 2.0f);
+    }
+
+    /** Popup cards: at most chatPopupsMaxShown live ones, 15 s default, fading at the end. */
+    private static void chatDrawPopups(avn fr, int sw, int sh, long now) {
+        int shown = 0;
+        int max = chatClampInt(chatPopupsMaxShown, 1, 10);
+        int count = getChatPopupCount();
+        for (int i = 0; i < count && shown < max; i++) {
+            String title = getChatPopupTitle(i);
+            long end = getChatPopupEndMillis(i);
+            if (title == null || end <= now) {
+                continue;
+            }
+            int cardW = 180;
+            int cardH = chatPopupCardHeight(fr, i);
+            float x = chatPopupX(sw);
+            float y = chatPopupY(sh, shown, cardH);
+            if (y < 0 || y + cardH > sh) {
+                shown++;
+                continue;
+            }
+            float fade = end - now >= FADE_OUT_MILLIS
+                    ? 1.0f : (end - now) / (float) FADE_OUT_MILLIS;
+            fillRect(x, y, cardW, cardH, withAlpha(0xE010141A, fade));
+            fillRect(x, y, 2.0f, cardH, withAlpha(ACCENT, fade));
+            chatText(fr, fitText(fr, title, cardW - 8), x + 4.0f, y + 4.0f,
+                    withAlpha(0xFFFFFFFF, fade), false);
+            float ty = y + 4 + fr.a + 1;
+            for (int o = 0; o < CHAT_MAX_POPUP_OPTIONS; o++) {
+                String option = getChatPopupOption(i, o);
+                if (option == null) {
+                    continue;
+                }
+                String key = o == 0 ? "Y" : (o == 1 ? "N" : "X");
+                chatText(fr, fitText(fr, "[" + key + "] " + option, cardW - 8), x + 4.0f, ty,
+                        withAlpha(TEXT, fade), false);
+                ty += fr.a + 1;
+            }
+            shown++;
+        }
+    }
+
+    /** Apollo buttons: 320x20 at (2, H-36), stacked upward, red 1 px border. */
+    private static void chatDrawButtons(avn fr, int sw, int sh) {
+        int w = Math.min(320, sw - 4);
+        int count = getChatButtonCount();
+        for (int i = 0; i < count; i++) {
+            int y = sh - 36 - i * 22;
+            if (y < 0) {
+                break;
+            }
+            String label = getChatButtonLabel(i);
+            if (label == null) {
+                continue;
+            }
+            fillRect(2.0f, y, w, 20.0f, 0xC010141A);
+            hudRoundedOutline(2.0f, y, w, 20.0f, 0.0f, 1.0f, 0xFFFF5555);
+            chatText(fr, fitText(fr, label, w - 8), 6.0f, y + 6.0f, 0xFFFFFFFF, false);
+        }
+    }
+
+    /**
+     * Tab strip click: returns the tab index, -1 for a miss, -2/-3 for the overflow arrows,
+     * -4 when a player tab's close box was clicked.
+     */
+    public static int chatTabClick(avn fr, int mouseX, int mouseY, int sw, int sh) {
+        if (fr == null || mouseY < sh - 27 || mouseY >= sh - 15) {
+            return -1;
+        }
+        chatTabLayout(fr, sw);
+        if (chatTabOverflow) {
+            if (mouseX >= chatTabArrowLeftX && mouseX < chatTabArrowLeftX + 11) {
+                chatTabScrollOffset = Math.max(0, chatTabScrollOffset - 1);
+                return -2;
+            }
+            if (mouseX >= chatTabArrowRightX && mouseX < chatTabArrowRightX + 11) {
+                chatTabScrollOffset = Math.min(Math.max(0, getChatTabCount() - 1),
+                        chatTabScrollOffset + 1);
+                return -3;
+            }
+        }
+        for (int i = 0; i < chatTabLayCount; i++) {
+            int x = chatTabLayX[i];
+            int w = chatTabLayW[i];
+            if (mouseX >= x && mouseX < x + w) {
+                int t = chatTabLayIndex[i];
+                if (chatTabKinds[t] == CHAT_TAB_PLAYER && mouseX >= x + w - 8) {
+                    removeChatTab(t);
+                    return -4;
+                }
+                chatSelectTab(t);
+                return t;
+            }
+        }
+        return -1;
+    }
+
+    /** Apollo button click, top-most first; returns the stored {@code action:value} or null. */
+    public static String chatButtonClick(int mouseX, int mouseY, int sw, int sh) {
+        int w = Math.min(320, sw - 4);
+        for (int i = getChatButtonCount() - 1; i >= 0; i--) {
+            int y = sh - 36 - i * 22;
+            if (y < 0) {
+                continue;
+            }
+            if (mouseX >= 2 && mouseX < 2 + w && mouseY >= y && mouseY < y + 20) {
+                return getChatButtonAction(i);
+            }
+        }
+        return null;
+    }
+
+    /** Popup option click; removes the popup and returns the option label, or null. */
+    public static String chatPopupClick(avn fr, int mouseX, int mouseY, int sw, int sh) {
+        if (fr == null) {
+            return null;
+        }
+        long now = System.currentTimeMillis();
+        int shown = 0;
+        int max = chatClampInt(chatPopupsMaxShown, 1, 10);
+        int count = getChatPopupCount();
+        for (int i = 0; i < count && shown < max; i++) {
+            String title = getChatPopupTitle(i);
+            long end = getChatPopupEndMillis(i);
+            if (title == null || end <= now) {
+                continue;
+            }
+            int cardW = 180;
+            int cardH = chatPopupCardHeight(fr, i);
+            float x = chatPopupX(sw);
+            float y = chatPopupY(sh, shown, cardH);
+            shown++;
+            if (mouseX < x || mouseX >= x + cardW || mouseY < y || mouseY >= y + cardH) {
+                continue;
+            }
+            float rowY = y + 4 + fr.a + 1;
+            for (int o = 0; o < CHAT_MAX_POPUP_OPTIONS; o++) {
+                String option = getChatPopupOption(i, o);
+                if (option == null) {
+                    continue;
+                }
+                if (mouseY >= rowY && mouseY < rowY + fr.a + 1) {
+                    chatRemovePopupAt(i);
+                    return option;
+                }
+                rowY += fr.a + 1;
+            }
+            return null;
+        }
+        return null;
+    }
+
+    private static void chatRemovePopupAt(int index) {
+        synchronized (CHAT_LOCK) {
+            if (index < 0 || index >= chatPopupCount) {
+                return;
+            }
+            for (int i = index; i < chatPopupCount - 1; i++) {
+                chatPopupIds[i] = chatPopupIds[i + 1];
+                chatPopupTitles[i] = chatPopupTitles[i + 1];
+                chatPopupOptions[i] = chatPopupOptions[i + 1];
+                chatPopupEnds[i] = chatPopupEnds[i + 1];
+            }
+            int last = chatPopupCount - 1;
+            chatPopupIds[last] = null;
+            chatPopupTitles[last] = null;
+            chatPopupOptions[last] = null;
+            chatPopupEnds[last] = 0L;
+            chatPopupCount = last;
+        }
+    }
+
+    // CHAT_SECTION_ANCHOR
 }
