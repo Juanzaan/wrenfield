@@ -23,6 +23,8 @@ pub struct HookFlags {
     pub payload_in: bool,
     pub payload_out: bool,
     pub tick: bool,
+    /// Per-frame in-game helper (`ave.h()V` → `OjbsHelper.onFrame` HUD/menu POC).
+    pub frame: bool,
 }
 
 impl Default for HookFlags {
@@ -32,40 +34,46 @@ impl Default for HookFlags {
             payload_in: true,
             payload_out: true,
             tick: false,
+            frame: false,
         }
     }
 }
 
 impl HookFlags {
     pub fn any(&self) -> bool {
-        self.chat || self.payload_in || self.payload_out || self.tick
+        self.chat || self.payload_in || self.payload_out || self.tick || self.frame
     }
 
-    /// Parse `hooks=chat|payload|send|tick` (also accepts `inbound`/`outbound`/`none`/`all`).
-    /// `|` and `+` separate names because `,` separates agent options on the command line.
+    /// Parse `hooks=chat|payload|send|tick|frame` (also accepts `inbound`/`outbound`/`render`/
+    /// `hud`/`none`/`all`). `|` and `+` separate names because `,` separates agent options on
+    /// the command line.
     pub fn parse(value: &str) -> Self {
         let mut flags = Self {
             chat: false,
             payload_in: false,
             payload_out: false,
             tick: false,
+            frame: false,
         };
         for part in value.split('|').flat_map(|p| p.split('+')).flat_map(|p| p.split(',')) {
             match part.trim().to_ascii_lowercase().as_str() {
                 "all" => {
                     flags = Self::default();
                     flags.tick = true;
+                    flags.frame = true;
                 }
                 "none" | "off" => flags = Self {
                     chat: false,
                     payload_in: false,
                     payload_out: false,
                     tick: false,
+                    frame: false,
                 },
                 "chat" => flags.chat = true,
                 "payload" | "payload-in" | "payloadin" | "in" | "inbound" => flags.payload_in = true,
                 "payload-out" | "payloadout" | "out" | "outbound" | "send" => flags.payload_out = true,
                 "tick" => flags.tick = true,
+                "frame" | "render" | "hud" => flags.frame = true,
                 _ => {}
             }
         }
@@ -79,6 +87,7 @@ pub enum HookKind {
     PayloadIn,
     PayloadOut,
     Tick,
+    Frame,
 }
 
 impl HookKind {
@@ -88,6 +97,7 @@ impl HookKind {
             HookKind::PayloadIn => "payload-in",
             HookKind::PayloadOut => "payload-out",
             HookKind::Tick => "tick",
+            HookKind::Frame => "frame",
         }
     }
 }
@@ -285,16 +295,22 @@ mod tests {
     fn hook_flags_parse() {
         let defaults = HookFlags::default();
         assert!(defaults.chat && defaults.payload_in && defaults.payload_out && !defaults.tick);
+        assert!(!defaults.frame, "frame/render helper stays off unless requested");
         let chat_only = HookFlags::parse("chat");
         assert!(chat_only.chat && !chat_only.payload_in && !chat_only.payload_out);
         let send = HookFlags::parse("send");
         assert!(send.payload_out && !send.chat);
         let all = HookFlags::parse("all");
-        assert!(all.chat && all.payload_in && all.payload_out && all.tick);
+        assert!(all.chat && all.payload_in && all.payload_out && all.tick && all.frame);
         let none = HookFlags::parse("none");
         assert!(!none.any());
         let combo = HookFlags::parse("chat|payload|tick");
-        assert!(combo.chat && combo.payload_in && !combo.payload_out && combo.tick);
+        assert!(combo.chat && combo.payload_in && !combo.payload_out && combo.tick && !combo.frame);
+        for alias in ["frame", "render", "hud"] {
+            let parsed = HookFlags::parse(alias);
+            assert!(parsed.frame && parsed.any(), "hooks={alias}");
+            assert!(!parsed.chat && !parsed.payload_in && !parsed.payload_out && !parsed.tick);
+        }
     }
 
     #[test]

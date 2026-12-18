@@ -23,8 +23,12 @@ Evidence and hook maps live in `ARCHITECT-CHECK.md`; house norms are in `AGENTS.
       verified, path-traversal guarded), verified downloading + installing 192 files / 143 MB.
 - [x] Accounts: active/named Lunar `accounts.json` account, offline identity, explicit
       username/uuid/token.
-- [ ] Launcher UI (version list, launch button, account switcher, progress, logs, settings) —
-      currently CLI only.
+- [~] Launcher UI: pure-Win32 `ojbs-launch-gui` shell (cached `windows 0.58`, no new crates) —
+      1120×720 DIP dark window, DPI-aware, double-buffered GDI, rail (Home/Profiles/Servers/
+      Logs/Settings), Home launch card + status strip, Settings memory ±256 MB + folder
+      shortcuts, `%APPDATA%\ojbs\launcher.json` persistence with Lunar defaults read-only
+      (19 new tests). Remaining: Day 3–4 launch worker/piped logs/progress, accounts drawer,
+      Profiles tab, Servers tab, version picker.
 - [x] Offline/online auth refresh flow via `ojbs-accounts` integrated into launch: access-token
       expiry from `accessTokenExpiresAt`/JWT `exp`, refresh within 5 minutes of expiry through
       the Microsoft refresh-token flow, rotated tokens written back to Lunar's
@@ -46,6 +50,12 @@ Evidence and hook maps live in `ARCHITECT-CHECK.md`; house norms are in `AGENTS.
 - [x] `-agentpath` Rust cdylib, JVMTI class-file-load hook, `ojbs-decomp` parsing, dump dir.
 - [x] Breakpoint runtime hooks: chat (`bcy.a(fy)`), payload-in (`bcy.a(gg)`), payload-out
       (`bcy.a(ff)`/`im`), tick (`ave.s()`); counters + `VMDeath` summary.
+- [~] Frame hook (`hooks=frame`): `ave.h()V` breakpoint once per frame (after world + HUD +
+      screen, before `Display.update`) → JNI-defined `ojbs.ingame.Boot` (app loader) + embedded
+      Java 8 helper classes (`OjbsHelper`/`OjbsScreen`, major 52) in a dedicated child loader →
+      `Boot.onFrame(ave)` draws a test HUD (watermark/frame count/FPS) and opens `OjbsScreen`
+      (RSHIFT). Harness verified class load + reflection + exception safety on Java 17; live
+      in-game visual check pending (Java 8 `jre-legacy` helper probe passed for the two classes).
 - [x] Chat waypoint extraction (`X: n, Y: n, Z: n`, `n, n, n`, `[n, n, n]`) matching Lunar's
       `waypoint-patterns.json` — `/f rally` path.
 - [x] Quit/`VMDeath` counters clean (harness verified; game boot verified).
@@ -60,13 +70,20 @@ Evidence and hook maps live in `ARCHITECT-CHECK.md`; house norms are in `AGENTS.
       join; harness proved the exact obfuscated signatures).
 - [ ] Class bytecode transforms (`ClassFileLoadHook` rewrite via `Allocate` + stack-map aware
       patcher) for mutation hooks not possible via breakpoints alone.
-- [ ] Render hooks: `bfk` EntityRenderer / `bhc` ActiveRenderInfo (`b`, `c`, `d` camera pos,
-      `g` viewEntity, `f` world) / `biu` RenderManager → world-to-screen → in-world waypoints/ESP.
+- [~] Render hooks (Option B): `ave.h()V` per-frame frame hook + Java 8 helper HUD/menu shell
+      done and harness-verified; world render hooks (`bfk` EntityRenderer / `bhc`
+      ActiveRenderInfo `b/c/d` camera, `g` viewEntity, `f` world / `biu` RenderManager →
+      world-to-screen → in-world waypoints/ESP/cosmetics) still pending.
 - [ ] Chat click/hover injection and client-side commands (`.toggle`, waypoint commands).
-- [ ] Packet send from native (C17 `REGISTER`, custom payloads, Apollo protocol if needed).
+- [x] Packet send from native: `im` construction via `Unpooled.wrappedBuffer(byte[])` → `em` →
+      `im` → `bcy.a(ff)`; injects NUL-separated `REGISTER lunar:apollo\0apollo:json\0lunarclient:pm`
+      on `MC|Brand` and `PlayerHandshakeMessage` (Any type URL + protobuf body, byte-identical to
+      real `lunar.jar` output) on join / server `REGISTER`; `apollo:json` payloads observed
+      (`@type` logged). Typed `apollo:json` decoding pending.
 - [ ] TeamView tracking, `/f rally` shared waypoint semantics, death waypoints.
-- [ ] Java 8 runtime target verification (agent built and tested on Zulu 17; verify against
-      Mojang `jre-legacy` too).
+- [~] Java 8 runtime target: helper classes compiled major 52 and probed on Mojang
+      `jre-legacy` (1.8.0_51); agent itself still launched/tested on Zulu 17 — verify agent DLL
+      against `jre-legacy` on a real launch.
 
 ## M3 — Modules & HUD
 
@@ -80,8 +97,11 @@ Evidence and hook maps live in `ARCHITECT-CHECK.md`; house norms are in `AGENTS.
       highlight, per-server/per-world store like Lunar's `waypoints.json`).
 - [ ] PvP/modules set (reach, velocity, sprint, keystrokes HUD parity, toggle sprint/sneak,
       item counters, cooldown/effects, damage tint, armor HUD).
-- [ ] Cosmetics/crosshair/particle/theme options (Lunar parity surface) — as far as server-visible
-      features allow; cosmetic rendering done natively.
+- [~] Cosmetics (Route A): public `GET /v1/user/{uuid}/appearance` client with 60 s cache / 429
+      backoff, local Lunar catalogue parser (5866 entries, 1518 GeckoLib) + safe local asset
+      resolver, `ojbs-cosmetics` CLI; live probe succeeded (equipped cosmetics resolved against
+      catalogue). In-game cosmetics renderer + appearance worker integration pending; own
+      emote/spray system later.
 - [ ] Config system shared between launcher/HUD/agent (per-profile, atomic save, BOM tolerant —
       `ojbs-core` already has the base).
 - [ ] Module registry expansion in `ojbs-core` so HUD/agent modules are declared once and
@@ -92,10 +112,15 @@ Evidence and hook maps live in `ARCHITECT-CHECK.md`; house norms are in `AGENTS.
 - [x] Research phase: Lunar jar class index, `lunar:apollo`, `apollo:json`, `lunarclient:pm`
       channels, readable Apollo API (`com.lunarclient.apollo.*` protobuf waypoint module),
       `waypoint-patterns.json`, `hypixel\*.json`, `lunar-platform-mappings` scope index.
-- [ ] Lunar/Apollo plugin channel compatibility: parse `lunar:apollo` protobuf waypoint messages
-      (Display/Remove/Show/Hide/Reset) when connected to servers using Lunar's API; mirror the
-      readable `com.lunarclient.apollo.waypoint.v1` message shapes.
-- [ ] Channel registration (`REGISTER` via `im`) and `apollo:json` interop.
+- [~] Lunar/Apollo plugin channel compatibility: `ojbs-core::apollo` now has the full official
+      codec from BSR protos — waypoint, beam, border, cooldown, notification, title, configurable
+      (`OverrideConfigurableSettingsMessage` + `Value` maps), team, staff mod, cosmetic
+      (NPC cosmetics/emotes/sprays), player handshake/world — with 8/9 official fixtures
+      byte-identical (OverrideConfigurableSettings map-entry order differs) and 39 apollo tests.
+      Agent applies waypoint messages + snapshot; applying/rendering other modules pending.
+- [x] Channel registration (`REGISTER` via `im`) and `apollo:json` interop: NUL-separated 3-channel
+      REGISTER + `PlayerHandshakeMessage` on `MC|Brand`/server `REGISTER`; `apollo:json` packets
+      read + `@type` logged (typed JSON decode pending).
 - [ ] Hypixel data integration (`hypixel\*.json` game data, TeamView allow/blacklist).
 - [ ] OptiFine-era client features (zoom, fullbright, chunks, etc.) if needed for parity.
 - [ ] Global cosmetic/account sync via Lunar's in-game switcher flow (`ojbs-accounts`).

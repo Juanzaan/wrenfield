@@ -10,6 +10,12 @@
 //!   outbound custom payloads (`bcy.a(ff)` when the packet is `im`), reading fields through
 //!   JNI without transforming bytecode. Chat lines are scanned for coordinates with the same
 //!   patterns Lunar ships in `waypoint-patterns.json` (the `/f rally` waypoint path).
+//! - On outbound `MC|Brand` (once per join) the agent injects `REGISTER` with the NUL-separated
+//!   channel list `lunar:apollo\0apollo:json\0lunarclient:pm` and then sends the Apollo
+//!   `PlayerHandshakeMessage` (`google.protobuf.Any`) on `lunar:apollo`. A server `REGISTER`
+//!   naming any Apollo/Lunar channel also triggers the handshake once per join.
+//! - Inbound `lunar:apollo` payloads decode/apply Apollo messages; `apollo:json` payloads are
+//!   logged with their `@type`; inbound server `REGISTER` channel lists are parsed.
 //! - `VMInit` / `VMDeath` / unload log lifecycle and counters to stderr.
 //!
 //! Agent options follow `-agentpath:<dll>=key=value,key=value`:
@@ -18,8 +24,10 @@
 //!   log=classes|all|off         classes: log each inspected class; all: also list methods; off: silent
 //!   methods                     include method names/descriptors for shown classes
 //!   dump=<dir>                  write raw class bytes of inspected classes under <dir>/<internal/name>.class
-//!   hooks=chat|payload|send|tick  runtime hooks to arm (default chat|payload|send; `all` adds
-//!                               tick; `none` disables)
+//!   hooks=chat|payload|send|tick|frame  runtime hooks to arm (default chat|payload|send;
+//!                               `all` adds tick + frame; `none` disables). `frame` (aliases
+//!                               `render`/`hud`) arms `ave.h()V` and loads the in-game Java 8
+//!                               helper (HUD paint + RSHIFT mod-menu shell POC).
 //!   waypoints=<file>            persist chat-derived waypoints to a Lunar-format waypoints.json
 //!   server=<key>                store server key (default `mp:unknown`; e.g. `mp:astralmc.cc`)
 //!   world=<name>                store world folder (default `world`)
@@ -28,15 +36,17 @@
 //!                               hook every ~100 ms; enables the tick hook automatically
 //!   apollo=<file>               write the live Apollo server-waypoint snapshot (JSON, atomic)
 //!                               whenever a `lunar:apollo` message changes it
-//!   register=off                disable sending `REGISTER lunar:apollo` when the client sends
-//!                               its outbound `MC|Brand` packet on join (default on)
+//!   register=off                disable the Apollo `REGISTER` + `PlayerHandshakeMessage` sent on
+//!                               join (outbound `MC|Brand` / server `REGISTER`) (default on)
 
+mod apollo_client;
 mod hooks;
+mod render;
 
 use std::collections::HashMap;
 use std::ffi::CStr;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
@@ -201,6 +211,7 @@ struct Counters {
     parse_failed: AtomicU64,
     bytes: AtomicU64,
     dumped: AtomicU64,
+    frame_exceptions: AtomicU64,
 }
 
 /// A persistence job for the waypoint writer thread.
@@ -421,6 +432,14 @@ pub struct OjbsAgent {
     /// Packet class -> is `im` (C17PacketCustomPayload), so the generic outbound breakpoint
     /// does not pay a `GetClassSignature` JVMTI call for every packet.
     payload_out_classes: Mutex<HashMap<usize, bool>>,
+    /// True once the Apollo `PlayerHandshakeMessage` was sent for the current join. Reset when
+    /// an outbound `MC|Brand` is processed (sent once per join). Atomic so no lock is held
+    /// across the JNI send call.
+    apollo_handshake_sent: AtomicBool,
+    /// Set after the first failed injected-payload send so a missing class/method logs once.
+    apollo_send_failure_logged: AtomicBool,
+    /// Lazy in-game Java helper state (`ave.h()V` frame hook).
+    render: Mutex<render::RenderState>,
 }
 
 impl Default for OjbsAgent {
@@ -434,6 +453,9 @@ impl Default for OjbsAgent {
             apollo_waypoints: Mutex::new(ApolloWaypoints::new()),
             apollo_sink: Mutex::new(None),
             payload_out_classes: Mutex::new(HashMap::new()),
+            apollo_handshake_sent: AtomicBool::new(false),
+            apollo_send_failure_logged: AtomicBool::new(false),
+            render: Mutex::new(render::RenderState::default()),
         }
     }
 }
@@ -593,6 +615,11 @@ impl OjbsAgent {
     }
 
     /// Handle an inbound custom payload packet (`gg`) at breakpoint on `bcy.a(Lgg;)V`.
+    ///
+    /// Payload sizes are bounded before any allocation: `lunar:apollo` by
+    /// `apollo::MAX_MESSAGE_BYTES`, `apollo:json` by `apollo_client::MAX_JSON_BYTES`, and a
+    /// server `REGISTER` list by `apollo_client::MAX_REGISTER_BYTES`. Unreadable payloads log
+    /// gracefully and never propagate an exception into the game.
     fn on_payload_in(&self, jvmti: &JvmtiRef<'_>, jni: &JniEnvRef<'_>, thread: jni::jthread) {
         unsafe {
             let Ok(packet) = jvmti.get_local_object(thread, 0, 1) else {
@@ -602,20 +629,51 @@ impl OjbsAgent {
                 return;
             }
             let cls = jni.get_object_class(packet);
-            let channel = read_string_field(jni, cls, packet, c"a").unwrap_or_else(|| "<null>".into());
+            let channel =
+                read_string_field(jni, cls, packet, c"a").unwrap_or_else(|| "<null>".into());
             let is_apollo = channel == apollo::CHANNEL;
-            let apollo_bytes = if is_apollo {
-                read_buffer_bytes(jni, cls, packet, c"b", c"Lem;")
+            let is_apollo_json = channel == apollo_client::JSON_CHANNEL;
+            let is_register = channel == apollo_client::REGISTER_CHANNEL;
+            let bytes = if is_apollo {
+                read_buffer_bytes(
+                    jni,
+                    cls,
+                    packet,
+                    c"b",
+                    c"Lem;",
+                    apollo::MAX_MESSAGE_BYTES,
+                )
+            } else if is_apollo_json {
+                read_buffer_bytes(
+                    jni,
+                    cls,
+                    packet,
+                    c"b",
+                    c"Lem;",
+                    apollo_client::MAX_JSON_BYTES,
+                )
+            } else if is_register {
+                read_buffer_bytes(
+                    jni,
+                    cls,
+                    packet,
+                    c"b",
+                    c"Lem;",
+                    apollo_client::MAX_REGISTER_BYTES,
+                )
             } else {
                 None
             };
-            let len = if is_apollo {
-                apollo_bytes.as_ref().map(|b| b.len())
-            } else {
-                read_buffer_len(jni, cls, packet, c"b", c"Lem;")
+            let len = match &bytes {
+                Some(b) => Some(b.len()),
+                None => read_buffer_len(jni, cls, packet, c"b", c"Lem;")
                     .filter(|n| *n >= 0)
-                    .map(|n| n as usize)
+                    .map(|n| n as usize),
             };
+            let net_handler = jvmti
+                .get_local_object(thread, 0, 0)
+                .ok()
+                .filter(|h| !h.is_null());
             jni.delete_local_ref(cls);
             jni.delete_local_ref(packet);
             let count = self
@@ -626,12 +684,12 @@ impl OjbsAgent {
                     state.payloads_in
                 })
                 .unwrap_or(0);
-            eprintln!(
-                "[ojbs-agent] payload-in #{count} channel={channel} bytes={}",
-                len.map(|b| b.to_string()).unwrap_or_else(|| "?".into())
-            );
+            let len_text = len
+                .map(|b| b.to_string())
+                .unwrap_or_else(|| "?".into());
+            eprintln!("[ojbs-agent] payload-in #{count} channel={channel} bytes={len_text}");
             if is_apollo {
-                match apollo_bytes {
+                match bytes {
                     Some(bytes) => match apollo::decode_any(&bytes) {
                         Ok(message) => {
                             eprintln!(
@@ -648,6 +706,45 @@ impl OjbsAgent {
                     },
                     None => eprintln!("[ojbs-agent] apollo payload unreadable"),
                 }
+            } else if is_apollo_json {
+                match &bytes {
+                    Some(raw) => {
+                        let ty = apollo_client::json_type(raw);
+                        eprintln!(
+                            "[ojbs-agent] payload-in #{count} apollo-json type={}",
+                            ty.as_deref().unwrap_or("<missing>")
+                        );
+                    }
+                    None => eprintln!(
+                        "[ojbs-agent] payload-in #{count} apollo-json unreadable (bytes={len_text})"
+                    ),
+                }
+            } else if is_register {
+                match &bytes {
+                    Some(raw) => {
+                        let channels = apollo_client::parse_register_channels(raw);
+                        let wants_apollo = apollo_client::register_mentions_apollo(raw);
+                        eprintln!(
+                            "[ojbs-agent] payload-in #{count} register channels=\"{}\" apollo={wants_apollo}",
+                            channels.join(",")
+                        );
+                        if wants_apollo && self.config().apollo_register {
+                            if let Some(handler) = net_handler {
+                                self.send_apollo_handshake(jni, handler);
+                            } else {
+                                eprintln!(
+                                    "[ojbs-agent] apollo: handshake skipped (no NetHandlerPlayClient)"
+                                );
+                            }
+                        }
+                    }
+                    None => eprintln!(
+                        "[ojbs-agent] payload-in #{count} register payload unreadable (bytes={len_text})"
+                    ),
+                }
+            }
+            if let Some(handler) = net_handler {
+                jni.delete_local_ref(handler);
             }
         }
     }
@@ -763,17 +860,82 @@ impl OjbsAgent {
                 "[ojbs-agent] payload-out #{count} channel={channel} bytes={}",
                 bytes.map(|b| b.to_string()).unwrap_or_else(|| "?".into())
             );
-            // The client sends `MC|Brand` once per join; register `lunar:apollo` right there so
-            // Apollo servers know they can send waypoint messages to us.
+            // The client sends `MC|Brand` once per join: register our Apollo channels and send
+            // the Apollo `PlayerHandshakeMessage` right there so Apollo servers see us as a
+            // Lunar-compatible client. The handshake latch resets for each join.
             if channel == "MC|Brand" && self.config().apollo_register {
                 if let Some(handler) = net_handler {
-                    send_apollo_register(jni, handler);
-                    jni.delete_local_ref(handler);
+                    self.apollo_handshake_sent.store(false, Ordering::SeqCst);
+                    self.send_apollo_register(jni, handler);
+                    self.send_apollo_handshake(jni, handler);
                 } else {
                     eprintln!("[ojbs-agent] apollo: REGISTER skipped (no NetHandlerPlayClient)");
                 }
             }
+            if let Some(handler) = net_handler {
+                jni.delete_local_ref(handler);
+            }
         }
+    }
+
+    /// Injected send failure is logged once (a missing class/method in some environment keeps
+    /// the game running silently after that).
+    fn send_custom_payload(
+        &self,
+        jni: &JniEnvRef<'_>,
+        net_handler: jni::jobject,
+        channel: &str,
+        payload: &[u8],
+    ) -> bool {
+        match unsafe { send_custom_payload_raw(jni, net_handler, channel, payload) } {
+            Ok(()) => true,
+            Err(reason) => {
+                if !self.apollo_send_failure_logged.swap(true, Ordering::SeqCst) {
+                    eprintln!(
+                        "[ojbs-agent] apollo: send {channel} failed: {reason} (further send failures silenced)"
+                    );
+                }
+                false
+            }
+        }
+    }
+
+    /// Send `C17PacketCustomPayload("REGISTER", lunar:apollo\0apollo:json\0lunarclient:pm)`.
+    fn send_apollo_register(&self, jni: &JniEnvRef<'_>, net_handler: jni::jobject) -> bool {
+        let payload = apollo_client::register_payload();
+        let ok = self.send_custom_payload(
+            jni,
+            net_handler,
+            apollo_client::REGISTER_CHANNEL,
+            &payload,
+        );
+        if ok {
+            eprintln!(
+                "[ojbs-agent] apollo: sent REGISTER {}",
+                apollo_client::REGISTER_PAYLOAD.replace('\0', "\\0")
+            );
+        }
+        ok
+    }
+
+    /// Send `Any.pack(PlayerHandshakeMessage)` on `lunar:apollo`, at most once per join.
+    /// The atomic latch is taken before any JNI call so no lock is held across JNI and a
+    /// re-entrant payload event cannot double-send.
+    fn send_apollo_handshake(&self, jni: &JniEnvRef<'_>, net_handler: jni::jobject) -> bool {
+        if self.apollo_handshake_sent.swap(true, Ordering::SeqCst) {
+            return false;
+        }
+        let payload = apollo_client::player_handshake_any();
+        let ok = self.send_custom_payload(jni, net_handler, apollo_client::CHANNEL, &payload);
+        if ok {
+            eprintln!(
+                "[ojbs-agent] apollo: sent PlayerHandshakeMessage channel={} type={} bytes={}",
+                apollo_client::CHANNEL,
+                apollo_client::PLAYER_HANDSHAKE_TYPE,
+                payload.len()
+            );
+        }
+        ok
     }
 
     /// Tick probe at breakpoint on `ave.s()V`. With `state=<file>` configured, every second
@@ -801,6 +963,50 @@ impl OjbsAgent {
             if self.config().state.is_some() && count % 2 == 0 {
                 let snapshot = read_game_state(_jvmti, jni, this);
                 self.queue_state(snapshot);
+            }
+            jni.delete_local_ref(this);
+        }
+    }
+
+    /// Per-frame render helper at breakpoint on `ave.h()V` (`updateDisplay`, after world +
+    /// vanilla HUD + current screen render, immediately before `Display.update()`). On the
+    /// first frame this lazily defines `ojbs.ingame.Boot` and initializes the embedded Java 8
+    /// helper (`java/ojbs-helper`), then calls `Boot.onFrame(ave)` every frame. The helper
+    /// draws the HUD and opens its `axu` menu on RSHIFT; it never throws (and this wrapper
+    /// clears any JNI exception as belt-and-braces).
+    fn on_frame(&self, jvmti: &JvmtiRef<'_>, jni: &JniEnvRef<'_>, thread: jni::jthread) {
+        unsafe {
+            let Ok(this) = jvmti.get_local_object(thread, 0, 0) else {
+                return;
+            };
+            if this.is_null() {
+                return;
+            }
+            let helper = {
+                let Ok(mut state) = self.render.lock() else {
+                    jni.delete_local_ref(this);
+                    return;
+                };
+                if !state.attempted {
+                    state.attempted = true;
+                    state.helper = render::init_helper(jni);
+                    if state.helper.is_some() {
+                        eprintln!("[ojbs-agent] frame helper ready (ave.h()V -> OjbsHelper.onFrame)");
+                    } else {
+                        eprintln!("[ojbs-agent] frame helper init failed; frame hook disabled");
+                    }
+                }
+                state.helper.as_ref().map(|h| (h.boot(), h.on_frame()))
+            };
+            if let Some((boot, on_frame)) = helper {
+                jni.call_static_void_method(boot, on_frame, &[jni::jvalue { l: this }]);
+                if jni.exception_check() {
+                    jni.exception_clear();
+                    let n = self.counters.frame_exceptions.fetch_add(1, Ordering::Relaxed);
+                    if n == 0 || n % 600 == 0 {
+                        eprintln!("[ojbs-agent] frame helper threw a JNI exception (#{})", n + 1);
+                    }
+                }
             }
             jni.delete_local_ref(this);
         }
@@ -854,10 +1060,11 @@ impl OjbsAgent {
 /// Field map (verified against the 1.8.9 obfuscated jar):
 /// - `ave.ao` static int — debug FPS counter (`%d fps` debug string)
 /// - `ave.Q` `bde` — current server data: `b` = server IP, `e` = ping in ms
-/// - `ave.h` `bew` — the local player; `pk` fields `p/q/r` doubles = x/y/z, `y/z` floats =
-///   yaw/pitch; `pr.bn()F` = health; `wn.bB/bC/bD` = xp level/total/progress; `wn.bY()F` =
-///   armor fraction; `wn.cl()Lxg;` = FoodStats (`xg.a` food, `xg.b` saturation); `pr.bl()`
-///   returns the active `pf` potion effects (`a/b/c` = id/duration/amplifier)
+/// - `ave.h` `bew` — the local player; `pk` fields `s/t/u` doubles = live x/y/z (current
+///   `posX/Y/Z`; `p/q/r` is the previous-tick copy), `y/z` floats = yaw/pitch; `pr.bn()F` =
+///   health; `wn.bB/bC/bD` = xp level/total/progress; `wn.bY()F` = armor fraction;
+///   `wn.cl()Lxg;` = FoodStats (`xg.a` food, `xg.b` saturation); `pr.bl()` returns the active
+///   `pf` potion effects (`a/b/c` = id/duration/amplifier)
 /// - `ave.f` `bdb` — the world; `adm.t` `anm` = world provider, `anm.q()I` = dimension id;
 ///   `adm.x` `ato` = world info, `ato.k()String` = world name, `ato.g()J` = total world time
 ///   (ticks, 24000 per day → 1-based `day`)
@@ -917,13 +1124,15 @@ unsafe fn read_game_state(
             clear_exc(jni);
             if !player.is_null() {
                 let pcls = jni.get_object_class(player);
-                if let Some(f) = jni.get_field_id_cstr(pcls, c"p", c"D") {
+                // Live position (`Entity.posX/Y/Z` = `pk.s/t/u`); `p/q/r` is the previous-tick
+                // copy and lags one tick behind.
+                if let Some(f) = jni.get_field_id_cstr(pcls, c"s", c"D") {
                     state.x = jni.get_double_field(player, f);
                 }
-                if let Some(f) = jni.get_field_id_cstr(pcls, c"q", c"D") {
+                if let Some(f) = jni.get_field_id_cstr(pcls, c"t", c"D") {
                     state.y = jni.get_double_field(player, f);
                 }
-                if let Some(f) = jni.get_field_id_cstr(pcls, c"r", c"D") {
+                if let Some(f) = jni.get_field_id_cstr(pcls, c"u", c"D") {
                     state.z = jni.get_double_field(player, f);
                 }
                 if let Some(f) = jni.get_field_id_cstr(pcls, c"y", c"F") {
@@ -1198,16 +1407,24 @@ unsafe fn read_string_field(
 
 /// Read an `em` (PacketBuffer) field's readable bytes without disturbing its reader index:
 /// `getBytes(readerIndex(), byte[])` (Netty ByteBuf, non-consuming). Refuses buffers larger
-/// than the Apollo frame cap. All local references created here are released.
+/// than `max_bytes` before allocating anything, so a bogus length from game memory can never
+/// become an unbounded allocation. All local references created here are released.
 unsafe fn read_buffer_bytes(
     jni: &JniEnvRef<'_>,
     cls: jni::jclass,
     obj: jni::jobject,
     field: &CStr,
     descriptor: &CStr,
+    max_bytes: usize,
 ) -> Option<Vec<u8>> {
     unsafe {
-        let fid = jni.get_field_id_cstr(cls, field, descriptor)?;
+        let fid = match jni.get_field_id_cstr(cls, field, descriptor) {
+            Some(fid) => fid,
+            None => {
+                clear_exc(jni);
+                return None;
+            }
+        };
         let buf = jni.get_object_field(obj, fid);
         if jni.exception_check() {
             clear_exc(jni);
@@ -1225,7 +1442,7 @@ unsafe fn read_buffer_bytes(
             if jni.exception_check() {
                 return None;
             }
-            if len <= 0 || len as usize > apollo::MAX_MESSAGE_BYTES {
+            if len <= 0 || len as usize > max_bytes {
                 return None;
             }
             let idx_mid = jni.get_method_id_cstr(buf_cls, c"readerIndex", c"()I")?;
@@ -1271,91 +1488,110 @@ unsafe fn read_buffer_bytes(
     }
 }
 
-/// Send `C17PacketCustomPayload("REGISTER", <lunar:apollo>)` through the client's
-/// `NetHandlerPlayClient.addToSendQueue` (`bcy.a(ff)`) from inside the breakpoint on the
-/// outbound `MC|Brand` packet, so the server sees our channel registration on join.
+/// Send `C17PacketCustomPayload(channel, payload)` through the client's
+/// `NetHandlerPlayClient.addToSendQueue` (`bcy.a(ff)`).
 ///
 /// Constructs the packet exactly like the game would: `Unpooled.wrappedBuffer(byte[])` →
-/// `em(ByteBuf)` → `im(String, em)` → `bcy.a(ff)`. Returns `false` (and logs) if any class
-/// or constructor is missing; never throws into the game.
-unsafe fn send_apollo_register(jni: &JniEnvRef<'_>, net_handler: jni::jobject) -> bool {
+/// `em(ByteBuf)` → `im(String, em)` → `bcy.a(ff)`. Every local reference created here is
+/// released (in reverse order) and any pending JVM exception is cleared before returning, so a
+/// missing class/method degrades to an `Err(reason)` and never throws into the game.
+unsafe fn send_custom_payload_raw(
+    jni: &JniEnvRef<'_>,
+    net_handler: jni::jobject,
+    channel: &str,
+    payload: &[u8],
+) -> Result<(), &'static str> {
     unsafe {
         if net_handler.is_null() {
-            return false;
+            return Err("no NetHandlerPlayClient");
         }
         let mut refs: Vec<jni::jobject> = Vec::new();
-        let result = (|| -> Option<()> {
-            let payload = apollo::CHANNEL.as_bytes();
-            let arr = jni.new_byte_array(payload.len() as jni::jsize)?;
+        let result = (|| -> Result<(), &'static str> {
+            let arr = jni
+                .new_byte_array(payload.len() as jni::jsize)
+                .ok_or("NewByteArray failed")?;
             refs.push(arr as jni::jobject);
             let bytes: Vec<jni::jbyte> = payload.iter().map(|&b| b as i8).collect();
-            jni.set_byte_array_region(arr, 0, bytes.len() as jni::jsize, &bytes);
-            if jni.exception_check() {
-                return None;
+            if !bytes.is_empty() {
+                jni.set_byte_array_region(arr, 0, bytes.len() as jni::jsize, &bytes);
+                if jni.exception_check() {
+                    return Err("SetByteArrayRegion threw");
+                }
             }
-            let unpooled = jni.find_class_cstr(c"io/netty/buffer/Unpooled")?;
+            let unpooled = jni
+                .find_class_cstr(c"io/netty/buffer/Unpooled")
+                .ok_or("class io/netty/buffer/Unpooled not found")?;
             refs.push(unpooled);
-            let wrap = jni.get_static_method_id_cstr(
-                unpooled,
-                c"wrappedBuffer",
-                c"([B)Lio/netty/buffer/ByteBuf;",
-            )?;
+            let wrap = jni
+                .get_static_method_id_cstr(
+                    unpooled,
+                    c"wrappedBuffer",
+                    c"([B)Lio/netty/buffer/ByteBuf;",
+                )
+                .ok_or("Unpooled.wrappedBuffer([B) not found")?;
             let buf = jni.call_static_object_method(
                 unpooled,
                 wrap,
                 &[jni::jvalue { l: arr as jni::jobject }],
             );
             if buf.is_null() || jni.exception_check() {
-                clear_exc(jni);
-                return None;
+                return Err("Unpooled.wrappedBuffer threw");
             }
             refs.push(buf);
-            let em_cls = jni.find_class_cstr(c"em")?;
+            let em_cls = jni.find_class_cstr(c"em").ok_or("class em not found")?;
             refs.push(em_cls);
-            let em_ctor =
-                jni.get_method_id_cstr(em_cls, c"<init>", c"(Lio/netty/buffer/ByteBuf;)V")?;
-            let em = jni.new_object(em_cls, em_ctor, &[jni::jvalue { l: buf }])?;
-            refs.push(em);
-            let im_cls = jni.find_class_cstr(c"im")?;
-            refs.push(im_cls);
-            let im_ctor =
-                jni.get_method_id_cstr(im_cls, c"<init>", c"(Ljava/lang/String;Lem;)V")?;
-            let channel = jni.new_string_utf("REGISTER")?;
-            refs.push(channel as jni::jobject);
-            let pkt = jni.new_object(
-                im_cls,
-                im_ctor,
-                &[
-                    jni::jvalue { l: channel as jni::jobject },
-                    jni::jvalue { l: em },
-                ],
-            )?;
-            refs.push(pkt);
+            let em_ctor = jni
+                .get_method_id_cstr(em_cls, c"<init>", c"(Lio/netty/buffer/ByteBuf;)V")
+                .ok_or("em.<init>(ByteBuf) not found")?;
+            let em = jni
+                .new_object(em_cls, em_ctor, &[jni::jvalue { l: buf }])
+                .ok_or("em.<init>(ByteBuf) threw")?;
             if jni.exception_check() {
-                clear_exc(jni);
-                return None;
+                return Err("em.<init>(ByteBuf) threw");
             }
+            refs.push(em);
+            let im_cls = jni.find_class_cstr(c"im").ok_or("class im not found")?;
+            refs.push(im_cls);
+            let im_ctor = jni
+                .get_method_id_cstr(im_cls, c"<init>", c"(Ljava/lang/String;Lem;)V")
+                .ok_or("im.<init>(String, em) not found")?;
+            let channel_str = jni.new_string_utf(channel).ok_or("NewStringUTF failed")?;
+            refs.push(channel_str as jni::jobject);
+            let pkt = jni
+                .new_object(
+                    im_cls,
+                    im_ctor,
+                    &[
+                        jni::jvalue { l: channel_str as jni::jobject },
+                        jni::jvalue { l: em },
+                    ],
+                )
+                .ok_or("im.<init>(String, em) threw")?;
+            if jni.exception_check() {
+                return Err("im.<init>(String, em) threw");
+            }
+            refs.push(pkt);
             let nh_cls = jni.get_object_class(net_handler);
+            if nh_cls.is_null() {
+                return Err("NetHandlerPlayClient class unavailable");
+            }
             refs.push(nh_cls);
-            let send = jni.get_method_id_cstr(nh_cls, c"a", c"(Lff;)V")?;
+            let send = jni
+                .get_method_id_cstr(nh_cls, c"a", c"(Lff;)V")
+                .ok_or("NetHandlerPlayClient.a(Lff;)V not found")?;
             jni.call_void_method(net_handler, send, &[jni::jvalue { l: pkt }]);
             if jni.exception_check() {
-                clear_exc(jni);
-                return None;
+                return Err("NetHandlerPlayClient.a(Lff;)V threw");
             }
-            Some(())
+            Ok(())
         })();
         for r in refs.into_iter().rev() {
             jni.delete_local_ref(r);
         }
-        if result.is_some() {
-            eprintln!("[ojbs-agent] apollo: sent REGISTER {}", apollo::CHANNEL);
-            true
-        } else {
+        if result.is_err() {
             clear_exc(jni);
-            eprintln!("[ojbs-agent] apollo: REGISTER send failed");
-            false
         }
+        result
     }
 }
 
@@ -1515,6 +1751,9 @@ impl Agent for OjbsAgent {
                 if config.hooks.tick {
                     self.arm(jvmti, jni, class, c"s", c"()V", HookKind::Tick);
                 }
+                if config.hooks.frame {
+                    self.arm(jvmti, jni, class, c"h", c"()V", HookKind::Frame);
+                }
             }
             _ => {}
         }
@@ -1540,6 +1779,7 @@ impl Agent for OjbsAgent {
             HookKind::PayloadIn => self.on_payload_in(jvmti, jni, thread),
             HookKind::PayloadOut => self.on_payload_out(jvmti, jni, thread),
             HookKind::Tick => self.on_tick(jvmti, jni, thread),
+            HookKind::Frame => self.on_frame(jvmti, jni, thread),
         }
     }
 

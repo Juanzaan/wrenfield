@@ -9,6 +9,8 @@
 
 pub mod assets;
 pub mod download;
+#[cfg(windows)]
+pub mod gui;
 pub mod jre;
 pub mod launch;
 pub mod natives;

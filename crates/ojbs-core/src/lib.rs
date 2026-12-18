@@ -6,6 +6,7 @@
 pub mod apollo;
 pub mod clock;
 pub mod config;
+pub mod cosmetics;
 pub mod game_state;
 pub mod input;
 pub mod keys;

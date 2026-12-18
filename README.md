@@ -27,12 +27,15 @@ class parser/disassembler used for protocol research and the launcher's native e
 
 | Crate | Binary | What it is |
 |---|---|---|
-| `crates/ojbs-core` | library | Platform-free core: module registry, JSON config (BOM-tolerant, deep-merge, atomic save), CPS/input tracker, key-name → virtual-key table, clock formatting. |
+| `crates/ojbs-core` | library | Platform-free core: module registry, JSON config (BOM-tolerant, deep-merge, atomic save), CPS/input tracker, key-name → virtual-key table, clock formatting, Apollo protobuf codec (official BSR schemas + fixtures), Route A cosmetics metadata/catalog/asset resolution. |
 | `crates/ojbs-hud` | `ojbs-hud` | Windows external overlay: layered, click-through, top-most window tracking the Minecraft/Lunar client area; software-rendered HUD (watermark, clock, CPS, keystrokes); global hotkeys. |
 | `crates/ojbs-accounts` | `ojbs-accounts` | Account importer/switcher: Netscape cookie jars, Localts tokens, Microsoft refresh tokens, Minecraft JWTs, `mcToken` JSON; official auth flows; local account store; Lunar Client `accounts.json` interop. |
 | `crates/ojbs-decomp` | `ojbs-decomp` | JVM class-file parser, 202-opcode disassembler, JSON / Rust emitter and jar reader (pure Rust). Used to inspect jars and by the launcher's native extraction. |
-| `crates/ojbs-launch` | `ojbs-launch` | Rust launcher for real Minecraft 1.8.9: version manifest rules, library resolution and download, native extraction, asset index/objects, log4j config, Lunar account pickup, `-agentpath:` passthrough, spawn. |
-| `crates/ojbs-agent` | `ojbs_agent.dll` | Native JVMTI/JNI agent loaded into the 1.8.9 JVM with `-agentpath:`. Hooks class loading, logs/dumps and parses classes with `ojbs-decomp`; the patch point for runtime hooks and Lunar-style modules. |
+| `crates/ojbs-launch` | `ojbs-launch`, `ojbs-launch-gui` | Rust launcher for real Minecraft 1.8.9: version manifest rules, library resolution and download, native extraction, asset index/objects, log4j config, Lunar account pickup, `-agentpath:` passthrough, spawn. `ojbs-launch-gui` is the pure-Win32 GUI shell (Home/Settings/rail + config; Day 1–2 slice). |
+| `crates/ojbs-cosmetics` | `ojbs-cosmetics` | Route A cosmetics: public `GET /v1/user/{uuid}/appearance` client (no auth, 60 s cache, 429 backoff), cache refresh, local catalogue/asset resolution CLI. |
+| `crates/ojbs-agent` | `ojbs_agent.dll` | Native JVMTI/JNI agent loaded into the 1.8.9 JVM with `-agentpath:`. Hooks class loading, logs/dumps and parses classes with `ojbs-decomp`; runtime breakpoints for chat/payload/tick/`ave.h()` frame hook; Apollo `lunar:apollo` decode + `REGISTER`/`PlayerHandshakeMessage`; embeds the Java 8 in-game helper. |
+
+Also: `java/ojbs-helper/` (default-package Java 8 helper: `OjbsHelper.onFrame` HUD paint, `OjbsScreen` `axu` menu shell, `ojbs.ingame.Boot` loader shim, compiled major-52 classes under `out/`), and `research/` (team dossiers: protocol/cosmetics, render architecture, official Apollo protos + fixtures, launcher UX, lead synthesis).
 
 ## Build and test
 
@@ -45,11 +48,12 @@ cargo test --workspace
 ```
 
 Binaries land in `target\release\ojbs-hud.exe`, `target\release\ojbs-accounts.exe`,
-`target\release\ojbs-launch.exe`, `target\release\ojbs-decomp.exe` and
+`target\release\ojbs-launch.exe`, `target\release\ojbs-launch-gui.exe`,
+`target\release\ojbs-cosmetics.exe`, `target\release\ojbs-decomp.exe` and
 `target\release\ojbs_agent.dll`.
 
-Test status at the time of writing: 166 tests pass (52 `ojbs-accounts`, 40 `ojbs-core`,
-17 `ojbs-decomp`, 15 `ojbs-hud`, 29 `ojbs-launch`, 13 `ojbs-agent`). Live-network auth code is
+Test status at the time of writing: 252 tests pass (52 `ojbs-accounts`, 88 `ojbs-core`,
+8 `ojbs-cosmetics`, 17 `ojbs-decomp`, 15 `ojbs-hud`, 48 `ojbs-launch`, 24 `ojbs-agent`). Live-network auth code is
 exercised only through unit tests for response parsing plus a negative test (synthetic token →
 clean error); no real account tokens were rotated during development. The launcher, the agent and
 the runtime hooks were smoke-tested against the real 1.8.9 jar and a default-package hook harness
@@ -256,6 +260,36 @@ active marker.
 
 ---
 
+## `ojbs-cosmetics` — Route A cosmetics (public appearance + local assets)
+
+Route A (see `research/00-lead-synthesis.md`): the public endpoint
+`GET https://api.lunarclientprod.com/v1/user/{uuid}/appearance` needs **no auth**, is cached
+60 s on Lunar's side and rate-limited per IP (HTTP 429 `RATE_LIMITED`). It returns rank, badge,
+logo/Plus colors and the **equipped** cosmetics (`id, name, category, imageUrl`) for any
+Minecraft UUID — including your own UUID, which is why only your own cosmetics show in
+singleplayer. It does not return cosmetic options, owned lists, emotes or sprays, and nothing
+here touches Lunar's authenticated account WebSocket.
+
+```powershell
+.\target\release\ojbs-cosmetics.exe catalog                  # local catalogue: 5866 entries, 1518 GeckoLib, cached assets
+.\target\release\ojbs-cosmetics.exe fetch <uuid>             # live public lookup + local catalog/asset resolution
+.\target\release\ojbs-cosmetics.exe refresh <uuid>...        # refresh %APPDATA%\ojbs\appearance-cache.json
+.\target\release\ojbs-cosmetics.exe cache <uuid>...          # read cache, no network
+```
+
+- `ojbs-core::cosmetics`: `CosmeticsUser`/`AppearanceResponse` parsing (tolerant), canonical
+  UUID normalization, `AppearanceCache` (60 s TTL, negative cache for `{"user": null}`, 429
+  backoff, atomic save), `CosmeticCatalog` for Lunar's local `cosmetics.json`
+  (`textures/assets/lunar/cosmetics.json`), and safe `lunar:` resource path resolution against
+  `jit/assets/lunar-jit` then `textures/assets/lunar` (rejects traversal / foreign namespaces).
+- `ojbs-cosmetics`: ureq client (`fetch_outcome`), pure batch refresh (`refresh_many`) and CLI.
+- Live probe on this machine (2026-12-17): `3a870b6c-7b93-40e7-acb4-26f566360637` →
+  `ThatKawaiiSam`, rank Developer, badge Trophy, 6 equipped cosmetics resolved through the local
+  catalogue (cloak/bodywear image + pet/aura/companion GeckoLib). Local cache holds 267 of 5866
+  catalog assets; the rest are JIT-pulled by Lunar on demand.
+- Asset files from Lunar's install are read from the user's own local copy; never bundle them
+  into our installer (own original assets are the clean release path).
+
 ## `ojbs-launch` — Rust launcher for Minecraft 1.8.9
 
 ```powershell
@@ -291,6 +325,13 @@ active marker.
   appended to the game arguments (1.8.9 `Main` accepts them). `plan` prints `heap` and `window`
   lines with the resolved values.
 - `plan` prints the resolved command without spawning; `launch` spawns and waits.
+- `ojbs-launch-gui.exe` (bin `ojbs-launch-gui`) is the pure-Win32 (cached `windows 0.58`, no new
+  crates) launcher shell from the Day 1–2 slice: 1120×720 DIP dark window, DPI-aware,
+  double-buffered GDI, left rail (Home / Profiles / Servers / Logs / Settings bottom), Home
+  launch card + status strip, Settings with memory ±256 MB and folder shortcuts, persisted
+  `%APPDATA%\ojbs\launcher.json` (Lunar `settings\launcher.json` read-only defaults; Lunar
+  files never written). Day 3–4 wiring (launch worker/piped logs, accounts drawer, Profiles,
+  Servers) is still pending.
 
 ## `ojbs-agent` — native JVMTI/JNI agent (v0.1)
 
@@ -304,12 +345,14 @@ active marker.
 | `log=classes\|all\|off` | `classes` logs every inspected class; `all` also lists methods; `off` silences. |
 | `methods` | Print method names/descriptors for shown classes. |
 | `dump=<dir>` | Write raw bytes of inspected classes to `<dir>/<internal/name>.class`. |
-| `hooks=chat\|payload\|send\|tick` | Runtime breakpoint hooks to arm (default `chat\|payload\|send`; `all` adds `tick`; `none` disables). `\|` and `+` separate names because `,` separates agent options. |
+| `hooks=chat\|payload\|send\|tick\|frame` | Runtime breakpoint hooks to arm (default `chat\|payload\|send`; `all` adds `tick` + `frame`; `none` disables). `frame` (aliases `render`/`hud`) arms `ave.h()V` and loads the embedded Java 8 helper (HUD paint + RSHIFT `OjbsScreen` menu). `\|` and `+` separate names because `,` separates agent options. |
 | `waypoints=<file>` | Persist chat-derived coordinate triples into a Lunar-format `waypoints.json` (format 44, core 4). Loads once, de-duplicates within 1 block, saves atomically off the game thread. |
 | `server=<key>` | Server key for stored waypoints (default `mp:unknown`, e.g. `mp:astralmc.cc`). |
 | `world=<name>` | World key for stored waypoints (default `world`). |
 | `dimension=<i32>` | Dimension stored on chat waypoints (default `0`; nether `-1`, end `1`). |
 | `state=<file>` | Write a live `GameState` JSON snapshot every ~100 ms (atomic rename) from the tick hook; arms `tick` automatically. Fields: `in_game, x, y, z, yaw, pitch, dimension, health, food, saturation, xp_level, xp_total, xp_progress, armor, effects[{id,duration,amplifier}], fps, ping, server, world, day, memory_used_mb, memory_total_mb, updated_ms`. |
+| `apollo=<file>` | Write the live Apollo server-waypoint snapshot (`ApolloWaypoints`: Display/Show/Hide/Remove/Reset over `lunar:apollo`) atomically whenever a message changes it. |
+| `register=off` | Disable sending `REGISTER lunar:apollo\0apollo:json\0lunarclient:pm` + `PlayerHandshakeMessage` on join (outbound `MC\|Brand` or server `REGISTER`) (default on). |
 
 The class-file-load hook parses each inspected class with `ojbs-decomp` and counts
 seen/inspected/parsed/failed/dumped; `VMInit`/`VMDeath`/unload are logged.
@@ -322,9 +365,10 @@ using local-variable access to read `this`/arguments:
 | Target | Hook | What is logged |
 |---|---|---|
 | `bcy.a(Lfy;)V` | chat | `chat #n type=<byte>: <unformatted text>`; coordinate triples (`X: n, Y: n, Z: n`, `n, n, n`, `[n, n, n]`, decimals allowed) become `waypoint: x=.., y=.., z=.. (from chat)` — the `/f rally` path (Lunar matches chat text, no plugin channel). |
-| `bcy.a(Lgg;)V` | payload-in | `payload-in #n channel=<name> bytes=<readableBytes>` (custom payload packets like `MC\|Brand`, `lunar:apollo`). |
-| `bcy.a(Lff;)V` | outbound | when runtime class is `im` (C17 custom payload): `payload-out #n channel=<name> bytes=<n>` (e.g. `REGISTER`). |
-| `ave.s()V` | tick | `tick #n` every 20 ticks; with `state=<file>` also reads `ave.ao` (fps), `ave.Q` (server IP + ping), `ave.h` player `p/q/r` pos, `y/z` yaw/pitch, `bn()` health, `bB/bC/bD` XP level/total/progress, `bY()` armor fraction, `cl()` FoodStats (`xg.a`/`xg.b`), `bl()` active `pf` potion effects (`a/b/c` = id/duration/amplifier), `ave.f` world dimension (`provider.q()`) and world name (`WorldInfo.k()`) and total world time (`WorldInfo.g()` → `day`), and `java.lang.Runtime` heap (`totalMemory`/`freeMemory`/`maxMemory` → `memory_used_mb`/`memory_total_mb`), then hands the snapshot to a background writer thread. |
+| `bcy.a(Lgg;)V` | payload-in | `payload-in #n channel=<name> bytes=<readableBytes>`; `lunar:apollo` bytes are decoded (Apollo `Any` waypoint messages applied, snapshot written when `apollo=<file>`); `apollo:json` logs `apollo-json type=<@type>`; inbound `REGISTER` lists containing `lunar:apollo`/`apollo:json`/`lunarclient:pm` trigger the handshake once per join. |
+| `bcy.a(Lff;)V` | outbound | when runtime class is `im` (C17 custom payload): `payload-out #n channel=<name> bytes=<n>`; on `MC\|Brand` (once per join) injects `REGISTER` with NUL-separated `lunar:apollo\0apollo:json\0lunarclient:pm` then `PlayerHandshakeMessage` on `lunar:apollo` (byte-identical to real `lunar.jar` protobuf output). |
+| `ave.s()V` | tick | `tick #n` every 20 ticks; with `state=<file>` also reads `ave.ao` (fps), `ave.Q` (server IP + ping), `ave.h` player live `s/t/u` pos, `y/z` yaw/pitch, `bn()` health, `bB/bC/bD` XP level/total/progress, `bY()` armor fraction, `cl()` FoodStats (`xg.a`/`xg.b`), `bl()` active `pf` potion effects (`a/b/c` = id/duration/amplifier), `ave.f` world dimension (`provider.q()`) and world name (`WorldInfo.k()`) and total world time (`WorldInfo.g()` → `day`), and `java.lang.Runtime` heap (`totalMemory`/`freeMemory`/`maxMemory` → `memory_used_mb`/`memory_total_mb`), then hands the snapshot to a background writer thread. |
+| `ave.h()V` | frame (`hooks=frame`) | Once per frame after world + vanilla HUD + current screen render and before `Display.update()`. First hit defines `ojbs.ingame.Boot` (+ `Boot$ByteLoader`) and `Boot.init`s the embedded `OjbsHelper`/`OjbsScreen` (Java 8, major 52) in a dedicated child loader; every hit calls `Boot.onFrame(ave)` (HUD top-left watermark/FPS + RSHIFT `OjbsScreen` menu shell). Exception-safe; harness-verified class loading + reflection path, live game visual check pending. |
 
 Capability or event setup failures log which feature is disabled and let the VM start
 (`running degraded: ...`); only a missing JVMTI environment aborts `Agent_OnLoad`.

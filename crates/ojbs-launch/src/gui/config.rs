@@ -1,0 +1,504 @@
+﻿//! Launcher GUI configuration: `%APPDATA%\ojbs\launcher.json` (report Â§4.7).
+//!
+//! First run seeds `memoryMb` and `gameDir` from Lunar's `settings\launcher.json` (read-only,
+//! via [`crate::profile::load`]). Lunar files are never written from here. Saves are atomic:
+//! write `<name>.tmp`, `sync_all`, rename over the destination.
+
+use std::fs::{self, File};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::profile::{self, LunarLauncherSettings};
+
+pub const CONFIG_VERSION: u32 = 1;
+pub const MEMORY_MIN_MB: u32 = 512;
+pub const MEMORY_MAX_MB: u32 = 65536;
+pub const MEMORY_STEP_MB: u32 = 256;
+pub const DEFAULT_MEMORY_MB: u32 = 2048;
+pub const WINDOW_MIN_W: u32 = 940;
+pub const WINDOW_MIN_H: u32 = 620;
+pub const WINDOW_MAX_W: u32 = 3840;
+pub const WINDOW_MAX_H: u32 = 2160;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ResolutionConfig {
+    /// 0 = leave the game default.
+    pub width: u32,
+    pub height: u32,
+    pub fullscreen: bool,
+    pub apply: bool,
+}
+
+impl Default for ResolutionConfig {
+    fn default() -> Self {
+        Self {
+            width: 0,
+            height: 0,
+            fullscreen: false,
+            apply: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct AccountConfig {
+    /// `lunar` or `offline`.
+    pub mode: String,
+    pub query: String,
+    pub offline_name: String,
+}
+
+impl Default for AccountConfig {
+    fn default() -> Self {
+        Self {
+            mode: "lunar".to_string(),
+            query: String::new(),
+            offline_name: "Player".to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct JavaConfig {
+    pub path: String,
+    pub auto_download: bool,
+    pub extra_args: Vec<String>,
+    pub agent_enabled: bool,
+    pub agent_dll: String,
+    pub agent_options: String,
+}
+
+impl Default for JavaConfig {
+    fn default() -> Self {
+        Self {
+            path: String::new(),
+            auto_download: true,
+            extra_args: Vec::new(),
+            agent_enabled: true,
+            agent_dll: String::new(),
+            agent_options: "hooks=chat|payload|send".to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WindowConfig {
+    pub width: u32,
+    pub height: u32,
+}
+
+impl Default for WindowConfig {
+    fn default() -> Self {
+        Self {
+            width: 1120,
+            height: 720,
+        }
+    }
+}
+
+/// Full GUI configuration document. Unknown keys are rejected on purpose? No: serde ignores
+/// unknown keys by default, so a newer launcher's file still loads on an older build.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct GuiConfig {
+    pub version: u32,
+    pub profile_name: String,
+    pub version_id: String,
+    pub memory_mb: u32,
+    pub resolution: ResolutionConfig,
+    pub game_dir: String,
+    pub assets_mode: String,
+    pub account: AccountConfig,
+    pub java: JavaConfig,
+    pub after_launch: String,
+    pub auto_update: bool,
+    pub update_channel: String,
+    pub mirror_to_lunar: bool,
+    pub window: WindowConfig,
+}
+
+impl Default for GuiConfig {
+    fn default() -> Self {
+        Self {
+            version: CONFIG_VERSION,
+            profile_name: "Default".to_string(),
+            version_id: "1.8.9".to_string(),
+            memory_mb: DEFAULT_MEMORY_MB,
+            resolution: ResolutionConfig::default(),
+            game_dir: String::new(),
+            assets_mode: "default".to_string(),
+            account: AccountConfig::default(),
+            java: JavaConfig::default(),
+            after_launch: "hide".to_string(),
+            auto_update: true,
+            update_channel: "stable".to_string(),
+            mirror_to_lunar: false,
+            window: WindowConfig::default(),
+        }
+    }
+}
+
+impl GuiConfig {
+    /// Built-in defaults with `memoryMb` / `gameDir` seeded from Lunar's launcher settings.
+    pub fn defaults_from(lunar: &LunarLauncherSettings) -> Self {
+        let mut cfg = Self::default();
+        if let Some(mb) = lunar.allocated_memory_mb {
+            cfg.memory_mb = mb;
+        }
+        if let Some(dir) = &lunar.game_directory {
+            cfg.game_dir = dir.to_string_lossy().into_owned();
+        }
+        cfg.sanitize();
+        cfg
+    }
+
+    /// Load our own config, or seed defaults from `lunar_settings_path` when it is missing or
+    /// unreadable. Reading never creates or modifies any file.
+    pub fn load(own_path: &Path, lunar_settings_path: &Path) -> Self {
+        if let Ok(bytes) = fs::read(own_path) {
+            if let Ok(mut cfg) = serde_json::from_slice::<GuiConfig>(&bytes) {
+                cfg.sanitize();
+                return cfg;
+            }
+        }
+        let lunar = profile::load(lunar_settings_path);
+        Self::defaults_from(&lunar)
+    }
+
+    /// Clamp user-editable values into supported ranges.
+    pub fn sanitize(&mut self) {
+        self.version = CONFIG_VERSION;
+        self.memory_mb = self.memory_mb.clamp(MEMORY_MIN_MB, MEMORY_MAX_MB);
+        self.window.width = self.window.width.clamp(WINDOW_MIN_W, WINDOW_MAX_W);
+        self.window.height = self.window.height.clamp(WINDOW_MIN_H, WINDOW_MAX_H);
+        if self.version_id.trim().is_empty() {
+            self.version_id = "1.8.9".to_string();
+        }
+        if self.profile_name.trim().is_empty() {
+            self.profile_name = "Default".to_string();
+        }
+    }
+
+    /// Atomic save: temp file in the same directory, `sync_all`, rename over the target.
+    pub fn save(&self, path: &Path) -> Result<(), String> {
+        let mut clean = self.clone();
+        clean.sanitize();
+        let json = serde_json::to_vec_pretty(&clean).map_err(|e| format!("serialize config: {e}"))?;
+        atomic_write(path, &json)
+    }
+
+    /// Effective game window text for the Home card ("1280Ã—720 windowed (game default)").
+    pub fn resolution_summary(&self) -> String {
+        let r = &self.resolution;
+        let (w, h) = if r.width == 0 || r.height == 0 {
+            (1280, 720)
+        } else {
+            (r.width, r.height)
+        };
+        let mode = if r.fullscreen { "fullscreen" } else { "windowed" };
+        format!("{w}Ã—{h} {mode}")
+    }
+
+    /// Game directory to show in the UI (configured value or the default `.minecraft`).
+    pub fn effective_game_dir(&self) -> String {
+        if !self.game_dir.trim().is_empty() {
+            return self.game_dir.clone();
+        }
+        default_mc_dir()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_else(|| r"%APPDATA%\.minecraft".to_string())
+    }
+}
+
+/// Write `bytes` to `path` via `<path>.tmp` + rename. Creates parent directories.
+pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("create {}: {e}", parent.display()))?;
+        }
+    }
+    let file_name = path
+        .file_name()
+        .ok_or_else(|| format!("invalid config path: {}", path.display()))?
+        .to_string_lossy()
+        .into_owned();
+    let tmp = path.with_file_name(format!("{file_name}.tmp"));
+    let write_tmp = || -> Result<(), String> {
+        let mut f = File::create(&tmp).map_err(|e| format!("create {}: {e}", tmp.display()))?;
+        f.write_all(bytes)
+            .map_err(|e| format!("write {}: {e}", tmp.display()))?;
+        f.sync_all()
+            .map_err(|e| format!("sync {}: {e}", tmp.display()))?;
+        Ok(())
+    };
+    if let Err(e) = write_tmp() {
+        let _ = fs::remove_file(&tmp);
+        return Err(e);
+    }
+    if let Err(first) = fs::rename(&tmp, path) {
+        // Some filesystems refuse to rename over an existing file; retry once after removing it.
+        let _ = fs::remove_file(path);
+        fs::rename(&tmp, path).map_err(|second| {
+            let _ = fs::remove_file(&tmp);
+            format!("rename {} -> {}: {first}; retry: {second}", tmp.display(), path.display())
+        })?;
+    }
+    Ok(())
+}
+
+/// `%APPDATA%\ojbs` (falls back to `<temp>\ojbs` when APPDATA is absent).
+pub fn data_dir() -> PathBuf {
+    match std::env::var("APPDATA") {
+        Ok(appdata) if !appdata.trim().is_empty() => PathBuf::from(appdata).join("ojbs"),
+        _ => std::env::temp_dir().join("ojbs"),
+    }
+}
+
+pub fn logs_dir() -> PathBuf {
+    data_dir().join("logs")
+}
+
+pub fn default_config_path() -> PathBuf {
+    data_dir().join("launcher.json")
+}
+
+pub fn default_mc_dir() -> Option<PathBuf> {
+    match std::env::var("APPDATA") {
+        Ok(appdata) if !appdata.trim().is_empty() => Some(PathBuf::from(appdata).join(".minecraft")),
+        _ => None,
+    }
+}
+
+/// Resolved on-disk locations the GUI touches. Lunar paths are read-only.
+#[derive(Debug, Clone)]
+pub struct ConfigPaths {
+    pub own: PathBuf,
+    pub data_dir: PathBuf,
+    pub logs_dir: PathBuf,
+    pub lunar_dir: PathBuf,
+    pub lunar_settings: PathBuf,
+}
+
+impl ConfigPaths {
+    pub fn discover() -> Self {
+        let data_dir = data_dir();
+        let lunar_dir = profile::default_lunar_dir();
+        let lunar_settings = profile::launcher_settings_path(&lunar_dir);
+        Self {
+            own: data_dir.join("launcher.json"),
+            logs_dir: data_dir.join("logs"),
+            data_dir,
+            lunar_dir,
+            lunar_settings,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    static NEXT_ID: AtomicU32 = AtomicU32::new(0);
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(tag: &str) -> Self {
+            let n = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+            let dir = std::env::temp_dir().join(format!(
+                "ojbs-gui-config-{}-{}-{}",
+                std::process::id(),
+                tag,
+                n
+            ));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn write_lunar_fixture(root: &Path, memory: u32, game_dir: &str) -> PathBuf {
+        let path = profile::launcher_settings_path(root);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let doc = serde_json::json!({
+            "settings": {
+                "allocatedMemory": memory,
+                "gameDirectory": game_dir,
+                "language": "en_US"
+            }
+        });
+        fs::write(&path, serde_json::to_vec_pretty(&doc).unwrap()).unwrap();
+        path
+    }
+
+    #[test]
+    fn default_config_matches_schema() {
+        let cfg = GuiConfig::default();
+        assert_eq!(cfg.version, 1);
+        assert_eq!(cfg.version_id, "1.8.9");
+        assert_eq!(cfg.profile_name, "Default");
+        assert_eq!(cfg.memory_mb, 2048);
+        assert_eq!(cfg.game_dir, "");
+        assert_eq!(cfg.assets_mode, "default");
+        assert_eq!(cfg.account.mode, "lunar");
+        assert_eq!(cfg.account.offline_name, "Player");
+        assert!(cfg.java.auto_download && cfg.java.agent_enabled);
+        assert_eq!(cfg.java.agent_options, "hooks=chat|payload|send");
+        assert_eq!(cfg.after_launch, "hide");
+        assert!(cfg.auto_update);
+        assert_eq!(cfg.update_channel, "stable");
+        assert!(!cfg.mirror_to_lunar);
+        assert_eq!((cfg.window.width, cfg.window.height), (1120, 720));
+        assert_eq!(cfg.resolution_summary(), "1280Ã—720 windowed");
+    }
+
+    #[test]
+    fn missing_own_config_seeds_from_lunar_read_only() {
+        let tmp = TempDir::new("seed");
+        let lunar_root = tmp.path().join("lunar");
+        let lunar_file = write_lunar_fixture(&lunar_root, 3072, r"C:\Users\dev\AppData\Roaming\.minecraft");
+        let before = fs::read(&lunar_file).unwrap();
+        let own = tmp.path().join("appdata").join("ojbs").join("launcher.json");
+
+        let cfg = GuiConfig::load(&own, &lunar_file);
+        assert_eq!(cfg.memory_mb, 3072);
+        assert_eq!(cfg.game_dir, r"C:\Users\dev\AppData\Roaming\.minecraft");
+        assert!(!own.exists(), "loading must not create our config file");
+        assert_eq!(fs::read(&lunar_file).unwrap(), before, "Lunar file untouched");
+    }
+
+    #[test]
+    fn missing_lunar_falls_back_to_builtin_defaults() {
+        let tmp = TempDir::new("nolunar");
+        let own = tmp.path().join("launcher.json");
+        let lunar = tmp.path().join("absent").join("launcher.json");
+        let cfg = GuiConfig::load(&own, &lunar);
+        assert_eq!(cfg, GuiConfig::default());
+        assert!(!lunar.exists());
+    }
+
+    #[test]
+    fn save_round_trips_and_leaves_no_temp_file() {
+        let tmp = TempDir::new("roundtrip");
+        let own = tmp.path().join("nested").join("ojbs").join("launcher.json");
+        let mut cfg = GuiConfig::default();
+        cfg.memory_mb = 4096;
+        cfg.game_dir = r"D:\mc".to_string();
+        cfg.profile_name = "Arena PvP".to_string();
+        cfg.resolution.width = 1600;
+        cfg.resolution.height = 900;
+        cfg.window.width = 1280;
+        cfg.window.height = 800;
+        cfg.java.extra_args = vec!["-XX:+UseG1GC".to_string()];
+        cfg.save(&own).unwrap();
+
+        let loaded = GuiConfig::load(&own, &tmp.path().join("absent.json"));
+        assert_eq!(loaded, cfg);
+        let leftovers: Vec<_> = fs::read_dir(own.parent().unwrap())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(leftovers, vec!["launcher.json".to_string()]);
+
+        // A second save over the existing file replaces it atomically.
+        cfg.memory_mb = 2560;
+        cfg.save(&own).unwrap();
+        assert_eq!(GuiConfig::load(&own, &tmp.path().join("absent.json")).memory_mb, 2560);
+    }
+
+    #[test]
+    fn saving_own_config_never_touches_lunar_files() {
+        let tmp = TempDir::new("nowrite");
+        let lunar_root = tmp.path().join("lunar");
+        let lunar_file = write_lunar_fixture(&lunar_root, 3072, r"C:\mc");
+        let before = fs::read(&lunar_file).unwrap();
+        let own = tmp.path().join("own").join("launcher.json");
+
+        let mut cfg = GuiConfig::load(&own, &lunar_file);
+        cfg.memory_mb = 5120;
+        cfg.save(&own).unwrap();
+
+        assert_eq!(fs::read(&lunar_file).unwrap(), before);
+        let entries: Vec<_> = fs::read_dir(lunar_root.join("settings"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(entries, vec!["launcher.json".to_string()]);
+    }
+
+    #[test]
+    fn corrupt_own_file_falls_back_to_lunar_defaults() {
+        let tmp = TempDir::new("corrupt");
+        let lunar_file = write_lunar_fixture(&tmp.path().join("lunar"), 3584, r"E:\game");
+        let own = tmp.path().join("launcher.json");
+        fs::write(&own, b"{ not json").unwrap();
+        let cfg = GuiConfig::load(&own, &lunar_file);
+        assert_eq!(cfg.memory_mb, 3584);
+        assert_eq!(cfg.game_dir, r"E:\game");
+        // The corrupt file is left in place until the user saves.
+        assert_eq!(fs::read(&own).unwrap(), b"{ not json");
+    }
+
+    #[test]
+    fn partial_document_uses_field_defaults_and_sanitizes() {
+        let tmp = TempDir::new("partial");
+        let own = tmp.path().join("launcher.json");
+        fs::write(
+            &own,
+            br#"{"memoryMb": 100, "window": {"width": 200, "height": 99999}, "profileName": "  "}"#,
+        )
+        .unwrap();
+        let cfg = GuiConfig::load(&own, &tmp.path().join("absent.json"));
+        assert_eq!(cfg.memory_mb, MEMORY_MIN_MB);
+        assert_eq!(cfg.window.width, WINDOW_MIN_W);
+        assert_eq!(cfg.window.height, WINDOW_MAX_H);
+        assert_eq!(cfg.profile_name, "Default");
+        assert_eq!(cfg.version_id, "1.8.9");
+        assert_eq!(cfg.java.agent_options, "hooks=chat|payload|send");
+        assert_eq!(cfg.version, CONFIG_VERSION);
+    }
+
+    #[test]
+    fn sanitize_clamps_memory_and_window() {
+        let mut cfg = GuiConfig::default();
+        cfg.memory_mb = u32::MAX;
+        cfg.window.width = 0;
+        cfg.window.height = 0;
+        cfg.version_id = " ".to_string();
+        cfg.sanitize();
+        assert_eq!(cfg.memory_mb, MEMORY_MAX_MB);
+        assert_eq!((cfg.window.width, cfg.window.height), (WINDOW_MIN_W, WINDOW_MIN_H));
+        assert_eq!(cfg.version_id, "1.8.9");
+    }
+
+    #[test]
+    fn resolution_summary_reflects_overrides() {
+        let mut cfg = GuiConfig::default();
+        cfg.resolution.width = 1920;
+        cfg.resolution.height = 1080;
+        cfg.resolution.fullscreen = true;
+        assert_eq!(cfg.resolution_summary(), "1920Ã—1080 fullscreen");
+        cfg.resolution.width = 0;
+        cfg.resolution.height = 0;
+        cfg.resolution.fullscreen = false;
+        assert_eq!(cfg.resolution_summary(), "1280Ã—720 windowed");
+    }
+}

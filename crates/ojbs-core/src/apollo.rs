@@ -19,10 +19,20 @@
 //!     4 text_icon_scale, 5 label_scale, 6 box_padding, 7 box_borders, 8 text_shadow,
 //!     9 show_distance
 //!
-//! Only the protobuf wire subset these messages use is implemented: varint, 32-bit float,
-//! length-delimited bytes/string/message, zigzag `sint32`. Unknown fields are skipped so a
-//! newer schema revision stays decodable; unknown message types come back as
-//! [`ApolloMessage::Unsupported`] instead of an error.
+//! Extended codec (`decode_any_ext` / `encode_any_ext` / [`ApolloAnyMessage`]) covers the
+//! module messages vendored under `research/apollo/protos/lunarclient/apollo/**`: beam,
+//! border, cooldown, notification, title, configurable, team, staffmod, cosmetic, and player
+//! (world update + handshake). [`decode_any`] / [`encode_any`] / [`ApolloMessage`] remain the
+//! waypoint-only surface the agent uses today and keep their original behavior (non-waypoint
+//! types still come back as [`ApolloMessage::Unsupported`] there).
+//!
+//! The protobuf wire subset covers varint, fixed32/float, fixed64/double, length-delimited
+//! bytes/string/message, zigzag `sint32`, packed repeated scalars/enums, protobuf map entries,
+//! oneofs, `google.protobuf.Duration`, and `google.protobuf.Value` / `ListValue` / `Struct`.
+//! Unknown fields are skipped so a newer schema revision stays decodable; unknown message
+//! types come back as `Unsupported` instead of an error. Repeated fields, map entries, nesting
+//! depth, and payload size are capped (see [`MAX_MESSAGE_BYTES`], [`MAX_REPEATED_ITEMS`],
+//! [`MAX_DEPTH`]).
 
 use std::fmt;
 use std::fs;
@@ -31,6 +41,85 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
+
+pub mod beam;
+pub mod border;
+pub mod common;
+pub mod configurable;
+pub mod cooldown;
+pub mod cosmetic;
+pub mod notification;
+pub mod player;
+pub mod staffmod;
+pub mod team;
+pub mod title;
+mod wire;
+
+pub use beam::{
+    decode_display_beacon_beam, encode_display_beacon_beam, BeamMessage, DisplayBeaconBeam,
+    DISPLAY_BEACON_BEAM_TYPE, REMOVE_BEACON_BEAM_TYPE, RESET_BEACON_BEAMS_TYPE,
+};
+pub use border::{
+    decode_display_border, encode_display_border, BorderMessage, DisplayBorder, DISPLAY_BORDER_TYPE,
+    REMOVE_BORDER_TYPE, RESET_BORDERS_TYPE,
+};
+pub use common::*;
+pub use configurable::{
+    decode_configurable_settings, decode_override_configurable_settings,
+    encode_configurable_settings, encode_override_configurable_settings, ConfigurableMessage,
+    ConfigurableSettings, ConfigurableTarget, OverrideConfigurableSettings,
+    CONFIGURABLE_SETTINGS_TYPE, OVERRIDE_CONFIGURABLE_SETTINGS_TYPE,
+};
+pub use cooldown::{
+    decode_cooldown_style, decode_display_cooldown, encode_cooldown_style, encode_display_cooldown,
+    CooldownMessage, CooldownStyle, DisplayCooldown, DISPLAY_COOLDOWN_TYPE, REMOVE_COOLDOWN_TYPE,
+    RESET_COOLDOWNS_TYPE,
+};
+pub use cosmetic::{
+    decode_body_options, decode_cloak_options, decode_cosmetic, decode_display_spray,
+    decode_emote, decode_equip_npc_cosmetics, decode_hat_options, decode_pet_options,
+    decode_remove_spray, decode_reset_npc_cosmetics, decode_start_npc_emote,
+    decode_stop_npc_emote, decode_unequip_npc_cosmetics, encode_body_options,
+    encode_cloak_options, encode_cosmetic, encode_display_spray, encode_emote,
+    encode_equip_npc_cosmetics, encode_hat_options, encode_pet_options, encode_remove_spray,
+    encode_reset_npc_cosmetics, encode_start_npc_emote, encode_stop_npc_emote,
+    encode_unequip_npc_cosmetics, BodyOptions, CloakOptions, Cosmetic, CosmeticMessage,
+    CosmeticOptions, Direction, DisplaySpray, Emote, EquipNpcCosmetics, HatOptions, PetOptions,
+    RemoveSpray, ResetNpcCosmetics, StartNpcEmote, StopNpcEmote, UnequipNpcCosmetics,
+    DISPLAY_SPRAY_TYPE, EQUIP_NPC_COSMETICS_TYPE, REMOVE_SPRAY_TYPE, RESET_NPC_COSMETICS_TYPE,
+    RESET_NPC_EMOTES_TYPE, RESET_SPRAYS_TYPE, START_NPC_EMOTE_TYPE, STOP_NPC_EMOTE_TYPE,
+    UNEQUIP_NPC_COSMETICS_TYPE,
+};
+pub use notification::{
+    decode_display_notification, encode_display_notification, DisplayNotification,
+    NotificationMessage, DISPLAY_NOTIFICATION_TYPE, RESET_NOTIFICATIONS_TYPE,
+};
+pub use player::{
+    decode_lunar_client_version, decode_minecraft_version, decode_mod_message,
+    decode_player_handshake, decode_update_player_world, encode_lunar_client_version,
+    encode_minecraft_version, encode_mod_message, encode_player_handshake,
+    encode_player_handshake_1_8_9, encode_update_player_world, EmbeddedCheckoutSupport,
+    LunarClientVersion, MinecraftVersion, ModMessage, ModType, PlayerHandshake, UpdatePlayerWorld,
+    MINECRAFT_VERSION_1_8_9, PLAYER_HANDSHAKE_TYPE, UPDATE_PLAYER_WORLD_TYPE,
+};
+pub use staffmod::{
+    decode_disable_staff_mods, decode_enable_staff_mods, encode_disable_staff_mods,
+    encode_enable_staff_mods, DisableStaffMods, EnableStaffMods, StaffMod, StaffModMessage,
+    DISABLE_STAFF_MODS_TYPE, ENABLE_STAFF_MODS_TYPE,
+};
+pub use team::{
+    decode_team_member, decode_update_team_members, encode_team_member,
+    encode_update_team_members, TeamMember, TeamMessage, UpdateTeamMembers,
+    RESET_TEAM_MEMBERS_TYPE, UPDATE_TEAM_MEMBERS_TYPE,
+};
+pub use title::{
+    decode_display_title, encode_display_title, DisplayTitle, TitleMessage, TitleType,
+    DISPLAY_TITLE_TYPE, RESET_TITLES_TYPE,
+};
+pub use wire::{MAX_DEPTH, MAX_REPEATED_ITEMS};
+
+#[cfg(test)]
+mod fixture_tests;
 
 /// The plugin channel carrying Apollo traffic (`ApolloManager` registers this literal).
 pub const CHANNEL: &str = "lunar:apollo";
@@ -53,6 +142,10 @@ pub enum ApolloError {
     WrongWireType { field: u32, expected: u8, got: u8 },
     MissingTypeUrl,
     TooLarge(usize),
+    /// A repeated field or map exceeded [`MAX_REPEATED_ITEMS`].
+    TooManyItems(usize),
+    /// Nested messages (`Component`, `google.protobuf.Value`) exceeded [`MAX_DEPTH`].
+    RecursionLimit,
 }
 
 impl fmt::Display for ApolloError {
@@ -68,6 +161,8 @@ impl fmt::Display for ApolloError {
             }
             Self::MissingTypeUrl => write!(f, "google.protobuf.Any has no type_url"),
             Self::TooLarge(n) => write!(f, "payload too large ({n} bytes)"),
+            Self::TooManyItems(n) => write!(f, "too many repeated items ({n})"),
+            Self::RecursionLimit => write!(f, "nested message depth limit exceeded"),
         }
     }
 }
@@ -492,8 +587,8 @@ fn validate_empty_message(bytes: &[u8]) -> Result<(), ApolloError> {
     Ok(())
 }
 
-/// Decode the full plugin payload: a `google.protobuf.Any` wrapping one Apollo message.
-pub fn decode_any(payload: &[u8]) -> Result<ApolloMessage, ApolloError> {
+/// Parse the `google.protobuf.Any` envelope: bounds-checked, returns `(type_url, value)`.
+fn parse_any_envelope(payload: &[u8]) -> Result<(String, &[u8]), ApolloError> {
     if payload.len() > MAX_MESSAGE_BYTES {
         return Err(ApolloError::TooLarge(payload.len()));
     }
@@ -516,9 +611,15 @@ pub fn decode_any(payload: &[u8]) -> Result<ApolloMessage, ApolloError> {
     if type_url.is_empty() {
         return Err(ApolloError::MissingTypeUrl);
     }
-    let name = type_url
-        .strip_prefix(TYPE_URL_PREFIX)
-        .unwrap_or(type_url.as_str());
+    Ok((type_url, value))
+}
+
+fn short_type_name(type_url: &str) -> &str {
+    type_url.strip_prefix(TYPE_URL_PREFIX).unwrap_or(type_url)
+}
+
+/// Decode the waypoint message body for `name`, or `None` when `name` is not a waypoint type.
+fn decode_waypoint_body(name: &str, value: &[u8]) -> Result<Option<ApolloMessage>, ApolloError> {
     let message = match name {
         DISPLAY_TYPE => ApolloMessage::Display(decode_display(value)?),
         SHOW_TYPE => ApolloMessage::Show(decode_name_message(value)?),
@@ -528,9 +629,156 @@ pub fn decode_any(payload: &[u8]) -> Result<ApolloMessage, ApolloError> {
             validate_empty_message(value)?;
             ApolloMessage::Reset
         }
-        other => ApolloMessage::Unsupported(other.to_string()),
+        _ => return Ok(None),
     };
-    Ok(message)
+    Ok(Some(message))
+}
+
+/// Decode the full plugin payload: a `google.protobuf.Any` wrapping one Apollo message.
+///
+/// Waypoint messages decode into their [`ApolloMessage`] variants; every other type comes back
+/// as [`ApolloMessage::Unsupported`]. Use [`decode_any_ext`] for the module messages.
+pub fn decode_any(payload: &[u8]) -> Result<ApolloMessage, ApolloError> {
+    let (type_url, value) = parse_any_envelope(payload)?;
+    let name = short_type_name(&type_url);
+    match decode_waypoint_body(name, value)? {
+        Some(message) => Ok(message),
+        None => Ok(ApolloMessage::Unsupported(name.to_string())),
+    }
+}
+
+/// A decoded Apollo message from the `lunar:apollo` channel, including the module messages.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ApolloAnyMessage {
+    Waypoint(ApolloMessage),
+    Beam(BeamMessage),
+    Border(BorderMessage),
+    Cooldown(CooldownMessage),
+    Notification(NotificationMessage),
+    Title(TitleMessage),
+    Configurable(ConfigurableMessage),
+    Team(TeamMessage),
+    StaffMod(StaffModMessage),
+    Cosmetic(CosmeticMessage),
+    PlayerWorld(UpdatePlayerWorld),
+    PlayerHandshake(PlayerHandshake),
+    /// A valid `Any` carrying a message type this build does not handle.
+    Unsupported(String),
+}
+
+impl ApolloAnyMessage {
+    /// Full protobuf message name (without the `type.googleapis.com/` prefix).
+    pub fn type_name(&self) -> &str {
+        match self {
+            Self::Waypoint(message) => message.type_name(),
+            Self::Beam(message) => beam::type_name(message),
+            Self::Border(message) => border::type_name(message),
+            Self::Cooldown(message) => cooldown::type_name(message),
+            Self::Notification(message) => notification::type_name(message),
+            Self::Title(message) => title::type_name(message),
+            Self::Configurable(message) => configurable::type_name(message),
+            Self::Team(message) => team::type_name(message),
+            Self::StaffMod(message) => staffmod::type_name(message),
+            Self::Cosmetic(message) => cosmetic::type_name(message),
+            Self::PlayerWorld(_) => player::UPDATE_PLAYER_WORLD_TYPE,
+            Self::PlayerHandshake(_) => player::PLAYER_HANDSHAKE_TYPE,
+            Self::Unsupported(name) => name,
+        }
+    }
+
+    /// Compact single-line description for logs.
+    pub fn summary(&self) -> String {
+        match self {
+            Self::Waypoint(message) => format!("waypoint {}", message.summary()),
+            Self::Beam(message) => beam::summary(message),
+            Self::Border(message) => border::summary(message),
+            Self::Cooldown(message) => cooldown::summary(message),
+            Self::Notification(message) => notification::summary(message),
+            Self::Title(message) => title::summary(message),
+            Self::Configurable(message) => configurable::summary(message),
+            Self::Team(message) => team::summary(message),
+            Self::StaffMod(message) => staffmod::summary(message),
+            Self::Cosmetic(message) => cosmetic::summary(message),
+            Self::PlayerWorld(message) => format!("player world=\"{}\"", message.world),
+            Self::PlayerHandshake(message) => {
+                let mc = message
+                    .minecraft_version
+                    .as_ref()
+                    .map(|v| v.r#enum.as_str())
+                    .unwrap_or("none");
+                let semver = message
+                    .lunar_client_version
+                    .as_ref()
+                    .map(|v| v.semver.as_str())
+                    .unwrap_or("none");
+                format!(
+                    "player handshake mc={} semver={} mods={} checkout={}",
+                    mc,
+                    semver,
+                    message.installed_mods.len(),
+                    message.embedded_checkout_support
+                )
+            }
+            Self::Unsupported(name) => format!("unsupported type={name}"),
+        }
+    }
+
+    pub fn as_waypoint(&self) -> Option<&ApolloMessage> {
+        match self {
+            Self::Waypoint(message) => Some(message),
+            _ => None,
+        }
+    }
+
+    pub fn is_unsupported(&self) -> bool {
+        matches!(self, Self::Unsupported(_))
+    }
+}
+
+/// Decode a plugin payload with the full Apollo codec: waypoints and every module message in
+/// the vendored schema. Unknown types come back as [`ApolloAnyMessage::Unsupported`].
+pub fn decode_any_ext(payload: &[u8]) -> Result<ApolloAnyMessage, ApolloError> {
+    let (type_url, value) = parse_any_envelope(payload)?;
+    let name = short_type_name(&type_url);
+    if let Some(message) = decode_waypoint_body(name, value)? {
+        return Ok(ApolloAnyMessage::Waypoint(message));
+    }
+    if let Some(message) = beam::decode_body(name, value)? {
+        return Ok(ApolloAnyMessage::Beam(message));
+    }
+    if let Some(message) = border::decode_body(name, value)? {
+        return Ok(ApolloAnyMessage::Border(message));
+    }
+    if let Some(message) = cooldown::decode_body(name, value)? {
+        return Ok(ApolloAnyMessage::Cooldown(message));
+    }
+    if let Some(message) = notification::decode_body(name, value)? {
+        return Ok(ApolloAnyMessage::Notification(message));
+    }
+    if let Some(message) = title::decode_body(name, value)? {
+        return Ok(ApolloAnyMessage::Title(message));
+    }
+    if let Some(message) = configurable::decode_body(name, value)? {
+        return Ok(ApolloAnyMessage::Configurable(message));
+    }
+    if let Some(message) = team::decode_body(name, value)? {
+        return Ok(ApolloAnyMessage::Team(message));
+    }
+    if let Some(message) = staffmod::decode_body(name, value)? {
+        return Ok(ApolloAnyMessage::StaffMod(message));
+    }
+    if let Some(message) = cosmetic::decode_body(name, value)? {
+        return Ok(ApolloAnyMessage::Cosmetic(message));
+    }
+    match name {
+        player::UPDATE_PLAYER_WORLD_TYPE => Ok(ApolloAnyMessage::PlayerWorld(
+            player::decode_update_player_world(value)?,
+        )),
+        player::PLAYER_HANDSHAKE_TYPE => Ok(ApolloAnyMessage::PlayerHandshake(
+            player::decode_player_handshake(value)?,
+        )),
+        other => Ok(ApolloAnyMessage::Unsupported(other.to_string())),
+    }
 }
 
 fn put_varint(out: &mut Vec<u8>, mut value: u64) {
@@ -643,6 +891,23 @@ fn encode_name_message(name: &str) -> Vec<u8> {
     out
 }
 
+/// Wrap a raw message body in a serialized `google.protobuf.Any` envelope. `type_name` is the
+/// full protobuf message name, with or without the `type.googleapis.com/` prefix. Proto3 omits
+/// the default empty `value` field (matches Java `Any.pack` for empty reset messages).
+pub fn encode_any_envelope(type_name: &str, body: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let url = if type_name.starts_with(TYPE_URL_PREFIX) {
+        type_name.to_string()
+    } else {
+        format!("{TYPE_URL_PREFIX}{type_name}")
+    };
+    put_string(&mut out, 1, &url);
+    if !body.is_empty() {
+        put_message(&mut out, 2, body);
+    }
+    out
+}
+
 /// Encode an Apollo message as the serialized `google.protobuf.Any` plugin payload.
 /// `None` for [`ApolloMessage::Unsupported`] (the raw message body is not retained).
 pub fn encode_any(message: &ApolloMessage) -> Option<Vec<u8>> {
@@ -654,13 +919,60 @@ pub fn encode_any(message: &ApolloMessage) -> Option<Vec<u8>> {
         ApolloMessage::Reset => (Vec::new(), RESET_TYPE),
         ApolloMessage::Unsupported(_) => return None,
     };
-    let mut out = Vec::new();
-    put_string(&mut out, 1, &format!("{TYPE_URL_PREFIX}{type_name}"));
-    // Proto3 omits the default empty `value` (matches Java `Any.pack` for ResetWaypoints).
-    if !body.is_empty() {
-        put_message(&mut out, 2, &body);
+    Some(encode_any_envelope(type_name, &body))
+}
+
+/// Encode any message handled by the extended codec as a serialized `google.protobuf.Any`
+/// plugin payload. `None` for [`ApolloAnyMessage::Unsupported`].
+pub fn encode_any_ext(message: &ApolloAnyMessage) -> Option<Vec<u8>> {
+    match message {
+        ApolloAnyMessage::Waypoint(message) => encode_any(message),
+        ApolloAnyMessage::Beam(message) => {
+            let (name, body) = beam::encode_body(message);
+            Some(encode_any_envelope(name, &body))
+        }
+        ApolloAnyMessage::Border(message) => {
+            let (name, body) = border::encode_body(message);
+            Some(encode_any_envelope(name, &body))
+        }
+        ApolloAnyMessage::Cooldown(message) => {
+            let (name, body) = cooldown::encode_body(message);
+            Some(encode_any_envelope(name, &body))
+        }
+        ApolloAnyMessage::Notification(message) => {
+            let (name, body) = notification::encode_body(message);
+            Some(encode_any_envelope(name, &body))
+        }
+        ApolloAnyMessage::Title(message) => {
+            let (name, body) = title::encode_body(message);
+            Some(encode_any_envelope(name, &body))
+        }
+        ApolloAnyMessage::Configurable(message) => {
+            let (name, body) = configurable::encode_body(message);
+            Some(encode_any_envelope(name, &body))
+        }
+        ApolloAnyMessage::Team(message) => {
+            let (name, body) = team::encode_body(message);
+            Some(encode_any_envelope(name, &body))
+        }
+        ApolloAnyMessage::StaffMod(message) => {
+            let (name, body) = staffmod::encode_body(message);
+            Some(encode_any_envelope(name, &body))
+        }
+        ApolloAnyMessage::Cosmetic(message) => {
+            let (name, body) = cosmetic::encode_body(message);
+            Some(encode_any_envelope(name, &body))
+        }
+        ApolloAnyMessage::PlayerWorld(message) => Some(encode_any_envelope(
+            player::UPDATE_PLAYER_WORLD_TYPE,
+            &player::encode_update_player_world(message),
+        )),
+        ApolloAnyMessage::PlayerHandshake(message) => Some(encode_any_envelope(
+            player::PLAYER_HANDSHAKE_TYPE,
+            &player::encode_player_handshake(message),
+        )),
+        ApolloAnyMessage::Unsupported(_) => None,
     }
-    Some(out)
 }
 
 /// Live server-provided waypoints from Apollo, keyed by display name, in arrival order.

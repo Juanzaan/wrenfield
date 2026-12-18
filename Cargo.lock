@@ -372,6 +372,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ojbs-cosmetics"
+version = "0.1.0"
+dependencies = [
+ "ojbs-core",
+ "serde",
+ "serde_json",
+ "ureq",
+]
+
+[[package]]
 name = "ojbs-decomp"
 version = "0.1.0"
 dependencies = [
@@ -398,6 +408,7 @@ dependencies = [
  "serde",
  "serde_json",
  "ureq",
+ "windows",
 ]
 
 [[package]]
