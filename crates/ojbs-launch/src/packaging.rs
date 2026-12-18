@@ -13,6 +13,7 @@
 //!     ojbs-accounts.exe
 //!   lib\helper\                  embedded Java 8 helper classes (package tree kept)
 //!   assets\                      launcher-owned assets only; game assets stay in .minecraft
+//!     lunar-ui\                  Lunar-derived UI fonts and hero art (optional payload)
 //!   config\launcher.json         launcher configuration
 //!   logs\
 //! ```
@@ -52,6 +53,22 @@ pub const HELPER_CLASSES: &[&str] = &[
     "OjbsWorld.class",
     "ojbs/ingame/Boot.class",
     "ojbs/ingame/Boot$ByteLoader.class",
+];
+
+/// Root of the Lunar-derived UI assets inside the install tree (source: `assets/lunar-ui/`).
+pub const LUNAR_UI_ROOT: &str = "assets/lunar-ui";
+
+/// Lunar-derived UI files shipped under [`LUNAR_UI_ROOT`], mirroring the crate asset tree.
+///
+/// The fonts are registered at runtime by the GUI and the BMP is its Home hero art; the
+/// payload carries them next to the launcher so the release install resolves them from
+/// `assets/lunar-ui/` without the crate source tree.
+pub const LUNAR_UI_FILES: &[&str] = &[
+    "ui/assets/DMSans-Regular.ttf",
+    "ui/assets/DMSans-Medium.ttf",
+    "ui/assets/DMSans-SemiBold.ttf",
+    "ui/assets/DMSans-Bold.ttf",
+    "resources/app.asar/dist/assets/home-container.bmp",
 ];
 
 /// Directories created by the installer.
@@ -183,6 +200,14 @@ impl InstallLayout {
             files.push(LayoutFile {
                 source: Path::new("java").join("ojbs-helper").join("out").join(class),
                 dest: Path::new("lib").join("helper").join(class),
+            });
+        }
+        // Lunar UI assets keep their tree on both sides: the GUI resolves them under
+        // `assets/lunar-ui/` relative to the executable.
+        for asset in LUNAR_UI_FILES {
+            files.push(LayoutFile {
+                source: Path::new(LUNAR_UI_ROOT).join(asset),
+                dest: Path::new(LUNAR_UI_ROOT).join(asset),
             });
         }
         files
@@ -529,6 +554,11 @@ mod tests {
             .collect()
     }
 
+    /// Every file a full plan copies: binaries, helper classes and Lunar UI assets.
+    fn payload_count() -> usize {
+        BIN_FILES.len() + HELPER_CLASSES.len() + LUNAR_UI_FILES.len()
+    }
+
     #[test]
     fn layout_names_every_release_file() {
         let layout = InstallLayout::new(Path::new("C:/ojbs"));
@@ -538,6 +568,9 @@ mod tests {
         }
         assert!(files.contains(&"lib/helper/OjbsHelper.class".to_string()));
         assert!(files.contains(&"lib/helper/ojbs/ingame/Boot$ByteLoader.class".to_string()));
+        for asset in LUNAR_UI_FILES {
+            assert!(files.contains(&format!("{LUNAR_UI_ROOT}/{asset}")), "missing {asset}");
+        }
         assert!(files.contains(&ASSETS_README.to_string()));
         assert!(files.contains(&CONFIG_FILE.to_string()));
         assert_eq!(layout.dirs().len(), LAYOUT_DIRS.len());
@@ -567,7 +600,7 @@ mod tests {
             .iter()
             .filter(|a| matches!(a, InstallAction::CopyFile { .. }))
             .count();
-        assert_eq!(copies, BIN_FILES.len() + HELPER_CLASSES.len());
+        assert_eq!(copies, payload_count());
         let writes = actions
             .iter()
             .filter(|a| matches!(a, InstallAction::WriteFile { .. }))
@@ -625,7 +658,12 @@ mod tests {
             .iter()
             .filter(|a| matches!(a, InstallAction::CopyFile { .. }))
             .count();
-        assert_eq!(copies, BIN_FILES.len() + HELPER_CLASSES.len());
+        assert_eq!(copies, payload_count());
+        assert!(actions.iter().any(|a| matches!(
+            a,
+            InstallAction::CopyFile { dest, .. }
+                if dest.ends_with(Path::new(LUNAR_UI_ROOT).join(LUNAR_UI_FILES[0]))
+        )));
         let writes: Vec<&'static str> = actions
             .iter()
             .filter_map(|a| match a {
@@ -634,6 +672,50 @@ mod tests {
             })
             .collect();
         assert_eq!(writes, vec![ASSETS_README_TEXT], "config must not be overwritten");
+
+        // Applying the stale plan leaves the user's config exactly as it was.
+        let payload = TempDir::new("plan-stale-payload");
+        let report = apply_install(&actions, Some(payload.path())).unwrap();
+        assert!(report.marker_written);
+        assert_eq!(fs::read(tmp.path().join(CONFIG_FILE)).unwrap(), b"x");
+    }
+
+    #[test]
+    fn layout_change_alone_recopies_payload_but_keeps_user_config() {
+        let tmp = TempDir::new("plan-layout-stale");
+        let layout = InstallLayout::new(tmp.path());
+        for file in layout.files() {
+            let path = tmp.path().join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, b"x").unwrap();
+        }
+        // Current version, but a marker written before the Lunar UI assets joined the layout.
+        let old_layout: Vec<String> = layout
+            .manifest()
+            .into_iter()
+            .filter(|name| !name.starts_with(LUNAR_UI_ROOT))
+            .collect();
+        InstallationMarker::now(product_version(), old_layout)
+            .save(&layout.marker_path())
+            .unwrap();
+
+        let present = present_from_layout(tmp.path());
+        let refs: Vec<&str> = present.iter().map(String::as_str).collect();
+        let actions = plan_install(tmp.path(), &refs);
+
+        let copies = actions
+            .iter()
+            .filter(|a| matches!(a, InstallAction::CopyFile { .. }))
+            .count();
+        assert_eq!(copies, payload_count());
+        let writes: Vec<PathBuf> = actions
+            .iter()
+            .filter_map(|a| match a {
+                InstallAction::WriteFile { path, .. } => Some(path.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(writes, vec![tmp.path().join(ASSETS_README)]);
     }
 
     #[test]
@@ -647,7 +729,7 @@ mod tests {
             .iter()
             .filter(|a| matches!(a, InstallAction::CopyFile { .. }))
             .count();
-        assert_eq!(copies, BIN_FILES.len() + HELPER_CLASSES.len());
+        assert_eq!(copies, payload_count());
     }
 
     #[test]
@@ -662,7 +744,7 @@ mod tests {
             .iter()
             .filter(|a| matches!(a, InstallAction::CopyFile { .. }))
             .count();
-        assert_eq!(copies, BIN_FILES.len() + HELPER_CLASSES.len() - 1);
+        assert_eq!(copies, payload_count() - 1);
     }
 
     #[test]
@@ -719,7 +801,7 @@ mod tests {
         assert_eq!(report.copied.len(), 2);
         assert_eq!(
             report.skipped.len(),
-            BIN_FILES.len() + HELPER_CLASSES.len() - 2
+            payload_count() - 2
         );
         assert_eq!(report.written.len(), 2);
         assert_eq!(fs::read(tmp.path().join("bin/ojbs-launch.exe")).unwrap(), b"exe");
@@ -730,6 +812,77 @@ mod tests {
         assert!(InstallationMarker::load(&tmp.path().join(MARKER_FILE))
             .unwrap()
             .is_some());
+    }
+
+    #[test]
+    fn copies_lunar_ui_assets_with_relative_paths_and_marks_them() {
+        let tmp = TempDir::new("lunar-copy");
+        let payload = TempDir::new("lunar-payload");
+        for asset in LUNAR_UI_FILES {
+            let source = payload.path().join(LUNAR_UI_ROOT).join(asset);
+            fs::create_dir_all(source.parent().unwrap()).unwrap();
+            fs::write(&source, asset.as_bytes()).unwrap();
+        }
+
+        let actions = plan_install(tmp.path(), &[]);
+        let report = apply_install(&actions, Some(payload.path())).unwrap();
+
+        for asset in LUNAR_UI_FILES {
+            let relative = Path::new(LUNAR_UI_ROOT).join(asset);
+            let dest = tmp.path().join(&relative);
+            assert!(report.copied.contains(&dest), "not copied: {}", relative.display());
+            assert_eq!(fs::read(&dest).unwrap(), asset.as_bytes());
+        }
+        assert!(!report
+            .skipped
+            .iter()
+            .any(|path| path.starts_with(tmp.path().join(LUNAR_UI_ROOT))));
+
+        let marker = InstallationMarker::load(&InstallLayout::new(tmp.path()).marker_path())
+            .unwrap()
+            .unwrap();
+        for asset in LUNAR_UI_FILES {
+            assert!(marker.layout.contains(&format!("{LUNAR_UI_ROOT}/{asset}")));
+        }
+    }
+
+    #[test]
+    fn missing_lunar_ui_source_is_skipped_not_fatal() {
+        let tmp = TempDir::new("lunar-missing");
+        let payload = TempDir::new("lunar-missing-payload");
+
+        let actions = plan_install(tmp.path(), &[]);
+        let report = apply_install(&actions, Some(payload.path())).unwrap();
+
+        assert!(report.marker_written);
+        for asset in LUNAR_UI_FILES {
+            let relative = Path::new(LUNAR_UI_ROOT).join(asset);
+            let dest = tmp.path().join(&relative);
+            assert!(report.skipped.contains(&dest), "not skipped: {}", relative.display());
+            assert!(!dest.exists());
+        }
+        // The rest of the install still lands; the missing optional assets never fail it.
+        assert!(tmp.path().join(CONFIG_FILE).is_file());
+        assert!(tmp.path().join(MARKER_FILE).is_file());
+    }
+
+    #[test]
+    fn verify_reports_a_deleted_lunar_ui_asset() {
+        let tmp = TempDir::new("lunar-verify");
+        let layout = InstallLayout::new(tmp.path());
+        for file in layout.files() {
+            let path = tmp.path().join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, b"x").unwrap();
+        }
+        InstallationMarker::now(product_version(), layout.manifest())
+            .save(&layout.marker_path())
+            .unwrap();
+        assert!(verify_install(tmp.path()).is_empty());
+
+        let victim = Path::new(LUNAR_UI_ROOT).join(LUNAR_UI_FILES[0]);
+        fs::remove_file(tmp.path().join(&victim)).unwrap();
+        assert_eq!(verify_install(tmp.path()), vec![slash(&victim)]);
     }
 
     #[test]
