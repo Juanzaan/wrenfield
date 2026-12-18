@@ -54,8 +54,14 @@ pub const REGISTER_PAYLOAD: &str = "lunar:apollo\0apollo:json\0lunarclient:pm";
 pub const PLAYER_HANDSHAKE_TYPE: &str =
     "lunarclient.apollo.player.v1.PlayerHandshakeMessage";
 /// `MinecraftVersion.enum` for 1.8.9.
+/// Left as the schema's documented 1.8.9 example: the exact runtime id Lunar uses
+/// (`Bridge.getMinecraftVersion().getId()`) is not readable in the available
+/// Reversal tree or `research/53` (D6).
 pub const MINECRAFT_VERSION: &str = "v1_8_9";
 /// `LunarClientVersion` identity fields.
+/// Left as the project's own identity: the production Lunar values come from
+/// `LunarBuildData` + `Client.method19()` and are build/environment specific,
+/// so they are not verifiable from the Reversal tree (D5).
 pub const GIT_BRANCH: &str = "ojbs";
 pub const GIT_COMMIT: &str = "dev";
 pub const SEMVER: &str = "v0.1.0";

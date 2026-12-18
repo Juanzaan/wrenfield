@@ -1297,6 +1297,18 @@ impl OjbsAgent {
                         );
                         if wants_apollo && self.config().apollo_register {
                             if let Some(handler) = net_handler {
+                                // Lunar replies with the intersection of its known channel set and
+                                // the server's REGISTER list (NUL-joined, only if non-empty).
+                                if let Some(reply) =
+                                    apollo_client::register_intersection_reply_bytes(raw)
+                                {
+                                    let _ = self.send_custom_payload(
+                                        jni,
+                                        handler,
+                                        apollo_client::REGISTER_CHANNEL,
+                                        &reply,
+                                    );
+                                }
                                 self.send_apollo_handshake(jni, handler);
                             } else {
                                 eprintln!(
