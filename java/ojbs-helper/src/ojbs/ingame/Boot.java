@@ -888,6 +888,34 @@ public final class Boot {
         }
     }
 
+    // ---- Agent JNI bridge (low-latency) --------------------------------------------------
+    // Bound by RegisterNatives from crates/ojbs-agent/src/native.rs; the descriptors here
+    // and there must match exactly. OjbsHelper resolves these reflectively and treats a
+    // missing method as "feature unavailable", so an old agent without the bridge still
+    // boots. Every method answers a neutral value instead of throwing.
+
+    /** winmm timeBeginPeriod: raise the scheduler timer resolution; 0 on success. */
+    public static native int timeBeginPeriod(int period);
+
+    /** winmm timeEndPeriod: release the period taken by timeBeginPeriod; 0 on success. */
+    public static native int timeEndPeriod(int period);
+
+    /** timeBeginPeriod(1)/timeEndPeriod(1) toggle; true while the 1 ms timer is held. */
+    public static native boolean timerResolution(boolean on);
+
+    /**
+     * Raw mouse input for the game window {@code hwnd}: RIDEV_INPUTSINK registration plus a
+     * WM_INPUT subclass of the window procedure. {@code enable=false} removes the
+     * registration and restores the original procedure. True when the requested state is held.
+     */
+    public static native boolean registerRawInput(long hwnd, boolean enable);
+
+    /** Raw mouse X delta since the last read, or Integer.MIN_VALUE when raw input is off. */
+    public static native int rawDX();
+
+    /** Raw mouse Y delta since the last read, or Integer.MIN_VALUE when raw input is off. */
+    public static native int rawDY();
+
     public static boolean ready() {
         return ready;
     }

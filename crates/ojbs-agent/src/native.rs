@@ -47,7 +47,8 @@
 
 use std::ffi::c_void;
 use std::slice;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicUsize, Ordering};
+use std::sync::Mutex;
 
 use jvmti_bindings::prelude::*;
 
@@ -289,6 +290,491 @@ pub fn hash_bytes(data: &[u8]) -> u64 {
 }
 
 // =========================================================================
+// Low-latency Win32 bridge (timer period + raw mouse input)
+// =========================================================================
+//
+// The helper's low-latency block (java/ojbs-helper OjbsHelper, "Low-latency
+// mode") resolves these on `ojbs.ingame.Boot` reflectively and treats a
+// missing method as "feature unavailable". None of them is gated by
+// [`ENABLED`]: the helper only asks when a `-Dojbs.*` property wants the
+// feature, and every entry point answers a neutral value when the call cannot
+// be made.
+
+/// winmm `TIMERR_NOERROR`.
+const TIMERR_NOERROR: u32 = 0;
+/// winmm `TIMERR_NOCANDO`: the requested period is invalid or unsupported.
+const TIMERR_NOCANDO: u32 = 97;
+/// Period held by `timerResolution(true)`, milliseconds.
+const TIMER_PERIOD_MILLIS: u32 = 1;
+
+/// Mouse X movement accumulated by the WM_INPUT handler (`rawDX` consumes it).
+static RAW_DX: AtomicI32 = AtomicI32::new(0);
+/// Mouse Y movement accumulated by the WM_INPUT handler (`rawDY` consumes it).
+static RAW_DY: AtomicI32 = AtomicI32::new(0);
+/// True while the raw input registration is held; read by the delta getters.
+static RAW_ACTIVE: AtomicBool = AtomicBool::new(false);
+/// Registration state machine; serialises enable/disable against each other.
+static RAW_SESSION: Mutex<RawSession> = Mutex::new(RawSession::new());
+/// Previous window procedure, published before the new one can run.
+///
+/// Never cleared on disable: a `WM_INPUT` already dispatched still chains to
+/// the game's procedure through this value.
+static OLD_WNDPROC: AtomicUsize = AtomicUsize::new(0);
+/// Period currently held through `timeBeginPeriod`, 0 when none.
+static TIMER_PERIOD: AtomicU32 = AtomicU32::new(0);
+
+/// Add one delta to an accumulator, saturating instead of wrapping.
+///
+/// A stalled reader must not flip the sign of the next delta; the counter
+/// clamps at the `i32` edges, which takes ~2^31 unread pixels to reach.
+fn push_delta(cell: &AtomicI32, delta: i32) {
+    let _ = cell.try_update(Ordering::AcqRel, Ordering::Relaxed, |current| {
+        Some(current.saturating_add(delta))
+    });
+}
+
+/// Consume the accumulated delta: returned once, then reset to 0.
+fn take_delta(cell: &AtomicI32) -> i32 {
+    cell.swap(0, Ordering::Acquire)
+}
+
+/// Accumulate one mouse movement (the WM_INPUT path, and the unit-test seam).
+fn push_raw_delta(dx: &AtomicI32, dy: &AtomicI32, x: i32, y: i32) {
+    push_delta(dx, x);
+    push_delta(dy, y);
+}
+
+/// One accumulated delta, or `i32::MIN` when raw input is off.
+///
+/// `i32::MIN` is the helper's "bridge not answering, use the legacy LWJGL
+/// delta" sentinel (`OjbsHelper.llRawDelta`), so a disabled registration
+/// leaves mouse behaviour identical to having no bridge at all.
+fn raw_delta(cell: &AtomicI32) -> i32 {
+    if !RAW_ACTIVE.load(Ordering::Acquire) {
+        return i32::MIN;
+    }
+    take_delta(cell)
+}
+
+/// Win32 calls the registration state machine needs; a fake implements it in tests.
+trait RawWindowOps {
+    /// `RegisterRawInputDevices` with `RIDEV_INPUTSINK` for `hwnd`.
+    fn register(&mut self, hwnd: isize) -> bool;
+    /// `RegisterRawInputDevices` with `RIDEV_REMOVE`.
+    fn unregister(&mut self) -> bool;
+    /// `SetWindowLongPtrW(GWLP_WNDPROC)`; returns the previous procedure, 0 on failure.
+    fn subclass(&mut self, hwnd: isize) -> usize;
+    /// Put the previous procedure back.
+    fn restore(&mut self, hwnd: isize, old: usize);
+}
+
+/// Raw input registration state: at most one window is bound at a time.
+struct RawSession {
+    hwnd: isize,
+    old_proc: usize,
+    active: bool,
+}
+
+impl RawSession {
+    const fn new() -> Self {
+        Self {
+            hwnd: 0,
+            old_proc: 0,
+            active: false,
+        }
+    }
+
+    fn active(&self) -> bool {
+        self.active
+    }
+
+    /// Bind `hwnd`, tearing down a previous binding first. Idempotent per window.
+    fn enable(&mut self, hwnd: isize, ops: &mut impl RawWindowOps) -> bool {
+        if hwnd == 0 {
+            return false;
+        }
+        if self.active {
+            if self.hwnd == hwnd {
+                return true;
+            }
+            self.disable(ops);
+        }
+        let old = ops.subclass(hwnd);
+        if old == 0 {
+            return false;
+        }
+        self.hwnd = hwnd;
+        self.old_proc = old;
+        self.active = true;
+        if !ops.register(hwnd) {
+            // Roll the subclass back: a half-bound window would keep chaining
+            // every message through the raw procedure for nothing.
+            ops.restore(hwnd, old);
+            self.hwnd = 0;
+            self.old_proc = 0;
+            self.active = false;
+            return false;
+        }
+        true
+    }
+
+    /// Release the binding and restore the procedure. Idempotent.
+    fn disable(&mut self, ops: &mut impl RawWindowOps) -> bool {
+        if !self.active {
+            return true;
+        }
+        let unregistered = ops.unregister();
+        ops.restore(self.hwnd, self.old_proc);
+        self.active = false;
+        // hwnd/old_proc are kept: a message in flight still chains through
+        // the published OLD_WNDPROC, and the next enable overwrites both.
+        unregistered
+    }
+}
+
+#[cfg(windows)]
+mod win32 {
+    //! The Win32 entry points the latency bridge needs, declared by hand:
+    //! ojbs-agent does not depend on the `windows` crate (ojbs-hud does), and
+    //! this module is the only place in the crate that calls the OS directly.
+    #![allow(non_snake_case)]
+
+    use std::ffi::c_void;
+
+    /// Pointer-sized Win32 handles and integers. The JVM on Windows is LLP64
+    /// 64-bit, so a `jlong` hwnd round-trips as `isize`.
+    pub type Hwnd = isize;
+    pub type HrawInput = isize;
+    pub type Wparam = usize;
+    pub type Lparam = isize;
+    pub type Lresult = isize;
+
+    /// `WNDPROC`. Held as `usize` in [`super::OLD_WNDPROC`] so 0 is representable.
+    pub type WndProc = unsafe extern "system" fn(Hwnd, u32, Wparam, Lparam) -> Lresult;
+
+    pub const WM_INPUT: u32 = 0x00FF;
+    pub const GWLP_WNDPROC: i32 = -4;
+    /// Keep receiving WM_INPUT while the window is in the background.
+    pub const RIDEV_INPUTSINK: u32 = 0x0000_0100;
+    /// Remove the registration: `dwFlags = RIDEV_REMOVE`, `hwndTarget = NULL`.
+    pub const RIDEV_REMOVE: u32 = 0x0000_0001;
+    pub const RID_INPUT: u32 = 0x1000_0003;
+    pub const RIM_TYPEMOUSE: u32 = 0;
+    /// `lLastX`/`lLastY` are absolute positions (tablet, RDP), not deltas.
+    pub const MOUSE_MOVE_ABSOLUTE: u16 = 0x01;
+
+    /// `RAWINPUTDEVICE` for the mouse usage (generic desktop / mouse).
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    pub struct RawInputDevice {
+        pub usUsagePage: u16,
+        pub usUsage: u16,
+        pub dwFlags: u32,
+        pub hwndTarget: Hwnd,
+    }
+
+    /// `RAWINPUTHEADER`.
+    #[repr(C)]
+    pub struct RawInputHeader {
+        pub dwType: u32,
+        pub dwSize: u32,
+        pub hDevice: isize,
+        pub wParam: usize,
+    }
+
+    /// `RAWMOUSE` with its button union folded to the 32-bit view.
+    #[repr(C)]
+    pub struct RawMouse {
+        pub usFlags: u16,
+        pub _pad: u16,
+        pub ulButtons: u32,
+        pub ulRawButtons: u32,
+        pub lLastX: i32,
+        pub lLastY: i32,
+        pub ulExtraInformation: u32,
+    }
+
+    #[link(name = "winmm")]
+    extern "system" {
+        pub fn timeBeginPeriod(period: u32) -> u32;
+        pub fn timeEndPeriod(period: u32) -> u32;
+    }
+
+    #[link(name = "user32")]
+    extern "system" {
+        pub fn RegisterRawInputDevices(
+            devices: *const RawInputDevice,
+            count: u32,
+            size: u32,
+        ) -> i32;
+        pub fn GetRawInputData(
+            raw: HrawInput,
+            command: u32,
+            data: *mut c_void,
+            size: *mut u32,
+            header: u32,
+        ) -> u32;
+        /// `LONG_PTR SetWindowLongPtrW(HWND, int, LONG_PTR)`: the procedure travels as
+        /// `usize` so the "0 on failure" return is representable.
+        pub fn SetWindowLongPtrW(hwnd: Hwnd, index: i32, value: usize) -> usize;
+        pub fn CallWindowProcW(
+            proc: WndProc,
+            hwnd: Hwnd,
+            msg: u32,
+            wparam: Wparam,
+            lparam: Lparam,
+        ) -> Lresult;
+        pub fn DefWindowProcW(
+            hwnd: Hwnd,
+            msg: u32,
+            wparam: Wparam,
+            lparam: Lparam,
+        ) -> Lresult;
+    }
+}
+
+/// Largest RAWINPUT message copied out of the queue.
+///
+/// A mouse report is `RAWINPUTHEADER` (24 bytes on x64) + `RAWMOUSE` (24); HID
+/// reports are the only larger ones and they carry no mouse delta.
+const RAW_INPUT_MAX: usize = 256;
+
+/// Aligned scratch for one RAWINPUT message: the union needs 8-byte alignment
+/// and `GetRawInputData` writes the header followed by the device data.
+#[cfg(windows)]
+#[repr(C, align(8))]
+struct RawInputStorage([u8; RAW_INPUT_MAX]);
+
+/// Address of [`raw_wndproc`], for the self-chain guard and the subclass call.
+///
+/// The cast goes through a pointer: casting the function item straight to an
+/// integer is a lint (the item is zero-sized, the pointer is the real address).
+#[cfg(windows)]
+fn raw_wndproc_address() -> usize {
+    raw_wndproc as *const () as usize
+}
+
+/// Window procedure installed over the game window: accumulate WM_INPUT, chain.
+#[cfg(windows)]
+unsafe extern "system" fn raw_wndproc(
+    hwnd: win32::Hwnd,
+    msg: u32,
+    wparam: win32::Wparam,
+    lparam: win32::Lparam,
+) -> win32::Lresult {
+    if msg == win32::WM_INPUT {
+        accumulate_raw_mouse(lparam as win32::HrawInput);
+    }
+    let old = OLD_WNDPROC.load(Ordering::Acquire);
+    if old != 0 && old != raw_wndproc_address() {
+        let proc: win32::WndProc = unsafe { std::mem::transmute(old) };
+        unsafe { win32::CallWindowProcW(proc, hwnd, msg, wparam, lparam) }
+    } else {
+        // No previous procedure, or it is ourselves (which would recurse):
+        // let the system default handle the message.
+        unsafe { win32::DefWindowProcW(hwnd, msg, wparam, lparam) }
+    }
+}
+
+/// Read one WM_INPUT message and accumulate its relative mouse movement.
+///
+/// Never panics: a failed size query, a non-mouse device, a message larger
+/// than [`RAW_INPUT_MAX`] and an absolute pointing device are all dropped.
+#[cfg(windows)]
+fn accumulate_raw_mouse(raw: win32::HrawInput) {
+    if raw == 0 {
+        return;
+    }
+    let header = std::mem::size_of::<win32::RawInputHeader>() as u32;
+    let mut size = 0u32;
+    // Size query: pData null returns the byte count, (u32)-1 on error.
+    let needed = unsafe {
+        win32::GetRawInputData(raw, win32::RID_INPUT, std::ptr::null_mut(), &mut size, header)
+    };
+    if needed == u32::MAX || needed < header || needed as usize > RAW_INPUT_MAX {
+        return;
+    }
+    let mut storage = RawInputStorage([0u8; RAW_INPUT_MAX]);
+    let mut copied = needed;
+    let written = unsafe {
+        win32::GetRawInputData(
+            raw,
+            win32::RID_INPUT,
+            storage.0.as_mut_ptr() as *mut c_void,
+            &mut copied,
+            header,
+        )
+    };
+    if written == u32::MAX || written < header + std::mem::size_of::<win32::RawMouse>() as u32 {
+        return;
+    }
+    let header_ref = unsafe { &*(storage.0.as_ptr() as *const win32::RawInputHeader) };
+    if header_ref.dwType != win32::RIM_TYPEMOUSE {
+        return;
+    }
+    let mouse =
+        unsafe { &*(storage.0.as_ptr().add(header as usize) as *const win32::RawMouse) };
+    if mouse.usFlags & win32::MOUSE_MOVE_ABSOLUTE != 0 {
+        return;
+    }
+    push_raw_delta(&RAW_DX, &RAW_DY, mouse.lLastX, mouse.lLastY);
+}
+
+/// Production [`RawWindowOps`]: the real Win32 calls.
+#[cfg(windows)]
+struct Win32RawOps;
+
+#[cfg(windows)]
+impl RawWindowOps for Win32RawOps {
+    fn register(&mut self, hwnd: isize) -> bool {
+        let device = win32::RawInputDevice {
+            usUsagePage: 0x01, // generic desktop
+            usUsage: 0x02,     // mouse
+            dwFlags: win32::RIDEV_INPUTSINK,
+            hwndTarget: hwnd,
+        };
+        unsafe {
+            win32::RegisterRawInputDevices(
+                &device,
+                1,
+                std::mem::size_of::<win32::RawInputDevice>() as u32,
+            ) != 0
+        }
+    }
+
+    fn unregister(&mut self) -> bool {
+        // Removal is keyed by usage, not window: hwndTarget must be NULL.
+        let device = win32::RawInputDevice {
+            usUsagePage: 0x01,
+            usUsage: 0x02,
+            dwFlags: win32::RIDEV_REMOVE,
+            hwndTarget: 0,
+        };
+        unsafe {
+            win32::RegisterRawInputDevices(
+                &device,
+                1,
+                std::mem::size_of::<win32::RawInputDevice>() as u32,
+            ) != 0
+        }
+    }
+
+    fn subclass(&mut self, hwnd: isize) -> usize {
+        let old =
+            unsafe { win32::SetWindowLongPtrW(hwnd, win32::GWLP_WNDPROC, raw_wndproc_address()) };
+        // Publish before returning: the next dispatched message may enter the
+        // new procedure and must chain to the game's, not to DefWindowProc.
+        if old != 0 {
+            OLD_WNDPROC.store(old, Ordering::Release);
+        }
+        old
+    }
+
+    fn restore(&mut self, hwnd: isize, old: usize) {
+        if old == 0 {
+            return;
+        }
+        // OLD_WNDPROC stays published: a message already in flight still chains.
+        unsafe {
+            win32::SetWindowLongPtrW(hwnd, win32::GWLP_WNDPROC, old);
+        }
+    }
+}
+
+/// Non-Windows stand-in so the crate keeps building and testing off Windows.
+#[cfg(not(windows))]
+struct NoRawOps;
+
+#[cfg(not(windows))]
+impl RawWindowOps for NoRawOps {
+    fn register(&mut self, _hwnd: isize) -> bool {
+        false
+    }
+
+    fn unregister(&mut self) -> bool {
+        true
+    }
+
+    fn subclass(&mut self, _hwnd: isize) -> usize {
+        0
+    }
+
+    fn restore(&mut self, _hwnd: isize, _old: usize) {}
+}
+
+/// Hold `period` ms through winmm; `TIMERR_NOERROR` on success.
+#[cfg(windows)]
+fn begin_timer_period(period: u32) -> u32 {
+    let result = unsafe { win32::timeBeginPeriod(period) };
+    if result == TIMERR_NOERROR {
+        TIMER_PERIOD.store(period, Ordering::Release);
+    }
+    result
+}
+
+#[cfg(not(windows))]
+fn begin_timer_period(_period: u32) -> u32 {
+    TIMERR_NOCANDO
+}
+
+/// Release a period taken by [`begin_timer_period`].
+#[cfg(windows)]
+fn end_timer_period(period: u32) -> u32 {
+    let result = unsafe { win32::timeEndPeriod(period) };
+    if result == TIMERR_NOERROR && TIMER_PERIOD.load(Ordering::Acquire) == period {
+        TIMER_PERIOD.store(0, Ordering::Release);
+    }
+    result
+}
+
+#[cfg(not(windows))]
+fn end_timer_period(_period: u32) -> u32 {
+    TIMERR_NOCANDO
+}
+
+/// `timerResolution(boolean)` bridge: idempotent hold/release of the 1 ms period.
+fn timer_resolution(on: bool) -> bool {
+    if on {
+        if TIMER_PERIOD.load(Ordering::Acquire) != 0 {
+            return true;
+        }
+        begin_timer_period(TIMER_PERIOD_MILLIS) == TIMERR_NOERROR
+    } else {
+        let period = TIMER_PERIOD.swap(0, Ordering::AcqRel);
+        if period == 0 {
+            return true;
+        }
+        end_timer_period(period) == TIMERR_NOERROR
+    }
+}
+
+/// Enable/disable the raw mouse registration for `hwnd`.
+///
+/// Call on the thread that owns the window's message loop (the render thread):
+/// the subclass takes effect immediately for dispatched messages.
+fn register_raw_input(hwnd: isize, enable: bool) -> bool {
+    let Ok(mut session) = RAW_SESSION.lock() else {
+        return false;
+    };
+    #[cfg(windows)]
+    let mut ops = Win32RawOps;
+    #[cfg(not(windows))]
+    let mut ops = NoRawOps;
+    if enable {
+        let held = session.enable(hwnd, &mut ops);
+        RAW_ACTIVE.store(held, Ordering::Release);
+        held
+    } else {
+        let released = session.disable(&mut ops);
+        RAW_ACTIVE.store(false, Ordering::Release);
+        // Drop deltas queued before the release: a later registration starts clean.
+        take_delta(&RAW_DX);
+        take_delta(&RAW_DY);
+        released
+    }
+}
+
+// =========================================================================
 // JNI entry points
 // =========================================================================
 
@@ -298,6 +784,14 @@ fn env_of(raw: *mut jni::JNIEnv) -> Option<JniEnv> {
         None
     } else {
         Some(unsafe { JniEnv::from_raw(raw) })
+    }
+}
+
+/// Run `f`, answering `default` if it panics: nothing may unwind across JNI.
+fn guarded<R>(default: R, f: impl FnOnce() -> R) -> R {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+        Ok(value) => value,
+        Err(_) => default,
     }
 }
 
@@ -425,6 +919,73 @@ unsafe extern "system" fn jni_hash(
     .unwrap_or(0)
 }
 
+// ---- Low-latency natives -------------------------------------------------
+// Not gated by ENABLED: the helper asks only when a -Dojbs.* property wants
+// the feature, and a neutral answer means "feature unavailable".
+
+/// `native int timeBeginPeriod(int period)`
+unsafe extern "system" fn jni_time_begin_period(
+    _env: *mut jni::JNIEnv,
+    _class: jni::jclass,
+    period: jni::jint,
+) -> jni::jint {
+    guarded(TIMERR_NOCANDO as jni::jint, || {
+        if period <= 0 {
+            return TIMERR_NOCANDO as jni::jint;
+        }
+        begin_timer_period(period as u32) as jni::jint
+    })
+}
+
+/// `native int timeEndPeriod(int period)`
+unsafe extern "system" fn jni_time_end_period(
+    _env: *mut jni::JNIEnv,
+    _class: jni::jclass,
+    period: jni::jint,
+) -> jni::jint {
+    guarded(TIMERR_NOCANDO as jni::jint, || {
+        if period <= 0 {
+            return TIMERR_NOCANDO as jni::jint;
+        }
+        end_timer_period(period as u32) as jni::jint
+    })
+}
+
+/// `native boolean timerResolution(boolean on)`
+unsafe extern "system" fn jni_timer_resolution(
+    _env: *mut jni::JNIEnv,
+    _class: jni::jclass,
+    on: jni::jboolean,
+) -> jni::jboolean {
+    guarded(0, || u8::from(timer_resolution(on != 0)))
+}
+
+/// `native boolean registerRawInput(long hwnd, boolean enable)`
+unsafe extern "system" fn jni_register_raw_input(
+    _env: *mut jni::JNIEnv,
+    _class: jni::jclass,
+    hwnd: jni::jlong,
+    enable: jni::jboolean,
+) -> jni::jboolean {
+    guarded(0, || u8::from(register_raw_input(hwnd as isize, enable != 0)))
+}
+
+/// `native int rawDX()`
+unsafe extern "system" fn jni_raw_dx(
+    _env: *mut jni::JNIEnv,
+    _class: jni::jclass,
+) -> jni::jint {
+    guarded(i32::MIN, || raw_delta(&RAW_DX))
+}
+
+/// `native int rawDY()`
+unsafe extern "system" fn jni_raw_dy(
+    _env: *mut jni::JNIEnv,
+    _class: jni::jclass,
+) -> jni::jint {
+    guarded(i32::MIN, || raw_delta(&RAW_DY))
+}
+
 // =========================================================================
 // RegisterNatives
 // =========================================================================
@@ -453,6 +1014,38 @@ pub unsafe fn register_natives(env: &JniEnv, class: jni::jclass) -> Result<(), j
             name: c"ojbsHashBytes".as_ptr(),
             signature: c"([B)J".as_ptr(),
             fnPtr: jni_hash as *const () as *mut c_void,
+        },
+        // Low-latency bridge: descriptors mirror the native declarations on
+        // ojbs.ingame.Boot (java/ojbs-helper/src/ojbs/ingame/Boot.java).
+        jni::JNINativeMethod {
+            name: c"timeBeginPeriod".as_ptr(),
+            signature: c"(I)I".as_ptr(),
+            fnPtr: jni_time_begin_period as *const () as *mut c_void,
+        },
+        jni::JNINativeMethod {
+            name: c"timeEndPeriod".as_ptr(),
+            signature: c"(I)I".as_ptr(),
+            fnPtr: jni_time_end_period as *const () as *mut c_void,
+        },
+        jni::JNINativeMethod {
+            name: c"timerResolution".as_ptr(),
+            signature: c"(Z)Z".as_ptr(),
+            fnPtr: jni_timer_resolution as *const () as *mut c_void,
+        },
+        jni::JNINativeMethod {
+            name: c"registerRawInput".as_ptr(),
+            signature: c"(JZ)Z".as_ptr(),
+            fnPtr: jni_register_raw_input as *const () as *mut c_void,
+        },
+        jni::JNINativeMethod {
+            name: c"rawDX".as_ptr(),
+            signature: c"()I".as_ptr(),
+            fnPtr: jni_raw_dx as *const () as *mut c_void,
+        },
+        jni::JNINativeMethod {
+            name: c"rawDY".as_ptr(),
+            signature: c"()I".as_ptr(),
+            fnPtr: jni_raw_dy as *const () as *mut c_void,
         },
     ];
     unsafe { env.register_natives(class, &methods) }
@@ -505,5 +1098,148 @@ mod tests {
         set_enabled(true);
         assert!(enabled());
         set_enabled(was);
+    }
+
+    // ---- Low-latency bridge -------------------------------------------------
+
+    #[test]
+    fn raw_delta_accumulates_and_is_consumed_once() {
+        let dx = AtomicI32::new(0);
+        let dy = AtomicI32::new(0);
+        push_raw_delta(&dx, &dy, 5, -3);
+        push_raw_delta(&dx, &dy, 2, 4);
+        assert_eq!(take_delta(&dx), 7);
+        assert_eq!(take_delta(&dy), 1);
+        // A second read sees no motion, not the previous delta again.
+        assert_eq!(take_delta(&dx), 0);
+        assert_eq!(take_delta(&dy), 0);
+    }
+
+    #[test]
+    fn raw_delta_saturates_instead_of_wrapping() {
+        let dx = AtomicI32::new(i32::MAX - 1);
+        let dy = AtomicI32::new(i32::MIN + 1);
+        push_raw_delta(&dx, &dy, 10, -10);
+        assert_eq!(take_delta(&dx), i32::MAX);
+        assert_eq!(take_delta(&dy), i32::MIN);
+    }
+
+    #[test]
+    fn raw_delta_answers_min_and_keeps_the_value_when_inactive() {
+        let was = RAW_ACTIVE.swap(false, Ordering::AcqRel);
+        let dx = AtomicI32::new(9);
+        assert_eq!(raw_delta(&dx), i32::MIN);
+        // Inactive reads do not consume: the delta survives for the next read.
+        assert_eq!(dx.load(Ordering::Acquire), 9);
+        RAW_ACTIVE.store(was, Ordering::Release);
+    }
+
+    /// [`RawWindowOps`] that logs every call instead of touching a window.
+    #[derive(Default)]
+    struct FakeOps {
+        log: Vec<String>,
+        registered: bool,
+        subclassed: bool,
+        old_proc: usize,
+        register_result: bool,
+    }
+
+    impl FakeOps {
+        fn working() -> Self {
+            Self {
+                old_proc: 0x1000,
+                register_result: true,
+                ..Self::default()
+            }
+        }
+
+        fn calls(&self) -> Vec<&str> {
+            self.log.iter().map(String::as_str).collect()
+        }
+    }
+
+    impl RawWindowOps for FakeOps {
+        fn register(&mut self, hwnd: isize) -> bool {
+            self.log.push(format!("register({hwnd})"));
+            if self.register_result {
+                self.registered = true;
+            }
+            self.register_result
+        }
+
+        fn unregister(&mut self) -> bool {
+            self.log.push("unregister".to_string());
+            self.registered = false;
+            true
+        }
+
+        fn subclass(&mut self, hwnd: isize) -> usize {
+            self.log.push(format!("subclass({hwnd})"));
+            if self.old_proc == 0 {
+                return 0;
+            }
+            self.subclassed = true;
+            self.old_proc
+        }
+
+        fn restore(&mut self, hwnd: isize, old: usize) {
+            self.log.push(format!("restore({hwnd},{old:#x})"));
+            self.subclassed = false;
+        }
+    }
+
+    #[test]
+    fn raw_session_enable_is_idempotent_and_rebinds() {
+        let mut session = RawSession::new();
+        let mut ops = FakeOps::working();
+        assert!(session.enable(42, &mut ops));
+        assert!(session.enable(42, &mut ops));
+        assert_eq!(ops.calls(), ["subclass(42)", "register(42)"]);
+
+        ops.log.clear();
+        // A different window tears the old binding down before binding the new one.
+        assert!(session.enable(43, &mut ops));
+        assert_eq!(
+            ops.calls(),
+            ["unregister", "restore(42,0x1000)", "subclass(43)", "register(43)"]
+        );
+        assert!(ops.registered);
+        assert!(ops.subclassed);
+    }
+
+    #[test]
+    fn raw_session_disable_restores_once() {
+        let mut session = RawSession::new();
+        let mut ops = FakeOps::working();
+        assert!(session.enable(7, &mut ops));
+        ops.log.clear();
+        assert!(session.disable(&mut ops));
+        assert_eq!(ops.calls(), ["unregister", "restore(7,0x1000)"]);
+        // Idempotent: a second disable has nothing left to release.
+        assert!(session.disable(&mut ops));
+        assert_eq!(ops.log.len(), 2);
+    }
+
+    #[test]
+    fn raw_session_rolls_back_the_subclass_when_registration_fails() {
+        let mut session = RawSession::new();
+        let mut ops = FakeOps {
+            register_result: false,
+            ..FakeOps::working()
+        };
+        assert!(!session.enable(9, &mut ops));
+        assert!(!session.active());
+        assert_eq!(
+            ops.calls(),
+            ["subclass(9)", "register(9)", "restore(9,0x1000)"]
+        );
+    }
+
+    #[test]
+    fn raw_session_rejects_a_null_window() {
+        let mut session = RawSession::new();
+        let mut ops = FakeOps::working();
+        assert!(!session.enable(0, &mut ops));
+        assert!(ops.log.is_empty());
     }
 }
