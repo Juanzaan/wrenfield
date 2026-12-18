@@ -255,6 +255,15 @@ fn drain_external(hwnd: HWND, st: &mut GuiState) -> bool {
                 // Drain anything the refresh worker already produced (instant failures).
                 st.app.drain_refresh();
             }
+            External::StartSignIn {
+                accounts_path,
+                lunar_dir,
+            } => {
+                let handle = accounts::start_sign_in(hwnd, accounts_path, lunar_dir);
+                st.app.attach_sign_in(handle);
+                // Drain anything the sign-in worker already produced (instant failures).
+                st.app.drain_sign_in();
+            }
             External::AfterLaunch(action) => match action {
                 // The tray icon exists from startup, so Hide can really hide.
                 AfterLaunch::Hide => unsafe {
@@ -714,8 +723,12 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                 if let Some(h) = &st.app.refresh {
                     h.pending_wake.store(false, Ordering::Release);
                 }
+                if let Some(h) = &st.app.sign_in {
+                    h.pending_wake.store(false, Ordering::Release);
+                }
                 st.app.drain_worker();
                 st.app.drain_refresh();
+                st.app.drain_sign_in();
                 drain_external(hwnd, st);
                 sync_timers(hwnd, st);
                 let _ = InvalidateRect(hwnd, None, false);

@@ -14,7 +14,9 @@ use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::COLORREF;
 
-use super::accounts::{self, AccountRow, ExpiryState, RefreshEvent, RefreshHandle};
+use super::accounts::{
+    self, AccountRow, ExpiryState, RefreshEvent, RefreshHandle, SignInEvent, SignInHandle,
+};
 use super::config::{
     ConfigPaths, GuiConfig, GAME_HEIGHT_MAX, GAME_HEIGHT_MIN, GAME_RES_STEP, GAME_WIDTH_MAX,
     GAME_WIDTH_MIN, MEMORY_MAX_MB, MEMORY_MIN_MB, MEMORY_STEP_MB,
@@ -41,6 +43,8 @@ pub const TAIL_LINES: usize = 15;
 pub const DRAWER_W: i32 = 340;
 /// Recent refresh status lines kept for the Accounts drawer.
 pub const REFRESH_LINES_CAP: usize = 4;
+/// Recent sign-in status lines kept for the Accounts drawer.
+pub const SIGN_IN_LINES_CAP: usize = 6;
 
 /// Sidebar destinations. `Settings` sits at the bottom of the rail; the other three are the
 /// main list.
@@ -159,6 +163,8 @@ pub enum Action {
     DrawerDismiss,
     UseAccount(usize),
     RefreshAccount(usize),
+    AddMicrosoftAccount,
+    CancelSignIn,
     ReloadAccounts,
     FocusField(Field),
     UseOffline,
@@ -220,6 +226,11 @@ pub enum External {
     StartRefresh {
         accounts_path: PathBuf,
         local_id: String,
+    },
+    /// Start one interactive Microsoft sign-in (network); `win32.rs` attaches the handle.
+    StartSignIn {
+        accounts_path: PathBuf,
+        lunar_dir: PathBuf,
     },
     /// Hide / minimize / keep the launcher window when the game spawns.
     AfterLaunch(AfterLaunch),
@@ -364,6 +375,8 @@ pub struct App {
     pub refresh_lines: VecDeque<String>,
     pub refresh: Option<RefreshHandle>,
     pub refreshing: Option<String>,
+    pub sign_in_rows: VecDeque<String>,
+    pub sign_in: Option<SignInHandle>,
     /// First visible account row in the drawer list (clamped against `accounts_scroll_max`).
     pub accounts_scroll: usize,
     accounts_scroll_max: usize,
@@ -437,6 +450,8 @@ impl App {
             refresh_lines: VecDeque::new(),
             refresh: None,
             refreshing: None,
+            sign_in_rows: VecDeque::new(),
+            sign_in: None,
             accounts_scroll: 0,
             accounts_scroll_max: 0,
             profiles: Vec::new(),
@@ -848,6 +863,104 @@ impl App {
                 self.accounts_notice = Some((tone, message.clone()));
                 self.reload_accounts();
                 self.drop_refresh();
+                self.set_status("Accounts", message, tone);
+            }
+        }
+    }
+
+    // -- Microsoft sign-in worker plumbing -----------------------------------
+
+    /// Attach the sign-in worker started by `win32.rs` for an `External::StartSignIn`.
+    pub fn attach_sign_in(&mut self, handle: SignInHandle) {
+        self.sign_in = Some(handle);
+    }
+
+    fn drop_sign_in(&mut self) {
+        if let Some(mut handle) = self.sign_in.take() {
+            handle.cancel();
+            let deadline = Instant::now() + Duration::from_millis(250);
+            while !handle.is_finished() && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(5));
+            }
+            if handle.is_finished() {
+                handle.join();
+            }
+        }
+    }
+
+    /// Drain queued sign-in events (called on `WM_APP_WAKE`).
+    pub fn drain_sign_in(&mut self) {
+        let mut batch = Vec::new();
+        let mut disconnected = false;
+        if let Some(handle) = &self.sign_in {
+            loop {
+                match handle.rx.try_recv() {
+                    Ok(ev) => batch.push(ev),
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        disconnected = true;
+                        break;
+                    }
+                }
+            }
+        }
+        for ev in batch {
+            self.handle_sign_in_event(ev);
+        }
+        if disconnected && self.sign_in.is_some() {
+            self.handle_sign_in_event(SignInEvent::Done {
+                ok: false,
+                message: "Sign-in worker stopped unexpectedly.".to_string(),
+                local_id: None,
+            });
+        }
+    }
+
+    fn push_sign_in_line(&mut self, line: String) {
+        if self.sign_in_rows.len() >= SIGN_IN_LINES_CAP {
+            self.sign_in_rows.pop_front();
+        }
+        self.sign_in_rows.push_back(line);
+    }
+
+    /// Process one sign-in worker event. Public so tests can drive it without threads.
+    pub fn handle_sign_in_event(&mut self, ev: SignInEvent) {
+        match ev {
+            SignInEvent::Code {
+                user_code,
+                verification_uri,
+                expires_at,
+                interval_secs: _,
+            } => {
+                self.sign_in_rows.retain(|line| !line.starts_with("Enter "));
+                self.push_sign_in_line(format!("Enter {user_code} at {verification_uri}"));
+                self.push_sign_in_line(format!(
+                    "Code expires {} UTC.",
+                    accounts::format_utc(expires_at)
+                ));
+                let msg = format!("To add an account, enter {user_code} at {verification_uri}.");
+                self.accounts_notice = Some((Tone::Info, msg.clone()));
+                self.set_status("Accounts", msg, Tone::Info);
+            }
+            SignInEvent::Progress(line) => {
+                // Poll ticks repeat the same "waiting" line; keep one row per distinct state.
+                if self.sign_in_rows.back() != Some(&line) {
+                    self.push_sign_in_line(line.clone());
+                }
+                let stamp = worker::clock_stamp(worker::unix_secs_now());
+                self.push_log(LogKind::Launcher, format!("[{stamp}] {line}"));
+                self.last_line = Some(format!("[{stamp}] {line}"));
+            }
+            SignInEvent::Done {
+                ok,
+                message,
+                local_id: _,
+            } => {
+                self.push_sign_in_line(message.clone());
+                let tone = if ok { Tone::Ok } else { Tone::Error };
+                self.accounts_notice = Some((tone, message.clone()));
+                self.reload_accounts();
+                self.drop_sign_in();
                 self.set_status("Accounts", message, tone);
             }
         }
@@ -1638,6 +1751,8 @@ impl App {
             }
             Action::UseAccount(index) => self.do_use_account(index),
             Action::RefreshAccount(index) => self.do_refresh_account(index),
+            Action::AddMicrosoftAccount => self.do_add_microsoft_account(),
+            Action::CancelSignIn => self.do_cancel_sign_in(),
             Action::ReloadAccounts => {
                 self.reload_accounts();
                 let msg = match &self.accounts_error {
@@ -1840,6 +1955,35 @@ impl App {
             accounts_path: self.accounts_path(),
             local_id: row.local_id,
         });
+    }
+
+    fn do_add_microsoft_account(&mut self) {
+        if self.sign_in.is_some() {
+            let msg = "A Microsoft sign-in is already running — finish it or press Cancel."
+                .to_string();
+            self.accounts_notice = Some((Tone::Warn, msg.clone()));
+            self.set_status("Accounts", msg, Tone::Warn);
+            return;
+        }
+        self.sign_in_rows.clear();
+        self.push_sign_in_line("Opening Microsoft sign-in…".to_string());
+        let msg = "Requesting a Microsoft sign-in code…".to_string();
+        self.accounts_notice = Some((Tone::Info, msg.clone()));
+        self.set_status("Accounts", msg, Tone::Info);
+        self.pending.push(External::StartSignIn {
+            accounts_path: self.accounts_path(),
+            lunar_dir: self.paths.lunar_dir.clone(),
+        });
+    }
+
+    fn do_cancel_sign_in(&mut self) {
+        let Some(handle) = &self.sign_in else {
+            return;
+        };
+        handle.cancel();
+        let msg = "Cancelling Microsoft sign-in…".to_string();
+        self.accounts_notice = Some((Tone::Info, msg.clone()));
+        self.set_status("Accounts", msg, Tone::Info);
     }
 
     fn do_use_offline(&mut self) {
@@ -4345,7 +4489,7 @@ impl App {
         y += m.px(8);
 
         // Bottom-anchored geometry.
-        let footer_h = m.px(84);
+        let footer_h = m.px(100);
         let footer_y = drawer.bottom() - pad - footer_h;
         let offline_h = m.px(156);
         let offline_y = footer_y - m.px(8) - offline_h;
@@ -4362,16 +4506,20 @@ impl App {
         } else {
             0
         };
-        // Refresh progress lines stay pinned under the list; account rows scroll above them.
+        // Refresh and sign-in progress lines stay pinned under the list; account rows
+        // scroll above them.
         let refresh_lines: Vec<String> = self.refresh_lines.iter().cloned().collect();
+        let sign_in_lines: Vec<String> = self.sign_in_rows.iter().cloned().collect();
         let line_h = m.px(16);
         let list_avail = (rows_area.h - restart_h).max(0);
         let refresh_h = (refresh_lines.len() as i32 * line_h).min(list_avail);
+        let sign_in_h = (sign_in_lines.len() as i32 * line_h)
+            .min((list_avail - refresh_h).max(0));
         let rows_view = Rect::new(
             rows_area.x,
             rows_area.y,
             rows_area.w,
-            (list_avail - refresh_h).max(0),
+            (list_avail - refresh_h - sign_in_h).max(0),
         );
         let row_h = m.px(86);
         // One clamp per paint: the wheel can only move within what was last laid out, and a
@@ -4534,6 +4682,24 @@ impl App {
             );
             ry += line_h;
         }
+        // Microsoft sign-in rows (code, waiting, result) under the refresh lines.
+        for line in &sign_in_lines {
+            if ry + line_h > rows_area.bottom() - restart_h {
+                break;
+            }
+            r.text(
+                line,
+                Rect::new(rows_area.x, ry, rows_area.w, line_h),
+                FontRole::Caption,
+                if line.starts_with("Enter ") {
+                    theme::ACCENT
+                } else {
+                    theme::TEXT_DIM
+                },
+                Align::Left,
+            );
+            ry += line_h;
+        }
         // Restart-Lunar warning (reserved strip at the bottom of the list area).
         if let Some(note) = self.accounts_restart_note.clone() {
             let note_y = rows_area.bottom() - restart_h + m.px(4);
@@ -4621,15 +4787,41 @@ impl App {
             FontRole::CaptionSemibold,
             Action::ReloadAccounts,
         );
+        let sign_in_rect = Rect::new(
+            reload_rect.right() + m.px(8),
+            footer_y,
+            (cw - reload_rect.w - m.px(8)).max(0),
+            m.px(28),
+        );
+        if self.sign_in.is_some() {
+            self.button(
+                r,
+                sign_in_rect,
+                "Cancel sign-in",
+                ButtonKind::Secondary,
+                FontRole::CaptionSemibold,
+                Action::CancelSignIn,
+            );
+        } else {
+            self.button(
+                r,
+                sign_in_rect,
+                "Add Microsoft account",
+                ButtonKind::Primary,
+                FontRole::CaptionSemibold,
+                Action::AddMicrosoftAccount,
+            );
+        }
         let mode_caption = if offline_active {
             "offline mode — Lunar files untouched"
         } else {
             "Lunar-backed accounts"
         };
+        let caption_y = footer_y + m.px(28) + m.px(6);
         let mcw = r.text_width(mode_caption, FontRole::Caption);
         r.text(
             mode_caption,
-            Rect::new(x + cw - mcw - m.px(2), footer_y, mcw + m.px(4), m.px(28)),
+            Rect::new(x + cw - mcw - m.px(2), caption_y, mcw + m.px(4), m.px(16)),
             FontRole::Caption,
             theme::TEXT_MUTED,
             Align::Right,
@@ -4639,7 +4831,7 @@ impl App {
             "Refresh: rotates tokens on a worker; saves on success.",
             "Read-only otherwise; no token material is ever shown.",
         ];
-        let mut ny = footer_y + m.px(28) + m.px(6);
+        let mut ny = caption_y + m.px(16) + m.px(4);
         for line in notes {
             r.text(
                 line,
@@ -6489,6 +6681,64 @@ mod tests {
         assert!(app.take_external().is_empty());
         assert_eq!(app.accounts_notice.as_ref().unwrap().0, Tone::Error);
         assert!(app.accounts_notice.as_ref().unwrap().1.contains("no refresh token"));
+    }
+
+    #[test]
+    fn add_microsoft_account_queues_sign_in_and_events_fill_rows() {
+        let root = TempRoot::new("drawer-signin");
+        let paths = test_paths(&root.0);
+        let cfg = GuiConfig::load(&paths.own, &paths.lunar_settings);
+        let mut app = App::new(cfg, paths.clone());
+
+        app.perform(Action::AddMicrosoftAccount);
+        match app.take_external().as_slice() {
+            [External::StartSignIn {
+                accounts_path,
+                lunar_dir,
+            }] => {
+                assert_eq!(accounts_path, &lunar_accounts_path(&paths));
+                assert_eq!(lunar_dir, &paths.lunar_dir);
+            }
+            other => panic!("expected StartSignIn, got {other:?}"),
+        }
+        assert!(app
+            .sign_in_rows
+            .iter()
+            .any(|line| line.contains("Opening Microsoft sign-in")));
+
+        app.handle_sign_in_event(SignInEvent::Code {
+            user_code: "ABCD-EFGH".to_string(),
+            verification_uri: "https://microsoft.com/link".to_string(),
+            expires_at: 1_800_000_900,
+            interval_secs: 5,
+        });
+        assert!(app.sign_in_rows.iter().any(|line| line.contains("ABCD-EFGH")));
+        assert!(app.sign_in_rows.iter().any(|line| line.contains("expires")));
+        assert_eq!(app.accounts_notice.as_ref().unwrap().0, Tone::Info);
+
+        // Repeated poll ticks collapse into one waiting row.
+        app.handle_sign_in_event(SignInEvent::Progress("waiting…".to_string()));
+        app.handle_sign_in_event(SignInEvent::Progress("waiting…".to_string()));
+        assert_eq!(
+            app.sign_in_rows
+                .iter()
+                .filter(|line| line.as_str() == "waiting…")
+                .count(),
+            1
+        );
+
+        // Cancel without an attached worker queues nothing.
+        app.perform(Action::CancelSignIn);
+        assert!(app.take_external().is_empty());
+
+        app.handle_sign_in_event(SignInEvent::Done {
+            ok: false,
+            message: "Sign-in cancelled.".to_string(),
+            local_id: None,
+        });
+        assert!(app.sign_in.is_none());
+        assert_eq!(app.accounts_notice.as_ref().unwrap().0, Tone::Error);
+        assert_eq!(app.status_title, "Accounts");
     }
 
     #[test]

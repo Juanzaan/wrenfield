@@ -398,22 +398,6 @@ pub fn join_bounded(handle: &mut RefreshHandle, timeout: Duration) {
 // Microsoft sign-in worker
 // ---------------------------------------------------------------------------
 
-// TODO(app.rs + win32.rs) — Microsoft sign-in is implemented here but not wired into the
-// drawer yet. Exact wiring still needed:
-// 1. `Action::AddMicrosoftAccount` in the `Action` enum (app.rs:146-193), registered on an
-//    "Add Microsoft account" button in the drawer footer next to `Reload`
-//    (`paint_accounts_drawer`, app.rs:4615). Offline mode is below it; the button returns
-//    `External::StartSignIn { accounts_path, lunar_dir }`.
-// 2. `External::StartSignIn { accounts_path: PathBuf, lunar_dir: PathBuf }` in the
-//    `External` enum (app.rs:215-230), handled in win32.rs beside `External::StartRefresh`:
-//    `accounts::start_sign_in(hwnd, accounts_path, lunar_dir)` -> `app.attach_sign_in(handle)`.
-// 3. `App` fields `sign_in: Option<SignInHandle>` and `sign_in_rows: VecDeque<String>` plus
-//    `attach_sign_in` / `drop_sign_in` / `drain_sign_in` / `handle_sign_in_event`, mirroring
-//    the refresh trio (app.rs:783-854). `WM_APP_WAKE` must clear `sign_in.pending_wake`
-//    before draining (win32.rs:714) and call `drain_sign_in` next to `drain_refresh`.
-// 4. Paint `sign_in_rows` under the refresh lines in `paint_accounts_drawer` and show a
-//    Cancel button mapped to `SignInHandle::cancel` while a sign-in is in flight.
-
 /// Events from the background Microsoft sign-in worker to the UI thread.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SignInEvent {
