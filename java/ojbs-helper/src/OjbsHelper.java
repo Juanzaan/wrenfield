@@ -160,6 +160,15 @@ public final class OjbsHelper {
             if (hudEnabled && mc.m == null) {
                 drawHud(mc);
             }
+            // In-world cosmetics pass runs after the vanilla HUD, outside the HUD toggle, and
+            // only while no screen is open. OjbsWorld.render never throws; the guard is
+            // belt-and-braces so a missing/broken world class cannot kill the HUD helper.
+            if (mc.m == null) {
+                try {
+                    OjbsWorld.render(mc);
+                } catch (Throwable ignored) {
+                }
+            }
             consecutiveErrors = 0;
         } catch (Throwable t) {
             consecutiveErrors++;

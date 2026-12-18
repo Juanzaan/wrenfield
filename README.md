@@ -36,7 +36,7 @@ class parser/disassembler used for protocol research and the launcher's native e
 | `crates/ojbs-render` | library | Texture pipeline: vendored `image-webp` (VP8L/VP8) → RGBA8 `RgbaImage`, `.mcmeta` parsing and animated vertical-strip slicing (`Texture { frames, frametime }`), decode guards (`MAX_DECODE_PIXELS` 32 Mpx, `MAX_ENCODED_BYTES` 32 MiB, `MAX_FRAMES` 1024). Smoke-decoded 611/611 WebPs from the local Lunar install. |
 | `crates/ojbs-agent` | `ojbs_agent.dll` | Native JVMTI/JNI agent loaded into the 1.8.9 JVM with `-agentpath:`. Hooks class loading, logs/dumps and parses classes with `ojbs-decomp`; runtime breakpoints for chat/payload/tick/`ave.h()` frame hook; Apollo `lunar:apollo` decode + `REGISTER`/`PlayerHandshakeMessage`; embeds the Java 8 in-game helper and pushes Route A appearance strings (`setHudCosmetics`/`setCosmeticsPanel`). |
 
-Also: `java/ojbs-helper/` (default-package Java 8 helper: `OjbsHelper.onFrame` HUD paint, `OjbsScreen` `axu` menu shell, `ojbs.ingame.Boot` loader shim, compiled major-52 classes under `out/`), and `research/` (team dossiers: protocol/cosmetics, render architecture, official Apollo protos + fixtures, launcher UX, lead synthesis).
+Also: `java/ojbs-helper/` (default-package Java 8 helper: `OjbsHelper.onFrame` HUD paint, `OjbsScreen` `axu` menu shell, `OjbsWorld` in-world cloak/wings quad pass, `ojbs.ingame.Boot` loader shim, compiled major-52 classes under `out/`), and `research/` (team dossiers: protocol/cosmetics, render architecture, official Apollo protos + fixtures, launcher UX, lead synthesis).
 
 ## Build and test
 
@@ -53,8 +53,8 @@ Binaries land in `target\release\ojbs-hud.exe`, `target\release\ojbs-accounts.ex
 `target\release\ojbs-cosmetics.exe`, `target\release\ojbs-decomp.exe` and
 `target\release\ojbs_agent.dll`.
 
-Test status at the time of writing: 340 tests pass (52 `ojbs-accounts`, 90 `ojbs-core`,
-13 `ojbs-cosmetics`, 17 `ojbs-decomp`, 15 `ojbs-hud`, 101 `ojbs-launch`, 38 `ojbs-agent`,
+Test status at the time of writing: 346 tests pass (52 `ojbs-accounts`, 90 `ojbs-core`,
+13 `ojbs-cosmetics`, 17 `ojbs-decomp`, 15 `ojbs-hud`, 101 `ojbs-launch`, 44 `ojbs-agent`,
 14 `ojbs-render`). Live-network auth code is
 exercised only through unit tests for response parsing plus a negative test (synthetic token →
 clean error); no real account tokens were rotated during development. The launcher, the agent and
@@ -313,6 +313,32 @@ here touches Lunar's authenticated account WebSocket.
   `ThatKawaiiSam`, rank Developer, badge Trophy, 6 equipped cosmetics resolved through the local
   catalogue (cloak/bodywear image + pet/aura/companion GeckoLib). Local cache holds 267 of 5866
   catalog assets; the rest are JIT-pulled by Lunar on demand.
+- In-world renderer phase 1 (`crates/ojbs-agent/src/render_scene.rs` + `render.rs` +
+  `java/ojbs-helper/src/OjbsWorld.java`): the same appearance worker builds `RenderScene
+  { textures[], attachments[] }` from the snapshot (phase 1: non-GeckoLib `cloak` and
+  `dragon_wings` image entries with a local `.webp`; GeckoLib/OBJ/other categories skipped).
+  Worker-side `TextureCache` decodes each unique asset once via `ojbs-render::load_texture`
+  (bounded: 24 scene textures, 64 attachments, 64 upload frames, 16 MiB per texture, 64 MiB
+  cache, 64 entries, negative caching, `frametime` clamped 1–1000), slots stable/dense, scene
+  revision bumps only when the signature changes. Render thread pushes a changed scene through
+  `Boot.clearWorldAttachments` / `Boot.setWorldTexture(int,int,int,int,int,byte[])` /
+  `Boot.addWorldAttachment(String,String,int,long)` (failed push retried next frame).
+  `OjbsWorld.render(ave)` runs at `ave.h()` after `OjbsHelper.onFrame`'s HUD pass only while
+  `mc.f != null && mc.m == null`: lazy GL texture upload (`glGenTextures` +
+  `glTexImage2D` RGBA8, LINEAR, CLAMP_TO_EDGE, one per animation frame), projection via
+  `glFrustum` from FOV (`bfk.a(FZ)F` reflection, fallback `avh.aI`), camera transform from
+  `bhc.b/c/d` + `wn.bI()` + `bhc.a.h/i`, textured quads for cloak (0.65×1.0, behind 0.14) and
+  wings (1.65×0.85, behind 0.16) per nearby player (interpolated `pk.p/s`, `pr.aJ/aI` or
+  `pk.A/y`, partial ticks from `ave.Y` → `avl.c`), animated frame selection from
+  `System.currentTimeMillis()/50/frametime % frames`, full GL state/matrix save-restore, failure
+  isolation (disables after 5 consecutive errors, never throws into `OjbsHelper`).
+  Harness-verified on Zulu 17 (`%TEMP%\ojbs-render-harness` with recording GL11/BufferUtils
+  stubs): frustum args for 82° FOV + 16:9, pitch/yaw+180/eye translation, 3 quads for
+  self wings + self cloak + nearby cloak, 3 texture uploads (1× 4×2×2-frame wings, 2× cloak),
+  GL state restored (enables, blendFunc, color, texture binding, matrix mode, matrix
+  push/pop balanced), cached textures not re-uploaded on frame 2, screen-open / no-world /
+  cleared-attachments skip paths, texture replacement deletes old GL IDs, invalid FOV falls
+  back to `avh.aI`. Live in-game visual check pending.
 - Asset files from Lunar's install are read from the user's own local copy; never bundle them
   into our installer (own original assets are the clean release path).
 
@@ -389,7 +415,7 @@ here touches Lunar's authenticated account WebSocket.
 | `state=<file>` | Write a live `GameState` JSON snapshot every ~100 ms (atomic rename) from the tick hook; arms `tick` automatically. Fields: `in_game, x, y, z, yaw, pitch, dimension, health, food, saturation, xp_level, xp_total, xp_progress, armor, effects[{id,duration,amplifier}], fps, ping, server, world, day, memory_used_mb, memory_total_mb, updated_ms`. |
 | `apollo=<file>` | Write the live Apollo server-waypoint snapshot (`ApolloWaypoints`: Display/Show/Hide/Remove/Reset over `lunar:apollo`) atomically whenever a message changes it. |
 | `register=off` | Disable sending `REGISTER lunar:apollo\0apollo:json\0lunarclient:pm` + `PlayerHandshakeMessage` on join (outbound `MC\|Brand` or server `REGISTER`) (default on). |
-| `cosmetics=on\|off` | Route A appearance refresh worker (default off; `on` arms the tick hook). Every 20 ticks collects local + nearby player UUIDs (verified fields `pk.aq` UUID, `adm.f` player list cap 32, `wn.bH` profile check) into a bounded `sync_channel(1)`, refreshes the 60 s-cached public `/v1/user/{uuid}/appearance` metadata off-thread (max 4 requests, 429 backoff), saves cache + resolved snapshot atomically only on change. |
+| `cosmetics=on\|off` | Route A appearance refresh worker (default off; `on` arms the tick hook). Every 20 ticks collects local + nearby player UUIDs (verified fields `pk.aq` UUID, `adm.f` player list cap 32, `wn.bH` profile check) into a bounded `sync_channel(1)`, refreshes the 60 s-cached public `/v1/user/{uuid}/appearance` metadata off-thread (max 4 requests, 429 backoff), saves cache + resolved snapshot atomically only on change, and builds a bounded decoded-texture `RenderScene` (phase 1: `cloak`/`dragon_wings` image WebPs). |
 | `appearance=<file>` | Resolved snapshot JSON output (default `%APPDATA%\ojbs\appearance-resolved.json` when `cosmetics=on`): `{version, updated_ms, lunar_root, users{uuid:{username, rank, badge, colors, has_profile, fetched_ms, stale, cosmetics[{id,name,category,image_url,catalog,local_asset}]}}}`. |
 | `appearance-cache=<file>` | Appearance cache JSON path (default `%APPDATA%\ojbs\appearance-cache.json`). |
 
@@ -407,7 +433,7 @@ using local-variable access to read `this`/arguments:
 | `bcy.a(Lgg;)V` | payload-in | `payload-in #n channel=<name> bytes=<readableBytes>`; `lunar:apollo` bytes are decoded (Apollo `Any` waypoint messages applied, snapshot written when `apollo=<file>`); `apollo:json` logs `apollo-json type=<@type>`; inbound `REGISTER` lists containing `lunar:apollo`/`apollo:json`/`lunarclient:pm` trigger the handshake once per join. |
 | `bcy.a(Lff;)V` | outbound | when runtime class is `im` (C17 custom payload): `payload-out #n channel=<name> bytes=<n>`; on `MC\|Brand` (once per join) injects `REGISTER` with NUL-separated `lunar:apollo\0apollo:json\0lunarclient:pm` then `PlayerHandshakeMessage` on `lunar:apollo` (byte-identical to real `lunar.jar` protobuf output). |
 | `ave.s()V` | tick | `tick #n` every 20 ticks; with `state=<file>` also reads `ave.ao` (fps), `ave.Q` (server IP + ping), `ave.h` player live `s/t/u` pos, `y/z` yaw/pitch, `bn()` health, `bB/bC/bD` XP level/total/progress, `bY()` armor fraction, `cl()` FoodStats (`xg.a`/`xg.b`), `bl()` active `pf` potion effects (`a/b/c` = id/duration/amplifier), `ave.f` world dimension (`provider.q()`) and world name (`WorldInfo.k()`) and total world time (`WorldInfo.g()` → `day`), and `java.lang.Runtime` heap (`totalMemory`/`freeMemory`/`maxMemory` → `memory_used_mb`/`memory_total_mb`), then hands the snapshot to a background writer thread. |
-| `ave.h()V` | frame (`hooks=frame`) | Once per frame after world + vanilla HUD + current screen render and before `Display.update()`. First hit defines `ojbs.ingame.Boot` (+ `Boot$ByteLoader`) and `Boot.init`s the embedded `OjbsHelper`/`OjbsScreen` (Java 8, major 52) in a dedicated child loader; every hit calls `Boot.onFrame(ave)` (HUD top-left watermark/FPS + RSHIFT `OjbsScreen` menu shell). Exception-safe; harness-verified class loading + reflection path, live game visual check pending. |
+| `ave.h()V` | frame (`hooks=frame`) | Once per frame after world + vanilla HUD + current screen render and before `Display.update()`. First hit defines `ojbs.ingame.Boot` (+ `Boot$ByteLoader`) and `Boot.init(helper, screen, world)` defines the embedded `OjbsHelper`/`OjbsScreen`/`OjbsWorld` (Java 8, major 52) in a dedicated child loader; every hit pushes changed appearance strings / decoded world scene via `Boot` wrappers, then calls `Boot.onFrame(ave)` (HUD top-left watermark/FPS + RSHIFT `OjbsScreen` menu shell, then the `OjbsWorld` cloak/wings pass while no screen is open). Exception-safe; harness-verified class loading + reflection + GL call/restore path, live game visual check pending. |
 
 Capability or event setup failures log which feature is disabled and let the VM start
 (`running degraded: ...`); only a missing JVMTI environment aborts `Agent_OnLoad`.

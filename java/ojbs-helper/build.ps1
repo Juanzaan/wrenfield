@@ -69,7 +69,7 @@ foreach ($c in $classes) {
 if ($bad -gt 0) { throw "$bad class file(s) are not major version 52" }
 
 if ($Signatures) {
-    $inline = @($classes | Where-Object { $_.Name -eq "OjbsHelper.class" -or $_.Name -eq "OjbsScreen.class" } | ForEach-Object { $_.FullName })
+    $inline = @($classes | Where-Object { $_.Name -eq "OjbsHelper.class" -or $_.Name -eq "OjbsWorld.class" } | ForEach-Object { $_.FullName })
     if ($inline.Count -gt 0) {
         & $Javap -p -cp $Out @inline
         if ($LASTEXITCODE -ne 0) { throw "javap failed with exit code $LASTEXITCODE" }

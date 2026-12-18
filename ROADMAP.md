@@ -107,10 +107,13 @@ Evidence and hook maps live in `ARCHITECT-CHECK.md`; house norms are in `AGENTS.
       collects local + nearby UUIDs (verified `pk.aq`, `adm.f`, `wn.bH`), writes
       `AppearanceSnapshot` (`%APPDATA%\ojbs\appearance-resolved.json`) off-thread, and derives
       revisioned HUD line + Cosmetics-tab panel text pushed to the Java helper
-      (`Boot.setHudCosmetics`/`setCosmeticsPanel`); harness-verified. `ojbs-render` now decodes
+      (`Boot.setHudCosmetics`/`setCosmeticsPanel`); harness-verified. `ojbs-render` decodes
       WebP VP8L/VP8 + `.mcmeta` animated strips offline (611/611 local Lunar WebPs, 0 failures).
-      Remaining: in-world model renderer (cloak/wing quads + GeckoLib/OBJ) using `ojbs-render`
-      textures, own emote/spray system.
+      In-world renderer phase 1 done and harness-verified: background worker builds a bounded
+      `RenderScene` (decoded `cloak`/`dragon_wings` WebP textures + player attachments, animation
+      frame cap) and the render thread pushes it to `OjbsWorld`, which draws textured cloak/wing
+      quads for self/nearby players in a saved/restored GL pass at `ave.h()`. Remaining: GeckoLib
+      `.geo/.anim` + Molang, OBJ, other slots, own emote/spray system.
 - [ ] Config system shared between launcher/HUD/agent (per-profile, atomic save, BOM tolerant —
       `ojbs-core` already has the base).
 - [ ] Module registry expansion in `ojbs-core` so HUD/agent modules are declared once and

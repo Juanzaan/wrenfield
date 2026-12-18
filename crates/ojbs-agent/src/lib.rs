@@ -62,12 +62,17 @@
 //!   (HUD line + Cosmetics panel text) from the same cache/catalog and stores them in the
 //!   agent's shared `AppearanceDisplayState`; the frame hook pushes them to the Java helper via
 //!   `Boot.setHudCosmetics(String)` / `Boot.setCosmeticsPanel(String)` when the revision moves
-//!   (render thread only; the worker never calls JNI).
+//!   (render thread only; the worker never calls JNI). The same worker cycle also builds a
+//!   [`render_scene::RenderScene`] from the snapshot (phase 1: decoded `cloak` / `dragon_wings`
+//!   WebP textures, cached and bounded), stored in `RenderSceneState`; the render thread pushes
+//!   a changed scene into `OjbsWorld` via `Boot.clearWorldAttachments / setWorldTexture /
+//!   addWorldAttachment` before drawing the frame.
 
 mod apollo_client;
 mod appearance_display;
 mod hooks;
 mod render;
+mod render_scene;
 
 use std::collections::HashMap;
 use std::ffi::CStr;
@@ -79,6 +84,7 @@ use std::time::Duration;
 
 use appearance_display::{derive_display, AppearanceDisplayState};
 use hooks::{HookFlags, HookKind, HookState};
+use render_scene::{RenderSceneState, TextureCache};
 use jvmti_bindings::prelude::*;
 use ojbs_core::apollo::{self, ApolloWaypointSnapshot, ApolloWaypoints};
 use ojbs_core::cosmetics::normalize_uuid;
@@ -530,6 +536,8 @@ fn cosmetic_lunar_root() -> Option<PathBuf> {
 /// comparing `AppearanceDisplay::revision`.
 fn publish_display(
     shared: &Mutex<AppearanceDisplayState>,
+    scenes: &Mutex<RenderSceneState>,
+    cache: &mut TextureCache,
     refresher: &ojbs_cosmetics::AppearanceRefresher,
     lunar_root: Option<&std::path::Path>,
     now_ms: u64,
@@ -540,6 +548,7 @@ fn publish_display(
         lunar_root,
         now_ms,
     );
+    render_scene::update_render_scene(scenes, Some(&snapshot), cache);
     let Ok(mut state) = shared.lock() else {
         return;
     };
@@ -555,6 +564,7 @@ fn spawn_cosmetic_worker(
     cache_path: PathBuf,
     snapshot_path: PathBuf,
     display: Arc<Mutex<AppearanceDisplayState>>,
+    scenes: Arc<Mutex<RenderSceneState>>,
 ) -> CosmeticSink {
     let (tx, rx) = mpsc::sync_channel::<CosmeticJob>(1);
     let spawned = std::thread::Builder::new()
@@ -562,6 +572,7 @@ fn spawn_cosmetic_worker(
         .spawn(move || {
             let lunar_root = cosmetic_lunar_root();
             let publish_root = lunar_root.clone();
+            let mut texture_cache = TextureCache::default();
             let mut refresher = ojbs_cosmetics::AppearanceRefresher::load(
                 cache_path.clone(),
                 snapshot_path,
@@ -594,11 +605,20 @@ fn spawn_cosmetic_worker(
                         if report.should_log() {
                             eprintln!("[ojbs-agent] cosmetics: {}", report.log_line());
                         }
-                        publish_display(&display, &refresher, publish_root.as_deref(), now);
+                        publish_display(
+                            &display,
+                            &scenes,
+                            &mut texture_cache,
+                            &refresher,
+                            publish_root.as_deref(),
+                            now,
+                        );
                     }
                     CosmeticJob::Stop(ack) => {
                         publish_display(
                             &display,
+                            &scenes,
+                            &mut texture_cache,
                             &refresher,
                             publish_root.as_deref(),
                             ojbs_core::cosmetics::now_ms(),
@@ -646,6 +666,9 @@ pub struct OjbsAgent {
     /// cosmetics worker writes `display`, the render thread reads `display` and pushes it into
     /// the Java helper when `revision` changes.
     appearance_display: Arc<Mutex<AppearanceDisplayState>>,
+    /// In-world cosmetics scene (decoded cloak/wings textures + attachments) built by the same
+    /// worker; the render thread pushes `scene` into `OjbsWorld` when `revision` changes.
+    render_scene: Arc<Mutex<RenderSceneState>>,
 }
 
 impl Default for OjbsAgent {
@@ -664,6 +687,7 @@ impl Default for OjbsAgent {
             apollo_send_failure_logged: AtomicBool::new(false),
             render: Mutex::new(render::RenderState::default()),
             appearance_display: Arc::new(Mutex::new(AppearanceDisplayState::default())),
+            render_scene: Arc::new(Mutex::new(RenderSceneState::default())),
         }
     }
 }
@@ -1202,6 +1226,7 @@ impl OjbsAgent {
                 cache_path,
                 snapshot_path,
                 Arc::clone(&self.appearance_display),
+                Arc::clone(&self.render_scene),
             ));
         }
         let Some(sink) = guard.as_ref() else {
@@ -1273,11 +1298,26 @@ impl OjbsAgent {
                         h.on_frame(),
                         h.set_hud_cosmetics(),
                         h.set_cosmetics_panel(),
+                        h.set_world_texture(),
+                        h.clear_world_attachments(),
+                        h.add_world_attachment(),
                         state.last_pushed_revision,
+                        state.last_scene_revision,
                     )
                 })
             };
-            if let Some((boot, on_frame, set_hud, set_panel, last_pushed)) = helper {
+            if let Some((
+                boot,
+                on_frame,
+                set_hud,
+                set_panel,
+                set_world_texture,
+                clear_world,
+                add_world,
+                last_pushed,
+                last_scene,
+            )) = helper
+            {
                 // Push the worker-derived appearance strings before drawing this frame. The
                 // revision is recorded only when both helper calls completed without throwing,
                 // so a failed push is retried on the next frame.
@@ -1307,6 +1347,41 @@ impl OjbsAgent {
                         if last_pushed == 0 {
                             eprintln!(
                                 "[ojbs-agent] cosmetics: pushed display revision {revision} to helper"
+                            );
+                        }
+                    }
+                }
+                // Push the decoded in-world scene before drawing this frame when the worker
+                // bumped its revision. The revision is recorded only when every texture and
+                // attachment call completed without throwing, so a failed push is retried on
+                // the next frame.
+                let pending_scene = self.render_scene.lock().ok().and_then(|state| {
+                    let revision = state.revision;
+                    if revision != 0 && revision != last_scene {
+                        Some((revision, Arc::clone(&state.scene)))
+                    } else {
+                        None
+                    }
+                });
+                if let Some((revision, scene)) = pending_scene {
+                    if render::supports_world(set_world_texture, clear_world, add_world)
+                        && render::push_world_scene(
+                            jni,
+                            boot,
+                            set_world_texture,
+                            clear_world,
+                            add_world,
+                            &scene,
+                        )
+                    {
+                        if let Ok(mut state) = self.render.lock() {
+                            state.last_scene_revision = revision;
+                        }
+                        if last_scene == 0 {
+                            eprintln!(
+                                "[ojbs-agent] cosmetics: pushed world scene revision {revision} ({} textures, {} attachments)",
+                                scene.textures.len(),
+                                scene.attachments.len()
                             );
                         }
                     }
@@ -2653,7 +2728,9 @@ mod tests {
             self_uuid: Some(self_uuid.into()),
             display: Default::default(),
         });
-        publish_display(&shared, &refresher, None, 2_000);
+        let scenes = Mutex::new(RenderSceneState::default());
+        let mut cache = TextureCache::default();
+        publish_display(&shared, &scenes, &mut cache, &refresher, None, 2_000);
         {
             let state = shared.lock().unwrap();
             assert_eq!(state.display.revision, 1);
@@ -2664,7 +2741,7 @@ mod tests {
             );
         }
         // Republishing identical state keeps the revision stable (no redundant JNI push).
-        publish_display(&shared, &refresher, None, 2_100);
+        publish_display(&shared, &scenes, &mut cache, &refresher, None, 2_100);
         assert_eq!(shared.lock().unwrap().display.revision, 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
