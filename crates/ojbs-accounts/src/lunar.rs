@@ -19,7 +19,12 @@
 //! Edits preserve unknown top-level keys and unknown per-account fields, so accounts
 //! written by other launcher versions survive a round trip. Every save first copies the
 //! existing file to `accounts.json.ojbs.bak` and then atomically replaces the original.
+//!
+//! [`import_from_lunar`] reads the store without writing: it normalises every usable entry
+//! (Microsoft, legacy Mojang, profile-only) into a [`LunarImport`], and collects malformed,
+//! unrecoverably expired and duplicate entries as secret-free warnings.
 
+use std::collections::HashSet;
 use std::fmt;
 use std::fs;
 use std::io::{self, Write};
@@ -27,10 +32,14 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 
-use crate::auth::MinecraftProfile;
-use crate::jwt::{format_iso8601, parse_iso8601, token_claims};
-use crate::limits::{json_depth, MAX_JSON_DEPTH, MAX_STORE_BYTES};
+use crate::auth::{AuthError, MinecraftProfile};
+use crate::jwt::{decode_payload, format_iso8601, now_unix, parse_iso8601, token_claims};
+use crate::limits::{
+    json_depth, CLOCK_SKEW_SECS, MAX_ACCESS_TOKEN_BYTES, MAX_JSON_DEPTH, MAX_REFRESH_TOKEN_BYTES,
+    MAX_STORE_BYTES,
+};
 use crate::redact::{redact, redacted_secret};
+use crate::store::StoredAccount;
 use crate::token::TokenSet;
 
 const BACKUP_SUFFIX: &str = ".ojbs.bak";
@@ -223,6 +232,12 @@ impl std::error::Error for LunarError {
             LunarError::Io { source, .. } => Some(source),
             _ => None,
         }
+    }
+}
+
+impl From<LunarError> for AuthError {
+    fn from(error: LunarError) -> Self {
+        AuthError::LunarStore { detail: error.to_string() }
     }
 }
 
@@ -603,6 +618,548 @@ impl LunarStore {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Lunar import (read-only)
+// ---------------------------------------------------------------------------
+
+/// The credential family an imported Lunar account belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccountKind {
+    /// Microsoft/Xbox account: a Minecraft access token and normally a Microsoft
+    /// refresh token (`M.C...`).
+    Microsoft,
+    /// Legacy Mojang account: a Mojang session id or session cookie, with no
+    /// Microsoft refresh token.
+    Mojang,
+    /// A Minecraft profile without credentials (offline/local identity only).
+    Offline,
+}
+
+impl AccountKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            AccountKind::Microsoft => "Microsoft",
+            AccountKind::Mojang => "Mojang",
+            AccountKind::Offline => "Offline",
+        }
+    }
+}
+
+/// Source tag written into [`StoredAccount::source`] by [`LunarImport::to_stored_accounts`].
+pub const LUNAR_IMPORT_SOURCE: &str = "lunar-client";
+
+/// One usable account read from Lunar's account store.
+///
+/// The token material lives in a [`TokenSet`] and is never printed: `Debug` shows only
+/// redacted markers with the token lengths. Use [`ImportedAccount::token_set`] (or
+/// [`ImportedAccount::into_token_set`]) to hand the credentials to a refresh or launch flow.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ImportedAccount {
+    /// Display label: Lunar's `username`, falling back to the Minecraft profile name and
+    /// then the Lunar local id.
+    pub label: String,
+    /// Minecraft profile UUID, 32 lowercase hex without dashes.
+    pub uuid: String,
+    /// Minecraft profile name, falling back to Lunar's `username`.
+    pub username: String,
+    pub kind: AccountKind,
+    /// True when a refresh token (Microsoft, or a legacy one) is present.
+    pub has_refresh: bool,
+    /// Access-token expiry in Unix seconds, from `accessTokenExpiresAt` or the JWT `exp`
+    /// claim. `None` when Lunar stored neither.
+    pub expires_at: Option<i64>,
+    tokens: TokenSet,
+}
+
+impl ImportedAccount {
+    /// The account's credentials. `TokenSet`'s own `Debug` redacts them.
+    pub fn token_set(&self) -> &TokenSet {
+        &self.tokens
+    }
+
+    /// Consumes the account and returns its credentials.
+    pub fn into_token_set(self) -> TokenSet {
+        self.tokens
+    }
+}
+
+/// Redacts both tokens so `{:?}` can never leak credentials into logs.
+impl fmt::Debug for ImportedAccount {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ImportedAccount")
+            .field("label", &self.label)
+            .field("uuid", &self.uuid)
+            .field("username", &self.username)
+            .field("kind", &self.kind)
+            .field("has_refresh", &self.has_refresh)
+            .field("expires_at", &self.expires_at)
+            .field("access_token", &redacted_secret(self.tokens.access_token.len()))
+            .field("refresh_token", &redacted_secret(self.tokens.refresh_token.len()))
+            .finish()
+    }
+}
+
+/// Result of a read-only import of Lunar's account store.
+///
+/// Entry-level problems are collected in `warnings` (always free of token material) and
+/// counted in `skipped`; only an unreadable or unparseable store is an `Err`.
+#[derive(Clone, PartialEq, Eq, Default)]
+pub struct LunarImport {
+    /// Usable accounts, in the order the store's account map yields them (first wins on
+    /// duplicate UUIDs).
+    pub accounts: Vec<ImportedAccount>,
+    /// Entries dropped as malformed, expired beyond recovery, or duplicate.
+    pub skipped: usize,
+    /// Secret-free explanations for skipped entries and for a missing Lunar store.
+    pub warnings: Vec<String>,
+}
+
+impl fmt::Debug for LunarImport {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let warnings: Vec<String> = self.warnings.iter().map(|warning| redact(warning)).collect();
+        f.debug_struct("LunarImport")
+            .field("accounts", &self.accounts)
+            .field("skipped", &self.skipped)
+            .field("warnings", &warnings)
+            .finish()
+    }
+}
+
+impl LunarImport {
+    pub fn is_empty(&self) -> bool {
+        self.accounts.is_empty()
+    }
+
+    /// Converts every imported account into the ojbs store shape. Nothing is written.
+    ///
+    /// The stored id is the Minecraft UUID, so importing twice is idempotent; callers that
+    /// already have a store should merge by UUID. Offline accounts are kept (they carry a
+    /// profile identity but no credentials), and `expires_at` is dropped when it cannot be
+    /// represented as unsigned Unix seconds.
+    pub fn to_stored_accounts(&self) -> Vec<StoredAccount> {
+        let now = now_unix();
+        self.accounts
+            .iter()
+            .map(|account| StoredAccount {
+                id: if account.uuid.is_empty() {
+                    uuid::Uuid::new_v4().simple().to_string()
+                } else {
+                    account.uuid.clone()
+                },
+                name: if account.username.is_empty() {
+                    account.label.clone()
+                } else {
+                    account.username.clone()
+                },
+                uuid: account.uuid.clone(),
+                access_token: account.tokens.access_token.clone(),
+                refresh_token: account.tokens.refresh_token.clone(),
+                expires_at: account.expires_at.and_then(|value| u64::try_from(value).ok()),
+                label: account.label.clone(),
+                source: LUNAR_IMPORT_SOURCE.to_string(),
+                added_at: now,
+                updated_at: now,
+            })
+            .collect()
+    }
+}
+
+/// Imports every usable account from Lunar's store, read-only.
+///
+/// Reads `<root>/settings/game/accounts.json` through [`LunarStore`] and normalises each
+/// entry:
+///
+/// - multiple accounts, each with a profile UUID (from `minecraftProfile.id`, or a 32-hex
+///   `sub`/`uuid`/`profileId` JWT claim when the profile id is missing),
+/// - Xbox/Microsoft entries, legacy Mojang session/cookie entries and profile-only
+///   (offline) entries,
+/// - an expired access token is kept when a refresh token exists; an entry whose refresh
+///   token is known to be expired (or whose access token expired with no refresh token)
+///   is skipped with a warning,
+/// - malformed entries and duplicate UUIDs (first wins) are counted in `skipped`,
+/// - files larger than `MAX_STORE_BYTES` (16 MiB) are rejected before parsing; a missing
+///   root or accounts file is an empty import with a warning, not an error.
+///
+/// Nothing is written and no token ever appears in a warning or in `Debug` output.
+pub fn import_from_lunar(root: &Path) -> Result<LunarImport, AuthError> {
+    import_from_lunar_at(root, now_unix())
+}
+
+/// Warning cap so a hostile 16 MiB store cannot turn into an unbounded warning list.
+const MAX_IMPORT_WARNINGS: usize = 100;
+
+fn import_from_lunar_at(root: &Path, now: u64) -> Result<LunarImport, AuthError> {
+    let mut import = LunarImport::default();
+    let mut suppressed = 0usize;
+    if !root.exists() {
+        import.warnings.push(format!(
+            "Lunar directory {} does not exist; nothing to import",
+            root.display()
+        ));
+        return Ok(import);
+    }
+    let path = accounts_path(root);
+    if !path.exists() {
+        import.warnings.push(format!(
+            "no Lunar accounts file at {}; nothing to import",
+            path.display()
+        ));
+        return Ok(import);
+    }
+    let store = LunarStore::load(&path).map_err(AuthError::from)?;
+    let Some(map) = store.accounts_map() else {
+        return Ok(import);
+    };
+    let mut seen: HashSet<String> = HashSet::with_capacity(map.len());
+    for (local_id, entry) in map {
+        match imported_account_from_entry(local_id, entry, now) {
+            Ok(account) => {
+                if seen.insert(account.uuid.clone()) {
+                    import.accounts.push(account);
+                } else {
+                    import.skipped += 1;
+                    push_import_warning(
+                        &mut import,
+                        &mut suppressed,
+                        format!(
+                            "duplicate account UUID {} ({}); keeping the first entry",
+                            account.uuid,
+                            safe_tag(&account.label)
+                        ),
+                    );
+                }
+            }
+            Err(reason) => {
+                import.skipped += 1;
+                let label = entry_label(entry);
+                let named = if label.is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({label})")
+                };
+                push_import_warning(
+                    &mut import,
+                    &mut suppressed,
+                    format!("skipped Lunar entry {}{named}: {reason}", safe_tag(local_id)),
+                );
+            }
+        }
+    }
+    if suppressed > 0 {
+        import.warnings.push(format!("{suppressed} more warning(s) suppressed"));
+    }
+    Ok(import)
+}
+
+fn push_import_warning(import: &mut LunarImport, suppressed: &mut usize, message: String) {
+    if import.warnings.len() < MAX_IMPORT_WARNINGS {
+        import.warnings.push(message);
+    } else {
+        *suppressed += 1;
+    }
+}
+
+/// Redacts token-shaped content and caps the length of a value quoted in a warning.
+fn safe_tag(value: &str) -> String {
+    let redacted = redact(value);
+    let mut out: String = redacted.chars().take(48).collect();
+    if redacted.chars().count() > 48 {
+        out.push_str("...");
+    }
+    out
+}
+
+/// The account name an entry advertises, for warnings about entries that cannot be imported.
+fn entry_label(entry: &Value) -> String {
+    entry
+        .get("minecraftProfile")
+        .and_then(|profile| profile.get("name"))
+        .and_then(Value::as_str)
+        .or_else(|| entry.get("username").and_then(Value::as_str))
+        .map(safe_tag)
+        .unwrap_or_default()
+}
+
+fn imported_account_from_entry(
+    local_id: &str,
+    entry: &Value,
+    now: u64,
+) -> Result<ImportedAccount, String> {
+    let object = entry
+        .as_object()
+        .ok_or_else(|| "not a JSON object".to_string())?;
+    let text = |name: &str| -> Option<&str> {
+        object
+            .get(name)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+    };
+    let profile = object.get("minecraftProfile").and_then(Value::as_object);
+    let profile_text = |name: &str| -> Option<&str> {
+        profile
+            .and_then(|profile| profile.get(name))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+    };
+
+    let mut access_token = bounded_token(
+        text("accessToken").unwrap_or(""),
+        "access token",
+        MAX_ACCESS_TOKEN_BYTES,
+    )?
+    .to_string();
+    let refresh_token = bounded_token(
+        text("refreshToken").unwrap_or(""),
+        "refresh token",
+        MAX_REFRESH_TOKEN_BYTES,
+    )?
+    .to_string();
+    let claims = token_claims(&access_token);
+    let expires_at = object
+        .get("accessTokenExpiresAt")
+        .and_then(parse_timestamp_value)
+        .or_else(|| claims.as_ref().and_then(|claims| claims.exp))
+        .map(unix_to_i64);
+
+    let uuid = profile_text("id")
+        .map(normalize_uuid)
+        .filter(|uuid| is_uuid_hex(uuid))
+        .or_else(|| uuid_from_token_claims(&access_token))
+        .ok_or_else(|| "no Minecraft UUID (minecraftProfile.id or a JWT claim)".to_string())?;
+
+    let profile_name = profile_text("name").unwrap_or("");
+    let lunar_username = text("username").unwrap_or("");
+    let username = if !profile_name.is_empty() {
+        profile_name.to_string()
+    } else if !lunar_username.is_empty() {
+        lunar_username.to_string()
+    } else {
+        local_id.to_string()
+    };
+    let label = if !lunar_username.is_empty() {
+        lunar_username.to_string()
+    } else if !profile_name.is_empty() {
+        profile_name.to_string()
+    } else {
+        local_id.to_string()
+    };
+
+    let kind = classify_kind(
+        text("type").unwrap_or(""),
+        &access_token,
+        &refresh_token,
+        object,
+    );
+    if kind == AccountKind::Mojang && access_token.is_empty() {
+        access_token = mojang_session_from_entry(object).unwrap_or_default();
+    }
+
+    // A refresh token can only be checked offline when Lunar (or the token itself) exposes
+    // an expiry; an opaque `M.C...` token is left to the online refresh flow.
+    let refresh_expiry = ["refreshTokenExpiresAt", "refreshExpiresAt", "refreshTokenExpiry"]
+        .iter()
+        .find_map(|key| object.get(*key).and_then(parse_timestamp_value))
+        .or_else(|| token_claims(&refresh_token).and_then(|claims| claims.exp));
+    if let Some(expiry) = refresh_expiry {
+        if expiry.saturating_add(CLOCK_SKEW_SECS) <= now {
+            return Err("refresh token expired".to_string());
+        }
+    }
+
+    let access_expired = expires_at
+        .map(|expiry| expiry.saturating_add(CLOCK_SKEW_SECS as i64) <= now as i64)
+        .unwrap_or(false);
+    if kind != AccountKind::Offline && access_expired && refresh_token.is_empty() {
+        return Err("access token expired and there is no refresh token".to_string());
+    }
+    if kind != AccountKind::Offline && access_token.is_empty() && refresh_token.is_empty() {
+        return Err("no access token or refresh token".to_string());
+    }
+
+    let has_refresh = !refresh_token.is_empty();
+    let tokens = TokenSet {
+        access_token,
+        refresh_token,
+        expires_at: expires_at.and_then(|value| u64::try_from(value).ok()),
+        username: username.clone(),
+        uuid: uuid.clone(),
+    };
+    Ok(ImportedAccount {
+        label,
+        uuid,
+        username,
+        kind,
+        has_refresh,
+        expires_at,
+        tokens,
+    })
+}
+
+fn bounded_token<'a>(raw: &'a str, what: &str, max: usize) -> Result<&'a str, String> {
+    let token = raw.trim();
+    if token.len() > max {
+        return Err(format!("{what} is larger than {max} bytes"));
+    }
+    if token.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(format!("{what} contains whitespace or control characters"));
+    }
+    Ok(token)
+}
+
+fn is_uuid_hex(value: &str) -> bool {
+    value.len() == 32 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+/// Reads a 32-hex UUID from the JWT payload claims Lunar-backed tools sometimes keep.
+fn uuid_from_token_claims(jwt: &str) -> Option<String> {
+    let payload = decode_payload(jwt)?;
+    for key in ["sub", "uuid", "profileId", "profile_id", "puid"] {
+        if let Some(value) = payload.get(key).and_then(Value::as_str) {
+            let uuid = normalize_uuid(value);
+            if is_uuid_hex(&uuid) {
+                return Some(uuid);
+            }
+        }
+    }
+    None
+}
+
+fn classify_kind(
+    declared: &str,
+    access_token: &str,
+    refresh_token: &str,
+    object: &Map<String, Value>,
+) -> AccountKind {
+    let declared = declared.trim().to_ascii_lowercase();
+    if !refresh_token.is_empty() {
+        return AccountKind::Microsoft;
+    }
+    if declared.contains("mojang") || declared.contains("legacy") {
+        return AccountKind::Mojang;
+    }
+    if declared.contains("offline") {
+        return AccountKind::Offline;
+    }
+    if declared.contains("xbox") || declared.contains("microsoft") || declared.contains("msa") {
+        return AccountKind::Microsoft;
+    }
+    // Any decodable JWT in Lunar's store is a Minecraft services access token.
+    if token_claims(access_token).is_some() {
+        return AccountKind::Microsoft;
+    }
+    if mojang_session_from_entry(object).is_some() {
+        return AccountKind::Mojang;
+    }
+    if access_token.is_empty() {
+        AccountKind::Offline
+    } else {
+        AccountKind::Mojang
+    }
+}
+
+/// Finds a legacy Mojang session in an entry: a direct field or a cookie collection.
+fn mojang_session_from_entry(object: &Map<String, Value>) -> Option<String> {
+    for key in ["sessionId", "session", "mojangSession", "sessionToken"] {
+        if let Some(value) = object
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            return Some(value.to_string());
+        }
+    }
+    object.get("cookies").and_then(mojang_session_from_cookies)
+}
+
+fn mojang_session_from_cookies(cookies: &Value) -> Option<String> {
+    let mut pairs: Vec<(String, String)> = Vec::new();
+    match cookies {
+        Value::String(text) => collect_cookie_pairs(text, &mut pairs),
+        Value::Object(map) => {
+            for (name, value) in map {
+                if let Some(value) = value.as_str() {
+                    pairs.push((name.clone(), value.trim().to_string()));
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                match item {
+                    Value::String(text) => collect_cookie_pairs(text, &mut pairs),
+                    Value::Object(map) => {
+                        let name = map.get("name").and_then(Value::as_str).unwrap_or("");
+                        let value = map.get("value").and_then(Value::as_str).unwrap_or("");
+                        if !name.is_empty() && !value.is_empty() {
+                            pairs.push((name.to_string(), value.to_string()));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        _ => return None,
+    }
+    pairs
+        .into_iter()
+        .find(|(name, value)| !value.is_empty() && is_mojang_session_cookie(name))
+        .map(|(_, value)| value)
+}
+
+fn is_mojang_session_cookie(name: &str) -> bool {
+    matches!(
+        name.trim().to_ascii_lowercase().as_str(),
+        "session" | "play_session" | "store" | "mojang_session" | "sessionid"
+    )
+}
+
+/// Collects `name=value` pairs from a cookie header or Netscape cookie rows.
+fn collect_cookie_pairs(text: &str, out: &mut Vec<(String, String)>) {
+    for line in text.split(['\n', ';']) {
+        let line = line.trim();
+        if line.is_empty() || (line.starts_with('#') && !line.starts_with("#HttpOnly_")) {
+            continue;
+        }
+        let fields: Vec<&str> = line.split('\t').collect();
+        if fields.len() >= 7 {
+            out.push((fields[5].to_string(), fields[6].trim().to_string()));
+            continue;
+        }
+        if let Some((name, value)) = line.split_once('=') {
+            let name = name.trim();
+            if !name.is_empty() {
+                out.push((name.to_string(), value.trim().to_string()));
+            }
+        }
+    }
+}
+
+fn parse_timestamp_value(value: &Value) -> Option<u64> {
+    match value {
+        Value::Number(number) => number.as_u64().map(normalize_epoch),
+        Value::String(text) => {
+            let text = text.trim();
+            parse_iso8601(text).or_else(|| text.parse::<u64>().ok().map(normalize_epoch))
+        }
+        _ => None,
+    }
+}
+
+/// Lunar writes ISO-8601; older builds may have written millisecond Unix timestamps.
+fn normalize_epoch(value: u64) -> u64 {
+    if value > 100_000_000_000 {
+        value / 1000
+    } else {
+        value
+    }
+}
+
+fn unix_to_i64(value: u64) -> i64 {
+    i64::try_from(value).unwrap_or(i64::MAX)
+}
+
 enum Match<'a> {
     None,
     One(&'a LunarAccount),
@@ -769,13 +1326,20 @@ mod tests {
         }
     }
 
-    fn fake_jwt(exp: u64, xuid: &str) -> String {
+    fn fake_jwt_claims(claims: Value) -> String {
         let header = base64::engine::general_purpose::URL_SAFE_NO_PAD
             .encode(br#"{"alg":"RS256"}"#);
-        let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(
-            format!(r#"{{"xuid":"{xuid}","exp":{exp},"iat":{}}}"#, exp.saturating_sub(86_400)).as_bytes(),
-        );
+        let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .encode(claims.to_string().as_bytes());
         format!("{header}.{payload}.signature")
+    }
+
+    fn fake_jwt(exp: u64, xuid: &str) -> String {
+        fake_jwt_claims(json!({
+            "xuid": xuid,
+            "exp": exp,
+            "iat": exp.saturating_sub(86_400),
+        }))
     }
 
     fn sample_root() -> Value {
@@ -1140,5 +1704,429 @@ mod tests {
         assert_eq!(set.username, "Alpha");
         // The sample expiry is in the past only relative to a future clock; validate structurally.
         assert!(matches!(set.canonical_uuid(), Ok(uuid) if uuid == "a125a790-4a34-4c52-be4e-f104e3ea6d6e"));
+    }
+
+    // -----------------------------------------------------------------------
+    // Lunar import
+    // -----------------------------------------------------------------------
+
+    /// Fixed clock for the importer tests (2027-01-15T08:00:00Z).
+    const IMPORT_NOW: u64 = 1_800_000_000;
+
+    fn lunar_fixture(dir: &TempDir, root: Value) -> PathBuf {
+        let path = accounts_path(dir.path());
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, serde_json::to_string_pretty(&root).unwrap()).unwrap();
+        dir.path().to_path_buf()
+    }
+
+    fn xbox_entry(uuid: &str, name: &str, exp: u64, refresh: &str) -> Value {
+        json!({
+            "accessToken": fake_jwt(exp, "1111222233334444"),
+            "accessTokenExpiresAt": format_iso8601(exp),
+            "refreshToken": refresh,
+            "minecraftProfile": { "id": uuid, "name": name },
+            "remoteId": "1111222233334444",
+            "type": "Xbox",
+            "username": name,
+        })
+    }
+
+    #[test]
+    fn import_reads_multiple_accounts_and_keeps_expired_access_with_refresh() {
+        let dir = TempDir::new("import-multi");
+        let valid_exp = IMPORT_NOW + 3_600;
+        let expired_exp = IMPORT_NOW - 60;
+        let root = lunar_fixture(
+            &dir,
+            json!({
+                "activeAccountLocalId": "aaaa",
+                "accounts": {
+                    "aaaa": xbox_entry(
+                        "A125A790-4A34-4C52-BE4E-F104E3EA6D6E",
+                        "Alpha",
+                        valid_exp,
+                        "M.C_fixture_refresh_alpha",
+                    ),
+                    "bbbb": xbox_entry(
+                        "b584179cf3b24f30803b853d4332bc77",
+                        "Beta",
+                        expired_exp,
+                        "M.C_fixture_refresh_beta",
+                    ),
+                }
+            }),
+        );
+        let import = import_from_lunar_at(&root, IMPORT_NOW).unwrap();
+        assert_eq!(import.accounts.len(), 2);
+        assert_eq!(import.skipped, 0);
+        assert!(import.warnings.is_empty(), "{:?}", import.warnings);
+
+        let alpha = import.accounts.iter().find(|a| a.label == "Alpha").unwrap();
+        assert_eq!(alpha.uuid, "a125a7904a344c52be4ef104e3ea6d6e");
+        assert_eq!(alpha.username, "Alpha");
+        assert_eq!(alpha.kind, AccountKind::Microsoft);
+        assert!(alpha.has_refresh);
+        assert_eq!(alpha.expires_at, Some(valid_exp as i64));
+
+        let beta = import.accounts.iter().find(|a| a.label == "Beta").unwrap();
+        assert_eq!(
+            beta.expires_at,
+            Some(expired_exp as i64),
+            "an expired access token is kept when it can be refreshed"
+        );
+        assert!(beta.has_refresh);
+        assert_eq!(beta.token_set().refresh_token, "M.C_fixture_refresh_beta");
+    }
+
+    #[test]
+    fn import_skips_expired_refresh_without_leaking_it() {
+        let dir = TempDir::new("import-expired-refresh");
+        let access = fake_jwt(IMPORT_NOW - 60, "42");
+        let refresh = "M.C_fixture_expired_refresh_secret";
+        let root = lunar_fixture(
+            &dir,
+            json!({
+                "accounts": {
+                    "expired": {
+                        "accessToken": access.clone(),
+                        "accessTokenExpiresAt": format_iso8601(IMPORT_NOW - 60),
+                        "refreshToken": refresh,
+                        "refreshTokenExpiresAt": format_iso8601(IMPORT_NOW - 600),
+                        "minecraftProfile": { "id": "cccccccccccccccccccccccccccccccc", "name": "Stale" },
+                        "type": "Xbox",
+                        "username": "Stale",
+                    }
+                }
+            }),
+        );
+        let import = import_from_lunar_at(&root, IMPORT_NOW).unwrap();
+        assert!(import.accounts.is_empty());
+        assert_eq!(import.skipped, 1);
+        assert_eq!(import.warnings.len(), 1);
+        let warning = &import.warnings[0];
+        assert!(warning.contains("refresh token expired"), "{warning}");
+        assert!(warning.contains("Stale"), "{warning}");
+        assert!(!warning.contains(refresh), "{warning}");
+        assert!(!warning.contains(&access), "{warning}");
+        assert!(!format!("{import:?}").contains(refresh));
+    }
+
+    #[test]
+    fn import_skips_expired_access_without_refresh() {
+        let dir = TempDir::new("import-dead-access");
+        let root = lunar_fixture(
+            &dir,
+            json!({
+                "accounts": {
+                    "dead": {
+                        // Well past the clock-skew allowance, with nothing to refresh it.
+                        "accessToken": fake_jwt(IMPORT_NOW - 600, "7"),
+                        "minecraftProfile": { "id": "dddddddddddddddddddddddddddddddd", "name": "Dead" },
+                        "type": "Xbox",
+                        "username": "Dead",
+                    }
+                }
+            }),
+        );
+        let import = import_from_lunar_at(&root, IMPORT_NOW).unwrap();
+        assert!(import.accounts.is_empty());
+        assert_eq!(import.skipped, 1);
+        assert!(import.warnings[0].contains("no refresh token"), "{}", import.warnings[0]);
+    }
+
+    #[test]
+    fn import_skips_malformed_entries_and_keeps_good_ones() {
+        let dir = TempDir::new("import-malformed");
+        let root = lunar_fixture(
+            &dir,
+            json!({
+                "accounts": {
+                    "not-an-object": 42,
+                    "no-uuid": { "accessToken": "opaque-token", "username": "NoUuid" },
+                    "bad-token": {
+                        "accessToken": "two words",
+                        "minecraftProfile": { "id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "name": "Bad" },
+                    },
+                    "good": xbox_entry("ffffffffffffffffffffffffffffffff", "Good", IMPORT_NOW + 100, "M.C_good_refresh"),
+                }
+            }),
+        );
+        let import = import_from_lunar_at(&root, IMPORT_NOW).unwrap();
+        assert_eq!(import.accounts.len(), 1);
+        assert_eq!(import.accounts[0].label, "Good");
+        assert_eq!(import.skipped, 3);
+        assert_eq!(import.warnings.len(), 3);
+        assert!(import.warnings.iter().any(|w| w.contains("not a JSON object")));
+        assert!(import.warnings.iter().any(|w| w.contains("no Minecraft UUID")));
+        assert!(import.warnings.iter().any(|w| w.contains("whitespace")));
+    }
+
+    #[test]
+    fn import_rejects_oversized_file() {
+        let dir = TempDir::new("import-oversized");
+        let path = accounts_path(dir.path());
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        // Sparse file: instant on NTFS, rejected from metadata before it is read.
+        let file = fs::File::create(&path).unwrap();
+        file.set_len(MAX_STORE_BYTES as u64 + 1).unwrap();
+        drop(file);
+        assert!(matches!(
+            import_from_lunar(dir.path()),
+            Err(AuthError::LunarStore { .. })
+        ));
+    }
+
+    #[test]
+    fn import_rejects_unparseable_file() {
+        let dir = TempDir::new("import-garbage");
+        let path = accounts_path(dir.path());
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "{not json").unwrap();
+        assert!(matches!(
+            import_from_lunar(dir.path()),
+            Err(AuthError::LunarStore { .. })
+        ));
+        fs::write(&path, "[]").unwrap();
+        assert!(matches!(
+            import_from_lunar(dir.path()),
+            Err(AuthError::LunarStore { .. })
+        ));
+    }
+
+    #[test]
+    fn import_keeps_the_first_of_duplicate_uuids() {
+        let dir = TempDir::new("import-duplicates");
+        let root = lunar_fixture(
+            &dir,
+            json!({
+                "accounts": {
+                    // serde_json's map order is sorted, so "aaaa-first" is seen first.
+                    "aaaa-first": xbox_entry("A125A7904A344C52BE4EF104E3EA6D6E", "First", IMPORT_NOW + 100, "M.C_first"),
+                    "bbbb-second": xbox_entry("a125a790-4a34-4c52-be4e-f104e3ea6d6e", "Second", IMPORT_NOW + 100, "M.C_second"),
+                }
+            }),
+        );
+        let import = import_from_lunar_at(&root, IMPORT_NOW).unwrap();
+        assert_eq!(import.accounts.len(), 1);
+        assert_eq!(import.accounts[0].label, "First");
+        assert_eq!(import.skipped, 1);
+        assert!(import.warnings[0].contains("duplicate account UUID"));
+    }
+
+    #[test]
+    fn import_derives_missing_uuid_from_jwt_claims() {
+        let dir = TempDir::new("import-jwt-uuid");
+        let sub = "0123456789abcdef0123456789abcdef";
+        let root = lunar_fixture(
+            &dir,
+            json!({
+                "accounts": {
+                    "from-claim": {
+                        "accessToken": fake_jwt_claims(json!({ "sub": sub, "exp": IMPORT_NOW + 100 })),
+                        "type": "Xbox",
+                        "username": "Claimed",
+                    },
+                    "unusable-claim": {
+                        "accessToken": fake_jwt_claims(json!({ "sub": "not-a-uuid", "exp": IMPORT_NOW + 100 })),
+                        "username": "Lost",
+                    },
+                }
+            }),
+        );
+        let import = import_from_lunar_at(&root, IMPORT_NOW).unwrap();
+        assert_eq!(import.accounts.len(), 1);
+        assert_eq!(import.accounts[0].uuid, sub);
+        assert_eq!(import.accounts[0].username, "Claimed");
+        assert_eq!(import.skipped, 1);
+    }
+
+    #[test]
+    fn import_reads_legacy_mojang_cookie_entries() {
+        let dir = TempDir::new("import-mojang");
+        let cookie_session = "synthetic-mojang-cookie-session";
+        let field_session = "synthetic-mojang-field-session";
+        let root = lunar_fixture(
+            &dir,
+            json!({
+                "accounts": {
+                    "legacy-cookie": {
+                        "type": "Mojang",
+                        "legacy": true,
+                        "cookies": format!("# Netscape HTTP Cookie File\n.login.minecraft.net\tTRUE\t/\tTRUE\t0\tSESSION\t{cookie_session}\n"),
+                        "minecraftProfile": { "id": "dddddddddddddddddddddddddddddddd", "name": "OldTimer" },
+                        "username": "OldTimer",
+                    },
+                    "legacy-session": {
+                        "type": "Mojang",
+                        "legacy": true,
+                        "sessionId": field_session,
+                        "minecraftProfile": { "id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "name": "OldTimer2" },
+                    },
+                }
+            }),
+        );
+        let import = import_from_lunar_at(&root, IMPORT_NOW).unwrap();
+        assert_eq!(import.accounts.len(), 2);
+        assert_eq!(import.skipped, 0);
+
+        let cookie = import.accounts.iter().find(|a| a.label == "OldTimer").unwrap();
+        assert_eq!(cookie.kind, AccountKind::Mojang);
+        assert!(!cookie.has_refresh);
+        assert_eq!(cookie.expires_at, None);
+        assert_eq!(cookie.token_set().access_token, cookie_session);
+        assert!(!format!("{cookie:?}").contains(cookie_session));
+
+        let field = import.accounts.iter().find(|a| a.label == "OldTimer2").unwrap();
+        assert_eq!(field.kind, AccountKind::Mojang);
+        assert_eq!(field.token_set().access_token, field_session);
+    }
+
+    #[test]
+    fn import_keeps_profile_only_offline_entries() {
+        let dir = TempDir::new("import-offline");
+        let root = lunar_fixture(
+            &dir,
+            json!({
+                "accounts": {
+                    "offline": {
+                        "minecraftProfile": { "id": "99999999999999999999999999999999", "name": "LanFriend" },
+                    }
+                }
+            }),
+        );
+        let import = import_from_lunar_at(&root, IMPORT_NOW).unwrap();
+        assert_eq!(import.accounts.len(), 1);
+        let account = &import.accounts[0];
+        assert_eq!(account.kind, AccountKind::Offline);
+        assert!(!account.has_refresh);
+        assert!(account.token_set().access_token.is_empty());
+    }
+
+    #[test]
+    fn import_missing_root_or_store_is_empty_with_a_warning() {
+        let dir = TempDir::new("import-missing");
+        let missing = dir.path().join("no-such-lunar");
+        let import = import_from_lunar(&missing).unwrap();
+        assert!(import.is_empty());
+        assert_eq!(import.skipped, 0);
+        assert_eq!(import.warnings.len(), 1);
+        assert!(import.warnings[0].contains("does not exist"));
+
+        let import = import_from_lunar(dir.path()).unwrap();
+        assert!(import.is_empty());
+        assert!(import.warnings[0].contains("no Lunar accounts file"));
+    }
+
+    #[test]
+    fn import_never_writes_to_the_lunar_store() {
+        let dir = TempDir::new("import-readonly");
+        let root = lunar_fixture(
+            &dir,
+            json!({
+                "accounts": {
+                    "aaaa": xbox_entry("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "ReadOnly", IMPORT_NOW + 100, "M.C_readonly")
+                }
+            }),
+        );
+        let path = accounts_path(&root);
+        let before = fs::read(&path).unwrap();
+        let import = import_from_lunar_at(&root, IMPORT_NOW).unwrap();
+        assert_eq!(import.accounts.len(), 1);
+        assert_eq!(fs::read(&path).unwrap(), before);
+        assert!(!sibling_with_suffix(&path, BACKUP_SUFFIX).exists());
+        assert!(!sibling_with_suffix(&path, TEMP_SUFFIX).exists());
+    }
+
+    #[test]
+    fn import_converts_to_stored_accounts() {
+        let dir = TempDir::new("import-stored");
+        let access = fake_jwt(IMPORT_NOW + 100, "1234");
+        let refresh = "M.C_stored_refresh";
+        let exp = IMPORT_NOW + 100;
+        let root = lunar_fixture(
+            &dir,
+            json!({
+                "accounts": {
+                    "aaaa": {
+                        "accessToken": access.clone(),
+                        "accessTokenExpiresAt": format_iso8601(exp),
+                        "refreshToken": refresh,
+                        "minecraftProfile": { "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "name": "Stored" },
+                        "type": "Xbox",
+                        "username": "StoredAlias",
+                    }
+                }
+            }),
+        );
+        let import = import_from_lunar_at(&root, IMPORT_NOW).unwrap();
+        let stored = import.to_stored_accounts();
+        assert_eq!(stored.len(), 1);
+        let account = &stored[0];
+        assert_eq!(account.id, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+        assert_eq!(account.uuid, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+        assert_eq!(account.name, "Stored");
+        assert_eq!(account.label, "StoredAlias");
+        assert_eq!(account.source, LUNAR_IMPORT_SOURCE);
+        assert_eq!(account.access_token, access);
+        assert_eq!(account.refresh_token, refresh);
+        assert_eq!(account.expires_at, Some(exp));
+        assert!(account.added_at > 0);
+        assert_eq!(account.added_at, account.updated_at);
+        let debug = format!("{account:?}");
+        assert!(!debug.contains(&access));
+        assert!(!debug.contains(refresh));
+    }
+
+    #[test]
+    fn import_debug_redacts_all_token_material() {
+        let dir = TempDir::new("import-debug");
+        let access = fake_jwt(IMPORT_NOW + 100, "5");
+        let refresh = "M.C_debug_refresh_secret";
+        let root = lunar_fixture(
+            &dir,
+            json!({
+                "accounts": {
+                    "aaaa": {
+                        "accessToken": access.clone(),
+                        "refreshToken": refresh,
+                        "minecraftProfile": { "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "name": "DebugMe" },
+                        "type": "Xbox",
+                        "username": "DebugMe",
+                    }
+                }
+            }),
+        );
+        let import = import_from_lunar_at(&root, IMPORT_NOW).unwrap();
+        let import_debug = format!("{import:?}");
+        let account_debug = format!("{:?}", import.accounts[0]);
+        for debug in [import_debug, account_debug] {
+            assert!(!debug.contains(&access), "{debug}");
+            assert!(!debug.contains(refresh), "{debug}");
+            assert!(debug.contains("DebugMe"), "{debug}");
+            assert!(debug.contains("redacted"), "{debug}");
+        }
+    }
+
+    /// Reads the real install when present and only reports counts; never prints tokens.
+    #[test]
+    fn real_lunar_install_parses_when_present() {
+        let root = default_lunar_dir();
+        let path = accounts_path(&root);
+        if !path.exists() {
+            eprintln!(
+                "no Lunar accounts file at {}; skipping real-install check",
+                path.display()
+            );
+            return;
+        }
+        let import = import_from_lunar(&root).expect("the real Lunar accounts file should parse");
+        eprintln!(
+            "real Lunar install: {} imported, {} skipped, {} warning(s)",
+            import.accounts.len(),
+            import.skipped,
+            import.warnings.len()
+        );
+        assert!(import.accounts.iter().all(|account| is_uuid_hex(&account.uuid)));
     }
 }

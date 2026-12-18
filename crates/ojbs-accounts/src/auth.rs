@@ -95,6 +95,8 @@ pub enum AuthError {
     InvalidRedirect { reason: &'static str },
     /// Both credential paths failed (e.g. refresh token, then cookies).
     Combined { primary: Box<AuthError>, secondary: Box<AuthError> },
+    /// A Lunar Client account store could not be read or imported.
+    LunarStore { detail: String },
 }
 
 impl fmt::Display for AuthError {
@@ -159,6 +161,9 @@ impl fmt::Display for AuthError {
             }
             AuthError::Combined { primary, secondary } => {
                 write!(f, "{primary}; fallback also failed: {secondary}")
+            }
+            AuthError::LunarStore { detail } => {
+                write!(f, "Lunar account import: {}", redact(detail))
             }
         }
     }
@@ -229,6 +234,10 @@ impl fmt::Debug for AuthError {
                 .debug_struct("Combined")
                 .field("primary", primary)
                 .field("secondary", secondary)
+                .finish(),
+            AuthError::LunarStore { detail } => f
+                .debug_struct("LunarStore")
+                .field("detail", &redact(detail))
                 .finish(),
         }
     }
