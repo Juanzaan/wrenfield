@@ -1,6 +1,8 @@
 # Lunar One
 
-**Rust-native Minecraft 1.8.9 client — 1:1 Lunar Client parity + OneClient + extra modules.** (Internal crate/executable names remain `ojbs-*`.)
+**Rust-native Minecraft 1.8.9 client - 1:1 Lunar Client parity + OneClient + extra modules.** (Internal crate/executable names remain `ojbs-*`.)
+
+**Legit client only** - HUD, performance, cosmetics, QoL and UI. No combat/movement/inventory cheats, no anti-cheat evasion. See [docs/SCOPE.md](docs/SCOPE.md).
 
 **Rust-native Minecraft 1.8.9 client workbench** - a Rust launcher, a JVMTI/JNI agent that runs inside the real game, an external HUD overlay, Lunar-compatible account tooling, and the class/deobf pipeline behind it all.
 
