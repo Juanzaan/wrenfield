@@ -16,6 +16,10 @@ import java.nio.IntBuffer;
  *   public static void onFrame(Object minecraftObj)   descriptor (Ljava/lang/Object;)V
  *   public static void openMenu(Object minecraftObj)  descriptor (Ljava/lang/Object;)V
  *   public static void setHudEnabled(boolean)         descriptor (Z)V
+ *   public static void setHudCosmetics(String)        descriptor (Ljava/lang/String;)V
+ *   public static void setCosmeticsPanel(String)      descriptor (Ljava/lang/String;)V
+ *   public static String getHudCosmetics()            descriptor ()Ljava/lang/String;
+ *   public static String getCosmeticsPanel()          descriptor ()Ljava/lang/String;
  *   public static int frameCount;                     static field I
  *   public static boolean hudEnabled;                 static field Z
  *
@@ -44,6 +48,17 @@ public final class OjbsHelper {
     /** HUD visibility toggle; the menu stays reachable via RSHIFT / {@link #openMenu(Object)}. */
     public static boolean hudEnabled = true;
 
+    /**
+     * Compact single-line cosmetics summary drawn as a second panel under the watermark.
+     * Empty hides the line. Written by the agent via reflection (volatile: any thread).
+     */
+    private static volatile String hudCosmetics = "";
+    /**
+     * Multi-line appearance panel for the Cosmetics mod-menu tab ({@code \n} separated).
+     * Empty makes the screen show its placeholder. Written by the agent via reflection.
+     */
+    private static volatile String cosmeticsPanel = "";
+
     private static boolean disabled;
     private static int consecutiveErrors;
     private static boolean errorLogged;
@@ -56,17 +71,52 @@ public final class OjbsHelper {
 
     private static final StringBuilder STATS = new StringBuilder(32);
 
-    // Scratch buffers for GL state save/restore. Allocated once, bounded, shared by the
-    // render thread only (onFrame is called from the Minecraft render thread).
-    private static final FloatBuffer COLOR_BUF = BufferUtils.createFloatBuffer(16);
-    private static final FloatBuffer LINE_BUF = BufferUtils.createFloatBuffer(4);
-    private static final IntBuffer INT_BUF = BufferUtils.createIntBuffer(4);
+    // Scratch buffers for GL state save/restore. Allocated lazily on the first drawHud call
+    // (render thread only), never in <clinit>, so class initialization does not touch LWJGL
+    // and the string setters work in a headless VM without LWJGL on the classpath.
+    private static FloatBuffer colorBuf;
+    private static FloatBuffer lineBuf;
+    private static IntBuffer intBuf;
 
     private OjbsHelper() {
     }
 
     public static void setHudEnabled(boolean enabled) {
         hudEnabled = enabled;
+    }
+
+    /** Single trimmed line under the watermark; null or blank hides it. Never throws. */
+    public static void setHudCosmetics(String line) {
+        String value = line == null ? "" : line.trim();
+        int nl = value.indexOf('\n');
+        if (nl >= 0) {
+            value = value.substring(0, nl).trim();
+        }
+        int cr = value.indexOf('\r');
+        if (cr >= 0) {
+            value = value.substring(0, cr).trim();
+        }
+        if (value.length() > 96) {
+            value = value.substring(0, 93) + "...";
+        }
+        hudCosmetics = value;
+    }
+
+    public static String getHudCosmetics() {
+        return hudCosmetics;
+    }
+
+    /** Multi-line appearance panel text ({@code \n} separated); null becomes empty. Never throws. */
+    public static void setCosmeticsPanel(String text) {
+        if (text == null) {
+            cosmeticsPanel = "";
+            return;
+        }
+        cosmeticsPanel = text.replace("\r\n", "\n").replace('\r', '\n');
+    }
+
+    public static String getCosmeticsPanel() {
+        return cosmeticsPanel;
     }
 
     /** True once onFrame has tripped its fail-safe and stopped drawing. */
@@ -184,10 +234,16 @@ public final class OjbsHelper {
             return;
         }
 
+        if (colorBuf == null) {
+            colorBuf = BufferUtils.createFloatBuffer(16);
+            lineBuf = BufferUtils.createFloatBuffer(4);
+            intBuf = BufferUtils.createIntBuffer(4);
+        }
+
         // --- save state -----------------------------------------------------------------
-        INT_BUF.clear();
-        GL11.glGetInteger(GL11.GL_MATRIX_MODE, INT_BUF);
-        int prevMatrixMode = INT_BUF.get(0);
+        intBuf.clear();
+        GL11.glGetInteger(GL11.GL_MATRIX_MODE, intBuf);
+        int prevMatrixMode = intBuf.get(0);
 
         boolean prevBlend = GL11.glIsEnabled(GL11.GL_BLEND);
         boolean prevDepth = GL11.glIsEnabled(GL11.GL_DEPTH_TEST);
@@ -197,26 +253,26 @@ public final class OjbsHelper {
         boolean prevTexture = GL11.glIsEnabled(GL11.GL_TEXTURE_2D);
         boolean prevCull = GL11.glIsEnabled(GL11.GL_CULL_FACE);
 
-        INT_BUF.clear();
-        GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D, INT_BUF);
-        int prevTextureId = INT_BUF.get(0);
-        INT_BUF.clear();
-        GL11.glGetInteger(GL11.GL_BLEND_SRC, INT_BUF);
-        int prevBlendSrc = INT_BUF.get(0);
-        INT_BUF.clear();
-        GL11.glGetInteger(GL11.GL_BLEND_DST, INT_BUF);
-        int prevBlendDst = INT_BUF.get(0);
+        intBuf.clear();
+        GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D, intBuf);
+        int prevTextureId = intBuf.get(0);
+        intBuf.clear();
+        GL11.glGetInteger(GL11.GL_BLEND_SRC, intBuf);
+        int prevBlendSrc = intBuf.get(0);
+        intBuf.clear();
+        GL11.glGetInteger(GL11.GL_BLEND_DST, intBuf);
+        int prevBlendDst = intBuf.get(0);
 
-        COLOR_BUF.clear();
-        GL11.glGetFloat(GL11.GL_CURRENT_COLOR, COLOR_BUF);
-        float prevR = COLOR_BUF.get(0);
-        float prevG = COLOR_BUF.get(1);
-        float prevB = COLOR_BUF.get(2);
-        float prevA = COLOR_BUF.get(3);
+        colorBuf.clear();
+        GL11.glGetFloat(GL11.GL_CURRENT_COLOR, colorBuf);
+        float prevR = colorBuf.get(0);
+        float prevG = colorBuf.get(1);
+        float prevB = colorBuf.get(2);
+        float prevA = colorBuf.get(3);
 
-        LINE_BUF.clear();
-        GL11.glGetFloat(GL11.GL_LINE_WIDTH, LINE_BUF);
-        float prevLineWidth = LINE_BUF.get(0);
+        lineBuf.clear();
+        GL11.glGetFloat(GL11.GL_LINE_WIDTH, lineBuf);
+        float prevLineWidth = lineBuf.get(0);
 
         // --- Minecraft GUI ortho, same shape as bfk.j() (setupOverlayRendering) ----------
         GL11.glMatrixMode(GL11.GL_PROJECTION);
@@ -301,6 +357,41 @@ public final class OjbsHelper {
         GL11.glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
         fr.a(brand, (float) tx, (float) ty, ACCENT);
         fr.a(stats, (float) (tx + brandW + gap), (float) ty, TEXT);
+
+        // Second compact panel under the watermark: Route A cosmetics summary (single line;
+        // multi-line input is reduced to its first line defensively).
+        String cosmetics = hudCosmetics;
+        if (cosmetics != null && cosmetics.length() > 0) {
+            int nl = cosmetics.indexOf('\n');
+            if (nl >= 0) {
+                cosmetics = cosmetics.substring(0, nl).trim();
+            }
+            if (cosmetics.length() > 96) {
+                cosmetics = cosmetics.substring(0, 93) + "...";
+            }
+            if (cosmetics.length() > 0) {
+                int cy = y + h + 3;
+                int cw = bar + pad + fr.a(cosmetics) + pad;
+                int ch = pad + fr.a + pad;
+
+                GL11.glBegin(GL11.GL_QUADS);
+                GL11.glColor4f(0.063f, 0.071f, 0.086f, 0.78f);
+                GL11.glVertex2f(x, cy);
+                GL11.glVertex2f(x + cw, cy);
+                GL11.glVertex2f(x + cw, cy + ch);
+                GL11.glVertex2f(x, cy + ch);
+
+                GL11.glColor4f(0.306f, 0.588f, 1.0f, 1.0f);
+                GL11.glVertex2f(x, cy);
+                GL11.glVertex2f(x + bar, cy);
+                GL11.glVertex2f(x + bar, cy + ch);
+                GL11.glVertex2f(x, cy + ch);
+                GL11.glEnd();
+
+                GL11.glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+                fr.a(cosmetics, (float) (x + bar + pad), (float) (cy + pad), TEXT);
+            }
+        }
     }
 
     private static void restoreEnabled(int cap, boolean enabled) {

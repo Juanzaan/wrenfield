@@ -58,9 +58,14 @@
 //!   missing catalogue still refreshes metadata, resolved entries lack catalogue/assets),
 //!   calls `refresh_many` (max 4 requests), saves cache/snapshot atomically, logs only on the
 //!   first run, on change, or on errors/backoff start, and flushes via `CosmeticJob::Stop` on
-//!   unload.
+//!   unload. After every refresh (and on stop) the worker derives `AppearanceDisplay` strings
+//!   (HUD line + Cosmetics panel text) from the same cache/catalog and stores them in the
+//!   agent's shared `AppearanceDisplayState`; the frame hook pushes them to the Java helper via
+//!   `Boot.setHudCosmetics(String)` / `Boot.setCosmeticsPanel(String)` when the revision moves
+//!   (render thread only; the worker never calls JNI).
 
 mod apollo_client;
+mod appearance_display;
 mod hooks;
 mod render;
 
@@ -69,9 +74,10 @@ use std::ffi::CStr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, SyncSender};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
+use appearance_display::{derive_display, AppearanceDisplayState};
 use hooks::{HookFlags, HookKind, HookState};
 use jvmti_bindings::prelude::*;
 use ojbs_core::apollo::{self, ApolloWaypointSnapshot, ApolloWaypoints};
@@ -519,15 +525,43 @@ fn cosmetic_lunar_root() -> Option<PathBuf> {
     ojbs_core::cosmetics::default_lunar_root()
 }
 
+/// Rebuild the shared display strings from the worker's current cache/catalogue state. Called
+/// on the worker thread only (never touches JNI); the render thread picks the result up by
+/// comparing `AppearanceDisplay::revision`.
+fn publish_display(
+    shared: &Mutex<AppearanceDisplayState>,
+    refresher: &ojbs_cosmetics::AppearanceRefresher,
+    lunar_root: Option<&std::path::Path>,
+    now_ms: u64,
+) {
+    let snapshot = ojbs_core::cosmetics::build_appearance_snapshot(
+        refresher.cache(),
+        refresher.catalog(),
+        lunar_root,
+        now_ms,
+    );
+    let Ok(mut state) = shared.lock() else {
+        return;
+    };
+    let next = derive_display(&state.display, Some(&snapshot), state.self_uuid.as_deref());
+    state.display = next;
+}
+
 /// Spawn the background appearance worker. The tick hook only collects UUIDs and `try_send`s
 /// them; cache/catalogue loading, network refresh (`max 4` requests per tick), atomic cache
-/// and snapshot writes all happen here so the game thread never blocks.
-fn spawn_cosmetic_worker(cache_path: PathBuf, snapshot_path: PathBuf) -> CosmeticSink {
+/// and snapshot writes, and display-string derivation all happen here so the game thread never
+/// blocks.
+fn spawn_cosmetic_worker(
+    cache_path: PathBuf,
+    snapshot_path: PathBuf,
+    display: Arc<Mutex<AppearanceDisplayState>>,
+) -> CosmeticSink {
     let (tx, rx) = mpsc::sync_channel::<CosmeticJob>(1);
     let spawned = std::thread::Builder::new()
         .name("ojbs-cosmetics".to_string())
         .spawn(move || {
             let lunar_root = cosmetic_lunar_root();
+            let publish_root = lunar_root.clone();
             let mut refresher = ojbs_cosmetics::AppearanceRefresher::load(
                 cache_path.clone(),
                 snapshot_path,
@@ -550,17 +584,25 @@ fn spawn_cosmetic_worker(cache_path: PathBuf, snapshot_path: PathBuf) -> Cosmeti
                 match job {
                     CosmeticJob::Refresh(uuids) => {
                         let mut fetch = ojbs_cosmetics::fetch_outcome;
+                        let now = ojbs_core::cosmetics::now_ms();
                         let report = refresher.process(
                             &uuids,
-                            ojbs_core::cosmetics::now_ms(),
+                            now,
                             ojbs_cosmetics::MAX_REFRESH_REQUESTS,
                             &mut fetch,
                         );
                         if report.should_log() {
                             eprintln!("[ojbs-agent] cosmetics: {}", report.log_line());
                         }
+                        publish_display(&display, &refresher, publish_root.as_deref(), now);
                     }
                     CosmeticJob::Stop(ack) => {
+                        publish_display(
+                            &display,
+                            &refresher,
+                            publish_root.as_deref(),
+                            ojbs_core::cosmetics::now_ms(),
+                        );
                         let _ = ack.send(());
                         break;
                     }
@@ -600,6 +642,10 @@ pub struct OjbsAgent {
     apollo_send_failure_logged: AtomicBool,
     /// Lazy in-game Java helper state (`ave.h()V` frame hook).
     render: Mutex<render::RenderState>,
+    /// Route A appearance display strings: tick hook records `self_uuid`, the background
+    /// cosmetics worker writes `display`, the render thread reads `display` and pushes it into
+    /// the Java helper when `revision` changes.
+    appearance_display: Arc<Mutex<AppearanceDisplayState>>,
 }
 
 impl Default for OjbsAgent {
@@ -617,6 +663,7 @@ impl Default for OjbsAgent {
             apollo_handshake_sent: AtomicBool::new(false),
             apollo_send_failure_logged: AtomicBool::new(false),
             render: Mutex::new(render::RenderState::default()),
+            appearance_display: Arc::new(Mutex::new(AppearanceDisplayState::default())),
         }
     }
 }
@@ -1126,7 +1173,10 @@ impl OjbsAgent {
                 self.queue_state(snapshot);
             }
             if self.config().cosmetics && count % APPEARANCE_TICK_INTERVAL == 0 {
-                let uuids = read_appearance_uuids(jni, this);
+                let (local_uuid, uuids) = read_appearance_uuids(jni, this);
+                if let Ok(mut state) = self.appearance_display.lock() {
+                    state.self_uuid = local_uuid;
+                }
                 if !uuids.is_empty() {
                     self.queue_cosmetics(uuids);
                 }
@@ -1148,7 +1198,11 @@ impl OjbsAgent {
             return;
         };
         if guard.is_none() {
-            *guard = Some(spawn_cosmetic_worker(cache_path, snapshot_path));
+            *guard = Some(spawn_cosmetic_worker(
+                cache_path,
+                snapshot_path,
+                Arc::clone(&self.appearance_display),
+            ));
         }
         let Some(sink) = guard.as_ref() else {
             return;
@@ -1213,9 +1267,50 @@ impl OjbsAgent {
                         eprintln!("[ojbs-agent] frame helper init failed; frame hook disabled");
                     }
                 }
-                state.helper.as_ref().map(|h| (h.boot(), h.on_frame()))
+                state.helper.as_ref().map(|h| {
+                    (
+                        h.boot(),
+                        h.on_frame(),
+                        h.set_hud_cosmetics(),
+                        h.set_cosmetics_panel(),
+                        state.last_pushed_revision,
+                    )
+                })
             };
-            if let Some((boot, on_frame)) = helper {
+            if let Some((boot, on_frame, set_hud, set_panel, last_pushed)) = helper {
+                // Push the worker-derived appearance strings before drawing this frame. The
+                // revision is recorded only when both helper calls completed without throwing,
+                // so a failed push is retried on the next frame.
+                let pending = self.appearance_display.lock().ok().map(|state| {
+                    (
+                        state.display.revision,
+                        state.display.hud_line.clone(),
+                        state.display.panel_text.clone(),
+                    )
+                });
+                if let Some((revision, hud_line, panel_text)) = pending {
+                    if revision != 0
+                        && revision != last_pushed
+                        && render::supports_cosmetics(set_hud, set_panel)
+                        && render::push_cosmetics_strings(
+                            jni,
+                            boot,
+                            set_hud,
+                            set_panel,
+                            &hud_line,
+                            &panel_text,
+                        )
+                    {
+                        if let Ok(mut state) = self.render.lock() {
+                            state.last_pushed_revision = revision;
+                        }
+                        if last_pushed == 0 {
+                            eprintln!(
+                                "[ojbs-agent] cosmetics: pushed display revision {revision} to helper"
+                            );
+                        }
+                    }
+                }
                 jni.call_static_void_method(boot, on_frame, &[jni::jvalue { l: this }]);
                 if jni.exception_check() {
                     jni.exception_clear();
@@ -1288,14 +1383,21 @@ fn push_unique_uuid(out: &mut Vec<String>, uuid: String, cap: usize) -> bool {
 /// empty or partial list; nulls, non-player entries (`wn.bH` / `wn.cd()` check), self and
 /// duplicates are skipped, and the result is capped at 32 nearby + local. All local refs are
 /// released.
-unsafe fn read_appearance_uuids(jni: &JniEnvRef<'_>, minecraft: jni::jobject) -> Vec<String> {
+///
+/// Returns `(local_uuid, uuids)`: the local player's canonical UUID (when `ave.h` resolved)
+/// separately from the local-first deduped collection, so display formatting can label self.
+unsafe fn read_appearance_uuids(
+    jni: &JniEnvRef<'_>,
+    minecraft: jni::jobject,
+) -> (Option<String>, Vec<String>) {
     unsafe {
         let cap = MAX_APPEARANCE_NEARBY_PLAYERS + 1;
         let mut out: Vec<String> = Vec::new();
+        let mut local: Option<String> = None;
         let mc_cls = jni.get_object_class(minecraft);
         if mc_cls.is_null() {
             clear_exc(jni);
-            return out;
+            return (local, out);
         }
 
         // Local player: `ave.h` (`Lbew;`).
@@ -1304,6 +1406,7 @@ unsafe fn read_appearance_uuids(jni: &JniEnvRef<'_>, minecraft: jni::jobject) ->
             clear_exc(jni);
             if !player.is_null() {
                 if let Some(uuid) = read_entity_uuid(jni, player) {
+                    local = Some(uuid.clone());
                     push_unique_uuid(&mut out, uuid, cap);
                 }
                 jni.delete_local_ref(player);
@@ -1341,7 +1444,7 @@ unsafe fn read_appearance_uuids(jni: &JniEnvRef<'_>, minecraft: jni::jobject) ->
 
         clear_exc(jni);
         jni.delete_local_ref(mc_cls);
-        out
+        (local, out)
     }
 }
 
@@ -2515,5 +2618,54 @@ mod tests {
         assert!(!push_unique_uuid(&mut out, "22222222-2222-2222-2222-222222222222".into(), 3));
         assert_eq!(out.len(), 3);
         assert_eq!(normalize_uuid("3A870B6C7B9340E7ACB426F566360637").as_deref(), Some(out[0].as_str()));
+    }
+
+    #[test]
+    fn publish_display_derives_worker_strings_and_keeps_revision_stable() {
+        let dir = std::env::temp_dir().join(format!("ojbs-agent-display-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let cache_path = dir.join("appearance-cache.json");
+        let snapshot_path = dir.join("appearance-resolved.json");
+
+        let self_uuid = "11111111-1111-1111-1111-111111111111";
+        let mut cache = ojbs_core::cosmetics::AppearanceCache::default();
+        cache.insert(
+            self_uuid,
+            Some(ojbs_core::cosmetics::CosmeticsUser {
+                uuid: self_uuid.into(),
+                username: "SelfPlayer".into(),
+                cosmetics: vec![ojbs_core::cosmetics::EquippedCosmeticRef {
+                    id: 10022,
+                    name: "Viper Timberline".into(),
+                    category: "cloak".into(),
+                    image_url: String::new(),
+                }],
+                ..Default::default()
+            }),
+            1_000,
+        );
+        cache.save(&cache_path).unwrap();
+
+        let refresher =
+            ojbs_cosmetics::AppearanceRefresher::load(cache_path, snapshot_path, None);
+        let shared = Mutex::new(AppearanceDisplayState {
+            self_uuid: Some(self_uuid.into()),
+            display: Default::default(),
+        });
+        publish_display(&shared, &refresher, None, 2_000);
+        {
+            let state = shared.lock().unwrap();
+            assert_eq!(state.display.revision, 1);
+            assert_eq!(state.display.hud_line, "Cosmetics: Viper Timberline");
+            assert_eq!(
+                state.display.panel_text,
+                "SelfPlayer (you) - 1 equipped\n  #10022 Viper Timberline [cloak] unknown asset=missing"
+            );
+        }
+        // Republishing identical state keeps the revision stable (no redundant JNI push).
+        publish_display(&shared, &refresher, None, 2_100);
+        assert_eq!(shared.lock().unwrap().display.revision, 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

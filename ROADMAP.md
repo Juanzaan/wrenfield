@@ -104,10 +104,13 @@ Evidence and hook maps live in `ARCHITECT-CHECK.md`; house norms are in `AGENTS.
 - [~] Cosmetics (Route A): public `GET /v1/user/{uuid}/appearance` client with 60 s cache / 429
       backoff, local Lunar catalogue parser (5866 entries, 1518 GeckoLib) + safe local asset
       resolver, `ojbs-cosmetics` CLI; live probe succeeded. Agent worker (`cosmetics=on`) now
-      collects local + nearby UUIDs (verified `pk.aq`, `adm.f`, `wn.bH`) and writes
-      `AppearanceSnapshot` (`%APPDATA%\ojbs\appearance-resolved.json`) off-thread; harness
-      verified. Remaining: in-game display (HUD/cosmetics tab), model renderer (WebP VP8L via
-      vendored permissive decoder + cloak/wing quads + GeckoLib/OBJ), own emote/spray system.
+      collects local + nearby UUIDs (verified `pk.aq`, `adm.f`, `wn.bH`), writes
+      `AppearanceSnapshot` (`%APPDATA%\ojbs\appearance-resolved.json`) off-thread, and derives
+      revisioned HUD line + Cosmetics-tab panel text pushed to the Java helper
+      (`Boot.setHudCosmetics`/`setCosmeticsPanel`); harness-verified. `ojbs-render` now decodes
+      WebP VP8L/VP8 + `.mcmeta` animated strips offline (611/611 local Lunar WebPs, 0 failures).
+      Remaining: in-world model renderer (cloak/wing quads + GeckoLib/OBJ) using `ojbs-render`
+      textures, own emote/spray system.
 - [ ] Config system shared between launcher/HUD/agent (per-profile, atomic save, BOM tolerant —
       `ojbs-core` already has the base).
 - [ ] Module registry expansion in `ojbs-core` so HUD/agent modules are declared once and

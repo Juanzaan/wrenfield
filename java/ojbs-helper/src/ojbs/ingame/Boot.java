@@ -20,6 +20,8 @@ public final class Boot {
 
     private static Method onFrameMethod;
     private static Method openMenuMethod;
+    private static Method setHudCosmeticsMethod;
+    private static Method setCosmeticsPanelMethod;
     private static ClassLoader helperLoader;
     private static boolean ready;
 
@@ -36,6 +38,17 @@ public final class Boot {
             Class<?> helper = loader.define("OjbsHelper", helperBytes);
             onFrameMethod = helper.getMethod("onFrame", Object.class);
             openMenuMethod = helper.getMethod("openMenu", Object.class);
+            // Optional cosmetics setters: an older helper without them still boots.
+            try {
+                setHudCosmeticsMethod = helper.getMethod("setHudCosmetics", String.class);
+            } catch (Throwable missing) {
+                setHudCosmeticsMethod = null;
+            }
+            try {
+                setCosmeticsPanelMethod = helper.getMethod("setCosmeticsPanel", String.class);
+            } catch (Throwable missing) {
+                setCosmeticsPanelMethod = null;
+            }
             helperLoader = loader;
             ready = true;
             System.err.println("[ojbs-helper] Boot ready (helper=" + helper.getName()
@@ -44,6 +57,36 @@ public final class Boot {
         } catch (Throwable t) {
             System.err.println("[ojbs-helper] Boot.init failed: " + t);
             return false;
+        }
+    }
+
+    /** Push the single-line HUD cosmetics summary into OjbsHelper; never throws into the game. */
+    public static void setHudCosmetics(String line) {
+        if (!ready) {
+            return;
+        }
+        try {
+            Method method = setHudCosmeticsMethod;
+            if (method != null) {
+                method.invoke(null, line);
+            }
+        } catch (Throwable t) {
+            System.err.println("[ojbs-helper] Boot.setHudCosmetics failed: " + t);
+        }
+    }
+
+    /** Push the multi-line Cosmetics panel text into OjbsHelper; never throws into the game. */
+    public static void setCosmeticsPanel(String text) {
+        if (!ready) {
+            return;
+        }
+        try {
+            Method method = setCosmeticsPanelMethod;
+            if (method != null) {
+                method.invoke(null, text);
+            }
+        } catch (Throwable t) {
+            System.err.println("[ojbs-helper] Boot.setCosmeticsPanel failed: " + t);
         }
     }
 

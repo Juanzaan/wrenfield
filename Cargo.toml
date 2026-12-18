@@ -8,6 +8,12 @@ members = [
     "crates/ojbs-launch",
     "crates/ojbs-agent",
     "crates/ojbs-cosmetics",
+    "crates/ojbs-render",
+]
+exclude = [
+    "vendor/image-webp",
+    "vendor/byteorder-lite",
+    "vendor/quick-error",
 ]
 
 [workspace.package]

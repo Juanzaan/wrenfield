@@ -1,0 +1,16 @@
+# Vendored from https://static.crates.io/crates/quick-error/quick-error-2.0.1.crate
+# Changes from upstream: none to the dependency graph (no dependencies).
+# See vendor/README.md.
+
+[package]
+edition = "2018"
+name = "quick-error"
+version = "2.0.1"
+authors = ["Paul Colomiets <paul@colomiets.name>", "Colin Kiegel <kiegel@gmx.de>"]
+description = "A macro which makes error types pleasant to write."
+homepage = "http://github.com/tailhook/quick-error"
+documentation = "http://docs.rs/quick-error"
+keywords = ["macro", "error", "type", "enum"]
+categories = ["rust-patterns"]
+license = "MIT/Apache-2.0"
+repository = "http://github.com/tailhook/quick-error"

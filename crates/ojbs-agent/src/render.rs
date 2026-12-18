@@ -20,10 +20,13 @@ const HELPER_CLASS: &[u8] = include_bytes!("../../../java/ojbs-helper/out/OjbsHe
 const SCREEN_CLASS: &[u8] = include_bytes!("../../../java/ojbs-helper/out/OjbsScreen.class");
 
 /// Cached JNI handles for `ojbs.ingame.Boot`. Raw JNI pointers are stored as `usize` so the
-/// agent struct stays `Send + Sync`.
+/// agent struct stays `Send + Sync`. Cosmetics setter IDs are `0` when the embedded helper
+/// predates them (tolerated: the agent simply skips pushing display strings).
 pub struct RenderHelper {
     boot: usize,
     on_frame: usize,
+    set_hud_cosmetics: usize,
+    set_cosmetics_panel: usize,
 }
 
 impl RenderHelper {
@@ -34,6 +37,14 @@ impl RenderHelper {
     pub fn on_frame(&self) -> jni::jmethodID {
         self.on_frame as jni::jmethodID
     }
+
+    pub fn set_hud_cosmetics(&self) -> jni::jmethodID {
+        self.set_hud_cosmetics as jni::jmethodID
+    }
+
+    pub fn set_cosmetics_panel(&self) -> jni::jmethodID {
+        self.set_cosmetics_panel as jni::jmethodID
+    }
 }
 
 /// Lazy render-helper state: initialize on the first frame callback, then reuse.
@@ -41,6 +52,64 @@ impl RenderHelper {
 pub struct RenderState {
     pub attempted: bool,
     pub helper: Option<RenderHelper>,
+    /// `AppearanceDisplay.revision` last accepted by the helper (`0` = none pushed yet).
+    pub last_pushed_revision: u64,
+}
+
+/// True when both cached `Boot` cosmetics setter IDs were resolved during [`init_helper`].
+pub fn supports_cosmetics(set_hud: jni::jmethodID, set_panel: jni::jmethodID) -> bool {
+    !set_hud.is_null() && !set_panel.is_null()
+}
+
+/// Push the formatted appearance strings to `ojbs.ingame.Boot.setHudCosmetics(String)` and
+/// `Boot.setCosmeticsPanel(String)` on the calling (render) thread. Creates a Java string for
+/// each, deletes both local refs, and clears any pending exception. Returns `true` only when
+/// both calls completed without throwing; the caller then records the pushed revision.
+pub unsafe fn push_cosmetics_strings(
+    jni: &JniEnvRef<'_>,
+    boot: jni::jclass,
+    set_hud: jni::jmethodID,
+    set_panel: jni::jmethodID,
+    hud_line: &str,
+    panel_text: &str,
+) -> bool {
+    unsafe {
+        if !supports_cosmetics(set_hud, set_panel) {
+            return false;
+        }
+        let hud = match jni.new_string(hud_line) {
+            Some(s) => s,
+            None => {
+                if jni.exception_check() {
+                    jni.exception_clear();
+                }
+                return false;
+            }
+        };
+        jni.call_static_void_method(boot, set_hud, &[jni::jvalue { l: hud as jni::jobject }]);
+        let hud_ok = !jni.exception_check();
+        if !hud_ok {
+            jni.exception_clear();
+        }
+        jni.delete_local_ref(hud as jni::jobject);
+
+        let panel = match jni.new_string(panel_text) {
+            Some(s) => s,
+            None => {
+                if jni.exception_check() {
+                    jni.exception_clear();
+                }
+                return false;
+            }
+        };
+        jni.call_static_void_method(boot, set_panel, &[jni::jvalue { l: panel as jni::jobject }]);
+        let panel_ok = !jni.exception_check();
+        if !panel_ok {
+            jni.exception_clear();
+        }
+        jni.delete_local_ref(panel as jni::jobject);
+        hud_ok && panel_ok
+    }
 }
 
 /// Define the boot classes and initialize the helper. Returns `None` (after clearing any
@@ -99,6 +168,18 @@ pub unsafe fn init_helper(jni: &JniEnvRef<'_>) -> Option<RenderHelper> {
 
             let on_frame =
                 jni.get_static_method_id_cstr(boot_cls, c"onFrame", c"(Ljava/lang/Object;)V")?;
+            // Cosmetics setters are optional: an older Boot without them leaves the pending
+            // NoSuchMethodError cleared and the IDs at 0 so the frame hook still works.
+            let set_hud =
+                jni.get_static_method_id_cstr(boot_cls, c"setHudCosmetics", c"(Ljava/lang/String;)V");
+            if jni.exception_check() {
+                jni.exception_clear();
+            }
+            let set_panel =
+                jni.get_static_method_id_cstr(boot_cls, c"setCosmeticsPanel", c"(Ljava/lang/String;)V");
+            if jni.exception_check() {
+                jni.exception_clear();
+            }
             let global = jni.new_global_ref(boot_cls);
             if global.is_null() {
                 return None;
@@ -106,6 +187,8 @@ pub unsafe fn init_helper(jni: &JniEnvRef<'_>) -> Option<RenderHelper> {
             Some(RenderHelper {
                 boot: global as usize,
                 on_frame: on_frame as usize,
+                set_hud_cosmetics: set_hud.map_or(0, |m| m as usize),
+                set_cosmetics_panel: set_panel.map_or(0, |m| m as usize),
             })
         })();
         for r in refs.into_iter().rev() {

@@ -23,7 +23,7 @@ public class OjbsScreen extends axu {
     private static final String[] TAB_HINTS = {
         "HUD modules coming soon.",
         "Mods coming soon.",
-        "Cosmetics coming soon."
+        "No appearance data yet (run with cosmetics=on)"
     };
 
     private static final int ACCENT = 0xFF4E96FF;
@@ -82,8 +82,8 @@ public class OjbsScreen extends axu {
                     selected ? 0xFFFFFFFF : TEXT_DIM);
         }
 
-        // Content area (placeholder until modules land).
-        this.q.a(TAB_HINTS[selectedTab], (float) (panelX + 12), (float) (tabY + tabH + 14), TEXT);
+        // Content area: Cosmetics tab shows the Route A appearance panel when available.
+        drawContent();
 
         // Footer hint.
         String hint = "ESC to close";
@@ -121,6 +121,70 @@ public class OjbsScreen extends axu {
     @Override
     public void m() {
         // No state to flush yet; the helper owns the hotkey debounce.
+    }
+
+    /**
+     * Draws the selected tab's body. HUD/Mods keep their placeholder line; Cosmetics renders
+     * {@link OjbsHelper#getCosmeticsPanel()} line by line, clipped to the content area with a
+     * "... (+N more)" tail and per-line pixel-width ellipsis. Empty data shows a placeholder.
+     */
+    private void drawContent() {
+        int contentX = panelX + 12;
+        int contentW = panelW - 24;
+        int contentTop = tabY + tabH + 12;
+        int contentBottom = panelY + panelH - 22;
+        if (selectedTab != 2) {
+            int tab = (selectedTab >= 0 && selectedTab < TABS.length) ? selectedTab : 0;
+            this.q.a(TAB_HINTS[tab], (float) (panelX + 12), (float) (tabY + tabH + 14), TEXT);
+            return;
+        }
+        String raw = OjbsHelper.getCosmeticsPanel();
+        if (raw == null || raw.trim().isEmpty()) {
+            this.q.a(TAB_HINTS[2], (float) (panelX + 12), (float) (tabY + tabH + 14), TEXT_DIM);
+            return;
+        }
+        String[] lines = raw.split("\n", -1);
+        int lineH = this.q.a + 2;
+        int maxLines = Math.max(1, (contentBottom - contentTop) / lineH + 1);
+        int total = lines.length;
+        boolean overflow = total > maxLines;
+        int shown = overflow ? Math.max(1, maxLines - 1) : total;
+        int y = contentTop;
+        for (int i = 0; i < shown; i++) {
+            String line = lines[i] == null ? "" : lines[i];
+            this.q.a(fit(line, contentW), (float) contentX, (float) y, i == 0 ? TEXT : TEXT_DIM);
+            y += lineH;
+        }
+        if (overflow) {
+            String more = "... (+" + (total - shown) + " more)";
+            this.q.a(fit(more, contentW), (float) contentX, (float) y, TEXT_DIM);
+        }
+    }
+
+    /** Shortens {@code text} with a trailing "..." until it fits {@code maxWidth} pixels. */
+    private String fit(String text, int maxWidth) {
+        if (this.q == null || maxWidth <= 0) {
+            return text;
+        }
+        if (this.q.a(text) <= maxWidth) {
+            return text;
+        }
+        String ellipsis = "...";
+        int ellipsisW = this.q.a(ellipsis);
+        if (ellipsisW >= maxWidth) {
+            return ellipsis;
+        }
+        int lo = 0;
+        int hi = text.length();
+        while (lo < hi) {
+            int mid = (lo + hi + 1) >>> 1;
+            if (this.q.a(text.substring(0, mid)) + ellipsisW <= maxWidth) {
+                lo = mid;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        return text.substring(0, lo) + ellipsis;
     }
 
     /** Pure arithmetic layout recomputed from the current scaled size; no allocations. */

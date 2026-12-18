@@ -1,0 +1,40 @@
+# Vendored from https://static.crates.io/crates/byteorder-lite/byteorder-lite-0.1.0.crate
+# Changes from upstream: dev-dependencies removed for offline builds.
+# See vendor/README.md.
+
+[package]
+edition = "2021"
+rust-version = "1.60"
+name = "byteorder-lite"
+version = "0.1.0"
+include = [
+    "README.md",
+    "LICENSE-MIT",
+    "UNLICENSE",
+    "src/*",
+]
+description = "Library for reading/writing numbers in big-endian and little-endian."
+homepage = "https://github.com/image-rs/byteorder-lite"
+documentation = "https://docs.rs/byteorder-lite"
+readme = "README.md"
+keywords = [
+    "byte",
+    "endian",
+    "big-endian",
+    "little-endian",
+    "binary",
+]
+categories = [
+    "encoding",
+    "parsing",
+    "no-std",
+]
+license = "Unlicense OR MIT"
+repository = "https://github.com/image-rs/byteorder-lite"
+
+[lib]
+bench = false
+
+[features]
+default = ["std"]
+std = []

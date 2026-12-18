@@ -1,0 +1,45 @@
+# Vendored from https://static.crates.io/crates/image-webp/image-webp-0.2.5.crate
+# Changes from upstream: normal dependencies point at ../byteorder-lite and
+# ../quick-error via path; dev-dependencies removed for offline builds.
+# See vendor/README.md.
+
+[package]
+edition = "2021"
+rust-version = "1.80.1"
+name = "image-webp"
+version = "0.2.5"
+build = false
+include = [
+    "/src",
+    "LICENSE-APACHE",
+    "LICENSE-MIT",
+    "README.md",
+]
+autolib = false
+autobins = false
+autoexamples = false
+autotests = false
+autobenches = false
+description = "WebP encoding and decoding in pure Rust"
+homepage = "https://github.com/image-rs/image-webp"
+readme = "README.md"
+categories = [
+    "multimedia::images",
+    "multimedia::encoding",
+    "encoding",
+]
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/image-rs/image-webp"
+
+[features]
+_benchmarks = []
+
+[lib]
+name = "image_webp"
+path = "src/lib.rs"
+
+[dependencies.byteorder-lite]
+path = "../byteorder-lite"
+
+[dependencies.quick-error]
+path = "../quick-error"

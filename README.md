@@ -33,7 +33,8 @@ class parser/disassembler used for protocol research and the launcher's native e
 | `crates/ojbs-decomp` | `ojbs-decomp` | JVM class-file parser, 202-opcode disassembler, JSON / Rust emitter and jar reader (pure Rust). Used to inspect jars and by the launcher's native extraction. |
 | `crates/ojbs-launch` | `ojbs-launch`, `ojbs-launch-gui` | Rust launcher for real Minecraft 1.8.9: version manifest rules, library resolution and download, native extraction, asset index/objects, log4j config, Lunar account pickup, `-agentpath:` passthrough, spawn. `ojbs-launch-gui` is the pure-Win32 GUI shell (Home/Settings/rail + config; Day 1–2 slice). |
 | `crates/ojbs-cosmetics` | `ojbs-cosmetics` | Route A cosmetics: public `GET /v1/user/{uuid}/appearance` client (no auth, 60 s cache, 429 backoff), cache refresh, local catalogue/asset resolution CLI. |
-| `crates/ojbs-agent` | `ojbs_agent.dll` | Native JVMTI/JNI agent loaded into the 1.8.9 JVM with `-agentpath:`. Hooks class loading, logs/dumps and parses classes with `ojbs-decomp`; runtime breakpoints for chat/payload/tick/`ave.h()` frame hook; Apollo `lunar:apollo` decode + `REGISTER`/`PlayerHandshakeMessage`; embeds the Java 8 in-game helper. |
+| `crates/ojbs-render` | library | Texture pipeline: vendored `image-webp` (VP8L/VP8) → RGBA8 `RgbaImage`, `.mcmeta` parsing and animated vertical-strip slicing (`Texture { frames, frametime }`), decode guards (`MAX_DECODE_PIXELS` 32 Mpx, `MAX_ENCODED_BYTES` 32 MiB, `MAX_FRAMES` 1024). Smoke-decoded 611/611 WebPs from the local Lunar install. |
+| `crates/ojbs-agent` | `ojbs_agent.dll` | Native JVMTI/JNI agent loaded into the 1.8.9 JVM with `-agentpath:`. Hooks class loading, logs/dumps and parses classes with `ojbs-decomp`; runtime breakpoints for chat/payload/tick/`ave.h()` frame hook; Apollo `lunar:apollo` decode + `REGISTER`/`PlayerHandshakeMessage`; embeds the Java 8 in-game helper and pushes Route A appearance strings (`setHudCosmetics`/`setCosmeticsPanel`). |
 
 Also: `java/ojbs-helper/` (default-package Java 8 helper: `OjbsHelper.onFrame` HUD paint, `OjbsScreen` `axu` menu shell, `ojbs.ingame.Boot` loader shim, compiled major-52 classes under `out/`), and `research/` (team dossiers: protocol/cosmetics, render architecture, official Apollo protos + fixtures, launcher UX, lead synthesis).
 
@@ -52,8 +53,9 @@ Binaries land in `target\release\ojbs-hud.exe`, `target\release\ojbs-accounts.ex
 `target\release\ojbs-cosmetics.exe`, `target\release\ojbs-decomp.exe` and
 `target\release\ojbs_agent.dll`.
 
-Test status at the time of writing: 315 tests pass (52 `ojbs-accounts`, 90 `ojbs-core`,
-13 `ojbs-cosmetics`, 17 `ojbs-decomp`, 15 `ojbs-hud`, 101 `ojbs-launch`, 27 `ojbs-agent`). Live-network auth code is
+Test status at the time of writing: 340 tests pass (52 `ojbs-accounts`, 90 `ojbs-core`,
+13 `ojbs-cosmetics`, 17 `ojbs-decomp`, 15 `ojbs-hud`, 101 `ojbs-launch`, 38 `ojbs-agent`,
+14 `ojbs-render`). Live-network auth code is
 exercised only through unit tests for response parsing plus a negative test (synthetic token →
 clean error); no real account tokens were rotated during development. The launcher, the agent and
 the runtime hooks were smoke-tested against the real 1.8.9 jar and a default-package hook harness
@@ -289,6 +291,24 @@ here touches Lunar's authenticated account WebSocket.
   (`GameProfile`); output snapshot `AppearanceSnapshot` in `ojbs-core::cosmetics` (all cached
   users incl. negative `hasProfile:false` entries), atomic save/load, harness-verified offline
   with a synthetic cache/catalog (3 users, resolved `localAsset` paths, second run 0 requests).
+- In-game display (`crates/ojbs-agent/src/appearance_display.rs`): the worker derives a HUD line
+  (`Cosmetics: Hiro, Barn Owl +4`, ≤48 chars, names sanitised) and a Cosmetics-tab panel
+  (self first with `#id Name [category] kind asset=ok|missing`, nearby profile users sorted,
+  negative-cache users as `no Lunar profile`, 14-line cap + `... (+N more)`), revisioned so the
+  render thread only pushes changes. `Boot.setHudCosmetics` / `Boot.setCosmeticsPanel` (JNI,
+  render thread only) feed `OjbsHelper`; the HUD draws a second compact panel under the
+  watermark and the `OjbsScreen` Cosmetics tab renders the panel with pixel-width ellipsis and
+  an overflow tail. Harness-verified: agent-pushed `Cosmetics: Viper Timberline, Judelow Ears`
+  + 6-line panel from a synthetic cache, direct setters, CRLF normalisation, null → empty,
+  multi-line HUD collapsed to its first line.
+- `ojbs-render`: offline WebP pipeline for the model renderer. `decode_webp`/`decode_webp_bytes`
+  (VP8L + VP8) return top-down RGBA8 with a 32 Mpx guard checked from the header; `load_texture`
+  reads `<file>.webp.mcmeta` (fallback `<stem>.mcmeta`), parses `animation.frametime/width/height`
+  and slices vertical strips into frames (`MAX_FRAMES` 1024). Vendored `image-webp 0.2.5`,
+  `byteorder-lite 0.1.0`, `quick-error 2.0.1` under `vendor/` (MIT/Apache; workspace-excluded,
+  path deps, provenance + archive SHA-256 in `vendor/README.md`). Local scan: 266/266 cosmetic
+  + 345/345 other Lunar WebPs decoded, 1,911 frames, 0 failures; 120 `.mcmeta` files, all
+  `frametime` 1–6.
 - Live probe on this machine (2026-12-17): `3a870b6c-7b93-40e7-acb4-26f566360637` →
   `ThatKawaiiSam`, rank Developer, badge Trophy, 6 equipped cosmetics resolved through the local
   catalogue (cloak/bodywear image + pet/aura/companion GeckoLib). Local cache holds 267 of 5866
