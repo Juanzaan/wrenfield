@@ -1385,8 +1385,7 @@ public final class OjbsHelper {
         }
     }
 
-    private static void drawHudContent(avn fr, int sw, int sh) {
-        long now = System.currentTimeMillis();
+    private static void drawHudContent(avn fr, int sw, int sh) {        long now = System.currentTimeMillis();
         STATS.setLength(0);
         STATS.append(frameCount).append(" | ").append(fps).append(" fps");
         String stats = STATS.toString();
@@ -1422,9 +1421,8 @@ public final class OjbsHelper {
         int tx = x + bar + pad;
         int ty = y + pad;
         GL11.glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
-        fr.a(brand, (float) tx, (float) ty, ACCENT);
-        fr.a(stats, (float) (tx + brandW + gap), (float) ty, TEXT);
-
+        hudText(fr, brand, (float) tx, (float) ty, ACCENT);
+        hudText(fr, stats, (float) (tx + brandW + gap), (float) ty, TEXT);
         int nextY = y + h;
 
         // Second compact panel under the watermark: Route A cosmetics summary (single line;
@@ -1458,7 +1456,7 @@ public final class OjbsHelper {
                 GL11.glEnd();
 
                 GL11.glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
-                fr.a(cosmetics, (float) (x + bar + pad), (float) (cy + pad), TEXT);
+                hudText(fr, cosmetics, (float) (x + bar + pad), (float) (cy + pad), TEXT);
                 nextY = cy + ch;
             }
         }
@@ -1467,7 +1465,7 @@ public final class OjbsHelper {
         // something is stored so the normal HUD stays quiet.
         String debug = apolloDebugLineOrNull();
         if (debug != null) {
-            fr.a(debug, (float) x, (float) (nextY + 3), 0xFF9AA3B2);
+            hudText(fr, debug, (float) x, (float) (nextY + 3), 0xFF9AA3B2);
         }
 
         // Server-pushed Apollo panels: cooldowns bottom-right, notifications upper-right,
@@ -1475,6 +1473,17 @@ public final class OjbsHelper {
         drawCooldowns(fr, sw, sh, now);
         drawNotifications(fr, sw, sh, now);
         drawTitle(fr, sw, now);
+    }
+
+    /**
+     * Draws text with GL_TEXTURE_2D enabled: the HUD pass keeps texturing disabled for its
+     * flat fills, but the font renderer draws textured glyph quads and would otherwise
+     * paint solid colored blocks.
+     */
+    private static void hudText(avn fr, String text, float x, float y, int color) {
+        GL11.glEnable(GL11.GL_TEXTURE_2D);
+        fr.a(text, x, y, color);
+        GL11.glDisable(GL11.GL_TEXTURE_2D);
     }
 
     /** Stacked bottom-right cooldown bars: name, 20 TPS countdown, progress fill. */
@@ -1531,8 +1540,8 @@ public final class OjbsHelper {
             fillRect(x, y, width, rowH, 0xC010141A);
             fillRect(x, y, bar, rowH, color);
             int textY = y + pad - 1;
-            fr.a(label, (float) (x + bar + pad), (float) textY, TEXT);
-            fr.a(seconds, (float) (x + width - pad - fr.a(seconds)), (float) textY, TEXT);
+            hudText(fr, label, (float) (x + bar + pad), (float) textY, TEXT);
+            hudText(fr, seconds, (float) (x + width - pad - fr.a(seconds)), (float) textY, TEXT);
             long total = snapCooldownEnds[i] - snapCooldownStarts[i];
             float frac = total > 0L ? (float) left / (float) total : 1.0f;
             if (frac < 0.0f) {
@@ -1581,11 +1590,11 @@ public final class OjbsHelper {
             int x = sw - inset - width;
             fillRect(x, y, width, cardH, withAlpha(0xC010141A, alpha));
             fillRect(x, y, 2, cardH, withAlpha(ACCENT, alpha));
-            fr.a(fitText(fr, title, width - pad * 2), (float) (x + pad), (float) (y + pad),
+            hudText(fr, fitText(fr, title, width - pad * 2), (float) (x + pad), (float) (y + pad),
                     withAlpha(0xFFFFFFFF, alpha));
             int textY = y + pad + fr.a + 1;
             for (int l = 0; l < lines; l++) {
-                fr.a(wrapLines[l], (float) (x + pad), (float) textY,
+                hudText(fr, wrapLines[l], (float) (x + pad), (float) textY,
                         withAlpha(TEXT, alpha * 0.85f));
                 textY += fr.a + 1;
             }
@@ -1623,7 +1632,7 @@ public final class OjbsHelper {
                     GL11.glTranslatef(sw / 2.0f, (float) y, 0.0f);
                     GL11.glScalef(s, s, 1.0f);
                     int lineWidth = fr.a(line);
-                    fr.a(line, -lineWidth / 2.0f, 0.0f,
+                    hudText(fr, line, -lineWidth / 2.0f, 0.0f,
                             withAlpha(lineIndex == 0 ? 0xFFFFFFFF : 0xFFD0D6E0, alpha));
                 } finally {
                     GL11.glPopMatrix();
