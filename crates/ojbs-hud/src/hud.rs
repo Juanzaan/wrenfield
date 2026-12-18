@@ -7,6 +7,7 @@ use ojbs_core::{
     format_clock, Anchor, Config, GameState, InputState, LocalTime, ModuleConfig, MouseButton,
     Theme, REGISTRY,
 };
+use serde_json::Value;
 
 use crate::canvas::{Canvas, ElementRect};
 
@@ -64,45 +65,52 @@ pub fn render_with(
 ) -> Vec<ElementRect> {
     canvas.clear();
     let s = cfg.hud.scale.clamp(0.5, 4.0);
-    draw_watermark(canvas, cfg, scaled(cfg, "watermark", s));
-    draw_clock(canvas, cfg, scaled(cfg, "clock", s), local);
-    draw_cps(canvas, cfg, input, now, scaled(cfg, "cps", s));
-    draw_keystrokes(canvas, cfg, input, now, scaled(cfg, "keystrokes", s));
-    draw_coordinates(canvas, cfg, state, scaled(cfg, "coordinates", s));
-    draw_direction(canvas, cfg, state, scaled(cfg, "direction", s));
-    draw_fps(canvas, cfg, state, scaled(cfg, "fps", s));
-    draw_ping(canvas, cfg, state, scaled(cfg, "ping", s));
-    draw_armor_status(canvas, cfg, state, scaled(cfg, "armor-status", s));
-    draw_potion_effects(canvas, cfg, state, scaled(cfg, "potion-effects", s));
-    draw_saturation(canvas, cfg, state, scaled(cfg, "saturation", s));
-    draw_potion_counter(canvas, cfg, state, scaled(cfg, "potion-counter", s));
-    draw_day_counter(canvas, cfg, state, scaled(cfg, "day-counter", s));
-    draw_server_address(canvas, cfg, state, scaled(cfg, "server-address", s));
-    draw_memory(canvas, cfg, state, scaled(cfg, "memory", s));
-    draw_playtime(canvas, cfg, state, scaled(cfg, "playtime", s), playtime_secs);
-    draw_velocity(canvas, cfg, state, scaled(cfg, "velocity", s));
-    draw_reach(canvas, cfg, state, scaled(cfg, "reach", s));
-    draw_item_counter(canvas, cfg, state, scaled(cfg, "item_counter", s));
-    draw_scoreboard(canvas, cfg, state, scaled(cfg, "scoreboard", s));
-    draw_staff_list(canvas, cfg, state, scaled(cfg, "staff_list", s));
-    draw_xp_bar(canvas, cfg, state, scaled(cfg, "xp_bar", s));
-    draw_food_bar(canvas, cfg, state, scaled(cfg, "food_bar", s));
+    // panelIndex orders the stack (Lunar `fxusgpcgbaixqy`); ties and unset modules keep
+    // registry order, so a config without the option draws exactly as before.
+    for id in ordered_ids(cfg) {
+        match id {
+            "watermark" => draw_watermark(canvas, cfg, scaled(cfg, id, s)),
+            "clock" => draw_clock(canvas, cfg, scaled(cfg, id, s), local),
+            "cps" => draw_cps(canvas, cfg, input, now, scaled(cfg, id, s)),
+            "keystrokes" => draw_keystrokes(canvas, cfg, input, now, scaled(cfg, id, s)),
+            "coordinates" => draw_coordinates(canvas, cfg, state, scaled(cfg, id, s)),
+            "direction" => draw_direction(canvas, cfg, state, scaled(cfg, id, s)),
+            "fps" => draw_fps(canvas, cfg, state, scaled(cfg, id, s)),
+            "ping" => draw_ping(canvas, cfg, state, scaled(cfg, id, s)),
+            "armor-status" => draw_armor_status(canvas, cfg, state, scaled(cfg, id, s)),
+            "potion-effects" => draw_potion_effects(canvas, cfg, state, scaled(cfg, id, s)),
+            "saturation" => draw_saturation(canvas, cfg, state, scaled(cfg, id, s)),
+            "potion-counter" => draw_potion_counter(canvas, cfg, state, scaled(cfg, id, s)),
+            "day-counter" => draw_day_counter(canvas, cfg, state, scaled(cfg, id, s)),
+            "server-address" => draw_server_address(canvas, cfg, state, scaled(cfg, id, s)),
+            "memory" => draw_memory(canvas, cfg, state, scaled(cfg, id, s)),
+            "playtime" => draw_playtime(canvas, cfg, state, scaled(cfg, id, s), playtime_secs),
+            "velocity" => draw_velocity(canvas, cfg, state, scaled(cfg, id, s)),
+            "reach" => draw_reach(canvas, cfg, state, scaled(cfg, id, s)),
+            "item_counter" => draw_item_counter(canvas, cfg, state, scaled(cfg, id, s)),
+            "scoreboard" => draw_scoreboard(canvas, cfg, state, scaled(cfg, id, s)),
+            "staff_list" => draw_staff_list(canvas, cfg, state, scaled(cfg, id, s)),
+            "xp_bar" => draw_xp_bar(canvas, cfg, state, scaled(cfg, id, s)),
+            "food_bar" => draw_food_bar(canvas, cfg, state, scaled(cfg, id, s)),
+            _ => {}
+        }
+    }
 
     if editor {
         // Modules with no live data drew nothing; give them a box so they stay draggable.
         let drawn: Vec<&'static str> = canvas.bounds().iter().map(|b| b.id).collect();
         let cw = canvas.width() as f32;
         let ch = canvas.height() as f32;
-        for def in REGISTRY {
-            if drawn.contains(&def.id) {
+        for id in ordered_ids(cfg) {
+            if drawn.contains(&id) {
                 continue;
             }
-            let Some(m) = cfg.module(def.id).filter(|m| m.enabled) else {
+            let Some(m) = cfg.module(id).filter(|m| m.enabled) else {
                 continue;
             };
             let (w, h) = (140.0, 24.0);
             let (x, y) = resolve_position(m, w, h, cw, ch);
-            canvas.note_bounds(def.id, x, y, w, h);
+            canvas.note_bounds(id, x, y, w, h);
         }
     }
 
@@ -114,16 +122,222 @@ fn enabled_module<'a>(cfg: &'a Config, id: &str) -> Option<&'a ModuleConfig> {
     m.enabled.then_some(m)
 }
 
-pub(crate) fn resolve_position(m: &ModuleConfig, w: f32, h: f32, cw: f32, ch: f32) -> (f32, f32) {
-    let dx = m.dx as f32;
-    let dy = m.dy as f32;
-    match m.anchor {
-        Anchor::TopLeft => (dx, dy),
-        Anchor::TopRight => (cw - dx - w, dy),
-        Anchor::BottomLeft => (dx, ch - dy - h),
-        Anchor::BottomRight => (cw - dx - w, ch - dy - h),
-        Anchor::Center => ((cw - w) * 0.5 + dx, (ch - h) * 0.5 + dy),
+// ---------------------------------------------------------------------------
+// Lunar anchor model
+// ---------------------------------------------------------------------------
+
+/// Lunar's screen-edge padding, in GUI pixels (`pvwphlfjzuztll`: `PAD = 2.0`).
+pub const PAD: f32 = 2.0;
+/// Gap between the hotbar centre and each bottom-centre anchor (`BOTTOM_CENTER_REACH`).
+pub const BOTTOM_CENTER_REACH: f32 = 30.0;
+/// Module option holding the Lunar anchor id when it is not one of the five anchors
+/// the core [`Anchor`] enum can name.
+pub const LUNAR_ANCHOR_OPTION: &str = "lunarAnchor";
+/// Module option holding the panel stacking order (Lunar's `panelIndex`).
+pub const PANEL_INDEX_OPTION: &str = "panelIndex";
+
+/// The ten HUD anchors Lunar persists (`pvwphlfjzuztll#id`), in its own order.
+///
+/// The core [`Anchor`] enum only names five of them; this local enum is the full
+/// Lunar surface and is what the renderer, the editor and the panel cycle speak.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum LunarAnchor {
+    #[default]
+    TopLeft,
+    TopCenter,
+    TopRight,
+    MiddleLeft,
+    MiddleCenter,
+    MiddleRight,
+    BottomLeft,
+    BottomCenterLeft,
+    BottomCenterRight,
+    BottomRight,
+}
+
+impl LunarAnchor {
+    /// All ten anchors in Lunar's persisted order (the panel cycle order).
+    pub const ALL: [LunarAnchor; 10] = [
+        LunarAnchor::TopLeft,
+        LunarAnchor::TopCenter,
+        LunarAnchor::TopRight,
+        LunarAnchor::MiddleLeft,
+        LunarAnchor::MiddleCenter,
+        LunarAnchor::MiddleRight,
+        LunarAnchor::BottomLeft,
+        LunarAnchor::BottomCenterLeft,
+        LunarAnchor::BottomCenterRight,
+        LunarAnchor::BottomRight,
+    ];
+
+    /// Lunar's persisted id (lower camel case, `pvwphlfjzuztll#id`).
+    pub fn id(self) -> &'static str {
+        match self {
+            LunarAnchor::TopLeft => "topLeft",
+            LunarAnchor::TopCenter => "topCenter",
+            LunarAnchor::TopRight => "topRight",
+            LunarAnchor::MiddleLeft => "middleLeft",
+            LunarAnchor::MiddleCenter => "middleCenter",
+            LunarAnchor::MiddleRight => "middleRight",
+            LunarAnchor::BottomLeft => "bottomLeft",
+            LunarAnchor::BottomCenterLeft => "bottomCenterLeft",
+            LunarAnchor::BottomCenterRight => "bottomCenterRight",
+            LunarAnchor::BottomRight => "bottomRight",
+        }
     }
+
+    /// Parses a Lunar id; unknown ids are `None` so callers can fall back.
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|a| a.id() == id)
+    }
+
+    /// The ten-anchor position a five-anchor config means.
+    pub fn from_anchor(anchor: Anchor) -> Self {
+        match anchor {
+            Anchor::TopLeft => LunarAnchor::TopLeft,
+            Anchor::TopRight => LunarAnchor::TopRight,
+            Anchor::BottomLeft => LunarAnchor::BottomLeft,
+            Anchor::BottomRight => LunarAnchor::BottomRight,
+            Anchor::Center => LunarAnchor::MiddleCenter,
+        }
+    }
+
+    /// The core anchor stored in `ModuleConfig::anchor` for this position. The exact
+    /// position always rides in [`LUNAR_ANCHOR_OPTION`] when it differs from this.
+    pub fn base_anchor(self) -> Anchor {
+        match self {
+            LunarAnchor::TopLeft | LunarAnchor::TopCenter | LunarAnchor::MiddleLeft => {
+                Anchor::TopLeft
+            }
+            LunarAnchor::TopRight | LunarAnchor::MiddleRight => Anchor::TopRight,
+            LunarAnchor::MiddleCenter => Anchor::Center,
+            LunarAnchor::BottomLeft | LunarAnchor::BottomCenterLeft => Anchor::BottomLeft,
+            LunarAnchor::BottomCenterRight | LunarAnchor::BottomRight => Anchor::BottomRight,
+        }
+    }
+
+    /// True when the anchor edge is on the right, so a positive `dx` points inward
+    /// (left). The bottom-centre pair faces the hotbar: left anchor faces right.
+    pub fn faces_right(self) -> bool {
+        matches!(
+            self,
+            LunarAnchor::TopRight
+                | LunarAnchor::MiddleRight
+                | LunarAnchor::BottomRight
+                | LunarAnchor::BottomCenterLeft
+        )
+    }
+
+    /// True when the anchor edge is at the bottom, so a positive `dy` points inward
+    /// (up).
+    pub fn is_bottom(self) -> bool {
+        matches!(
+            self,
+            LunarAnchor::BottomLeft
+                | LunarAnchor::BottomCenterLeft
+                | LunarAnchor::BottomCenterRight
+                | LunarAnchor::BottomRight
+        )
+    }
+}
+
+/// Next anchor in the panel cycle (Lunar's persisted order, wrapping).
+pub fn next_lunar_anchor(a: LunarAnchor) -> LunarAnchor {
+    let index = LunarAnchor::ALL.iter().position(|x| *x == a).unwrap_or(0);
+    LunarAnchor::ALL[(index + 1) % LunarAnchor::ALL.len()]
+}
+
+/// The anchor a module actually uses: the explicit Lunar id in its options when
+/// present and valid, otherwise the five-anchor `anchor` field.
+pub fn lunar_anchor(m: &ModuleConfig) -> LunarAnchor {
+    m.option_str(LUNAR_ANCHOR_OPTION)
+        .and_then(LunarAnchor::from_id)
+        .unwrap_or_else(|| LunarAnchor::from_anchor(m.anchor))
+}
+
+/// Stores a Lunar anchor: the core field carries the base position and the exact id
+/// goes into the options map only when the base cannot name it.
+pub fn set_lunar_anchor(m: &mut ModuleConfig, a: LunarAnchor) {
+    m.anchor = a.base_anchor();
+    if LunarAnchor::from_anchor(m.anchor) == a {
+        m.options.remove(LUNAR_ANCHOR_OPTION);
+    } else {
+        m.options
+            .insert(LUNAR_ANCHOR_OPTION.into(), Value::String(a.id().into()));
+    }
+}
+
+/// Lunar's anchor origin (`pvwphlfjzuztll#anchorOriginX/Y`), in GUI pixels.
+///
+/// `x: LEFT -> PAD | CENTER -> W/2 - w/2 | RIGHT -> W - w - PAD
+///    BOTTOM_CENTER_L -> W/2 - w + REACH | BOTTOM_CENTER_R -> W/2 - REACH`
+/// `y: TOP -> PAD | MIDDLE -> H/2 - h/2 | BOTTOM -> H - h - PAD`
+pub fn anchor_origin(a: LunarAnchor, w: f32, h: f32, cw: f32, ch: f32) -> (f32, f32) {
+    let x = match a {
+        LunarAnchor::TopLeft | LunarAnchor::MiddleLeft | LunarAnchor::BottomLeft => PAD,
+        LunarAnchor::TopCenter | LunarAnchor::MiddleCenter => (cw - w) * 0.5,
+        LunarAnchor::TopRight | LunarAnchor::MiddleRight | LunarAnchor::BottomRight => {
+            cw - w - PAD
+        }
+        LunarAnchor::BottomCenterLeft => cw * 0.5 - w + BOTTOM_CENTER_REACH,
+        LunarAnchor::BottomCenterRight => cw * 0.5 - BOTTOM_CENTER_REACH,
+    };
+    let y = match a {
+        LunarAnchor::TopLeft | LunarAnchor::TopCenter | LunarAnchor::TopRight => PAD,
+        LunarAnchor::MiddleLeft | LunarAnchor::MiddleCenter | LunarAnchor::MiddleRight => {
+            (ch - h) * 0.5
+        }
+        LunarAnchor::BottomLeft
+        | LunarAnchor::BottomCenterLeft
+        | LunarAnchor::BottomCenterRight
+        | LunarAnchor::BottomRight => ch - h - PAD,
+    };
+    (x, y)
+}
+
+/// Resolves a module's top-left corner from its Lunar anchor plus the stored inward
+/// offsets (`dx`/`dy` are positive toward the screen on every anchor).
+pub fn resolve_lunar_position(m: &ModuleConfig, w: f32, h: f32, cw: f32, ch: f32) -> (f32, f32) {
+    let a = lunar_anchor(m);
+    let (ox, oy) = anchor_origin(a, w, h, cw, ch);
+    let sx = if a.faces_right() { -1.0 } else { 1.0 };
+    let sy = if a.is_bottom() { -1.0 } else { 1.0 };
+    (ox + sx * m.dx as f32, oy + sy * m.dy as f32)
+}
+
+pub(crate) fn resolve_position(m: &ModuleConfig, w: f32, h: f32, cw: f32, ch: f32) -> (f32, f32) {
+    resolve_lunar_position(m, w, h, cw, ch)
+}
+
+/// Panel stacking order from the options map (`panelIndex`, 0 = unset).
+pub fn panel_index(m: &ModuleConfig) -> u32 {
+    match m.options.get(PANEL_INDEX_OPTION) {
+        Some(Value::Number(n)) => n.as_u64().map_or(0, |v| v.min(u32::MAX as u64) as u32),
+        Some(Value::String(s)) => s.trim().parse::<u32>().unwrap_or(0),
+        _ => 0,
+    }
+}
+
+/// Writes `panelIndex`; zero removes the option, matching Lunar's omit-when-unset.
+pub fn set_panel_index(m: &mut ModuleConfig, index: u32) {
+    if index == 0 {
+        m.options.remove(PANEL_INDEX_OPTION);
+    } else {
+        m.options
+            .insert(PANEL_INDEX_OPTION.into(), Value::String(index.to_string()));
+    }
+}
+
+/// Registry ids in draw order: ascending `panelIndex`, unset (0) modules last,
+/// ties and unset entries kept in registry order (the sort is stable).
+pub fn ordered_ids(cfg: &Config) -> Vec<&'static str> {
+    let mut ids: Vec<(&'static str, u32, usize)> = REGISTRY
+        .iter()
+        .enumerate()
+        .map(|(i, def)| (def.id, cfg.module(def.id).map(panel_index).unwrap_or(0), i))
+        .collect();
+    ids.sort_by_key(|&(_, index, order)| (index == 0, index, order));
+    ids.into_iter().map(|(id, _, _)| id).collect()
 }
 
 /// Resolves a module's position and records its box for the editor's hit testing.
@@ -1004,23 +1218,155 @@ mod tests {
         assert_eq!(count_accent(canvas.pixels()), 0, "released keys return to neutral");
     }
 
+    /// A module carrying an exact Lunar anchor and raw inward offsets.
+    fn lunar_module(a: LunarAnchor, dx: i32, dy: i32) -> ModuleConfig {
+        let mut m = ModuleConfig::from_def(ojbs_core::find("fps").unwrap());
+        set_lunar_anchor(&mut m, a);
+        m.dx = dx;
+        m.dy = dy;
+        m
+    }
+
     #[test]
-    fn anchors_resolve_to_expected_corners() {
-        let mut m = ModuleConfig::from_def(ojbs_core::find("cps").unwrap());
-        m.dx = 10;
-        m.dy = 20;
-        m.anchor = Anchor::TopLeft;
-        assert_eq!(resolve_position(&m, 100.0, 30.0, 800.0, 600.0), (10.0, 20.0));
-        m.anchor = Anchor::TopRight;
-        assert_eq!(resolve_position(&m, 100.0, 30.0, 800.0, 600.0), (690.0, 20.0));
-        m.anchor = Anchor::BottomLeft;
-        assert_eq!(resolve_position(&m, 100.0, 30.0, 800.0, 600.0), (10.0, 550.0));
-        m.anchor = Anchor::BottomRight;
-        assert_eq!(resolve_position(&m, 100.0, 30.0, 800.0, 600.0), (690.0, 550.0));
-        m.anchor = Anchor::Center;
-        m.dx = 0;
-        m.dy = 0;
-        assert_eq!(resolve_position(&m, 100.0, 30.0, 800.0, 600.0), (350.0, 285.0));
+    fn ten_anchors_follow_lunar_origins_at_both_resolutions() {
+        let (w, h) = (100.0f32, 30.0f32);
+        // (anchor, 1920x1080, 854x480) with zero offsets, from the documented formulas.
+        let cases = [
+            (LunarAnchor::TopLeft, (2.0, 2.0), (2.0, 2.0)),
+            (LunarAnchor::TopCenter, (910.0, 2.0), (377.0, 2.0)),
+            (LunarAnchor::TopRight, (1818.0, 2.0), (752.0, 2.0)),
+            (LunarAnchor::MiddleLeft, (2.0, 525.0), (2.0, 225.0)),
+            (LunarAnchor::MiddleCenter, (910.0, 525.0), (377.0, 225.0)),
+            (LunarAnchor::MiddleRight, (1818.0, 525.0), (752.0, 225.0)),
+            (LunarAnchor::BottomLeft, (2.0, 1048.0), (2.0, 448.0)),
+            (LunarAnchor::BottomCenterLeft, (890.0, 1048.0), (357.0, 448.0)),
+            (LunarAnchor::BottomCenterRight, (930.0, 1048.0), (397.0, 448.0)),
+            (LunarAnchor::BottomRight, (1818.0, 1048.0), (752.0, 448.0)),
+        ];
+        for (anchor, big, small) in cases {
+            let m = lunar_module(anchor, 0, 0);
+            assert_eq!(
+                resolve_lunar_position(&m, w, h, 1920.0, 1080.0),
+                big,
+                "{anchor:?} at 1920x1080"
+            );
+            assert_eq!(
+                resolve_lunar_position(&m, w, h, 854.0, 480.0),
+                small,
+                "{anchor:?} at 854x480"
+            );
+        }
+        // PAD is the documented 2 px and the bottom-centre pair reaches 30 px.
+        assert_eq!(PAD, 2.0);
+        assert_eq!(BOTTOM_CENTER_REACH, 30.0);
+        let m = lunar_module(LunarAnchor::TopLeft, 0, 0);
+        assert_eq!(resolve_lunar_position(&m, w, h, 1920.0, 1080.0), (PAD, PAD));
+    }
+
+    #[test]
+    fn offsets_stay_inward_on_every_anchor() {
+        // Positive dx/dy must pull toward the screen centre, matching the five-anchor
+        // convention old configs were laid out with.
+        let (w, h) = (100.0f32, 30.0f32);
+        for anchor in LunarAnchor::ALL {
+            let base = lunar_module(anchor, 0, 0);
+            let moved = lunar_module(anchor, 10, 20);
+            let (bx, by) = resolve_lunar_position(&base, w, h, 1920.0, 1080.0);
+            let (mx, my) = resolve_lunar_position(&moved, w, h, 1920.0, 1080.0);
+            let want_x = if anchor.faces_right() { bx - 10.0 } else { bx + 10.0 };
+            let want_y = if anchor.is_bottom() { by - 20.0 } else { by + 20.0 };
+            assert_eq!((mx, my), (want_x, want_y), "{anchor:?}");
+        }
+    }
+
+    #[test]
+    fn lunar_anchor_cycle_covers_all_ten_and_wraps() {
+        let mut a = LunarAnchor::TopLeft;
+        let mut seen = vec![a];
+        for _ in 0..9 {
+            a = next_lunar_anchor(a);
+            seen.push(a);
+        }
+        assert_eq!(seen, LunarAnchor::ALL);
+        assert_eq!(next_lunar_anchor(a), LunarAnchor::TopLeft);
+        for anchor in LunarAnchor::ALL {
+            assert_eq!(LunarAnchor::from_id(anchor.id()), Some(anchor));
+        }
+        assert_eq!(LunarAnchor::from_id("middleCenter"), Some(LunarAnchor::MiddleCenter));
+        assert_eq!(LunarAnchor::from_id("nonsense"), None);
+    }
+
+    #[test]
+    fn legacy_configs_without_lunar_fields_still_load() {
+        // A pre-Lunar file: kebab-case core anchors, no lunarAnchor, no panelIndex.
+        let cfg = Config::from_json_str(
+            r#"{
+                "modules": {
+                    "fps":    { "anchor": "top-right", "dx": 14, "dy": 14 },
+                    "cps":    { "anchor": "bottom-left" },
+                    "clock":  { "enabled": false }
+                },
+                "hud": { "scale": 1.25 }
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(lunar_anchor(cfg.module("fps").unwrap()), LunarAnchor::TopRight);
+        assert_eq!(lunar_anchor(cfg.module("cps").unwrap()), LunarAnchor::BottomLeft);
+        assert_eq!(lunar_anchor(cfg.module("clock").unwrap()), LunarAnchor::TopLeft);
+        assert_eq!(panel_index(cfg.module("fps").unwrap()), 0);
+        assert_eq!(
+            resolve_position(cfg.module("fps").unwrap(), 100.0, 30.0, 1920.0, 1080.0),
+            (1818.0 - 14.0, 2.0 + 14.0)
+        );
+        assert_eq!(cfg.hud.scale, 1.25);
+
+        // The extended anchor rides in options and wins over the core field; an unknown
+        // id falls back to the core anchor instead of failing the load.
+        let cfg = Config::from_json_str(
+            r#"{"modules": {
+                "fps": { "anchor": "top-left", "options": { "lunarAnchor": "bottomCenterRight" } },
+                "ping": { "anchor": "top-right", "options": { "lunarAnchor": "notAnAnchor" } }
+            }}"#,
+        )
+        .unwrap();
+        assert_eq!(lunar_anchor(cfg.module("fps").unwrap()), LunarAnchor::BottomCenterRight);
+        assert_eq!(lunar_anchor(cfg.module("ping").unwrap()), LunarAnchor::TopRight);
+    }
+
+    #[test]
+    fn panel_index_orders_the_stack_with_unset_last_and_stable_ties() {
+        let mut cfg = Config::new();
+        let registry: Vec<&str> = REGISTRY.iter().map(|d| d.id).collect();
+        assert_eq!(ordered_ids(&cfg), registry, "unset panelIndex keeps registry order");
+
+        // fps=1 first, scoreboard and staff_list share 5 and keep registry order,
+        // everything else (unset) follows in registry order.
+        set_panel_index(cfg.modules.get_mut("staff_list").unwrap(), 5);
+        set_panel_index(cfg.modules.get_mut("scoreboard").unwrap(), 5);
+        set_panel_index(cfg.modules.get_mut("fps").unwrap(), 1);
+        let ordered = ordered_ids(&cfg);
+        assert_eq!(ordered[0], "fps");
+        assert_eq!(&ordered[1..3], &["scoreboard", "staff_list"]);
+        let rest: Vec<&str> = registry
+            .iter()
+            .copied()
+            .filter(|id| !["fps", "scoreboard", "staff_list"].contains(id))
+            .collect();
+        assert_eq!(&ordered[3..], &rest[..]);
+        assert_eq!(ordered.len(), registry.len());
+
+        // Numeric and string forms both parse; zero means unset.
+        let m = cfg.modules.get_mut("ping").unwrap();
+        m.options.insert("panelIndex".into(), Value::from(7));
+        assert_eq!(panel_index(m), 7);
+        m.options.insert("panelIndex".into(), Value::String("9".into()));
+        assert_eq!(panel_index(m), 9);
+        m.options.insert("panelIndex".into(), Value::String("junk".into()));
+        assert_eq!(panel_index(m), 0);
+        set_panel_index(m, 3);
+        assert_eq!(panel_index(m), 3);
+        set_panel_index(m, 0);
+        assert!(!m.options.contains_key("panelIndex"), "zero removes the option");
     }
 
     #[test]
@@ -1566,7 +1912,7 @@ mod tests {
             Some(&state),
             0,
         );
-        // Coordinates anchor at (14, 86) with a 24 px tall panel; (16, 98) is inside the
+        // Coordinates anchor at (16, 88) with a 24 px tall panel; (16, 98) is inside the
         // fill but left of the first glyph.
         assert_ne!(canvas.pixels()[98 * 1280 + 16], 0, "background=true paints the panel");
 

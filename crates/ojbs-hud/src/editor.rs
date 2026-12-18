@@ -5,10 +5,13 @@
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
-use ojbs_core::{Anchor, Config, ModuleConfig, Theme};
+use ojbs_core::{Config, ModuleConfig, Theme};
 
 use crate::canvas::{Canvas, ElementRect};
-use crate::hud::resolve_position;
+use crate::hud::{
+    anchor_origin, lunar_anchor, next_lunar_anchor, panel_index, resolve_position, set_lunar_anchor,
+    set_panel_index, PAD,
+};
 
 /// Absolute per-element scale limits, regardless of what the config block asks for.
 pub const MIN_SCALE: f32 = 0.25;
@@ -61,6 +64,8 @@ pub enum PanelAction {
     ToggleShadow,
     ToggleBackground,
     CycleAnchor,
+    PanelIndexDown,
+    PanelIndexUp,
     NudgeX(i32),
     NudgeY(i32),
 }
@@ -128,17 +133,6 @@ impl Debounce {
     }
 }
 
-/// Anchor order used when the panel's anchor chip is clicked.
-pub fn next_anchor(a: Anchor) -> Anchor {
-    match a {
-        Anchor::TopLeft => Anchor::TopRight,
-        Anchor::TopRight => Anchor::BottomRight,
-        Anchor::BottomRight => Anchor::BottomLeft,
-        Anchor::BottomLeft => Anchor::Center,
-        Anchor::Center => Anchor::TopLeft,
-    }
-}
-
 /// Rounds `v` to the nearest multiple of `grid`; a zero grid just rounds to whole pixels.
 pub fn snap_value(v: f32, grid: u32) -> f32 {
     if !v.is_finite() {
@@ -195,24 +189,25 @@ pub fn marquee_selection(bounds: &[ElementRect], x0: f32, y0: f32, x1: f32, y1: 
 }
 
 /// Inverse of [`resolve_position`]: writes the anchor offsets that put a `w`x`h` module at
-/// (`x`, `y`). Used by clamping and by drag commits.
+/// (`x`, `y`) under the module's effective Lunar anchor. Used by clamping and drag commits.
 pub fn set_position(m: &mut ModuleConfig, x: f32, y: f32, w: f32, h: f32, cw: f32, ch: f32) {
-    let (dx, dy) = match m.anchor {
-        Anchor::TopLeft => (x, y),
-        Anchor::TopRight => (cw - x - w, y),
-        Anchor::BottomLeft => (x, ch - y - h),
-        Anchor::BottomRight => (cw - x - w, ch - y - h),
-        Anchor::Center => (x - (cw - w) * 0.5, y - (ch - h) * 0.5),
-    };
+    let a = lunar_anchor(m);
+    let (ox, oy) = anchor_origin(a, w, h, cw, ch);
+    // Offsets are stored inward from the anchor edge, so the inverse flips sign for
+    // right-facing and bottom anchors.
+    let dx = if a.faces_right() { ox - x } else { x - ox };
+    let dy = if a.is_bottom() { oy - y } else { y - oy };
     m.dx = (dx.round() as i32).clamp(-POSITION_LIMIT, POSITION_LIMIT);
     m.dy = (dy.round() as i32).clamp(-POSITION_LIMIT, POSITION_LIMIT);
 }
 
-/// Pulls a module's box fully inside the canvas. Returns whether anything moved.
+/// Pulls a module's box fully inside the canvas with Lunar's 2 px edge padding.
+/// Returns whether anything moved.
 pub fn clamp_module(m: &mut ModuleConfig, w: f32, h: f32, cw: f32, ch: f32) -> bool {
     let (x, y) = resolve_position(m, w, h, cw, ch);
-    let nx = x.clamp(0.0, (cw - w).max(0.0));
-    let ny = y.clamp(0.0, (ch - h).max(0.0));
+    // `.max(PAD)` keeps the range valid when the box is wider than the canvas.
+    let nx = x.clamp(PAD, (cw - w - PAD).max(PAD));
+    let ny = y.clamp(PAD, (ch - h - PAD).max(PAD));
     if (nx - x).abs() < 0.5 && (ny - y).abs() < 0.5 {
         return false;
     }
@@ -705,7 +700,14 @@ impl Editor {
                 minus: None,
                 plus: None,
                 label: "anchor".into(),
-                value: anchor_name(m.anchor).into(),
+                value: lunar_anchor(m).id().into(),
+            },
+            PanelRow {
+                action: None,
+                minus: Some(PanelAction::PanelIndexDown),
+                plus: Some(PanelAction::PanelIndexUp),
+                label: "panelIndex".into(),
+                value: panel_index(m).to_string(),
             },
             PanelRow {
                 action: None,
@@ -762,7 +764,13 @@ impl Editor {
                 }
                 PanelAction::ToggleShadow => toggle_bool_option(m, "textShadow", false),
                 PanelAction::ToggleBackground => toggle_bool_option(m, "background", true),
-                PanelAction::CycleAnchor => m.anchor = next_anchor(m.anchor),
+                PanelAction::CycleAnchor => set_lunar_anchor(m, next_lunar_anchor(lunar_anchor(m))),
+                PanelAction::PanelIndexDown => {
+                    set_panel_index(m, panel_index(m).saturating_sub(1));
+                }
+                PanelAction::PanelIndexUp => {
+                    set_panel_index(m, panel_index(m).saturating_add(1));
+                }
                 PanelAction::NudgeX(d) => {
                     m.dx = (m.dx + d).clamp(-POSITION_LIMIT, POSITION_LIMIT);
                 }
@@ -977,16 +985,6 @@ fn on_off(v: bool) -> String {
     }
 }
 
-pub fn anchor_name(a: Anchor) -> &'static str {
-    match a {
-        Anchor::TopLeft => "top-left",
-        Anchor::TopRight => "top-right",
-        Anchor::BottomLeft => "bottom-left",
-        Anchor::BottomRight => "bottom-right",
-        Anchor::Center => "center",
-    }
-}
-
 fn module_offset(cfg: &Config, id: &str) -> String {
     match cfg.module(id) {
         Some(m) => format!("[{},{}]", m.dx, m.dy),
@@ -997,6 +995,7 @@ fn module_offset(cfg: &Config, id: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::hud::LunarAnchor;
 
     fn rect(id: &'static str, x: f32, y: f32, w: f32, h: f32) -> ElementRect {
         ElementRect { id, x, y, w, h }
@@ -1098,39 +1097,37 @@ mod tests {
 
     #[test]
     fn set_position_inverts_resolve_for_every_anchor() {
-        for anchor in [
-            Anchor::TopLeft,
-            Anchor::TopRight,
-            Anchor::BottomLeft,
-            Anchor::BottomRight,
-            Anchor::Center,
-        ] {
+        for anchor in LunarAnchor::ALL {
             let mut m = ModuleConfig::from_def(ojbs_core::find("fps").unwrap());
-            m.anchor = anchor;
+            set_lunar_anchor(&mut m, anchor);
             set_position(&mut m, 123.0, 45.0, 80.0, 24.0, 1280.0, 720.0);
-            assert_eq!(resolve_position(&m, 80.0, 24.0, 1280.0, 720.0), (123.0, 45.0), "{anchor:?}");
+            assert_eq!(
+                resolve_position(&m, 80.0, 24.0, 1280.0, 720.0),
+                (123.0, 45.0),
+                "{anchor:?}"
+            );
         }
     }
 
     #[test]
     fn clamp_pulls_off_screen_modules_into_view_and_is_idempotent() {
         let mut m = ModuleConfig::from_def(ojbs_core::find("fps").unwrap());
-        m.anchor = Anchor::TopLeft;
+        set_lunar_anchor(&mut m, LunarAnchor::TopLeft);
         m.dx = 5000;
         m.dy = -400;
         assert!(clamp_module(&mut m, 80.0, 24.0, 1280.0, 720.0));
         let (x, y) = resolve_position(&m, 80.0, 24.0, 1280.0, 720.0);
-        assert_eq!((x, y), (1200.0, 0.0));
+        assert_eq!((x, y), (1280.0 - 80.0 - PAD, PAD));
         assert!(!clamp_module(&mut m, 80.0, 24.0, 1280.0, 720.0), "second clamp is a no-op");
 
-        // A box bigger than the canvas pins at the origin.
+        // A box bigger than the canvas pins at the padding edge.
         let mut huge = ModuleConfig::from_def(ojbs_core::find("fps").unwrap());
-        huge.anchor = Anchor::BottomRight;
+        set_lunar_anchor(&mut huge, LunarAnchor::BottomRight);
         huge.dx = 50;
         huge.dy = 50;
         assert!(clamp_module(&mut huge, 2000.0, 1000.0, 1280.0, 720.0));
         let (x, y) = resolve_position(&huge, 2000.0, 1000.0, 1280.0, 720.0);
-        assert_eq!((x, y), (0.0, 0.0));
+        assert_eq!((x, y), (PAD, PAD));
     }
 
     #[test]
@@ -1346,9 +1343,44 @@ mod tests {
         let mut ed = open();
         ed.mouse_down(&mut cfg, 120.0, 110.0, Modifiers::default());
         ed.mouse_up();
-        let anchor = cfg.module("fps").unwrap().anchor;
+        let start = lunar_anchor(cfg.module("fps").unwrap());
+        assert_eq!(start, LunarAnchor::TopRight, "fps defaults to a top-right anchor");
+
+        // One click walks the whole ten-anchor Lunar order and wraps back to the start.
+        let mut walked = vec![start];
+        for _ in 0..9 {
+            ed.apply_action(&mut cfg, PanelAction::CycleAnchor);
+            walked.push(lunar_anchor(cfg.module("fps").unwrap()));
+        }
+        let mut seen: Vec<&str> = walked.iter().map(|a| a.id()).collect();
+        seen.sort_unstable();
+        let mut all: Vec<&str> = LunarAnchor::ALL.iter().map(|a| a.id()).collect();
+        all.sort_unstable();
+        assert_eq!(seen, all, "ten clicks visit every anchor exactly once");
         ed.apply_action(&mut cfg, PanelAction::CycleAnchor);
-        assert_eq!(cfg.module("fps").unwrap().anchor, next_anchor(anchor));
+        assert_eq!(lunar_anchor(cfg.module("fps").unwrap()), start);
+        assert!(
+            !cfg.module("fps").unwrap().options.contains_key("lunarAnchor"),
+            "the canonical anchor stores no extra option"
+        );
+        // A non-canonical anchor round-trips through the options map.
+        ed.apply_action(&mut cfg, PanelAction::CycleAnchor);
+        let off_corner = next_lunar_anchor(start);
+        assert_eq!(lunar_anchor(cfg.module("fps").unwrap()), off_corner);
+        assert_eq!(
+            cfg.module("fps").unwrap().option_str("lunarAnchor"),
+            Some(off_corner.id())
+        );
+
+        // panelIndex steppers write the option and zero removes it.
+        ed.apply_action(&mut cfg, PanelAction::PanelIndexUp);
+        ed.apply_action(&mut cfg, PanelAction::PanelIndexUp);
+        assert_eq!(panel_index(cfg.module("fps").unwrap()), 2);
+        ed.apply_action(&mut cfg, PanelAction::PanelIndexDown);
+        ed.apply_action(&mut cfg, PanelAction::PanelIndexDown);
+        assert_eq!(panel_index(cfg.module("fps").unwrap()), 0);
+        assert!(!cfg.module("fps").unwrap().options.contains_key("panelIndex"));
+
         ed.apply_action(&mut cfg, PanelAction::ScaleUp);
         assert!(module_scale(cfg.module("fps").unwrap()) > 1.0);
         for _ in 0..100 {
