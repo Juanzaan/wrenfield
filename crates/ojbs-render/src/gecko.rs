@@ -2,14 +2,43 @@
 //! animations and `.gek.json` descriptors, evaluated with the Molang subset in
 //! [`crate::molang`].
 //!
-//! Produces render-ready quads: every cube is expanded to six faces with corner positions in
-//! block units (Bedrock's 16 model units = 1 block) and normalized UV rectangles. Bone
-//! hierarchy transforms use Bedrock semantics: each bone rotates/scales around its pivot,
-//! then the animation's position offset is applied, then the parent transform.
+//! Produces render-ready quads: every cube is expanded to faces with corner positions in
+//! block units (Bedrock's 16 model units = 1 block) and signed UV rectangles in texture
+//! pixels.
 //!
-//! All parsing is bounded (`MAX_BONES`, `MAX_CUBES`, `MAX_ANIMATIONS`) and fail-closed: bad
-//! JSON returns a typed error, never a panic. Unknown keys are ignored so newer schema
-//! revisions stay loadable.
+//! # Lunar conventions (`research/38` §1.2, §2.1, §4)
+//!
+//! - Bone and cube pivots have X negated before use, and Euler rotations are converted as
+//!   `(-x, -y, +z)` degrees to radians.
+//! - Euler rotations compose `Rz * Ry * Rx` (so X is applied to the point first).
+//! - A bone's local transform is `T(pivot) * T(position) * S(scale) * Rz * Ry * Rx *
+//!   T(-pivot)`; a cube's is `T(pivot) * Rz * Ry * Rx * T(-pivot)` under its bone.
+//! - Channels are evaluated scale, rotation, translation (each X, Y, Z), matching the
+//!   `SCALE(0) / ROTATION(1) / TRANSLATION(2)` stack order, so Molang assignments in one
+//!   channel are visible to later ones.
+//! - Texture dimensions are rounded to integers for UV math (`jetbmbffqokedr` rounds the
+//!   option min/max), and UV rectangles are signed: Lunar swaps U start/end for
+//!   non-mirrored faces and flips V for the down face (`swkvvhhscckmcu`).
+//! - Keyframe values may be the vector form, a `{"0.0": ...}` timestamp map, per-axis
+//!   lists, or `pre`/`post` objects; `catmullrom` segments rewrite their easing args from
+//!   neighbouring keyframes (`meixzlmxnidcvr.imqemruczavcwb`).
+//! - `loop` is honoured at pose time (`play_once` clamps, `hold_on_last_frame` pins,
+//!   `loop` rewraps), and a zero/missing `animation_length` is derived from the keyframes.
+//!
+//! # Deliberately skipped (needs GL or the live game, `research/38` §7)
+//!
+//! - Gap 9, per-part split and `attached_bone` matrices: consumes `ModelRenderer` pivots
+//!   from the live game and drives GL upload.
+//! - Gap 10, CPU skinning (`vw` weights, IK, rest-inverse): that is the BOBJ armature
+//!   loader, not GeckoLib; see [`crate::bobj`].
+//! - Gap 11, cloth physics: solver plus shader-cloak pipeline.
+//! - Gap 12, render types (translucent/outline/shader cloak, light/ARGB packing): GL state.
+//! - Gap 15's dispatch half: instruction keyframes are parsed and queryable here, but the
+//!   sound/particle handlers are game hooks.
+//!
+//! All parsing is bounded (`MAX_BONES`, `MAX_CUBES`, `MAX_ANIMATIONS`, `MAX_KEYFRAMES`)
+//! and fail-closed: bad JSON returns a typed error, never a panic. Unknown keys are
+//! ignored so newer schema revisions stay loadable.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -24,8 +53,14 @@ pub const MAX_BONES: usize = 4096;
 pub const MAX_CUBES: usize = 65536;
 /// Maximum animations in one `.anim.json`.
 pub const MAX_ANIMATIONS: usize = 512;
+/// Maximum raw keyframe entries in one channel/axis before expansion.
+pub const MAX_KEYFRAMES: usize = 4096;
+/// Maximum sound/particle/timeline instructions in one animation.
+pub const MAX_INSTRUCTIONS: usize = 4096;
 /// Bedrock model units per block.
 pub const UNITS_PER_BLOCK: f32 = 16.0;
+/// Lunar's default transition length for every state machine (`aivoomjxwzijha`).
+pub const DEFAULT_TRANSITION_TICKS: u32 = 10;
 
 /// Why a GeckoLib asset could not be loaded or posed.
 #[derive(Debug, Clone, PartialEq)]
@@ -34,7 +69,7 @@ pub enum GeckoError {
     Io(String),
     /// JSON was malformed or had the wrong shape.
     Json(String),
-    /// A bound (`MAX_BONES`, `MAX_CUBES`, `MAX_ANIMATIONS`) was exceeded.
+    /// A bound (`MAX_BONES`, `MAX_CUBES`, `MAX_ANIMATIONS`, `MAX_KEYFRAMES`) was exceeded.
     Limit(String),
     /// Bone hierarchy references a missing parent or contains a cycle.
     Hierarchy(String),
@@ -67,10 +102,14 @@ impl From<MolangError> for GeckoError {
 pub struct GeoBone {
     pub name: String,
     pub parent: Option<String>,
-    /// Pivot in model units (Bedrock space, Y up, Z forward).
+    /// Pivot in model units, raw Bedrock space (X is negated when posed).
     pub pivot: [f32; 3],
-    /// Initial rotation in degrees.
+    /// Rest rotation in degrees, raw Bedrock space.
     pub rotation: [f32; 3],
+    /// Bone-level mirror flag; combined with each cube's own flag.
+    pub mirror: bool,
+    /// Bone-level inflate, used when a cube does not name its own.
+    pub inflate: f32,
     pub cubes: Vec<GeoCube>,
 }
 
@@ -81,10 +120,13 @@ pub struct GeoCube {
     pub size: [f32; 3],
     pub pivot: [f32; 3],
     pub rotation: [f32; 3],
-    pub inflate: f32,
-    pub mirror: bool,
+    /// Cube inflate; falls back to the owning bone's when absent.
+    pub inflate: Option<f32>,
+    /// Cube mirror; falls back to the owning bone's when absent.
+    pub mirror: Option<bool>,
     /// Explicit per-face UV rects `[u, v, w, h]` in texture pixels, keyed by face name.
-    /// When `None` the cube uses `box_uv`.
+    /// When `None` the cube uses `box_uv`. Faces missing from the map are skipped
+    /// (`igorarjafpguqu.oxuyrdmgvvawee` returns null).
     pub face_uv: Option<BTreeMap<String, [f32; 4]>>,
     /// Box UV origin `[u, v]` for the standard unwrap.
     pub box_uv: [f32; 2],
@@ -94,17 +136,110 @@ pub struct GeoCube {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct GeoModel {
     pub identifier: String,
+    /// Rounded to whole pixels: Lunar's UV math uses integer texture dimensions.
     pub texture_width: f32,
     pub texture_height: f32,
     pub bones: Vec<GeoBone>,
 }
 
-/// Animation channel for one bone: three Molang values (numbers or expression strings).
+/// One keyframe segment: `from` at `time`, easing to `to` over `length` seconds.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Keyframe {
+    pub time: f32,
+    pub length: f32,
+    /// Molang value (JSON number, string expression, or boolean).
+    pub from: Value,
+    pub to: Value,
+    /// Normalized easing name (`linear`, `easeinoutsine`, `catmullrom`, ...).
+    pub easing: String,
+    /// Easing arguments (`easingArgs`); `catmullrom` holds the neighbouring values.
+    pub args: Vec<Value>,
+}
+
+/// The keyframe segments of one bone/channel/axis.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct KeyframeAxis {
+    pub frames: Vec<Keyframe>,
+}
+
+impl KeyframeAxis {
+    pub fn is_empty(&self) -> bool {
+        self.frames.is_empty()
+    }
+
+    /// Value at `time`: the first keyframe's value before the first keyframe, `to` past
+    /// the last, otherwise the eased interpolation of the segment that ends at the first
+    /// keyframe at or after `time` (`wqovdxwzocifbj.tjpfyqpmhvdqgc`: the later keyframe
+    /// carries the segment's `from`/`to`/easing).
+    pub fn sample(&self, time: f32, ctx: &mut MolangContext) -> Result<Option<f32>, MolangError> {
+        if self.frames.is_empty() {
+            return Ok(None);
+        }
+        if time <= self.frames[0].time {
+            return Ok(Some(molang::eval_value(&self.frames[0].from, ctx)?));
+        }
+        let index = match self.frames.iter().position(|frame| frame.time >= time) {
+            Some(index) => index,
+            None => {
+                let last = &self.frames[self.frames.len() - 1];
+                return Ok(Some(molang::eval_value(&last.to, ctx)?));
+            }
+        };
+        let frame = &self.frames[index];
+        let from = molang::eval_value(&frame.from, ctx)?;
+        if frame.length <= 0.0 {
+            return Ok(Some(molang::eval_value(&frame.to, ctx)?));
+        }
+        let progress = ((time - (frame.time - frame.length)) / frame.length).clamp(0.0, 1.0);
+        if progress <= 0.0 {
+            return Ok(Some(from));
+        }
+        let to = molang::eval_value(&frame.to, ctx)?;
+        if frame.easing.eq_ignore_ascii_case("catmullrom") {
+            // Catmull-Rom interpolates the value itself, not a 0..1 factor.
+            let prev = match frame.args.first() {
+                Some(value) => molang::eval_value(value, ctx)?,
+                None => from,
+            };
+            let next = match frame.args.get(1) {
+                Some(value) => molang::eval_value(value, ctx)?,
+                None => to,
+            };
+            return Ok(Some(molang::hermite(progress, prev, from, to, next)));
+        }
+        let args: Vec<f32> = frame
+            .args
+            .iter()
+            .map(|value| molang::eval_value(value, ctx))
+            .collect::<Result<_, _>>()?;
+        let eased = molang::ease(&frame.easing, progress, &args);
+        Ok(Some(from + (to - from) * eased))
+    }
+}
+
+/// Animation channels for one bone, each axis sampled independently.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct BoneChannels {
-    pub position: Option<[Value; 3]>,
-    pub rotation: Option<[Value; 3]>,
-    pub scale: Option<[Value; 3]>,
+    pub position: Option<[KeyframeAxis; 3]>,
+    pub rotation: Option<[KeyframeAxis; 3]>,
+    pub scale: Option<[KeyframeAxis; 3]>,
+}
+
+/// Kind of animation instruction marker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InstructionKind {
+    Sound,
+    Particle,
+    Timeline,
+}
+
+/// A sound/particle/timeline marker at a time in an animation.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Instruction {
+    pub time: f32,
+    pub kind: InstructionKind,
+    /// Effect name (or timeline expression).
+    pub effect: String,
 }
 
 /// One named animation.
@@ -114,6 +249,34 @@ pub struct GeoAnimation {
     pub looped: AnimLoop,
     pub animation_length: f32,
     pub bones: BTreeMap<String, BoneChannels>,
+    /// Instruction keyframes in time order (dispatch is a game hook, parsing is here).
+    pub instructions: Vec<Instruction>,
+}
+
+impl GeoAnimation {
+    /// Time inside the animation for a wall-clock time and playback speed, honouring
+    /// `loop`: `play_once` clamps, `hold_on_last_frame` pins to the end, `loop` rewraps
+    /// (`research/38` §4.2).
+    pub fn time_at(&self, time_seconds: f32, speed: f32) -> f32 {
+        let time = time_seconds * speed;
+        let length = self.animation_length.max(0.0);
+        if length <= 0.0 {
+            return time.max(0.0);
+        }
+        match self.looped {
+            AnimLoop::Loop => time.rem_euclid(length),
+            AnimLoop::Once => time.clamp(0.0, length),
+            AnimLoop::HoldOnLastFrame => time.clamp(0.0, length),
+        }
+    }
+
+    /// Instruction markers inside `[start, end]`, in time order.
+    pub fn instructions_between(&self, start: f32, end: f32) -> Vec<&Instruction> {
+        self.instructions
+            .iter()
+            .filter(|instruction| instruction.time >= start && instruction.time <= end)
+            .collect()
+    }
 }
 
 /// Bedrock `loop` values.
@@ -131,24 +294,120 @@ pub struct AnimFile {
     pub animations: BTreeMap<String, GeoAnimation>,
 }
 
-/// One state of a Molang state machine.
+impl AnimFile {
+    /// Animation time for `anim` at `time_seconds`, honouring loop/once/hold semantics.
+    pub fn time_for(&self, anim: &GeoAnimation, time_seconds: f32) -> f32 {
+        anim.time_at(time_seconds, 1.0)
+    }
+
+    /// [`Self::time_for`] with a playback speed multiplier.
+    pub fn time_for_speed(&self, anim: &GeoAnimation, time_seconds: f32, speed: f32) -> f32 {
+        anim.time_at(time_seconds, speed)
+    }
+}
+
+/// One state of a Molang state machine (`bbwploolahqjlx.rmxezjkhncxzbk`).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct StateEntry {
     pub anim: String,
     pub plays_when: String,
+    /// Molang expression for playback speed; defaults to 1.
+    pub animation_speed: Option<String>,
+    /// Molang expression overriding the controller's transition length.
+    pub transition_ticks: Option<String>,
+    pub transition_args: Vec<Value>,
+    /// Normalized easing name; defaults to `linear`.
+    pub transition_easing: String,
 }
 
-/// How a `.gek.json` chooses animations.
+/// One Molang state-machine controller.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct MolangController {
+    pub name: String,
+    pub default_transition_ticks: u32,
+    pub states: Vec<StateEntry>,
+}
+
+/// How a `.gek.json` chooses animations (`aivoomjxwzijha` and its six machines).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub enum StateMachine {
     #[default]
     None,
     Single {
         anim: String,
+        transition_tick_length: u32,
+    },
+    SimpleMovement {
+        idle_anim: String,
+        move_anim: String,
+        transition_tick_length: u32,
+    },
+    Attacking {
+        idle_anim: String,
+        entering_attack_anim: String,
+        leaving_attack_anim: String,
+        attack_anim_length: f32,
+        transition_tick_length: u32,
+    },
+    OccasionalBlended {
+        idle_anim: String,
+        occasional_anim: String,
+        anim_delay: f32,
+        occasional_anim_length: f32,
+        transition_tick_length: u32,
+    },
+    Layered {
+        anims: Vec<String>,
+        transition_tick_length: u32,
     },
     Molang {
-        states: Vec<StateEntry>,
+        controllers: Vec<MolangController>,
     },
+}
+
+/// One entry of an animation chain (`.gek.json` `animation`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChainEntry {
+    pub name: String,
+    pub loop_mode: AnimLoop,
+}
+
+impl ChainEntry {
+    pub fn new(name: impl Into<String>, loop_mode: AnimLoop) -> Self {
+        Self {
+            name: name.into(),
+            loop_mode,
+        }
+    }
+}
+
+/// A segment of the resolved animation chain timeline. `anim` is `None` for the wait
+/// segments Lunar inserts before each chained animation (`brsfvnboedguxj`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChainSegment {
+    pub anim: Option<String>,
+    pub loop_mode: AnimLoop,
+    pub start: f32,
+    pub end: f32,
+}
+
+impl ChainSegment {
+    pub fn length(&self) -> f32 {
+        (self.end - self.start).max(0.0)
+    }
+
+    pub fn is_wait(&self) -> bool {
+        self.anim.is_none()
+    }
+}
+
+/// The chain resolved at a time.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChainSample {
+    pub anim: String,
+    pub time: f32,
+    pub loop_mode: AnimLoop,
+    pub in_wait: bool,
 }
 
 /// A parsed `.gek.json` descriptor.
@@ -158,16 +417,53 @@ pub struct GekDescriptor {
     pub attached_bone: String,
     pub model: String,
     pub texture: String,
+    /// Primary animation name (first chain entry).
     pub animation: String,
     pub default_anim: String,
     pub state_machine: StateMachine,
+    /// Full animation chain in `.gek.json` order.
+    pub animation_chain: Vec<ChainEntry>,
 }
 
-/// A render-ready face: four corners (block units, model space) and a UV rect in pixels.
+/// Inputs the pure state-machine selection needs from the live game.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SelectionInputs {
+    /// Horizontal player speed for `simple_movement` (`abs(speed) > 0.01`).
+    pub speed: f32,
+    /// Seconds since the current attack started; `None` when not attacking.
+    pub attack_age: Option<f32>,
+}
+
+/// One animation chosen by a state machine.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SelectedAnimation {
+    pub anim: String,
+    pub speed: f32,
+    pub transition_ticks: u32,
+    pub transition_easing: String,
+    pub transition_args: Vec<Value>,
+}
+
+/// The state machine's output for one frame.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AnimationSelection {
+    pub animations: Vec<SelectedAnimation>,
+    /// True when no controller produced an animation (Lunar's `STOP`).
+    pub stopped: bool,
+}
+
+impl AnimationSelection {
+    pub fn primary(&self) -> Option<&SelectedAnimation> {
+        self.animations.first()
+    }
+}
+
+/// A render-ready face: four corners (block units, model space) and a signed UV rect in
+/// pixels (`[u, v, w, h]` spans `u..u+w`, `v..v+h`).
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct GeoQuad {
     pub corners: [[f32; 3]; 4],
-    /// `[u, v, w, h]` in texture pixels.
+    /// `[u, v, w, h]` in texture pixels; `w`/`h` are signed to match corner order.
     pub uv: [f32; 4],
 }
 
@@ -241,17 +537,25 @@ fn scale_matrix(x: f32, y: f32, z: f32) -> Mat4 {
     m
 }
 
-/// Rotation in degrees around the X then Y then Z axes (Bedrock order is XYZ applied in
-/// that order around the pivot).
-fn rotate_degrees(rot: [f32; 3]) -> Mat4 {
-    let (x, y, z) = (
-        rot[0].to_radians(),
-        rot[1].to_radians(),
-        rot[2].to_radians(),
-    );
-    let (sx, cx) = x.sin_cos();
-    let (sy, cy) = y.sin_cos();
-    let (sz, cz) = z.sin_cos();
+/// Lunar's geometry convention: pivot X is negated (`koprtwnyxexbnr.pnbmgpqiftfztm`).
+pub fn lunar_pivot(pivot: [f32; 3]) -> [f32; 3] {
+    [-pivot[0], pivot[1], pivot[2]]
+}
+
+/// Lunar's rotation convention in radians: `(-x, -y, +z)` degrees (`research/38` §1.2).
+pub fn lunar_rotation(degrees: [f32; 3]) -> [f32; 3] {
+    [
+        -degrees[0].to_radians(),
+        -degrees[1].to_radians(),
+        degrees[2].to_radians(),
+    ]
+}
+
+/// `Rz * Ry * Rx` in radians: X is applied to the point first, then Y, then Z.
+fn rotate_z_y_x(radians: [f32; 3]) -> Mat4 {
+    let (sx, cx) = radians[0].sin_cos();
+    let (sy, cy) = radians[1].sin_cos();
+    let (sz, cz) = radians[2].sin_cos();
     let rx = [
         [1.0, 0.0, 0.0, 0.0],
         [0.0, cx, -sx, 0.0],
@@ -270,7 +574,7 @@ fn rotate_degrees(rot: [f32; 3]) -> Mat4 {
         [0.0, 0.0, 1.0, 0.0],
         [0.0, 0.0, 0.0, 1.0],
     ];
-    mul(&mul(&rx, &ry), &rz)
+    mul(&mul(&rz, &ry), &rx)
 }
 
 fn transform_point(m: &Mat4, p: [f32; 3]) -> [f32; 3] {
@@ -296,22 +600,13 @@ fn json_f32(value: &Value, key: &str) -> f32 {
     value.get(key).and_then(Value::as_f64).unwrap_or(0.0) as f32
 }
 
-fn channel(value: Option<&Value>) -> Option<[Value; 3]> {
-    let Value::Object(map) = value? else {
-        return None;
-    };
-    let Value::Array(items) = map.get("vector")? else {
-        return None;
-    };
-    let mut out = [
-        Value::from(0.0),
-        Value::from(0.0),
-        Value::from(0.0),
-    ];
-    for (slot, item) in out.iter_mut().zip(items.iter()) {
-        *slot = item.clone();
+/// A face's size along its normal axis, used for zero-size culling.
+fn face_axis(face: &str) -> usize {
+    match face {
+        "west" | "east" => 0,
+        "down" | "up" => 1,
+        _ => 2,
     }
-    Some(out)
 }
 
 /// Parse a `.geo.json` string. The first `minecraft:geometry` entry is used.
@@ -329,8 +624,9 @@ pub fn parse_geo(json: &str) -> Result<GeoModel, GeckoError> {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string(),
-        texture_width: json_f32(&description, "texture_width").max(1.0),
-        texture_height: json_f32(&description, "texture_height").max(1.0),
+        // Lunar's UV math takes integer texture dimensions (jetbmbffqkedr rounds them).
+        texture_width: json_f32(&description, "texture_width").max(1.0).round(),
+        texture_height: json_f32(&description, "texture_height").max(1.0).round(),
         bones: Vec::new(),
     };
     let bones = geometry
@@ -359,6 +655,8 @@ pub fn parse_geo(json: &str) -> Result<GeoModel, GeckoError> {
                 .map(str::to_string),
             pivot: vec3(bone.get("pivot")),
             rotation: vec3(bone.get("rotation")),
+            mirror: bone.get("mirror").and_then(Value::as_bool).unwrap_or(false),
+            inflate: json_f32(&bone, "inflate"),
             cubes: Vec::new(),
         };
         if let Some(cubes) = bone.get("cubes").and_then(Value::as_array) {
@@ -369,13 +667,14 @@ pub fn parse_geo(json: &str) -> Result<GeoModel, GeckoError> {
                 )));
             }
             for cube in cubes {
+                let size = vec3(cube.get("size"));
                 let mut parsed_cube = GeoCube {
                     origin: vec3(cube.get("origin")),
-                    size: vec3(cube.get("size")),
+                    size,
                     pivot: vec3(cube.get("pivot")),
                     rotation: vec3(cube.get("rotation")),
-                    inflate: json_f32(cube, "inflate"),
-                    mirror: cube.get("mirror").and_then(Value::as_bool).unwrap_or(false),
+                    inflate: cube.get("inflate").and_then(Value::as_f64).map(|v| v as f32),
+                    mirror: cube.get("mirror").and_then(Value::as_bool),
                     face_uv: None,
                     box_uv: [0.0; 2],
                 };
@@ -390,8 +689,12 @@ pub fn parse_geo(json: &str) -> Result<GeoModel, GeckoError> {
                         let mut map = BTreeMap::new();
                         for (face, spec) in faces {
                             let uv = spec.get("uv").map(|v| vec3(Some(v))).unwrap_or([0.0; 3]);
-                            let uv_size =
-                                spec.get("uv_size").map(|v| vec3(Some(v))).unwrap_or([0.0; 3]);
+                            let uv_size = match spec.get("uv_size") {
+                                Some(value) => vec3(Some(value)),
+                                // Bedrock requires uv_size for per-face UVs; fall back to
+                                // the face's box dimensions rather than dropping it.
+                                None => face_size(face, size),
+                            };
                             map.insert(face.clone(), [uv[0], uv[1], uv_size[0], uv_size[1]]);
                         }
                         parsed_cube.face_uv = Some(map);
@@ -405,6 +708,16 @@ pub fn parse_geo(json: &str) -> Result<GeoModel, GeckoError> {
     }
     validate_hierarchy(&model)?;
     Ok(model)
+}
+
+/// Size of one face in texture pixels: `[w, h]`.
+fn face_size(face: &str, size: [f32; 3]) -> [f32; 3] {
+    let (w, h, d) = (size[0], size[1], size[2]);
+    match face {
+        "east" | "west" => [d, h, 0.0],
+        "north" | "south" => [w, h, 0.0],
+        _ => [w, d, 0.0],
+    }
 }
 
 /// Ensures every parent exists and the parent graph is acyclic.
@@ -442,6 +755,252 @@ fn validate_hierarchy(model: &GeoModel) -> Result<(), GeckoError> {
     Ok(())
 }
 
+/// One raw keyframe before it is split into per-axis segments.
+#[derive(Debug, Clone)]
+struct RawKey {
+    time: f32,
+    values: [Option<Value>; 3],
+    easing: Option<String>,
+    args: Vec<Value>,
+}
+
+/// Slots for a vector value: a scalar applies to all axes, an array maps per axis
+/// (`iboajgenkqdyoa`: 1 element broadcasts, 3 elements are X/Y/Z).
+fn vector_slots(value: &Value) -> [Option<Value>; 3] {
+    match value {
+        Value::Array(items) => {
+            let mut out = [None, None, None];
+            match items.len() {
+                0 => {}
+                1 => {
+                    out = [Some(items[0].clone()), Some(items[0].clone()), Some(items[0].clone())];
+                }
+                _ => {
+                    for (slot, item) in out.iter_mut().zip(items.iter()) {
+                        *slot = Some(item.clone());
+                    }
+                }
+            }
+            out
+        }
+        other => [Some(other.clone()), Some(other.clone()), Some(other.clone())],
+    }
+}
+
+fn collect_keys(value: &Value, time: f32, out: &mut Vec<RawKey>) -> Result<(), GeckoError> {
+    if out.len() >= MAX_KEYFRAMES {
+        return Err(GeckoError::Limit(format!(
+            "more than {MAX_KEYFRAMES} keyframes in one channel"
+        )));
+    }
+    match value {
+        Value::Object(map) => {
+            let easing = map
+                .get("easing")
+                .or_else(|| map.get("lerp_mode"))
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let args = map
+                .get("easingArgs")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            if let Some(pre) = map.get("pre") {
+                collect_keys(pre, time - 1.0e-5, out)?;
+            }
+            if let Some(vector) = map.get("vector") {
+                out.push(RawKey {
+                    time,
+                    values: vector_slots(vector),
+                    easing: easing.clone(),
+                    args: args.clone(),
+                });
+            } else if !map.contains_key("pre") && !map.contains_key("post") {
+                // Timestamp map form: {"0.0": <entry>, "1.0": <entry>}.
+                let mut stamps = Vec::new();
+                for (key, entry) in map {
+                    if let Ok(stamp) = key.parse::<f32>() {
+                        stamps.push((stamp, entry));
+                    }
+                }
+                for (stamp, entry) in stamps {
+                    collect_keys(entry, stamp, out)?;
+                }
+            }
+            if let Some(post) = map.get("post") {
+                collect_keys(post, time + 1.0e-5, out)?;
+            }
+        }
+        Value::Array(_) => out.push(RawKey {
+            time,
+            values: vector_slots(value),
+            easing: None,
+            args: Vec::new(),
+        }),
+        other => out.push(RawKey {
+            time,
+            values: [Some(other.clone()), Some(other.clone()), Some(other.clone())],
+            easing: None,
+            args: Vec::new(),
+        }),
+    }
+    Ok(())
+}
+
+/// Build one axis's segments: each entry's `to` is its own value, `from` is the previous
+/// entry's `to`, and `length` spans from the previous timestamp
+/// (`ypfxeorijlhfzm.xfqerjfidmfveb`, `wqovdxwzocifbj.tjpfyqpmhvdqgc`).
+fn build_axis(raw: &mut [RawKey], axis: usize) -> KeyframeAxis {
+    raw.sort_by(|a, b| a.time.partial_cmp(&b.time).unwrap_or(std::cmp::Ordering::Equal));
+    let mut frames: Vec<Keyframe> = Vec::new();
+    let mut previous: Option<(f32, Value)> = None;
+    let entries: Vec<(f32, Value, Option<String>, Vec<Value>)> = raw
+        .iter()
+        .filter_map(|entry| {
+            entry.values[axis]
+                .clone()
+                .map(|value| (entry.time, value, entry.easing.clone(), entry.args.clone()))
+        })
+        .collect();
+    for (time, value, easing, args) in entries {
+        let (from, length) = match &previous {
+            Some((prev_time, prev_value)) => (prev_value.clone(), (time - prev_time).max(0.0)),
+            None => (value.clone(), 0.0),
+        };
+        frames.push(Keyframe {
+            time,
+            length,
+            from,
+            to: value.clone(),
+            easing: easing.unwrap_or_else(|| "linear".to_string()),
+            args,
+        });
+        previous = Some((time, value));
+    }
+    // meixzlmxnidcvr.imqemruczavcwb.modifyKeyframes: catmullrom args are the values of
+    // the keyframe two back and one ahead.
+    let snapshot = frames.clone();
+    for (index, frame) in frames.iter_mut().enumerate() {
+        if frame.easing.eq_ignore_ascii_case("catmullrom") {
+            let before = if index < 2 {
+                snapshot[index].from.clone()
+            } else {
+                snapshot[index - 2].to.clone()
+            };
+            let after = if index + 1 >= snapshot.len() {
+                snapshot[index].to.clone()
+            } else {
+                snapshot[index + 1].to.clone()
+            };
+            frame.args = vec![before, after];
+        }
+    }
+    KeyframeAxis { frames }
+}
+
+fn parse_channel(value: &Value) -> Result<[KeyframeAxis; 3], GeckoError> {
+    let mut raw = Vec::new();
+    collect_keys(value, 0.0, &mut raw)?;
+    Ok([
+        build_axis(&mut raw, 0),
+        build_axis(&mut raw, 1),
+        build_axis(&mut raw, 2),
+    ])
+}
+
+fn channel(value: Option<&Value>) -> Result<Option<[KeyframeAxis; 3]>, GeckoError> {
+    match value {
+        Some(value) => Ok(Some(parse_channel(value)?)),
+        None => Ok(None),
+    }
+}
+
+/// Longest keyframe end across all bones/channels.
+fn longest_keyframe(bones: &BTreeMap<String, BoneChannels>) -> f32 {
+    let mut end = 0.0f32;
+    for channels in bones.values() {
+        for stack in [
+            channels.position.as_ref(),
+            channels.rotation.as_ref(),
+            channels.scale.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            for axis in stack {
+                if let Some(frame) = axis.frames.last() {
+                    end = end.max(frame.time + frame.length);
+                }
+            }
+        }
+    }
+    end
+}
+
+fn parse_loop(value: Option<&Value>) -> AnimLoop {
+    match value {
+        Some(Value::Bool(true)) => AnimLoop::Loop,
+        Some(Value::Bool(false)) | None => AnimLoop::Once,
+        Some(Value::String(text)) if text == "hold_on_last_frame" => AnimLoop::HoldOnLastFrame,
+        Some(Value::Number(number)) if number.as_f64().unwrap_or(0.0) != 0.0 => AnimLoop::Loop,
+        // Any other expression string is treated as truthy only if it is a non-zero
+        // literal; unknown loop expressions fall back to play-once.
+        Some(Value::String(text)) => match text.trim().parse::<f64>() {
+            Ok(number) if number != 0.0 => AnimLoop::Loop,
+            _ => AnimLoop::Once,
+        },
+        _ => AnimLoop::Once,
+    }
+}
+
+fn parse_instructions(anim: &Value, out: &mut Vec<Instruction>) -> Result<(), GeckoError> {
+    let tables = [
+        ("sound_effects", InstructionKind::Sound),
+        ("particle_effects", InstructionKind::Particle),
+        ("timeline", InstructionKind::Timeline),
+    ];
+    for (key, kind) in tables {
+        let Some(Value::Object(entries)) = anim.get(key) else {
+            continue;
+        };
+        for (time, entry) in entries {
+            let Ok(time) = time.parse::<f32>() else {
+                continue;
+            };
+            let effects: Vec<String> = match entry {
+                Value::String(effect) => vec![effect.clone()],
+                Value::Object(map) => match map.get("effect") {
+                    Some(Value::String(effect)) => vec![effect.clone()],
+                    Some(Value::Array(items)) => items
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect(),
+                    _ => Vec::new(),
+                },
+                Value::Array(items) => items
+                    .iter()
+                    .filter_map(|item| match item {
+                        Value::String(effect) => Some(effect.clone()),
+                        Value::Object(map) => map.get("effect")?.as_str().map(str::to_string),
+                        _ => None,
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            };
+            for effect in effects {
+                if out.len() >= MAX_INSTRUCTIONS {
+                    return Err(GeckoError::Limit(format!(
+                        "more than {MAX_INSTRUCTIONS} instruction keyframes"
+                    )));
+                }
+                out.push(Instruction { time, kind, effect });
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Parse a `.anim.json` string.
 pub fn parse_anim(json: &str) -> Result<AnimFile, GeckoError> {
     let root: Value = serde_json::from_str(json).map_err(|e| GeckoError::Json(e.to_string()))?;
@@ -458,32 +1017,121 @@ pub fn parse_anim(json: &str) -> Result<AnimFile, GeckoError> {
     }
     let mut out = AnimFile::default();
     for (name, anim) in animations {
-        let looped = match anim.get("loop") {
-            Some(Value::Bool(true)) => AnimLoop::Loop,
-            Some(Value::String(text)) if text == "hold_on_last_frame" => AnimLoop::HoldOnLastFrame,
-            _ => AnimLoop::Once,
-        };
         let mut parsed = GeoAnimation {
             name: name.clone(),
-            looped,
+            looped: parse_loop(anim.get("loop")),
             animation_length: json_f32(&anim, "animation_length").max(0.0),
             bones: BTreeMap::new(),
+            instructions: Vec::new(),
         };
         if let Some(bones) = anim.get("bones").and_then(Value::as_object) {
             for (bone, channels) in bones {
                 parsed.bones.insert(
                     bone.clone(),
                     BoneChannels {
-                        position: channel(channels.get("position")),
-                        rotation: channel(channels.get("rotation")),
-                        scale: channel(channels.get("scale")),
+                        position: channel(channels.get("position"))?,
+                        rotation: channel(channels.get("rotation"))?,
+                        scale: channel(channels.get("scale"))?,
                     },
                 );
             }
         }
+        parse_instructions(&anim, &mut parsed.instructions)?;
+        parsed.instructions.sort_by(|a, b| {
+            a.time
+                .partial_cmp(&b.time)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        // animation_length is optional; derive it from the keyframes when absent.
+        if parsed.animation_length <= 0.0 {
+            parsed.animation_length = longest_keyframe(&parsed.bones);
+        }
         out.animations.insert(name, parsed);
     }
     Ok(out)
+}
+
+fn transition_ticks(sm: &Value) -> u32 {
+    sm.get("transition_tick_length")
+        .and_then(Value::as_f64)
+        .map(|ticks| ticks.max(0.0).round() as u32)
+        .unwrap_or(DEFAULT_TRANSITION_TICKS)
+}
+
+fn parse_state_entry(entry: &Value) -> StateEntry {
+    StateEntry {
+        anim: entry
+            .get("anim")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        plays_when: entry
+            .get("plays_when")
+            .and_then(Value::as_str)
+            .unwrap_or("1")
+            .to_string(),
+        animation_speed: entry
+            .get("animation_speed")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        transition_ticks: entry
+            .get("transition_ticks")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        transition_args: entry
+            .get("transition_args")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default(),
+        transition_easing: entry
+            .get("transition_easing")
+            .and_then(Value::as_str)
+            .unwrap_or("linear")
+            .to_string(),
+    }
+}
+
+fn parse_chain_entry(value: &Value) -> Option<ChainEntry> {
+    match value {
+        Value::String(name) => Some(ChainEntry::new(name.clone(), AnimLoop::Loop)),
+        Value::Object(map) => {
+            let name = map.get("name")?.as_str()?.to_string();
+            let loop_mode = match map.get("loop") {
+                Some(Value::Bool(false)) => AnimLoop::Once,
+                Some(Value::String(text)) if text == "hold_on_last_frame" => {
+                    AnimLoop::HoldOnLastFrame
+                }
+                Some(Value::String(text)) if text == "false" => AnimLoop::Once,
+                _ => AnimLoop::Loop,
+            };
+            Some(ChainEntry::new(name, loop_mode))
+        }
+        _ => None,
+    }
+}
+
+fn parse_animation_chain(value: Option<&Value>) -> Vec<ChainEntry> {
+    let mut chain = Vec::new();
+    match value {
+        Some(Value::String(name)) => chain.push(ChainEntry::new(name.clone(), AnimLoop::Loop)),
+        Some(Value::Array(items)) => chain.extend(items.iter().filter_map(parse_chain_entry)),
+        Some(Value::Object(map)) => {
+            if map.contains_key("name") {
+                chain.extend(parse_chain_entry(value.unwrap()));
+            } else {
+                for (name, entry) in map {
+                    if let Some(mut parsed) = parse_chain_entry(entry) {
+                        parsed.name = name.clone();
+                        chain.push(parsed);
+                    } else {
+                        chain.push(ChainEntry::new(name.clone(), AnimLoop::Loop));
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    chain
 }
 
 /// Parse a `.gek.json` descriptor.
@@ -503,44 +1151,358 @@ pub fn parse_gek(json: &str) -> Result<GekDescriptor, GeckoError> {
                     .and_then(Value::as_str)
                     .unwrap_or("main")
                     .to_string(),
+                transition_tick_length: transition_ticks(&Value::Object(sm.clone())),
+            },
+            Some("simple_movement") => StateMachine::SimpleMovement {
+                idle_anim: sm
+                    .get("idle_anim")
+                    .and_then(Value::as_str)
+                    .unwrap_or("idle")
+                    .to_string(),
+                move_anim: sm
+                    .get("move_anim")
+                    .and_then(Value::as_str)
+                    .unwrap_or("walk")
+                    .to_string(),
+                transition_tick_length: transition_ticks(&Value::Object(sm.clone())),
+            },
+            Some("attacking") => StateMachine::Attacking {
+                idle_anim: sm
+                    .get("idle_anim")
+                    .and_then(Value::as_str)
+                    .unwrap_or("idle")
+                    .to_string(),
+                entering_attack_anim: sm
+                    .get("entering_attack_anim")
+                    .and_then(Value::as_str)
+                    .unwrap_or("attack")
+                    .to_string(),
+                leaving_attack_anim: sm
+                    .get("leaving_attack_anim")
+                    .and_then(Value::as_str)
+                    .unwrap_or("attack_end")
+                    .to_string(),
+                attack_anim_length: json_f32(&Value::Object(sm.clone()), "attack_anim_length"),
+                transition_tick_length: transition_ticks(&Value::Object(sm.clone())),
+            },
+            Some("occasional_blended") => StateMachine::OccasionalBlended {
+                idle_anim: sm
+                    .get("idle_anim")
+                    .and_then(Value::as_str)
+                    .unwrap_or("idle")
+                    .to_string(),
+                occasional_anim: sm
+                    .get("occasional_anim")
+                    .and_then(Value::as_str)
+                    .unwrap_or("occasional")
+                    .to_string(),
+                anim_delay: json_f32(&Value::Object(sm.clone()), "anim_delay"),
+                occasional_anim_length: json_f32(
+                    &Value::Object(sm.clone()),
+                    "occasional_anim_length",
+                ),
+                transition_tick_length: transition_ticks(&Value::Object(sm.clone())),
+            },
+            Some("layered") => StateMachine::Layered {
+                anims: sm
+                    .get("anims")
+                    .and_then(Value::as_array)
+                    .map(|items| {
+                        items
+                            .iter()
+                            .map(|item| match item {
+                                Value::String(name) => name.clone(),
+                                Value::Object(map) => map
+                                    .get("name")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or_default()
+                                    .to_string(),
+                                _ => String::new(),
+                            })
+                            .filter(|name| !name.is_empty())
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                transition_tick_length: transition_ticks(&Value::Object(sm.clone())),
             },
             Some("molang") => {
-                let mut states = Vec::new();
-                if let Some(controllers) = sm.get("controllers").and_then(Value::as_array) {
-                    for controller in controllers {
+                let mut controllers = Vec::new();
+                if let Some(list) = sm.get("controllers").and_then(Value::as_array) {
+                    for controller in list {
+                        let mut states = Vec::new();
                         if let Some(entries) = controller.get("states").and_then(Value::as_array) {
-                            for entry in entries {
-                                states.push(StateEntry {
-                                    anim: entry
-                                        .get("anim")
-                                        .and_then(Value::as_str)
-                                        .unwrap_or_default()
-                                        .to_string(),
-                                    plays_when: entry
-                                        .get("plays_when")
-                                        .and_then(Value::as_str)
-                                        .unwrap_or("1")
-                                        .to_string(),
-                                });
-                            }
+                            states.extend(entries.iter().map(parse_state_entry));
                         }
+                        controllers.push(MolangController {
+                            name: controller
+                                .get("name")
+                                .and_then(Value::as_str)
+                                .unwrap_or_default()
+                                .to_string(),
+                            default_transition_ticks: controller
+                                .get("default_transition_ticks")
+                                .and_then(Value::as_f64)
+                                .map(|ticks| ticks.max(0.0).round() as u32)
+                                .unwrap_or(DEFAULT_TRANSITION_TICKS),
+                            states,
+                        });
                     }
                 }
-                StateMachine::Molang { states }
+                StateMachine::Molang { controllers }
             }
             _ => StateMachine::None,
         },
         _ => StateMachine::None,
     };
+    let animation_chain = parse_animation_chain(root.get("animation"));
+    let animation = animation_chain
+        .first()
+        .map(|entry| entry.name.clone())
+        .unwrap_or_default();
     Ok(GekDescriptor {
         kind: text("type"),
         attached_bone: text("attached_bone"),
         model: text("model"),
         texture: text("texture"),
-        animation: text("animation"),
+        animation,
         default_anim: text("default_anim"),
         state_machine,
+        animation_chain,
     })
+}
+
+impl GekDescriptor {
+    /// Chosen animation name for a time, evaluating Molang `plays_when` predicates in order
+    /// (first state whose value is exactly `1.0` wins) and falling back to
+    /// `default_anim`/`"main"`.
+    pub fn animation_at(&self, ctx: &mut MolangContext) -> String {
+        self.selection(SelectionInputs::default(), ctx)
+            .primary()
+            .map(|selected| selected.anim.clone())
+            .unwrap_or_else(|| self.fallback_anim())
+    }
+
+    fn fallback_anim(&self) -> String {
+        if !self.default_anim.is_empty() {
+            self.default_anim.clone()
+        } else {
+            "main".to_string()
+        }
+    }
+
+    /// Full state-machine selection. Pure: the live game inputs (speed, attack age) are
+    /// passed in, Molang predicates read `ctx`.
+    pub fn selection(
+        &self,
+        inputs: SelectionInputs,
+        ctx: &mut MolangContext,
+    ) -> AnimationSelection {
+        let simple = |anim: &str, ticks: u32| SelectedAnimation {
+            anim: anim.to_string(),
+            speed: 1.0,
+            transition_ticks: ticks,
+            transition_easing: "linear".to_string(),
+            transition_args: Vec::new(),
+        };
+        match &self.state_machine {
+            StateMachine::None => AnimationSelection {
+                animations: vec![simple(&self.fallback_anim(), DEFAULT_TRANSITION_TICKS)],
+                stopped: false,
+            },
+            StateMachine::Single {
+                anim,
+                transition_tick_length,
+            } => AnimationSelection {
+                animations: vec![simple(anim, *transition_tick_length)],
+                stopped: false,
+            },
+            StateMachine::SimpleMovement {
+                idle_anim,
+                move_anim,
+                transition_tick_length,
+            } => AnimationSelection {
+                animations: vec![simple(
+                    if inputs.speed.abs() > 0.01 {
+                        move_anim
+                    } else {
+                        idle_anim
+                    },
+                    *transition_tick_length,
+                )],
+                stopped: false,
+            },
+            StateMachine::Attacking {
+                idle_anim,
+                entering_attack_anim,
+                leaving_attack_anim,
+                attack_anim_length,
+                transition_tick_length,
+            } => {
+                let anim = match inputs.attack_age {
+                    None => idle_anim,
+                    Some(age) if age as f64 > f64::from(*attack_anim_length) => {
+                        leaving_attack_anim
+                    }
+                    Some(_) => entering_attack_anim,
+                };
+                AnimationSelection {
+                    animations: vec![simple(anim, *transition_tick_length)],
+                    stopped: false,
+                }
+            }
+            StateMachine::OccasionalBlended {
+                idle_anim,
+                occasional_anim,
+                transition_tick_length,
+                ..
+            } => AnimationSelection {
+                // Controller order matches the source: occasional first, idle second.
+                animations: vec![
+                    simple(occasional_anim, *transition_tick_length),
+                    simple(idle_anim, *transition_tick_length),
+                ],
+                stopped: false,
+            },
+            StateMachine::Layered {
+                anims,
+                transition_tick_length,
+            } => AnimationSelection {
+                animations: anims
+                    .iter()
+                    .map(|anim| simple(anim, *transition_tick_length))
+                    .collect(),
+                stopped: false,
+            },
+            StateMachine::Molang { controllers } => {
+                let mut selection = AnimationSelection::default();
+                for controller in controllers {
+                    let mut matched = false;
+                    for state in &controller.states {
+                        if state.anim.is_empty() {
+                            continue;
+                        }
+                        if molang::eval_or_zero(&state.plays_when, ctx) == 1.0 {
+                            let ticks = state
+                                .transition_ticks
+                                .as_deref()
+                                .map(|src| molang::eval_or_zero(src, ctx).round().max(0.0) as u32)
+                                .unwrap_or(controller.default_transition_ticks);
+                            selection.animations.push(SelectedAnimation {
+                                anim: state.anim.clone(),
+                                speed: state
+                                    .animation_speed
+                                    .as_deref()
+                                    .map(|src| molang::eval_or_zero(src, ctx))
+                                    .unwrap_or(1.0),
+                                transition_ticks: ticks,
+                                transition_easing: state.transition_easing.clone(),
+                                transition_args: state.transition_args.clone(),
+                            });
+                            matched = true;
+                            break;
+                        }
+                    }
+                    if !matched {
+                        // Controller returns STOP; nothing is layered from it.
+                        selection.stopped = selection.animations.is_empty();
+                    }
+                }
+                if selection.animations.is_empty() {
+                    selection.stopped = true;
+                }
+                selection
+            }
+        }
+    }
+
+    /// Resolve the animation chain into a timeline: a wait of `transition_ticks/20` s
+    /// before every entry and one after the last (`ssvruxwvedctoe`).
+    pub fn chain_segments(&self, anims: &AnimFile, transition_ticks: u32) -> Vec<ChainSegment> {
+        let wait = transition_ticks as f32 / 20.0;
+        let mut segments = Vec::new();
+        let mut cursor = 0.0f32;
+        for entry in &self.animation_chain {
+            if wait > 0.0 {
+                segments.push(ChainSegment {
+                    anim: None,
+                    loop_mode: AnimLoop::Once,
+                    start: cursor,
+                    end: cursor + wait,
+                });
+                cursor += wait;
+            }
+            let length = anims
+                .animations
+                .get(&entry.name)
+                .map(|anim| anim.animation_length.max(0.0))
+                .unwrap_or(0.0);
+            segments.push(ChainSegment {
+                anim: Some(entry.name.clone()),
+                loop_mode: entry.loop_mode,
+                start: cursor,
+                end: cursor + length,
+            });
+            cursor += length;
+        }
+        if wait > 0.0 {
+            if let Some(last) = segments
+                .iter()
+                .rev()
+                .find(|segment| segment.anim.is_some())
+                .cloned()
+            {
+                segments.push(ChainSegment {
+                    anim: last.anim,
+                    loop_mode: last.loop_mode,
+                    start: cursor,
+                    end: cursor + wait,
+                });
+            }
+        }
+        segments
+    }
+
+    /// Sample the chain timeline at `time`: the active animation, its local time after
+    /// loop handling, and whether the time falls in a wait segment.
+    pub fn sample_chain(
+        &self,
+        anims: &AnimFile,
+        time: f32,
+        transition_ticks: u32,
+    ) -> Option<ChainSample> {
+        let segments = self.chain_segments(anims, transition_ticks);
+        let index = segments
+            .iter()
+            .position(|segment| time < segment.end)
+            .unwrap_or(segments.len().checked_sub(1)?);
+        let segment = &segments[index];
+        if segment.is_wait() {
+            // A wait segment holds the previous pose; report the animation it precedes.
+            let anim = segments[index..]
+                .iter()
+                .find_map(|segment| segment.anim.clone())
+                .or_else(|| segments[..index].iter().rev().find_map(|s| s.anim.clone()))?;
+            return Some(ChainSample {
+                anim,
+                time: 0.0,
+                loop_mode: segment.loop_mode,
+                in_wait: true,
+            });
+        }
+        let anim = segment.anim.clone()?;
+        let length = segment.length();
+        let local = (time - segment.start).max(0.0);
+        let time = match segment.loop_mode {
+            AnimLoop::Loop if length > 0.0 => local.rem_euclid(length),
+            _ => local.clamp(0.0, length),
+        };
+        Some(ChainSample {
+            anim,
+            time,
+            loop_mode: segment.loop_mode,
+            in_wait: false,
+        })
+    }
 }
 
 /// Load and parse a file from disk.
@@ -561,69 +1523,108 @@ pub fn load_gek(path: &Path) -> Result<GekDescriptor, GeckoError> {
     parse_gek(&text)
 }
 
-impl GekDescriptor {
-    /// Chosen animation name for a time, evaluating Molang `plays_when` predicates in order
-    /// (first true state wins) and falling back to `default_anim`/`"main"`.
-    pub fn animation_at(&self, ctx: &mut MolangContext) -> String {
-        match &self.state_machine {
-            StateMachine::Single { anim } => anim.clone(),
-            StateMachine::Molang { states } => {
-                for state in states {
-                    if state.anim.is_empty() {
-                        continue;
-                    }
-                    if molang::eval_bool(&state.plays_when, ctx) {
-                        return state.anim.clone();
-                    }
-                }
-                if !self.default_anim.is_empty() {
-                    self.default_anim.clone()
-                } else {
-                    "main".to_string()
-                }
-            }
-            StateMachine::None => {
-                if !self.default_anim.is_empty() {
-                    self.default_anim.clone()
-                } else {
-                    "main".to_string()
-                }
-            }
+/// One animation blended into a pose.
+#[derive(Debug, Clone, Copy)]
+pub struct AnimationLayer<'a> {
+    pub anim: &'a GeoAnimation,
+    pub weight: f32,
+    pub speed: f32,
+}
+
+impl<'a> AnimationLayer<'a> {
+    pub fn new(anim: &'a GeoAnimation) -> Self {
+        Self {
+            anim,
+            weight: 1.0,
+            speed: 1.0,
         }
     }
 }
 
-impl AnimFile {
-    /// Animation time for `anim` at `time_seconds`, honouring loop/once/hold semantics.
-    pub fn time_for(&self, anim: &GeoAnimation, time_seconds: f32) -> f32 {
-        let length = anim.animation_length.max(0.0);
-        if length <= 0.0 {
-            return time_seconds.max(0.0);
+/// A crossfade between an outgoing and an incoming animation
+/// (`research/38` §4.1: `transition_ticks`, easing and args; default 10 ticks).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Transition {
+    pub from: ChainEntry,
+    pub to: ChainEntry,
+    /// Transition length in ticks (20 per second).
+    pub ticks: u32,
+    /// Normalized easing name.
+    pub easing: String,
+    pub args: Vec<Value>,
+}
+
+impl Transition {
+    pub fn new(from: ChainEntry, to: ChainEntry) -> Self {
+        Self {
+            from,
+            to,
+            ticks: DEFAULT_TRANSITION_TICKS,
+            easing: "linear".to_string(),
+            args: Vec::new(),
         }
-        match anim.looped {
-            AnimLoop::Loop => time_seconds.rem_euclid(length),
-            AnimLoop::Once => time_seconds.clamp(0.0, length),
-            AnimLoop::HoldOnLastFrame => time_seconds.min(length),
+    }
+
+    /// Transition length in seconds.
+    pub fn duration(&self) -> f32 {
+        self.ticks as f32 / 20.0
+    }
+
+    /// Weight of the incoming animation at `elapsed` seconds, eased. The outgoing
+    /// animation gets `1 - weight`.
+    pub fn weight_at(&self, elapsed: f32) -> f32 {
+        let duration = self.duration();
+        if duration <= 0.0 {
+            return 1.0;
         }
+        let progress = (elapsed / duration).clamp(0.0, 1.0);
+        let args: Vec<f32> = self
+            .args
+            .iter()
+            .map(|value| match value {
+                Value::Number(number) => number.as_f64().unwrap_or(0.0) as f32,
+                _ => 0.0,
+            })
+            .collect();
+        molang::ease(&self.easing, progress, &args)
     }
 }
 
 /// Poses `model` with `anim` at `time_seconds`, returning transformed quads.
 ///
-/// `ctx` supplies query/context values; `query.anim_time` and `query.life_time` are set to
-/// the animation time before evaluation (caller-provided values are overwritten).
+/// `ctx` supplies query/context values; `query.anim_time` is set to the loop-adjusted
+/// animation time before each layer is sampled and `query.life_time` to the raw time.
 pub fn evaluate_pose(
     model: &GeoModel,
     anim: Option<&GeoAnimation>,
     time_seconds: f32,
     ctx: &mut MolangContext,
 ) -> Result<PosedModel, GeckoError> {
-    let time = match anim {
-        Some(anim) => time_seconds.rem_euclid(anim.animation_length.max(0.0) + f32::EPSILON),
-        None => time_seconds,
-    };
-    ctx.set_query("anim_time", time);
-    ctx.set_query("life_time", time);
+    match anim {
+        Some(anim) => evaluate_pose_layers(model, &[AnimationLayer::new(anim)], time_seconds, ctx),
+        None => evaluate_pose_layers(model, &[], time_seconds, ctx),
+    }
+}
+
+/// Poses `model` by blending several animation layers at `time_seconds`.
+///
+/// Channel values are sampled per layer (each with its own loop-adjusted time and
+/// playback speed) and mixed by weight; layers whose animation lacks a channel do not
+/// contribute to it. This models Lunar's old/new timeline overlap (`research/38` §4.1):
+/// the caller passes the outgoing animation with weight `1 - w` and the incoming one with
+/// `w`, where `w` grows over the transition.
+pub fn evaluate_pose_layers(
+    model: &GeoModel,
+    layers: &[AnimationLayer<'_>],
+    time_seconds: f32,
+    ctx: &mut MolangContext,
+) -> Result<PosedModel, GeckoError> {
+    ctx.set_query("life_time", time_seconds.max(0.0));
+    let layer_times: Vec<f32> = layers
+        .iter()
+        .map(|layer| layer.anim.time_at(time_seconds, layer.speed))
+        .collect();
+    ctx.set_query("anim_time", layer_times.first().copied().unwrap_or(0.0));
 
     let index: BTreeMap<&str, usize> = model
         .bones
@@ -638,8 +1639,8 @@ pub fn evaluate_pose(
         model: &GeoModel,
         index: &BTreeMap<&str, usize>,
         globals: &mut Vec<Option<Mat4>>,
-        anim: Option<&GeoAnimation>,
-        time: f32,
+        layers: &[AnimationLayer<'_>],
+        layer_times: &[f32],
         ctx: &mut MolangContext,
     ) -> Result<Mat4, GeckoError> {
         if let Some(m) = globals[i] {
@@ -651,36 +1652,89 @@ pub fn evaluate_pose(
                 let &pi = index
                     .get(name.as_str())
                     .ok_or_else(|| GeckoError::Hierarchy(format!("missing parent {name:?}")))?;
-                global_for(pi, model, index, globals, anim, time, ctx)?
+                global_for(pi, model, index, globals, layers, layer_times, ctx)?
             }
             None => IDENTITY,
         };
-        let channels = anim
-            .and_then(|a| a.bones.get(&bone.name))
-            .cloned()
-            .unwrap_or_default();
-        let position = match &channels.position {
-            Some(values) => molang::eval_vector3(values, ctx)?,
-            None => [0.0; 3],
-        };
-        let rotation = match &channels.rotation {
-            Some(values) => molang::eval_vector3(values, ctx)?,
-            None => bone.rotation,
-        };
-        let scale = match &channels.scale {
-            Some(values) => molang::eval_vector3(values, ctx)?,
-            None => [1.0; 3],
-        };
-        let pivot = translate(bone.pivot[0], bone.pivot[1], bone.pivot[2]);
-        let inverse = translate(-bone.pivot[0], -bone.pivot[1], -bone.pivot[2]);
+
+        // Channel order is SCALE, ROTATION, TRANSLATION (research/38 §4.2): Molang
+        // assignments made by one channel are visible to the next.
+        let scale = blend_channel(bone, ChannelKind::Scale, layers, layer_times, ctx)?
+            .unwrap_or([1.0; 3]);
+        let rotation_degrees =
+            blend_channel(bone, ChannelKind::Rotation, layers, layer_times, ctx)?
+                .unwrap_or(bone.rotation);
+        let position = blend_channel(bone, ChannelKind::Position, layers, layer_times, ctx)?
+            .unwrap_or([0.0; 3]);
+
+        let pivot = lunar_pivot(bone.pivot);
         let local = mul(
-            &mul(&mul(&pivot, &rotate_degrees(rotation)), &scale_matrix(scale[0], scale[1], scale[2])),
-            &inverse,
+            &mul(
+                &mul(
+                    &mul(&translate(pivot[0], pivot[1], pivot[2]), &translate(position[0], position[1], position[2])),
+                    &scale_matrix(scale[0], scale[1], scale[2]),
+                ),
+                &rotate_z_y_x(lunar_rotation(rotation_degrees)),
+            ),
+            &translate(-pivot[0], -pivot[1], -pivot[2]),
         );
-        let local = mul(&translate(position[0], position[1], position[2]), &local);
         let global = mul(&parent, &local);
         globals[i] = Some(global);
         Ok(global)
+    }
+
+    /// Which channel of [`BoneChannels`] to sample.
+    #[derive(Clone, Copy)]
+    enum ChannelKind {
+        Scale,
+        Rotation,
+        Position,
+    }
+
+    impl ChannelKind {
+        fn stack(self, channels: &BoneChannels) -> Option<&[KeyframeAxis; 3]> {
+            match self {
+                ChannelKind::Scale => channels.scale.as_ref(),
+                ChannelKind::Rotation => channels.rotation.as_ref(),
+                ChannelKind::Position => channels.position.as_ref(),
+            }
+        }
+    }
+
+    /// Weighted average of one channel across layers. Each layer samples its own stack
+    /// (so two animations blending a bone read their own keyframes), and layers whose
+    /// animation lacks the channel simply do not contribute.
+    fn blend_channel(
+        bone: &GeoBone,
+        kind: ChannelKind,
+        layers: &[AnimationLayer<'_>],
+        layer_times: &[f32],
+        ctx: &mut MolangContext,
+    ) -> Result<Option<[f32; 3]>, GeckoError> {
+        let mut out = [0.0f32; 3];
+        let mut any = false;
+        for axis in 0..3 {
+            let mut total = 0.0f32;
+            let mut weighted = 0.0f32;
+            for (layer, time) in layers.iter().zip(layer_times) {
+                let Some(channels) = layer.anim.bones.get(&bone.name) else {
+                    continue;
+                };
+                let Some(stack) = kind.stack(channels) else {
+                    continue;
+                };
+                ctx.set_query("anim_time", *time);
+                if let Some(value) = stack[axis].sample(*time, ctx)? {
+                    weighted += value * layer.weight;
+                    total += layer.weight;
+                }
+            }
+            if total != 0.0 {
+                out[axis] = weighted / total;
+                any = true;
+            }
+        }
+        Ok(any.then_some(out))
     }
 
     let mut posed = PosedModel {
@@ -689,16 +1743,26 @@ pub fn evaluate_pose(
         cubes: Vec::new(),
     };
     for (i, bone) in model.bones.iter().enumerate() {
-        let bone_global = global_for(i, model, &index, &mut globals, anim, time, ctx)?;
+        let bone_global = global_for(
+            i,
+            model,
+            &index,
+            &mut globals,
+            layers,
+            &layer_times,
+            ctx,
+        )?;
         for cube in &bone.cubes {
-            let cube_pivot = translate(cube.pivot[0], cube.pivot[1], cube.pivot[2]);
-            let cube_inverse = translate(-cube.pivot[0], -cube.pivot[1], -cube.pivot[2]);
+            let pivot = lunar_pivot(cube.pivot);
             let cube_local = mul(
-                &mul(&cube_pivot, &rotate_degrees(cube.rotation)),
-                &cube_inverse,
+                &mul(
+                    &translate(pivot[0], pivot[1], pivot[2]),
+                    &rotate_z_y_x(lunar_rotation(cube.rotation)),
+                ),
+                &translate(-pivot[0], -pivot[1], -pivot[2]),
             );
             let transform = mul(&bone_global, &cube_local);
-            let inflate = cube.inflate;
+            let inflate = cube.inflate.unwrap_or(bone.inflate);
             let half = [
                 cube.size[0] * 0.5 + inflate,
                 cube.size[1] * 0.5 + inflate,
@@ -711,9 +1775,12 @@ pub fn evaluate_pose(
             ];
             let min = [center[0] - half[0], center[1] - half[1], center[2] - half[2]];
             let max = [center[0] + half[0], center[1] + half[1], center[2] + half[2]];
+            let mirror = cube.mirror.unwrap_or(bone.mirror);
             let mut quads = Vec::with_capacity(6);
             for face in FACES {
-                let (rect, corners) = face_rect(cube, face, min, max);
+                let Some((rect, corners)) = face_rect(cube, face, min, max, mirror) else {
+                    continue;
+                };
                 let mut out = [[0.0f32; 3]; 4];
                 for (slot, corner) in out.iter_mut().zip(corners.iter()) {
                     let posed_corner = transform_point(&transform, *corner);
@@ -725,10 +1792,7 @@ pub fn evaluate_pose(
                 }
                 quads.push(GeoQuad { corners: out, uv: rect });
             }
-            posed.cubes.push(PosedCube {
-                bone: i,
-                quads,
-            });
+            posed.cubes.push(PosedCube { bone: i, quads });
         }
     }
     Ok(posed)
@@ -737,29 +1801,53 @@ pub fn evaluate_pose(
 /// Face order used by [`evaluate_pose`]: west, east, down, up, north, south.
 pub const FACES: [&str; 6] = ["west", "east", "down", "up", "north", "south"];
 
-/// UV rect and four corners (in model units) for one cube face.
+/// UV rect and four corners (in model units) for one cube face, or `None` when the face
+/// is culled: zero-size boxes keep only the faces on their zero axis, and a per-face UV
+/// map that lacks this face skips it (`zeyyipykrxcnuk`).
 fn face_rect(
     cube: &GeoCube,
     face: &str,
     min: [f32; 3],
     max: [f32; 3],
-) -> ([f32; 4], [[f32; 3]; 4]) {
-    let (w, h, d) = (cube.size[0], cube.size[1], cube.size[2]);
+    mirror: bool,
+) -> Option<([f32; 4], [[f32; 3]; 4])> {
+    // lmkjfmemkwtpxv: the first zero dimension keeps only faces perpendicular to it.
+    let zero_axis = [cube.size[0], cube.size[1], cube.size[2]]
+        .iter()
+        .position(|size| *size == 0.0);
+    if let Some(axis) = zero_axis {
+        if face_axis(face) != axis {
+            return None;
+        }
+    }
+
+    // Lunar uses integer sizes and texture dimensions for UV math (swkvvhhscckmcu).
+    let size = [cube.size[0].round(), cube.size[1].round(), cube.size[2].round()];
+    let (sx, sy, sz) = (size[0], size[1], size[2]);
     let (u, v) = (cube.box_uv[0], cube.box_uv[1]);
-    let default_rect = match face {
-        "east" => [u, v, d, h],
-        "north" => [u + d, v, w, h],
-        "west" => [u + d + w, v, d, h],
-        "south" => [u + 2.0 * d + w, v, w, h],
-        "up" => [u + d, v + h, w, d],
-        _ => [u + d + w, v + h, w, d],
+    let (start_u, start_v, width, height) = match cube.face_uv.as_ref() {
+        Some(map) => {
+            let [u, v, w, h] = *map.get(face)?;
+            (u, v, w, h)
+        }
+        None => match face {
+            "east" => (u, v + sz, sz, sy),
+            "west" => (u + sz + sx, v + sz, sz, sy),
+            "north" => (u + sz, v + sz, sx, sy),
+            "south" => (u + sz + sx + sz, v + sz, sx, sy),
+            "up" => (u + sz, v, sx, sz),
+            // The down face's V runs backwards (swkvvhhscckmcu.gvxiqwibkfhras).
+            _ => (u + sz + sx, v + sz, sx, -sz),
+        },
     };
-    let rect = cube
-        .face_uv
-        .as_ref()
-        .and_then(|map| map.get(face).copied())
-        .unwrap_or(default_rect);
-    let corners = match face {
+    // yocolciybnmjby: non-mirrored faces swap the U start/end.
+    let uv = if mirror {
+        [start_u, start_v, width, height]
+    } else {
+        [start_u + width, start_v, -width, height]
+    };
+
+    let mut corners = match face {
         "west" => [
             [min[0], min[1], max[2]],
             [min[0], min[1], min[2]],
@@ -797,7 +1885,11 @@ fn face_rect(
             [min[0], max[1], max[2]],
         ],
     };
-    (rect, corners)
+    if mirror {
+        // Reverse winding, keeping the first corner: (0, 1, 2, 3) -> (0, 3, 2, 1).
+        corners = [corners[0], corners[3], corners[2], corners[1]];
+    }
+    Some((uv, corners))
 }
 
 #[cfg(test)]
@@ -829,7 +1921,9 @@ mod tests {
             "rot": {"loop": true, "animation_length": 4.0, "bones": {
                 "child": {"rotation": {"vector": [0, "q.anim_time * 90", 0]}}
             }},
-            "once": {"bones": {}}
+            "once": {"loop": false, "animation_length": 1.0, "bones": {
+                "child": {"rotation": {"0.0": [0, 0, 0], "1.0": [0, 90, 0]}}
+            }}
         }
     }"#;
 
@@ -874,7 +1968,8 @@ mod tests {
         assert_eq!(file.time_for(hold, 5.0), 1.0);
         let once = &file.animations["once"];
         assert_eq!(once.looped, AnimLoop::Once);
-        assert_eq!(file.time_for(once, 5.0), 5.0);
+        // Once clamps to the end instead of wrapping (research/38 §4.2 / gap 14).
+        assert_eq!(file.time_for(once, 5.0), 1.0);
     }
 
     #[test]
@@ -892,9 +1987,12 @@ mod tests {
         let ys: Vec<f32> = quad.corners.iter().map(|c| c[1]).collect();
         assert!(ys.iter().any(|y| (*y - 0.375).abs() < 1e-5));
         assert!(ys.iter().any(|y| (*y - 0.625).abs() < 1e-5));
-        // Every face exists and carries a non-negative UV rect.
+        // Every face exists and carries a finite, non-degenerate UV rect.
         assert_eq!(posed.cubes[0].quads.len(), 6);
-        assert!(posed.cubes[0].quads.iter().all(|q| q.uv[2] >= 0.0 && q.uv[3] >= 0.0));
+        assert!(posed.cubes[0]
+            .quads
+            .iter()
+            .all(|q| q.uv.iter().all(|value| value.is_finite()) && q.uv[2] != 0.0 && q.uv[3] != 0.0));
     }
 
     #[test]
@@ -915,6 +2013,86 @@ mod tests {
     }
 
     #[test]
+    fn pose_honours_once_and_hold_loop_semantics() {
+        let model = parse_geo(GEO).unwrap();
+        let anims = parse_anim(ANIM).unwrap();
+        let mut ctx = MolangContext::new();
+        let once = &anims.animations["once"];
+        let at_end = evaluate_pose(&model, Some(once), 1.0, &mut ctx).unwrap();
+        let past_end = evaluate_pose(&model, Some(once), 9.0, &mut ctx).unwrap();
+        assert_eq!(at_end, past_end);
+        let main = &anims.animations["main"];
+        let wrapped = evaluate_pose(&model, Some(main), 2.5, &mut ctx).unwrap();
+        let inside = evaluate_pose(&model, Some(main), 0.5, &mut ctx).unwrap();
+        assert_eq!(wrapped, inside);
+    }
+
+    #[test]
+    fn pivot_and_rotation_conventions_match_lunar() {
+        assert_eq!(lunar_pivot([2.0, 3.0, 4.0]), [-2.0, 3.0, 4.0]);
+        let radians = lunar_rotation([10.0, 20.0, 30.0]);
+        assert!((radians[0] - (-10.0f32).to_radians()).abs() < 1e-6);
+        assert!((radians[1] - (-20.0f32).to_radians()).abs() < 1e-6);
+        assert!((radians[2] - 30.0f32.to_radians()).abs() < 1e-6);
+    }
+
+    #[test]
+    fn rotation_order_is_z_then_y_then_x() {
+        // With Rz*Ry*Rx, X applies first: (1,0,0) -> Ry(90) -> (0,0,-1) -> Rz(90) -> (0,0,-1).
+        let m = rotate_z_y_x([90.0f32.to_radians(), 90.0f32.to_radians(), 90.0f32.to_radians()]);
+        let p = transform_point(&m, [1.0, 0.0, 0.0]);
+        assert!(p[0].abs() < 1e-5 && p[1].abs() < 1e-5 && (p[2] + 1.0).abs() < 1e-5, "{p:?}");
+        // The opposite order would land on (0, 0, 1) instead.
+        let opposite = mul(&mul(
+            &rotate_z_y_x([90.0f32.to_radians(), 0.0, 0.0]),
+            &rotate_z_y_x([0.0, 90.0f32.to_radians(), 0.0]),
+        ), &rotate_z_y_x([0.0, 0.0, 90.0f32.to_radians()]));
+        let q = transform_point(&opposite, [1.0, 0.0, 0.0]);
+        assert!((q[2] - 1.0).abs() < 1e-5, "{q:?}");
+    }
+
+    #[test]
+    fn keyframe_map_form_interpolates() {
+        let anim = parse_anim(ANIM).unwrap();
+        let axis = anim.animations["once"].bones["child"].rotation.as_ref().unwrap()[1].clone();
+        let mut ctx = MolangContext::new();
+        assert_eq!(axis.sample(0.0, &mut ctx).unwrap(), Some(0.0));
+        assert!((axis.sample(0.5, &mut ctx).unwrap().unwrap() - 45.0).abs() < 1e-4);
+        assert_eq!(axis.sample(1.0, &mut ctx).unwrap(), Some(90.0));
+    }
+
+    #[test]
+    fn easing_changes_interpolation() {
+        // The segment's easing comes from the keyframe that ends it (the later keyframe
+        // carries from/to in Lunar's keyframe model).
+        let ease_in = r#"{"animations": {"a": {"animation_length": 1.0,
+            "bones": {"b": {"rotation": {"0.0": {"vector": [0, 0, 0]},
+                                         "1.0": {"vector": [0, 90, 0], "easing": "easeInQuad"}}}}}}}"#;
+        let anim = parse_anim(ease_in).unwrap();
+        let axis = anim.animations["a"].bones["b"].rotation.as_ref().unwrap()[1].clone();
+        let mut ctx = MolangContext::new();
+        let mid = axis.sample(0.5, &mut ctx).unwrap().unwrap();
+        assert!((mid - 22.5).abs() < 1e-4, "easeInQuad(0.5) = 0.25 -> 22.5, got {mid}");
+    }
+
+    #[test]
+    fn catmullrom_rewrites_neighbour_args() {
+        let json = r#"{"animations": {"a": {"animation_length": 2.0, "bones": {"b": {"rotation": {
+            "0.0": [0, 0, 0], "1.0": {"vector": [0, 90, 0], "easing": "catmullrom"}, "2.0": [0, 0, 0]}}}}}}"#;
+        let anim = parse_anim(json).unwrap();
+        let axis = anim.animations["a"].bones["b"].rotation.as_ref().unwrap()[1].clone();
+        assert_eq!(axis.frames.len(), 3);
+        assert_eq!(axis.frames[1].args.len(), 2);
+        let mut ctx = MolangContext::new();
+        // Neighbours are 0 and 0, so the segment uses the Hermite curve with those
+        // tangents (not a linear 45).
+        let mid = axis.sample(0.5, &mut ctx).unwrap().unwrap();
+        let expected = molang::hermite(0.5, 0.0, 0.0, 90.0, 0.0);
+        assert!((mid - expected).abs() < 1e-4, "{mid} vs {expected}");
+        assert!((mid - 45.0).abs() > 1.0, "catmullrom must not fall back to linear");
+    }
+
+    #[test]
     fn flatten_quads_is_bounded() {
         let model = parse_geo(GEO).unwrap();
         let mut ctx = MolangContext::new();
@@ -924,8 +2102,16 @@ mod tests {
         assert_eq!(posed.flatten_quads(MAX_POSE_QUADS).len(), 6);
     }
 
+    fn uv_span(rect: [f32; 4]) -> [f32; 4] {
+        let u0 = rect[0].min(rect[0] + rect[2]);
+        let u1 = rect[0].max(rect[0] + rect[2]);
+        let v0 = rect[1].min(rect[1] + rect[3]);
+        let v1 = rect[1].max(rect[1] + rect[3]);
+        [u0, v0, u1, v1]
+    }
+
     #[test]
-    fn box_uv_unwrap_matches_bedrock_layout() {
+    fn box_uv_unwrap_matches_lunar_layout() {
         let cube = GeoCube {
             size: [4.0, 6.0, 2.0],
             box_uv: [1.0, 3.0],
@@ -933,13 +2119,17 @@ mod tests {
         };
         let min = [0.0; 3];
         let max = [4.0, 6.0, 2.0];
-        let rect = |face: &str| face_rect(&cube, face, min, max).0;
-        assert_eq!(rect("east"), [1.0, 3.0, 2.0, 6.0]);
-        assert_eq!(rect("north"), [3.0, 3.0, 4.0, 6.0]);
-        assert_eq!(rect("west"), [7.0, 3.0, 2.0, 6.0]);
-        assert_eq!(rect("south"), [9.0, 3.0, 4.0, 6.0]);
-        assert_eq!(rect("up"), [3.0, 9.0, 4.0, 2.0]);
-        assert_eq!(rect("down"), [7.0, 9.0, 4.0, 2.0]);
+        let rect = |face: &str| uv_span(face_rect(&cube, face, min, max, false).unwrap().0);
+        assert_eq!(rect("east"), [1.0, 5.0, 3.0, 11.0]);
+        assert_eq!(rect("north"), [3.0, 5.0, 7.0, 11.0]);
+        assert_eq!(rect("west"), [7.0, 5.0, 9.0, 11.0]);
+        assert_eq!(rect("south"), [9.0, 5.0, 13.0, 11.0]);
+        // Up starts at v (no h offset); down starts at v + d and runs backwards.
+        assert_eq!(rect("up"), [3.0, 3.0, 7.0, 5.0]);
+        assert_eq!(rect("down"), [7.0, 3.0, 11.0, 5.0]);
+        // Signed rects encode Lunar's corner order: U runs backwards when not mirrored.
+        assert!(face_rect(&cube, "east", min, max, false).unwrap().0[2] < 0.0);
+        assert!(face_rect(&cube, "east", min, max, true).unwrap().0[2] > 0.0);
     }
 
     #[test]
@@ -951,8 +2141,55 @@ mod tests {
             face_uv: Some(map),
             ..Default::default()
         };
-        let rect = face_rect(&cube, "north", [0.0; 3], [4.0, 6.0, 2.0]).0;
-        assert_eq!(rect, [2.0, 3.0, 4.0, 5.0]);
+        let rect = face_rect(&cube, "north", [0.0; 3], [4.0, 6.0, 2.0], false).unwrap().0;
+        assert_eq!(uv_span(rect), [2.0, 3.0, 6.0, 8.0]);
+        // Faces missing from the map are skipped.
+        assert!(face_rect(&cube, "south", [0.0; 3], [4.0, 6.0, 2.0], false).is_none());
+    }
+
+    #[test]
+    fn zero_size_faces_are_culled() {
+        let flat = GeoCube {
+            size: [0.0, 4.0, 4.0],
+            ..Default::default()
+        };
+        let kept: Vec<&str> = FACES
+            .iter()
+            .copied()
+            .filter(|face| face_rect(&flat, face, [0.0; 3], [0.0, 4.0, 4.0], false).is_some())
+            .collect();
+        assert_eq!(kept, ["west", "east"]);
+    }
+
+    #[test]
+    fn mirror_reverses_winding_and_inflate_grows() {
+        let cube = GeoCube {
+            size: [2.0, 2.0, 2.0],
+            mirror: Some(true),
+            ..Default::default()
+        };
+        let (_, plain) = face_rect(&cube, "up", [0.0; 3], [2.0, 2.0, 2.0], false).unwrap();
+        let (_, mirrored) = face_rect(&cube, "up", [0.0; 3], [2.0, 2.0, 2.0], true).unwrap();
+        assert_eq!(mirrored, [plain[0], plain[3], plain[2], plain[1]]);
+
+        let model = parse_geo(
+            r#"{"minecraft:geometry": [{"description": {}, "bones": [
+                {"name": "b", "inflate": 1.0, "cubes": [{"origin": [0, 0, 0], "size": [2, 2, 2], "uv": [0, 0]}]}]}]}"#,
+        )
+        .unwrap();
+        let mut ctx = MolangContext::new();
+        let posed = evaluate_pose(&model, None, 0.0, &mut ctx).unwrap();
+        let xs: Vec<f32> = posed
+            .cubes
+            .iter()
+            .flat_map(|cube| cube.quads.iter())
+            .flat_map(|quad| quad.corners.iter())
+            .map(|corner| corner[0])
+            .collect();
+        let min = xs.iter().copied().fold(f32::INFINITY, f32::min);
+        let max = xs.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        // 2 model units + 1 unit of inflate on each side = 4 units = 0.25 blocks.
+        assert!((max - min - 0.25).abs() < 1e-5, "{min} {max}");
     }
 
     #[test]
@@ -975,6 +2212,129 @@ mod tests {
         assert_eq!(single.animation_at(&mut ctx), "main");
         let none = parse_gek(r#"{"default_anim": "main"}"#).unwrap();
         assert_eq!(none.animation_at(&mut ctx), "main");
+
+        // simple_movement: move when |speed| > 0.01.
+        let movement = parse_gek(
+            r#"{"state_machine": {"name": "simple_movement", "idle_anim": "idle", "move_anim": "walk"}}"#,
+        )
+        .unwrap();
+        let idle = movement.selection(SelectionInputs { speed: 0.0, attack_age: None }, &mut ctx);
+        assert_eq!(idle.primary().unwrap().anim, "idle");
+        let moving = movement.selection(SelectionInputs { speed: 1.0, attack_age: None }, &mut ctx);
+        assert_eq!(moving.primary().unwrap().anim, "walk");
+
+        // attacking: entering inside the window, leaving after it, idle without one.
+        let attacking = parse_gek(
+            r#"{"state_machine": {"name": "attacking", "idle_anim": "idle",
+                "entering_attack_anim": "swing", "leaving_attack_anim": "recover",
+                "attack_anim_length": 0.5}}"#,
+        )
+        .unwrap();
+        let entering = attacking.selection(SelectionInputs { speed: 0.0, attack_age: Some(0.2) }, &mut ctx);
+        assert_eq!(entering.primary().unwrap().anim, "swing");
+        let leaving = attacking.selection(SelectionInputs { speed: 0.0, attack_age: Some(0.8) }, &mut ctx);
+        assert_eq!(leaving.primary().unwrap().anim, "recover");
+        let idle = attacking.selection(SelectionInputs::default(), &mut ctx);
+        assert_eq!(idle.primary().unwrap().anim, "idle");
+
+        // Molang states: exact 1.0 gate, per-state transition ticks, default 10.
+        let ticks = parse_gek(
+            r#"{"state_machine": {"name": "molang", "controllers": [{"default_transition_ticks": 8,
+                "states": [{"anim": "a", "plays_when": "1", "transition_ticks": "v.t ? 4 : 6",
+                            "transition_easing": "easeOutSine", "animation_speed": "2"}]}]}}"#,
+        )
+        .unwrap();
+        let selected = ticks.selection(SelectionInputs::default(), &mut ctx);
+        assert_eq!(selected.primary().unwrap().transition_ticks, 6);
+        assert_eq!(selected.primary().unwrap().transition_easing, "easeOutSine");
+        assert_eq!(selected.primary().unwrap().speed, 2.0);
+    }
+
+    #[test]
+    fn animation_chain_resolves_wait_and_loop() {
+        let gek = parse_gek(
+            r#"{"animation": [{"name": "a", "loop": true}, {"name": "b", "loop": false}]}"#,
+        )
+        .unwrap();
+        assert_eq!(gek.animation, "a");
+        assert_eq!(gek.animation_chain.len(), 2);
+        let anims = parse_anim(
+            r#"{"animations": {"a": {"loop": true, "animation_length": 1.0},
+                               "b": {"loop": false, "animation_length": 2.0}}}"#,
+        )
+        .unwrap();
+        // 10 transition ticks = 0.5 s waits: wait, a(1), wait, b(2), wait.
+        let segments = gek.chain_segments(&anims, 10);
+        assert_eq!(segments.len(), 5);
+        assert_eq!((segments[0].start, segments[0].end), (0.0, 0.5));
+        assert_eq!((segments[1].start, segments[1].end), (0.5, 1.5));
+        assert_eq!(segments[4].end, 4.5);
+        let wait = gek.sample_chain(&anims, 0.25, 10).unwrap();
+        assert!(wait.in_wait && wait.anim == "a");
+        let playing = gek.sample_chain(&anims, 0.75, 10).unwrap();
+        assert!(!playing.in_wait && playing.anim == "a");
+        assert!((playing.time - 0.25).abs() < 1e-5);
+        // Looped entry wraps inside its segment.
+        let wrapped = gek.sample_chain(&anims, 1.25, 10).unwrap();
+        assert!((wrapped.time - 0.75).abs() < 1e-5);
+    }
+
+    #[test]
+    fn instruction_keyframes_are_parsed_and_queryable() {
+        let anims = parse_anim(
+            r#"{"animations": {"a": {"animation_length": 2.0,
+                "sound_effects": {"0.5": {"effect": "step"}, "1.5": [{"effect": "ding"}]},
+                "particle_effects": {"1.0": {"effect": "spark"}},
+                "timeline": {"0.25": "v.wave = 1"}}}}"#,
+        )
+        .unwrap();
+        let anim = &anims.animations["a"];
+        assert_eq!(anim.instructions.len(), 4);
+        assert_eq!(anim.instructions[0].kind, InstructionKind::Timeline);
+        assert_eq!(anim.instructions_between(0.4, 1.1).len(), 2);
+    }
+
+    #[test]
+    fn layers_blend_by_weight() {
+        let model = parse_geo(GEO).unwrap();
+        let anims = parse_anim(
+            r#"{"animations": {
+                "zero": {"animation_length": 1.0, "bones": {"child": {"rotation": {"vector": [0, 0, 0]}}}},
+                "ninety": {"animation_length": 1.0, "bones": {"child": {"rotation": {"vector": [0, 90, 0]}}}}}}"#,
+        )
+        .unwrap();
+        let mut ctx = MolangContext::new();
+        let half = evaluate_pose_layers(
+            &model,
+            &[
+                AnimationLayer { anim: &anims.animations["zero"], weight: 0.5, speed: 1.0 },
+                AnimationLayer { anim: &anims.animations["ninety"], weight: 0.5, speed: 1.0 },
+            ],
+            0.0,
+            &mut ctx,
+        )
+        .unwrap();
+        let full = evaluate_pose(&model, Some(&anims.animations["ninety"]), 0.0, &mut ctx).unwrap();
+        assert_ne!(half, full);
+        let zero = evaluate_pose(&model, Some(&anims.animations["zero"]), 0.0, &mut ctx).unwrap();
+        assert_ne!(half, zero);
+    }
+
+    #[test]
+    fn transition_weight_eases_over_ticks() {
+        let transition = Transition::new(
+            ChainEntry::new("a", AnimLoop::Loop),
+            ChainEntry::new("b", AnimLoop::Once),
+        );
+        assert_eq!(transition.duration(), 0.5);
+        assert_eq!(transition.weight_at(0.0), 0.0);
+        assert!((transition.weight_at(0.25) - 0.5).abs() < 1e-6);
+        assert_eq!(transition.weight_at(9.0), 1.0);
+        let instant = Transition {
+            ticks: 0,
+            ..transition
+        };
+        assert_eq!(instant.weight_at(0.0), 1.0);
     }
 
     #[test]

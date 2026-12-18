@@ -9,6 +9,13 @@
 //! token count, parse depth and evaluation steps all have hard caps, and the evaluator is a
 //! plain recursive walk over a validated AST (no panics, no unwraps on input data).
 //!
+//! Trigonometry follows Bedrock/Lunar semantics (`research/38` §4.3, `math.sin`/`math.cos`
+//! in the decompiled `bfaobiyqryfuli` registry): angles are in **degrees**, and the inverse
+//! functions return degrees. `math.mod` is the Java remainder and yields 0 for a zero
+//! modulus. The `lunar.*` helpers mirror `textures/assets/lunar/cosmetics/functions.molang`;
+//! context-dependent ones read `c.*` values from [`MolangContext`]. `math.random` draws from
+//! the context's seeded [`Rng`] so renders are deterministic.
+//!
 //! # Errors
 //! `MolangError` is returned for oversized input, syntax errors, unknown identifiers when
 //! used as functions, division by zero and exceeding the step budget. Callers that want the
@@ -63,6 +70,52 @@ impl std::fmt::Display for MolangError {
 
 impl std::error::Error for MolangError {}
 
+/// Deterministic xorshift RNG backing `math.random`/`lunar.random_integer`.
+///
+/// Lunar uses `java.util.Random`/`ThreadLocalRandom` (`research/38` §4.3); the exact stream
+/// is not part of the animation contract, so any seeded generator reproduces a frame
+/// deterministically while keeping the distribution uniform.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rng {
+    state: u64,
+}
+
+impl Default for Rng {
+    fn default() -> Self {
+        Self {
+            state: 0x9E37_79B9_7F4A_7C15,
+        }
+    }
+}
+
+impl Rng {
+    pub fn new(seed: u64) -> Self {
+        Self {
+            state: seed ^ 0x9E37_79B9_7F4A_7C15,
+        }
+    }
+
+    fn next_u64(&mut self) -> u64 {
+        let mut x = self.state;
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        self.state = x;
+        x.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+
+    /// Uniform value in `[0, 1)`.
+    pub fn next_f32(&mut self) -> f32 {
+        ((self.next_u64() >> 40) as f32) / (1u32 << 24) as f32
+    }
+
+    /// Uniform value between `min` and `max` (order-insensitive).
+    pub fn range(&mut self, min: f32, max: f32) -> f32 {
+        let (low, high) = if min <= max { (min, max) } else { (max, min) };
+        low + self.next_f32() * (high - low)
+    }
+}
+
 /// Read-only evaluation environment: query names (`query.anim_time`, `q.life_time`),
 /// context values (`c.*`) and readout values (`r.*`) resolved by the caller.
 #[derive(Debug, Clone, Default)]
@@ -73,6 +126,8 @@ pub struct MolangContext {
     /// Mutable variables (`v.*`) and temporaries (`t.*`) seeded per evaluation.
     pub variables: BTreeMap<String, f32>,
     pub temps: BTreeMap<String, f32>,
+    /// Seeded source for `math.random` and friends (`research/38` §4.3 open item).
+    pub rng: Rng,
 }
 
 impl MolangContext {
@@ -484,17 +539,32 @@ fn assign(ctx: &mut MolangContext, name: &str, value: f32) {
     }
 }
 
-fn call(name: &str, args: &[f32]) -> Result<f32, MolangError> {
+/// Sine whose argument is in degrees (Bedrock Molang semantics).
+fn sin_deg(degrees: f32) -> f32 {
+    degrees.to_radians().sin()
+}
+
+/// Cosine whose argument is in degrees.
+fn cos_deg(degrees: f32) -> f32 {
+    degrees.to_radians().cos()
+}
+
+fn context_value(ctx: &MolangContext, name: &str) -> f32 {
+    ctx.context.get(name).copied().unwrap_or(0.0)
+}
+
+fn call(name: &str, args: &[f32], ctx: &mut MolangContext) -> Result<f32, MolangError> {
     let arg = |index: usize| args.get(index).copied().unwrap_or(0.0);
     let value = match name {
         "math.abs" => arg(0).abs(),
-        "math.sin" => arg(0).sin(),
-        "math.cos" => arg(0).cos(),
-        "math.tan" => arg(0).tan(),
-        "math.asin" => arg(0).asin(),
-        "math.acos" => arg(0).acos(),
-        "math.atan" => arg(0).atan(),
-        "math.atan2" => arg(0).atan2(arg(1)),
+        // Trig takes and returns degrees (research/38 §4.3; Lunar math.sin/math.cos).
+        "math.sin" => sin_deg(arg(0)),
+        "math.cos" => cos_deg(arg(0)),
+        "math.tan" => arg(0).to_radians().tan(),
+        "math.asin" => arg(0).clamp(-1.0, 1.0).asin().to_degrees(),
+        "math.acos" => arg(0).clamp(-1.0, 1.0).acos().to_degrees(),
+        "math.atan" => arg(0).atan().to_degrees(),
+        "math.atan2" => arg(0).atan2(arg(1)).to_degrees(),
         "math.floor" => arg(0).floor(),
         "math.ceil" => arg(0).ceil(),
         "math.round" => arg(0).round(),
@@ -513,43 +583,403 @@ fn call(name: &str, args: &[f32]) -> Result<f32, MolangError> {
         "math.max" => arg(0).max(arg(1)),
         "math.clamp" => arg(0).max(arg(1)).min(arg(2)),
         "math.lerp" => arg(0) + (arg(1) - arg(0)) * arg(2),
+        // Java remainder: sign follows the dividend, and a zero modulus is 0 (siwffrwsxlhltp).
         "math.mod" => {
             if arg(1) == 0.0 {
-                return Err(MolangError::DivisionByZero);
+                0.0
+            } else {
+                arg(0) % arg(1)
             }
-            arg(0).rem_euclid(arg(1).abs())
         }
         "math.sign" => arg(0).signum(),
-        "math.random" => 0.0,
-        "math.random_integer" => 0.0,
-        "math.die_roll" => 0.0,
-        "math.die_roll_integer" => 0.0,
-        "lunar.sigmoid" => 1.0 / (1.0 + (-arg(0)).exp()),
-        "lunar.highfalloff" => {
-            let x = arg(0).clamp(0.0, 1.0);
-            x * x * (3.0 - 2.0 * x)
+        "math.pi" => std::f32::consts::PI,
+        "math.to_deg" => arg(0).to_degrees(),
+        "math.to_rad" => arg(0).to_radians(),
+        "math.hermite_blend" => {
+            let t = arg(0);
+            t * t * (3.0 - 2.0 * t)
         }
+        "math.lerprotate" => {
+            let delta = (arg(1) - arg(0) + 180.0).rem_euclid(360.0) - 180.0;
+            arg(0) + delta * arg(2)
+        }
+        "math.min_angle" => {
+            let delta = (arg(0) - arg(1) + 180.0).rem_euclid(360.0) - 180.0;
+            arg(1) + delta
+        }
+        "math.random" => {
+            let roll = ctx.rng.next_f32();
+            if args.is_empty() {
+                roll
+            } else if args.len() >= 2 {
+                let low = arg(0).min(arg(1));
+                let high = arg(0).max(arg(1));
+                low + roll * (high - low)
+            } else {
+                roll * arg(0)
+            }
+        }
+        "math.random_integer" => {
+            let roll = ctx.rng.next_f32();
+            let (low, high) = if args.len() >= 2 {
+                (arg(0).min(arg(1)), arg(0).max(arg(1)))
+            } else {
+                (0.0, arg(0).max(0.0))
+            };
+            (low + roll * (high - low)).round()
+        }
+        "math.die_roll" => {
+            let count = arg(0).max(0.0).min(1024.0) as u32;
+            let low = if args.len() >= 2 { arg(1) } else { 1.0 };
+            let high = if args.len() >= 3 { arg(2) } else { low };
+            let mut total = 0.0;
+            for _ in 0..count {
+                total += ctx.rng.range(low, high);
+            }
+            total
+        }
+        "math.die_roll_integer" => {
+            let count = arg(0).max(0.0).min(1024.0) as u32;
+            let low = if args.len() >= 2 { arg(1) } else { 1.0 };
+            let high = if args.len() >= 3 { arg(2) } else { low };
+            let mut total = 0.0;
+            for _ in 0..count {
+                total += ctx.rng.range(low, high).round();
+            }
+            total
+        }
+        // ---- lunar.* helpers: exact formulas from cosmetics/functions.molang ----
+        "lunar.cos" => cos_deg(arg(2) + context_value(ctx, "life_time") * arg(0)) * arg(1),
+        "lunar.sin" => sin_deg(arg(2) + context_value(ctx, "life_time") * arg(0)) * arg(1),
+        "lunar.sinw" => sin_deg(context_value(ctx, "life_time") * arg(0)) * arg(1),
+        "lunar.cosw" => cos_deg(context_value(ctx, "life_time") * arg(0)) * arg(1),
+        "lunar.movewave_sin" => {
+            sin_deg(context_value(ctx, "distance_moved") * arg(0) + arg(2))
+                * context_value(ctx, "normalized_ground_speed")
+                * arg(1)
+        }
+        "lunar.movewave_cos" => {
+            cos_deg(context_value(ctx, "distance_moved") * arg(0) + arg(2))
+                * context_value(ctx, "normalized_ground_speed")
+                * arg(1)
+        }
+        "lunar.movewave" => {
+            cos_deg(context_value(ctx, "distance_moved") * arg(0) + arg(2))
+                * 20.0
+                * context_value(ctx, "normalized_ground_speed")
+                * arg(1)
+        }
+        "lunar.sigmoid" => (arg(1) * 2.0) / (1.0 + arg(2).powf(-arg(0))) - arg(1),
+        "lunar.highfalloff" => ((arg(0) - arg(1)) * -arg(2)).exp().clamp(0.0, 1.0),
         "lunar.smoothmin" => {
-            let k = arg(2).max(1.0e-6);
-            let h = (k - (arg(0) - arg(1)).abs()).max(0.0) / k;
-            arg(0).min(arg(1)) - h * h * k * 0.25
+            if arg(2) == 0.0 {
+                arg(0).min(arg(1))
+            } else {
+                let h = (0.5 + 0.5 * (arg(0) - arg(1)) / arg(2)).clamp(0.0, 1.0);
+                arg(0) + (arg(1) - arg(0)) * h - arg(2) * h * (1.0 - h)
+            }
         }
         "lunar.smoothclamp" => {
-            let value = arg(0);
-            let low = arg(1);
-            let high = arg(2).max(low);
-            let k = arg(3).max(1.0e-6);
-            let below = (1.0 - ((value - low) / k).clamp(0.0, 1.0)).powi(2) * k * 0.25;
-            let above = (1.0 - ((high - value) / k).clamp(0.0, 1.0)).powi(2) * k * 0.25;
-            value.clamp(low - k * 0.25, high + k * 0.25) - below + above
+            let smoothmin = |a: f32, b: f32, k: f32| {
+                if k == 0.0 {
+                    a.min(b)
+                } else {
+                    let h = (0.5 + 0.5 * (a - b) / k).clamp(0.0, 1.0);
+                    a + (b - a) * h - k * h * (1.0 - h)
+                }
+            };
+            smoothmin(smoothmin(arg(0), arg(1), -arg(3)), arg(2), arg(3))
         }
-        "lunar.cos" => arg(0).cos(),
-        "lunar.sin" => arg(0).sin(),
-        "lunar.movewave_sin" => (arg(0) * std::f32::consts::TAU).sin(),
-        "lunar.movewave_cos" => (arg(0) * std::f32::consts::TAU).cos(),
-        _ => return Err(MolangError::UnknownFunction(name.to_string())),
+        "lunar.interval" => {
+            if arg(0) == 0.0 {
+                0.0
+            } else {
+                let life = context_value(ctx, "life_time");
+                (life / arg(0)).floor() - ((life - arg(1)) / arg(0)).floor()
+            }
+        }
+        "lunar.lopsided_wave" => sin_deg(arg(0) + cos_deg(arg(0)) * arg(1)),
+        "lunar.linear_wave" => {
+            ctx.context.insert("pi".to_string(), std::f32::consts::PI);
+            let progress = arg(0) * (std::f32::consts::PI / 180.0) + std::f32::consts::PI * 600.0;
+            let hang = arg(1) * (std::f32::consts::PI / 180.0);
+            let period = 2.0 * std::f32::consts::PI + hang * 2.0;
+            let folded = progress.abs() % period;
+            if folded > std::f32::consts::PI + hang {
+                (-(progress.abs() % (std::f32::consts::PI + hang)) / std::f32::consts::PI + 1.0)
+                    .clamp(0.0, 1.0)
+            } else {
+                ((progress.abs() % (std::f32::consts::PI + hang)) / std::f32::consts::PI).clamp(0.0, 1.0)
+            }
+        }
+        "lunar.random_integer" => {
+            let roll = ctx.rng.range(arg(0), arg(1));
+            roll.round()
+        }
+        "lunar.speed_vibration" => {
+            let speed = context_value(ctx, "movement_speed_smoothed");
+            ctx.rng.range(speed * -arg(0), speed * arg(0))
+        }
+        "lunar.swim_x_stabilize" => {
+            if context_value(ctx, "is_swimming") != 0.0 {
+                -90.0
+            } else {
+                0.0
+            }
+        }
+        "lunar.is_jumping" => {
+            if context_value(ctx, "y_velocity") > 3.0 {
+                1.0
+            } else {
+                0.0
+            }
+        }
+        "lunar.check_for_groundspeed" => {
+            if context_value(ctx, "ground_speed_smoothed") >= arg(0) {
+                1.0
+            } else {
+                0.0
+            }
+        }
+        "lunar.adapt_freq" => {
+            sin_deg(arg(0) + arg(1) * context_value(ctx, "life_time")
+                - sin_deg(context_value(ctx, "ground_speed_smoothed")))
+        }
+        "lunar.adapt_ampl" => {
+            context_value(ctx, "ground_speed_smoothed").min(arg(0)) * arg(1)
+        }
+        "lunar.speed_adapt_sin" => {
+            let freq = sin_deg(arg(0) + arg(1) * context_value(ctx, "life_time")
+                - sin_deg(context_value(ctx, "ground_speed_smoothed")));
+            let ampl = context_value(ctx, "ground_speed_smoothed").min(arg(2)) * arg(3);
+            freq * ampl
+        }
+        "lunar.set_tick_step_value" => {
+            ctx.context.insert("tick_step_value".to_string(), arg(0));
+            arg(0)
+        }
+        _ => {
+            if let Some(easing) = name.strip_prefix("lunar.ease") {
+                ease(&format!("ease{easing}"), arg(0), &[])
+            } else {
+                return Err(MolangError::UnknownFunction(name.to_string()));
+            }
+        }
     };
     Ok(if value.is_finite() { value } else { 0.0 })
+}
+
+/// Easing functions shared by Molang (`lunar.ease*`) and GeckoLib keyframes.
+///
+/// Names are case-insensitive and match `meixzlmxnidcvr` (`research/38` §4.2): `linear`,
+/// `none`, `custom`, `step`, the `easein|easeout|easeinout` x `sine, quad, cubic, quart,
+/// quint, expo, circ, back, elastic, bounce` families, and `catmullrom` (evaluated here as
+/// the plain 0..1 Hermite curve; GeckoLib keyframes with neighbour arguments use
+/// [`hermite`] instead). `args` are the Bedrock easing arguments (`easingArgs`).
+pub fn ease(name: &str, t: f32, args: &[f32]) -> f32 {
+    let key = name
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect::<String>()
+        .to_ascii_lowercase();
+    let t = t.clamp(0.0, 1.0);
+    let arg = args.first().copied().unwrap_or(f32::NAN);
+    let quadratic = |x: f32| x * x;
+    let cubic = |x: f32| x * x * x;
+    let sine = |x: f32| 1.0 - (x * std::f32::consts::FRAC_PI_2).cos();
+    let circle = |x: f32| 1.0 - (1.0 - x * x).max(0.0).sqrt();
+    let exp = |x: f32| 2f32.powf(10.0 * (x - 1.0));
+    let elastic = |x: f32, period: f32| {
+        if x == 0.0 {
+            0.0
+        } else if x == 1.0 {
+            1.0
+        } else {
+            let period = if period.is_nan() { 1.0 } else { period };
+            2f32.powf(10.0 * x - 10.0) * ((x - 1.0) * period * 20.0 * std::f32::consts::PI / 3.0).cos()
+        }
+    };
+    let bounce_out = |x: f32| {
+        let n = 7.5625;
+        let d = 2.75;
+        if x < 1.0 / d {
+            n * x * x
+        } else if x < 2.0 / d {
+            n * (x - 1.5 / d) * (x - 1.5 / d) + 0.75
+        } else if x < 2.5 / d {
+            n * (x - 2.25 / d) * (x - 2.25 / d) + 0.9375
+        } else {
+            n * (x - 2.625 / d) * (x - 2.625 / d) + 0.984375
+        }
+    };
+    let back_in = |x: f32, overshoot: f32| {
+        let s = if overshoot.is_nan() { 1.70158 } else { overshoot * 1.70158 };
+        x * x * ((s + 1.0) * x - s)
+    };
+    match key.as_str() {
+        "" | "linear" | "none" | "custom" | "catmullrom" => t,
+        "step" => {
+            let n = if arg.is_nan() { 2.0 } else { arg.max(2.0) };
+            let n = n as usize;
+            if t < 0.0 {
+                0.0
+            } else {
+                let inv = 1.0 / n as f32;
+                let last = (n - 1) as f32 * inv;
+                if t > last {
+                    last
+                } else {
+                    let mut low = 0usize;
+                    let mut high = n - 1;
+                    while high - low != 1 {
+                        let mid = low + (high - low) / 2;
+                        if t >= mid as f32 * inv {
+                            low = mid;
+                        } else {
+                            high = mid;
+                        }
+                    }
+                    low as f32 * inv
+                }
+            }
+        }
+        "easeinsine" => sine(t),
+        "easeoutsine" => 1.0 - sine(1.0 - t),
+        "easeinoutsine" => {
+            if t < 0.5 {
+                sine(t * 2.0) / 2.0
+            } else {
+                1.0 - sine((1.0 - t) * 2.0) / 2.0
+            }
+        }
+        "easeinquad" => quadratic(t),
+        "easeoutquad" => 1.0 - quadratic(1.0 - t),
+        "easeinoutquad" => {
+            if t < 0.5 {
+                quadratic(t * 2.0) / 2.0
+            } else {
+                1.0 - quadratic((1.0 - t) * 2.0) / 2.0
+            }
+        }
+        "easeincubic" => cubic(t),
+        "easeoutcubic" => 1.0 - cubic(1.0 - t),
+        "easeinoutcubic" => {
+            if t < 0.5 {
+                cubic(t * 2.0) / 2.0
+            } else {
+                1.0 - cubic((1.0 - t) * 2.0) / 2.0
+            }
+        }
+        "easeinquart" => t.powi(4),
+        "easeoutquart" => 1.0 - (1.0 - t).powi(4),
+        "easeinoutquart" => {
+            if t < 0.5 {
+                (t * 2.0).powi(4) / 2.0
+            } else {
+                1.0 - ((1.0 - t) * 2.0).powi(4) / 2.0
+            }
+        }
+        "easeinquint" => t.powi(5),
+        "easeoutquint" => 1.0 - (1.0 - t).powi(5),
+        "easeinoutquint" => {
+            if t < 0.5 {
+                (t * 2.0).powi(5) / 2.0
+            } else {
+                1.0 - ((1.0 - t) * 2.0).powi(5) / 2.0
+            }
+        }
+        "easeinexpo" => {
+            if t == 0.0 {
+                0.0
+            } else {
+                exp(t)
+            }
+        }
+        "easeoutexpo" => {
+            if t == 1.0 {
+                1.0
+            } else {
+                1.0 - exp(1.0 - t)
+            }
+        }
+        "easeinoutexpo" => {
+            if t == 0.0 {
+                0.0
+            } else if t == 1.0 {
+                1.0
+            } else if t < 0.5 {
+                exp(t * 2.0) / 2.0
+            } else {
+                1.0 - exp((1.0 - t) * 2.0) / 2.0
+            }
+        }
+        "easeincirc" => circle(t),
+        "easeoutcirc" => 1.0 - circle(1.0 - t),
+        "easeinoutcirc" => {
+            if t < 0.5 {
+                circle(t * 2.0) / 2.0
+            } else {
+                1.0 - circle((1.0 - t) * 2.0) / 2.0
+            }
+        }
+        "easeinback" => back_in(t, f32::NAN),
+        "easeoutback" => {
+            let s = if arg.is_nan() { 1.70158 } else { arg * 1.70158 };
+            1.0 + (s + 1.0) * (t - 1.0).powi(3) + s * (t - 1.0).powi(2)
+        }
+        "easeinoutback" => {
+            let s = if arg.is_nan() { 1.525 } else { arg * 1.525 };
+            if t < 0.5 {
+                back_in(t * 2.0, s / 1.70158) / 2.0
+            } else {
+                1.0 - back_in((1.0 - t) * 2.0, s / 1.70158) / 2.0
+            }
+        }
+        "easeinelastic" => elastic(t, arg),
+        "easeoutelastic" => 1.0 - elastic(1.0 - t, arg),
+        "easeinoutelastic" => {
+            let period = if arg.is_nan() { 1.0 } else { arg } / 1.5;
+            if t < 0.5 {
+                elastic(t * 2.0, period) / 2.0
+            } else {
+                1.0 - elastic((1.0 - t) * 2.0, period) / 2.0
+            }
+        }
+        "easeinbounce" => 1.0 - bounce_out(1.0 - t),
+        "easeoutbounce" => bounce_out(t),
+        "easeinoutbounce" => {
+            if t < 0.5 {
+                (1.0 - bounce_out(1.0 - 2.0 * t)) / 2.0
+            } else {
+                (1.0 + bounce_out(2.0 * t - 1.0)) / 2.0
+            }
+        }
+        // Unknown easing names fall back to linear, like meixzlmxnidcvr.fromString.
+        _ => t,
+    }
+}
+
+/// Cubic Hermite used by `catmullrom` keyframes: `p0`/`p3` are the neighbouring values,
+/// `p1`/`p2` the segment endpoints (`meixzlmxnidcvr.imqemruczavcwb.jdqtfiadfzcykm`).
+pub fn hermite(t: f32, p0: f32, p1: f32, p2: f32, p3: f32) -> f32 {
+    0.5 * (2.0 * p1
+        + (p2 - p0) * t
+        + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t * t
+        + (3.0 * p1 - p0 - 3.0 * p2 + p3) * t * t * t)
+}
+
+/// Evaluate a JSON animation value: numbers are literals, strings are Molang expressions,
+/// booleans are 0/1 and anything else is 0.
+pub fn eval_value(
+    value: &serde_json::Value,
+    ctx: &mut MolangContext,
+) -> Result<f32, MolangError> {
+    match value {
+        serde_json::Value::Number(number) => Ok(number.as_f64().unwrap_or(0.0) as f32),
+        serde_json::Value::String(src) => eval_expression(src, ctx),
+        serde_json::Value::Bool(flag) => Ok(if *flag { 1.0 } else { 0.0 }),
+        _ => Ok(0.0),
+    }
 }
 
 struct Evaluator<'a> {
@@ -648,7 +1078,7 @@ impl Evaluator<'_> {
                 for arg in args {
                     values.push(self.eval(arg)?);
                 }
-                call(name, &values)
+                call(name, &values, self.ctx)
             }
             Expr::Seq(statements) => {
                 let mut last = 0.0;
@@ -753,10 +1183,58 @@ mod tests {
         assert_eq!(eval_expression("query.anim_time * 2", &mut c).unwrap(), 4.0);
         assert_eq!(eval_expression("q.missing + 1", &mut c).unwrap(), 1.0);
         assert_eq!(eval_expression("math.cos(0)", &mut c).unwrap(), 1.0);
+        // Bedrock trigonometry is in degrees (research/38 §4.3).
+        assert!((eval_expression("math.sin(90)", &mut c).unwrap() - 1.0).abs() < 1e-6);
+        assert!((eval_expression("math.asin(1)", &mut c).unwrap() - 90.0).abs() < 1e-5);
         assert_eq!(eval_expression("math.clamp(5, 0, 1)", &mut c).unwrap(), 1.0);
         assert_eq!(eval_expression("math.pow(2, 10)", &mut c).unwrap(), 1024.0);
-        assert_eq!(eval_expression("lunar.sigmoid(0)", &mut c).unwrap(), 0.5);
+        // math.mod follows Java: sign of the dividend, zero modulus is 0.
+        assert_eq!(eval_expression("math.mod(-1, 4)", &mut c).unwrap(), -1.0);
+        assert_eq!(eval_expression("math.mod(1, 0)", &mut c).unwrap(), 0.0);
+        assert_eq!(eval_expression("math.hermite_blend(0.5)", &mut c).unwrap(), 0.5);
+        // lunar.sigmoid(val, range, coef) = (range*2)/(1+coef^-val) - range.
+        assert!((eval_expression("lunar.sigmoid(0, 1, 2)", &mut c).unwrap() - 0.0).abs() < 1e-6);
+        assert!(eval_expression("lunar.sigmoid(2, 1, 2)", &mut c).unwrap() > 0.0);
         assert_eq!(eval_expression("nope(1)", &mut c).unwrap_err(), MolangError::UnknownFunction("nope".into()));
+    }
+
+    #[test]
+    fn seeded_random_is_deterministic() {
+        let mut a = MolangContext::new();
+        let mut b = MolangContext::new();
+        let first = eval_expression("math.random(0, 1)", &mut a).unwrap();
+        assert!((0.0..1.0).contains(&first));
+        assert_eq!(first, eval_expression("math.random(0, 1)", &mut b).unwrap());
+        assert_ne!(first, eval_expression("math.random(0, 1)", &mut a).unwrap());
+        let seeded = MolangContext { rng: Rng::new(7), ..MolangContext::new() };
+        let mut c = seeded.clone();
+        let mut d = seeded;
+        assert_eq!(
+            eval_expression("lunar.random_integer(0, 100)", &mut c).unwrap(),
+            eval_expression("lunar.random_integer(0, 100)", &mut d).unwrap()
+        );
+    }
+
+    #[test]
+    fn easing_families() {
+        assert_eq!(ease("linear", 0.25, &[]), 0.25);
+        assert_eq!(ease("easeInSine", 0.0, &[]), 0.0);
+        assert!((ease("easeInSine", 1.0, &[]) - 1.0).abs() < 1e-6);
+        assert!((ease("easeInOutQuad", 0.5, &[]) - 0.5).abs() < 1e-6);
+        // step(arg = 4) quantizes to quarters.
+        assert_eq!(ease("step", 0.3, &[4.0]), 0.25);
+        assert_eq!(ease("step", 0.9, &[4.0]), 0.75);
+        assert_eq!(ease("nonesuch", 0.3, &[]), 0.3);
+        assert!((hermite(0.5, 0.0, 0.0, 1.0, 1.0) - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn json_values_evaluate() {
+        let mut c = ctx();
+        assert_eq!(eval_value(&serde_json::json!(1.5), &mut c).unwrap(), 1.5);
+        assert_eq!(eval_value(&serde_json::json!("q.anim_time + 1"), &mut c).unwrap(), 3.0);
+        assert_eq!(eval_value(&serde_json::json!(true), &mut c).unwrap(), 1.0);
+        assert_eq!(eval_value(&serde_json::json!(null), &mut c).unwrap(), 0.0);
     }
 
     #[test]
