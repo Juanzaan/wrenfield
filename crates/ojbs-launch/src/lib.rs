@@ -7,6 +7,7 @@
 //! Java runtime; [`runtime`] downloads Mojang's `jre-legacy` when none is installed;
 //! [`launch`] assembles the classpath, JVM flags and game arguments and spawns the process.
 
+pub mod accounts_flow;
 pub mod assets;
 pub mod download;
 #[cfg(windows)]

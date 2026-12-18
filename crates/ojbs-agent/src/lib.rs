@@ -38,6 +38,27 @@
 //!                               whenever a `lunar:apollo` message changes it
 //!   register=off                disable the Apollo `REGISTER` + `PlayerHandshakeMessage` sent on
 //!                               join (outbound `MC|Brand` / server `REGISTER`) (default on)
+//!
+//! Route A appearance metadata (`cosmetics=on`; default off — no network, no files):
+//!   cosmetics=on|off            enable periodic Route A appearance refresh (default off). Every
+//!                               20 ticks (1 s) the tick hook collects the local player UUID
+//!                               (`bew` inherited `pk.aq` `Ljava/util/UUID;`, fallback `pk.aK()`)
+//!                               and nearby player UUIDs (`bdb` inherited `adm.f`
+//!                               `Ljava/util/List;`, player entries verified via `wn.bH` /
+//!                               `wn.cd()`, cap 32 + self, deduped) and hands them to a
+//!                               background worker over `sync_channel(1)` (drop when busy).
+//!                               `cosmetics=on` arms the tick hook automatically.
+//!   appearance=<file>           resolved snapshot output path (default when on:
+//!                               `%APPDATA%\ojbs\appearance-resolved.json`)
+//!   appearance-cache=<file>     persistent cache path (default when on:
+//!                               `%APPDATA%\ojbs\appearance-cache.json`)
+//!   If `APPDATA` is unset and an explicit path was not given, cosmetics stay disabled with
+//!   one log line. The worker loads the cache (`load_or_default`; corrupt → empty + one log)
+//!   and Lunar's local `cosmetics.json` once (`OJBS_LUNAR_DIR` or `%USERPROFILE%\.lunarclient`;
+//!   missing catalogue still refreshes metadata, resolved entries lack catalogue/assets),
+//!   calls `refresh_many` (max 4 requests), saves cache/snapshot atomically, logs only on the
+//!   first run, on change, or on errors/backoff start, and flushes via `CosmeticJob::Stop` on
+//!   unload.
 
 mod apollo_client;
 mod hooks;
@@ -54,8 +75,14 @@ use std::time::Duration;
 use hooks::{HookFlags, HookKind, HookState};
 use jvmti_bindings::prelude::*;
 use ojbs_core::apollo::{self, ApolloWaypointSnapshot, ApolloWaypoints};
+use ojbs_core::cosmetics::normalize_uuid;
 use ojbs_core::game_state::GameState;
 use ojbs_core::waypoints::{Location, WaypointStore};
+
+/// Tick interval between appearance UUID collections (20 TPS → 1 s).
+const APPEARANCE_TICK_INTERVAL: u64 = 20;
+/// Cap on nearby player UUIDs collected per refresh (plus the local player).
+const MAX_APPEARANCE_NEARBY_PLAYERS: usize = 32;
 
 const DEFAULT_INSPECT: &[&str] = &["net/minecraft/", "com/moonsworth/"];
 
@@ -75,6 +102,9 @@ struct Config {
     state: Option<PathBuf>,
     apollo: Option<PathBuf>,
     apollo_register: bool,
+    cosmetics: bool,
+    appearance: Option<PathBuf>,
+    appearance_cache: Option<PathBuf>,
 }
 
 impl Default for Config {
@@ -94,6 +124,9 @@ impl Default for Config {
             state: None,
             apollo: None,
             apollo_register: true,
+            cosmetics: false,
+            appearance: None,
+            appearance_cache: None,
         }
     }
 }
@@ -168,6 +201,22 @@ fn parse_config(options: &str) -> Config {
                     "off" | "false" | "0" | "no" | "none"
                 );
             }
+            "cosmetics" => {
+                config.cosmetics = matches!(
+                    value.to_ascii_lowercase().as_str(),
+                    "on" | "true" | "1" | "yes" | "enable" | "enabled"
+                );
+            }
+            "appearance" => {
+                if !value.is_empty() {
+                    config.appearance = Some(PathBuf::from(value));
+                }
+            }
+            "appearance-cache" => {
+                if !value.is_empty() {
+                    config.appearance_cache = Some(PathBuf::from(value));
+                }
+            }
             "log" => match value.to_ascii_lowercase().as_str() {
                 "classes" => config.log_classes = true,
                 "all" => {
@@ -180,14 +229,41 @@ fn parse_config(options: &str) -> Config {
             _ => {}
         }
     }
-    // The state snapshot is fed from the tick hook; requesting a state file arms tick.
-    if config.state.is_some() {
+    // The state snapshot and the appearance collector are fed from the tick hook; requesting
+    // either arms tick.
+    if config.state.is_some() || config.cosmetics {
         config.hooks.tick = true;
     }
     config
 }
 
 impl Config {
+    /// Fill default appearance paths when `cosmetics=on`: cache `%APPDATA%\ojbs\appearance-cache.json`,
+    /// snapshot `%APPDATA%\ojbs\appearance-resolved.json`. When a needed path cannot be
+    /// resolved, cosmetics are turned off and the returned line is logged once.
+    fn resolve_cosmetics(
+        &mut self,
+        default_cache: Option<PathBuf>,
+        default_snapshot: Option<PathBuf>,
+    ) -> Option<&'static str> {
+        if !self.cosmetics {
+            return None;
+        }
+        if self.appearance_cache.is_none() {
+            self.appearance_cache = default_cache;
+        }
+        if self.appearance.is_none() {
+            self.appearance = default_snapshot;
+        }
+        if self.appearance_cache.is_none() || self.appearance.is_none() {
+            self.cosmetics = false;
+            return Some(
+                "cosmetics=on ignored: APPDATA is unset and appearance/appearance-cache path missing",
+            );
+        }
+        None
+    }
+
     fn inspect_match(&self, internal_name: &str) -> bool {
         self.inspect
             .iter()
@@ -420,12 +496,96 @@ fn spawn_apollo_worker(path: PathBuf) -> ApolloSink {
     }
 }
 
+/// A cosmetics refresh job for the background appearance worker.
+enum CosmeticJob {
+    /// Refresh the appearance cache/snapshot for these UUIDs (local player first).
+    Refresh(Vec<String>),
+    /// Acknowledge and stop the worker.
+    Stop(mpsc::Sender<()>),
+}
+
+struct CosmeticSink {
+    tx: SyncSender<CosmeticJob>,
+    worker: Option<std::thread::JoinHandle<()>>,
+}
+
+/// Lunar install root for the worker: `OJBS_LUNAR_DIR` when set, else `%USERPROFILE%\.lunarclient`.
+fn cosmetic_lunar_root() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("OJBS_LUNAR_DIR") {
+        if !dir.is_empty() {
+            return Some(PathBuf::from(dir));
+        }
+    }
+    ojbs_core::cosmetics::default_lunar_root()
+}
+
+/// Spawn the background appearance worker. The tick hook only collects UUIDs and `try_send`s
+/// them; cache/catalogue loading, network refresh (`max 4` requests per tick), atomic cache
+/// and snapshot writes all happen here so the game thread never blocks.
+fn spawn_cosmetic_worker(cache_path: PathBuf, snapshot_path: PathBuf) -> CosmeticSink {
+    let (tx, rx) = mpsc::sync_channel::<CosmeticJob>(1);
+    let spawned = std::thread::Builder::new()
+        .name("ojbs-cosmetics".to_string())
+        .spawn(move || {
+            let lunar_root = cosmetic_lunar_root();
+            let mut refresher = ojbs_cosmetics::AppearanceRefresher::load(
+                cache_path.clone(),
+                snapshot_path,
+                lunar_root,
+            );
+            if let Some(err) = refresher.cache_corrupt_error() {
+                eprintln!(
+                    "[ojbs-agent] cosmetics: cache {} not loaded ({err}); starting empty",
+                    cache_path.display()
+                );
+            }
+            if !refresher.catalog_present() {
+                if let Some(err) = refresher.catalog_error() {
+                    eprintln!(
+                        "[ojbs-agent] cosmetics: {err}; refreshing metadata only (no catalogue/assets)"
+                    );
+                }
+            }
+            while let Ok(job) = rx.recv() {
+                match job {
+                    CosmeticJob::Refresh(uuids) => {
+                        let mut fetch = ojbs_cosmetics::fetch_outcome;
+                        let report = refresher.process(
+                            &uuids,
+                            ojbs_core::cosmetics::now_ms(),
+                            ojbs_cosmetics::MAX_REFRESH_REQUESTS,
+                            &mut fetch,
+                        );
+                        if report.should_log() {
+                            eprintln!("[ojbs-agent] cosmetics: {}", report.log_line());
+                        }
+                    }
+                    CosmeticJob::Stop(ack) => {
+                        let _ = ack.send(());
+                        break;
+                    }
+                }
+            }
+        });
+    match spawned {
+        Ok(worker) => CosmeticSink {
+            tx,
+            worker: Some(worker),
+        },
+        Err(e) => {
+            eprintln!("[ojbs-agent] cosmetics worker failed to start: {e}");
+            CosmeticSink { tx, worker: None }
+        }
+    }
+}
+
 pub struct OjbsAgent {
     config: OnceLock<Config>,
     counters: Counters,
     hooks: Mutex<HookState>,
     waypoint_sink: Mutex<Option<WaypointSink>>,
     state_sink: Mutex<Option<StateSink>>,
+    cosmetic_sink: Mutex<Option<CosmeticSink>>,
     /// Live server-provided waypoints decoded from the `lunar:apollo` plugin channel.
     apollo_waypoints: Mutex<ApolloWaypoints>,
     apollo_sink: Mutex<Option<ApolloSink>>,
@@ -450,6 +610,7 @@ impl Default for OjbsAgent {
             hooks: Mutex::new(HookState::default()),
             waypoint_sink: Mutex::new(None),
             state_sink: Mutex::new(None),
+            cosmetic_sink: Mutex::new(None),
             apollo_waypoints: Mutex::new(ApolloWaypoints::new()),
             apollo_sink: Mutex::new(None),
             payload_out_classes: Mutex::new(HashMap::new()),
@@ -964,7 +1125,63 @@ impl OjbsAgent {
                 let snapshot = read_game_state(_jvmti, jni, this);
                 self.queue_state(snapshot);
             }
+            if self.config().cosmetics && count % APPEARANCE_TICK_INTERVAL == 0 {
+                let uuids = read_appearance_uuids(jni, this);
+                if !uuids.is_empty() {
+                    self.queue_cosmetics(uuids);
+                }
+            }
             jni.delete_local_ref(this);
+        }
+    }
+
+    /// Hand collected UUIDs to the background appearance worker, spawning it on first use.
+    fn queue_cosmetics(&self, uuids: Vec<String>) {
+        let config = self.config();
+        let (Some(cache_path), Some(snapshot_path)) = (
+            config.appearance_cache.clone(),
+            config.appearance.clone(),
+        ) else {
+            return;
+        };
+        let Ok(mut guard) = self.cosmetic_sink.lock() else {
+            return;
+        };
+        if guard.is_none() {
+            *guard = Some(spawn_cosmetic_worker(cache_path, snapshot_path));
+        }
+        let Some(sink) = guard.as_ref() else {
+            return;
+        };
+        match sink.tx.try_send(CosmeticJob::Refresh(uuids)) {
+            Ok(()) => {}
+            // A refresh is already pending; the next 20-tick boundary retries.
+            Err(mpsc::TrySendError::Full(_)) => {}
+            Err(mpsc::TrySendError::Disconnected(_)) => {
+                eprintln!("[ojbs-agent] cosmetics worker stopped; appearance refresh disabled");
+            }
+        }
+    }
+
+    /// Stop the appearance worker and wait briefly for its current cycle to finish.
+    fn flush_cosmetics(&self) {
+        let sink = self
+            .cosmetic_sink
+            .lock()
+            .ok()
+            .and_then(|mut guard| guard.take());
+        let Some(sink) = sink else {
+            return;
+        };
+        let (ack_tx, ack_rx) = mpsc::channel();
+        let sent = sink.tx.send(CosmeticJob::Stop(ack_tx)).is_ok();
+        let stopped = sent && ack_rx.recv_timeout(Duration::from_secs(2)).is_ok();
+        if stopped {
+            if let Some(worker) = sink.worker {
+                let _ = worker.join();
+            }
+        } else {
+            eprintln!("[ojbs-agent] cosmetics flush timed out; leaving the worker to finish");
         }
     }
 
@@ -1052,6 +1269,218 @@ impl OjbsAgent {
         } else {
             eprintln!("[ojbs-agent] state writer did not stop in time; leaving it to finish");
         }
+    }
+}
+
+/// Append `uuid` (already canonical) unless duplicate or at `cap`.
+fn push_unique_uuid(out: &mut Vec<String>, uuid: String, cap: usize) -> bool {
+    if out.len() >= cap || out.contains(&uuid) {
+        return false;
+    }
+    out.push(uuid);
+    true
+}
+
+/// Collect the local player UUID (`ave.h` → `bew`, inherited `pk.aq` / `pk.aK()`) followed by
+/// nearby player UUIDs (`ave.f` → `bdb`, inherited `adm.f` `Ljava/util/List;` of `pk`).
+///
+/// Every read is defensive: a missing field/method clears the JNI exception and yields an
+/// empty or partial list; nulls, non-player entries (`wn.bH` / `wn.cd()` check), self and
+/// duplicates are skipped, and the result is capped at 32 nearby + local. All local refs are
+/// released.
+unsafe fn read_appearance_uuids(jni: &JniEnvRef<'_>, minecraft: jni::jobject) -> Vec<String> {
+    unsafe {
+        let cap = MAX_APPEARANCE_NEARBY_PLAYERS + 1;
+        let mut out: Vec<String> = Vec::new();
+        let mc_cls = jni.get_object_class(minecraft);
+        if mc_cls.is_null() {
+            clear_exc(jni);
+            return out;
+        }
+
+        // Local player: `ave.h` (`Lbew;`).
+        if let Some(fid) = jni.get_field_id_cstr(mc_cls, c"h", c"Lbew;") {
+            let player = jni.get_object_field(minecraft, fid);
+            clear_exc(jni);
+            if !player.is_null() {
+                if let Some(uuid) = read_entity_uuid(jni, player) {
+                    push_unique_uuid(&mut out, uuid, cap);
+                }
+                jni.delete_local_ref(player);
+            }
+        } else {
+            clear_exc(jni);
+        }
+
+        // Nearby players: `ave.f` (`Lbdb;`), field `f` (`Ljava/util/List;`, declared on `adm`).
+        if let Some(wf) = jni.get_field_id_cstr(mc_cls, c"f", c"Lbdb;") {
+            let world = jni.get_object_field(minecraft, wf);
+            clear_exc(jni);
+            if !world.is_null() {
+                let wcls = jni.get_object_class(world);
+                if !wcls.is_null() {
+                    if let Some(lf) = jni.get_field_id_cstr(wcls, c"f", c"Ljava/util/List;") {
+                        let list = jni.get_object_field(world, lf);
+                        clear_exc(jni);
+                        if !list.is_null() {
+                            collect_nearby_uuids(jni, list, &mut out, cap);
+                            jni.delete_local_ref(list);
+                        }
+                    } else {
+                        clear_exc(jni);
+                    }
+                    jni.delete_local_ref(wcls);
+                } else {
+                    clear_exc(jni);
+                }
+                jni.delete_local_ref(world);
+            }
+        } else {
+            clear_exc(jni);
+        }
+
+        clear_exc(jni);
+        jni.delete_local_ref(mc_cls);
+        out
+    }
+}
+
+/// `List.toArray()` + bounded array walk; each element must resolve as a player UUID.
+unsafe fn collect_nearby_uuids(
+    jni: &JniEnvRef<'_>,
+    list: jni::jobject,
+    out: &mut Vec<String>,
+    cap: usize,
+) {
+    unsafe {
+        let lcls = jni.get_object_class(list);
+        if lcls.is_null() {
+            clear_exc(jni);
+            return;
+        }
+        let to_array = jni.get_method_id_cstr(lcls, c"toArray", c"()[Ljava/lang/Object;");
+        let Some(to_array) = to_array else {
+            clear_exc(jni);
+            jni.delete_local_ref(lcls);
+            return;
+        };
+        let array = jni.call_object_method(list, to_array, &[]);
+        if jni.exception_check() {
+            clear_exc(jni);
+            jni.delete_local_ref(lcls);
+            return;
+        }
+        if !array.is_null() {
+            let raw_len = jni.get_array_length(array as jni::jarray);
+            let len = raw_len.clamp(0, MAX_APPEARANCE_NEARBY_PLAYERS as i32);
+            for i in 0..len {
+                if out.len() >= cap {
+                    break;
+                }
+                let elem = jni.get_object_array_element(array as jni::jobjectArray, i);
+                if jni.exception_check() {
+                    clear_exc(jni);
+                    continue;
+                }
+                if elem.is_null() {
+                    continue;
+                }
+                if let Some(uuid) = read_entity_uuid(jni, elem) {
+                    push_unique_uuid(out, uuid, cap);
+                }
+                jni.delete_local_ref(elem);
+            }
+            jni.delete_local_ref(array);
+        }
+        jni.delete_local_ref(lcls);
+    }
+}
+
+/// Read a player UUID from a `wn` (EntityPlayer) instance: verifies the player by its
+/// GameProfile field `bH` / getter `cd()`, then reads `pk.aq` (`Ljava/util/UUID;`) with
+/// fallback `pk.aK()Ljava/util/UUID;` and calls `java.util.UUID.toString()Ljava/lang/String;`.
+unsafe fn read_entity_uuid(jni: &JniEnvRef<'_>, entity: jni::jobject) -> Option<String> {
+    unsafe {
+        let cls = jni.get_object_class(entity);
+        if cls.is_null() {
+            clear_exc(jni);
+            return None;
+        }
+        let mut refs: Vec<jni::jobject> = vec![cls];
+        let result = (|| -> Option<String> {
+            let has_profile_field = jni
+                .get_field_id_cstr(cls, c"bH", c"Lcom/mojang/authlib/GameProfile;")
+                .is_some();
+            if !has_profile_field {
+                clear_exc(jni);
+            }
+            let has_profile_getter = jni
+                .get_method_id_cstr(cls, c"cd", c"()Lcom/mojang/authlib/GameProfile;")
+                .is_some();
+            if !has_profile_getter {
+                clear_exc(jni);
+            }
+            if !has_profile_field && !has_profile_getter {
+                return None;
+            }
+
+            let mut uuid: jni::jobject = std::ptr::null_mut();
+            if let Some(fid) = jni.get_field_id_cstr(cls, c"aq", c"Ljava/util/UUID;") {
+                uuid = jni.get_object_field(entity, fid);
+                if jni.exception_check() {
+                    clear_exc(jni);
+                    uuid = std::ptr::null_mut();
+                }
+            } else {
+                clear_exc(jni);
+            }
+            if uuid.is_null() {
+                if let Some(mid) = jni.get_method_id_cstr(cls, c"aK", c"()Ljava/util/UUID;") {
+                    uuid = jni.call_object_method(entity, mid, &[]);
+                    if jni.exception_check() {
+                        clear_exc(jni);
+                        uuid = std::ptr::null_mut();
+                    }
+                } else {
+                    clear_exc(jni);
+                }
+            }
+            if uuid.is_null() {
+                return None;
+            }
+            refs.push(uuid);
+            let ucls = jni.get_object_class(uuid);
+            if ucls.is_null() {
+                clear_exc(jni);
+                return None;
+            }
+            refs.push(ucls);
+            let to_string = match jni.get_method_id_cstr(ucls, c"toString", c"()Ljava/lang/String;") {
+                Some(mid) => mid,
+                None => {
+                    clear_exc(jni);
+                    return None;
+                }
+            };
+            let text_obj = jni.call_object_method(uuid, to_string, &[]);
+            if jni.exception_check() {
+                clear_exc(jni);
+                return None;
+            }
+            if text_obj.is_null() {
+                return None;
+            }
+            refs.push(text_obj);
+            let text = jni.get_string_lossy(text_obj)?;
+            normalize_uuid(&text)
+        })();
+        for r in refs.into_iter().rev() {
+            jni.delete_local_ref(r);
+        }
+        if result.is_none() {
+            clear_exc(jni);
+        }
+        result
     }
 }
 
@@ -1638,15 +2067,24 @@ unsafe fn read_buffer_len(
 impl Agent for OjbsAgent {
     fn on_load(&self, context: AgentLoadContext<'_>) -> jni::jint {
         let options = context.options_lossy().map(|s| s.to_string()).unwrap_or_default();
-        let config = parse_config(&options);
+        let mut config = parse_config(&options);
+        if let Some(warning) = config.resolve_cosmetics(
+            ojbs_cosmetics::default_cache_path(),
+            ojbs_cosmetics::default_snapshot_path(),
+        ) {
+            eprintln!("[ojbs-agent] {warning}");
+        }
         eprintln!(
-            "[ojbs-agent] load inspect={:?} show={:?} log_classes={} log_methods={} dump={:?} hooks={:?}",
+            "[ojbs-agent] load inspect={:?} show={:?} log_classes={} log_methods={} dump={:?} hooks={:?} cosmetics={} appearance={:?} appearance_cache={:?}",
             config.inspect,
             config.show,
             config.log_classes,
             config.log_methods,
             config.dump.as_ref().map(|p| p.display().to_string()),
-            config.hooks
+            config.hooks,
+            config.cosmetics,
+            config.appearance.as_ref().map(|p| p.display().to_string()),
+            config.appearance_cache.as_ref().map(|p| p.display().to_string()),
         );
         let _ = self.config.set(config.clone());
 
@@ -1862,6 +2300,7 @@ impl Agent for OjbsAgent {
         self.flush_waypoints();
         self.flush_state();
         self.flush_apollo();
+        self.flush_cosmetics();
         eprintln!("[ojbs-agent] unloaded");
     }
 }
@@ -1990,5 +2429,91 @@ mod tests {
         let cut = short_name(&long);
         assert!(cut.len() <= 64 && cut.is_char_boundary(cut.len()));
         assert_eq!(short_name("plain"), "plain");
+    }
+
+    #[test]
+    fn cosmetics_options_parse_and_arm_tick() {
+        let off = parse_config("");
+        assert!(!off.cosmetics);
+        assert_eq!(off.appearance, None);
+        assert_eq!(off.appearance_cache, None);
+        assert!(!off.hooks.tick, "cosmetics is off by default and touches nothing");
+
+        for value in ["on", "true", "1", "yes", "enable", "enabled", "ON"] {
+            let cfg = parse_config(&format!("cosmetics={value}"));
+            assert!(cfg.cosmetics, "cosmetics={value} enables refresh");
+            assert!(cfg.hooks.tick, "cosmetics=on arms the tick hook automatically");
+        }
+        for value in ["off", "false", "0", "no", "none", ""] {
+            let cfg = parse_config(&format!("cosmetics={value}"));
+            assert!(!cfg.cosmetics, "cosmetics={value} stays off");
+            assert!(!cfg.hooks.tick);
+        }
+
+        let cfg = parse_config(
+            "cosmetics=on,appearance=C:/tmp/resolved.json,appearance-cache=C:/tmp/cache.json,hooks=none",
+        );
+        assert!(cfg.cosmetics);
+        assert!(cfg.hooks.tick && !cfg.hooks.chat && !cfg.hooks.payload_in);
+        assert_eq!(cfg.appearance, Some(PathBuf::from("C:/tmp/resolved.json")));
+        assert_eq!(cfg.appearance_cache, Some(PathBuf::from("C:/tmp/cache.json")));
+
+        let empty = parse_config("cosmetics=on,appearance=,appearance-cache=");
+        assert_eq!(empty.appearance, None);
+        assert_eq!(empty.appearance_cache, None);
+    }
+
+    #[test]
+    fn resolve_cosmetics_fills_defaults_or_disables() {
+        let appdata_cache = Some(PathBuf::from("C:/AppData/ojbs/appearance-cache.json"));
+        let appdata_snapshot = Some(PathBuf::from("C:/AppData/ojbs/appearance-resolved.json"));
+
+        // Defaults from APPDATA when explicit paths are absent.
+        let mut cfg = parse_config("cosmetics=on");
+        assert_eq!(
+            cfg.resolve_cosmetics(appdata_cache.clone(), appdata_snapshot.clone()),
+            None
+        );
+        assert!(cfg.cosmetics);
+        assert_eq!(cfg.appearance_cache, appdata_cache);
+        assert_eq!(cfg.appearance, appdata_snapshot);
+
+        // Explicit paths win over defaults and survive missing APPDATA.
+        let mut cfg = parse_config(
+            "cosmetics=on,appearance=C:/x/res.json,appearance-cache=C:/x/cache.json",
+        );
+        assert_eq!(cfg.resolve_cosmetics(None, None), None);
+        assert!(cfg.cosmetics);
+        assert_eq!(cfg.appearance, Some(PathBuf::from("C:/x/res.json")));
+        assert_eq!(cfg.appearance_cache, Some(PathBuf::from("C:/x/cache.json")));
+
+        // Missing APPDATA with a partial explicit path disables cosmetics with one message.
+        let mut cfg = parse_config("cosmetics=on,appearance=C:/x/res.json");
+        let warning = cfg.resolve_cosmetics(None, None);
+        assert!(warning.is_some());
+        assert!(!cfg.cosmetics, "missing cache path disables refresh");
+        assert_eq!(cfg.appearance_cache, None);
+
+        // cosmetics=off is left alone even when defaults exist.
+        let mut cfg = parse_config("");
+        assert_eq!(
+            cfg.resolve_cosmetics(appdata_cache, appdata_snapshot),
+            None
+        );
+        assert!(!cfg.cosmetics);
+        assert_eq!(cfg.appearance, None);
+        assert_eq!(cfg.appearance_cache, None);
+    }
+
+    #[test]
+    fn uuid_collection_helper_dedupes_normalized_and_caps() {
+        let mut out = Vec::new();
+        assert!(push_unique_uuid(&mut out, "3a870b6c-7b93-40e7-acb4-26f566360637".into(), 3));
+        assert!(!push_unique_uuid(&mut out, "3a870b6c-7b93-40e7-acb4-26f566360637".into(), 3));
+        assert!(push_unique_uuid(&mut out, "00000000-0000-0000-0000-000000000000".into(), 3));
+        assert!(push_unique_uuid(&mut out, "11111111-1111-1111-1111-111111111111".into(), 3));
+        assert!(!push_unique_uuid(&mut out, "22222222-2222-2222-2222-222222222222".into(), 3));
+        assert_eq!(out.len(), 3);
+        assert_eq!(normalize_uuid("3A870B6C7B9340E7ACB426F566360637").as_deref(), Some(out[0].as_str()));
     }
 }

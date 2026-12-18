@@ -360,6 +360,7 @@ version = "0.1.0"
 dependencies = [
  "jvmti-bindings",
  "ojbs-core",
+ "ojbs-cosmetics",
  "ojbs-decomp",
 ]
 

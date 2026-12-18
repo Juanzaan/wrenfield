@@ -28,9 +28,15 @@ pub const APPEARANCE_API_BASE: &str = "https://api.lunarclientprod.com";
 /// Backoff applied after a rate-limit response when no `Retry-After` is supplied.
 pub const DEFAULT_BACKOFF_MS: u64 = 60_000;
 pub const CACHE_FORMAT_VERSION: u32 = 1;
+/// Format version embedded in the resolved appearance snapshot.
+pub const SNAPSHOT_FORMAT_VERSION: u32 = 1;
 
 fn default_cache_version() -> u32 {
     CACHE_FORMAT_VERSION
+}
+
+fn default_snapshot_version() -> u32 {
+    SNAPSHOT_FORMAT_VERSION
 }
 
 /// Highest rank shown on a Lunar user's nametag.
@@ -194,25 +200,9 @@ impl AppearanceCache {
 
     /// Atomic save: sibling `.ojbs-tmp`, then rename over the target.
     pub fn save(&self, path: &Path) -> io::Result<()> {
-        if let Some(parent) = path.parent() {
-            if !parent.as_os_str().is_empty() {
-                fs::create_dir_all(parent)?;
-            }
-        }
         let mut text = serde_json::to_string_pretty(self).map_err(io::Error::other)?;
         text.push('\n');
-        let mut tmp = path.as_os_str().to_owned();
-        tmp.push(".ojbs-tmp");
-        let tmp = PathBuf::from(tmp);
-        fs::write(&tmp, &text)?;
-        if let Err(first) = fs::rename(&tmp, path) {
-            let removed = path.exists() && fs::remove_file(path).is_ok();
-            if !removed || fs::rename(&tmp, path).is_err() {
-                let _ = fs::remove_file(&tmp);
-                return Err(first);
-            }
-        }
-        Ok(())
+        atomic_write_text(path, &text)
     }
 
     pub fn in_backoff(&self, now_ms: u64) -> bool {
@@ -473,7 +463,8 @@ pub fn resolve_local_asset(lunar_root: &Path, resource: &str) -> Option<PathBuf>
 
 /// An equipped cosmetic joined with the local catalogue and (when cached locally) its asset
 /// file. This is what the renderer/HUD consumes for Route A.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct ResolvedCosmetic {
     pub id: i64,
     pub name: String,
@@ -525,6 +516,143 @@ pub fn resolve_equipped(
             }
         })
         .collect()
+}
+
+/// One user in the resolved appearance snapshot (the renderer/HUD contract).
+///
+/// Negative cache entries (`{"user": null}`) are kept in the snapshot with
+/// `has_profile = false` and empty metadata, so consumers can tell "known not on Lunar"
+/// apart from "not looked up yet" without another lookup.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ResolvedUser {
+    pub uuid: String,
+    pub username: String,
+    pub rank: RankInfo,
+    pub equipped_badge: Option<BadgeInfo>,
+    pub logo_color_hex: String,
+    pub lunar_plus_color_hex: Option<String>,
+    /// True when the API returned a Lunar profile for this UUID.
+    pub has_profile: bool,
+    pub cosmetics: Vec<ResolvedCosmetic>,
+    /// Unix ms when this entry was fetched from the API (cache timestamp).
+    pub fetched_ms: u64,
+    /// True when `fetched_ms` is older than [`APPEARANCE_TTL_MS`] at snapshot build time.
+    pub stale: bool,
+}
+
+/// Resolved snapshot written for renderers/HUD: every cached user joined with the local
+/// catalogue and Lunar asset paths.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct AppearanceSnapshot {
+    pub version: u32,
+    pub updated_ms: u64,
+    pub lunar_root: Option<String>,
+    pub users: BTreeMap<String, ResolvedUser>,
+}
+
+impl Default for AppearanceSnapshot {
+    fn default() -> Self {
+        Self {
+            version: default_snapshot_version(),
+            updated_ms: 0,
+            lunar_root: None,
+            users: BTreeMap::new(),
+        }
+    }
+}
+
+impl AppearanceSnapshot {
+    pub fn load(path: &Path) -> Result<Self, ConfigError> {
+        let text = fs::read_to_string(path)?;
+        let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+        Ok(serde_json::from_str(text)?)
+    }
+
+    /// Missing file is an empty snapshot; malformed JSON is still an error.
+    pub fn load_or_default(path: &Path) -> Result<Self, ConfigError> {
+        match Self::load(path) {
+            Ok(snapshot) => Ok(snapshot),
+            Err(ConfigError::Io(e)) if e.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Atomic save: sibling `.ojbs-tmp`, then rename over the target.
+    pub fn save(&self, path: &Path) -> io::Result<()> {
+        let mut text = serde_json::to_string_pretty(self).map_err(io::Error::other)?;
+        text.push('\n');
+        atomic_write_text(path, &text)
+    }
+}
+
+/// Build the resolved snapshot from every cache entry (fresh, stale and negative), joining
+/// equipped cosmetics with `catalog` and resolving local assets under `lunar_root`.
+pub fn build_appearance_snapshot(
+    cache: &AppearanceCache,
+    catalog: &CosmeticCatalog,
+    lunar_root: Option<&Path>,
+    now_ms: u64,
+) -> AppearanceSnapshot {
+    let mut users = BTreeMap::new();
+    for (raw_key, entry) in &cache.entries {
+        let key = normalize_uuid(raw_key).unwrap_or_else(|| raw_key.clone());
+        let fetched_ms = entry.fetched_ms;
+        let stale = now_ms.saturating_sub(fetched_ms) >= APPEARANCE_TTL_MS;
+        let resolved = match &entry.appearance {
+            Some(user) => {
+                let uuid = normalize_uuid(&user.uuid).unwrap_or_else(|| key.clone());
+                ResolvedUser {
+                    uuid,
+                    username: user.username.clone(),
+                    rank: user.rank.clone(),
+                    equipped_badge: user.equipped_badge.clone(),
+                    logo_color_hex: user.logo_color_hex.clone(),
+                    lunar_plus_color_hex: user.lunar_plus_color_hex.clone(),
+                    has_profile: true,
+                    cosmetics: resolve_equipped(catalog, lunar_root, user),
+                    fetched_ms,
+                    stale,
+                }
+            }
+            None => ResolvedUser {
+                uuid: key.clone(),
+                has_profile: false,
+                fetched_ms,
+                stale,
+                ..Default::default()
+            },
+        };
+        users.insert(key, resolved);
+    }
+    AppearanceSnapshot {
+        version: SNAPSHOT_FORMAT_VERSION,
+        updated_ms: now_ms,
+        lunar_root: lunar_root.map(|p| p.to_string_lossy().into_owned()),
+        users,
+    }
+}
+
+/// Write `text` via a sibling `<path>.ojbs-tmp` and rename it over `path`.
+fn atomic_write_text(path: &Path, text: &str) -> io::Result<()> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)?;
+        }
+    }
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".ojbs-tmp");
+    let tmp = PathBuf::from(tmp);
+    fs::write(&tmp, text)?;
+    if let Err(first) = fs::rename(&tmp, path) {
+        let removed = path.exists() && fs::remove_file(path).is_ok();
+        if !removed || fs::rename(&tmp, path).is_err() {
+            let _ = fs::remove_file(&tmp);
+            return Err(first);
+        }
+    }
+    Ok(())
 }
 
 /// Current Unix time in milliseconds.
@@ -803,5 +931,125 @@ mod tests {
     #[test]
     fn now_ms_is_nonzero() {
         assert!(now_ms() > 1_600_000_000_000);
+    }
+
+    #[test]
+    fn build_snapshot_resolves_assets_and_marks_stale_and_negative() {
+        let dir = temp_dir("snapshot");
+        let lunar = dir.join("lunar");
+        let asset_dir = lunar
+            .join("jit")
+            .join("assets")
+            .join("lunar-jit")
+            .join("cosmetics")
+            .join("cloaks");
+        fs::create_dir_all(&asset_dir).unwrap();
+        let asset = asset_dir.join("viper_timberline.webp");
+        fs::write(&asset, b"webp").unwrap();
+        let catalog = CosmeticCatalog::from_json_str(
+            r#"[{"id":10022,"name":"Viper Timberline","resource":"lunar:cosmetics/cloaks/viper_timberline.webp","category":"cloak"}]"#,
+        )
+        .unwrap();
+
+        let uuid = "3a870b6c-7b93-40e7-acb4-26f566360637";
+        let neg = "00000000-0000-0000-0000-000000000000";
+        let mut cache = AppearanceCache::default();
+        cache.insert(uuid, Some(sample_appearance()), 1_000);
+        cache.insert(neg, None, 1_000);
+
+        let snapshot = build_appearance_snapshot(&cache, &catalog, Some(&lunar), 30_000);
+        assert_eq!(snapshot.version, SNAPSHOT_FORMAT_VERSION);
+        assert_eq!(snapshot.updated_ms, 30_000);
+        assert_eq!(snapshot.lunar_root.as_deref(), Some(lunar.to_string_lossy().as_ref()));
+        assert_eq!(snapshot.users.len(), 2);
+
+        let found = &snapshot.users[uuid];
+        assert!(found.has_profile);
+        assert!(!found.stale);
+        assert_eq!(found.uuid, uuid);
+        assert_eq!(found.username, "ThatKawaiiSam");
+        assert_eq!(found.rank.name, "Developer");
+        assert_eq!(found.equipped_badge.as_ref().unwrap().name, "Trophy");
+        assert_eq!(found.logo_color_hex, "#55FFFF");
+        assert_eq!(found.lunar_plus_color_hex.as_deref(), Some("#FFAA00"));
+        assert_eq!(found.cosmetics.len(), 2);
+        assert_eq!(found.cosmetics[0].local_asset.as_deref(), Some(asset.as_path()));
+        assert!(found.cosmetics[1].local_asset.is_none());
+        assert_eq!(found.fetched_ms, 1_000);
+
+        let absent = &snapshot.users[neg];
+        assert!(!absent.has_profile);
+        assert!(absent.username.is_empty());
+        assert!(absent.cosmetics.is_empty());
+        assert!(absent.equipped_badge.is_none());
+        assert!(!absent.stale);
+
+        // TTL expiry marks both entries stale.
+        let later = build_appearance_snapshot(&cache, &catalog, Some(&lunar), 1_000 + APPEARANCE_TTL_MS);
+        assert!(later.users[uuid].stale);
+        assert!(later.users[neg].stale);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn snapshot_round_trips_with_camel_case_keys_and_atomic_save() {
+        let dir = temp_dir("snapshot-io");
+        let path = dir.join("nested").join("appearance-resolved.json");
+        assert_eq!(AppearanceSnapshot::load_or_default(&path).unwrap(), AppearanceSnapshot::default());
+
+        let cache = AppearanceCache::default();
+        let catalog = CosmeticCatalog::default();
+        let snapshot = build_appearance_snapshot(&cache, &catalog, None, 4_000);
+        snapshot.save(&path).unwrap();
+        assert!(!dir.join("nested").join("appearance-resolved.json.ojbs-tmp").exists());
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\"updatedMs\""));
+        assert!(!text.contains("\"updated_ms\""));
+        let loaded = AppearanceSnapshot::load(&path).unwrap();
+        assert_eq!(loaded, snapshot);
+
+        // camelCase field keys parse with defaults for missing keys.
+        let loose = AppearanceSnapshot::load_or_default(&path).unwrap();
+        let json = r##"{
+            "version": 1,
+            "updatedMs": 5000,
+            "lunarRoot": null,
+            "users": {
+                "3a870b6c-7b93-40e7-acb4-26f566360637": {
+                    "uuid": "3a870b6c-7b93-40e7-acb4-26f566360637",
+                    "username": "P",
+                    "rank": { "id": "NONE", "name": "None", "colorHex": null },
+                    "equippedBadge": null,
+                    "logoColorHex": "#fff",
+                    "lunarPlusColorHex": null,
+                    "hasProfile": true,
+                    "cosmetics": [{
+                        "id": 10022,
+                        "name": "Viper Timberline",
+                        "category": "cloak",
+                        "imageUrl": "https://x",
+                        "catalog": { "id": 10022, "name": "Viper Timberline", "resource": "lunar:cosmetics/cloaks/viper_timberline.webp", "category": "cloak" },
+                        "localAsset": "C:/lunar/jit/assets/lunar-jit/cosmetics/cloaks/viper_timberline.webp"
+                    }],
+                    "fetchedMs": 4000,
+                    "stale": false
+                }
+            }
+        }"##;
+        let parsed: AppearanceSnapshot = serde_json::from_str(json).unwrap();
+        assert_eq!(parsed.updated_ms, 5000);
+        let user = &parsed.users["3a870b6c-7b93-40e7-acb4-26f566360637"];
+        assert!(user.has_profile);
+        assert_eq!(user.fetched_ms, 4000);
+        let cosmetic = &user.cosmetics[0];
+        assert_eq!(cosmetic.image_url, "https://x");
+        assert_eq!(cosmetic.catalog.as_ref().unwrap().resource_kind(), "image");
+        assert!(cosmetic.local_asset.as_ref().unwrap().ends_with("viper_timberline.webp"));
+        assert_eq!(loose.version, SNAPSHOT_FORMAT_VERSION);
+
+        // Malformed snapshot is an error, not silently defaulted.
+        fs::write(&path, "{not json").unwrap();
+        assert!(AppearanceSnapshot::load(&path).is_err());
+        let _ = fs::remove_dir_all(&dir);
     }
 }

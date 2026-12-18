@@ -8,7 +8,7 @@ use crate::version::{self, VersionJson};
 use crate::{assets, download, jre, natives, Error, Result};
 
 /// Credentials and identity passed to the game on the command line.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Account {
     pub username: String,
     /// 32 hex chars, no dashes.

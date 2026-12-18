@@ -11,4 +11,5 @@ crate-type = ["cdylib"]
 [dependencies]
 jvmti-bindings = "3"
 ojbs-core = { path = "../ojbs-core" }
+ojbs-cosmetics = { path = "../ojbs-cosmetics" }
 ojbs-decomp = { path = "../ojbs-decomp" }

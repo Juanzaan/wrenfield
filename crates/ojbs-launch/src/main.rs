@@ -128,61 +128,13 @@ fn parse_cli() -> Result<Cli, String> {
 }
 
 fn lunar_account(query: Option<&str>, refresh_tokens: bool) -> Result<Account, String> {
-    use ojbs_accounts::lunar::{accounts_path, default_lunar_dir, LunarStore};
-    use ojbs_launch::refresh::{self, RefreshAction, REFRESH_MARGIN_SECS};
+    use ojbs_accounts::lunar::{accounts_path, default_lunar_dir};
+    // Shared with the GUI worker (`accounts_flow`): identical lookup, refresh and warnings.
     let path = accounts_path(&default_lunar_dir());
-    let mut store = LunarStore::load(path).map_err(|e| format!("Lunar accounts: {e}"))?;
-    let account = match query {
-        Some(q) if !q.trim().is_empty() => store.resolve(q).map_err(|e| e.to_string())?,
-        _ => {
-            let active = store
-                .active_local_id()
-                .ok_or_else(|| "Lunar accounts.json has no active account".to_string())?;
-            store
-                .accounts()
-                .into_iter()
-                .find(|a| a.local_id.eq_ignore_ascii_case(&active))
-                .ok_or_else(|| format!("active Lunar account {active} not found"))?
-        }
-    };
-    if !refresh_tokens {
-        return Ok(Account::from_lunar(&account));
-    }
-    let now = ojbs_accounts::jwt::now_unix();
-    let action = refresh::evaluate(
-        &account,
-        now,
-        REFRESH_MARGIN_SECS,
-        &mut |refresh_token| {
-            ojbs_accounts::auth::profile_from_refresh_token(refresh_token)
-                .map_err(|e| e.to_string())
-        },
-    );
-    match action {
-        RefreshAction::Unchanged => Ok(Account::from_lunar(&account)),
-        RefreshAction::Refreshed(profile) => match refresh::apply_profile(&mut store, &account, &profile) {
-            Ok(updated) => {
-                if let Err(e) = store.save() {
-                    eprintln!("[ojbs-launch] warning: refreshed token not saved to accounts.json: {e}");
-                }
-                eprintln!("[ojbs-launch] refreshed access token for {}", updated.display_name());
-                Ok(Account::from_lunar(&updated))
-            }
-            Err(e) => {
-                eprintln!(
-                    "[ojbs-launch] warning: refreshed token not written to accounts.json ({e}); using it for this launch"
-                );
-                Ok(Account::from_profile(&profile))
-            }
-        },
-        RefreshAction::FailedStillValid(msg) => {
-            eprintln!("[ojbs-launch] warning: token refresh failed ({msg}); using the current token until it expires");
-            Ok(Account::from_lunar(&account))
-        }
-        RefreshAction::FailedExpired(msg) => Err(format!(
-            "Lunar account token expired and refresh failed: {msg}"
-        )),
-    }
+    ojbs_launch::accounts_flow::lunar_account_at(&path, query, refresh_tokens, &mut |line| {
+        eprintln!("[ojbs-launch] {line}");
+    })
+    .map_err(|e| e.to_string())
 }
 
 fn resolve_account(cli: &Cli) -> Result<Account, String> {

@@ -277,7 +277,7 @@ pub fn default_mc_dir() -> Option<PathBuf> {
 }
 
 /// Resolved on-disk locations the GUI touches. Lunar paths are read-only.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConfigPaths {
     pub own: PathBuf,
     pub data_dir: PathBuf,
