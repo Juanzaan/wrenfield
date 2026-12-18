@@ -147,6 +147,155 @@ impl ZipArchive {
     }
 }
 
+// ------------------------------------------------------------------ writer
+
+/// One member queued for output.
+struct ZipOutEntry {
+    name: String,
+    method: u16,
+    crc32: u32,
+    compressed: Vec<u8>,
+    uncompressed: u64,
+}
+
+/// Minimal ZIP/JAR writer: stored or deflated members, no zip64. The reader in
+/// this module reads back everything it writes. Counts and sizes are checked
+/// against the classic format limits before a header is emitted.
+#[derive(Default)]
+pub struct ZipWriter {
+    entries: Vec<ZipOutEntry>,
+    names: std::collections::HashSet<String>,
+}
+
+impl ZipWriter {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn entry_count(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Adds one member, deflating it when that is smaller than storing it.
+    /// Duplicate names are rejected: a jar with two members of one name is
+    /// ambiguous for every reader.
+    pub fn add(&mut self, name: &str, data: &[u8]) -> Result<()> {
+        if name.is_empty() {
+            return Err(Error::Zip("member name is empty".into()));
+        }
+        if name.len() > u16::MAX as usize {
+            return Err(Error::Zip(format!(
+                "member name is {} bytes, limit is {}",
+                name.len(),
+                u16::MAX
+            )));
+        }
+        if data.len() > u32::MAX as usize {
+            return Err(Error::Zip(format!(
+                "{name}: member is {} bytes, the non-zip64 limit is {}",
+                data.len(),
+                u32::MAX
+            )));
+        }
+        if self.entries.len() >= u16::MAX as usize {
+            return Err(Error::Zip(format!(
+                "archive already has {} members, the non-zip64 limit is {}",
+                self.entries.len(),
+                u16::MAX
+            )));
+        }
+        if !self.names.insert(name.to_string()) {
+            return Err(Error::Zip(format!("duplicate member {name}")));
+        }
+
+        use flate2::write::DeflateEncoder;
+        use flate2::Compression;
+        use std::io::Write as _;
+        let mut encoder = DeflateEncoder::new(Vec::new(), Compression::default());
+        encoder.write_all(data)?;
+        let deflated = encoder.finish()?;
+        let (method, payload) = if deflated.len() < data.len() {
+            (8u16, deflated)
+        } else {
+            (0u16, data.to_vec())
+        };
+        if payload.len() > u32::MAX as usize {
+            return Err(Error::Zip(format!("{name}: compressed member is too large")));
+        }
+        self.entries.push(ZipOutEntry {
+            name: name.to_string(),
+            method,
+            crc32: crc32fast::hash(data),
+            compressed: payload,
+            uncompressed: data.len() as u64,
+        });
+        Ok(())
+    }
+
+    /// Serializes local headers, central directory and end record.
+    pub fn finish(&self) -> Result<Vec<u8>> {
+        let mut out = Vec::new();
+        let mut offsets = Vec::with_capacity(self.entries.len());
+        for entry in &self.entries {
+            let offset = u32::try_from(out.len())
+                .map_err(|_| Error::Zip("archive exceeds the non-zip64 size limit".into()))?;
+            offsets.push(offset);
+            out.extend_from_slice(&LOCAL_SIG.to_le_bytes());
+            out.extend_from_slice(&20u16.to_le_bytes()); // version needed
+            out.extend_from_slice(&0u16.to_le_bytes()); // flags
+            out.extend_from_slice(&entry.method.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes()); // time
+            out.extend_from_slice(&0u16.to_le_bytes()); // date
+            out.extend_from_slice(&entry.crc32.to_le_bytes());
+            out.extend_from_slice(&(entry.compressed.len() as u32).to_le_bytes());
+            out.extend_from_slice(&(entry.uncompressed as u32).to_le_bytes());
+            out.extend_from_slice(&(entry.name.len() as u16).to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes()); // extra len
+            out.extend_from_slice(entry.name.as_bytes());
+            out.extend_from_slice(&entry.compressed);
+        }
+        let directory_offset = u32::try_from(out.len())
+            .map_err(|_| Error::Zip("archive exceeds the non-zip64 size limit".into()))?;
+        for (entry, offset) in self.entries.iter().zip(&offsets) {
+            out.extend_from_slice(&CENTRAL_SIG.to_le_bytes());
+            out.extend_from_slice(&20u16.to_le_bytes()); // version made by
+            out.extend_from_slice(&20u16.to_le_bytes()); // version needed
+            out.extend_from_slice(&0u16.to_le_bytes()); // flags
+            out.extend_from_slice(&entry.method.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes()); // time
+            out.extend_from_slice(&0u16.to_le_bytes()); // date
+            out.extend_from_slice(&entry.crc32.to_le_bytes());
+            out.extend_from_slice(&(entry.compressed.len() as u32).to_le_bytes());
+            out.extend_from_slice(&(entry.uncompressed as u32).to_le_bytes());
+            out.extend_from_slice(&(entry.name.len() as u16).to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes()); // extra len
+            out.extend_from_slice(&0u16.to_le_bytes()); // comment len
+            out.extend_from_slice(&0u16.to_le_bytes()); // disk start
+            out.extend_from_slice(&0u16.to_le_bytes()); // internal attrs
+            out.extend_from_slice(&0u32.to_le_bytes()); // external attrs
+            out.extend_from_slice(&offset.to_le_bytes());
+            out.extend_from_slice(entry.name.as_bytes());
+        }
+        let directory_size = u32::try_from(out.len())
+            .map_err(|_| Error::Zip("archive exceeds the non-zip64 size limit".into()))?
+            - directory_offset;
+        out.extend_from_slice(&EOCD_SIG.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes()); // disk
+        out.extend_from_slice(&0u16.to_le_bytes()); // directory disk
+        out.extend_from_slice(&(self.entries.len() as u16).to_le_bytes());
+        out.extend_from_slice(&(self.entries.len() as u16).to_le_bytes());
+        out.extend_from_slice(&directory_size.to_le_bytes());
+        out.extend_from_slice(&directory_offset.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes()); // comment len
+        Ok(out)
+    }
+
+    pub fn write_to(&self, path: impl AsRef<std::path::Path>) -> Result<()> {
+        std::fs::write(path, self.finish()?)?;
+        Ok(())
+    }
+}
+
 fn read_directory(file: &mut BufReader<File>) -> Result<Vec<Entry>> {
     let size = file.seek(SeekFrom::End(0))?;
     if size < 22 {
@@ -507,6 +656,34 @@ mod tests {
         let result = ZipArchive::open(&path);
         let _ = std::fs::remove_file(&path);
         assert!(result.is_err(), "a u64::MAX entry count must not size a Vec");
+    }
+
+    #[test]
+    fn writer_round_trips_through_the_reader() {
+        let path = temp_path("writer");
+        let mut writer = ZipWriter::new();
+        writer.add("a/First.class", b"first payload").expect("add");
+        writer
+            .add("a/Second.class", &vec![7u8; 4096])
+            .expect("add");
+        writer.add("resource.txt", b"hello").expect("add");
+        writer.write_to(&path).expect("write");
+
+        let mut archive = ZipArchive::open(&path).expect("open");
+        assert_eq!(archive.len(), 3);
+        let index = archive.find("a/Second.class").expect("present");
+        assert_eq!(archive.read_index(index).expect("read"), vec![7u8; 4096]);
+        let index = archive.find("resource.txt").expect("present");
+        assert_eq!(archive.read_index(index).expect("read"), b"hello");
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn writer_rejects_duplicate_names() {
+        let mut writer = ZipWriter::new();
+        writer.add("a.class", b"one").expect("add");
+        assert!(writer.add("a.class", b"two").is_err());
     }
 
     #[test]

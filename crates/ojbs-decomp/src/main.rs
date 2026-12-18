@@ -9,6 +9,9 @@
 //! ojbs-decomp gen    <jar> --out DIR [--filter S] [--limit N]
 //! ojbs-decomp types  <descriptor>
 //! ojbs-decomp graph  --dir DIR [--max N] [--query KIND] [--name NAME] [--json]
+//! ojbs-decomp mappings <mappings.kin> [--format tsrg|tiny|tiny1|srg] [--out FILE]
+//! ojbs-decomp remap  <input.jar|dir> <mappings.kin> --out <path> [--format tsrg|tiny|srg]
+//! ojbs-decomp export <jar> [--entry NAME] [--format tsrg|tiny|srg] [--out FILE]
 //! ```
 
 use std::collections::BTreeMap;
@@ -19,6 +22,8 @@ use std::process::ExitCode;
 
 use ojbs_decomp::classfile::ClassFile;
 use ojbs_decomp::emit;
+use ojbs_decomp::mappings::{detect_format, MappingFormat, Mappings};
+use ojbs_decomp::remap::{export_jar, remap_directory, remap_jar};
 use ojbs_decomp::zip::ZipArchive;
 
 fn main() -> ExitCode {
@@ -78,9 +83,14 @@ impl Args {
 
 fn run(raw: Vec<String>) -> Result<(), String> {
     // `graph` has its own flag set (`--json` is boolean, `--name` takes several
-    // tokens), so it parses its arguments before the jar-shaped parser runs.
-    if raw.first().map(String::as_str) == Some("graph") {
-        return ojbs_decomp::graph_cli::run(&raw[1..]);
+    // tokens), and the mapping commands take more than one positional, so they
+    // parse their arguments before the jar-shaped parser runs.
+    match raw.first().map(String::as_str) {
+        Some("graph") => return ojbs_decomp::graph_cli::run(&raw[1..]),
+        Some("remap") => return remap_command(&raw[1..]),
+        Some("mappings") => return mappings_command(&raw[1..]),
+        Some("export") => return export_command(&raw[1..]),
+        _ => {}
     }
     let args = Args::parse(raw)?;
     let Some(command) = args.positional.first().cloned() else {
@@ -122,8 +132,134 @@ fn usage() -> String {
   ojbs-decomp json   <jar> [--filter S] [--limit N] [--insns] [-o FILE]
   ojbs-decomp gen    <jar> --out DIR [--filter S] [--limit N]
   ojbs-decomp types  <descriptor>
-  ojbs-decomp graph  --dir DIR [--max N] [--query KIND] [--name NAME] [--json]"
+  ojbs-decomp graph  --dir DIR [--max N] [--query KIND] [--name NAME] [--json]
+  ojbs-decomp mappings <mappings.kin> [--format tsrg|tiny|tiny1|srg] [--out FILE]
+  ojbs-decomp remap  <input.jar|dir> <mappings.kin> --out <path> [--format tsrg|tiny|srg]
+  ojbs-decomp export <jar> [--entry NAME] [--format tsrg|tiny|srg] [--out FILE]"
         .to_string()
+}
+
+fn parse_mapping_format(value: Option<&str>) -> Result<Option<MappingFormat>, String> {
+    match value {
+        None => Ok(None),
+        Some(text) => MappingFormat::parse(text)
+            .map(Some)
+            .ok_or_else(|| format!("unknown mapping format {text} (tsrg, tiny, tiny1, srg)")),
+    }
+}
+
+fn load_mappings(path: &Path, format: Option<MappingFormat>) -> Result<Mappings, String> {
+    let data = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    // A binary .kin payload is recognised by its magic even when a text format
+    // was named on the command line: the content is the authority.
+    let detected = detect_format(path, &data);
+    let format = if detected == MappingFormat::Kin {
+        MappingFormat::Kin
+    } else {
+        format.unwrap_or(detected)
+    };
+    if format == MappingFormat::Kin {
+        return Mappings::from_kin_bytes(&data).map_err(|e| format!("{}: {e}", path.display()));
+    }
+    let text = std::str::from_utf8(&data)
+        .map_err(|e| format!("{}: mapping file is not UTF-8: {e}", path.display()))?;
+    Mappings::parse_text(text, format).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn mappings_command(raw: &[String]) -> Result<(), String> {
+    let args = Args::parse(raw.to_vec())?;
+    let input = args
+        .positional
+        .first()
+        .ok_or_else(|| "mappings needs <mappings.kin>".to_string())?;
+    if args.positional.len() > 1 {
+        return Err("mappings takes one input file".to_string());
+    }
+    let path = PathBuf::from(input);
+    let format = parse_mapping_format(args.value("format"))?.unwrap_or(MappingFormat::Tsrg);
+    let mappings = load_mappings(&path, None)?;
+    let text = mappings.render(format).map_err(|e| e.to_string())?;
+    match args.value("out") {
+        Some(file) => {
+            fs::write(file, &text).map_err(|e| format!("{file}: {e}"))?;
+            eprintln!(
+                "wrote {file} ({format}, {} classes, {} fields, {} methods, {} clashes)",
+                mappings.class_count(),
+                mappings.field_count(),
+                mappings.method_count(),
+                mappings.clashes().len()
+            );
+        }
+        None => print!("{text}"),
+    }
+    Ok(())
+}
+
+fn remap_command(raw: &[String]) -> Result<(), String> {
+    let args = Args::parse(raw.to_vec())?;
+    let input = args
+        .positional
+        .first()
+        .ok_or_else(|| "remap needs <input.jar|dir>".to_string())?;
+    let mapping_path = args
+        .positional
+        .get(1)
+        .ok_or_else(|| "remap needs <mappings.kin>".to_string())?;
+    if args.positional.len() > 2 {
+        return Err("remap takes an input artifact and one mapping file".to_string());
+    }
+    let out = args
+        .value("out")
+        .ok_or_else(|| "remap needs --out <path>".to_string())?;
+    let format = parse_mapping_format(args.value("format"))?;
+    let mappings = load_mappings(Path::new(mapping_path), format)?;
+    let input_path = Path::new(input);
+    let output_path = Path::new(out);
+    let report = if input_path.is_dir() {
+        if output_path.exists() && !output_path.is_dir() {
+            return Err(format!("{} is a file; a directory input needs a directory output", output_path.display()));
+        }
+        remap_directory(input_path, &mappings, output_path).map_err(|e| e.to_string())?
+    } else {
+        if output_path.is_dir() {
+            return Err(format!("{} is a directory; a jar input needs a jar output", output_path.display()));
+        }
+        remap_jar(input_path, &mappings, output_path).map_err(|e| e.to_string())?
+    };
+    println!(
+        "remapped {} entries -> {} ({} classes, {} renamed, {} fields, {} methods, {} skipped, {} collisions)",
+        report.entries_read,
+        output_path.display(),
+        report.classes_remapped,
+        report.classes_renamed,
+        report.fields_renamed,
+        report.methods_renamed,
+        report.entries_skipped,
+        report.collisions
+    );
+    Ok(())
+}
+
+fn export_command(raw: &[String]) -> Result<(), String> {
+    let args = Args::parse(raw.to_vec())?;
+    let input = args
+        .positional
+        .first()
+        .ok_or_else(|| "export needs <jar>".to_string())?;
+    if args.positional.len() > 1 {
+        return Err("export takes one jar".to_string());
+    }
+    let format = parse_mapping_format(args.value("format"))?.unwrap_or(MappingFormat::Tsrg);
+    let text = export_jar(Path::new(input), args.value("entry"), format)
+        .map_err(|e| e.to_string())?;
+    match args.value("out") {
+        Some(file) => {
+            fs::write(file, &text).map_err(|e| format!("{file}: {e}"))?;
+            eprintln!("wrote {file} ({format})");
+        }
+        None => print!("{text}"),
+    }
+    Ok(())
 }
 
 fn matches(name: &str, args: &Args) -> bool {
@@ -423,6 +559,28 @@ mod tests {
     #[test]
     fn dash_o_without_a_value_is_an_error() {
         assert!(Args::parse(["json", "a.jar", "-o"].map(str::to_string).to_vec()).is_err());
+    }
+
+    #[test]
+    fn mapping_format_flag_accepts_the_documented_names() {
+        assert_eq!(parse_mapping_format(None).unwrap(), None);
+        assert_eq!(
+            parse_mapping_format(Some("tiny")).unwrap(),
+            Some(MappingFormat::TinyV2)
+        );
+        assert_eq!(
+            parse_mapping_format(Some("tiny1")).unwrap(),
+            Some(MappingFormat::TinyV1)
+        );
+        assert_eq!(
+            parse_mapping_format(Some("tsrg")).unwrap(),
+            Some(MappingFormat::Tsrg)
+        );
+        assert_eq!(
+            parse_mapping_format(Some("srg")).unwrap(),
+            Some(MappingFormat::Srg)
+        );
+        assert!(parse_mapping_format(Some("nope")).is_err());
     }
 
     #[test]

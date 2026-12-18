@@ -2,7 +2,10 @@
 //!
 //! Pipeline: [`zip`] walks the archive, [`classfile`] parses the constant pool, members
 //! and attributes, [`bytecode`] decodes every instruction, [`emit`] renders the parsed
-//! model as Rust source or JSON. Nothing here executes Java and nothing needs a JDK.
+//! model as Rust source or JSON. [`mappings`] reads Lunar `.kin` rename tables and
+//! converts them between the usual mapping formats; [`remap`] applies one to a jar or
+//! directory and writes the renamed artifact back. Nothing here executes Java and
+//! nothing needs a JDK.
 //!
 //! Coverage: the whole class-file format through Java 21 (constant pool tags 1-20,
 //! `Code`, `BootstrapMethods`, nested and switch bytecodes), including obfuscated
@@ -15,6 +18,8 @@ pub mod classfile;
 pub mod emit;
 pub mod emit_classfile;
 pub mod graph_cli;
+pub mod mappings;
+pub mod remap;
 pub mod zip;
 
 use std::io;
