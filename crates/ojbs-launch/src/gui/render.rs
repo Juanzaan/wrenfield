@@ -88,6 +88,81 @@ impl Rect {
     }
 }
 
+/// Decoded RGBA8 image, row-major top-down (`[r, g, b, a]` per pixel).
+///
+/// Produced by the asset loader in [`super::lunar_assets`] and drawn with
+/// [`Renderer::draw_rgba`]; kept independent from GDI so decoding and blending
+/// stay testable without a window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RgbaImage {
+    pub width: i32,
+    pub height: i32,
+    pub pixels: Vec<u8>,
+}
+
+impl RgbaImage {
+    /// Validate dimensions against the buffer length; `None` if they disagree.
+    pub fn new(width: i32, height: i32, pixels: Vec<u8>) -> Option<Self> {
+        if width <= 0 || height <= 0 {
+            return None;
+        }
+        let expected = (width as usize).checked_mul(height as usize)?.checked_mul(4)?;
+        (pixels.len() == expected).then_some(Self {
+            width,
+            height,
+            pixels,
+        })
+    }
+
+    pub fn dimensions(&self) -> (i32, i32) {
+        (self.width, self.height)
+    }
+
+    pub fn pixel(&self, x: i32, y: i32) -> Option<[u8; 4]> {
+        if x < 0 || y < 0 || x >= self.width || y >= self.height {
+            return None;
+        }
+        let offset = ((y as usize * self.width as usize) + x as usize) * 4;
+        let px = self.pixels.get(offset..offset + 4)?;
+        Some([px[0], px[1], px[2], px[3]])
+    }
+}
+
+/// How an [`RgbaImage`] is mapped into a destination rectangle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RgbaFit {
+    /// Fill the rectangle exactly, aspect ratio ignored.
+    Stretch,
+    /// Fill the rectangle, preserving aspect ratio and centre-cropping.
+    Cover,
+    /// Fit inside the rectangle, preserving aspect ratio and centring.
+    Contain,
+}
+
+fn sample_bilinear(img: &RgbaImage, fx: f32, fy: f32) -> [u8; 4] {
+    let max_x = (img.width - 1) as f32;
+    let max_y = (img.height - 1) as f32;
+    let fx = fx.clamp(0.0, max_x);
+    let fy = fy.clamp(0.0, max_y);
+    let x0 = fx.floor() as i32;
+    let y0 = fy.floor() as i32;
+    let x1 = (x0 + 1).min(img.width - 1);
+    let y1 = (y0 + 1).min(img.height - 1);
+    let tx = fx - x0 as f32;
+    let ty = fy - y0 as f32;
+    let p00 = img.pixel(x0, y0).unwrap_or([0; 4]);
+    let p10 = img.pixel(x1, y0).unwrap_or(p00);
+    let p01 = img.pixel(x0, y1).unwrap_or(p00);
+    let p11 = img.pixel(x1, y1).unwrap_or(p01);
+    let mut out = [0u8; 4];
+    for c in 0..4 {
+        let top = p00[c] as f32 * (1.0 - tx) + p10[c] as f32 * tx;
+        let bottom = p01[c] as f32 * (1.0 - tx) + p11[c] as f32 * tx;
+        out[c] = (top * (1.0 - ty) + bottom * ty).round().clamp(0.0, 255.0) as u8;
+    }
+    out
+}
+
 /// Text roles; the pixel size is `dip_size * dpi / 96`, rebuilt on `WM_DPICHANGED`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FontRole {
@@ -701,6 +776,125 @@ impl Renderer {
         true
     }
 
+    // -- RGBA blitting -------------------------------------------------------
+
+    /// Blend one source pixel (tinted, with global opacity) over the DIB.
+    fn blend_pixel(&mut self, x: i32, y: i32, src: [u8; 4], tint: [u8; 3], opacity: u8) {
+        if x < 0 || y < 0 || x >= self.surface.width || y >= self.surface.height {
+            return;
+        }
+        let alpha = ((src[3] as u32 * opacity as u32) / 255) as u32;
+        if alpha == 0 {
+            return;
+        }
+        let index = y as usize * self.surface.width as usize + x as usize;
+        let dst = unsafe { *self.surface.bits.add(index) };
+        let dr = (dst & 0xFF) as u32;
+        let dg = ((dst >> 8) & 0xFF) as u32;
+        let db = ((dst >> 16) & 0xFF) as u32;
+        let sr = (src[0] as u32 * tint[0] as u32) / 255;
+        let sg = (src[1] as u32 * tint[1] as u32) / 255;
+        let sb = (src[2] as u32 * tint[2] as u32) / 255;
+        let inv = 255 - alpha;
+        let r = (sr * alpha + dr * inv) / 255;
+        let g = (sg * alpha + dg * inv) / 255;
+        let b = (sb * alpha + db * inv) / 255;
+        unsafe {
+            *self.surface.bits.add(index) = r | (g << 8) | (b << 16);
+        }
+    }
+
+    /// Draw a decoded RGBA image into `rect`, tinting it and scaling its alpha.
+    ///
+    /// `tint` multiplies the source channels (white keeps the asset colour) and
+    /// `opacity` scales the source alpha, so one white PNG mask can serve as an
+    /// accent icon or a dim watermark. Returns false for an empty rectangle.
+    pub fn draw_rgba_tinted(
+        &mut self,
+        img: &RgbaImage,
+        rect: Rect,
+        fit: RgbaFit,
+        tint: COLORREF,
+        opacity: u8,
+    ) -> bool {
+        if rect.w <= 0 || rect.h <= 0 || img.width <= 0 || img.height <= 0 {
+            return false;
+        }
+        let tint = [
+            (tint.0 & 0xFF) as u8,
+            ((tint.0 >> 8) & 0xFF) as u8,
+            ((tint.0 >> 16) & 0xFF) as u8,
+        ];
+        let iw = img.width as f32;
+        let ih = img.height as f32;
+        let rw = rect.w as f32;
+        let rh = rect.h as f32;
+        for dy in 0..rect.h {
+            for dx in 0..rect.w {
+                let (sx, sy, visible) = match fit {
+                    RgbaFit::Stretch => (
+                        (dx as f32 + 0.5) * iw / rw - 0.5,
+                        (dy as f32 + 0.5) * ih / rh - 0.5,
+                        true,
+                    ),
+                    RgbaFit::Cover => {
+                        let scale = (rw / iw).max(rh / ih);
+                        let ox = (iw * scale - rw) / 2.0;
+                        let oy = (ih * scale - rh) / 2.0;
+                        (
+                            (dx as f32 + ox + 0.5) / scale - 0.5,
+                            (dy as f32 + oy + 0.5) / scale - 0.5,
+                            true,
+                        )
+                    }
+                    RgbaFit::Contain => {
+                        let scale = (rw / iw).min(rh / ih);
+                        let disp_w = iw * scale;
+                        let disp_h = ih * scale;
+                        let ox = (rw - disp_w) / 2.0;
+                        let oy = (rh - disp_h) / 2.0;
+                        let px = dx as f32 - ox;
+                        let py = dy as f32 - oy;
+                        (
+                            px / scale - 0.5,
+                            py / scale - 0.5,
+                            px >= 0.0 && py >= 0.0 && px < disp_w && py < disp_h,
+                        )
+                    }
+                };
+                if !visible {
+                    continue;
+                }
+                let src = sample_bilinear(img, sx, sy);
+                self.blend_pixel(rect.x + dx, rect.y + dy, src, tint, opacity);
+            }
+        }
+        true
+    }
+
+    /// Draw an RGBA image at its own colours and full opacity.
+    pub fn draw_rgba(&mut self, img: &RgbaImage, rect: Rect, fit: RgbaFit) -> bool {
+        self.draw_rgba_tinted(img, rect, fit, COLORREF(0x00FF_FFFF), 255)
+    }
+
+    /// Translucent solid fill, for scrims over artwork.
+    pub fn fill_rect_alpha(&mut self, rect: Rect, color: COLORREF, alpha: u8) {
+        if rect.w <= 0 || rect.h <= 0 || alpha == 0 {
+            return;
+        }
+        let px = [
+            (color.0 & 0xFF) as u8,
+            ((color.0 >> 8) & 0xFF) as u8,
+            ((color.0 >> 16) & 0xFF) as u8,
+            alpha,
+        ];
+        for y in rect.y..rect.bottom() {
+            for x in rect.x..rect.right() {
+                self.blend_pixel(x, y, px, [255, 255, 255], 255);
+            }
+        }
+    }
+
     // -- clipping -----------------------------------------------------------
 
     /// Intersect the clip region with `rect`; returns a token for [`Renderer::pop_clip`].
@@ -819,5 +1013,116 @@ mod tests {
         assert!(r.text_width(&cut, FontRole::Body) <= 80);
         assert!(!r.scrollbar(Rect::new(0, 0, 4, 80), 0, 10, 10), "fits");
         assert!(r.scrollbar(Rect::new(0, 0, 4, 80), 3, 4, 20), "overflow");
+    }
+
+    fn pixel_at(r: &Renderer, x: i32, y: i32) -> u32 {
+        assert!((0..r.width()).contains(&x) && (0..r.height()).contains(&y));
+        let index = y as usize * r.width() as usize + x as usize;
+        unsafe { *r.bits_ptr().add(index) }
+    }
+
+    #[test]
+    fn rgba_image_validates_dimensions_and_reads_pixels() {
+        let img = RgbaImage::new(2, 1, vec![1, 2, 3, 4, 5, 6, 7, 8]).unwrap();
+        assert_eq!(img.dimensions(), (2, 1));
+        assert_eq!(img.pixel(0, 0), Some([1, 2, 3, 4]));
+        assert_eq!(img.pixel(1, 0), Some([5, 6, 7, 8]));
+        assert_eq!(img.pixel(2, 0), None);
+        assert_eq!(img.pixel(0, 1), None);
+        assert!(RgbaImage::new(2, 2, vec![0; 4]).is_none(), "short buffer");
+        assert!(RgbaImage::new(0, 1, Vec::new()).is_none(), "empty image");
+    }
+
+    #[test]
+    fn draw_rgba_blends_alpha_and_tint_into_the_dib() {
+        let Ok(mut r) = Renderer::new(20, 20, 96) else {
+            return;
+        };
+        r.clear(theme::rgb(0, 0, 0));
+        let opaque = RgbaImage::new(1, 1, vec![255, 0, 0, 255]).unwrap();
+        assert!(r.draw_rgba(&opaque, Rect::new(0, 0, 10, 10), RgbaFit::Stretch));
+        assert_eq!(pixel_at(&r, 5, 5), 0x0000_00FF, "opaque red wins");
+
+        let half = RgbaImage::new(1, 1, vec![0, 255, 0, 128]).unwrap();
+        assert!(r.draw_rgba(&half, Rect::new(10, 0, 10, 10), RgbaFit::Stretch));
+        let blended = pixel_at(&r, 15, 5);
+        let green = (blended >> 8) & 0xFF;
+        assert!((126..=130).contains(&green), "half green, got {green}");
+
+        let tinted = RgbaImage::new(1, 1, vec![255, 255, 255, 255]).unwrap();
+        assert!(r.draw_rgba_tinted(
+            &tinted,
+            Rect::new(0, 10, 10, 10),
+            RgbaFit::Stretch,
+            theme::rgb(0x10, 0x20, 0x30),
+            255
+        ));
+        assert_eq!(pixel_at(&r, 5, 15), 0x0030_2010, "tint multiplies channels");
+    }
+
+    #[test]
+    fn rgba_fit_modes_place_the_source_where_they_say() {
+        // Left column red, right column blue.
+        let mut px = Vec::new();
+        for _y in 0..2 {
+            for x in 0..4 {
+                if x < 2 {
+                    px.extend_from_slice(&[255, 0, 0, 255]);
+                } else {
+                    px.extend_from_slice(&[0, 0, 255, 255]);
+                }
+            }
+        }
+        let img = RgbaImage::new(4, 2, px).unwrap();
+        let Ok(mut r) = Renderer::new(40, 40, 96) else {
+            return;
+        };
+        // Cover a square: the 4x2 image scales 2x wider than tall and centre-crops,
+        // so the left edge already sits in the red half.
+        r.clear(theme::rgb(0, 0, 0));
+        r.draw_rgba(&img, Rect::new(0, 0, 10, 10), RgbaFit::Cover);
+        assert_eq!(pixel_at(&r, 0, 5) & 0xFFFF, 0x0000_00FF, "red at the left edge");
+        assert_eq!(pixel_at(&r, 9, 5) & 0x00FF_0000, 0x00FF_0000, "blue at the right edge");
+
+        // Contain keeps the full 2:1 image and letterboxes vertically.
+        r.clear(theme::rgb(0, 0, 0));
+        r.draw_rgba(&img, Rect::new(0, 0, 20, 20), RgbaFit::Contain);
+        assert_eq!(pixel_at(&r, 4, 10), 0x0000_00FF, "red left half");
+        assert_eq!(pixel_at(&r, 15, 10) & 0x00FF_0000, 0x00FF_0000, "blue right half");
+        assert_eq!(pixel_at(&r, 10, 0), 0, "letterbox stays background");
+    }
+
+    #[test]
+    fn fill_rect_alpha_blends_a_scrim() {
+        let Ok(mut r) = Renderer::new(10, 10, 96) else {
+            return;
+        };
+        r.clear(theme::rgb(255, 255, 255));
+        r.fill_rect_alpha(Rect::new(0, 0, 10, 10), theme::rgb(0, 0, 0), 128);
+        let v = pixel_at(&r, 5, 5);
+        assert_eq!(v & 0xFF, 127);
+        assert_eq!((v >> 8) & 0xFF, 127);
+        assert_eq!((v >> 16) & 0xFF, 127);
+    }
+
+    #[test]
+    fn decoded_lunar_asset_draws_into_the_canvas() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(crate::gui::lunar_assets::REL_ROOT);
+        let Ok(img) = crate::gui::lunar_assets::load_image(&root.join("logo").join("logo-64x64.png"))
+        else {
+            return; // asset folder absent: the vector fallback path is covered elsewhere
+        };
+        let Ok(mut r) = Renderer::new(80, 80, 96) else {
+            return;
+        };
+        r.clear(theme::BG);
+        assert!(r.draw_rgba(&img, Rect::new(0, 0, 64, 64), RgbaFit::Contain));
+        let background = theme::BG.0;
+        let changed = (0..64)
+            .flat_map(|y| (0..64).map(move |x| (x, y)))
+            .filter(|&(x, y)| pixel_at(&r, x, y) != background)
+            .count();
+        assert!(changed > 0, "the decoded logo painted pixels");
     }
 }

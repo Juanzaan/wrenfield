@@ -23,7 +23,7 @@ use super::integration::{self, UpdateLevel};
 use super::launch_options::{self, ProfileLaunchOptions};
 use super::lunar_assets;
 use super::profiles::{self, ProfileSummary};
-use super::render::{Align, FontRole, Rect, Renderer};
+use super::render::{Align, FontRole, Rect, Renderer, RgbaFit, RgbaImage};
 use super::servers::{self, ServerEntry};
 use super::theme::{self, Metrics};
 use super::versions;
@@ -406,6 +406,9 @@ pub struct App {
 
 impl App {
     pub fn new(config: GuiConfig, paths: ConfigPaths) -> Self {
+        // Decode the local Lunar UI assets once at startup; a missing folder
+        // leaves the cache empty and every screen keeps its vector fallback.
+        lunar_assets::ui();
         let lunar_defaults = crate::profile::load(&paths.lunar_settings);
         let lunar_found = paths.lunar_settings.is_file();
         let offline_input = config.account.offline_name.clone();
@@ -2258,41 +2261,56 @@ impl App {
         r.fill_rect(bar, theme::BG);
         r.line(bar.x, bar.bottom() - 1, bar.right(), bar.bottom() - 1, theme::BORDER_SOFT);
 
-        // Brand: accent orbital mark + "Lunar One" + muted "launcher".
+        // Brand: the extracted Lunar wordmark when present, else the vector mark.
         let pad = m.px(20);
-        let logo_size = m.px(24);
-        let logo = Rect::new(
-            bar.x + pad,
-            bar.y + (bar.h - logo_size) / 2,
-            logo_size,
-            logo_size,
-        );
-        r.fill_round_rect(logo, m.px(7), theme::ACCENT);
-        let hole = m.px(9);
-        r.fill_round_rect(
-            Rect::new(
-                logo.x + (logo.w - hole) / 2,
-                logo.y + (logo.h - hole) / 2 - m.px(1),
-                hole,
-                hole,
-            ),
-            m.px(4),
-            theme::BG,
-        );
-        r.fill_circle(logo.right() - m.px(5), logo.y + m.px(6), m.px(2), theme::BG);
-        let brand_x = logo.right() + m.px(10);
-        let brand_w = r.text_width(theme::BRAND, FontRole::Brand);
-        r.text(
-            theme::BRAND,
-            Rect::new(brand_x, bar.y, brand_w + m.px(4), bar.h),
-            FontRole::Brand,
-            theme::TEXT,
-            Align::Left,
-        );
-        let sub_x = brand_x + brand_w + m.px(8);
+        let assets = lunar_assets::ui();
+        let logo_h = m.px(26).min((bar.h - m.px(10)).max(m.px(12)));
+        let mut brand_right = bar.x + pad;
+        let mut drew_wordmark = false;
+        if let Some(wordmark) = &assets.logo_wordmark {
+            let aspect = wordmark.width.max(1) as f32 / wordmark.height.max(1) as f32;
+            let logo_w = ((logo_h as f32) * aspect).round() as i32;
+            let rect = Rect::new(bar.x + pad, bar.y + (bar.h - logo_h) / 2, logo_w, logo_h);
+            if r.draw_rgba(wordmark, rect, RgbaFit::Contain) {
+                brand_right = rect.right();
+                drew_wordmark = true;
+            }
+        }
+        if !drew_wordmark {
+            let logo_size = m.px(24);
+            let logo = Rect::new(
+                bar.x + pad,
+                bar.y + (bar.h - logo_size) / 2,
+                logo_size,
+                logo_size,
+            );
+            r.fill_round_rect(logo, m.px(7), theme::ACCENT);
+            let hole = m.px(9);
+            r.fill_round_rect(
+                Rect::new(
+                    logo.x + (logo.w - hole) / 2,
+                    logo.y + (logo.h - hole) / 2 - m.px(1),
+                    hole,
+                    hole,
+                ),
+                m.px(4),
+                theme::BG,
+            );
+            r.fill_circle(logo.right() - m.px(5), logo.y + m.px(6), m.px(2), theme::BG);
+            let brand_x = logo.right() + m.px(10);
+            let brand_w = r.text_width(theme::BRAND, FontRole::Brand);
+            r.text(
+                theme::BRAND,
+                Rect::new(brand_x, bar.y, brand_w + m.px(4), bar.h),
+                FontRole::Brand,
+                theme::TEXT,
+                Align::Left,
+            );
+            brand_right = brand_x + brand_w;
+        }
         r.text(
             "launcher",
-            Rect::new(sub_x, bar.y, m.px(100), bar.h),
+            Rect::new(brand_right + m.px(10), bar.y, m.px(100), bar.h),
             FontRole::Caption,
             theme::TEXT_MUTED,
             Align::Left,
@@ -2318,17 +2336,31 @@ impl App {
         );
         let chip_radius = chip_h / 2;
         r.round_rect(chip, chip_radius, chip_bg, Some(theme::BORDER));
-        let avatar_r = m.px(11);
-        let avatar_cx = chip.x + m.px(14) + avatar_r;
-        let avatar_cy = chip.y + chip.h / 2;
-        r.fill_circle(avatar_cx, avatar_cy, avatar_r, theme::ACCENT);
+        let avatar_size = m.px(22);
+        let avatar = Rect::new(
+            chip.x + m.px(6),
+            chip.y + (chip.h - avatar_size) / 2,
+            avatar_size,
+            avatar_size,
+        );
+        if let Some(icon) = &assets.account_icon {
+            r.fill_round_rect(avatar, m.px(5), theme::RAISED);
+            r.draw_rgba(icon, avatar.inset(m.px(2), m.px(2)), RgbaFit::Contain);
+        } else {
+            r.fill_circle(
+                avatar.x + avatar.w / 2,
+                avatar.y + avatar.h / 2,
+                avatar.w / 2,
+                theme::ACCENT,
+            );
+        }
         r.fill_circle(
-            avatar_cx + avatar_r - m.px(2),
-            avatar_cy + avatar_r - m.px(2),
+            avatar.right() - m.px(1),
+            avatar.bottom() - m.px(1),
             m.px(3),
             theme::SUCCESS,
         );
-        let name_x = avatar_cx + avatar_r + m.px(8);
+        let name_x = avatar.right() + m.px(8);
         let name_w = r.text_width(&account_label, FontRole::BodySemibold);
         r.text(
             &account_label,
@@ -2438,7 +2470,12 @@ impl App {
         } else {
             theme::TEXT_DIM
         };
-        paint_nav_icon(r, screen, icon, icon_color);
+        let drew = nav_asset(screen)
+            .map(|img| r.draw_rgba_tinted(img, icon, RgbaFit::Contain, icon_color, 255))
+            .unwrap_or(false);
+        if !drew {
+            paint_nav_icon(r, screen, icon, icon_color);
+        }
         let text_color = if active || hovered {
             theme::TEXT
         } else {
@@ -2481,6 +2518,31 @@ impl App {
             Align::Left,
         );
         sub_y + sub_h + m.px(14)
+    }
+
+    /// Section eyebrow: optional Lunar glyph prefix, then the accent label.
+    fn paint_eyebrow(&self, r: &mut Renderer, rect: Rect, label: &str, icon: Option<&RgbaImage>) {
+        let m = r.metrics();
+        let mut x = rect.x;
+        if let Some(img) = icon {
+            let s = m.px(12);
+            if r.draw_rgba_tinted(
+                img,
+                Rect::new(x, rect.y + (rect.h - s) / 2, s, s),
+                RgbaFit::Contain,
+                theme::ACCENT,
+                255,
+            ) {
+                x += s + m.px(6);
+            }
+        }
+        r.text(
+            label,
+            Rect::new(x, rect.y, (rect.right() - x).max(0), rect.h),
+            FontRole::CaptionSemibold,
+            theme::ACCENT,
+            Align::Left,
+        );
     }
 
     fn paint_disabled_button(&mut self, r: &mut Renderer, rect: Rect, label: &str, role: FontRole) {
@@ -2680,9 +2742,23 @@ impl App {
 
         let mut y = hero.y + pad;
         let eyebrow_h = m.px(16);
+        let assets = lunar_assets::ui();
+        let mut eyebrow_x = hero.x + pad;
+        if let Some(star) = &assets.star_icon {
+            let s = m.px(12);
+            if r.draw_rgba_tinted(
+                star,
+                Rect::new(eyebrow_x, y + (eyebrow_h - s) / 2, s, s),
+                RgbaFit::Contain,
+                theme::LUNAR_GOLD,
+                255,
+            ) {
+                eyebrow_x += s + m.px(6);
+            }
+        }
         r.text(
             "WELCOME BACK",
-            Rect::new(hero.x + pad, y, hero.w / 2, eyebrow_h),
+            Rect::new(eyebrow_x, y, (hero.w / 2 - (eyebrow_x - hero.x)).max(0), eyebrow_h),
             FontRole::CaptionSemibold,
             theme::ACCENT,
             Align::Left,
@@ -2703,15 +2779,35 @@ impl App {
         );
         y += eyebrow_h + m.px(6);
 
-        // The account name is the hero's big line.
+        // The account name is the hero's big line, with the Lunar mark on the right.
         let title_h = m.px(42);
+        let mark_size = m.px(30);
+        let title_w = if assets.logo_mark.is_some() {
+            (hero.w - pad * 2 - mark_size - m.px(12)).max(0)
+        } else {
+            hero.w - pad * 2
+        };
         r.text(
             &name,
-            Rect::new(hero.x + pad, y, hero.w - pad * 2, title_h),
+            Rect::new(hero.x + pad, y, title_w, title_h),
             FontRole::Title,
             theme::TEXT,
             Align::Left,
         );
+        if let Some(mark) = &assets.logo_mark {
+            r.draw_rgba_tinted(
+                mark,
+                Rect::new(
+                    hero.right() - pad - mark_size,
+                    y + (title_h - mark_size) / 2,
+                    mark_size,
+                    mark_size,
+                ),
+                RgbaFit::Contain,
+                theme::TEXT,
+                210,
+            );
+        }
         y += title_h + m.px(2);
 
         let line_h = m.px(20);
@@ -2753,6 +2849,18 @@ impl App {
             );
         } else {
             self.paint_disabled_button(r, play, play_label, FontRole::Brand);
+        }
+        if can_play && play_label == "PLAY" {
+            if let Some(icon) = &assets.play_icon {
+                let s = m.px(14);
+                r.draw_rgba_tinted(
+                    icon,
+                    Rect::new(play.x + m.px(22), play.y + (play.h - s) / 2, s, s),
+                    RgbaFit::Contain,
+                    theme::BG,
+                    255,
+                );
+            }
         }
         let mut next_x = play.right() + m.px(10);
         if busy {
@@ -2807,26 +2915,42 @@ impl App {
             );
         }
 
-        // Art band fills whatever is left under the action row.
+        // Art band fills whatever is left under the action row: the Lunar splash
+        // when extracted, else the legacy home container BMP.
         let band_top = btn_y + btn_h + m.px(10);
         let band_h = (hero.bottom() - pad - band_top)
             .clamp(0, m.px(96))
             .max(0);
         if band_h >= m.px(40) {
-            if let Some(path) = lunar_assets::hero_image() {
-                let band = Rect::new(
-                    hero.x + pad,
-                    hero.bottom() - pad - band_h,
-                    hero.w - pad * 2,
-                    band_h,
-                );
-                if r.bitmap_cover(&path, band) {
+            let band = Rect::new(
+                hero.x + pad,
+                hero.bottom() - pad - band_h,
+                hero.w - pad * 2,
+                band_h,
+            );
+            let mut drew = false;
+            if let Some(splash) = &assets.splash {
+                if r.draw_rgba(splash, band, RgbaFit::Cover) {
+                    r.fill_rect_alpha(band, theme::BG, 96);
                     r.stroke_round_rect(
                         band,
                         m.px(theme::RADIUS_SMALL),
-                        theme::BORDER_SOFT,
+                        theme::LUNAR_GOLD,
                         1,
                     );
+                    drew = true;
+                }
+            }
+            if !drew {
+                if let Some(path) = lunar_assets::hero_image() {
+                    if r.bitmap_cover(&path, band) {
+                        r.stroke_round_rect(
+                            band,
+                            m.px(theme::RADIUS_SMALL),
+                            theme::BORDER_SOFT,
+                            1,
+                        );
+                    }
                 }
             }
         }
@@ -2842,12 +2966,11 @@ impl App {
         let mut y = rect.y + pad;
 
         let eyebrow_h = m.px(16);
-        r.text(
-            "SERVERS",
+        self.paint_eyebrow(
+            r,
             Rect::new(x, y, w / 2, eyebrow_h),
-            FontRole::CaptionSemibold,
-            theme::ACCENT,
-            Align::Left,
+            "SERVERS",
+            nav_asset(Screen::Servers),
         );
         let count = format!("{} saved", self.servers.len());
         let cw = r.text_width(&count, FontRole::Caption);
@@ -2943,12 +3066,11 @@ impl App {
         let mut y = rect.y + pad;
 
         let eyebrow_h = m.px(16);
-        r.text(
-            "PROFILES",
+        self.paint_eyebrow(
+            r,
             Rect::new(x, y, w / 2, eyebrow_h),
-            FontRole::CaptionSemibold,
-            theme::ACCENT,
-            Align::Left,
+            "PROFILES",
+            nav_asset(Screen::Profiles),
         );
         let count = format!("{} found", self.profiles.len());
         let cw = r.text_width(&count, FontRole::Caption);
@@ -3489,12 +3611,11 @@ impl App {
         let lx = list.x + pad;
         let lw = list.w - pad * 2;
         let mut ly = list.y + pad;
-        r.text(
-            "LUNAR PROFILES",
+        self.paint_eyebrow(
+            r,
             Rect::new(lx, ly, lw, eyebrow_h),
-            FontRole::CaptionSemibold,
-            theme::ACCENT,
-            Align::Left,
+            "LUNAR PROFILES",
+            nav_asset(Screen::Profiles),
         );
         let count = format!("{} profile(s)", self.profiles.len());
         let cw = r.text_width(&count, FontRole::Caption);
@@ -3580,8 +3701,26 @@ impl App {
             };
             let dot_x = row.x + m.px(15);
             let dot_y = row.y + row.h / 2;
-            r.fill_circle(dot_x, dot_y, m.px(4), dot_color);
-            let tx = dot_x + m.px(14);
+            let icon_slug = self
+                .profiles
+                .get(i)
+                .map(|p| p.entry.icon_name.clone())
+                .unwrap_or_default();
+            let mut tx = dot_x + m.px(14);
+            if let Some(img) = lunar_assets::ui().profile_icon(&icon_slug) {
+                let s = m.px(16);
+                if r.draw_rgba_tinted(
+                    img,
+                    Rect::new(dot_x - s / 2, dot_y - s / 2, s, s),
+                    RgbaFit::Contain,
+                    theme::TEXT,
+                    255,
+                ) {
+                    tx = dot_x + s / 2 + m.px(10);
+                }
+            } else {
+                r.fill_circle(dot_x, dot_y, m.px(4), dot_color);
+            }
             let tw = (row.right() - tx - m.px(8)).max(0);
             r.text(
                 &name,
@@ -3675,9 +3814,22 @@ impl App {
         let use_rect = Rect::new(open_rect.x - m.px(8) - uw, dy, uw, btn_h);
         let title_w = (use_rect.x - m.px(12) - dx).max(m.px(40));
         let in_launcher = self.config.profile_name == entry.name;
+        let mut title_x = dx;
+        if let Some(img) = lunar_assets::ui().profile_icon(&entry.icon_name) {
+            let s = m.px(24);
+            if r.draw_rgba_tinted(
+                img,
+                Rect::new(dx, dy + (btn_h - s) / 2, s, s),
+                RgbaFit::Contain,
+                theme::TEXT,
+                255,
+            ) {
+                title_x = dx + s + m.px(10);
+            }
+        }
         r.text(
             &entry.display_name,
-            Rect::new(dx, dy, title_w, btn_h),
+            Rect::new(title_x, dy, (title_w - (title_x - dx)).max(0), btn_h),
             FontRole::Heading,
             theme::TEXT,
             Align::Left,
@@ -3869,12 +4021,11 @@ impl App {
         let lx = list.x + pad;
         let lw = list.w - pad * 2;
         let mut ly = list.y + pad;
-        r.text(
-            "SAVED SERVERS",
+        self.paint_eyebrow(
+            r,
             Rect::new(lx, ly, lw, eyebrow_h),
-            FontRole::CaptionSemibold,
-            theme::ACCENT,
-            Align::Left,
+            "SAVED SERVERS",
+            nav_asset(Screen::Servers),
         );
         let count = format!("{} server(s)", self.servers.len());
         let cw = r.text_width(&count, FontRole::Caption);
@@ -4143,9 +4294,20 @@ impl App {
 
         // Header.
         let header_h = m.px(30);
+        let mut header_x = x;
+        if let Some(icon) = &lunar_assets::ui().account_icon {
+            let s = m.px(22);
+            if r.draw_rgba(
+                icon,
+                Rect::new(x, y + (header_h - s) / 2, s, s),
+                RgbaFit::Contain,
+            ) {
+                header_x = x + s + m.px(8);
+            }
+        }
         r.text(
             "Accounts",
-            Rect::new(x, y, (cw - m.px(36)).max(0), header_h),
+            Rect::new(header_x, y, (drawer.right() - pad - m.px(36) - header_x).max(0), header_h),
             FontRole::Heading,
             theme::TEXT,
             Align::Left,
@@ -4535,12 +4697,11 @@ impl App {
         let gx = game.x + pad;
         let gw = game.w - pad * 2;
         let mut gy = game.y + pad;
-        r.text(
-            "GAME",
+        self.paint_eyebrow(
+            r,
             Rect::new(gx, gy, gw, eyebrow_h),
-            FontRole::CaptionSemibold,
-            theme::ACCENT,
-            Align::Left,
+            "GAME",
+            lunar_assets::ui().setting_general.as_ref(),
         );
         gy += eyebrow_h + m.px(6);
 
@@ -4651,12 +4812,11 @@ impl App {
         let ux = updates.x + pad;
         let uw = (updates.w - pad * 2).max(0);
         let mut uy = updates.y + pad;
-        r.text(
-            "UPDATES",
+        self.paint_eyebrow(
+            r,
             Rect::new(ux, uy, uw, eyebrow_h),
-            FontRole::CaptionSemibold,
-            theme::ACCENT,
-            Align::Left,
+            "UPDATES",
+            lunar_assets::ui().star_icon.as_ref(),
         );
         uy += eyebrow_h + m.px(6);
         let install_root = self.install_root();
@@ -4774,12 +4934,11 @@ impl App {
         let lx = launcher.x + pad;
         let lw = launcher.w - pad * 2;
         let mut ly = launcher.y + pad;
-        r.text(
-            "LAUNCHER",
+        self.paint_eyebrow(
+            r,
             Rect::new(lx, ly, lw, eyebrow_h),
-            FontRole::CaptionSemibold,
-            theme::ACCENT,
-            Align::Left,
+            "LAUNCHER",
+            lunar_assets::ui().setting_controls.as_ref(),
         );
         ly += eyebrow_h + m.px(6);
 
@@ -4838,12 +4997,11 @@ impl App {
         let ax = about.x + pad;
         let aw = about.w - pad * 2;
         let mut ay = about.y + pad;
-        r.text(
-            "ABOUT",
+        self.paint_eyebrow(
+            r,
             Rect::new(ax, ay, aw, eyebrow_h),
-            FontRole::CaptionSemibold,
-            theme::ACCENT,
-            Align::Left,
+            "ABOUT",
+            lunar_assets::ui().logo_mark.as_ref(),
         );
         ay += eyebrow_h + m.px(6);
         r.text(
@@ -4886,12 +5044,11 @@ impl App {
         let w = (card.w - pad * 2).max(0);
         let mut y = card.y + pad;
 
-        r.text(
-            "LAUNCH OPTIONS",
+        self.paint_eyebrow(
+            r,
             Rect::new(x, y, w, eyebrow_h),
-            FontRole::CaptionSemibold,
-            theme::ACCENT,
-            Align::Left,
+            "LAUNCH OPTIONS",
+            lunar_assets::ui().setting_performance.as_ref(),
         );
         y += eyebrow_h + m.px(6);
 
@@ -5201,6 +5358,18 @@ fn lunar_summary(found: bool, lunar: &LunarLauncherSettings, path: &std::path::P
     format!("Lunar defaults (read-only): allocatedMemory {mem}  ·  gameDirectory {dir}")
 }
 
+/// Lunar nav glyph for a screen, when the extracted assets are next to the app.
+fn nav_asset(screen: Screen) -> Option<&'static RgbaImage> {
+    let ui = lunar_assets::ui();
+    match screen {
+        Screen::Home => ui.nav_home.as_ref(),
+        Screen::Profiles => ui.nav_profiles.as_ref(),
+        Screen::Servers => ui.nav_servers.as_ref(),
+        Screen::Logs => ui.nav_logs.as_ref(),
+        Screen::Settings => ui.nav_settings.as_ref(),
+    }
+}
+
 /// Small geometric rail glyphs, drawn inside `r` (16 DIP square) with `color`.
 fn paint_nav_icon(r: &mut Renderer, screen: Screen, rect: Rect, color: COLORREF) {
     let m = r.metrics();
@@ -5338,6 +5507,13 @@ mod tests {
         assert_eq!(Field::ServerPort.next(), Field::ServerNote);
         assert_eq!(Field::ServerNote.next(), Field::ServerName);
         assert_eq!(Field::OfflineName.max_len(), 16);
+    }
+
+    #[test]
+    fn every_screen_has_a_lunar_nav_asset() {
+        for screen in [Screen::Home, Screen::Profiles, Screen::Servers, Screen::Logs, Screen::Settings] {
+            assert!(nav_asset(screen).is_some(), "{screen:?} has no nav glyph");
+        }
     }
 
     #[test]
