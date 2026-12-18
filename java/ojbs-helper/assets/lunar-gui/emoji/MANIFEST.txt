@@ -1,0 +1,24 @@
+# Lunar chat emoji extract
+# jar: C:\Users\jpzan\.lunarclient\offline\multiver\lunar.jar (70,850,623 bytes)
+# source: %USERPROFILE%\.lunarclient\offline\multiver\lunar.jar
+# sha1 is over the extracted bytes, identical to the jar entry bytes
+assets/lunar/emoji/shortcodes.json 175456 5d16c089d03f5957caf83e49b9a95c0ebe43fd92
+assets/lunar/font/emoji.json 14959 8a05eeb955ff20090eaf93c58de0d3d5b0176d21
+assets/lunar/textures/font/emoji_0.png 241497 44aab5b8d93251d9cbf8daee4cbe360ef717c451
+assets/lunar/textures/font/emoji_1.png 434213 0763af7882f9b4b68be594e15dd02704bc696f03
+assets/lunar/textures/font/emoji_2.png 435354 868f03770f2f9e090203bf8c70d771a35a7220a3
+assets/lunar/textures/font/emoji_3.png 361848 3a9c5672e5dfbcf6ae8b4e6cfbf5b0eff7fb4766
+assets/lunar/textures/font/emoji_4.png 378798 08f0d7224289cd366a563c61382e4d43793f4c63
+assets/lunar/textures/font/emoji_5.png 484786 d23f11889eeb4efeede814a8d7f5fc50a4e9fa40
+assets/lunar/textures/font/emoji_6.png 420126 17e7744a738a42fa732967e4a5f478ab9613c9cf
+assets/lunar/textures/font/emoji_7.png 112885 36f44b3ea5a0b010734369b900d5fa8031f14218
+# counts (unique keys after JSON parse)
+shortcodes 1912
+unicodeAll 1377
+unicode 56
+unicodeModern 1377
+characters 1328
+textSymbols 49
+sheets 8
+# total bytes 3059922
+# private use only
