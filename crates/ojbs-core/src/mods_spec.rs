@@ -478,9 +478,14 @@ impl ModCatalog {
     /// Catalog ids that correspond to a HUD registry entry. Ids are compared
     /// case-insensitively with separators removed, against both the catalog id
     /// and the display name, so `fps` matches `FPS` and `armor-status` matches
-    /// `armorstatus`.
+    /// `armorstatus`. Inert catalog rows (`implemented: false`) do not count:
+    /// they mirror the catalog rather than covering it.
     pub fn hud_registry_overlap(&self, registry: &[crate::modules::ModuleDef]) -> Vec<String> {
-        let wanted: HashSet<String> = registry.iter().map(|def| normalize_id(def.id)).collect();
+        let wanted: HashSet<String> = registry
+            .iter()
+            .filter(|def| def.implemented)
+            .map(|def| normalize_id(def.id))
+            .collect();
         let mut seen = HashSet::new();
         let mut overlap = Vec::new();
         for spec in &self.mods {
