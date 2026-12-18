@@ -177,6 +177,13 @@ pub(crate) fn read_repeated_string(
     Ok(())
 }
 
+/// `bytes` (proto3 implicit presence: an empty value is omitted).
+pub(crate) fn put_bytes(out: &mut Vec<u8>, field: u32, value: &[u8]) {
+    if !value.is_empty() {
+        super::put_bytes_field(out, field, value);
+    }
+}
+
 /// `int64` (varint, sign-extended for negative values). Default 0 is omitted.
 pub(crate) fn put_int64(out: &mut Vec<u8>, field: u32, value: i64) {
     if value != 0 {

@@ -26,6 +26,12 @@
 //! waypoint-only surface the agent uses today and keep their original behavior (non-waypoint
 //! types still come back as [`ApolloMessage::Unsupported`] there).
 //!
+//! The newer module families (hologram, marker, nametag, glow, limb, entity, modsetting,
+//! chat, stopwatch, pingmarker, serverlink, inventory, button, nickhider, richpresence,
+//! transfer) dispatch through [`decode_any_module`] / [`encode_any_module`] /
+//! [`ApolloModuleMessage`]. That surface is separate because [`ApolloAnyMessage`] is matched
+//! exhaustively outside this crate.
+//!
 //! The protobuf wire subset covers varint, fixed32/float, fixed64/double, length-delimited
 //! bytes/string/message, zigzag `sint32`, packed repeated scalars/enums, protobuf map entries,
 //! oneofs, `google.protobuf.Duration`, and `google.protobuf.Value` / `ListValue` / `Struct`.
@@ -44,16 +50,40 @@ use serde::{Deserialize, Serialize};
 
 pub mod beam;
 pub mod border;
+pub mod button;
+pub mod chat;
+pub mod coloredfire;
 pub mod common;
 pub mod configurable;
 pub mod cooldown;
 pub mod cosmetic;
+pub mod entity;
 pub mod event_bus;
+pub mod glow;
+pub mod heightlimit;
+pub mod hologram;
+pub mod hud;
+pub mod inventory;
+pub mod limb;
+pub mod marker;
+pub mod modsetting;
+pub mod nametag;
+pub mod nickhider;
 pub mod notification;
+pub mod paynow;
+pub mod pingmarker;
 pub mod player;
+pub mod richpresence;
+pub mod serverlink;
 pub mod staffmod;
+pub mod stopwatch;
 pub mod team;
+pub mod tebex;
+pub mod tntcountdown;
 pub mod title;
+pub mod totemcounter;
+pub mod transfer;
+pub mod vignette;
 mod wire;
 
 pub use beam::{
@@ -63,6 +93,36 @@ pub use beam::{
 pub use border::{
     decode_display_border, encode_display_border, BorderMessage, DisplayBorder, DISPLAY_BORDER_TYPE,
     REMOVE_BORDER_TYPE, RESET_BORDERS_TYPE,
+};
+pub use button::{
+    decode_button, decode_button_content, decode_button_content_part, decode_button_size,
+    decode_button_tooltip, decode_button_update, decode_select_chat_tab_action, encode_button,
+    encode_button_content, encode_button_content_part, encode_button_size, encode_button_tooltip,
+    encode_button_update, encode_select_chat_tab_action, Button, ButtonClientAction,
+    ButtonContent, ButtonContentPart, ButtonContentPartKind, ButtonMessage, ButtonOnClick,
+    ButtonShape, ButtonSize, ButtonTooltip, ButtonUpdate, SelectChatTabAction,
+    BUTTON_CONTENT_PART_TYPE, BUTTON_CONTENT_TYPE, BUTTON_SIZE_TYPE, BUTTON_TOOLTIP_TYPE,
+    BUTTON_TYPE, BUTTON_UPDATE_TYPE, SELECT_CHAT_TAB_ACTION_TYPE,
+};
+pub use chat::{
+    decode_chat_button, decode_chat_popup, decode_chat_popup_option, decode_chat_popup_response,
+    decode_chat_tab, decode_display_chat_buttons, decode_display_chat_popup,
+    decode_display_chat_tabs, decode_remove_chat_button, decode_remove_chat_popup,
+    decode_remove_chat_tab, decode_remove_live_chat_message, decode_display_live_chat_message,
+    decode_update_chat_button, decode_update_chat_tab, encode_chat_button, encode_chat_popup,
+    encode_chat_popup_option, encode_chat_popup_response, encode_chat_tab,
+    encode_display_chat_buttons, encode_display_chat_popup, encode_display_chat_tabs,
+    encode_remove_chat_button, encode_remove_chat_popup, encode_remove_chat_tab,
+    encode_remove_live_chat_message, encode_display_live_chat_message, encode_update_chat_button,
+    encode_update_chat_tab, ChatButton, ChatMessage, ChatPopup, ChatPopupOption,
+    ChatPopupOptionOnClick, ChatPopupResponse, ChatPopupStatus, ChatTab, DisplayChatButtons,
+    DisplayChatPopup, DisplayChatTabs, DisplayLiveChatMessage, RemoveChatButton, RemoveChatPopup,
+    RemoveChatTab, RemoveLiveChatMessage, UpdateChatButton, UpdateChatTab,
+    CHAT_BUTTON_TYPE, CHAT_POPUP_OPTION_TYPE, CHAT_POPUP_RESPONSE_TYPE, CHAT_POPUP_TYPE,
+    CHAT_TAB_TYPE, DISPLAY_CHAT_BUTTONS_TYPE, DISPLAY_CHAT_POPUP_TYPE, DISPLAY_CHAT_TABS_TYPE,
+    DISPLAY_LIVE_CHAT_MESSAGE_TYPE, REMOVE_CHAT_BUTTON_TYPE, REMOVE_CHAT_POPUP_TYPE,
+    REMOVE_CHAT_TAB_TYPE, REMOVE_LIVE_CHAT_MESSAGE_TYPE, RESET_CHAT_BUTTONS_TYPE,
+    RESET_CHAT_POPUPS_TYPE, RESET_CHAT_TABS_TYPE, UPDATE_CHAT_BUTTON_TYPE, UPDATE_CHAT_TAB_TYPE,
 };
 pub use common::*;
 pub use configurable::{
@@ -94,9 +154,109 @@ pub use cosmetic::{
     RESET_NPC_EMOTES_TYPE, RESET_SPRAYS_TYPE, START_NPC_EMOTE_TYPE, STOP_NPC_EMOTE_TYPE,
     UNEQUIP_NPC_COSMETICS_TYPE,
 };
+pub use entity::{
+    decode_flip_entity, decode_override_rainbow_sheep, decode_reset_fliped_entity,
+    decode_reset_rainbow_sheep, encode_flip_entity, encode_override_rainbow_sheep,
+    encode_reset_fliped_entity, encode_reset_rainbow_sheep, EntityMessage, FlipEntity,
+    OverrideRainbowSheep, ResetFlipedEntity, ResetRainbowSheep, FLIP_ENTITY_TYPE,
+    OVERRIDE_RAINBOW_SHEEP_TYPE, RESET_FLIPED_ENTITY_TYPE, RESET_RAINBOW_SHEEP_TYPE,
+};
+pub use glow::{
+    decode_override_glow_effect, decode_reset_glow_effect, encode_override_glow_effect,
+    encode_reset_glow_effect, GlowMessage, OverrideGlowEffect, ResetGlowEffect,
+    OVERRIDE_GLOW_EFFECT_TYPE, RESET_GLOW_EFFECTS_TYPE, RESET_GLOW_EFFECT_TYPE,
+};
+pub use hologram::{
+    decode_display_hologram, encode_display_hologram, DisplayHologram, HologramMessage,
+    DISPLAY_HOLOGRAM_TYPE, REMOVE_HOLOGRAM_TYPE, RESET_HOLOGRAMS_TYPE,
+};
+pub use hud::{decode_hud_position, encode_hud_position, HudPosition};
+pub use inventory::{
+    decode_display_inventory_buttons, decode_inventory_button, decode_remove_inventory_button,
+    decode_update_inventory_button, encode_display_inventory_buttons, encode_inventory_button,
+    encode_remove_inventory_button, encode_update_inventory_button, DisplayInventoryButtons,
+    InventoryButton, InventoryButtonBox, InventoryMessage, InventoryType, RemoveInventoryButton,
+    UpdateInventoryButton, DISPLAY_INVENTORY_BUTTONS_TYPE, INVENTORY_BUTTON_TYPE,
+    REMOVE_INVENTORY_BUTTON_TYPE, RESET_INVENTORY_BUTTONS_TYPE, UPDATE_INVENTORY_BUTTON_TYPE,
+};
+pub use limb::{
+    decode_hide_armor_pieces, decode_hide_body_part, decode_reset_armor_pieces,
+    decode_reset_body_part, encode_hide_armor_pieces, encode_hide_body_part,
+    encode_reset_armor_pieces, encode_reset_body_part, ArmorPiece, BodyPart, HideArmorPieces,
+    HideBodyPart, LimbMessage, ResetArmorPieces, ResetBodyPart, HIDE_ARMOR_PIECES_TYPE,
+    HIDE_BODY_PART_TYPE, RESET_ARMOR_PIECES_TYPE, RESET_BODY_PART_TYPE,
+};
+pub use marker::{
+    decode_block_target, decode_entity_target, decode_item_target, decode_marker_color,
+    decode_marker_flag, decode_marker_style, decode_marker_target, decode_player_target,
+    decode_display_marker, encode_block_target, encode_entity_target, encode_item_target,
+    encode_marker_color, encode_marker_flag, encode_marker_style, encode_marker_target,
+    encode_player_target, encode_display_marker, BlockTarget, DisplayMarker, EntityTarget,
+    ItemTarget, MarkerColor, MarkerDescriptionDisplay, MarkerDisplayCondition, MarkerFlag,
+    MarkerFlagKind, MarkerMessage, MarkerOwnerDisplay, MarkerStyle, MarkerTarget,
+    MarkerTargetKind, PlayerTarget, DISPLAY_MARKER_TYPE, REMOVE_MARKER_TYPE, RESET_MARKERS_TYPE,
+};
+pub use modsetting::{
+    decode_installed_mods_request, decode_installed_mods_response, decode_mod,
+    decode_mod_group, decode_mod_option_status, decode_mod_status_request,
+    decode_mod_status_response, encode_installed_mods_request, encode_installed_mods_response,
+    encode_mod, encode_mod_group, encode_mod_option_status, encode_mod_status_request,
+    encode_mod_status_response, InstalledModsRequest, InstalledModsResponse, Mod, ModGroup,
+    ModGroupType, ModOptionStatus, ModSettingMessage, ModStatusRequest, ModStatusResponse,
+    INSTALLED_MODS_REQUEST_TYPE, INSTALLED_MODS_RESPONSE_TYPE, MOD_GROUP_TYPE,
+    MOD_OPTION_STATUS_TYPE, MOD_STATUS_REQUEST_TYPE, MOD_STATUS_RESPONSE_TYPE, MOD_TYPE,
+};
+pub use nametag::{
+    decode_override_nametag, decode_reset_nametag, encode_override_nametag, encode_reset_nametag,
+    NametagMessage, NametagVisibilityOverride, OverrideNametag, ResetNametag,
+    OVERRIDE_NAMETAG_TYPE, RESET_NAMETAGS_TYPE, RESET_NAMETAG_TYPE,
+};
+pub use nickhider::{
+    decode_override_nick_hider, encode_override_nick_hider, NickHiderMessage, OverrideNickHider,
+    OVERRIDE_NICK_HIDER_TYPE, RESET_NICK_HIDER_TYPE,
+};
 pub use notification::{
     decode_display_notification, encode_display_notification, DisplayNotification,
     NotificationMessage, DISPLAY_NOTIFICATION_TYPE, RESET_NOTIFICATIONS_TYPE,
+};
+pub use pingmarker::{
+    decode_display_player_ping, decode_remove_ping_marker_type, decode_remove_player_ping,
+    decode_request_player_ping, decode_set_ping_marker_type, decode_set_ping_marker_types,
+    encode_display_player_ping, encode_remove_ping_marker_type, encode_remove_player_ping,
+    encode_request_player_ping, encode_set_ping_marker_type, encode_set_ping_marker_types,
+    DisplayPlayerPing, PingMarkerMessage, RemovePingMarkerType, RemovePlayerPing,
+    RequestPlayerPing, SetPingMarkerType, SetPingMarkerTypes, DISPLAY_PLAYER_PING_TYPE,
+    REMOVE_PING_MARKER_TYPE_TYPE, REMOVE_PLAYER_PING_TYPE, REQUEST_PLAYER_PING_TYPE,
+    RESET_PING_MARKER_TYPES_TYPE, RESET_PLAYER_PING_TYPE, SET_PING_MARKER_TYPES_TYPE,
+    SET_PING_MARKER_TYPE_TYPE,
+};
+pub use richpresence::{
+    decode_override_server_rich_presence, encode_override_server_rich_presence,
+    OverrideServerRichPresence, RichPresenceMessage, OVERRIDE_SERVER_RICH_PRESENCE_TYPE,
+    RESET_SERVER_RICH_PRESENCE_TYPE,
+};
+pub use serverlink::{
+    decode_add_server_link, decode_override_server_link_resource, decode_remove_server_link,
+    decode_server_link, encode_add_server_link, encode_override_server_link_resource,
+    encode_remove_server_link, encode_server_link, AddServerLink, OverrideServerLinkResource,
+    RemoveServerLink, ServerLink, ServerLinkMessage, ADD_SERVER_LINK_TYPE,
+    OVERRIDE_SERVER_LINK_RESOURCE_TYPE, REMOVE_SERVER_LINK_TYPE, RESET_SERVER_LINKS_TYPE,
+    RESET_SERVER_LINK_RESOURCE_TYPE, SERVER_LINK_TYPE,
+};
+pub use stopwatch::{
+    decode_add_stopwatch, decode_add_timer, decode_stopwatch_id, encode_add_stopwatch,
+    encode_add_timer, encode_stopwatch_id, AddStopwatch, AddTimer, StopwatchId, StopwatchMessage,
+    ADD_STOPWATCH_TYPE, ADD_TIMER_TYPE, REMOVE_STOPWATCH_TYPE, REMOVE_TIMER_TYPE,
+    RESET_STOPWATCHES_TYPE, RESET_STOPWATCH_TYPE, RESET_TIMERS_TYPE, RESET_TIMER_TYPE,
+    START_STOPWATCH_TYPE, START_TIMER_TYPE, STOP_STOPWATCH_TYPE, STOP_TIMER_TYPE,
+};
+pub use transfer::{
+    decode_ping_data, decode_ping_request, decode_ping_response, decode_transfer_request,
+    decode_transfer_response, encode_ping_data, encode_ping_request, encode_ping_response,
+    encode_transfer_request, encode_transfer_response, PingData, PingRequest, PingResponse,
+    PingStatus, TransferMessage, TransferRequest, TransferResponse, TransferStatus,
+    PING_DATA_TYPE, PING_REQUEST_TYPE, PING_RESPONSE_TYPE, TRANSFER_REQUEST_TYPE,
+    TRANSFER_RESPONSE_TYPE,
 };
 pub use player::{
     decode_lunar_client_version, decode_minecraft_version, decode_mod_message,
@@ -119,6 +279,39 @@ pub use team::{
 pub use title::{
     decode_display_title, encode_display_title, DisplayTitle, TitleMessage, TitleType,
     DISPLAY_TITLE_TYPE, RESET_TITLES_TYPE,
+};
+pub use coloredfire::{
+    decode_override_colored_fire, decode_reset_colored_fire, encode_override_colored_fire,
+    encode_reset_colored_fire, ColoredFireMessage, OverrideColoredFire, ResetColoredFire,
+    OVERRIDE_COLORED_FIRE_TYPE, RESET_COLORED_FIRES_TYPE, RESET_COLORED_FIRE_TYPE,
+};
+pub use heightlimit::{
+    decode_override_height_limit, decode_remove_height_limit, encode_override_height_limit,
+    encode_remove_height_limit, HeightLimitMessage, OverrideHeightLimit, RemoveHeightLimit,
+    OVERRIDE_HEIGHT_LIMIT_TYPE, REMOVE_HEIGHT_LIMIT_TYPE, RESET_HEIGHT_LIMITS_TYPE,
+};
+pub use paynow::{
+    decode_open_pay_now_embedded_checkout, encode_open_pay_now_embedded_checkout,
+    OpenPayNowEmbeddedCheckout, PayNowMessage, OPEN_PAY_NOW_EMBEDDED_CHECKOUT_TYPE,
+};
+pub use tebex::{
+    decode_open_tebex_embedded_checkout, encode_open_tebex_embedded_checkout,
+    OpenTebexEmbeddedCheckout, TebexMessage, OPEN_TEBEX_EMBEDDED_CHECKOUT_TYPE,
+};
+pub use tntcountdown::{
+    decode_set_tnt_countdown, encode_set_tnt_countdown, SetTntCountdown, TntCountdownMessage,
+    SET_TNT_COUNTDOWN_TYPE,
+};
+pub use totemcounter::{
+    decode_override_totem_counters, decode_reset_totem_counter, decode_totem_counter,
+    encode_override_totem_counters, encode_reset_totem_counter, encode_totem_counter,
+    OverrideTotemCounters, ResetTotemCounter, TotemCounter, TotemCounterMessage,
+    OVERRIDE_TOTEM_COUNTERS_TYPE, RESET_TOTEM_COUNTERS_TYPE, RESET_TOTEM_COUNTER_TYPE,
+    TOTEM_COUNTER_TYPE,
+};
+pub use vignette::{
+    decode_display_vignette, encode_display_vignette, DisplayVignette, VignetteMessage,
+    DISPLAY_VIGNETTE_TYPE, RESET_VIGNETTE_TYPE,
 };
 pub use wire::{MAX_DEPTH, MAX_REPEATED_ITEMS};
 
@@ -979,6 +1172,234 @@ pub fn encode_any_ext(message: &ApolloAnyMessage) -> Option<Vec<u8>> {
     }
 }
 
+/// Every message from the module codecs added on top of [`ApolloAnyMessage`]: holograms,
+/// markers, nametags, glow, limb hiding, entity overrides, mod settings, chat, stopwatches,
+/// ping markers, server links, inventory buttons, the button primitives, nick hider, rich
+/// presence and transfers.
+///
+/// [`ApolloAnyMessage`] stays a closed enum owned by this crate, and `ojbs-apollo-mock`
+/// matches it exhaustively, so the new families dispatch through this separate surface
+/// (`decode_any_module` / `encode_any_module`) instead of growing that enum.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ApolloModuleMessage {
+    Hologram(hologram::HologramMessage),
+    Marker(marker::MarkerMessage),
+    Nametag(nametag::NametagMessage),
+    Glow(glow::GlowMessage),
+    Limb(limb::LimbMessage),
+    Entity(entity::EntityMessage),
+    ModSetting(modsetting::ModSettingMessage),
+    Chat(chat::ChatMessage),
+    Stopwatch(stopwatch::StopwatchMessage),
+    PingMarker(pingmarker::PingMarkerMessage),
+    ServerLink(serverlink::ServerLinkMessage),
+    Inventory(inventory::InventoryMessage),
+    Button(button::ButtonMessage),
+    NickHider(nickhider::NickHiderMessage),
+    RichPresence(richpresence::RichPresenceMessage),
+    Transfer(transfer::TransferMessage),
+    ColoredFire(coloredfire::ColoredFireMessage),
+    HeightLimit(heightlimit::HeightLimitMessage),
+    PayNow(paynow::PayNowMessage),
+    Tebex(tebex::TebexMessage),
+    TntCountdown(tntcountdown::TntCountdownMessage),
+    TotemCounter(totemcounter::TotemCounterMessage),
+    Vignette(vignette::VignetteMessage),
+    /// A valid `Any` carrying a message type this surface does not handle.
+    Unsupported(String),
+}
+
+impl ApolloModuleMessage {
+    /// Full protobuf message name (without the `type.googleapis.com/` prefix).
+    pub fn type_name(&self) -> &str {
+        match self {
+            Self::Hologram(message) => hologram::type_name(message),
+            Self::Marker(message) => marker::type_name(message),
+            Self::Nametag(message) => nametag::type_name(message),
+            Self::Glow(message) => glow::type_name(message),
+            Self::Limb(message) => limb::type_name(message),
+            Self::Entity(message) => entity::type_name(message),
+            Self::ModSetting(message) => modsetting::type_name(message),
+            Self::Chat(message) => chat::type_name(message),
+            Self::Stopwatch(message) => stopwatch::type_name(message),
+            Self::PingMarker(message) => pingmarker::type_name(message),
+            Self::ServerLink(message) => serverlink::type_name(message),
+            Self::Inventory(message) => inventory::type_name(message),
+            Self::Button(message) => button::type_name(message),
+            Self::NickHider(message) => nickhider::type_name(message),
+            Self::RichPresence(message) => richpresence::type_name(message),
+            Self::Transfer(message) => transfer::type_name(message),
+            Self::ColoredFire(message) => coloredfire::type_name(message),
+            Self::HeightLimit(message) => heightlimit::type_name(message),
+            Self::PayNow(message) => paynow::type_name(message),
+            Self::Tebex(message) => tebex::type_name(message),
+            Self::TntCountdown(message) => tntcountdown::type_name(message),
+            Self::TotemCounter(message) => totemcounter::type_name(message),
+            Self::Vignette(message) => vignette::type_name(message),
+            Self::Unsupported(name) => name,
+        }
+    }
+
+    /// Compact single-line description for logs.
+    pub fn summary(&self) -> String {
+        match self {
+            Self::Hologram(message) => hologram::summary(message),
+            Self::Marker(message) => marker::summary(message),
+            Self::Nametag(message) => nametag::summary(message),
+            Self::Glow(message) => glow::summary(message),
+            Self::Limb(message) => limb::summary(message),
+            Self::Entity(message) => entity::summary(message),
+            Self::ModSetting(message) => modsetting::summary(message),
+            Self::Chat(message) => chat::summary(message),
+            Self::Stopwatch(message) => stopwatch::summary(message),
+            Self::PingMarker(message) => pingmarker::summary(message),
+            Self::ServerLink(message) => serverlink::summary(message),
+            Self::Inventory(message) => inventory::summary(message),
+            Self::Button(message) => button::summary(message),
+            Self::NickHider(message) => nickhider::summary(message),
+            Self::RichPresence(message) => richpresence::summary(message),
+            Self::Transfer(message) => transfer::summary(message),
+            Self::ColoredFire(message) => coloredfire::summary(message),
+            Self::HeightLimit(message) => heightlimit::summary(message),
+            Self::PayNow(message) => paynow::summary(message),
+            Self::Tebex(message) => tebex::summary(message),
+            Self::TntCountdown(message) => tntcountdown::summary(message),
+            Self::TotemCounter(message) => totemcounter::summary(message),
+            Self::Vignette(message) => vignette::summary(message),
+            Self::Unsupported(name) => format!("unsupported type={name}"),
+        }
+    }
+
+    /// Decode one module message body by its full protobuf name; `None` for unknown names.
+    pub fn decode_body(name: &str, body: &[u8]) -> Result<Option<Self>, ApolloError> {
+        if let Some(message) = hologram::decode_body(name, body)? {
+            return Ok(Some(Self::Hologram(message)));
+        }
+        if let Some(message) = marker::decode_body(name, body)? {
+            return Ok(Some(Self::Marker(message)));
+        }
+        if let Some(message) = nametag::decode_body(name, body)? {
+            return Ok(Some(Self::Nametag(message)));
+        }
+        if let Some(message) = glow::decode_body(name, body)? {
+            return Ok(Some(Self::Glow(message)));
+        }
+        if let Some(message) = limb::decode_body(name, body)? {
+            return Ok(Some(Self::Limb(message)));
+        }
+        if let Some(message) = entity::decode_body(name, body)? {
+            return Ok(Some(Self::Entity(message)));
+        }
+        if let Some(message) = modsetting::decode_body(name, body)? {
+            return Ok(Some(Self::ModSetting(message)));
+        }
+        if let Some(message) = chat::decode_body(name, body)? {
+            return Ok(Some(Self::Chat(message)));
+        }
+        if let Some(message) = stopwatch::decode_body(name, body)? {
+            return Ok(Some(Self::Stopwatch(message)));
+        }
+        if let Some(message) = pingmarker::decode_body(name, body)? {
+            return Ok(Some(Self::PingMarker(message)));
+        }
+        if let Some(message) = serverlink::decode_body(name, body)? {
+            return Ok(Some(Self::ServerLink(message)));
+        }
+        if let Some(message) = inventory::decode_body(name, body)? {
+            return Ok(Some(Self::Inventory(message)));
+        }
+        if let Some(message) = button::decode_body(name, body)? {
+            return Ok(Some(Self::Button(message)));
+        }
+        if let Some(message) = nickhider::decode_body(name, body)? {
+            return Ok(Some(Self::NickHider(message)));
+        }
+        if let Some(message) = richpresence::decode_body(name, body)? {
+            return Ok(Some(Self::RichPresence(message)));
+        }
+        if let Some(message) = transfer::decode_body(name, body)? {
+            return Ok(Some(Self::Transfer(message)));
+        }
+        if let Some(message) = coloredfire::decode_body(name, body)? {
+            return Ok(Some(Self::ColoredFire(message)));
+        }
+        if let Some(message) = heightlimit::decode_body(name, body)? {
+            return Ok(Some(Self::HeightLimit(message)));
+        }
+        if let Some(message) = paynow::decode_body(name, body)? {
+            return Ok(Some(Self::PayNow(message)));
+        }
+        if let Some(message) = tebex::decode_body(name, body)? {
+            return Ok(Some(Self::Tebex(message)));
+        }
+        if let Some(message) = tntcountdown::decode_body(name, body)? {
+            return Ok(Some(Self::TntCountdown(message)));
+        }
+        if let Some(message) = totemcounter::decode_body(name, body)? {
+            return Ok(Some(Self::TotemCounter(message)));
+        }
+        if let Some(message) = vignette::decode_body(name, body)? {
+            return Ok(Some(Self::Vignette(message)));
+        }
+        Ok(None)
+    }
+
+    /// Encode back to `(full protobuf name, body)`.
+    pub fn encode_body(&self) -> (&str, Vec<u8>) {
+        match self {
+            Self::Hologram(message) => hologram::encode_body(message),
+            Self::Marker(message) => marker::encode_body(message),
+            Self::Nametag(message) => nametag::encode_body(message),
+            Self::Glow(message) => glow::encode_body(message),
+            Self::Limb(message) => limb::encode_body(message),
+            Self::Entity(message) => entity::encode_body(message),
+            Self::ModSetting(message) => modsetting::encode_body(message),
+            Self::Chat(message) => chat::encode_body(message),
+            Self::Stopwatch(message) => stopwatch::encode_body(message),
+            Self::PingMarker(message) => pingmarker::encode_body(message),
+            Self::ServerLink(message) => serverlink::encode_body(message),
+            Self::Inventory(message) => inventory::encode_body(message),
+            Self::Button(message) => button::encode_body(message),
+            Self::NickHider(message) => nickhider::encode_body(message),
+            Self::RichPresence(message) => richpresence::encode_body(message),
+            Self::Transfer(message) => transfer::encode_body(message),
+            Self::ColoredFire(message) => coloredfire::encode_body(message),
+            Self::HeightLimit(message) => heightlimit::encode_body(message),
+            Self::PayNow(message) => paynow::encode_body(message),
+            Self::Tebex(message) => tebex::encode_body(message),
+            Self::TntCountdown(message) => tntcountdown::encode_body(message),
+            Self::TotemCounter(message) => totemcounter::encode_body(message),
+            Self::Vignette(message) => vignette::encode_body(message),
+            Self::Unsupported(name) => (name.as_str(), Vec::new()),
+        }
+    }
+}
+
+/// Decode a plugin payload with the module surface: every message family covered by
+/// [`ApolloModuleMessage`], with unknown types kept as
+/// [`ApolloModuleMessage::Unsupported`].
+pub fn decode_any_module(payload: &[u8]) -> Result<ApolloModuleMessage, ApolloError> {
+    let (type_url, value) = parse_any_envelope(payload)?;
+    let name = short_type_name(&type_url);
+    match ApolloModuleMessage::decode_body(name, value)? {
+        Some(message) => Ok(message),
+        None => Ok(ApolloModuleMessage::Unsupported(name.to_string())),
+    }
+}
+
+/// Encode any [`ApolloModuleMessage`] as a `google.protobuf.Any` plugin payload.
+/// `None` for [`ApolloModuleMessage::Unsupported`] (the raw body is not retained).
+pub fn encode_any_module(message: &ApolloModuleMessage) -> Option<Vec<u8>> {
+    match message {
+        ApolloModuleMessage::Unsupported(_) => None,
+        other => {
+            let (name, body) = other.encode_body();
+            Some(encode_any_envelope(name, &body))
+        }
+    }
+}
+
 /// Live server-provided waypoints from Apollo, keyed by display name, in arrival order.
 ///
 /// `DisplayWaypoint` inserts or replaces by name; `Show`/`Hide` toggle `hidden`; `Remove`
@@ -1398,6 +1819,38 @@ mod tests {
         assert_eq!(wp.location.y, 0);
         assert!(!wp.show_beam);
         assert_eq!(wp.style, None);
+    }
+
+    #[test]
+    fn module_dispatch_round_trips_and_keeps_unknown_types() {
+        let message = ApolloModuleMessage::Hologram(hologram::HologramMessage::Display(
+            DisplayHologram {
+                id: "holo".to_string(),
+                show_shadow: true,
+                adventure_json_lines: vec!["{\"text\":\"line\"}".to_string()],
+                ..Default::default()
+            },
+        ));
+        let bytes = encode_any_module(&message).expect("encodes");
+        assert_eq!(decode_any_module(&bytes).unwrap(), message);
+        assert_eq!(message.type_name(), DISPLAY_HOLOGRAM_TYPE);
+        assert!(message.summary().contains("holo"));
+
+        let unknown = encode_any_envelope("lunarclient.apollo.future.v1.NewMessage", &[]);
+        let decoded = decode_any_module(&unknown).unwrap();
+        assert_eq!(
+            decoded,
+            ApolloModuleMessage::Unsupported(
+                "lunarclient.apollo.future.v1.NewMessage".to_string()
+            )
+        );
+        assert!(encode_any_module(&decoded).is_none());
+        assert_eq!(decode_any_module(&[]), Err(ApolloError::MissingTypeUrl));
+        // The older surfaces keep reporting the new families as Unsupported.
+        assert_eq!(
+            decode_any_ext(&bytes).unwrap(),
+            ApolloAnyMessage::Unsupported(DISPLAY_HOLOGRAM_TYPE.to_string())
+        );
     }
 
     #[test]

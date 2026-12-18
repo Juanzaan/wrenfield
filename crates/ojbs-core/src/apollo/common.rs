@@ -714,6 +714,170 @@ pub fn encode_icon(icon: &Icon) -> Vec<u8> {
 }
 
 // ---------------------------------------------------------------------------------------------
+// lunarclient.apollo.common.v1.EntityId / TextPattern / Sound
+// ---------------------------------------------------------------------------------------------
+
+/// `lunarclient.apollo.common.v1.EntityId`: numeric entity id plus its optional UUID.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct EntityId {
+    pub entity_id: i32,
+    pub entity_uuid: Option<Uuid>,
+}
+
+pub fn decode_entity_id(bytes: &[u8]) -> Result<EntityId, ApolloError> {
+    guard_len(bytes)?;
+    let mut out = EntityId::default();
+    let mut r = Reader::new(bytes);
+    while let Some((field, wire)) = r.tag()? {
+        match field {
+            1 => {
+                expect_wire(field, wire, 0)?;
+                out.entity_id = r.int32()?;
+            }
+            2 => {
+                let body = read_message(&mut r, field, wire)?;
+                out.entity_uuid = Some(decode_uuid(body)?);
+            }
+            _ => r.skip(wire)?,
+        }
+    }
+    Ok(out)
+}
+
+pub fn encode_entity_id(entity: &EntityId) -> Vec<u8> {
+    let mut out = Vec::new();
+    if entity.entity_id != 0 {
+        put_int32(&mut out, 1, entity.entity_id);
+    }
+    if let Some(uuid) = &entity.entity_uuid {
+        put_message(&mut out, 2, &encode_uuid(uuid));
+    }
+    out
+}
+
+/// `TextPattern.pattern` oneof member; the last member on the wire wins.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TextPatternKind {
+    Regex(String),
+    Contains(String),
+    StartsWith(String),
+}
+
+/// `lunarclient.apollo.common.v1.TextPattern`: matched against plain text.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct TextPattern {
+    pub pattern: Option<TextPatternKind>,
+    pub case_sensitive: bool,
+}
+
+pub fn decode_text_pattern(bytes: &[u8]) -> Result<TextPattern, ApolloError> {
+    guard_len(bytes)?;
+    let mut out = TextPattern::default();
+    let mut r = Reader::new(bytes);
+    while let Some((field, wire)) = r.tag()? {
+        match field {
+            1 => {
+                expect_wire(field, wire, 2)?;
+                out.pattern = Some(TextPatternKind::Regex(r.string()?));
+            }
+            2 => {
+                expect_wire(field, wire, 2)?;
+                out.pattern = Some(TextPatternKind::Contains(r.string()?));
+            }
+            3 => {
+                expect_wire(field, wire, 2)?;
+                out.pattern = Some(TextPatternKind::StartsWith(r.string()?));
+            }
+            4 => {
+                expect_wire(field, wire, 0)?;
+                out.case_sensitive = r.varint()? != 0;
+            }
+            _ => r.skip(wire)?,
+        }
+    }
+    Ok(out)
+}
+
+pub fn encode_text_pattern(pattern: &TextPattern) -> Vec<u8> {
+    let mut out = Vec::new();
+    match &pattern.pattern {
+        Some(TextPatternKind::Regex(text)) => put_string_always(&mut out, 1, text),
+        Some(TextPatternKind::Contains(text)) => put_string_always(&mut out, 2, text),
+        Some(TextPatternKind::StartsWith(text)) => put_string_always(&mut out, 3, text),
+        None => {}
+    }
+    if pattern.case_sensitive {
+        super::put_bool(&mut out, 4, true);
+    }
+    out
+}
+
+/// `lunarclient.apollo.common.v1.SimpleResourceLocationSound`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct SimpleResourceLocationSound {
+    pub resource_location: String,
+}
+
+pub fn decode_simple_resource_location_sound(
+    bytes: &[u8],
+) -> Result<SimpleResourceLocationSound, ApolloError> {
+    guard_len(bytes)?;
+    let mut out = SimpleResourceLocationSound::default();
+    let mut r = Reader::new(bytes);
+    while let Some((field, wire)) = r.tag()? {
+        match field {
+            1 => {
+                expect_wire(field, wire, 2)?;
+                out.resource_location = r.string()?;
+            }
+            _ => r.skip(wire)?,
+        }
+    }
+    Ok(out)
+}
+
+pub fn encode_simple_resource_location_sound(sound: &SimpleResourceLocationSound) -> Vec<u8> {
+    let mut out = Vec::new();
+    put_string(&mut out, 1, &sound.resource_location);
+    out
+}
+
+/// `lunarclient.apollo.common.v1.Sound`; `contents` is a oneof with one member today.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Sound {
+    pub simple_resource_location: Option<SimpleResourceLocationSound>,
+}
+
+pub fn decode_sound(bytes: &[u8]) -> Result<Sound, ApolloError> {
+    guard_len(bytes)?;
+    let mut out = Sound::default();
+    let mut r = Reader::new(bytes);
+    while let Some((field, wire)) = r.tag()? {
+        match field {
+            1 => {
+                let body = read_message(&mut r, field, wire)?;
+                out.simple_resource_location = Some(decode_simple_resource_location_sound(body)?);
+            }
+            _ => r.skip(wire)?,
+        }
+    }
+    Ok(out)
+}
+
+pub fn encode_sound(sound: &Sound) -> Vec<u8> {
+    let mut out = Vec::new();
+    if let Some(simple) = &sound.simple_resource_location {
+        put_message(&mut out, 1, &encode_simple_resource_location_sound(simple));
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------------------------
 // google.protobuf.Value / Struct / ListValue
 // ---------------------------------------------------------------------------------------------
 
