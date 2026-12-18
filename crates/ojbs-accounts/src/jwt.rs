@@ -7,6 +7,8 @@
 use base64::Engine as _;
 use serde_json::Value;
 
+use crate::limits::MAX_JWT_BYTES;
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct TokenClaims {
     pub xuid: Option<String>,
@@ -19,6 +21,10 @@ pub struct TokenClaims {
 /// Decodes the payload segment of a JWT without verifying its signature.
 pub fn decode_payload(jwt: &str) -> Option<Value> {
     let token = jwt.trim();
+    // Access tokens are a couple of KiB; anything beyond the cap is not one.
+    if token.is_empty() || token.len() > MAX_JWT_BYTES {
+        return None;
+    }
     let mut parts = token.split('.');
     let _header = parts.next()?;
     let payload = parts.next()?;
@@ -101,42 +107,54 @@ pub fn format_iso8601(unix_secs: u64) -> String {
 
 /// Parses `YYYY-MM-DDTHH:MM:SS[.fff][Z|+HH:MM]` into Unix seconds.
 /// A missing zone designator is treated as UTC.
+///
+/// Every slice is taken with `str::get` so hostile multibyte input cannot panic,
+/// and the calendar date is round-tripped so impossible days (Feb 31) are rejected.
 pub fn parse_iso8601(text: &str) -> Option<u64> {
     let s = text.trim();
     if s.len() < 19 {
         return None;
     }
     let b = s.as_bytes();
-    if b[4] != b'-' || b[7] != b'-' || (b[10] != b'T' && b[10] != b't' && b[10] != b' ') || b[13] != b':' || b[16] != b':' {
+    if b.get(4) != Some(&b'-')
+        || b.get(7) != Some(&b'-')
+        || !matches!(b.get(10), Some(&b'T') | Some(&b't') | Some(&b' '))
+        || b.get(13) != Some(&b':')
+        || b.get(16) != Some(&b':')
+    {
         return None;
     }
-    let year: i64 = s[0..4].parse().ok()?;
-    let month: u32 = s[5..7].parse().ok()?;
-    let day: u32 = s[8..10].parse().ok()?;
-    let hour: u64 = s[11..13].parse().ok()?;
-    let minute: u64 = s[14..16].parse().ok()?;
-    let second: u64 = s[17..19].parse().ok()?;
+    let year: i64 = s.get(0..4)?.parse().ok()?;
+    let month: u32 = s.get(5..7)?.parse().ok()?;
+    let day: u32 = s.get(8..10)?.parse().ok()?;
+    let hour: u64 = s.get(11..13)?.parse().ok()?;
+    let minute: u64 = s.get(14..16)?.parse().ok()?;
+    let second: u64 = s.get(17..19)?.parse().ok()?;
     if !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 23 || minute > 59 || second > 60 {
         return None;
     }
-    let mut rest = &s[19..];
+    let days = days_from_civil(year, month, day);
+    if civil_from_days(days) != (year, month, day) {
+        return None;
+    }
+    let mut rest = s.get(19..)?;
     if let Some(after_dot) = rest.strip_prefix('.') {
         let digits = after_dot.bytes().take_while(|c| c.is_ascii_digit()).count();
         if digits == 0 {
             return None;
         }
-        rest = &after_dot[digits..];
+        rest = after_dot.get(digits..)?;
     }
     // Timezone suffix: Z, +HH:MM, -HH:MM, +HHMM.
     let offset_secs: i64 = if rest.is_empty() || rest == "Z" || rest == "z" {
         0
     } else if (rest.starts_with('+') || rest.starts_with('-')) && rest.len() >= 3 {
         let sign = if rest.starts_with('-') { -1 } else { 1 };
-        let tz = &rest[1..];
-        let (oh, om): (i64, i64) = if tz.len() >= 5 && tz.as_bytes()[2] == b':' {
-            (tz[0..2].parse().ok()?, tz[3..5].parse().ok()?)
+        let tz = rest.get(1..)?;
+        let (oh, om): (i64, i64) = if tz.len() >= 5 && tz.as_bytes().get(2) == Some(&b':') {
+            (tz.get(0..2)?.parse().ok()?, tz.get(3..5)?.parse().ok()?)
         } else if tz.len() >= 4 {
-            (tz[0..2].parse().ok()?, tz[2..4].parse().ok()?)
+            (tz.get(0..2)?.parse().ok()?, tz.get(2..4)?.parse().ok()?)
         } else {
             return None;
         };
@@ -147,7 +165,6 @@ pub fn parse_iso8601(text: &str) -> Option<u64> {
     } else {
         return None;
     };
-    let days = days_from_civil(year, month, day);
     let secs = days * 86_400 + (hour * 3600 + minute * 60 + second) as i64 - offset_secs;
     if secs < 0 {
         return None;
@@ -233,5 +250,41 @@ mod tests {
         assert_eq!(parse_iso8601("2026-12-17T25:00:00Z"), None);
         assert_eq!(parse_iso8601("2026-12-17T22:04:26+99:00"), None);
         assert_eq!(parse_iso8601("2026-12-17T22:04:26.abcZ"), None);
+    }
+
+    #[test]
+    fn iso8601_rejects_impossible_calendar_days() {
+        assert_eq!(parse_iso8601("2026-02-29T00:00:00Z"), None);
+        assert_eq!(parse_iso8601("2026-02-31T00:00:00Z"), None);
+        assert_eq!(parse_iso8601("2026-04-31T00:00:00Z"), None);
+        assert!(parse_iso8601("2024-02-29T00:00:00Z").is_some());
+    }
+
+    #[test]
+    fn iso8601_never_panics_on_multibyte_input() {
+        // Each string puts a multibyte char where a fixed-width field is sliced.
+        let cases = [
+            "2026-12-17T22:04:€9Z",
+            "202€-12-17T22:04:26Z",
+            "2026-12-17T22:04:2€Z",
+            "2026-12-17T22:04:26.€Z",
+            "2026-12-17T22:04:26+0€:00",
+            "2026-12-17T22:04:26+00:0€",
+            "€€€€-€€-€€T€€:€€:€€Z",
+        ];
+        for text in cases {
+            assert_eq!(parse_iso8601(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn oversized_jwts_are_not_decoded() {
+        let huge = format!(
+            "eyJhbGciOiJub25lIn0.{}",
+            "a".repeat(MAX_JWT_BYTES)
+        );
+        assert_eq!(decode_payload(&huge), None);
+        assert!(!looks_like_jwt(&huge));
+        assert_eq!(token_claims(&huge), None);
     }
 }

@@ -14,7 +14,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::auth::MinecraftProfile;
 use crate::jwt::{now_unix, token_claims};
+use crate::limits::MAX_STORE_BYTES;
 use crate::lunar::normalize_uuid;
+use crate::redact::{redact, redacted_secret};
+use crate::token::TokenSet;
 
 pub fn default_store_path() -> PathBuf {
     if let Ok(appdata) = std::env::var("APPDATA") {
@@ -60,6 +63,17 @@ impl StoredAccount {
     pub fn can_refresh(&self) -> bool {
         !self.refresh_token.trim().is_empty()
     }
+
+    /// This account's credentials as a validated bundle.
+    pub fn token_set(&self) -> TokenSet {
+        TokenSet {
+            access_token: self.access_token.clone(),
+            refresh_token: self.refresh_token.clone(),
+            expires_at: self.expires_at,
+            username: self.name.clone(),
+            uuid: self.uuid.clone(),
+        }
+    }
 }
 
 /// Redacts tokens so `{:?}` can never leak credentials into logs or panics.
@@ -71,8 +85,8 @@ impl fmt::Debug for StoredAccount {
             .field("uuid", &self.uuid)
             .field("label", &self.label)
             .field("source", &self.source)
-            .field("access_token", &format_args!("<{} chars>", self.access_token.len()))
-            .field("refresh_token", &format_args!("<{} chars>", self.refresh_token.len()))
+            .field("access_token", &redacted_secret(self.access_token.len()))
+            .field("refresh_token", &redacted_secret(self.refresh_token.len()))
             .field("expires_at", &self.expires_at)
             .finish()
     }
@@ -115,12 +129,37 @@ pub struct Upserted {
     pub created: bool,
 }
 
-#[derive(Debug)]
 pub enum StoreError {
     Io { path: PathBuf, source: io::Error },
     Parse { path: PathBuf, message: String },
     NotFound(String),
     Ambiguous(String, Vec<String>),
+}
+
+/// Redacts query/message text, which may contain a token pasted by mistake.
+impl fmt::Debug for StoreError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            StoreError::Io { path, source } => f
+                .debug_struct("Io")
+                .field("path", path)
+                .field("source", source)
+                .finish(),
+            StoreError::Parse { path, message } => f
+                .debug_struct("Parse")
+                .field("path", path)
+                .field("message", &redact(message))
+                .finish(),
+            StoreError::NotFound(query) => {
+                f.debug_tuple("NotFound").field(&redact(query)).finish()
+            }
+            StoreError::Ambiguous(query, candidates) => f
+                .debug_tuple("Ambiguous")
+                .field(&redact(query))
+                .field(candidates)
+                .finish(),
+        }
+    }
 }
 
 impl fmt::Display for StoreError {
@@ -130,10 +169,13 @@ impl fmt::Display for StoreError {
             StoreError::Parse { path, message } => {
                 write!(f, "{}: not a usable ojbs account store: {message}", path.display())
             }
-            StoreError::NotFound(query) => write!(f, "no stored account matches \"{query}\""),
+            StoreError::NotFound(query) => {
+                write!(f, "no stored account matches \"{}\"", redact(query))
+            }
             StoreError::Ambiguous(query, candidates) => write!(
                 f,
-                "\"{query}\" matches several stored accounts: {}",
+                "\"{}\" matches several stored accounts: {}",
+                redact(query),
                 candidates.join(", ")
             ),
         }
@@ -151,6 +193,16 @@ impl std::error::Error for StoreError {
 
 impl AccountStore {
     pub fn load(path: &Path) -> Result<Self, StoreError> {
+        let metadata = fs::metadata(path).map_err(|source| StoreError::Io {
+            path: path.to_path_buf(),
+            source,
+        })?;
+        if metadata.len() > MAX_STORE_BYTES as u64 {
+            return Err(StoreError::Parse {
+                path: path.to_path_buf(),
+                message: format!("file is larger than {MAX_STORE_BYTES} bytes"),
+            });
+        }
         let text = fs::read_to_string(path).map_err(|source| StoreError::Io {
             path: path.to_path_buf(),
             source,
@@ -165,6 +217,12 @@ impl AccountStore {
 
     pub fn from_json_str(text: &str) -> Result<Self, StoreError> {
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+        if text.len() > MAX_STORE_BYTES {
+            return Err(StoreError::Parse {
+                path: PathBuf::new(),
+                message: format!("file is larger than {MAX_STORE_BYTES} bytes"),
+            });
+        }
         let mut store: AccountStore = serde_json::from_str(text).map_err(|e| StoreError::Parse {
             path: PathBuf::new(),
             message: e.to_string(),
@@ -592,5 +650,37 @@ mod tests {
         assert!(!output.contains("super-secret-access"));
         assert!(!output.contains("super-secret-refresh"));
         assert!(output.contains("Alpha"));
+    }
+
+    #[test]
+    fn oversized_store_file_is_rejected_before_reading() {
+        let dir = TempDir::new("oversized");
+        let path = dir.path().join("accounts.json");
+        let file = fs::File::create(&path).unwrap();
+        file.set_len(MAX_STORE_BYTES as u64 + 1).unwrap();
+        drop(file);
+        assert!(matches!(AccountStore::load(&path), Err(StoreError::Parse { .. })));
+        assert!(matches!(
+            AccountStore::from_json_str(&"a".repeat(MAX_STORE_BYTES + 1)),
+            Err(StoreError::Parse { .. })
+        ));
+    }
+
+    #[test]
+    fn token_set_reflects_a_stored_account() {
+        let mut store = AccountStore::default();
+        let exp = 4_102_444_800;
+        let tokens = fake_jwt(exp);
+        store.upsert_profile(&profile("Alpha", "a125a7904a344c52be4ef104e3ea6d6e", &tokens, "r-1"), "main", "s");
+        let set = store.active().unwrap().token_set();
+        assert_eq!(set.access_token, tokens);
+        assert_eq!(set.refresh_token, "r-1");
+        assert_eq!(set.username, "Alpha");
+        assert_eq!(set.expires_at, Some(exp));
+        assert_eq!(set.validate_at(2_000_000_000), Ok(()));
+        assert_eq!(
+            set.canonical_uuid().unwrap(),
+            "a125a790-4a34-4c52-be4e-f104e3ea6d6e"
+        );
     }
 }

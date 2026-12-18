@@ -10,9 +10,15 @@
 //!   Minecraft services flows (implements the protocol; talks only to official hosts)
 //! - [`store`] — the ojbs account store (`%APPDATA%\ojbs\accounts.json`)
 //! - [`lunar`] — reader/writer for Lunar Client's `settings/game/accounts.json`
+//! - [`token`] — bounded, validated token bundles ([`token::TokenSet`])
+//! - [`redact`] — secret redaction for logs and `Debug` output
+
+mod limits;
 
 pub mod auth;
 pub mod cookie;
 pub mod jwt;
 pub mod lunar;
+pub mod redact;
 pub mod store;
+pub mod token;

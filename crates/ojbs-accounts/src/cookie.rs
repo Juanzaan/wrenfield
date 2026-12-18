@@ -13,6 +13,8 @@
 
 use std::fmt;
 
+use crate::redact::redacted_secret;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CredentialKind {
     RefreshToken,
@@ -34,7 +36,7 @@ impl CredentialKind {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Cookie {
     pub domain: String,
     pub path: String,
@@ -43,13 +45,26 @@ pub struct Cookie {
     pub value: String,
 }
 
+/// Redacts the cookie value: it is a session secret.
+impl fmt::Debug for Cookie {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Cookie")
+            .field("domain", &self.domain)
+            .field("path", &self.path)
+            .field("secure", &self.secure)
+            .field("name", &self.name)
+            .field("value", &redacted_secret(self.value.len()))
+            .finish()
+    }
+}
+
 impl Cookie {
     pub fn pair(&self) -> String {
         format!("{}={}", self.name, self.value)
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ParsedCredentials {
     pub kind: CredentialKind,
     /// Microsoft refresh token, either a bare token or embedded in a cookie jar.
@@ -58,6 +73,21 @@ pub struct ParsedCredentials {
     pub access_token: Option<String>,
     /// Session cookies (Netscape jar or cookie header), in input order.
     pub cookies: Vec<Cookie>,
+}
+
+/// Redacts embedded tokens and cookie values.
+impl fmt::Debug for ParsedCredentials {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let token = |value: &Option<String>| {
+            value.as_deref().map(|t| redacted_secret(t.len()))
+        };
+        f.debug_struct("ParsedCredentials")
+            .field("kind", &self.kind)
+            .field("refresh_token", &token(&self.refresh_token))
+            .field("access_token", &token(&self.access_token))
+            .field("cookies", &self.cookies)
+            .finish()
+    }
 }
 
 impl ParsedCredentials {
@@ -1029,5 +1059,20 @@ mod tests {
         assert_eq!(normalize_token(&format!("Alex: {JWT}")), JWT);
         // Dots in the prefix mean it is not a username (e.g. a token containing ':').
         assert_eq!(normalize_token("a.b:token"), "a.b:token");
+    }
+
+    #[test]
+    fn debug_output_redacts_tokens_and_cookie_values() {
+        let jar = format!(".login.live.com\tTRUE\t/\tTRUE\t0\tMSPAuth\tcookie-secret-value\n");
+        let creds = parse_text(&jar).unwrap();
+        let debug = format!("{creds:?}");
+        assert!(!debug.contains("cookie-secret-value"), "{debug}");
+        assert!(debug.contains("MSPAuth"));
+        assert!(debug.contains("redacted"));
+
+        let creds = parse_text(REFRESH).unwrap();
+        let debug = format!("{creds:?}");
+        assert!(!debug.contains(REFRESH), "{debug}");
+        assert!(debug.contains("redacted"));
     }
 }

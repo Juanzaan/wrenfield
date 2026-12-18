@@ -29,6 +29,9 @@ use serde_json::{Map, Value};
 
 use crate::auth::MinecraftProfile;
 use crate::jwt::{format_iso8601, parse_iso8601, token_claims};
+use crate::limits::{json_depth, MAX_JSON_DEPTH, MAX_STORE_BYTES};
+use crate::redact::{redact, redacted_secret};
+use crate::token::TokenSet;
 
 const BACKUP_SUFFIX: &str = ".ojbs.bak";
 const TEMP_SUFFIX: &str = ".ojbs.tmp";
@@ -47,7 +50,14 @@ pub fn accounts_path(lunar_dir: &Path) -> PathBuf {
 
 /// PIDs listed in `<lunar_dir>/running-instances.json` (empty when none/stale/unreadable).
 pub fn running_pids(lunar_dir: &Path) -> Vec<u32> {
-    let Ok(text) = fs::read_to_string(lunar_dir.join("running-instances.json")) else {
+    let path = lunar_dir.join("running-instances.json");
+    // The file is a tiny PID list; anything huge is not one, and read_to_string
+    // would allocate it whole.
+    match fs::metadata(&path) {
+        Ok(meta) if meta.len() <= MAX_STORE_BYTES as u64 => {}
+        _ => return Vec::new(),
+    }
+    let Ok(text) = fs::read_to_string(&path) else {
         return Vec::new();
     };
     let text = text.trim_start_matches('\u{feff}');
@@ -60,7 +70,7 @@ pub fn running_pids(lunar_dir: &Path) -> Vec<u32> {
         .collect()
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct LunarAccount {
     pub local_id: String,
     pub username: String,
@@ -75,6 +85,23 @@ pub struct LunarAccount {
     /// ISO-8601 UTC timestamp, e.g. `2026-12-17T22:04:26.000Z`.
     pub access_token_expires_at: Option<String>,
     pub refresh_token: String,
+}
+
+/// Redacts both tokens so `{:?}` can never leak credentials into logs.
+impl fmt::Debug for LunarAccount {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LunarAccount")
+            .field("local_id", &self.local_id)
+            .field("username", &self.username)
+            .field("account_type", &self.account_type)
+            .field("remote_id", &self.remote_id)
+            .field("profile_id", &self.profile_id)
+            .field("profile_name", &self.profile_name)
+            .field("access_token", &redacted_secret(self.access_token.len()))
+            .field("access_token_expires_at", &self.access_token_expires_at)
+            .field("refresh_token", &redacted_secret(self.refresh_token.len()))
+            .finish()
+    }
 }
 
 impl LunarAccount {
@@ -111,6 +138,18 @@ impl LunarAccount {
     pub fn expiry_unix(&self) -> Option<u64> {
         self.access_token_expires_at.as_deref().and_then(parse_iso8601)
     }
+
+    /// This account's credentials as a validated bundle (expiry from the stored
+    /// timestamp or, failing that, the access token's JWT claim).
+    pub fn token_set(&self) -> TokenSet {
+        TokenSet {
+            access_token: self.access_token.clone(),
+            refresh_token: self.refresh_token.clone(),
+            expires_at: self.expiry_unix(),
+            username: self.display_name().to_string(),
+            uuid: self.profile_id.clone(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -120,13 +159,41 @@ pub struct UpsertOutcome {
     pub created: bool,
 }
 
-#[derive(Debug)]
 pub enum LunarError {
     Io { path: PathBuf, source: io::Error },
     Parse { path: PathBuf, message: String },
     NotFound(String),
     Ambiguous(String, Vec<String>),
     Invalid(String),
+}
+
+/// Redacts query/message text, which may contain a token pasted by mistake.
+impl fmt::Debug for LunarError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            LunarError::Io { path, source } => f
+                .debug_struct("Io")
+                .field("path", path)
+                .field("source", source)
+                .finish(),
+            LunarError::Parse { path, message } => f
+                .debug_struct("Parse")
+                .field("path", path)
+                .field("message", &redact(message))
+                .finish(),
+            LunarError::NotFound(query) => {
+                f.debug_tuple("NotFound").field(&redact(query)).finish()
+            }
+            LunarError::Ambiguous(query, candidates) => f
+                .debug_tuple("Ambiguous")
+                .field(&redact(query))
+                .field(candidates)
+                .finish(),
+            LunarError::Invalid(message) => {
+                f.debug_tuple("Invalid").field(&redact(message)).finish()
+            }
+        }
+    }
 }
 
 impl fmt::Display for LunarError {
@@ -136,13 +203,16 @@ impl fmt::Display for LunarError {
             LunarError::Parse { path, message } => {
                 write!(f, "{}: not a usable Lunar accounts file: {message}", path.display())
             }
-            LunarError::NotFound(query) => write!(f, "no Lunar account matches \"{query}\""),
+            LunarError::NotFound(query) => {
+                write!(f, "no Lunar account matches \"{}\"", redact(query))
+            }
             LunarError::Ambiguous(query, candidates) => write!(
                 f,
-                "\"{query}\" matches several Lunar accounts: {}",
+                "\"{}\" matches several Lunar accounts: {}",
+                redact(query),
                 candidates.join(", ")
             ),
-            LunarError::Invalid(message) => write!(f, "{message}"),
+            LunarError::Invalid(message) => write!(f, "{}", redact(message)),
         }
     }
 }
@@ -156,6 +226,31 @@ impl std::error::Error for LunarError {
     }
 }
 
+/// Shape and depth guards for a loaded Lunar file.
+fn check_root(path: &Path, root: &Value) -> Result<(), LunarError> {
+    if !root.is_object() {
+        return Err(LunarError::Parse {
+            path: path.to_path_buf(),
+            message: "top-level JSON value is not an object".to_string(),
+        });
+    }
+    if json_depth(root) > MAX_JSON_DEPTH {
+        return Err(LunarError::Parse {
+            path: path.to_path_buf(),
+            message: format!("JSON nested deeper than {MAX_JSON_DEPTH} levels"),
+        });
+    }
+    if let Some(accounts) = root.get("accounts") {
+        if !accounts.is_object() {
+            return Err(LunarError::Parse {
+                path: path.to_path_buf(),
+                message: "\"accounts\" is not an object".to_string(),
+            });
+        }
+    }
+    Ok(())
+}
+
 pub struct LunarStore {
     path: PathBuf,
     root: Value,
@@ -164,6 +259,16 @@ pub struct LunarStore {
 impl LunarStore {
     pub fn load(path: impl Into<PathBuf>) -> Result<Self, LunarError> {
         let path = path.into();
+        let metadata = fs::metadata(&path).map_err(|source| LunarError::Io {
+            path: path.clone(),
+            source,
+        })?;
+        if metadata.len() > MAX_STORE_BYTES as u64 {
+            return Err(LunarError::Parse {
+                path,
+                message: format!("file is larger than {MAX_STORE_BYTES} bytes"),
+            });
+        }
         let text = fs::read_to_string(&path).map_err(|source| LunarError::Io {
             path: path.clone(),
             source,
@@ -173,32 +278,14 @@ impl LunarStore {
             path: path.clone(),
             message: e.to_string(),
         })?;
-        if !root.is_object() {
-            return Err(LunarError::Parse {
-                path,
-                message: "top-level JSON value is not an object".to_string(),
-            });
-        }
-        if let Some(accounts) = root.get("accounts") {
-            if !accounts.is_object() {
-                return Err(LunarError::Parse {
-                    path,
-                    message: "\"accounts\" is not an object".to_string(),
-                });
-            }
-        }
+        check_root(&path, &root)?;
         Ok(Self { path, root })
     }
 
     /// Builds a store from an in-memory JSON value (tests / previews).
     pub fn from_value(path: impl Into<PathBuf>, root: Value) -> Result<Self, LunarError> {
         let path = path.into();
-        if !root.is_object() {
-            return Err(LunarError::Parse {
-                path,
-                message: "top-level JSON value is not an object".to_string(),
-            });
-        }
+        check_root(&path, &root)?;
         Ok(Self { path, root })
     }
 
@@ -1004,5 +1091,54 @@ mod tests {
             accounts_path(Path::new("C:/Users/x/.lunarclient")),
             Path::new("C:/Users/x/.lunarclient/settings/game/accounts.json")
         );
+    }
+
+    #[test]
+    fn rejects_oversized_and_deeply_nested_files() {
+        let dir = TempDir::new("limits");
+        let path = dir.path().join("accounts.json");
+        // Sparse file: instant on NTFS, rejected from metadata before it is read.
+        let file = fs::File::create(&path).unwrap();
+        file.set_len(MAX_STORE_BYTES as u64 + 1).unwrap();
+        drop(file);
+        assert!(matches!(LunarStore::load(&path), Err(LunarError::Parse { .. })));
+
+        let mut nested = json!(1);
+        for _ in 0..(MAX_JSON_DEPTH + 1) {
+            nested = json!({ "x": nested });
+        }
+        let root = json!({ "accounts": {}, "extra": nested });
+        assert!(matches!(
+            LunarStore::from_value("memory.json", root),
+            Err(LunarError::Parse { .. })
+        ));
+    }
+
+    #[test]
+    fn debug_output_redacts_tokens() {
+        let store = LunarStore::from_value("memory.json", sample_root()).unwrap();
+        let alpha = store.resolve("Alpha").unwrap();
+        let debug = format!("{alpha:?}");
+        assert!(!debug.contains("old-token-a"), "{debug}");
+        assert!(!debug.contains("M.C_old_refresh_a"), "{debug}");
+        assert!(debug.contains("Alpha"));
+
+        let err = LunarError::NotFound("M.C_some_token_pasted_by_mistake".to_string());
+        let debug = format!("{err:?}");
+        let display = err.to_string();
+        assert!(!debug.contains("M.C_some_token_pasted_by_mistake"), "{debug}");
+        assert!(!display.contains("M.C_some_token_pasted_by_mistake"), "{display}");
+    }
+
+    #[test]
+    fn token_set_validates_a_lunar_account() {
+        let store = LunarStore::from_value("memory.json", sample_root()).unwrap();
+        let alpha = store.resolve("Alpha").unwrap();
+        let set = alpha.token_set();
+        assert_eq!(set.access_token, "old-token-a");
+        assert_eq!(set.refresh_token, "M.C_old_refresh_a");
+        assert_eq!(set.username, "Alpha");
+        // The sample expiry is in the past only relative to a future clock; validate structurally.
+        assert!(matches!(set.canonical_uuid(), Ok(uuid) if uuid == "a125a790-4a34-4c52-be4e-f104e3ea6d6e"));
     }
 }
