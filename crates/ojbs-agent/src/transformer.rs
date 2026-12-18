@@ -13,6 +13,8 @@
 //! | [`MAX_CLASS_BYTES`] | 64 MiB | matches `ojbs-decomp`'s parser limit; real classes are kilobytes |
 //! | [`MAX_OUT_BYTES`] | 64 MiB | a rule cannot expand a class past what the next stage will parse |
 //! | [`MAX_TRANSFORMS_PER_CLASS`] | 4 | one class gets a few patches, never an unbounded chain |
+//! | [`MAX_PATCHES_PER_METHOD`] | 32 | one method gets a few body edits, never an unbounded chain |
+//! | [`MAX_INSERT_BYTES`] | 4096 | inserted code is a hook, not a rewrite |
 //!
 //! Every rule runs on bytes that were already bounded, and its output is checked before the
 //! next rule sees it. A rule that fails aborts the whole transform for that class: the hook
@@ -66,21 +68,36 @@
 //!    common in-game tweaks (swap a call, redirect a branch target, add a straight-line call
 //!    at a method entry) without implementing the verifier.
 //!
-//! This unit stops at locating the `Code` attribute. [`MethodEdit`] finds a method by name and
-//! descriptor and reports the attribute's offset/length plus the bytecode array's
-//! offset/length, which is the anchor both approaches need. It does not rewrite bodies.
+//! [`MethodEdit`] finds a method by name and descriptor and reports the attribute's
+//! offset/length plus the bytecode array's offset/length. [`MethodPatcher`] builds on it with
+//! the frame-preserving subset:
+//!
+//! - [`MethodPatcher::replace_instruction`] swaps one instruction for one of the same encoded
+//!   length and stack effect (no offset moves, no branch target changes);
+//! - [`MethodPatcher::redirect_invocation`] retargets an invoke by rewriting its
+//!   constant-pool reference (or appending one), with an identical descriptor;
+//! - [`MethodPatcher::insert_before_frame`] inserts straight-line, stack-neutral code at an
+//!   existing `StackMapTable` frame boundary and re-encodes every relative offset after it.
+//!
+//! Every edit re-encodes the `Code` attribute (lengths, `max_stack`/`max_locals` from a
+//! depth analysis), then re-parses the whole class with `ojbs-decomp` and runs
+//! [`verify_body`]: branch/switch targets and exception endpoints must be instruction
+//! starts, stack map frames must be strictly increasing and on instruction starts. An edit
+//! that fails any check is dropped and the bytes are returned unchanged.
 //!
 //! # JVM smoke test
 //!
 //! The offline test suite parses real helper classes and re-validates every transformed class
 //! with `ojbs-decomp`. It cannot prove that a JVM's verifier accepts the bytes: that needs a
 //! running JVM with `-agentpath:ojbs_agent.dll` against 1.8.9, which is not available in this
-//! unit-test environment. The parser round-trip is the strongest check that can run here.
+//! unit-test environment. The parser round-trip plus the structural pass is the strongest
+//! check that can run here.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::sync::Mutex;
 
+use ojbs_decomp::bytecode::{self, Insn, Operand};
 use ojbs_decomp::classfile::{ClassFile, ConstantPool, CpEntry};
 
 // ---------------------------------------------------------------- caps
@@ -125,6 +142,16 @@ pub enum TransformError {
     StringTooLong { len: usize },
     /// A configured rule name has no built-in implementation.
     UnknownRule { name: String },
+    /// The named method does not exist in the class (or has no `Code` attribute).
+    MethodNotFound { method: String },
+    /// A body patch was rejected before it touched the bytes.
+    PatchRejected { reason: String },
+    /// One method already received [`MAX_PATCHES_PER_METHOD`] edits.
+    TooManyPatches { limit: usize },
+    /// One method body would grow past [`MAX_INSERT_BYTES`].
+    InsertTooLarge { len: usize, limit: usize },
+    /// The patched class did not survive the structural verification pass.
+    VerifyFailed { reason: String },
 }
 
 impl TransformError {
@@ -140,6 +167,11 @@ impl TransformError {
             TransformError::ConstantPoolFull => "constant-pool-full",
             TransformError::StringTooLong { .. } => "string-too-long",
             TransformError::UnknownRule { .. } => "unknown-rule",
+            TransformError::MethodNotFound { .. } => "method-not-found",
+            TransformError::PatchRejected { .. } => "patch-rejected",
+            TransformError::TooManyPatches { .. } => "too-many-patches",
+            TransformError::InsertTooLarge { .. } => "insert-too-large",
+            TransformError::VerifyFailed { .. } => "verify-failed",
         }
     }
 }
@@ -173,8 +205,21 @@ impl fmt::Display for TransformError {
             ),
             TransformError::UnknownRule { name } => write!(
                 f,
-                "unknown transform rule {name:?} (known: noop, string:<from>=><to>)"
+                "unknown transform rule {name:?} (known: noop, string:<from>=><to>, redirect:<class>#<method><desc>=<class>#<method><desc>)"
             ),
+            TransformError::MethodNotFound { method } => {
+                write!(f, "method {method} not found (or has no Code attribute)")
+            }
+            TransformError::PatchRejected { reason } => write!(f, "patch rejected: {reason}"),
+            TransformError::TooManyPatches { limit } => {
+                write!(f, "method already received {limit} patches")
+            }
+            TransformError::InsertTooLarge { len, limit } => {
+                write!(f, "insertion would grow the method to {len} extra bytes, limit is {limit}")
+            }
+            TransformError::VerifyFailed { reason } => {
+                write!(f, "patched class failed verification: {reason}")
+            }
         }
     }
 }
@@ -183,6 +228,18 @@ impl std::error::Error for TransformError {}
 
 fn malformed(reason: impl fmt::Display) -> TransformError {
     TransformError::MalformedClass {
+        reason: reason.to_string(),
+    }
+}
+
+fn rejected(reason: impl fmt::Display) -> TransformError {
+    TransformError::PatchRejected {
+        reason: reason.to_string(),
+    }
+}
+
+fn verify_failed(reason: impl fmt::Display) -> TransformError {
+    TransformError::VerifyFailed {
         reason: reason.to_string(),
     }
 }
@@ -786,6 +843,88 @@ fn find_utf8(pool: &ConstantPool, raw: &RawPool, value: &str) -> Option<u16> {
         .map(|entry| entry.index)
 }
 
+// ---------------------------------------------------------------- redirect rule
+
+/// Redirects a class's invocations of one of its own methods to another method.
+///
+/// Config spec: `redirect=<class>#<method><descriptor>=<to-class>#<method><descriptor>`.
+/// The rule matches exactly the class named on the left (internal name, dots
+/// normalized) and rewrites every invocation of the left method found in any of
+/// that class's methods, so a helper called from several places is redirected at
+/// once. Both descriptors must be identical: the operand stack shape at the call
+/// site cannot change, which is what keeps the `StackMapTable` valid. Each method
+/// body is edited by [`MethodPatcher::redirect_invocation`] under its normal caps;
+/// a failure leaves the whole rule without effect (the pipeline keeps the original
+/// class and logs once).
+#[derive(Debug, Clone)]
+pub struct RedirectRule {
+    name: String,
+    from: MethodRef,
+    to: MethodRef,
+}
+
+impl RedirectRule {
+    pub fn new(from: MethodRef, to: MethodRef) -> Self {
+        let name = format!("redirect:{from}={to}");
+        Self { name, from, to }
+    }
+
+}
+
+impl TransformRule for RedirectRule {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn matches(&self, class: &ClassInfo) -> bool {
+        class.internal_name == self.from.class
+    }
+
+    fn transform(&self, bytes: &[u8]) -> Result<Vec<u8>, TransformError> {
+        let class = ClassFile::parse(bytes).map_err(malformed)?;
+        let own = class.internal_name();
+        // Every method that invokes `from`, with the pool resolved once.
+        let mut targets: Vec<(String, String)> = Vec::new();
+        for method in &class.methods {
+            let Some(code) = &method.code else {
+                continue;
+            };
+            let hit = code.instructions.iter().any(|insn| {
+                let Some(index) = invoke_operand_index(insn) else {
+                    return false;
+                };
+                let Some((class_name, name, descriptor, kind)) = class.pool.member_ref(index)
+                else {
+                    return false;
+                };
+                kind != "field"
+                    && class_name == self.from.class
+                    && name == self.from.name
+                    && descriptor == self.from.descriptor
+            });
+            if hit {
+                targets.push((method.name.clone(), method.descriptor.clone()));
+            }
+        }
+        // No call site is a miss, not a failure.
+        if targets.is_empty() {
+            return Ok(bytes.to_vec());
+        }
+        let mut current = bytes.to_vec();
+        for (name, descriptor) in targets {
+            let method = MethodRef {
+                class: own.clone(),
+                name,
+                descriptor,
+            };
+            let mut patcher = MethodPatcher::new(&current, method)?;
+            patcher.redirect_invocation(&self.from, &self.to)?;
+            current = patcher.finish();
+        }
+        Ok(current)
+    }
+}
+
 // ---------------------------------------------------------------- modified UTF-8
 
 /// Encodes a Rust string as JVM "modified UTF-8": NUL is `C0 80`, and supplementary
@@ -996,6 +1135,8 @@ fn read_u4(bytes: &[u8], at: usize) -> Result<u32, TransformError> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MethodEdit {
     pub method_index: u16,
+    /// Method access flags, as in the class file (needed to know whether slot 0 is `this`).
+    pub access_flags: u16,
     pub attribute_offset: usize,
     pub attribute_length: u32,
     pub body_offset: usize,
@@ -1040,7 +1181,7 @@ impl MethodEdit {
         let method_count = cursor.u2()? as usize;
         let mut found: Option<Self> = None;
         for method_index in 0..method_count {
-            cursor.u2()?; // access_flags
+            let access_flags = cursor.u2()?;
             let name_index = cursor.u2()?;
             let descriptor_index = cursor.u2()?;
             let is_target = class.pool.utf8(name_index) == Some(name)
@@ -1081,6 +1222,7 @@ impl MethodEdit {
                     }
                     found = Some(Self {
                         method_index: method_index as u16,
+                        access_flags,
                         attribute_offset,
                         attribute_length: attribute_length_u32,
                         body_offset,
@@ -1116,13 +1258,2186 @@ fn skip_attributes(cursor: &mut Cursor<'_>) -> Result<(), TransformError> {
     Ok(())
 }
 
+fn read_u2(bytes: &[u8], at: usize) -> Result<u16, TransformError> {
+    let slice = bytes
+        .get(at..at + 2)
+        .ok_or_else(|| malformed(format!("missing u2 at offset {at}")))?;
+    Ok(u16::from_be_bytes([slice[0], slice[1]]))
+}
+
+fn write_u2(bytes: &mut [u8], at: usize, value: u16) {
+    bytes[at..at + 2].copy_from_slice(&value.to_be_bytes());
+}
+
+fn write_u4(bytes: &mut [u8], at: usize, value: u32) {
+    bytes[at..at + 4].copy_from_slice(&value.to_be_bytes());
+}
+
+fn add_u16(base: usize, delta: usize) -> Result<u16, TransformError> {
+    u16::try_from(base + delta).map_err(|_| rejected(format!("offset {} does not fit u2", base + delta)))
+}
+
+// ---------------------------------------------------------------- method references
+
+/// A symbolic method reference: internal class name, method name, descriptor.
+///
+/// The text form is `<class>#<method><descriptor>`, e.g.
+/// `net/minecraft/client/Minecraft#getMinecraft()Lnet/minecraft/client/Minecraft;`.
+/// Dotted class names are normalized to the JVM's slash form.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct MethodRef {
+    pub class: String,
+    pub name: String,
+    pub descriptor: String,
+}
+
+impl MethodRef {
+    pub fn new(
+        class: impl Into<String>,
+        name: impl Into<String>,
+        descriptor: impl Into<String>,
+    ) -> Result<Self, TransformError> {
+        let class = class.into().trim().replace('.', "/");
+        let name = name.into();
+        let descriptor = descriptor.into();
+        if !is_internal_class_name(&class) {
+            return Err(rejected(format!("invalid class name {class:?}")));
+        }
+        if !is_member_name(&name) {
+            return Err(rejected(format!("invalid method name {name:?}")));
+        }
+        if !is_method_descriptor(&descriptor) {
+            return Err(rejected(format!("invalid method descriptor {descriptor:?}")));
+        }
+        Ok(Self {
+            class,
+            name,
+            descriptor,
+        })
+    }
+
+    /// Parses the config form `<class>#<method><descriptor>`.
+    pub fn parse(spec: &str) -> Result<Self, TransformError> {
+        let spec = spec.trim();
+        let (class, rest) = spec.split_once('#').ok_or_else(|| {
+            rejected(format!("expected <class>#<method><descriptor>, got {spec:?}"))
+        })?;
+        let open = rest.find('(').ok_or_else(|| {
+            rejected(format!(
+                "expected <method><descriptor> after '#', got {rest:?}"
+            ))
+        })?;
+        Self::new(class, &rest[..open], &rest[open..])
+    }
+}
+
+impl fmt::Display for MethodRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}#{}{}", self.class, self.name, self.descriptor)
+    }
+}
+
+fn is_internal_class_name(value: &str) -> bool {
+    !value.is_empty()
+        && !value.starts_with('/')
+        && !value.ends_with('/')
+        && !value.contains("//")
+        && value.bytes().all(|b| {
+            !matches!(b, b'.' | b';' | b'[' | b'(' | b')' | b'<' | b'>' | b' ' | 0)
+        })
+}
+
+fn is_member_name(value: &str) -> bool {
+    !value.is_empty()
+        && !value.contains(['(', ')', '[', ';', '/', '.'])
+        && !value.bytes().any(|b| b <= b' ' || b == 0)
+}
+
+/// Parses one field type at `at`, advancing past it. False on anything invalid.
+fn parse_field_type(desc: &[u8], at: &mut usize) -> bool {
+    let Some(&first) = desc.get(*at) else {
+        return false;
+    };
+    match first {
+        b'B' | b'C' | b'D' | b'F' | b'I' | b'J' | b'S' | b'Z' => {
+            *at += 1;
+            true
+        }
+        b'L' => {
+            let Some(end) = desc[*at..].iter().position(|&b| b == b';') else {
+                return false;
+            };
+            if end < 2 {
+                return false;
+            }
+            *at += end + 1;
+            true
+        }
+        b'[' => {
+            let mut dims = 0usize;
+            while desc.get(*at) == Some(&b'[') {
+                *at += 1;
+                dims += 1;
+            }
+            dims <= 255 && parse_field_type(desc, at)
+        }
+        _ => false,
+    }
+}
+
+fn is_method_descriptor(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    if bytes.first() != Some(&b'(') {
+        return false;
+    }
+    let mut at = 1usize;
+    loop {
+        match bytes.get(at) {
+            Some(b')') => {
+                at += 1;
+                break;
+            }
+            Some(_) => {
+                if !parse_field_type(bytes, &mut at) {
+                    return false;
+                }
+            }
+            None => return false,
+        }
+    }
+    if bytes.get(at) == Some(&b'V') {
+        return at + 1 == bytes.len();
+    }
+    parse_field_type(bytes, &mut at) && at == bytes.len()
+}
+
+/// Operand-stack slots of one field type: `J`/`D` are 2, everything else 1.
+fn field_slots(desc: &str) -> Option<u16> {
+    match desc.as_bytes().first()? {
+        b'J' | b'D' => Some(2),
+        b'B' | b'C' | b'F' | b'I' | b'S' | b'Z' | b'L' | b'[' => Some(1),
+        _ => None,
+    }
+}
+
+fn method_param_slots(desc: &str) -> Option<u16> {
+    let bytes = desc.as_bytes();
+    if bytes.first() != Some(&b'(') {
+        return None;
+    }
+    let mut at = 1usize;
+    let mut slots = 0u16;
+    loop {
+        match *bytes.get(at)? {
+            b')' => return Some(slots),
+            _ => {
+                let start = at;
+                if !parse_field_type(bytes, &mut at) {
+                    return None;
+                }
+                slots = slots.checked_add(if matches!(bytes[start], b'J' | b'D') {
+                    2
+                } else {
+                    1
+                })?;
+            }
+        }
+    }
+}
+
+fn method_return_slots(desc: &str) -> Option<u16> {
+    let close = desc.rfind(')')?;
+    let ret = &desc[close + 1..];
+    if ret == "V" {
+        return Some(0);
+    }
+    let mut at = 0usize;
+    if !parse_field_type(ret.as_bytes(), &mut at) || at != ret.len() {
+        return None;
+    }
+    field_slots(ret)
+}
+
+// ---------------------------------------------------------------- code attribute
+
+/// One exception-table entry, offsets absolute in the bytecode array.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct RawException {
+    start_pc: u16,
+    end_pc: u16,
+    handler_pc: u16,
+    catch_type: u16,
+}
+
+/// One attribute nested inside `Code` (LineNumberTable, StackMapTable, ...).
+#[derive(Debug, Clone)]
+struct RawCodeAttribute {
+    name_index: u16,
+    body: Vec<u8>,
+}
+
+/// The `Code` attribute of one method, decoded far enough to edit and re-encode.
+///
+/// Offsets are absolute in the enclosing class file; `code` is the bytecode array
+/// itself. Nested attributes keep their raw bodies except the ones the patcher
+/// rewrites (`LineNumberTable`, `LocalVariableTable`, `LocalVariableTypeTable`,
+/// `StackMapTable`).
+#[derive(Debug, Clone)]
+struct CodeAttribute {
+    max_stack: u16,
+    max_locals: u16,
+    code: Vec<u8>,
+    exceptions: Vec<RawException>,
+    attributes: Vec<RawCodeAttribute>,
+}
+
+impl CodeAttribute {
+    fn parse(bytes: &[u8], edit: &MethodEdit) -> Result<Self, TransformError> {
+        let body_end = edit
+            .body_offset
+            .checked_add(edit.attribute_length as usize)
+            .ok_or_else(|| malformed("Code attribute length overflows"))?;
+        if body_end > bytes.len() {
+            return Err(malformed(format!(
+                "Code attribute ends at {body_end}, file is {} bytes",
+                bytes.len()
+            )));
+        }
+        let mut cursor = Cursor::new(bytes, edit.body_offset);
+        let max_stack = cursor.u2()?;
+        let max_locals = cursor.u2()?;
+        let code_length = cursor.u4()? as usize;
+        if code_length == 0 || code_length > 0xFFFF {
+            return Err(malformed(format!(
+                "code_length {code_length} outside 1..=65535"
+            )));
+        }
+        let code = cursor.take(code_length)?.to_vec();
+        let exception_count = cursor.u2()? as usize;
+        if exception_count
+            .checked_mul(8)
+            .map_or(true, |need| need > cursor.remaining())
+        {
+            return Err(malformed(format!(
+                "exception count {exception_count} cannot fit in {} remaining bytes",
+                cursor.remaining()
+            )));
+        }
+        let mut exceptions = Vec::with_capacity(exception_count);
+        for _ in 0..exception_count {
+            exceptions.push(RawException {
+                start_pc: cursor.u2()?,
+                end_pc: cursor.u2()?,
+                handler_pc: cursor.u2()?,
+                catch_type: cursor.u2()?,
+            });
+        }
+        let attribute_count = cursor.u2()? as usize;
+        let mut attributes = Vec::with_capacity(attribute_count.min(cursor.remaining() / 6));
+        for _ in 0..attribute_count {
+            let name_index = cursor.u2()?;
+            let length = cursor.u4()? as usize;
+            let body = cursor.take(length)?.to_vec();
+            attributes.push(RawCodeAttribute { name_index, body });
+        }
+        if cursor.pos() != body_end {
+            return Err(malformed(format!(
+                "Code attribute declares {} bytes but its content is {}",
+                edit.attribute_length,
+                cursor.pos() - edit.body_offset
+            )));
+        }
+        Ok(Self {
+            max_stack,
+            max_locals,
+            code,
+            exceptions,
+            attributes,
+        })
+    }
+
+    fn encode(&self) -> Result<Vec<u8>, TransformError> {
+        let code_length = u32::try_from(self.code.len())
+            .map_err(|_| malformed("code_length does not fit u4"))?;
+        let mut out = Vec::new();
+        out.extend_from_slice(&self.max_stack.to_be_bytes());
+        out.extend_from_slice(&self.max_locals.to_be_bytes());
+        out.extend_from_slice(&code_length.to_be_bytes());
+        out.extend_from_slice(&self.code);
+        out.extend_from_slice(&(self.exceptions.len() as u16).to_be_bytes());
+        for entry in &self.exceptions {
+            out.extend_from_slice(&entry.start_pc.to_be_bytes());
+            out.extend_from_slice(&entry.end_pc.to_be_bytes());
+            out.extend_from_slice(&entry.handler_pc.to_be_bytes());
+            out.extend_from_slice(&entry.catch_type.to_be_bytes());
+        }
+        out.extend_from_slice(&(self.attributes.len() as u16).to_be_bytes());
+        for attribute in &self.attributes {
+            out.extend_from_slice(&attribute.name_index.to_be_bytes());
+            out.extend_from_slice(&(attribute.body.len() as u32).to_be_bytes());
+            out.extend_from_slice(&attribute.body);
+        }
+        Ok(out)
+    }
+
+    fn find_attr(&self, pool: &ConstantPool, name: &str) -> Option<usize> {
+        self.attributes
+            .iter()
+            .position(|attribute| pool.utf8(attribute.name_index) == Some(name))
+    }
+}
+
+/// One method ready for editing: the parsed class, its `Code` attribute and the
+/// decoded instruction stream.
+struct Body {
+    class: ClassFile,
+    edit: MethodEdit,
+    code: CodeAttribute,
+    insns: Vec<Insn>,
+    lengths: Vec<usize>,
+}
+
+fn load_body(bytes: &[u8], method: &MethodRef) -> Result<Body, TransformError> {
+    if bytes.len() > MAX_CLASS_BYTES {
+        return Err(TransformError::ClassTooLarge {
+            len: bytes.len(),
+            limit: MAX_CLASS_BYTES,
+        });
+    }
+    let class = ClassFile::parse(bytes).map_err(malformed)?;
+    let edit = MethodEdit::find(bytes, &method.name, &method.descriptor)?
+        .ok_or_else(|| TransformError::MethodNotFound {
+            method: method.to_string(),
+        })?;
+    let code = CodeAttribute::parse(bytes, &edit)?;
+    let insns = bytecode::decode(&code.code).map_err(|error| {
+        malformed(format!(
+            "invalid bytecode in {}{}: {error}",
+            method.name, method.descriptor
+        ))
+    })?;
+    let lengths = instruction_lengths(&insns, code.code.len());
+    Ok(Body {
+        class,
+        edit,
+        code,
+        insns,
+        lengths,
+    })
+}
+
+/// Encoded length of every instruction: the distance to the next one, or to the end.
+fn instruction_lengths(insns: &[Insn], code_len: usize) -> Vec<usize> {
+    (0..insns.len())
+        .map(|index| {
+            let start = insns[index].offset as usize;
+            let end = insns
+                .get(index + 1)
+                .map(|next| next.offset as usize)
+                .unwrap_or(code_len);
+            end.saturating_sub(start)
+        })
+        .collect()
+}
+
+// ---------------------------------------------------------------- stack map table
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum VerificationType {
+    Top,
+    Integer,
+    Float,
+    Double,
+    Long,
+    Null,
+    UninitializedThis,
+    Object(u16),
+    Uninitialized(u16),
+}
+
+impl VerificationType {
+    fn slots(self) -> u16 {
+        match self {
+            VerificationType::Double | VerificationType::Long => 2,
+            _ => 1,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum FrameKind {
+    Same,
+    SameLocals1 { stack: Vec<VerificationType> },
+    Chop { removed: u8 },
+    Append { locals: Vec<VerificationType> },
+    Full { locals: Vec<VerificationType>, stack: Vec<VerificationType> },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Frame {
+    offset: u32,
+    kind: FrameKind,
+}
+
+impl Frame {
+    fn stack_slots(&self) -> u16 {
+        match &self.kind {
+            FrameKind::SameLocals1 { stack } => stack.iter().map(|t| t.slots()).sum(),
+            FrameKind::Full { stack, .. } => stack.iter().map(|t| t.slots()).sum(),
+            _ => 0,
+        }
+    }
+}
+
+/// A `StackMapTable` decoded into absolute frame offsets so deltas can be re-encoded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct StackMapTable {
+    frames: Vec<Frame>,
+}
+
+impl StackMapTable {
+    fn parse(body: &[u8]) -> Result<Self, TransformError> {
+        let mut cursor = Cursor::new(body, 0);
+        let count = cursor.u2()? as usize;
+        let mut frames = Vec::with_capacity(count.min(body.len()));
+        let mut offset: i64 = -1;
+        for _ in 0..count {
+            let frame_type = cursor.u1()?;
+            let kind = match frame_type {
+                0..=63 => {
+                    offset += frame_type as i64 + 1;
+                    FrameKind::Same
+                }
+                64..=127 => {
+                    offset += (frame_type - 64) as i64 + 1;
+                    FrameKind::SameLocals1 {
+                        stack: read_verification_types(&mut cursor, 1)?,
+                    }
+                }
+                247 => {
+                    offset += cursor.u2()? as i64 + 1;
+                    FrameKind::SameLocals1 {
+                        stack: read_verification_types(&mut cursor, 1)?,
+                    }
+                }
+                248..=250 => {
+                    offset += cursor.u2()? as i64 + 1;
+                    FrameKind::Chop {
+                        removed: 251 - frame_type,
+                    }
+                }
+                251 => {
+                    offset += cursor.u2()? as i64 + 1;
+                    FrameKind::Same
+                }
+                252..=254 => {
+                    offset += cursor.u2()? as i64 + 1;
+                    FrameKind::Append {
+                        locals: read_verification_types(&mut cursor, (frame_type - 251) as usize)?,
+                    }
+                }
+                255 => {
+                    offset += cursor.u2()? as i64 + 1;
+                    let locals_count = cursor.u2()? as usize;
+                    let locals = read_verification_types(&mut cursor, locals_count)?;
+                    let stack_count = cursor.u2()? as usize;
+                    let stack = read_verification_types(&mut cursor, stack_count)?;
+                    FrameKind::Full { locals, stack }
+                }
+                other => {
+                    return Err(malformed(format!(
+                        "invalid stack map frame type {other}"
+                    )))
+                }
+            };
+            let offset = u32::try_from(offset)
+                .map_err(|_| malformed("stack map frame offset does not fit u4"))?;
+            frames.push(Frame { offset, kind });
+        }
+        if cursor.remaining() != 0 {
+            return Err(malformed(format!(
+                "{} trailing bytes in StackMapTable",
+                cursor.remaining()
+            )));
+        }
+        Ok(Self { frames })
+    }
+
+    fn encode(&self) -> Result<Vec<u8>, TransformError> {
+        let count = u16::try_from(self.frames.len())
+            .map_err(|_| malformed("too many stack map frames"))?;
+        let mut out = Vec::new();
+        out.extend_from_slice(&count.to_be_bytes());
+        let mut previous: i64 = -1;
+        for frame in &self.frames {
+            let delta = frame.offset as i64 - previous - 1;
+            if !(0..=u16::MAX as i64).contains(&delta) {
+                return Err(malformed(format!(
+                    "stack map frame delta {delta} does not fit u2"
+                )));
+            }
+            let delta = delta as u16;
+            match &frame.kind {
+                FrameKind::Same => {
+                    if delta <= 63 {
+                        out.push(delta as u8);
+                    } else {
+                        out.push(251);
+                        out.extend_from_slice(&delta.to_be_bytes());
+                    }
+                }
+                FrameKind::SameLocals1 { stack } => {
+                    if delta <= 63 {
+                        out.push(64 + delta as u8);
+                    } else {
+                        out.push(247);
+                        out.extend_from_slice(&delta.to_be_bytes());
+                    }
+                    write_verification_types(&mut out, stack);
+                }
+                FrameKind::Chop { removed } => {
+                    if !(1..=3).contains(removed) {
+                        return Err(malformed(format!("chop frame removes {removed} locals")));
+                    }
+                    out.push(251 - removed);
+                    out.extend_from_slice(&delta.to_be_bytes());
+                }
+                FrameKind::Append { locals } => {
+                    if locals.is_empty() || locals.len() > 3 {
+                        return Err(malformed(format!(
+                            "append frame adds {} locals",
+                            locals.len()
+                        )));
+                    }
+                    out.push(251 + locals.len() as u8);
+                    out.extend_from_slice(&delta.to_be_bytes());
+                    write_verification_types(&mut out, locals);
+                }
+                FrameKind::Full { locals, stack } => {
+                    out.push(255);
+                    out.extend_from_slice(&delta.to_be_bytes());
+                    out.extend_from_slice(&(locals.len() as u16).to_be_bytes());
+                    write_verification_types(&mut out, locals);
+                    out.extend_from_slice(&(stack.len() as u16).to_be_bytes());
+                    write_verification_types(&mut out, stack);
+                }
+            }
+            previous = frame.offset as i64;
+        }
+        Ok(out)
+    }
+}
+
+fn read_verification_types(
+    cursor: &mut Cursor<'_>,
+    count: usize,
+) -> Result<Vec<VerificationType>, TransformError> {
+    // Every entry is at least one byte: refuse a count the stream cannot back.
+    if count > cursor.remaining() {
+        return Err(malformed(format!(
+            "verification type count {count} cannot fit in {} remaining bytes",
+            cursor.remaining()
+        )));
+    }
+    let mut out = Vec::with_capacity(count);
+    for _ in 0..count {
+        out.push(match cursor.u1()? {
+            0 => VerificationType::Top,
+            1 => VerificationType::Integer,
+            2 => VerificationType::Float,
+            3 => VerificationType::Double,
+            4 => VerificationType::Long,
+            5 => VerificationType::Null,
+            6 => VerificationType::UninitializedThis,
+            7 => VerificationType::Object(cursor.u2()?),
+            8 => VerificationType::Uninitialized(cursor.u2()?),
+            other => {
+                return Err(malformed(format!(
+                    "invalid verification type {other}"
+                )))
+            }
+        });
+    }
+    Ok(out)
+}
+
+fn write_verification_types(out: &mut Vec<u8>, types: &[VerificationType]) {
+    for ty in types {
+        match ty {
+            VerificationType::Top => out.push(0),
+            VerificationType::Integer => out.push(1),
+            VerificationType::Float => out.push(2),
+            VerificationType::Double => out.push(3),
+            VerificationType::Long => out.push(4),
+            VerificationType::Null => out.push(5),
+            VerificationType::UninitializedThis => out.push(6),
+            VerificationType::Object(index) => {
+                out.push(7);
+                out.extend_from_slice(&index.to_be_bytes());
+            }
+            VerificationType::Uninitialized(offset) => {
+                out.push(8);
+                out.extend_from_slice(&offset.to_be_bytes());
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- instruction effects
+
+/// Net operand-stack change of one instruction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct StackEffect {
+    pop: u16,
+    push: u16,
+}
+
+fn operand_index(insn: &Insn) -> Option<u16> {
+    match insn.operand {
+        Operand::U2(index) => Some(index),
+        Operand::InvokeInterface { index, .. } => Some(index),
+        Operand::InvokeDynamic { index } => Some(index),
+        Operand::MultiArray { index, .. } => Some(index),
+        _ => None,
+    }
+}
+
+/// The constant-pool index an invoke instruction calls, if it has one.
+fn invoke_operand_index(insn: &Insn) -> Option<u16> {
+    match insn.operand {
+        Operand::U2(index) if is_invoke(insn.opcode) => Some(index),
+        Operand::InvokeInterface { index, .. } => Some(index),
+        _ => None,
+    }
+}
+
+fn is_invoke(opcode: u8) -> bool {
+    matches!(opcode, 0xB6..=0xBA)
+}
+
+fn is_field_op(opcode: u8) -> bool {
+    matches!(opcode, 0xB2..=0xB5)
+}
+
+fn is_branch_opcode(opcode: u8) -> bool {
+    matches!(opcode, 0x99..=0xA8 | 0xC6..=0xC9)
+}
+
+/// Resolves the method descriptor an invoke instruction calls.
+fn invoke_descriptor<'p>(insn: &Insn, pool: &'p ConstantPool) -> Option<&'p str> {
+    if insn.opcode == 0xBA {
+        let Operand::InvokeDynamic { index } = insn.operand else {
+            return None;
+        };
+        return match pool.get(index)? {
+            CpEntry::InvokeDynamic(_, nat) => pool.name_and_type(*nat).map(|(_, d)| d),
+            _ => None,
+        };
+    }
+    let index = invoke_operand_index(insn)?;
+    pool.member_ref(index).map(|(_, _, descriptor, _)| descriptor)
+}
+
+/// Resolves the field descriptor a field instruction touches.
+fn field_descriptor<'p>(insn: &Insn, pool: &'p ConstantPool) -> Option<&'p str> {
+    let index = operand_index(insn)?;
+    let (_, _, descriptor, kind) = pool.member_ref(index)?;
+    if kind == "field" {
+        Some(descriptor)
+    } else {
+        None
+    }
+}
+
+fn ldc_slots(pool: &ConstantPool, index: u16) -> Option<u16> {
+    match pool.get(index)? {
+        CpEntry::Long(_) | CpEntry::Double(_) => Some(2),
+        CpEntry::Integer(_)
+        | CpEntry::Float(_)
+        | CpEntry::String(_)
+        | CpEntry::Class(_)
+        | CpEntry::MethodType(_)
+        | CpEntry::MethodHandle(..) => Some(1),
+        CpEntry::Dynamic(_, nat) => pool.name_and_type(*nat).and_then(|(_, d)| field_slots(d)),
+        _ => None,
+    }
+}
+
+/// Operand-stack effect of every defined opcode, or `None` when the instruction
+/// cannot be interpreted (unknown opcode, unusable constant-pool operand).
+///
+/// This is the fixed table the depth analysis and the replacement check share:
+/// `J`/`D` values count as two slots, invoke effects come from the callee descriptor,
+/// field effects from the field descriptor.
+fn stack_effect(insn: &Insn, pool: &ConstantPool) -> Option<StackEffect> {
+    let fixed = |pop: u16, push: u16| Some(StackEffect { pop, push });
+    match insn.opcode {
+        0x00 => fixed(0, 0),                             // nop
+        0x01..=0x08 => fixed(0, 1),                      // aconst_null, iconst_*
+        0x09..=0x0A => fixed(0, 2),                      // lconst_*
+        0x0B..=0x0D => fixed(0, 1),                      // fconst_*
+        0x0E..=0x0F => fixed(0, 2),                      // dconst_*
+        0x10 | 0x11 => fixed(0, 1),                      // bipush, sipush
+        0x12 | 0x13 => {
+            let index = operand_index(insn)?;
+            let push = ldc_slots(pool, index)?;
+            fixed(0, push)
+        }
+        0x14 => fixed(0, 2),                             // ldc2_w
+        0x15 | 0x17 | 0x19 => fixed(0, 1),               // iload, fload, aload
+        0x16 | 0x18 => fixed(0, 2),                      // lload, dload
+        0x1A..=0x1D | 0x22..=0x25 | 0x2A..=0x2D => fixed(0, 1), // *load_n
+        0x1E..=0x21 | 0x26..=0x29 => fixed(0, 2),
+        0x2E | 0x30 | 0x32..=0x35 => fixed(2, 1),        // iaload, faload, aaload, baload, caload, saload
+        0x2F | 0x31 => fixed(2, 2),                      // laload, daload
+        0x36 | 0x38 | 0x3A => fixed(1, 0),               // istore, fstore, astore
+        0x37 | 0x39 => fixed(2, 0),                      // lstore, dstore
+        0x3B..=0x3E | 0x43..=0x46 | 0x4B..=0x4E => fixed(1, 0), // *store_n (1 slot)
+        0x3F..=0x42 | 0x47..=0x4A => fixed(2, 0),        // *store_n (2 slots)
+        0x4F | 0x51 | 0x53..=0x56 => fixed(3, 0),        // iastore, fastore, aastore, bastore, castore, sastore
+        0x50 | 0x52 => fixed(4, 0),                      // lastore, dastore
+        0x57 => fixed(1, 0),                             // pop
+        0x58 => fixed(2, 0),                             // pop2
+        0x59 => fixed(1, 2),                             // dup
+        0x5A => fixed(2, 3),                             // dup_x1
+        0x5B => fixed(3, 4),                             // dup_x2
+        0x5C => fixed(2, 4),                             // dup2
+        0x5D => fixed(3, 5),                             // dup2_x1
+        0x5E => fixed(4, 6),                             // dup2_x2
+        0x5F => fixed(2, 2),                             // swap
+        0x60 | 0x62 | 0x64 | 0x66 | 0x68 | 0x6A | 0x6C | 0x6E | 0x70 | 0x72 => fixed(2, 1),
+        0x61 | 0x63 | 0x65 | 0x67 | 0x69 | 0x6B | 0x6D | 0x6F | 0x71 | 0x73 => fixed(4, 2),
+        0x74 | 0x76 => fixed(1, 1),                      // ineg, fneg
+        0x75 | 0x77 => fixed(2, 2),                      // lneg, dneg
+        0x78 | 0x7A | 0x7C | 0x7E | 0x80 | 0x82 => fixed(2, 1), // ishl..ixor
+        0x79 | 0x7B | 0x7D | 0x7F | 0x81 | 0x83 => fixed(3, 2), // lshl..lxor
+        0x84 => fixed(0, 0),                             // iinc
+        0x85 | 0x87 | 0x8C | 0x8D => fixed(1, 2),        // i2l, i2d, f2l, f2d
+        0x86 | 0x8B | 0x91..=0x93 => fixed(1, 1),        // i2f, f2i, i2b/c/s
+        0x88 | 0x89 | 0x8E | 0x90 => fixed(2, 1),        // l2i, l2f, d2i, d2f
+        0x8A | 0x8F => fixed(2, 2),                      // l2d, d2l
+        0x94 | 0x97 | 0x98 => fixed(4, 1),               // lcmp, dcmpl, dcmpg
+        0x95 | 0x96 => fixed(2, 1),                      // fcmpl, fcmpg
+        0x99..=0x9E => fixed(1, 0),                      // if*
+        0x9F..=0xA6 => fixed(2, 0),                      // if_icmp*, if_acmp*
+        0xA7 => fixed(0, 0),                             // goto
+        0xA8 => fixed(0, 1),                             // jsr
+        0xA9 => fixed(0, 0),                             // ret
+        0xAA | 0xAB => fixed(1, 0),                      // tableswitch, lookupswitch
+        0xAC | 0xAE | 0xB0 => fixed(1, 0),               // ireturn, freturn, areturn
+        0xAD | 0xAF => fixed(2, 0),                      // lreturn, dreturn
+        0xB1 => fixed(0, 0),                             // return
+        0xB2 => {
+            let slots = field_descriptor(insn, pool).and_then(field_slots)?;
+            fixed(0, slots)                             // getstatic
+        }
+        0xB3 => {
+            let slots = field_descriptor(insn, pool).and_then(field_slots)?;
+            fixed(slots, 0)                             // putstatic
+        }
+        0xB4 => {
+            let slots = field_descriptor(insn, pool).and_then(field_slots)?;
+            fixed(1, slots)                             // getfield
+        }
+        0xB5 => {
+            let slots = field_descriptor(insn, pool).and_then(field_slots)?;
+            fixed(slots + 1, 0)                         // putfield
+        }
+        0xB6..=0xBA => {
+            let descriptor = invoke_descriptor(insn, pool)?;
+            let args = method_param_slots(descriptor)?;
+            let ret = method_return_slots(descriptor)?;
+            let receiver = if matches!(insn.opcode, 0xB8 | 0xBA) { 0 } else { 1 };
+            fixed(args + receiver, ret)
+        }
+        0xBB => fixed(0, 1),                             // new
+        0xBC | 0xBD => fixed(1, 1),                      // newarray, anewarray
+        0xBE => fixed(1, 1),                             // arraylength
+        0xBF => fixed(1, 0),                             // athrow
+        0xC0 | 0xC1 => fixed(1, 1),                      // checkcast, instanceof
+        0xC2 | 0xC3 => fixed(1, 0),                      // monitorenter, monitorexit
+        0xC4 => match insn.operand {
+            Operand::Wide { opcode, .. } => match opcode {
+                "iload" | "fload" | "aload" => fixed(0, 1),
+                "lload" | "dload" => fixed(0, 2),
+                "istore" | "fstore" | "astore" => fixed(1, 0),
+                "lstore" | "dstore" => fixed(2, 0),
+                "iinc" | "ret" => fixed(0, 0),
+                _ => None,
+            },
+            _ => None,
+        },
+        0xC5 => match insn.operand {
+            Operand::MultiArray { dimensions, .. } => fixed(dimensions as u16, 1),
+            _ => None,
+        },
+        0xC6 | 0xC7 => fixed(1, 0),                      // ifnull, ifnonnull
+        0xC8 => fixed(0, 0),                             // goto_w
+        0xC9 => fixed(0, 1),                             // jsr_w
+        _ => None,
+    }
+}
+
+/// True for instructions that move control somewhere other than the next byte:
+/// branches, switches, returns, `athrow`, `ret`, and the `wide ret` form.
+fn is_control_flow(insn: &Insn) -> bool {
+    match insn.operand {
+        Operand::Wide { opcode, .. } => opcode == "ret",
+        _ => matches!(insn.opcode, 0x99..=0xAB | 0xAC..=0xB1 | 0xBF | 0xC6..=0xC9),
+    }
+}
+
+/// Local variable slots an instruction touches: `(first slot, slots)`.
+fn local_access(insn: &Insn) -> Option<(u16, u16)> {
+    match insn.operand {
+        Operand::U1(index) => match insn.opcode {
+            0x15 | 0x17 | 0x19 | 0x36 | 0x38 | 0x3A | 0xA9 => Some((index as u16, 1)),
+            0x16 | 0x18 | 0x37 | 0x39 => Some((index as u16, 2)),
+            _ => None, // newarray also uses a u1 operand
+        },
+        Operand::Iinc(index, _) => Some((index as u16, 1)),
+        Operand::Wide { opcode, index, .. } => {
+            let slots = match opcode {
+                "lload" | "dload" | "lstore" | "dstore" => 2,
+                "iload" | "fload" | "aload" | "istore" | "fstore" | "astore" | "iinc"
+                | "ret" => 1,
+                _ => return None,
+            };
+            Some((index, slots))
+        }
+        Operand::None => match insn.opcode {
+            0x1A..=0x1D => Some(((insn.opcode - 0x1A) as u16, 1)), // iload_n
+            0x1E..=0x21 => Some(((insn.opcode - 0x1E) as u16, 2)), // lload_n
+            0x22..=0x25 => Some(((insn.opcode - 0x22) as u16, 1)), // fload_n
+            0x26..=0x29 => Some(((insn.opcode - 0x26) as u16, 2)), // dload_n
+            0x2A..=0x2D => Some(((insn.opcode - 0x2A) as u16, 1)), // aload_n
+            0x3B..=0x3E => Some(((insn.opcode - 0x3B) as u16, 1)), // istore_n
+            0x3F..=0x42 => Some(((insn.opcode - 0x3F) as u16, 2)), // lstore_n
+            0x43..=0x46 => Some(((insn.opcode - 0x43) as u16, 1)), // fstore_n
+            0x47..=0x4A => Some(((insn.opcode - 0x47) as u16, 2)), // dstore_n
+            0x4B..=0x4E => Some(((insn.opcode - 0x4B) as u16, 1)), // astore_n
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// True when the instruction writes a local variable slot.
+fn local_write(insn: &Insn) -> bool {
+    match insn.operand {
+        Operand::Wide { opcode, .. } => matches!(opcode, "istore" | "lstore" | "fstore" | "dstore" | "astore" | "iinc"),
+        Operand::Iinc(..) => true,
+        Operand::U1(_) => matches!(insn.opcode, 0x36..=0x3A),
+        Operand::None => matches!(insn.opcode, 0x3B..=0x4E),
+        _ => false,
+    }
+}
+
+fn validate_operand(insn: &Insn, pool: &ConstantPool) -> Result<(), TransformError> {
+    let index = operand_index(insn);
+    let member = |expected: &str| -> Result<(), TransformError> {
+        let index = index.ok_or_else(|| rejected(format!("{} has no operand", insn.mnemonic)))?;
+        match pool.member_ref(index) {
+            Some((_, _, _, kind)) if kind == expected => Ok(()),
+            Some((_, _, _, kind)) => Err(rejected(format!(
+                "{} operand #{index} is a {kind} reference, expected {expected}",
+                insn.mnemonic
+            ))),
+            None => Err(rejected(format!(
+                "{} operand #{index} is not a member reference",
+                insn.mnemonic
+            ))),
+        }
+    };
+    let class = || -> Result<(), TransformError> {
+        let index = index.ok_or_else(|| rejected(format!("{} has no operand", insn.mnemonic)))?;
+        match pool.get(index) {
+            Some(CpEntry::Class(_)) => Ok(()),
+            _ => Err(rejected(format!(
+                "{} operand #{index} is not a Class entry",
+                insn.mnemonic
+            ))),
+        }
+    };
+    match insn.opcode {
+        0x12 | 0x13 | 0x14 => {
+            let index = index.ok_or_else(|| rejected("ldc has no operand"))?;
+            match pool.get(index) {
+                Some(
+                    CpEntry::Integer(_)
+                    | CpEntry::Float(_)
+                    | CpEntry::Long(_)
+                    | CpEntry::Double(_)
+                    | CpEntry::String(_)
+                    | CpEntry::Class(_)
+                    | CpEntry::MethodType(_)
+                    | CpEntry::MethodHandle(..)
+                    | CpEntry::Dynamic(..),
+                ) => Ok(()),
+                _ => Err(rejected(format!(
+                    "ldc operand #{index} is not loadable"
+                ))),
+            }
+        }
+        0xB2..=0xB5 => member("field"),
+        0xB6..=0xB9 => {
+            let index = index.ok_or_else(|| rejected("invoke has no operand"))?;
+            match pool.member_ref(index) {
+                Some((_, _, _, "method" | "interface")) => Ok(()),
+                _ => Err(rejected(format!(
+                    "invoke operand #{index} is not a method reference"
+                ))),
+            }
+        }
+        0xBA => {
+            let index = index.ok_or_else(|| rejected("invokedynamic has no operand"))?;
+            match pool.get(index) {
+                Some(CpEntry::InvokeDynamic(..)) => Ok(()),
+                _ => Err(rejected(format!(
+                    "invokedynamic operand #{index} is not an InvokeDynamic entry"
+                ))),
+            }
+        }
+        0xBB | 0xBD | 0xC0 | 0xC1 | 0xC5 => class(),
+        _ => Ok(()),
+    }
+}
+
+// ---------------------------------------------------------------- depth analysis
+
+/// Successor shape of one instruction.
+enum Successors {
+    End,
+    Fall,
+    Jump(i64),
+    Both(i64),
+    Switch(Vec<i64>),
+}
+
+fn successors(insn: &Insn) -> Successors {
+    match &insn.operand {
+        Operand::S2(delta) if is_branch_opcode(insn.opcode) => {
+            let target = insn.offset as i64 + *delta as i64;
+            if matches!(insn.opcode, 0x99..=0xA6 | 0xC6 | 0xC7) {
+                Successors::Both(target)
+            } else {
+                Successors::Jump(target)
+            }
+        }
+        Operand::S4(delta) => Successors::Jump(insn.offset as i64 + *delta as i64),
+        Operand::TableSwitch {
+            default, targets, ..
+        } => {
+            let mut out = Vec::with_capacity(targets.len() + 1);
+            out.push(insn.offset as i64 + *default as i64);
+            out.extend(targets.iter().map(|t| insn.offset as i64 + *t as i64));
+            Successors::Switch(out)
+        }
+        Operand::LookupSwitch { default, pairs } => {
+            let mut out = Vec::with_capacity(pairs.len() + 1);
+            out.push(insn.offset as i64 + *default as i64);
+            out.extend(pairs.iter().map(|(_, t)| insn.offset as i64 + *t as i64));
+            Successors::Switch(out)
+        }
+        _ => match insn.opcode {
+            0xAC..=0xB1 | 0xA9 | 0xBF => Successors::End,
+            _ => Successors::Fall,
+        },
+    }
+}
+
+/// Stack depth at an instruction, from the JVM's stack-effect table.
+///
+/// The algorithm is a worklist over the control-flow graph carrying only depths,
+/// merging at joins with `max` (an upper bound, which is all `max_stack` needs):
+///
+/// 1. seed offset 0 with depth 0, every exception handler with depth 1, every
+///    `StackMapTable` frame with its declared stack slots;
+/// 2. for each queued instruction `(offset, depth)`, require `depth >= pops`, record
+///    the peak `depth + max(0, pushes - pops)`, and propagate `depth - pops + pushes`
+///    to the successors (fall through, branch targets, switch targets);
+/// 3. depths only grow and are bounded by `u16::MAX`, so the walk terminates; a
+///    work budget turns a pathological class into an error instead of a hang;
+/// 4. instructions no path reaches are scanned linearly assuming the current global
+///    maximum depth, which can only over-estimate `max_stack`.
+///
+/// `max_locals` is the existing value (a floor) raised by every local slot an
+/// instruction addresses. `jsr`/`ret` subroutines are rejected rather than modeled.
+fn analyze(code: &CodeAttribute, pool: &ConstantPool) -> Result<(u16, u16), TransformError> {
+    let insns = bytecode::decode(&code.code)
+        .map_err(|error| rejected(format!("cannot analyze bytecode: {error}")))?;
+    if insns.is_empty() {
+        return Err(rejected("empty bytecode"));
+    }
+    let lengths = instruction_lengths(&insns, code.code.len());
+    let mut by_offset: HashMap<u32, usize> = HashMap::with_capacity(insns.len());
+    for (index, insn) in insns.iter().enumerate() {
+        by_offset.insert(insn.offset, index);
+    }
+    for insn in &insns {
+        if insn.opcode == 0xA8
+            || insn.opcode == 0xA9
+            || insn.opcode == 0xC9
+            || matches!(insn.operand, Operand::Wide { opcode: "ret", .. })
+        {
+            return Err(rejected(
+                "jsr/ret subroutines are not analyzed; the method is left unchanged",
+            ));
+        }
+    }
+
+    let code_len = code.code.len();
+    let mut depth: Vec<Option<u32>> = vec![None; code_len];
+    let mut queue: VecDeque<u32> = VecDeque::new();
+    let seed = |depth: &mut Vec<Option<u32>>, queue: &mut VecDeque<u32>, offset: u32, value: u32| {
+        if let Some(slot) = depth.get_mut(offset as usize) {
+            if slot.map_or(true, |old| old < value) {
+                *slot = Some(value);
+                queue.push_back(offset);
+            }
+        }
+    };
+
+    seed(&mut depth, &mut queue, 0, 0);
+    for entry in &code.exceptions {
+        seed(&mut depth, &mut queue, entry.handler_pc as u32, 1);
+    }
+    if let Some(index) = code.find_attr(pool, "StackMapTable") {
+        let table = StackMapTable::parse(&code.attributes[index].body)?;
+        for frame in &table.frames {
+            seed(&mut depth, &mut queue, frame.offset, frame.stack_slots() as u32);
+        }
+    }
+
+    let mut max_stack = 0u32;
+    let mut budget = 16usize.saturating_mul(code_len).saturating_add(4096);
+    while let Some(offset) = queue.pop_front() {
+        budget = budget
+            .checked_sub(1)
+            .ok_or_else(|| rejected("stack depth analysis did not converge"))?;
+        let Some(&index) = by_offset.get(&offset) else {
+            return Err(rejected(format!(
+                "control flow reaches offset {offset}, which is not an instruction"
+            )));
+        };
+        let insn = &insns[index];
+        let current = depth[offset as usize].unwrap_or(0);
+        let effect = stack_effect(insn, pool).ok_or_else(|| {
+            rejected(format!(
+                "unknown stack effect for opcode {:#04x} at offset {offset}",
+                insn.opcode
+            ))
+        })?;
+        if current < effect.pop as u32 {
+            return Err(rejected(format!(
+                "stack underflow at offset {offset} ({} needs {}, has {current})",
+                insn.mnemonic, effect.pop
+            )));
+        }
+        let after = current - effect.pop as u32 + effect.push as u32;
+        if after > u16::MAX as u32 {
+            return Err(rejected(format!(
+                "stack depth {} at offset {offset} does not fit u2",
+                after
+            )));
+        }
+        max_stack = max_stack.max(current + (effect.push as u32).saturating_sub(effect.pop as u32));
+        let next = offset as usize + lengths[index];
+        match successors(insn) {
+            Successors::End => {}
+            Successors::Fall => seed(&mut depth, &mut queue, next as u32, after),
+            Successors::Jump(target) => {
+                let target = checked_target(target, code_len, &by_offset)?;
+                seed(&mut depth, &mut queue, target, after);
+            }
+            Successors::Both(target) => {
+                let target = checked_target(target, code_len, &by_offset)?;
+                seed(&mut depth, &mut queue, target, after);
+                seed(&mut depth, &mut queue, next as u32, after);
+            }
+            Successors::Switch(targets) => {
+                for target in targets {
+                    let target = checked_target(target, code_len, &by_offset)?;
+                    seed(&mut depth, &mut queue, target, after);
+                }
+            }
+        }
+    }
+
+    // Dead instructions are not reached by the walk above; assume they run at
+    // the highest depth seen so the result stays an over-estimate.
+    for insn in &insns {
+        if depth[insn.offset as usize].is_some() {
+            continue;
+        }
+        if let Some(effect) = stack_effect(insn, pool) {
+            max_stack = max_stack
+                .max(effect.pop as u32)
+                .saturating_add((effect.push as u32).saturating_sub(effect.pop as u32));
+        }
+    }
+
+    let mut max_locals = code.max_locals as u32;
+    for insn in &insns {
+        if let Some((index, slots)) = local_access(insn) {
+            max_locals = max_locals.max(index as u32 + slots as u32);
+        }
+    }
+    if max_locals > u16::MAX as u32 {
+        return Err(rejected(format!(
+            "max_locals {max_locals} does not fit u2"
+        )));
+    }
+    let max_stack = u16::try_from(max_stack)
+        .map_err(|_| rejected(format!("max_stack {max_stack} does not fit u2")))?;
+    Ok((max_stack, max_locals as u16))
+}
+
+fn checked_target(
+    target: i64,
+    code_len: usize,
+    by_offset: &HashMap<u32, usize>,
+) -> Result<u32, TransformError> {
+    if target < 0 || target as usize >= code_len {
+        return Err(rejected(format!(
+            "branch target {target} outside 0..{code_len}"
+        )));
+    }
+    let target = target as u32;
+    if !by_offset.contains_key(&target) {
+        return Err(rejected(format!(
+            "branch target {target} is not an instruction"
+        )));
+    }
+    Ok(target)
+}
+
+// ---------------------------------------------------------------- method patcher
+
+/// Maximum number of body edits one method may receive in a patcher session.
+pub const MAX_PATCHES_PER_METHOD: usize = 32;
+/// Maximum number of bytes one method body may grow by across insertions.
+pub const MAX_INSERT_BYTES: usize = 4096;
+
+/// One method body being edited, with caps tracked across edits.
+///
+/// Every operation re-parses the current bytes, applies one edit, re-encodes the
+/// `Code` attribute, then re-parses the result with `ojbs-decomp` and runs
+/// [`verify_body`] before the edit is kept. A rejected edit leaves the bytes exactly
+/// as they were, so a caller can continue or hand back [`finish`](Self::finish).
+/// The rule layer turns an error into "keep the original class" and logs it once.
+pub struct MethodPatcher {
+    bytes: Vec<u8>,
+    method: MethodRef,
+    patches: usize,
+    inserted_bytes: usize,
+}
+
+impl MethodPatcher {
+    pub fn new(bytes: &[u8], method: MethodRef) -> Result<Self, TransformError> {
+        let body = load_body(bytes, &method)?;
+        let own = body.class.internal_name();
+        if method.class != own {
+            return Err(rejected(format!(
+                "method {method} is not declared in class {own}"
+            )));
+        }
+        Ok(Self {
+            bytes: bytes.to_vec(),
+            method,
+            patches: 0,
+            inserted_bytes: 0,
+        })
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    pub fn patches(&self) -> usize {
+        self.patches
+    }
+
+    pub fn inserted_bytes(&self) -> usize {
+        self.inserted_bytes
+    }
+
+    pub fn finish(self) -> Vec<u8> {
+        self.bytes
+    }
+
+    /// Replaces the instruction at `at_offset` with one instruction of the same
+    /// encoded length and the same operand-stack effect.
+    ///
+    /// Checks, all required:
+    /// - exactly one instruction decodes from `new_opcode_and_operands`;
+    /// - its encoded length equals the old instruction's, so no later offset moves
+    ///   and every branch target, exception range, debug entry and frame stays valid;
+    /// - neither the old nor the new instruction transfers control (branches,
+    ///   switches, returns, `athrow`, `ret`): a blind replacement cannot preserve
+    ///   their target or reachability;
+    /// - the stack effects match exactly (pops and pushes, `J`/`D` = two slots);
+    /// - if either side is an invoke, both are invokes with the same descriptor; if
+    ///   either side is a field access, both are field accesses with the same field
+    ///   descriptor;
+    /// - the new instruction's constant-pool operand has the tag its opcode needs.
+    ///
+    /// This is structurally frame-preserving. It is not the JVM's type checker: the
+    /// replacement must also be type-compatible with the values on the stack there,
+    /// which is the caller's responsibility.
+    pub fn replace_instruction(
+        &mut self,
+        at_offset: u32,
+        new_opcode_and_operands: &[u8],
+    ) -> Result<(), TransformError> {
+        if self.patches >= MAX_PATCHES_PER_METHOD {
+            return Err(TransformError::TooManyPatches {
+                limit: MAX_PATCHES_PER_METHOD,
+            });
+        }
+        let body = load_body(&self.bytes, &self.method)?;
+        let pool = &body.class.pool;
+        let index = body
+            .insns
+            .iter()
+            .position(|insn| insn.offset == at_offset)
+            .ok_or_else(|| rejected(format!("no instruction starts at offset {at_offset}")))?;
+        let old = &body.insns[index];
+        let old_len = body.lengths[index];
+        let new_insns = bytecode::decode(new_opcode_and_operands)
+            .map_err(|error| rejected(format!("replacement does not decode: {error}")))?;
+        if new_insns.len() != 1 || new_opcode_and_operands.len() != old_len {
+            return Err(rejected(format!(
+                "replacement must be exactly one instruction of {old_len} byte(s)"
+            )));
+        }
+        let new = &new_insns[0];
+        if is_control_flow(old) || is_control_flow(new) {
+            return Err(rejected(
+                "control-flow instructions are never replaced",
+            ));
+        }
+        let old_effect = stack_effect(old, pool)
+            .ok_or_else(|| rejected(format!("unknown stack effect for {}", old.mnemonic)))?;
+        let new_effect = stack_effect(new, pool)
+            .ok_or_else(|| rejected(format!("unknown stack effect for {}", new.mnemonic)))?;
+        if old_effect != new_effect {
+            return Err(rejected(format!(
+                "stack effect differs: {} pops {} pushes {}, {} pops {} pushes {}",
+                old.mnemonic,
+                old_effect.pop,
+                old_effect.push,
+                new.mnemonic,
+                new_effect.pop,
+                new_effect.push
+            )));
+        }
+        if is_invoke(old.opcode) || is_invoke(new.opcode) {
+            let old_desc = invoke_descriptor(old, pool);
+            let new_desc = invoke_descriptor(new, pool);
+            if !(is_invoke(old.opcode) && is_invoke(new.opcode))
+                || old_desc.is_none()
+                || old_desc != new_desc
+            {
+                return Err(rejected(
+                    "an invoke may only be replaced by an invoke with the same descriptor",
+                ));
+            }
+        }
+        if is_field_op(old.opcode) || is_field_op(new.opcode) {
+            let old_desc = field_descriptor(old, pool);
+            let new_desc = field_descriptor(new, pool);
+            if !(is_field_op(old.opcode) && is_field_op(new.opcode))
+                || old_desc.is_none()
+                || old_desc != new_desc
+            {
+                return Err(rejected(
+                    "a field access may only be replaced by one with the same field descriptor",
+                ));
+            }
+        }
+        validate_operand(new, pool)?;
+
+        let start = at_offset as usize;
+        let range = start..start + old_len;
+        if &body.code.code[range.clone()] == new_opcode_and_operands {
+            return Ok(());
+        }
+        let mut code = body.code;
+        code.code[range].copy_from_slice(new_opcode_and_operands);
+        let (stack, locals) = analyze(&code, pool)?;
+        code.max_stack = code.max_stack.max(stack);
+        code.max_locals = code.max_locals.max(locals);
+        let out = splice_code(&self.bytes, &body.edit, &code)?;
+        verify_body(&out, &self.method)?;
+        self.bytes = out;
+        self.patches += 1;
+        Ok(())
+    }
+
+    /// Inserts straight-line, stack-neutral code before the instruction at an
+    /// existing `StackMapTable` frame boundary.
+    ///
+    /// Requirements:
+    /// - `frame_offset` is exactly one existing frame offset (the implicit initial
+    ///   frame at offset 0 does not count: there must be a `StackMapTable` entry);
+    /// - the inserted code decodes, contains no control flow, never pops below its
+    ///   insertion point (it may only consume values it pushed itself), ends with a
+    ///   net stack effect of zero, writes no local, and only reads locals the frame
+    ///   defines as non-`Top`;
+    /// - no `tableswitch`/`lookupswitch` starts at or after the insertion point
+    ///   (their alignment padding depends on their own offset);
+    /// - the total inserted bytes stay under [`MAX_INSERT_BYTES`].
+    ///
+    /// The frame at the insertion point stays where it is: it describes the state
+    /// the inserted code runs under, and straight-line balanced code leaves that
+    /// state unchanged for the instruction that follows. Later frames, exception
+    /// table entries (offsets strictly past the point; an entry exactly at it keeps
+    /// covering the inserted code), line numbers and local-variable ranges are
+    /// re-encoded around the shift; every branch delta is recomputed from its
+    /// remapped absolute target, so a branch to the insertion point keeps executing
+    /// the inserted code (the frame is already there) instead of jumping past it.
+    ///
+    /// Like [`replace_instruction`](Self::replace_instruction), the check is on
+    /// slots and local indices, not on verification types: the inserted code must
+    /// still be type-correct at that point in the method.
+    pub fn insert_before_frame(
+        &mut self,
+        frame_offset: u32,
+        inserted: &[u8],
+    ) -> Result<(), TransformError> {
+        if self.patches >= MAX_PATCHES_PER_METHOD {
+            return Err(TransformError::TooManyPatches {
+                limit: MAX_PATCHES_PER_METHOD,
+            });
+        }
+        if inserted.is_empty() {
+            return Err(rejected("inserted code is empty"));
+        }
+        let total = self.inserted_bytes.saturating_add(inserted.len());
+        if total > MAX_INSERT_BYTES {
+            return Err(TransformError::InsertTooLarge {
+                len: total,
+                limit: MAX_INSERT_BYTES,
+            });
+        }
+        let body = load_body(&self.bytes, &self.method)?;
+        let mut code = body.code;
+        let pool = &body.class.pool;
+        let at = frame_offset as usize;
+        if at >= code.code.len() {
+            return Err(rejected(format!(
+                "frame offset {at} is past the method body"
+            )));
+        }
+        let table_index = code
+            .find_attr(pool, "StackMapTable")
+            .ok_or_else(|| rejected("method has no StackMapTable"))?;
+        let mut table = StackMapTable::parse(&code.attributes[table_index].body)?;
+        let frame_index = table
+            .frames
+            .iter()
+            .position(|frame| frame.offset as usize == at)
+            .ok_or_else(|| {
+                rejected(format!(
+                    "offset {at} is not an existing StackMapTable frame boundary"
+                ))
+            })?;
+        let initial = initial_locals(&body.edit, &self.method);
+        let locals = frame_locals(&table.frames, frame_index, &initial);
+        check_inserted(inserted, pool, &locals)?;
+
+        let insns = &body.insns;
+        if insns
+            .iter()
+            .any(|insn| matches!(insn.opcode, 0xAA | 0xAB) && insn.offset as usize >= at)
+        {
+            return Err(rejected(
+                "insertion before a tableswitch/lookupswitch would change its alignment padding",
+            ));
+        }
+        let added = inserted.len();
+        let new_len = code.code.len() + added;
+        if new_len > 0xFFFF {
+            return Err(rejected("code_length would exceed 65535"));
+        }
+
+        let mut new_code = Vec::with_capacity(new_len);
+        new_code.extend_from_slice(&code.code[..at]);
+        new_code.extend_from_slice(inserted);
+        new_code.extend_from_slice(&code.code[at..]);
+
+        for insn in insns {
+            let position = insn.offset as usize;
+            let new_position = if position >= at {
+                position + added
+            } else {
+                position
+            };
+            match &insn.operand {
+                Operand::S2(delta) if is_branch_opcode(insn.opcode) => {
+                    let target = position as i64 + *delta as i64;
+                    let new_target = remap_target(target, at, added)?;
+                    let new_delta = i16::try_from(new_target - new_position as i64)
+                        .map_err(|_| rejected("branch offset overflows i16"))?;
+                    write_u2(&mut new_code, new_position + 1, new_delta as u16);
+                }
+                Operand::S4(delta) => {
+                    let target = position as i64 + *delta as i64;
+                    let new_target = remap_target(target, at, added)?;
+                    let new_delta = i32::try_from(new_target - new_position as i64)
+                        .map_err(|_| rejected("branch offset overflows i32"))?;
+                    write_u4(&mut new_code, new_position + 1, new_delta as u32);
+                }
+                Operand::TableSwitch { .. } | Operand::LookupSwitch { .. } => {
+                    rewrite_switch(&mut new_code, insn, at, added)?;
+                }
+                _ => {}
+            }
+        }
+
+        for entry in &mut code.exceptions {
+            if entry.start_pc as usize > at {
+                entry.start_pc = add_u16(entry.start_pc as usize, added)?;
+            }
+            if entry.end_pc as usize > at {
+                entry.end_pc = add_u16(entry.end_pc as usize, added)?;
+            }
+            if entry.handler_pc as usize > at {
+                entry.handler_pc = add_u16(entry.handler_pc as usize, added)?;
+            }
+        }
+
+        if let Some(index) = code.find_attr(pool, "LineNumberTable") {
+            let mut numbers = code.attributes[index].body.clone();
+            let count = read_u2(&numbers, 0)? as usize;
+            for entry in 0..count {
+                let at_entry = 2 + entry * 4;
+                let start = read_u2(&numbers, at_entry)? as usize;
+                if start >= at {
+                    write_u2(&mut numbers, at_entry, add_u16(start, added)?);
+                }
+            }
+            code.attributes[index].body = numbers;
+        }
+        for name in ["LocalVariableTable", "LocalVariableTypeTable"] {
+            if let Some(index) = code.find_attr(pool, name) {
+                let mut variables = code.attributes[index].body.clone();
+                let count = read_u2(&variables, 0)? as usize;
+                for entry in 0..count {
+                    let at_entry = 2 + entry * 10;
+                    let start = read_u2(&variables, at_entry)? as usize;
+                    let length = read_u2(&variables, at_entry + 2)? as usize;
+                    if start >= at {
+                        write_u2(&mut variables, at_entry, add_u16(start, added)?);
+                    } else if at < start + length {
+                        return Err(rejected(
+                            "insertion inside a local variable range would split it",
+                        ));
+                    }
+                }
+                code.attributes[index].body = variables;
+            }
+        }
+
+        for frame in &mut table.frames {
+            if frame.offset as usize > at {
+                frame.offset = u32::try_from(frame.offset as usize + added)
+                    .map_err(|_| rejected("frame offset does not fit u4"))?;
+            }
+        }
+        code.attributes[table_index].body = table.encode()?;
+        code.code = new_code;
+        let (stack, locals_needed) = analyze(&code, pool)?;
+        code.max_stack = code.max_stack.max(stack);
+        code.max_locals = code.max_locals.max(locals_needed);
+        let out = splice_code(&self.bytes, &body.edit, &code)?;
+        verify_body(&out, &self.method)?;
+        self.bytes = out;
+        self.patches += 1;
+        self.inserted_bytes += added;
+        Ok(())
+    }
+
+    /// Retargets every invoke of `from` in this method to `to`.
+    ///
+    /// The descriptor must be identical: that is what makes the edit
+    /// frame-preserving, since the operand stack shape at the call site cannot
+    /// change. (Identical *slot* counts are not enough - the verifier checks types,
+    /// and this unit does not resolve the class hierarchy.) The entry kind
+    /// (`Methodref` vs `InterfaceMethodref`) follows the call site, not the target.
+    ///
+    /// If the called `Methodref` is referenced only by these call sites, its
+    /// constant-pool entry is rewritten in place and the operands stay untouched.
+    /// Otherwise a new `Methodref` is appended (reusing any existing
+    /// class/NameAndType constants) and only this method's operands are retargeted,
+    /// so other callers of the old entry keep calling it. Classes with `Dynamic` or
+    /// `InvokeDynamic` entries always take the append path because a bootstrap
+    /// argument could reference the `Methodref` in a way this code does not count.
+    pub fn redirect_invocation(
+        &mut self,
+        from: &MethodRef,
+        to: &MethodRef,
+    ) -> Result<(), TransformError> {
+        if from == to {
+            return Ok(());
+        }
+        if from.descriptor != to.descriptor {
+            return Err(rejected(format!(
+                "descriptor mismatch: {from} and {to} have different stack shapes"
+            )));
+        }
+        let body = load_body(&self.bytes, &self.method)?;
+        let pool = &body.class.pool;
+        let sites: Vec<u16> = body
+            .insns
+            .iter()
+            .filter_map(|insn| {
+                let index = invoke_operand_index(insn)?;
+                let (class, name, descriptor, kind) = pool.member_ref(index)?;
+                if kind == "field" {
+                    return None;
+                }
+                (class == from.class && name == from.name && descriptor == from.descriptor)
+                    .then_some(index)
+            })
+            .collect();
+        if sites.is_empty() {
+            return Ok(());
+        }
+        if self.patches + sites.len() > MAX_PATCHES_PER_METHOD {
+            return Err(TransformError::TooManyPatches {
+                limit: MAX_PATCHES_PER_METHOD,
+            });
+        }
+        let mut distinct = sites.clone();
+        distinct.sort_unstable();
+        distinct.dedup();
+
+        let raw = RawPool::parse(&self.bytes)?;
+        let in_place = distinct.len() == 1
+            && methodref_reference_count(&body.class, raw.count, distinct[0]) == sites.len()
+            && !has_dynamic_constants(&body.class, raw.count);
+
+        let mut builder = PoolBuilder::new(pool, raw.count);
+        let target_class = builder.class(&to.class)?;
+        let target_nat = builder.name_and_type(&to.name, &to.descriptor)?;
+        let mut target_ref = None;
+        if !in_place {
+            let interface = distinct.iter().any(|&index| {
+                matches!(pool.get(index), Some(CpEntry::InterfaceMethodRef(..)))
+            });
+            target_ref = Some(builder.method_ref(target_class, target_nat, interface)?);
+        }
+        let entries = builder.into_entries();
+        let mut out = append_pool(&self.bytes, &entries)?;
+
+        if in_place {
+            let rewritten = RawPool::parse(&out)?;
+            let entry = rewritten
+                .entries
+                .iter()
+                .find(|entry| entry.index == distinct[0])
+                .ok_or_else(|| malformed("method reference vanished during rewrite"))?;
+            let at = entry.offset;
+            write_u2(&mut out, at + 1, target_class);
+            write_u2(&mut out, at + 3, target_nat);
+            ClassFile::parse(&out).map_err(malformed)?;
+            verify_body(&out, &self.method)?;
+        } else {
+            let target = target_ref.expect("target reference allocated");
+            let patched = load_body(&out, &self.method)?;
+            let target_pool = &patched.class.pool;
+            let mut edited = patched.code;
+            for insn in &patched.insns {
+                let Some(index) = invoke_operand_index(insn) else {
+                    continue;
+                };
+                let Some((class, name, descriptor, kind)) = target_pool.member_ref(index) else {
+                    continue;
+                };
+                if kind == "field"
+                    || class != from.class
+                    || name != from.name
+                    || descriptor != from.descriptor
+                {
+                    continue;
+                }
+                write_u2(&mut edited.code, insn.offset as usize + 1, target);
+            }
+            let (stack, locals) = analyze(&edited, target_pool)?;
+            edited.max_stack = edited.max_stack.max(stack);
+            edited.max_locals = edited.max_locals.max(locals);
+            out = splice_code(&out, &patched.edit, &edited)?;
+            verify_body(&out, &self.method)?;
+        }
+        self.bytes = out;
+        self.patches += sites.len();
+        Ok(())
+    }
+}
+
+/// One-shot form of [`MethodPatcher::replace_instruction`].
+pub fn replace_instruction(
+    bytes: &[u8],
+    method: &MethodRef,
+    at_offset: u32,
+    new_opcode_and_operands: &[u8],
+) -> Result<Vec<u8>, TransformError> {
+    let mut patcher = MethodPatcher::new(bytes, method.clone())?;
+    patcher.replace_instruction(at_offset, new_opcode_and_operands)?;
+    Ok(patcher.finish())
+}
+
+/// One-shot form of [`MethodPatcher::redirect_invocation`].
+pub fn redirect_invocation(
+    bytes: &[u8],
+    method: &MethodRef,
+    from: &MethodRef,
+    to: &MethodRef,
+) -> Result<Vec<u8>, TransformError> {
+    let mut patcher = MethodPatcher::new(bytes, method.clone())?;
+    patcher.redirect_invocation(from, to)?;
+    Ok(patcher.finish())
+}
+
+/// One-shot form of [`MethodPatcher::insert_before_frame`].
+pub fn insert_before_frame(
+    bytes: &[u8],
+    method: &MethodRef,
+    frame_offset: u32,
+    inserted: &[u8],
+) -> Result<Vec<u8>, TransformError> {
+    let mut patcher = MethodPatcher::new(bytes, method.clone())?;
+    patcher.insert_before_frame(frame_offset, inserted)?;
+    Ok(patcher.finish())
+}
+
+fn remap_target(target: i64, at: usize, added: usize) -> Result<i64, TransformError> {
+    if target < 0 {
+        return Err(rejected(format!("branch target {target} is negative")));
+    }
+    let target = target as usize;
+    let remapped = if target > at { target + added } else { target };
+    Ok(remapped as i64)
+}
+
+/// Rewrites a switch's default and case offsets. The switch itself never moves
+/// (insertion before one is rejected), so its padding is unchanged.
+fn rewrite_switch(
+    code: &mut [u8],
+    insn: &Insn,
+    at: usize,
+    added: usize,
+) -> Result<(), TransformError> {
+    let position = insn.offset as usize;
+    let pad = (4 - ((position + 1) % 4)) % 4;
+    let base = position + 1 + pad;
+    let rewrite = |delta: i32| -> Result<i32, TransformError> {
+        let target = position as i64 + delta as i64;
+        let new_target = remap_target(target, at, added)?;
+        i32::try_from(new_target - position as i64)
+            .map_err(|_| rejected("switch offset overflows i32"))
+    };
+    match &insn.operand {
+        Operand::TableSwitch {
+            default, targets, ..
+        } => {
+            write_u4(code, base, rewrite(*default)? as u32);
+            for (index, target) in targets.iter().enumerate() {
+                write_u4(code, base + 12 + index * 4, rewrite(*target)? as u32);
+            }
+        }
+        Operand::LookupSwitch { default, pairs } => {
+            write_u4(code, base, rewrite(*default)? as u32);
+            for (index, (_, target)) in pairs.iter().enumerate() {
+                write_u4(code, base + 8 + index * 8 + 4, rewrite(*target)? as u32);
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// The frame's locals with the method's implicit initial locals as the base.
+fn frame_locals(
+    frames: &[Frame],
+    index: usize,
+    initial: &[VerificationType],
+) -> Vec<VerificationType> {
+    let mut locals = initial.to_vec();
+    for (position, frame) in frames.iter().enumerate() {
+        match &frame.kind {
+            FrameKind::Same | FrameKind::SameLocals1 { .. } => {}
+            FrameKind::Chop { removed } => {
+                for _ in 0..*removed {
+                    locals.pop();
+                }
+            }
+            FrameKind::Append { locals: added } => locals.extend(added.iter().copied()),
+            FrameKind::Full { locals: full, .. } => locals = full.clone(),
+        }
+        if position == index {
+            break;
+        }
+    }
+    locals
+}
+
+/// Initial locals of a method: `this` (unless static) followed by the arguments.
+fn initial_locals(edit: &MethodEdit, method: &MethodRef) -> Vec<VerificationType> {
+    let mut locals = Vec::new();
+    if edit.access_flags & ojbs_decomp::classfile::ACC_STATIC == 0 {
+        locals.push(VerificationType::Object(0));
+    }
+    let bytes = method.descriptor.as_bytes();
+    let mut at = 1usize;
+    while let Some(&first) = bytes.get(at) {
+        if first == b')' {
+            break;
+        }
+        let start = at;
+        if !parse_field_type(bytes, &mut at) {
+            break;
+        }
+        locals.push(match bytes[start] {
+            b'J' => VerificationType::Long,
+            b'D' => VerificationType::Double,
+            b'F' => VerificationType::Float,
+            b'B' | b'C' | b'I' | b'S' | b'Z' => VerificationType::Integer,
+            _ => VerificationType::Object(0),
+        });
+    }
+    locals
+}
+
+/// Per-slot "defined by the frame" flags; `Long`/`Double` define both slots.
+fn usable_slots(locals: &[VerificationType]) -> Vec<bool> {
+    let mut out = Vec::new();
+    for ty in locals {
+        for _ in 0..ty.slots() {
+            out.push(*ty != VerificationType::Top);
+        }
+    }
+    out
+}
+
+/// Validates code that will run before a frame boundary.
+fn check_inserted(
+    inserted: &[u8],
+    pool: &ConstantPool,
+    locals: &[VerificationType],
+) -> Result<(), TransformError> {
+    let usable = usable_slots(locals);
+    let insns = bytecode::decode(inserted)
+        .map_err(|error| rejected(format!("inserted code does not decode: {error}")))?;
+    if insns.is_empty() {
+        return Err(rejected("inserted code is empty"));
+    }
+    let mut height = 0u16;
+    for insn in &insns {
+        if is_control_flow(insn) {
+            return Err(rejected(format!(
+                "inserted code may not contain control flow ({})",
+                insn.mnemonic
+            )));
+        }
+        let effect = stack_effect(insn, pool).ok_or_else(|| {
+            rejected(format!("unknown stack effect for {}", insn.mnemonic))
+        })?;
+        if height < effect.pop {
+            return Err(rejected(format!(
+                "inserted code ({}) consumes the stack below its insertion point",
+                insn.mnemonic
+            )));
+        }
+        height = height - effect.pop + effect.push;
+        if let Some((index, slots)) = local_access(insn) {
+            if local_write(insn) {
+                return Err(rejected(format!("inserted code writes local {index}")));
+            }
+            for slot in index..index.saturating_add(slots) {
+                if !usable.get(slot as usize).copied().unwrap_or(false) {
+                    return Err(rejected(format!(
+                        "inserted code reads local {slot}, which the frame does not define"
+                    )));
+                }
+            }
+        }
+        validate_operand(insn, pool)?;
+    }
+    if height != 0 {
+        return Err(rejected(format!(
+            "inserted code leaves {height} extra stack slot(s)"
+        )));
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------- class splicing
+
+/// Replaces the `Code` attribute body and fixes the attribute length.
+fn splice_code(
+    bytes: &[u8],
+    edit: &MethodEdit,
+    code: &CodeAttribute,
+) -> Result<Vec<u8>, TransformError> {
+    let body = code.encode()?;
+    let end = edit
+        .attribute_offset
+        .checked_add(6)
+        .and_then(|n| n.checked_add(edit.attribute_length as usize))
+        .ok_or_else(|| malformed("Code attribute range overflows"))?;
+    if end > bytes.len() {
+        return Err(malformed("Code attribute ends past the class file"));
+    }
+    let new_length = u32::try_from(body.len()).map_err(|_| TransformError::OutputTooLarge {
+        len: usize::MAX,
+        limit: MAX_OUT_BYTES,
+    })?;
+    let new_size = bytes.len() - edit.attribute_length as usize + body.len();
+    if new_size > MAX_OUT_BYTES {
+        return Err(TransformError::OutputTooLarge {
+            len: new_size,
+            limit: MAX_OUT_BYTES,
+        });
+    }
+    let mut out = Vec::with_capacity(new_size);
+    out.extend_from_slice(&bytes[..edit.attribute_offset]);
+    out.extend_from_slice(&bytes[edit.attribute_offset..edit.attribute_offset + 2]);
+    out.extend_from_slice(&new_length.to_be_bytes());
+    out.extend_from_slice(&body);
+    out.extend_from_slice(&bytes[end..]);
+    Ok(out)
+}
+
+/// Structural verification of one patched method, run before any edit is kept:
+/// the class re-parses, every branch/switch target and exception range endpoint is
+/// an instruction start inside the body, stack map frames are strictly increasing
+/// and land on instruction starts, and `max_stack`/`max_locals` cover the depth
+/// analysis. It is not the JVM verifier - no type inference runs here - but it
+/// catches every offset-table inconsistency the patcher can introduce.
+fn verify_body(bytes: &[u8], method: &MethodRef) -> Result<(), TransformError> {
+    let class = ClassFile::parse(bytes).map_err(malformed)?;
+    let edit = MethodEdit::find(bytes, &method.name, &method.descriptor)?
+        .ok_or_else(|| TransformError::MethodNotFound {
+            method: method.to_string(),
+        })?;
+    let code = CodeAttribute::parse(bytes, &edit)?;
+    let insns = bytecode::decode(&code.code)
+        .map_err(|error| verify_failed(format!("bytecode does not decode: {error}")))?;
+    let starts: HashSet<u32> = insns.iter().map(|insn| insn.offset).collect();
+    let code_len = code.code.len() as u32;
+    for insn in &insns {
+        for target in branch_targets(insn) {
+            if target < 0 || target as u32 >= code_len || !starts.contains(&(target as u32)) {
+                return Err(verify_failed(format!(
+                    "branch at {} targets {target}, which is not an instruction",
+                    insn.offset
+                )));
+            }
+        }
+    }
+    for entry in &code.exceptions {
+        if entry.start_pc >= entry.end_pc || entry.end_pc as u32 > code_len {
+            return Err(verify_failed(format!(
+                "exception range {}..{} is invalid",
+                entry.start_pc, entry.end_pc
+            )));
+        }
+        if !starts.contains(&(entry.start_pc as u32)) {
+            return Err(verify_failed(format!(
+                "exception start {} is not an instruction",
+                entry.start_pc
+            )));
+        }
+        if entry.end_pc as u32 != code_len && !starts.contains(&(entry.end_pc as u32)) {
+            return Err(verify_failed(format!(
+                "exception end {} is not an instruction",
+                entry.end_pc
+            )));
+        }
+        if !starts.contains(&(entry.handler_pc as u32)) {
+            return Err(verify_failed(format!(
+                "exception handler {} is not an instruction",
+                entry.handler_pc
+            )));
+        }
+    }
+    if let Some(index) = code.find_attr(&class.pool, "StackMapTable") {
+        let table = StackMapTable::parse(&code.attributes[index].body)?;
+        let mut previous: Option<u32> = None;
+        for frame in &table.frames {
+            if let Some(prev) = previous {
+                if frame.offset <= prev {
+                    return Err(verify_failed(format!(
+                        "stack map frames are not strictly increasing: {prev} then {}",
+                        frame.offset
+                    )));
+                }
+            }
+            if !starts.contains(&frame.offset) {
+                return Err(verify_failed(format!(
+                    "stack map frame at {} is not an instruction",
+                    frame.offset
+                )));
+            }
+            previous = Some(frame.offset);
+        }
+    }
+    let (max_stack, max_locals) = analyze(&code, &class.pool)?;
+    if code.max_stack < max_stack {
+        return Err(verify_failed(format!(
+            "max_stack {} is below the analyzed {max_stack}",
+            code.max_stack
+        )));
+    }
+    if code.max_locals < max_locals {
+        return Err(verify_failed(format!(
+            "max_locals {} is below the analyzed {max_locals}",
+            code.max_locals
+        )));
+    }
+    Ok(())
+}
+
+fn branch_targets(insn: &Insn) -> Vec<i64> {
+    match &insn.operand {
+        Operand::S2(delta) if is_branch_opcode(insn.opcode) => {
+            vec![insn.offset as i64 + *delta as i64]
+        }
+        Operand::S4(delta) => vec![insn.offset as i64 + *delta as i64],
+        Operand::TableSwitch {
+            default, targets, ..
+        } => {
+            let mut out = Vec::with_capacity(targets.len() + 1);
+            out.push(insn.offset as i64 + *default as i64);
+            out.extend(targets.iter().map(|t| insn.offset as i64 + *t as i64));
+            out
+        }
+        Operand::LookupSwitch { default, pairs } => {
+            let mut out = Vec::with_capacity(pairs.len() + 1);
+            out.push(insn.offset as i64 + *default as i64);
+            out.extend(pairs.iter().map(|(_, t)| insn.offset as i64 + *t as i64));
+            out
+        }
+        _ => Vec::new(),
+    }
+}
+
+// ---------------------------------------------------------------- constant-pool growth
+
+/// Appends encoded constant-pool entries after the existing ones and returns the
+/// rewritten class. Every cross-reference in a class file is an index, so shifting
+/// the sections after the pool is safe; all offsets are recomputed by re-parsing.
+fn append_pool(bytes: &[u8], entries: &[Vec<u8>]) -> Result<Vec<u8>, TransformError> {
+    if entries.is_empty() {
+        return Ok(bytes.to_vec());
+    }
+    let raw = RawPool::parse(bytes)?;
+    let added: usize = entries.iter().map(Vec::len).sum();
+    let capacity = bytes
+        .len()
+        .checked_add(added)
+        .ok_or(TransformError::OutputTooLarge {
+            len: usize::MAX,
+            limit: MAX_OUT_BYTES,
+        })?;
+    if capacity > MAX_OUT_BYTES {
+        return Err(TransformError::OutputTooLarge {
+            len: capacity,
+            limit: MAX_OUT_BYTES,
+        });
+    }
+    let new_count = raw
+        .count
+        .checked_add(entries.len() as u16)
+        .ok_or(TransformError::ConstantPoolFull)?;
+    let mut out = Vec::with_capacity(capacity);
+    out.extend_from_slice(&bytes[..raw.count_offset]);
+    out.extend_from_slice(&new_count.to_be_bytes());
+    out.extend_from_slice(&bytes[raw.count_offset + 2..raw.end]);
+    for entry in entries {
+        out.extend_from_slice(entry);
+    }
+    out.extend_from_slice(&bytes[raw.end..]);
+    ClassFile::parse(&out).map_err(malformed)?;
+    Ok(out)
+}
+
+/// Allocates constant-pool entries for one redirect, reusing existing ones.
+struct PoolBuilder<'a> {
+    pool: &'a ConstantPool,
+    count: u16,
+    cache: HashMap<String, u16>,
+    entries: Vec<Vec<u8>>,
+}
+
+impl<'a> PoolBuilder<'a> {
+    fn new(pool: &'a ConstantPool, count: u16) -> Self {
+        Self {
+            pool,
+            count,
+            cache: HashMap::new(),
+            entries: Vec::new(),
+        }
+    }
+
+    fn next_index(&self) -> Result<u16, TransformError> {
+        let index = self.count as usize + self.entries.len();
+        if index >= u16::MAX as usize {
+            return Err(TransformError::ConstantPoolFull);
+        }
+        Ok(index as u16)
+    }
+
+    fn utf8(&mut self, value: &str) -> Result<u16, TransformError> {
+        let key = format!("utf8:{value}");
+        if let Some(&index) = self.cache.get(&key) {
+            return Ok(index);
+        }
+        for index in 1..self.count {
+            if self.pool.utf8(index) == Some(value) {
+                self.cache.insert(key, index);
+                return Ok(index);
+            }
+        }
+        let encoded = encode_modified_utf8(value);
+        if encoded.len() > u16::MAX as usize {
+            return Err(TransformError::StringTooLong {
+                len: encoded.len(),
+            });
+        }
+        let index = self.next_index()?;
+        let mut entry = vec![CP_UTF8];
+        entry.extend_from_slice(&(encoded.len() as u16).to_be_bytes());
+        entry.extend_from_slice(&encoded);
+        self.entries.push(entry);
+        self.cache.insert(key, index);
+        Ok(index)
+    }
+
+    fn class(&mut self, internal_name: &str) -> Result<u16, TransformError> {
+        let key = format!("class:{internal_name}");
+        if let Some(&index) = self.cache.get(&key) {
+            return Ok(index);
+        }
+        for index in 1..self.count {
+            if self.pool.class_name(index) == Some(internal_name) {
+                self.cache.insert(key, index);
+                return Ok(index);
+            }
+        }
+        let name = self.utf8(internal_name)?;
+        let index = self.next_index()?;
+        let mut entry = vec![7u8];
+        entry.extend_from_slice(&name.to_be_bytes());
+        self.entries.push(entry);
+        self.cache.insert(key, index);
+        Ok(index)
+    }
+
+    fn name_and_type(&mut self, name: &str, descriptor: &str) -> Result<u16, TransformError> {
+        let key = format!("nat:{name}:{descriptor}");
+        if let Some(&index) = self.cache.get(&key) {
+            return Ok(index);
+        }
+        for index in 1..self.count {
+            if self.pool.name_and_type(index) == Some((name, descriptor)) {
+                self.cache.insert(key, index);
+                return Ok(index);
+            }
+        }
+        let name = self.utf8(name)?;
+        let descriptor = self.utf8(descriptor)?;
+        let index = self.next_index()?;
+        let mut entry = vec![12u8];
+        entry.extend_from_slice(&name.to_be_bytes());
+        entry.extend_from_slice(&descriptor.to_be_bytes());
+        self.entries.push(entry);
+        self.cache.insert(key, index);
+        Ok(index)
+    }
+
+    fn method_ref(
+        &mut self,
+        class: u16,
+        nat: u16,
+        interface: bool,
+    ) -> Result<u16, TransformError> {
+        let key = format!("ref:{}:{class}:{nat}", interface as u8);
+        if let Some(&index) = self.cache.get(&key) {
+            return Ok(index);
+        }
+        for index in 1..self.count {
+            match self.pool.get(index) {
+                Some(CpEntry::MethodRef(c, n)) if !interface && *c == class && *n == nat => {
+                    self.cache.insert(key, index);
+                    return Ok(index);
+                }
+                Some(CpEntry::InterfaceMethodRef(c, n)) if interface && *c == class && *n == nat => {
+                    self.cache.insert(key, index);
+                    return Ok(index);
+                }
+                _ => {}
+            }
+        }
+        let index = self.next_index()?;
+        let mut entry = vec![if interface { 11u8 } else { 10u8 }];
+        entry.extend_from_slice(&class.to_be_bytes());
+        entry.extend_from_slice(&nat.to_be_bytes());
+        self.entries.push(entry);
+        self.cache.insert(key, index);
+        Ok(index)
+    }
+
+    fn into_entries(self) -> Vec<Vec<u8>> {
+        self.entries
+    }
+}
+
+/// Direct references to one `Methodref`: invoke operands in every method plus
+/// `MethodHandle` targets. Bootstrap arguments are not counted; callers avoid the
+/// in-place rewrite when the pool has `Dynamic`/`InvokeDynamic` entries.
+fn methodref_reference_count(class: &ClassFile, count: u16, index: u16) -> usize {
+    let mut refs = 0usize;
+    for method in &class.methods {
+        if let Some(code) = &method.code {
+            for insn in &code.instructions {
+                if invoke_operand_index(insn) == Some(index) {
+                    refs += 1;
+                }
+            }
+        }
+    }
+    for entry in 1..count {
+        if let Some(CpEntry::MethodHandle(_, target)) = class.pool.get(entry) {
+            if *target == index {
+                refs += 1;
+            }
+        }
+    }
+    refs
+}
+
+fn has_dynamic_constants(class: &ClassFile, count: u16) -> bool {
+    (1..count).any(|index| {
+        matches!(
+            class.pool.get(index),
+            Some(CpEntry::Dynamic(..) | CpEntry::InvokeDynamic(..))
+        )
+    })
+}
+
 // ---------------------------------------------------------------- built-in registry
 
 /// Resolve `transform=` entries into a registry.
 ///
 /// Accepted specs:
 /// - `noop` - identity rule;
-/// - `string:<from>=><to>` - exact String constant replacement.
+/// - `string:<from>=><to>` - exact String constant replacement;
+/// - `redirect:<class>#<method><desc>=<class>#<method><desc>` - retarget invocations
+///   inside one class (see [`RedirectRule`]).
 ///
 /// Entries are applied in the order written. Unknown or malformed specs are an error; the
 /// caller logs it once and runs without transforms.
@@ -1153,6 +3468,29 @@ pub fn build_registry(specs: &[String]) -> Result<RuleRegistry, TransformError> 
                 from,
                 to,
             ))
+        } else if let Some(redirect) = spec
+            .strip_prefix("redirect=")
+            .or_else(|| spec.strip_prefix("redirect:"))
+        {
+            let (from, to) = redirect.split_once('=').ok_or_else(|| {
+                TransformError::RuleFailed {
+                    rule: "redirect".to_string(),
+                    reason: format!(
+                        "expected redirect:<class>#<method><desc>=<class>#<method><desc>, got {spec:?}"
+                    ),
+                }
+            })?;
+            let from = MethodRef::parse(from)?;
+            let to = MethodRef::parse(to)?;
+            if from.descriptor != to.descriptor {
+                return Err(TransformError::RuleFailed {
+                    rule: "redirect".to_string(),
+                    reason: format!(
+                        "descriptor mismatch: {from} and {to} must have the same descriptor"
+                    ),
+                });
+            }
+            Box::new(RedirectRule::new(from, to))
         } else {
             return Err(TransformError::UnknownRule {
                 name: spec.to_string(),
@@ -1548,5 +3886,796 @@ mod tests {
             Err(TransformError::RuleFailed { .. })
         ));
         assert!(build_registry(&[]).expect("empty registry").is_empty());
+    }
+
+    // ------------------------------------------------------------ method patcher
+
+    const BOOT: &str = "ojbs/ingame/Boot";
+
+    fn fixture(relative: &str) -> Vec<u8> {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../java/ojbs-helper/out")
+            .join(relative);
+        std::fs::read(&path)
+            .unwrap_or_else(|error| panic!("read fixture {}: {error}", path.display()))
+    }
+
+    fn boot_class() -> Vec<u8> {
+        fixture("ojbs/ingame/Boot.class")
+    }
+
+    fn method_ref(class: &str, name: &str, descriptor: &str) -> MethodRef {
+        MethodRef::new(class, name, descriptor).expect("method ref")
+    }
+
+    fn code_of(bytes: &[u8], name: &str, descriptor: &str) -> (ClassFile, MethodEdit, CodeAttribute) {
+        let class = ClassFile::parse(bytes).expect("parse class");
+        let edit = MethodEdit::find(bytes, name, descriptor)
+            .expect("method walk")
+            .expect("method exists");
+        let code = CodeAttribute::parse(bytes, &edit).expect("code attribute");
+        (class, edit, code)
+    }
+
+    fn instructions(bytes: &[u8], name: &str, descriptor: &str) -> Vec<Insn> {
+        let class = ClassFile::parse(bytes).expect("parse class");
+        class
+            .method(name, descriptor)
+            .and_then(|method| method.code.as_ref())
+            .map(|code| code.instructions.clone())
+            .unwrap_or_else(|| panic!("no code for {name}{descriptor}"))
+    }
+
+    fn disassembly(bytes: &[u8], name: &str, descriptor: &str) -> Vec<String> {
+        instructions(bytes, name, descriptor)
+            .iter()
+            .map(|insn| format!("{}: {} {:?}", insn.offset, insn.mnemonic, insn.operand))
+            .collect()
+    }
+
+    fn instruction_offset(bytes: &[u8], name: &str, descriptor: &str, mnemonic: &str) -> u32 {
+        instructions(bytes, name, descriptor)
+            .iter()
+            .find(|insn| insn.mnemonic == mnemonic)
+            .unwrap_or_else(|| panic!("{mnemonic} not in {name}{descriptor}"))
+            .offset
+    }
+
+    fn invoke_targets(bytes: &[u8], name: &str, descriptor: &str) -> Vec<MethodRef> {
+        let class = ClassFile::parse(bytes).expect("parse class");
+        instructions(bytes, name, descriptor)
+            .iter()
+            .filter_map(|insn| {
+                let index = invoke_operand_index(insn)?;
+                let (class_name, method, descriptor, kind) = class.pool.member_ref(index)?;
+                if kind == "field" {
+                    return None;
+                }
+                Some(MethodRef {
+                    class: class_name.to_string(),
+                    name: method.to_string(),
+                    descriptor: descriptor.to_string(),
+                })
+            })
+            .collect()
+    }
+
+    fn stack_map_of(bytes: &[u8], name: &str, descriptor: &str) -> StackMapTable {
+        let (class, _, code) = code_of(bytes, name, descriptor);
+        let index = code
+            .find_attr(&class.pool, "StackMapTable")
+            .expect("stack map table");
+        StackMapTable::parse(&code.attributes[index].body).expect("parse stack map")
+    }
+
+    fn branch_pairs(bytes: &[u8], name: &str, descriptor: &str) -> Vec<(u32, i64)> {
+        let mut out = Vec::new();
+        for insn in instructions(bytes, name, descriptor) {
+            for target in branch_targets(&insn) {
+                out.push((insn.offset, target));
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn every_helper_method_analyzes_and_verifies() {
+        for relative in [
+            "OjbsHelper.class",
+            "OjbsWorld.class",
+            "OjbsScreen.class",
+            "ojbs/ingame/Boot.class",
+        ] {
+            let bytes = fixture(relative);
+            let class = ClassFile::parse(&bytes).expect("parse class");
+            for method in &class.methods {
+                if method.code.is_none() {
+                    continue;
+                }
+                let reference = MethodRef {
+                    class: class.internal_name(),
+                    name: method.name.clone(),
+                    descriptor: method.descriptor.clone(),
+                };
+                verify_body(&bytes, &reference).unwrap_or_else(|error| {
+                    panic!("{relative} {}{}: {error}", method.name, method.descriptor)
+                });
+            }
+        }
+    }
+
+    #[test]
+    fn replace_instruction_patches_a_real_method() {
+        let bytes = boot_class();
+        let method = method_ref(BOOT, "setBeam", "(IIIIZ)Z");
+        let offset = instruction_offset(&bytes, "setBeam", "(IIIIZ)Z", "iconst_0");
+        let before = disassembly(&bytes, "setBeam", "(IIIIZ)Z");
+        let out = replace_instruction(&bytes, &method, offset, &[0x04]).expect("patch");
+        let after = disassembly(&out, "setBeam", "(IIIIZ)Z");
+        assert_eq!(before.len(), after.len(), "no instruction added or removed");
+        let mut changed = 0;
+        for (old, new) in before.iter().zip(&after) {
+            if old.starts_with(&format!("{offset}: ")) {
+                assert!(new.contains("iconst_1"), "{new}");
+                changed += 1;
+            } else {
+                assert_eq!(old, new, "every other instruction is untouched");
+            }
+        }
+        assert_eq!(changed, 1);
+        verify_body(&out, &method).expect("still verifies");
+        assert_eq!(
+            disassembly(&out, "ready", "()Z"),
+            disassembly(&bytes, "ready", "()Z"),
+            "other methods are untouched"
+        );
+    }
+
+    #[test]
+    fn replace_instruction_rejects_unsafe_replacements() {
+        let bytes = boot_class();
+        let method = method_ref(BOOT, "setBeam", "(IIIIZ)Z");
+        let iconst = instruction_offset(&bytes, "setBeam", "(IIIIZ)Z", "iconst_0");
+        let getstatic = instruction_offset(&bytes, "setBeam", "(IIIIZ)Z", "getstatic");
+        let branch = instructions(&bytes, "setBeam", "(IIIIZ)Z")
+            .into_iter()
+            .find(|insn| insn.mnemonic.starts_with("if"))
+            .expect("setBeam branches")
+            .offset;
+        // Different encoded length.
+        assert!(matches!(
+            replace_instruction(&bytes, &method, iconst, &[0x10, 0x07]),
+            Err(TransformError::PatchRejected { .. })
+        ));
+        // Different stack effect.
+        assert!(matches!(
+            replace_instruction(&bytes, &method, iconst, &[0xB1]),
+            Err(TransformError::PatchRejected { .. })
+        ));
+        // Control flow is never replaced.
+        assert!(matches!(
+            replace_instruction(&bytes, &method, branch, &[0x03]),
+            Err(TransformError::PatchRejected { .. })
+        ));
+        // Unknown opcode.
+        assert!(matches!(
+            replace_instruction(&bytes, &method, iconst, &[0xCA]),
+            Err(TransformError::PatchRejected { .. })
+        ));
+        // Offset in the middle of an instruction.
+        assert!(matches!(
+            replace_instruction(&bytes, &method, getstatic + 1, &[0x00]),
+            Err(TransformError::PatchRejected { .. })
+        ));
+    }
+
+    #[test]
+    fn method_patcher_caps_and_keeps_noop_edits_free() {
+        let bytes = boot_class();
+        let method = method_ref(BOOT, "setBeam", "(IIIIZ)Z");
+        let offset = instruction_offset(&bytes, "setBeam", "(IIIIZ)Z", "iconst_0");
+        let mut patcher = MethodPatcher::new(&bytes, method.clone()).expect("patcher");
+        patcher.replace_instruction(offset, &[0x04]).expect("first");
+        let after_first = patcher.bytes().to_vec();
+        assert_eq!(patcher.patches(), 1);
+        patcher.replace_instruction(offset, &[0x04]).expect("identical");
+        assert_eq!(patcher.patches(), 1, "an identical replacement is a no-op");
+        assert_eq!(patcher.bytes(), &after_first[..]);
+        for round in 0..(MAX_PATCHES_PER_METHOD - 1) {
+            let opcode = if round % 2 == 0 { 0x03 } else { 0x04 };
+            patcher
+                .replace_instruction(offset, &[opcode])
+                .expect("within cap");
+        }
+        assert_eq!(patcher.patches(), MAX_PATCHES_PER_METHOD);
+        assert!(matches!(
+            patcher.replace_instruction(offset, &[0x03]),
+            Err(TransformError::TooManyPatches { .. })
+        ));
+        let out = patcher.finish();
+        verify_body(&out, &method).expect("still verifies");
+    }
+
+    #[test]
+    fn stack_map_tables_round_trip() {
+        for relative in [
+            "OjbsHelper.class",
+            "OjbsWorld.class",
+            "OjbsScreen.class",
+            "ojbs/ingame/Boot.class",
+        ] {
+            let bytes = fixture(relative);
+            let class = ClassFile::parse(&bytes).expect("parse class");
+            let mut tables = 0;
+            for method in &class.methods {
+                if method.code.is_none() {
+                    continue;
+                }
+                let edit = MethodEdit::find(&bytes, &method.name, &method.descriptor)
+                    .expect("walk")
+                    .expect("method");
+                let code = CodeAttribute::parse(&bytes, &edit).expect("code");
+                let Some(index) = code.find_attr(&class.pool, "StackMapTable") else {
+                    continue;
+                };
+                let table = StackMapTable::parse(&code.attributes[index].body).expect("parse");
+                assert_eq!(
+                    table.encode().expect("encode"),
+                    code.attributes[index].body,
+                    "{relative} {}{}",
+                    method.name,
+                    method.descriptor
+                );
+                tables += 1;
+            }
+            assert!(tables > 0, "{relative} has stack maps");
+        }
+    }
+
+    #[test]
+    fn stack_map_promotes_to_extended_form_when_delta_grows() {
+        let mut table = StackMapTable {
+            frames: vec![Frame {
+                offset: 5,
+                kind: FrameKind::Same,
+            }],
+        };
+        assert_eq!(table.encode().expect("encode"), vec![0, 1, 5]);
+        table.frames[0].offset = 300;
+        let encoded = table.encode().expect("encode");
+        assert_eq!(encoded, vec![0, 1, 251, 0x01, 0x2C]);
+        assert_eq!(StackMapTable::parse(&encoded).expect("parse").frames[0].offset, 300);
+    }
+
+    #[test]
+    fn insert_before_frame_shifts_everything_after_it() {
+        let bytes = boot_class();
+        let method = method_ref(BOOT, "onFrame", ON_FRAME);
+        let table = stack_map_of(&bytes, "onFrame", ON_FRAME);
+        let at = table.frames[0].offset as usize;
+        let (class, _, code) = code_of(&bytes, "onFrame", ON_FRAME);
+        let old_lines = class
+            .method("onFrame", ON_FRAME)
+            .and_then(|m| m.code.as_ref())
+            .expect("code")
+            .line_numbers
+            .clone();
+        let old_pairs = branch_pairs(&bytes, "onFrame", ON_FRAME);
+        let old_len = code.code.len();
+        let inserted = [0xB2u8, 0x00, 0x07, 0x57]; // getstatic ready:Z; pop
+        let out = insert_before_frame(&bytes, &method, at as u32, &inserted).expect("insert");
+        let (_, _, new_code) = code_of(&out, "onFrame", ON_FRAME);
+        assert_eq!(new_code.code.len(), old_len + inserted.len());
+
+        let old_insns = instructions(&bytes, "onFrame", ON_FRAME);
+        let position = old_insns
+            .iter()
+            .position(|insn| insn.offset as usize == at)
+            .expect("frame is an instruction");
+        let mut expected: Vec<&str> = old_insns.iter().map(|insn| insn.mnemonic).collect();
+        expected.insert(position, "getstatic");
+        expected.insert(position + 1, "pop");
+        let actual: Vec<&str> = instructions(&out, "onFrame", ON_FRAME)
+            .iter()
+            .map(|insn| insn.mnemonic)
+            .collect();
+        assert_eq!(actual, expected);
+
+        let expected_pairs: Vec<(u32, i64)> = old_pairs
+            .iter()
+            .map(|&(position, target)| {
+                (
+                    if position as usize >= at {
+                        position + inserted.len() as u32
+                    } else {
+                        position
+                    },
+                    if target as usize > at {
+                        target + inserted.len() as i64
+                    } else {
+                        target
+                    },
+                )
+            })
+            .collect();
+        assert_eq!(branch_pairs(&out, "onFrame", ON_FRAME), expected_pairs);
+
+        let expected_frames: Vec<u32> = table
+            .frames
+            .iter()
+            .map(|frame| {
+                if frame.offset as usize > at {
+                    frame.offset + inserted.len() as u32
+                } else {
+                    frame.offset
+                }
+            })
+            .collect();
+        assert_eq!(
+            stack_map_of(&out, "onFrame", ON_FRAME)
+                .frames
+                .iter()
+                .map(|frame| frame.offset)
+                .collect::<Vec<_>>(),
+            expected_frames
+        );
+
+        let expected_exceptions: Vec<RawException> = code
+            .exceptions
+            .iter()
+            .map(|entry| RawException {
+                start_pc: if entry.start_pc as usize > at {
+                    entry.start_pc + inserted.len() as u16
+                } else {
+                    entry.start_pc
+                },
+                end_pc: if entry.end_pc as usize > at {
+                    entry.end_pc + inserted.len() as u16
+                } else {
+                    entry.end_pc
+                },
+                handler_pc: if entry.handler_pc as usize > at {
+                    entry.handler_pc + inserted.len() as u16
+                } else {
+                    entry.handler_pc
+                },
+                catch_type: entry.catch_type,
+            })
+            .collect();
+        assert_eq!(new_code.exceptions, expected_exceptions);
+
+        let new_class = ClassFile::parse(&out).expect("parse");
+        let new_lines = new_class
+            .method("onFrame", ON_FRAME)
+            .and_then(|m| m.code.as_ref())
+            .expect("code")
+            .line_numbers
+            .clone();
+        let expected_lines: Vec<(u16, u16)> = old_lines
+            .iter()
+            .map(|&(start, line)| {
+                (
+                    if start as usize >= at {
+                        start + inserted.len() as u16
+                    } else {
+                        start
+                    },
+                    line,
+                )
+            })
+            .collect();
+        assert_eq!(new_lines, expected_lines);
+        verify_body(&out, &method).expect("verifies");
+    }
+
+    #[test]
+    fn insert_remaps_switches_that_do_not_move() {
+        // iconst_0; pop: balanced, touches no local.
+        let inserted = [0x03u8, 0x57];
+        for relative in [
+            "OjbsHelper.class",
+            "OjbsWorld.class",
+            "OjbsScreen.class",
+            "ojbs/ingame/Boot.class",
+        ] {
+            let bytes = fixture(relative);
+            let class = ClassFile::parse(&bytes).expect("parse class");
+            for method in &class.methods {
+                if method.code.is_none() {
+                    continue;
+                }
+                let (_, _, code) = code_of(&bytes, &method.name, &method.descriptor);
+                let Some(table_index) = code.find_attr(&class.pool, "StackMapTable") else {
+                    continue;
+                };
+                let table =
+                    StackMapTable::parse(&code.attributes[table_index].body).expect("parse");
+                let insns = instructions(&bytes, &method.name, &method.descriptor);
+                let Some(switch) = insns
+                    .iter()
+                    .find(|insn| matches!(insn.opcode, 0xAA | 0xAB))
+                else {
+                    continue;
+                };
+                let Some(frame) = table.frames.iter().find(|frame| frame.offset > switch.offset)
+                else {
+                    continue;
+                };
+                let reference = MethodRef {
+                    class: class.internal_name(),
+                    name: method.name.clone(),
+                    descriptor: method.descriptor.clone(),
+                };
+                let at = frame.offset as usize;
+                let old_pairs = branch_pairs(&bytes, &method.name, &method.descriptor);
+                let out = insert_before_frame(&bytes, &reference, frame.offset, &inserted)
+                    .expect("insert");
+                let expected: Vec<(u32, i64)> = old_pairs
+                    .iter()
+                    .map(|&(position, target)| {
+                        (
+                            if position as usize >= at {
+                                position + inserted.len() as u32
+                            } else {
+                                position
+                            },
+                            if target as usize > at {
+                                target + inserted.len() as i64
+                            } else {
+                                target
+                            },
+                        )
+                    })
+                    .collect();
+                assert_eq!(
+                    branch_pairs(&out, &method.name, &method.descriptor),
+                    expected,
+                    "{relative} {}{}: switch offsets remapped in place",
+                    method.name,
+                    method.descriptor
+                );
+                verify_body(&out, &reference).expect("verifies");
+                return;
+            }
+        }
+        panic!("no fixture method has a switch before a frame");
+    }
+
+    #[test]
+    fn pool_builder_reuses_existing_entries() {
+        let bytes = helper_class();
+        let class = ClassFile::parse(&bytes).expect("parse class");
+        let raw = RawPool::parse(&bytes).expect("raw pool");
+        let (existing, index) = (1..raw.count)
+            .find_map(|index| match class.pool.get(index) {
+                Some(CpEntry::MethodRef(..)) => class
+                    .pool
+                    .member_ref(index)
+                    .map(|(c, n, d, _)| (MethodRef::new(c, n, d).expect("ref"), index)),
+                _ => None,
+            })
+            .expect("a Methodref");
+        let mut builder = PoolBuilder::new(&class.pool, raw.count);
+        let class_index = builder.class(&existing.class).expect("class");
+        let nat = builder
+            .name_and_type(&existing.name, &existing.descriptor)
+            .expect("nat");
+        let rebuilt = builder.method_ref(class_index, nat, false).expect("ref");
+        assert!(
+            builder.into_entries().is_empty(),
+            "every needed entry already exists"
+        );
+        assert_eq!(rebuilt, index);
+    }
+
+    #[test]
+    fn insert_rejects_unsafe_code_and_places() {
+        let bytes = boot_class();
+        let method = method_ref(BOOT, "onFrame", ON_FRAME);
+        let at = stack_map_of(&bytes, "onFrame", ON_FRAME).frames[0].offset as usize;
+        // Not a frame boundary.
+        assert!(matches!(
+            insert_before_frame(&bytes, &method, 0, &[0xB2, 0x00, 0x07, 0x57]),
+            Err(TransformError::PatchRejected { .. })
+        ));
+        // Unbalanced (leaves one slot).
+        assert!(matches!(
+            insert_before_frame(&bytes, &method, at as u32, &[0x03]),
+            Err(TransformError::PatchRejected { .. })
+        ));
+        // Control flow.
+        assert!(matches!(
+            insert_before_frame(&bytes, &method, at as u32, &[0xA7, 0x00, 0x04]),
+            Err(TransformError::PatchRejected { .. })
+        ));
+        // Consumes the stack below the insertion point.
+        assert!(matches!(
+            insert_before_frame(&bytes, &method, at as u32, &[0x57]),
+            Err(TransformError::PatchRejected { .. })
+        ));
+        // Writes a local.
+        assert!(matches!(
+            insert_before_frame(&bytes, &method, at as u32, &[0x03, 0x3C, 0x1B, 0x57]),
+            Err(TransformError::PatchRejected { .. })
+        ));
+        // Reads a local the frame does not define.
+        assert!(matches!(
+            insert_before_frame(&bytes, &method, at as u32, &[0x15, 0x05, 0x57]),
+            Err(TransformError::PatchRejected { .. })
+        ));
+        // Over the insertion cap.
+        let too_big = vec![0u8; MAX_INSERT_BYTES + 1];
+        assert!(matches!(
+            insert_before_frame(&bytes, &method, at as u32, &too_big),
+            Err(TransformError::InsertTooLarge { .. })
+        ));
+    }
+
+    #[test]
+    fn insert_cap_accumulates_across_edits() {
+        let bytes = boot_class();
+        let method = method_ref(BOOT, "onFrame", ON_FRAME);
+        let at = stack_map_of(&bytes, "onFrame", ON_FRAME).frames[0].offset;
+        // 128 balanced bytes per edit: 31 edits fit under both caps, the 32nd
+        // crosses MAX_INSERT_BYTES (31 * 128 + 129 = 4097).
+        let chunk: Vec<u8> = std::iter::repeat([0xB2u8, 0x00, 0x07, 0x57])
+            .take(32)
+            .flatten()
+            .collect();
+        assert_eq!(chunk.len(), 128);
+        let mut patcher = MethodPatcher::new(&bytes, method.clone()).expect("patcher");
+        for _ in 0..31 {
+            patcher.insert_before_frame(at, &chunk).expect("within cap");
+        }
+        assert_eq!(patcher.inserted_bytes(), 31 * 128);
+        let mut over = chunk.clone();
+        over.push(0x00); // nop: still balanced
+        assert_eq!(over.len(), 129);
+        let before = patcher.bytes().to_vec();
+        assert!(matches!(
+            patcher.insert_before_frame(at, &over),
+            Err(TransformError::InsertTooLarge { .. })
+        ));
+        assert_eq!(patcher.bytes(), &before[..], "a rejected edit changes nothing");
+        verify_body(&before, &method).expect("verifies");
+    }
+
+    #[test]
+    fn redirect_shared_methodref_retargets_only_this_method() {
+        let bytes = boot_class();
+        let method = method_ref(BOOT, "onFrame", ON_FRAME);
+        let from = invoke_targets(&bytes, "onFrame", ON_FRAME)
+            .into_iter()
+            .find(|target| target.class == "java/lang/reflect/Method" && target.name == "invoke")
+            .expect("onFrame calls Method.invoke");
+        let to = MethodRef::new("ojbs/test/Hooks", "invoke", &from.descriptor).expect("target");
+        let out = redirect_invocation(&bytes, &method, &from, &to).expect("redirect");
+        assert!(invoke_targets(&out, "onFrame", ON_FRAME).contains(&to));
+        assert!(!invoke_targets(&out, "onFrame", ON_FRAME).contains(&from));
+        assert!(
+            invoke_targets(&out, "openMenu", ON_FRAME).contains(&from),
+            "the other caller keeps the old target"
+        );
+        assert!(out.len() > bytes.len(), "a new Methodref had to be appended");
+        verify_body(&out, &method).expect("verifies");
+    }
+
+    #[test]
+    fn redirect_rewrites_an_exclusive_methodref_in_place() {
+        let mut checked = 0;
+        for relative in ["OjbsHelper.class", "OjbsWorld.class", "ojbs/ingame/Boot.class"] {
+            let bytes = fixture(relative);
+            let class = ClassFile::parse(&bytes).expect("parse class");
+            let count = pool_count(&bytes);
+            if has_dynamic_constants(&class, count) {
+                continue;
+            }
+            let mut references: Vec<(MethodRef, u16)> = Vec::new();
+            for index in 1..count {
+                if let Some((class_name, name, descriptor, kind)) = class.pool.member_ref(index) {
+                    if kind == "field" {
+                        continue;
+                    }
+                    references.push((
+                        MethodRef {
+                            class: class_name.to_string(),
+                            name: name.to_string(),
+                            descriptor: descriptor.to_string(),
+                        },
+                        index,
+                    ));
+                }
+            }
+            let mut invokes: HashMap<u16, usize> = HashMap::new();
+            for method in &class.methods {
+                if let Some(code) = &method.code {
+                    for insn in &code.instructions {
+                        if let Some(index) = invoke_operand_index(insn) {
+                            *invokes.entry(index).or_insert(0) += 1;
+                        }
+                    }
+                }
+            }
+            let exclusive = references.iter().find(|(_, index)| {
+                invokes.get(index).copied() == Some(1)
+                    && methodref_reference_count(&class, count, *index) == 1
+            });
+            let Some((from, from_index)) = exclusive else {
+                continue;
+            };
+            let Some(to) = references
+                .iter()
+                .find(|(reference, index)| {
+                    reference.descriptor == from.descriptor && index != from_index
+                })
+                .map(|(reference, _)| reference.clone())
+            else {
+                continue;
+            };
+            let (caller_name, caller_desc) = class
+                .methods
+                .iter()
+                .find_map(|method| {
+                    let code = method.code.as_ref()?;
+                    code.instructions
+                        .iter()
+                        .any(|insn| invoke_operand_index(insn) == Some(*from_index))
+                        .then(|| (method.name.clone(), method.descriptor.clone()))
+                })
+                .expect("caller");
+            let method = MethodRef {
+                class: class.internal_name(),
+                name: caller_name,
+                descriptor: caller_desc,
+            };
+            let before_count = pool_count(&bytes);
+            let out = redirect_invocation(&bytes, &method, from, &to).expect("redirect");
+            assert_eq!(
+                pool_count(&out),
+                before_count,
+                "in-place rewrite adds no pool entries"
+            );
+            let targets = invoke_targets(&out, &method.name, &method.descriptor);
+            assert!(targets.contains(&to));
+            assert!(!targets.contains(from));
+            verify_body(&out, &method).expect("verifies");
+            checked += 1;
+        }
+        assert!(checked > 0, "at least one fixture has an exclusive call");
+    }
+
+    #[test]
+    fn redirect_rejects_descriptor_mismatch() {
+        let bytes = boot_class();
+        let method = method_ref(BOOT, "onFrame", ON_FRAME);
+        let from = invoke_targets(&bytes, "onFrame", ON_FRAME)
+            .into_iter()
+            .find(|target| target.class == "java/lang/reflect/Method")
+            .expect("call");
+        let to = MethodRef::new("ojbs/test/Hooks", "length", "()I").expect("target");
+        assert!(matches!(
+            redirect_invocation(&bytes, &method, &from, &to),
+            Err(TransformError::PatchRejected { .. })
+        ));
+        assert!(matches!(
+            build_registry(&[format!("redirect:{from}={to}")]),
+            Err(TransformError::RuleFailed { .. })
+        ));
+    }
+
+    #[test]
+    fn redirect_rule_applies_through_the_transformer() {
+        let bytes = helper_class();
+        let from = method_ref(
+            "OjbsHelper",
+            "sanitizeModRow",
+            "(Ljava/lang/String;)Ljava/lang/String;",
+        );
+        let to = method_ref(
+            "ojbs/test/Hooks",
+            "sanitize",
+            "(Ljava/lang/String;)Ljava/lang/String;",
+        );
+        let spec = format!("redirect={from}={to}");
+        let registry = build_registry(&[spec]).expect("registry");
+        assert_eq!(registry.len(), 1);
+        let rule = &registry.rules()[0];
+        let helper = ClassInfo::parse(&bytes).expect("info");
+        assert!(rule.matches(&helper));
+        let boot = ClassInfo::parse(&boot_class()).expect("info");
+        assert!(!rule.matches(&boot), "the rule is exact to the named class");
+
+        let callers: Vec<(String, String)> = ClassFile::parse(&bytes)
+            .expect("parse")
+            .methods
+            .iter()
+            .filter(|method| method.code.is_some())
+            .filter(|method| {
+                invoke_targets(&bytes, &method.name, &method.descriptor).contains(&from)
+            })
+            .map(|method| (method.name.clone(), method.descriptor.clone()))
+            .collect();
+        assert!(!callers.is_empty(), "the fixture calls sanitizeModRow");
+
+        let transformer = Transformer::new(registry);
+        let out = transformer.transform("OjbsHelper", &bytes).expect("changed");
+        for (name, descriptor) in &callers {
+            let targets = invoke_targets(&out, name, descriptor);
+            assert!(!targets.contains(&from), "{name}{descriptor} still calls the old target");
+            assert!(targets.contains(&to), "{name}{descriptor} calls the new target");
+        }
+        assert_eq!(transformer.transform("OjbsHelper", &out), None, "idempotent");
+    }
+
+    #[test]
+    fn redirect_specs_parse_and_reject_garbage() {
+        let good = format!("redirect={BOOT}#onFrame{ON_FRAME}=ojbs/test/Hooks#onFrame{ON_FRAME}");
+        assert_eq!(build_registry(&[good]).expect("registry").len(), 1);
+        assert!(matches!(
+            build_registry(&[format!("redirect={BOOT}#onFrame{ON_FRAME}")]),
+            Err(TransformError::RuleFailed { .. })
+        ));
+        assert!(matches!(
+            build_registry(&["redirect=no-hash=whatever".to_string()]),
+            Err(TransformError::PatchRejected { .. })
+        ));
+        assert!(matches!(
+            build_registry(&[format!(
+                "redirect={BOOT}#onFrame{ON_FRAME}=ojbs/test/Hooks#bad()I"
+            )]),
+            Err(TransformError::RuleFailed { .. })
+        ));
+    }
+
+    #[test]
+    fn patcher_rejects_a_method_from_another_class() {
+        let bytes = boot_class();
+        assert!(matches!(
+            MethodPatcher::new(&bytes, method_ref("OjbsHelper", "onFrame", ON_FRAME)),
+            Err(TransformError::PatchRejected { .. })
+        ));
+        assert!(matches!(
+            MethodPatcher::new(&bytes, method_ref(BOOT, "noSuchMethod", "()V")),
+            Err(TransformError::MethodNotFound { .. })
+        ));
+    }
+
+    #[test]
+    fn verify_rejects_a_branch_pointing_into_an_instruction() {
+        let bytes = boot_class();
+        let method = method_ref(BOOT, "onFrame", ON_FRAME);
+        let (_, edit, _) = code_of(&bytes, "onFrame", ON_FRAME);
+        let branch = instructions(&bytes, "onFrame", ON_FRAME)
+            .into_iter()
+            .find(|insn| matches!(insn.operand, Operand::S2(_) if is_branch_opcode(insn.opcode)))
+            .expect("branch");
+        let mut broken = bytes.clone();
+        let delta_at = edit.code_offset + branch.offset as usize + 1;
+        // Delta 1 lands one byte into the instruction: never an instruction start.
+        broken[delta_at..delta_at + 2].copy_from_slice(&1i16.to_be_bytes());
+        assert!(matches!(
+            verify_body(&broken, &method),
+            Err(TransformError::VerifyFailed { .. })
+        ));
+    }
+
+    #[test]
+    fn method_refs_parse_and_validate() {
+        let reference = MethodRef::parse(
+            "net.minecraft.client.Minecraft#getMinecraft()Lnet/minecraft/client/Minecraft;",
+        )
+        .expect("parse");
+        assert_eq!(reference.class, "net/minecraft/client/Minecraft");
+        assert_eq!(reference.name, "getMinecraft");
+        assert_eq!(reference.descriptor, "()Lnet/minecraft/client/Minecraft;");
+        assert_eq!(
+            reference.to_string(),
+            "net/minecraft/client/Minecraft#getMinecraft()Lnet/minecraft/client/Minecraft;"
+        );
+        assert!(MethodRef::parse("no-hash").is_err());
+        assert!(MethodRef::parse("a/b/C#m").is_err());
+        assert!(MethodRef::parse("a/b/C#m(").is_err());
+        assert!(MethodRef::parse("a/b/C#m([)V").is_err());
+        assert!(MethodRef::parse("a/b/C#m()Q").is_err());
     }
 }

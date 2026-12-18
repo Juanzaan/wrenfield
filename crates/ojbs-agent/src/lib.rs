@@ -44,7 +44,9 @@
 //!                               join (outbound `MC|Brand` / server `REGISTER`) (default on)
 //!   transform=<list>            class-file transform rules applied in order, `|` separated
 //!                               (default none): `noop`, `string:<from>=><to>` (exact String
-//!                               constant replacement). Capped at 64 rules, 64 MiB in/out and
+//!                               constant replacement), `redirect=<class>#<method><desc>=
+//!                               <class>#<method><desc>` (retarget invokes inside one class,
+//!                               same descriptor). Capped at 64 rules, 64 MiB in/out and
 //!                               4 transforms per class; a failing rule leaves the class
 //!                               unchanged (see `transformer`).
 //!
