@@ -8,6 +8,7 @@
 //! ojbs-decomp json   <jar> [--filter S] [--limit N] [--insns] [-o FILE]
 //! ojbs-decomp gen    <jar> --out DIR [--filter S] [--limit N]
 //! ojbs-decomp types  <descriptor>
+//! ojbs-decomp graph  --dir DIR [--max N] [--query KIND] [--name NAME] [--json]
 //! ```
 
 use std::collections::BTreeMap;
@@ -71,6 +72,11 @@ impl Args {
 }
 
 fn run(raw: Vec<String>) -> Result<(), String> {
+    // `graph` has its own flag set (`--json` is boolean, `--name` takes several
+    // tokens), so it parses its arguments before the jar-shaped parser runs.
+    if raw.first().map(String::as_str) == Some("graph") {
+        return ojbs_decomp::graph_cli::run(&raw[1..]);
+    }
     let args = Args::parse(raw)?;
     let Some(command) = args.positional.first().cloned() else {
         return Err(usage());
@@ -110,7 +116,8 @@ fn usage() -> String {
   ojbs-decomp dump   <jar> <class> [--no-insns]
   ojbs-decomp json   <jar> [--filter S] [--limit N] [--insns] [-o FILE]
   ojbs-decomp gen    <jar> --out DIR [--filter S] [--limit N]
-  ojbs-decomp types  <descriptor>"
+  ojbs-decomp types  <descriptor>
+  ojbs-decomp graph  --dir DIR [--max N] [--query KIND] [--name NAME] [--json]"
         .to_string()
 }
 

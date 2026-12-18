@@ -13,6 +13,7 @@ pub mod bytecode;
 pub mod class_graph;
 pub mod classfile;
 pub mod emit;
+pub mod graph_cli;
 pub mod zip;
 
 use std::io;
