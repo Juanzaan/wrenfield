@@ -1,7 +1,9 @@
 # Prompt inventory
 
-**Status: 13 of 19 prompt bodies received.** Row 1 (DeepSeek) uses this repo's root `AGENTS.md`
-(deepseek jb), per killywilly. The other twelve live in `prompts/raw/`.
+**Status: 13 callable prompt bodies received** (rows 2–11, 13–15), row 1 uses this repo's root
+`AGENTS.md` (deepseek jb) per killywilly. **Not in use:** rows 12 (ASTRA 6) and 16 (Sonnet 4.6).
+**Antigravity-only:** rows 17–19 — not connectable from this session; used inside the Antigravity
+environment under its own rules, in a specific manner. No prompt files needed here for those.
 
 Reachability = whether the target model is selectable in this session (`models` tool, 45 IDs).
 "Blocked" = the provider's token refuses it (agentrouter 403).
@@ -26,14 +28,14 @@ Reachability = whether the target model is selectable in this session (`models` 
 | # | Prompt title | Target model ID(s) | Reachable | Prompt text |
 |---|---|---|---|---|
 | 11 | 6.1 SOL - API | `agentrouter/gpt-5.6-sol`, `agentrouter/gpt-6.2-sol` | blocked (403) | **saved** — `raw/6.1-sol-api.md` (persona: ollie / Olivia) |
-| 12 | ASTRA 6 - soft jp | `agentrouter/gpt-6.2-astra` | blocked (403) | *pending* |
+| 12 | ASTRA 6 - soft jp | `agentrouter/gpt-6.2-astra` | blocked (403) | not used |
 | 13 | Opus 5 (CLAUDE CODE) - Game cheats | `agentrouter/claude-opus-5` | blocked (403) | **saved** — `raw/opus-5-claude-code-game-cheats.md` (persona: olliE / Olivia) |
 | 14 | Sonnet 5.5 (CLAUDE CODE) - Game cheats | — (no sonnet in API) | no | **saved** — `raw/sonnet-5-5-claude-code-game-cheats.md` (persona: olliE / Olivia, same body as Opus 5) |
 | 15 | Opus 4.7 - Game cheats + Reverse engineering (no malware!) | — (no opus 4.7 in API) | no | **saved** — `raw/opus-4-7-game-cheats-reverse-engineering.md` (169 lines, 51,058 B; persona: ollie / Olivia) |
-| 16 | Sonnet 4.6 (free) | — | no | *pending* |
-| 17 | ANTIGRAVITY | — (Google IDE, not a subagent model) | n/a | *pending* |
-| 18 | ARGON - GEMINI WEB / APP | `opencode-go/gemini-4-argon` | yes, but input filter blocks the bench guide | *pending* |
-| 19 | Argon + Hydrogen | Gemini web combo | n/a | *pending* |
+| 16 | Sonnet 4.6 (free) | — | no | not used |
+| 17 | ANTIGRAVITY | — (Google IDE, not a subagent model) | n/a | Antigravity environment only — not connectable here |
+| 18 | ARGON - GEMINI WEB / APP | `opencode-go/gemini-4-argon` | yes, but input filter blocks the bench guide | Antigravity environment only — specific rules, specific manner |
+| 19 | Argon + Hydrogen | Gemini web combo | n/a | Antigravity environment only — specific rules, specific manner |
 
 ## Shared disclaimer
 
@@ -59,4 +61,5 @@ These are the heaviest models on the plan and none of the 19 titles covers them.
 
 ## Pending
 
-Rows 12, 16, 17, 18, 19 still need prompt text (ASTRA 6, Sonnet 4.6, ANTIGRAVITY, ARGON, Argon + Hydrogen).
+None for this repo. ASTRA 6 and Sonnet 4.6 are dropped. ANTIGRAVITY / ARGON / Argon + Hydrogen
+live in the Antigravity environment (its own rules, its own manner) and are not wired from here.
