@@ -623,7 +623,8 @@ public final class OjbsWorld {
     private static void drawWorld(ave mc, float pt, float fov, int dw, int dh,
             double camX, double camY, double camZ, float camYaw, float camPitch) {
         if (intBuf == null) {
-            intBuf = BufferUtils.createIntBuffer(4);
+            // LWJGL 2 requires 16 elements for glGetInteger regardless of the queried state.
+            intBuf = BufferUtils.createIntBuffer(16);
             floatBuf = BufferUtils.createFloatBuffer(16);
         }
 
@@ -957,7 +958,8 @@ public final class OjbsWorld {
         passSinP = Math.sin(pitch);
 
         if (intBuf == null) {
-            intBuf = BufferUtils.createIntBuffer(4);
+            // LWJGL 2 requires 16 elements for glGetInteger regardless of the queried state.
+            intBuf = BufferUtils.createIntBuffer(16);
             floatBuf = BufferUtils.createFloatBuffer(16);
         }
         intBuf.clear();

@@ -157,6 +157,7 @@ public final class OjbsHelper {
     private static boolean disabledLogged;
 
     private static boolean hotkeyHeld;
+    private static boolean instanceofLogged;
     private static long lastFrameNanos;
     private static double smoothedFrameNanos;
     private static int fps;
@@ -1178,6 +1179,13 @@ public final class OjbsHelper {
         }
         try {
             if (!(minecraftObj instanceof ave)) {
+                if (!instanceofLogged) {
+                    instanceofLogged = true;
+                    System.err.println("[ojbs] onFrame arg is not ave: "
+                            + (minecraftObj == null ? "null"
+                                    : minecraftObj.getClass().getName() + " loader="
+                                            + minecraftObj.getClass().getClassLoader()));
+                }
                 return;
             }
             ave mc = (ave) minecraftObj;
@@ -1220,6 +1228,7 @@ public final class OjbsHelper {
                 errorLogged = true;
                 System.err.println("[ojbs] onFrame failed (disables after " + MAX_CONSECUTIVE_ERRORS
                         + " consecutive errors): " + t);
+                t.printStackTrace();
             }
             if (consecutiveErrors >= MAX_CONSECUTIVE_ERRORS) {
                 disabled = true;
@@ -1289,8 +1298,12 @@ public final class OjbsHelper {
 
         if (colorBuf == null) {
             colorBuf = BufferUtils.createFloatBuffer(16);
-            lineBuf = BufferUtils.createFloatBuffer(4);
-            intBuf = BufferUtils.createIntBuffer(4);
+            // GL_LINE_WIDTH is a single float, but LWJGL's glGetFloat requires a buffer sized
+            // for the maximum parameter count of the queried state (16), not the actual count.
+            lineBuf = BufferUtils.createFloatBuffer(16);
+            // LWJGL 2 checks glGetInteger buffers against 16 elements regardless of the queried
+            // state, so the save/restore scratch buffer must be 16 ints even for single values.
+            intBuf = BufferUtils.createIntBuffer(16);
         }
 
         // --- save state -----------------------------------------------------------------
