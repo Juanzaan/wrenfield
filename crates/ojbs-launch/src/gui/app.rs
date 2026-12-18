@@ -18,13 +18,17 @@ use super::accounts::{self, AccountRow, ExpiryState, RefreshEvent, RefreshHandle
 use super::config::{
     ConfigPaths, GuiConfig, MEMORY_MAX_MB, MEMORY_MIN_MB, MEMORY_STEP_MB,
 };
+use super::integration::{self, UpdateLevel};
 use super::profiles::{self, ProfileSummary};
 use super::render::{Align, FontRole, Rect, Renderer};
 use super::servers::{self, ServerEntry};
 use super::theme::{self, Metrics};
 use super::versions;
 use super::worker::{self, LaunchJob, Stage, Stream, WorkerEvent, WorkerHandle};
+use crate::deeplink::{self, DeepLink, ServerAddress};
+use crate::packaging::{self, InstallationMarker, InstallLayout, LauncherPaths};
 use crate::profile::LunarLauncherSettings;
+use crate::updater::{self, UpdateManifest, UpdatePlan};
 
 /// Maximum number of log lines kept in memory for the Logs tab / Copy info tail.
 pub const LOG_CAP: usize = 5000;
@@ -168,6 +172,11 @@ pub enum Action {
     OpenLogsFolder,
     OpenLunarFolder,
     ResetFromLunar,
+    OpenInstallFolder,
+    CheckUpdates,
+    ApplyUpdate,
+    RegisterProtocol,
+    DismissDeepLink,
 }
 
 /// Window behaviour on `Spawned` (report §4.7 `afterLaunch`).
@@ -203,6 +212,8 @@ pub enum External {
     AfterLaunch(AfterLaunch),
     /// Copy text to the clipboard (failure card "Copy info").
     CopyText(String),
+    /// Write `HKCU\Software\Classes\ojbs` for `ojbs://` links; the Win32 layer reports back.
+    RegisterProtocol(PathBuf),
 }
 
 /// Status strip tone (drives the dot colour).
@@ -351,6 +362,17 @@ pub struct App {
     pub servers_error: Option<String>,
     pub selected_server: Option<usize>,
     pub server_form: ServerForm,
+    /// Quickplay target from a dispatched `ojbs://play` link (Home play uses it).
+    pub quickplay: Option<ServerAddress>,
+    /// One-line deep-link banner on Home (tone, text); `None` hides it.
+    pub deeplink_notice: Option<(Tone, String)>,
+    // -- Updates / install --
+    /// Version stored in the installation marker (refreshed on startup and after an apply).
+    pub marker_version: Option<String>,
+    /// Last planned update (kept so [Apply update] can run without re-checking).
+    pub update_plan: Option<UpdatePlan>,
+    /// Target version of [`App::update_plan`].
+    update_target_version: String,
     // -- Version picker --
     /// `.minecraft` root scanned for installed versions (defaults to `%APPDATA%\.minecraft`).
     pub mc_root: PathBuf,
@@ -407,6 +429,11 @@ impl App {
             servers_error: None,
             selected_server: None,
             server_form: ServerForm::default(),
+            quickplay: None,
+            deeplink_notice: None,
+            marker_version: None,
+            update_plan: None,
+            update_target_version: String::new(),
             mc_root,
             installed_versions: Vec::new(),
             versions: Vec::new(),
@@ -424,6 +451,7 @@ impl App {
         app.reload_profiles();
         app.load_servers_initial();
         app.rescan_versions();
+        app.reload_marker();
         app
     }
 
@@ -476,6 +504,226 @@ impl App {
         self.servers_error = load.error;
         self.selected_server = None;
         self.server_form = ServerForm::default();
+    }
+
+    // -- install / update / deep link ---------------------------------------
+
+    /// Install root: the `installDir` override or `%APPDATA%\ojbs`.
+    pub fn install_root(&self) -> PathBuf {
+        let raw = self.config.install_dir.trim();
+        if raw.is_empty() {
+            packaging::default_root()
+        } else {
+            PathBuf::from(raw)
+        }
+    }
+
+    pub fn marker_path(&self) -> PathBuf {
+        self.install_root().join(packaging::MARKER_FILE)
+    }
+
+    /// Re-read the installation marker (version shown in Settings).
+    pub fn reload_marker(&mut self) {
+        self.marker_version = InstallationMarker::load(&self.marker_path())
+            .ok()
+            .flatten()
+            .map(|marker| marker.version);
+    }
+
+    /// Quickplay args for the Home play button: the deep-link target when one was dispatched.
+    pub fn quickplay_args(&self) -> Vec<String> {
+        match &self.quickplay {
+            Some(server) => vec![
+                "--server".to_string(),
+                server.host.clone(),
+                "--port".to_string(),
+                server.port.to_string(),
+            ],
+            None => Vec::new(),
+        }
+    }
+
+    /// Apply the first `ojbs://` argument on the command line (GUI startup).
+    pub fn apply_deeplink_arg(&mut self, raw: &str) {
+        match deeplink::parse(raw) {
+            Ok(link) => self.apply_deeplink(link),
+            Err(e) => {
+                let message = format!("Invalid ojbs:// link: {e}");
+                self.push_log(LogKind::Launcher, format!("[deeplink] {message}"));
+                self.deeplink_notice = Some((Tone::Error, message.clone()));
+                self.screen = Screen::Home;
+                self.set_status("Deep link", message, Tone::Error);
+            }
+        }
+    }
+
+    /// Pre-fill the screens for a parsed link and name the resolved intent in the banner.
+    pub fn apply_deeplink(&mut self, link: DeepLink) {
+        let paths = LauncherPaths::at(self.install_root());
+        let intent = match deeplink::dispatch(&link, &paths) {
+            Ok(intent) => intent,
+            Err(e) => {
+                let message = format!("Could not dispatch ojbs:// link: {e}");
+                self.deeplink_notice = Some((Tone::Error, message.clone()));
+                self.screen = Screen::Home;
+                self.set_status("Deep link", message, Tone::Error);
+                return;
+            }
+        };
+        let (tone, message) = match &link {
+            DeepLink::Play { server } => {
+                self.quickplay = Some(server.clone());
+                self.server_form.address = server.host.clone();
+                self.server_form.port = server.port.to_string();
+                // If the target is already saved, select it so the Servers tab's Join
+                // button uses the same host/port.
+                self.selected_server = self.servers.iter().position(|entry| {
+                    entry.address.eq_ignore_ascii_case(&server.host)
+                        && entry.effective_port() == server.port
+                });
+                if let Some(index) = self.selected_server {
+                    self.server_form = ServerForm::from_entry(&self.servers[index]);
+                    self.server_form.address = server.host.clone();
+                    self.server_form.port = server.port.to_string();
+                }
+                (
+                    Tone::Ok,
+                    format!("Deep link: join {} → {}", server.label(), intent.args.join(" ")),
+                )
+            }
+            DeepLink::Launch { profile } => {
+                self.config.profile_name = profile.clone();
+                self.persist_config_quiet();
+                self.reload_profiles();
+                self.selected_profile = self
+                    .profiles
+                    .iter()
+                    .position(|summary| &summary.entry.name == profile);
+                (
+                    Tone::Info,
+                    format!("Deep link: profile \"{profile}\" selected → {}", intent.args.join(" ")),
+                )
+            }
+        };
+        self.screen = Screen::Home;
+        self.version_menu_open = false;
+        self.deeplink_notice = Some((tone, message.clone()));
+        self.push_log(LogKind::Launcher, format!("[deeplink] {message}"));
+        self.set_status("Deep link", message, tone);
+    }
+
+    /// Persist config without turning the status line into a Settings result.
+    fn persist_config_quiet(&mut self) {
+        self.config.sanitize();
+        let _ = self.config.save(&self.paths.own);
+    }
+
+    /// Offline update check against `updateManifestPath`.
+    pub fn check_for_updates(&mut self) {
+        let raw = self.config.update_manifest_path.trim().to_string();
+        if raw.is_empty() {
+            self.update_plan = None;
+            self.set_status(
+                "Updates",
+                "Set updateManifestPath in launcher.json to a local manifest first.",
+                Tone::Warn,
+            );
+            return;
+        }
+        let manifest = match UpdateManifest::load(Path::new(&raw)) {
+            Ok(manifest) => manifest,
+            Err(e) => {
+                self.update_plan = None;
+                self.set_status("Updates", format!("Manifest {raw}: {e}"), Tone::Error);
+                return;
+            }
+        };
+        self.reload_marker();
+        let marker = InstallationMarker::load(&self.marker_path())
+            .ok()
+            .flatten()
+            .unwrap_or_else(InstallationMarker::empty);
+        let root = self.install_root();
+        let plan = updater::plan_update(&marker, &manifest, &root);
+        let (level, message) =
+            integration::update_status(&marker.version, &manifest.version, &plan);
+        self.update_target_version = manifest.version.clone();
+        self.update_plan = Some(plan);
+        self.set_status("Updates", message, tone_from_update(level));
+    }
+
+    /// Copy the checked plan from `updateSourceDir` and refresh the installation marker.
+    pub fn apply_update(&mut self) {
+        let Some(plan) = self.update_plan.clone() else {
+            self.set_status("Updates", "Check for updates first.", Tone::Warn);
+            return;
+        };
+        if plan.up_to_date {
+            self.set_status("Updates", "Already up to date.", Tone::Ok);
+            return;
+        }
+        if plan.blocked_by_min {
+            self.set_status(
+                "Updates",
+                "Update blocked: installed version is below the manifest minimum; run the installer.",
+                Tone::Error,
+            );
+            return;
+        }
+        let source = self.config.update_source_dir.trim().to_string();
+        if source.is_empty() {
+            self.set_status(
+                "Updates",
+                "Set updateSourceDir in launcher.json to the staged release folder first.",
+                Tone::Warn,
+            );
+            return;
+        }
+        let root = self.install_root();
+        match updater::apply_update(&plan, Path::new(&source), &root) {
+            Ok(report) => {
+                let marker_path = self.marker_path();
+                let previous = InstallationMarker::load(&marker_path)
+                    .ok()
+                    .flatten()
+                    .unwrap_or_else(InstallationMarker::empty);
+                let layout = if previous.layout.is_empty() {
+                    InstallLayout::new(&root).manifest()
+                } else {
+                    previous.layout.clone()
+                };
+                let save = InstallationMarker::now(&self.update_target_version, layout)
+                    .save(&marker_path);
+                self.reload_marker();
+                self.update_plan = None;
+                let message = format!(
+                    "Applied {} file(s), {} bytes (version {}).{}",
+                    report.applied.len(),
+                    report.bytes,
+                    self.marker_version.clone().unwrap_or_default(),
+                    match save {
+                        Ok(()) => String::new(),
+                        Err(e) => format!(" Marker not updated: {e}"),
+                    }
+                );
+                self.set_status("Updates", message, Tone::Ok);
+            }
+            Err(e) => {
+                self.set_status("Updates", format!("Apply update failed: {e}"), Tone::Error)
+            }
+        }
+    }
+
+    /// Result of the `ojbs://` registration performed by the Win32 layer.
+    pub fn note_registration(&mut self, result: Result<(), String>) {
+        match result {
+            Ok(()) => self.set_status(
+                "Protocol",
+                r"ojbs:// links registered for this user (HKCU\Software\Classes\ojbs).",
+                Tone::Ok,
+            ),
+            Err(e) => self.set_status("Protocol", format!("Could not register ojbs:// links: {e}"), Tone::Error),
+        }
     }
 
     /// Rescan `%APPDATA%\.minecraft\versions` for the Home dropdown / Settings picker.
@@ -1315,7 +1563,7 @@ impl App {
                 self.version_menu_open = false;
                 self.rescan_versions();
             }
-            Action::Play => self.start_launch_job(Vec::new()),
+            Action::Play => self.start_launch_job(self.quickplay_args()),
             Action::CancelLaunch => self.request_stop(),
             Action::CopyInfo => {
                 let text = self.build_copy_info();
@@ -1460,6 +1708,24 @@ impl App {
                     );
                 }
             }
+            Action::OpenInstallFolder => {
+                let dir = self.install_root();
+                self.open_folder(dir, "Install folder");
+            }
+            Action::CheckUpdates => self.check_for_updates(),
+            Action::ApplyUpdate => self.apply_update(),
+            Action::RegisterProtocol => match std::env::current_exe() {
+                Ok(exe) => {
+                    self.pending.push(External::RegisterProtocol(exe.clone()));
+                    self.set_status(
+                        "Protocol",
+                        format!("Registering ojbs:// for {}…", exe.display()),
+                        Tone::Info,
+                    );
+                }
+                Err(e) => self.set_error(format!("Could not locate the launcher executable: {e}")),
+            },
+            Action::DismissDeepLink => self.deeplink_notice = None,
         }
     }
 
@@ -2178,9 +2444,41 @@ impl App {
         );
         let config_line = format!("Config: {}", self.paths.own.display());
 
+        // ---- deep-link banner (one line; click dismisses) -------------------
+        let mut top = inner.y;
+        if let Some((tone, message)) = self.deeplink_notice.clone() {
+            let banner_h = m.px(36);
+            let banner = Rect::new(inner.x, top, inner.w, banner_h);
+            let radius = m.px(theme::RADIUS_BUTTON);
+            r.fill_round_rect(banner, radius, theme::RAISED);
+            r.stroke_round_rect(banner, radius, tone_color(tone), 1);
+            let dot_r = m.px(4);
+            let dot_cx = banner.x + m.px(14) + dot_r;
+            r.fill_circle(dot_cx, banner.y + banner.h / 2, dot_r, tone_color(tone));
+            let text_x = dot_cx + dot_r + m.px(10);
+            r.text(
+                &message,
+                Rect::new(text_x, banner.y, (banner.right() - m.px(12) - text_x).max(0), banner.h),
+                FontRole::Body,
+                theme::TEXT,
+                Align::Left,
+            );
+            let hint = "dismiss";
+            let hint_w = r.text_width(hint, FontRole::Caption);
+            r.text(
+                hint,
+                Rect::new(banner.right() - m.px(12) - hint_w, banner.y, hint_w + m.px(2), banner.h),
+                FontRole::Caption,
+                theme::TEXT_MUTED,
+                Align::Right,
+            );
+            self.register(banner, Action::DismissDeepLink);
+            top = banner.bottom() + m.px(8);
+        }
+
         // ---- hero card ----------------------------------------------------
         let hero_h = m.px(238);
-        let hero = Rect::new(inner.x, inner.y, inner.w, hero_h.min(inner.h.max(0)));
+        let hero = Rect::new(inner.x, top, inner.w, hero_h.min((inner.bottom() - top).max(0)));
         self.paint_card(r, hero);
 
         // Eyebrow.
@@ -2234,8 +2532,12 @@ impl App {
             Align::Left,
         );
         let meta_y = sub_y + sub_h + m.px(2);
+        let meta = match &self.quickplay {
+            Some(server) => format!("Heap {memory} MB  ·  {resolution}  ·  quickplay {}", server.label()),
+            None => format!("Heap {memory} MB  ·  {resolution}"),
+        };
         r.text(
-            &format!("Heap {memory} MB  ·  {resolution}"),
+            &meta,
             Rect::new(hero.x + pad, meta_y, hero.w - pad * 2, sub_h),
             FontRole::Body,
             theme::TEXT_DIM,
@@ -3784,7 +4086,9 @@ impl App {
         let eyebrow_h = m.px(16);
         let hint_h = m.px(18);
         let game_h = pad + eyebrow_h + m.px(6) + row_h * 4 + m.px(2) + hint_h + m.px(14);
-        let game = Rect::new(inner.x, y, inner.w, game_h);
+        let col_gap = m.px(12);
+        let game_w = ((inner.w - col_gap) / 2).max(m.px(280));
+        let game = Rect::new(inner.x, y, game_w, game_h);
         self.paint_card(r, game);
         let gx = game.x + pad;
         let gw = game.w - pad * 2;
@@ -3802,13 +4106,13 @@ impl App {
         let row1 = Rect::new(gx, gy, gw, row_h);
         r.text(
             "Allocated memory",
-            Rect::new(row1.x, row1.y, m.px(200), row_h),
+            Rect::new(row1.x, row1.y, m.px(96), row_h),
             FontRole::Body,
             theme::TEXT_DIM,
             Align::Left,
         );
-        let step = m.px(34);
-        let value_w = m.px(112);
+        let step = m.px(30);
+        let value_w = m.px(90);
         let plus = Rect::new(row1.right() - step, row1.y + (row_h - step) / 2, step, step);
         let minus = Rect::new(
             plus.x - m.px(6) - value_w - m.px(6) - step,
@@ -3834,12 +4138,12 @@ impl App {
         let row2 = Rect::new(gx, gy, gw, row_h);
         r.text(
             "Game directory",
-            Rect::new(row2.x, row2.y, m.px(200), row_h),
+            Rect::new(row2.x, row2.y, m.px(96), row_h),
             FontRole::Body,
             theme::TEXT_DIM,
             Align::Left,
         );
-        let val_x = row2.x + m.px(180);
+        let val_x = row2.x + m.px(100);
         r.text(
             &game_dir,
             Rect::new(val_x, row2.y, row2.right() - val_x, row_h),
@@ -3853,13 +4157,13 @@ impl App {
         let row3 = Rect::new(gx, gy, gw, row_h);
         r.text(
             "Version",
-            Rect::new(row3.x, row3.y, m.px(200), row_h),
+            Rect::new(row3.x, row3.y, m.px(96), row_h),
             FontRole::Body,
             theme::TEXT_DIM,
             Align::Left,
         );
-        let ver_step = m.px(34);
-        let ver_val_w = m.px(220);
+        let ver_step = m.px(30);
+        let ver_val_w = m.px(150);
         let ver_plus = Rect::new(row3.right() - ver_step, row3.y + (row_h - ver_step) / 2, ver_step, ver_step);
         let ver_minus = Rect::new(
             ver_plus.x - m.px(6) - ver_val_w - m.px(6) - ver_step,
@@ -3892,7 +4196,7 @@ impl App {
         let row4 = Rect::new(gx, gy, gw, row_h);
         r.text(
             "Profile",
-            Rect::new(row4.x, row4.y, m.px(200), row_h),
+            Rect::new(row4.x, row4.y, m.px(96), row_h),
             FontRole::Body,
             theme::TEXT_DIM,
             Align::Left,
@@ -3920,6 +4224,121 @@ impl App {
             theme::TEXT_MUTED,
             Align::Left,
         );
+
+        // ---- UPDATES card (right column, same height as GAME) --------------
+        let updates = Rect::new(game.right() + col_gap, y, (inner.w - game_w - col_gap).max(0), game_h);
+        self.paint_card(r, updates);
+        let ux = updates.x + pad;
+        let uw = (updates.w - pad * 2).max(0);
+        let mut uy = updates.y + pad;
+        r.text(
+            "UPDATES",
+            Rect::new(ux, uy, uw, eyebrow_h),
+            FontRole::CaptionSemibold,
+            theme::ACCENT,
+            Align::Left,
+        );
+        uy += eyebrow_h + m.px(6);
+        let install_root = self.install_root();
+        let install_text = install_root.display().to_string();
+        r.text(
+            &install_text,
+            Rect::new(ux, uy, uw, m.px(18)),
+            FontRole::Mono,
+            theme::TEXT_DIM,
+            Align::Left,
+        );
+        let open_w = self.button_width(r, "Open folder");
+        let open_rect = Rect::new(ux + uw - open_w, uy - m.px(4), open_w, m.px(26));
+        self.button(
+            r,
+            open_rect,
+            "Open folder",
+            ButtonKind::Secondary,
+            FontRole::CaptionSemibold,
+            Action::OpenInstallFolder,
+        );
+        uy += m.px(22);
+        let marker = self.marker_version.clone().unwrap_or_else(|| "none".to_string());
+        r.text(
+            &format!(
+                "Launcher {}  ·  installed marker {}",
+                packaging::product_version(),
+                marker
+            ),
+            Rect::new(ux, uy, uw, m.px(18)),
+            FontRole::Caption,
+            theme::TEXT_MUTED,
+            Align::Left,
+        );
+        uy += m.px(22);
+
+        let btn_h = m.px(30);
+        let half = (uw - m.px(8)) / 2;
+        let check = Rect::new(ux, uy, half.max(m.px(90)), btn_h);
+        self.button(
+            r,
+            check,
+            "Check for updates",
+            ButtonKind::Primary,
+            FontRole::CaptionSemibold,
+            Action::CheckUpdates,
+        );
+        let apply_enabled = self
+            .update_plan
+            .as_ref()
+            .map_or(false, |plan| !plan.up_to_date && !plan.blocked_by_min);
+        let apply = Rect::new(check.right() + m.px(8), uy, (uw - check.w - m.px(8)).max(m.px(90)), btn_h);
+        if apply_enabled {
+            self.button(
+                r,
+                apply,
+                "Apply update",
+                ButtonKind::Secondary,
+                FontRole::CaptionSemibold,
+                Action::ApplyUpdate,
+            );
+        } else {
+            self.paint_disabled_button(r, apply, "Apply update", FontRole::CaptionSemibold);
+        }
+        uy += btn_h + m.px(8);
+        let update_line = match &self.update_plan {
+            Some(plan) => integration::update_status(
+                self.marker_version.as_deref().unwrap_or("0.0.0"),
+                &self.update_target_version,
+                plan,
+            )
+            .1,
+            None => "Not checked yet.".to_string(),
+        };
+        r.text_block(
+            &update_line,
+            Rect::new(ux, uy, uw, m.px(30)),
+            FontRole::Caption,
+            theme::TEXT_DIM,
+        );
+        uy += m.px(32);
+        let reg_label = "Register ojbs:// links";
+        let reg_w = self.button_width(r, reg_label);
+        let reg = Rect::new(ux, uy, reg_w.min(uw), btn_h);
+        self.button(
+            r,
+            reg,
+            reg_label,
+            ButtonKind::Secondary,
+            FontRole::CaptionSemibold,
+            Action::RegisterProtocol,
+        );
+        let reg_hint_x = reg.right() + m.px(8);
+        if updates.right() - pad > reg_hint_x + m.px(40) {
+            r.text(
+                "writes HKCU only",
+                Rect::new(reg_hint_x, uy, updates.right() - pad - reg_hint_x, btn_h),
+                FontRole::Caption,
+                theme::TEXT_MUTED,
+                Align::Left,
+            );
+        }
 
         // ---- LAUNCHER card ------------------------------------------------
         y = game.bottom() + m.px(10);
@@ -4088,6 +4507,15 @@ fn tone_color(tone: Tone) -> COLORREF {
         Tone::Info => theme::ACCENT,
         Tone::Warn => theme::WARNING,
         Tone::Error => theme::DANGER,
+    }
+}
+
+fn tone_from_update(level: UpdateLevel) -> Tone {
+    match level {
+        UpdateLevel::Ok => Tone::Ok,
+        UpdateLevel::Info => Tone::Info,
+        UpdateLevel::Warn => Tone::Warn,
+        UpdateLevel::Error => Tone::Error,
     }
 }
 
@@ -5487,5 +5915,170 @@ mod tests {
         app.perform(Action::Nav(Screen::Settings));
         app.paint(&mut r, 1120, 720);
         app.paint(&mut small, 940, 620);
+    }
+
+    #[test]
+    fn deeplink_play_prefills_home_quickplay_and_launch_uses_it() {
+        let (_root, _paths, mut app) = fresh_app("deeplink-play");
+        app.apply_deeplink_arg("ojbs://play?server=mc.example.net:25566");
+        assert_eq!(app.screen, Screen::Home);
+        assert_eq!(
+            app.quickplay,
+            Some(ServerAddress {
+                host: "mc.example.net".to_string(),
+                port: 25566
+            })
+        );
+        assert_eq!(app.server_form.address, "mc.example.net");
+        assert_eq!(app.server_form.port, "25566");
+        let (tone, notice) = app.deeplink_notice.clone().unwrap();
+        assert_eq!(tone, Tone::Ok);
+        assert!(notice.contains("join mc.example.net:25566"), "{notice}");
+        assert!(notice.contains("--server mc.example.net --port 25566"), "{notice}");
+
+        // The Home play button now appends exactly those quickplay args.
+        app.perform(Action::Play);
+        let ops = app.take_external();
+        match ops.as_slice() {
+            [External::StartLaunch(job)] => assert_eq!(
+                job.extra_game_args,
+                vec!["--server", "mc.example.net", "--port", "25566"]
+            ),
+            other => panic!("expected StartLaunch, got {other:?}"),
+        }
+
+        // Absent port defaults to 25565 and re-prefills the form.
+        app.apply_deeplink_arg("ojbs://play?server=localhost");
+        assert_eq!(app.quickplay.as_ref().unwrap().port, deeplink::DEFAULT_PORT);
+        assert_eq!(app.server_form.port, "25565");
+
+        // The banner paints on Home without panicking.
+        if let Ok(mut r) = Renderer::new(1120, 720, 96) {
+            app.paint(&mut r, 1120, 720);
+        }
+    }
+
+    #[test]
+    fn deeplink_launch_selects_the_profile_in_the_profiles_tab() {
+        let root = TempRoot::new("deeplink-launch");
+        let paths = test_paths(&root.0);
+        let game = profiles::game_settings_dir(&paths.lunar_dir);
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::write(
+            game.join("profile_manager.json"),
+            serde_json::to_vec(&serde_json::json!([
+                {"name": "Default", "displayName": "Default", "default": true, "active": true},
+                {"name": "Arena PvP", "displayName": "Arena PvP"}
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+        let cfg = GuiConfig::load(&paths.own, &paths.lunar_settings);
+        let mut app = App::new(cfg, paths.clone());
+
+        app.apply_deeplink_arg("ojbs://launch?profile=Arena%20PvP");
+        assert_eq!(app.config.profile_name, "Arena PvP");
+        assert_eq!(app.selected_profile, Some(1));
+        assert_eq!(app.profiles[1].entry.name, "Arena PvP");
+        assert_eq!(app.screen, Screen::Home);
+        let (tone, notice) = app.deeplink_notice.clone().unwrap();
+        assert_eq!(tone, Tone::Info);
+        assert!(notice.contains("Arena PvP"), "{notice}");
+        assert_eq!(
+            GuiConfig::load(&paths.own, &paths.lunar_settings).profile_name,
+            "Arena PvP",
+            "the profile choice is persisted"
+        );
+    }
+
+    #[test]
+    fn invalid_deeplink_shows_an_error_banner_and_never_panics() {
+        let (_root, _paths, mut app) = fresh_app("deeplink-bad");
+        for raw in [
+            "ojbs://play?server=bad host",
+            "ojbs://join?server=x",
+            "ojbs://launch?profile=../evil",
+            "https://example.net",
+            "not a link at all",
+        ] {
+            app.apply_deeplink_arg(raw);
+            let (tone, notice) = app.deeplink_notice.clone().unwrap();
+            assert_eq!(tone, Tone::Error, "{raw}");
+            assert!(notice.starts_with("Invalid ojbs:// link"), "{raw}: {notice}");
+            assert_eq!(app.status_tone, Tone::Error);
+            assert_eq!(app.screen, Screen::Home);
+        }
+        assert!(app.quickplay.is_none());
+        if let Ok(mut r) = Renderer::new(1120, 720, 96) {
+            app.paint(&mut r, 1120, 720);
+        }
+    }
+
+    #[test]
+    fn update_check_and_apply_use_manifest_and_source_from_config() {
+        let root = TempRoot::new("updates");
+        let paths = test_paths(&root.0);
+        let cfg = GuiConfig::load(&paths.own, &paths.lunar_settings);
+        let mut app = App::new(cfg, paths.clone());
+        let install = root.0.join("install");
+        std::fs::create_dir_all(&install).unwrap();
+        app.config.install_dir = install.display().to_string();
+        assert_eq!(app.install_root(), install);
+        assert_eq!(app.marker_path(), install.join(packaging::MARKER_FILE));
+
+        let payload = b"new launcher binary";
+        std::fs::create_dir_all(root.0.join("staged").join("bin")).unwrap();
+        std::fs::write(root.0.join("staged").join("bin").join("ojbs-launch.exe"), payload).unwrap();
+        let manifest = serde_json::json!({
+            "version": "0.2.0",
+            "min_version": "0.0.0",
+            "files": [{
+                "path": "bin/ojbs-launch.exe",
+                "sha256": updater::sha256_hex(payload),
+                "size": payload.len(),
+            }]
+        });
+        let manifest_path = root.0.join("update.json");
+        std::fs::write(&manifest_path, serde_json::to_vec_pretty(&manifest).unwrap()).unwrap();
+        app.config.update_manifest_path = manifest_path.display().to_string();
+        app.config.update_source_dir = root.0.join("staged").display().to_string();
+
+        // No marker: everything is new.
+        app.perform(Action::CheckUpdates);
+        assert_eq!(app.status_tone, Tone::Info, "{}", app.status);
+        assert!(app.status.contains("1 file(s)"), "{}", app.status);
+        assert_eq!(app.update_plan.as_ref().unwrap().downloads.len(), 1);
+
+        // Apply copies the verified payload and writes the marker.
+        app.perform(Action::ApplyUpdate);
+        assert_eq!(app.status_tone, Tone::Ok, "{}", app.status);
+        assert_eq!(
+            std::fs::read(install.join("bin").join("ojbs-launch.exe")).unwrap(),
+            payload
+        );
+        assert_eq!(app.marker_version.as_deref(), Some("0.2.0"));
+        assert!(app.update_plan.is_none());
+
+        // Re-check is up to date.
+        app.perform(Action::CheckUpdates);
+        assert_eq!(app.status_tone, Tone::Ok, "{}", app.status);
+        assert!(app.status.contains("Up to date"), "{}", app.status);
+
+        // A manifest with a higher min_version blocks the plan.
+        let blocked = serde_json::json!({
+            "version": "0.3.0",
+            "min_version": "9.0.0",
+            "files": []
+        });
+        std::fs::write(&manifest_path, serde_json::to_vec_pretty(&blocked).unwrap()).unwrap();
+        app.perform(Action::CheckUpdates);
+        assert_eq!(app.status_tone, Tone::Error, "{}", app.status);
+        assert!(app.status.contains("blocked"), "{}", app.status);
+
+        // Missing manifest path is a warning, not a panic.
+        app.config.update_manifest_path.clear();
+        app.perform(Action::CheckUpdates);
+        assert_eq!(app.status_tone, Tone::Warn);
+        assert!(app.update_plan.is_none());
     }
 }

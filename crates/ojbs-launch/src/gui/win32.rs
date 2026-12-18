@@ -58,6 +58,7 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 use super::accounts;
 use super::app::{AfterLaunch, App, CursorStyle, External};
 use super::config::{ConfigPaths, GuiConfig, WINDOW_MAX_H, WINDOW_MAX_W, WINDOW_MIN_H, WINDOW_MIN_W};
+use super::integration;
 use super::render::Renderer;
 use super::theme::{self, Metrics};
 use super::worker;
@@ -261,6 +262,10 @@ fn drain_external(hwnd: HWND, st: &mut GuiState) -> bool {
                 if let Err(e) = set_clipboard(hwnd, &text) {
                     st.app.set_error(format!("Clipboard: {e}"));
                 }
+            }
+            External::RegisterProtocol(exe) => {
+                let result = integration::register_url_protocol(&exe);
+                st.app.note_registration(result);
             }
         }
     }
@@ -735,7 +740,12 @@ pub fn run() -> Result<(), String> {
 
     let paths = ConfigPaths::discover();
     let config = GuiConfig::load(&paths.own, &paths.lunar_settings);
-    let app = App::new(config, paths);
+    let mut app = App::new(config, paths);
+    // `ojbs-launch-gui.exe ojbs://...` (the registered protocol handler): pre-fill the
+    // screens and show the resolved intent. Invalid links land in the banner, never panic.
+    if let Some(link) = integration::find_deeplink_arg(std::env::args()) {
+        app.apply_deeplink_arg(&link);
+    }
     let window_w = app.config.window.width;
     let window_h = app.config.window.height;
 

@@ -23,6 +23,7 @@
 pub mod accounts;
 pub mod app;
 pub mod config;
+pub mod integration;
 pub mod profiles;
 pub mod render;
 pub mod servers;

@@ -457,7 +457,12 @@ fn cmd_deeplink(cli: &Cli) -> Result<(), String> {
 }
 
 fn run() -> Result<(), String> {
-    let cli = parse_cli()?;
+    let mut cli = parse_cli()?;
+    // `ojbs-launch ojbs://play?server=...` is shorthand for `deeplink <url>`.
+    if cli.command.starts_with("ojbs://") && cli.positional.is_none() {
+        cli.positional = Some(cli.command.clone());
+        cli.command = "deeplink".to_string();
+    }
     match cli.command.as_str() {
         "help" | "-h" | "--help" => {
             print!("{}", usage());

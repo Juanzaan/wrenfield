@@ -123,6 +123,12 @@ pub struct GuiConfig {
     pub update_channel: String,
     pub mirror_to_lunar: bool,
     pub window: WindowConfig,
+    /// Local update manifest (`update --check <manifest.json>` reads the same file).
+    pub update_manifest_path: String,
+    /// Staged release folder `apply_update` copies verified files from.
+    pub update_source_dir: String,
+    /// Install root override; empty = `%APPDATA%\ojbs` ([`crate::packaging::default_root`]).
+    pub install_dir: String,
 }
 
 impl Default for GuiConfig {
@@ -143,6 +149,9 @@ impl Default for GuiConfig {
             update_channel: "stable".to_string(),
             mirror_to_lunar: false,
             window: WindowConfig::default(),
+            update_manifest_path: String::new(),
+            update_source_dir: String::new(),
+            install_dir: String::new(),
         }
     }
 }
@@ -479,6 +488,9 @@ mod tests {
         assert_eq!(cfg.java.agent_options, "hooks=chat|payload|send");
         assert!(cfg.hide_to_tray, "older documents get the default toggle");
         assert_eq!(cfg.version, CONFIG_VERSION);
+        assert_eq!(cfg.update_manifest_path, "", "new update fields default empty");
+        assert_eq!(cfg.update_source_dir, "");
+        assert_eq!(cfg.install_dir, "");
     }
 
     #[test]
