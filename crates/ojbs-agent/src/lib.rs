@@ -67,10 +67,13 @@
 //!   agent's shared `AppearanceDisplayState`; the frame hook pushes them to the Java helper via
 //!   `Boot.setHudCosmetics(String)` / `Boot.setCosmeticsPanel(String)` when the revision moves
 //!   (render thread only; the worker never calls JNI). The same worker cycle also builds a
-//!   [`render_scene::RenderScene`] from the snapshot (phase 1: decoded `cloak` / `dragon_wings`
-//!   WebP textures, cached and bounded), stored in `RenderSceneState`; the render thread pushes
-//!   a changed scene into `OjbsWorld` via `Boot.clearWorldAttachments / setWorldTexture /
-//!   addWorldAttachment` before drawing the frame.
+//!   [`render_scene::RenderScene`] from the snapshot (decoded `cloak` / `dragon_wings` WebP
+//!   textures plus posed GeckoLib models, cached and bounded), stored in `RenderSceneState`;
+//!   the render thread pushes a changed scene into `OjbsWorld` via
+//!   `Boot.clearWorldAttachments / setWorldTexture / setWorldModel / addWorldAttachment`
+//!   before drawing the frame, and forwards the Apollo beams / borders / waypoints through
+//!   `Boot.clearWaypoints / setBeam / setBorder / setHighlight / setLabel` when that set
+//!   changes.
 
 mod apollo_client;
 mod apollo_modules;
@@ -90,9 +93,12 @@ use std::time::Duration;
 use apollo_modules::{ApolloModuleSnapshot, ApolloModuleState};
 use appearance_display::{derive_display, AppearanceDisplayState};
 use hooks::{HookFlags, HookKind, HookState};
-use render_scene::{RenderSceneState, TextureCache};
+use render_scene::{ModelCache, RenderSceneState, TextureCache};
 use jvmti_bindings::prelude::*;
-use ojbs_core::apollo::{self, ApolloWaypointSnapshot, ApolloWaypoints};
+use ojbs_core::apollo::{
+    self, ApolloWaypointSnapshot, ApolloWaypoints, DisplayBeaconBeam, DisplayBorder,
+    DisplayWaypoint,
+};
 use ojbs_core::cosmetics::normalize_uuid;
 use ojbs_core::game_state::GameState;
 use ojbs_core::waypoints::{Location, WaypointStore};
@@ -602,6 +608,212 @@ fn cosmetic_lunar_root() -> Option<PathBuf> {
     ojbs_core::cosmetics::default_lunar_root()
 }
 
+/// Frames between forced re-reads of the Apollo waypoint set (expiring beams/borders).
+const WAYPOINT_RECHECK_FRAMES: u32 = 40;
+/// Bounded 3D waypoint push caps (mirror `OjbsWorld`'s static array sizes).
+const MAX_PUSH_BEAMS: usize = 64;
+const MAX_PUSH_BORDERS: usize = 8;
+const MAX_PUSH_HIGHLIGHTS: usize = 64;
+const MAX_PUSH_LABELS: usize = 64;
+const MAX_PUSH_LABEL_CHARS: usize = 32;
+
+/// One bounded waypoint batch ready for [`render::push_waypoints`].
+#[derive(Default)]
+struct WaypointPush {
+    beams: Vec<render::BeamPush>,
+    borders: Vec<render::BorderPush>,
+    highlights: Vec<render::HighlightPush>,
+    labels: Vec<render::LabelPush>,
+}
+
+/// FNV-1a signature builder for the pushed waypoint batch.
+struct Sig(u64);
+
+impl Sig {
+    fn new() -> Self {
+        Sig(0xcbf2_9ce4_8422_2325)
+    }
+
+    fn bytes(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.0 ^= byte as u64;
+            self.0 = self.0.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+
+    fn int(&mut self, value: i64) {
+        self.bytes(&value.to_le_bytes());
+    }
+
+    fn float(&mut self, value: f32) {
+        self.int(value.to_bits() as i64);
+    }
+
+    fn double(&mut self, value: f64) {
+        self.int(value.to_bits() as i64);
+    }
+
+    fn text(&mut self, value: &str) {
+        self.int(value.len() as i64);
+        self.bytes(value.as_bytes());
+    }
+}
+
+fn waypoint_signature(
+    beams: &[render::BeamPush],
+    borders: &[render::BorderPush],
+    highlights: &[render::HighlightPush],
+    labels: &[render::LabelPush],
+) -> u64 {
+    if beams.is_empty() && borders.is_empty() && highlights.is_empty() && labels.is_empty() {
+        return 0;
+    }
+    let mut sig = Sig::new();
+    for beam in beams {
+        sig.int(beam.x as i64);
+        sig.int(beam.y as i64);
+        sig.int(beam.z as i64);
+        sig.int(beam.color as i64);
+        sig.int(beam.through_blocks as i64);
+    }
+    for border in borders {
+        for value in [
+            border.min_x,
+            border.min_z,
+            border.max_x,
+            border.max_z,
+        ] {
+            sig.int(value as i64);
+        }
+        sig.int(border.color as i64);
+    }
+    for highlight in highlights {
+        sig.int(highlight.x as i64);
+        sig.int(highlight.y as i64);
+        sig.int(highlight.z as i64);
+        sig.int(highlight.color as i64);
+        sig.float(highlight.line_width);
+    }
+    for label in labels {
+        sig.text(&label.text);
+        sig.double(label.x);
+        sig.double(label.y);
+        sig.double(label.z);
+        sig.int(label.color as i64);
+    }
+    sig.0
+}
+
+fn clamp_coord(value: f64) -> i32 {
+    if !value.is_finite() {
+        return 0;
+    }
+    value.clamp(-30_000_000.0, 30_000_000.0) as i32
+}
+
+fn truncate_label(name: &str) -> String {
+    let mut out = String::new();
+    for ch in name.chars().take(MAX_PUSH_LABEL_CHARS) {
+        out.push(ch);
+    }
+    out
+}
+
+/// Fan the bounded Apollo state into the flat push structs `OjbsWorld` consumes. No JNI here.
+fn build_waypoint_push(
+    waypoints: &[DisplayWaypoint],
+    beams: &[DisplayBeaconBeam],
+    borders: &[DisplayBorder],
+) -> WaypointPush {
+    let mut push = WaypointPush::default();
+    for beam in beams {
+        if push.beams.len() >= MAX_PUSH_BEAMS {
+            break;
+        }
+        let Some(location) = &beam.location else {
+            continue;
+        };
+        push.beams.push(render::BeamPush {
+            x: location.x,
+            y: location.y,
+            z: location.z,
+            color: beam.color.unwrap_or(0xFFFF_FFFF),
+            through_blocks: true,
+        });
+    }
+    for waypoint in waypoints {
+        if !waypoint.show_beam {
+            continue;
+        }
+        if push.beams.len() >= MAX_PUSH_BEAMS {
+            break;
+        }
+        push.beams.push(render::BeamPush {
+            x: waypoint.location.x,
+            y: waypoint.location.y,
+            z: waypoint.location.z,
+            color: waypoint.color.unwrap_or(0xFFFF_FFFF),
+            through_blocks: true,
+        });
+    }
+    for border in borders {
+        if push.borders.len() >= MAX_PUSH_BORDERS {
+            break;
+        }
+        let Some(bounds) = &border.bounds else {
+            continue;
+        };
+        let (ax, bx) = (clamp_coord(bounds.min_x), clamp_coord(bounds.max_x));
+        let (az, bz) = (clamp_coord(bounds.min_z), clamp_coord(bounds.max_z));
+        push.borders.push(render::BorderPush {
+            min_x: ax.min(bx),
+            min_z: az.min(bz),
+            max_x: ax.max(bx),
+            max_z: az.max(bz),
+            color: border.color.unwrap_or(0xFFFF_FFFF),
+        });
+    }
+    for waypoint in waypoints {
+        if !waypoint.highlight_block {
+            continue;
+        }
+        if push.highlights.len() >= MAX_PUSH_HIGHLIGHTS {
+            break;
+        }
+        push.highlights.push(render::HighlightPush {
+            x: waypoint.location.x,
+            y: waypoint.location.y,
+            z: waypoint.location.z,
+            color: waypoint.color.unwrap_or(0xFFFF_FFFF),
+            line_width: waypoint.highlight_block_line_width.clamp(1.0, 4.0),
+        });
+    }
+    for waypoint in waypoints {
+        if push.labels.len() >= MAX_PUSH_LABELS {
+            break;
+        }
+        if waypoint
+            .style
+            .as_ref()
+            .is_some_and(|style| !style.show_text)
+        {
+            continue;
+        }
+        let text = truncate_label(&waypoint.name);
+        if text.is_empty() {
+            continue;
+        }
+        push.labels.push(render::LabelPush::new(
+            text,
+            waypoint.location.x as f64 + 0.5,
+            waypoint.location.y as f64 + 1.0,
+            waypoint.location.z as f64 + 0.5,
+            waypoint.color.unwrap_or(0xFFFF_FFFF),
+        ));
+    }
+    push
+}
+
 /// Rebuild the shared display strings from the worker's current cache/catalogue state. Called
 /// on the worker thread only (never touches JNI); the render thread picks the result up by
 /// comparing `AppearanceDisplay::revision`.
@@ -609,9 +821,11 @@ fn publish_display(
     shared: &Mutex<AppearanceDisplayState>,
     scenes: &Mutex<RenderSceneState>,
     cache: &mut TextureCache,
+    models: &mut ModelCache,
     refresher: &ojbs_cosmetics::AppearanceRefresher,
     lunar_root: Option<&std::path::Path>,
     now_ms: u64,
+    time_seconds: f32,
 ) {
     let snapshot = ojbs_core::cosmetics::build_appearance_snapshot(
         refresher.cache(),
@@ -619,7 +833,7 @@ fn publish_display(
         lunar_root,
         now_ms,
     );
-    render_scene::update_render_scene(scenes, Some(&snapshot), cache);
+    render_scene::update_render_scene(scenes, Some(&snapshot), cache, models, time_seconds);
     let Ok(mut state) = shared.lock() else {
         return;
     };
@@ -644,6 +858,8 @@ fn spawn_cosmetic_worker(
             let lunar_root = cosmetic_lunar_root();
             let publish_root = lunar_root.clone();
             let mut texture_cache = TextureCache::default();
+            let mut model_cache = ModelCache::default();
+            let started = std::time::Instant::now();
             let mut refresher = ojbs_cosmetics::AppearanceRefresher::load(
                 cache_path.clone(),
                 snapshot_path,
@@ -680,9 +896,11 @@ fn spawn_cosmetic_worker(
                             &display,
                             &scenes,
                             &mut texture_cache,
+                            &mut model_cache,
                             &refresher,
                             publish_root.as_deref(),
                             now,
+                            started.elapsed().as_secs_f32(),
                         );
                     }
                     CosmeticJob::Stop(ack) => {
@@ -690,9 +908,11 @@ fn spawn_cosmetic_worker(
                             &display,
                             &scenes,
                             &mut texture_cache,
+                            &mut model_cache,
                             &refresher,
                             publish_root.as_deref(),
                             ojbs_core::cosmetics::now_ms(),
+                            started.elapsed().as_secs_f32(),
                         );
                         let _ = ack.send(());
                         break;
@@ -726,6 +946,9 @@ pub struct OjbsAgent {
     /// mods, configurable settings) decoded from the Apollo channels.
     apollo_modules: ApolloModuleState,
     apollo_state_sink: Mutex<Option<ApolloStateSink>>,
+    /// Bumped whenever the Apollo waypoint/beam/border state changes, so the render thread
+    /// only re-reads and re-pushes the 3D waypoint set when it actually moved.
+    apollo_render_revision: AtomicU64,
     /// Unsupported Apollo message types already logged, bounded so a hostile server cannot
     /// grow it (see `MAX_LOGGED_UNSUPPORTED_TYPES`).
     apollo_unsupported: Mutex<HashSet<String>>,
@@ -762,6 +985,7 @@ impl Default for OjbsAgent {
             apollo_sink: Mutex::new(None),
             apollo_modules: ApolloModuleState::new(),
             apollo_state_sink: Mutex::new(None),
+            apollo_render_revision: AtomicU64::new(0),
             apollo_unsupported: Mutex::new(HashSet::new()),
             payload_out_classes: Mutex::new(HashMap::new()),
             apollo_handshake_sent: AtomicBool::new(false),
@@ -1095,6 +1319,7 @@ impl OjbsAgent {
                 if !state.apply(message) {
                     return;
                 }
+                self.apollo_render_revision.fetch_add(1, Ordering::Relaxed);
                 state.snapshot()
             }
             Err(_) => return,
@@ -1130,6 +1355,7 @@ impl OjbsAgent {
             self.apply_apollo(waypoint);
         }
         if self.apollo_modules.apply(message) {
+            self.apollo_render_revision.fetch_add(1, Ordering::Relaxed);
             self.queue_apollo_state();
         }
     }
@@ -1487,11 +1713,12 @@ impl OjbsAgent {
                         h.on_frame(),
                         h.set_hud_cosmetics(),
                         h.set_cosmetics_panel(),
-                        h.set_world_texture(),
-                        h.clear_world_attachments(),
-                        h.add_world_attachment(),
+                        h.world_ids(),
                         state.last_pushed_revision,
                         state.last_scene_revision,
+                        state.last_waypoint_revision,
+                        state.last_waypoint_signature,
+                        state.waypoint_frames,
                     )
                 })
             };
@@ -1500,11 +1727,12 @@ impl OjbsAgent {
                 on_frame,
                 set_hud,
                 set_panel,
-                set_world_texture,
-                clear_world,
-                add_world,
+                world,
                 last_pushed,
                 last_scene,
+                last_waypoint_revision,
+                last_waypoint_signature,
+                waypoint_frames,
             )) = helper
             {
                 // Push the worker-derived appearance strings before drawing this frame. The
@@ -1553,25 +1781,69 @@ impl OjbsAgent {
                     }
                 });
                 if let Some((revision, scene)) = pending_scene {
-                    if render::supports_world(set_world_texture, clear_world, add_world)
-                        && render::push_world_scene(
-                            jni,
-                            boot,
-                            set_world_texture,
-                            clear_world,
-                            add_world,
-                            &scene,
-                        )
+                    if world.supports_scene()
+                        && render::push_world_scene(jni, boot, world, &scene)
                     {
                         if let Ok(mut state) = self.render.lock() {
                             state.last_scene_revision = revision;
                         }
                         if last_scene == 0 {
                             eprintln!(
-                                "[ojbs-agent] cosmetics: pushed world scene revision {revision} ({} textures, {} attachments)",
+                                "[ojbs-agent] cosmetics: pushed world scene revision {revision} ({} textures, {} models, {} attachments)",
                                 scene.textures.len(),
+                                scene.models.len(),
                                 scene.attachments.len()
                             );
+                        }
+                    }
+                }
+                // Push the Apollo 3D waypoint set when it changed (or on a slow re-check so
+                // expiring beams disappear). Reading the state clones small bounded vectors;
+                // it runs at most once per change / re-check, never per frame.
+                let apollo_revision = self.apollo_render_revision.load(Ordering::Relaxed);
+                let waypoint_due = world.supports_waypoints()
+                    && (apollo_revision != last_waypoint_revision || waypoint_frames == 0);
+                if waypoint_due {
+                    let waypoints: Vec<ojbs_core::apollo::DisplayWaypoint> = self
+                        .apollo_waypoints
+                        .lock()
+                        .map(|state| state.visible().cloned().collect())
+                        .unwrap_or_default();
+                    let beams = self.apollo_modules.beams();
+                    let borders = self.apollo_modules.borders();
+                    let push = build_waypoint_push(&waypoints, &beams, &borders);
+                    let signature = waypoint_signature(
+                        &push.beams,
+                        &push.borders,
+                        &push.highlights,
+                        &push.labels,
+                    );
+                    let pushed = signature == last_waypoint_signature
+                        || render::push_waypoints(
+                            jni,
+                            boot,
+                            world,
+                            &push.beams,
+                            &push.borders,
+                            &push.highlights,
+                            &push.labels,
+                        );
+                    if let Ok(mut state) = self.render.lock() {
+                        if pushed {
+                            state.last_waypoint_revision = apollo_revision;
+                            state.last_waypoint_signature = signature;
+                            state.waypoint_frames = WAYPOINT_RECHECK_FRAMES;
+                        } else {
+                            state.waypoint_frames = 0;
+                        }
+                    }
+                } else if waypoint_frames > 0 {
+                    // Count down to the next forced re-read (expiry of beams/borders). One
+                    // short lock per frame, no allocation.
+                    if let Ok(mut state) = self.render.lock() {
+                        let next = waypoint_frames - 1;
+                        if state.waypoint_frames == waypoint_frames {
+                            state.waypoint_frames = next;
                         }
                     }
                 }
@@ -3258,7 +3530,8 @@ mod tests {
         });
         let scenes = Mutex::new(RenderSceneState::default());
         let mut cache = TextureCache::default();
-        publish_display(&shared, &scenes, &mut cache, &refresher, None, 2_000);
+        let mut models = ModelCache::default();
+        publish_display(&shared, &scenes, &mut cache, &mut models, &refresher, None, 2_000, 0.0);
         {
             let state = shared.lock().unwrap();
             assert_eq!(state.display.revision, 1);
@@ -3269,7 +3542,7 @@ mod tests {
             );
         }
         // Republishing identical state keeps the revision stable (no redundant JNI push).
-        publish_display(&shared, &scenes, &mut cache, &refresher, None, 2_100);
+        publish_display(&shared, &scenes, &mut cache, &mut models, &refresher, None, 2_100, 0.1);
         assert_eq!(shared.lock().unwrap().display.revision, 1);
         let _ = std::fs::remove_dir_all(&dir);
     }

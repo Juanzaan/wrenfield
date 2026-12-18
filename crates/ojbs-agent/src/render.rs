@@ -12,14 +12,17 @@
 //! Everything is exception-safe: failures log once and disable the frame hook, never throwing
 //! into the game thread.
 //!
-//! In-world cosmetics (phase 1) ride the same breakpoint: the background appearance worker
-//! publishes a [`RenderScene`](crate::render_scene::RenderScene) under a revision, and
+//! In-world cosmetics ride the same breakpoint: the background appearance worker publishes a
+//! [`RenderScene`](crate::render_scene::RenderScene) under a revision, and
 //! [`push_world_scene`] mirrors it into `OjbsWorld` through the `Boot.setWorldTexture /
-//! clearWorldAttachments / addWorldAttachment` wrappers before `Boot.onFrame` draws the frame.
+//! clearWorldAttachments / setWorldModel / addWorldAttachment` wrappers before
+//! `Boot.onFrame` draws the frame. [`push_waypoints`] forwards the Apollo beams, borders,
+//! block highlights and labels through `Boot.clearWaypoints / setBeam / setBorder /
+//! setHighlight / setLabel` when that set changes.
 
 use jvmti_bindings::prelude::*;
 
-use crate::render_scene::RenderScene;
+use crate::render_scene::{RenderKind, RenderScene};
 
 const BOOT_CLASS: &[u8] = include_bytes!("../../../java/ojbs-helper/out/ojbs/ingame/Boot.class");
 const BOOT_BYTE_LOADER_CLASS: &[u8] =
@@ -36,9 +39,7 @@ pub struct RenderHelper {
     on_frame: usize,
     set_hud_cosmetics: usize,
     set_cosmetics_panel: usize,
-    set_world_texture: usize,
-    clear_world_attachments: usize,
-    add_world_attachment: usize,
+    world: WorldPushIds,
 }
 
 impl RenderHelper {
@@ -58,16 +59,96 @@ impl RenderHelper {
         self.set_cosmetics_panel as jni::jmethodID
     }
 
-    pub fn set_world_texture(&self) -> jni::jmethodID {
-        self.set_world_texture as jni::jmethodID
+    /// Cached `OjbsWorld` wrapper IDs (every field `0` when the embedded helper predates it).
+    pub fn world_ids(&self) -> WorldPushIds {
+        self.world
+    }
+}
+
+/// Cached `ojbs.ingame.Boot` wrapper method IDs for the in-world push. Raw JNI pointers are
+/// stored as `usize`; `0` means "method not present in the embedded helper".
+#[derive(Debug, Clone, Copy, Default)]
+pub struct WorldPushIds {
+    pub set_texture: usize,
+    pub clear_attachments: usize,
+    pub add_attachment: usize,
+    pub set_model: usize,
+    pub clear_waypoints: usize,
+    pub set_beam: usize,
+    pub set_border: usize,
+    pub set_highlight: usize,
+    pub set_label: usize,
+}
+
+impl WorldPushIds {
+    /// Phase-1 scene path: textures, attachments and (optionally) posed models.
+    pub fn supports_scene(&self) -> bool {
+        self.set_texture != 0 && self.clear_attachments != 0 && self.add_attachment != 0
     }
 
-    pub fn clear_world_attachments(&self) -> jni::jmethodID {
-        self.clear_world_attachments as jni::jmethodID
+    pub fn supports_models(&self) -> bool {
+        self.set_model != 0
     }
 
-    pub fn add_world_attachment(&self) -> jni::jmethodID {
-        self.add_world_attachment as jni::jmethodID
+    /// Waypoint pass: clear + every primitive setter.
+    pub fn supports_waypoints(&self) -> bool {
+        self.clear_waypoints != 0
+            && self.set_beam != 0
+            && self.set_border != 0
+            && self.set_highlight != 0
+            && self.set_label != 0
+    }
+}
+
+/// One beacon beam queued for `Boot.setBeam`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BeamPush {
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+    pub color: u32,
+    pub through_blocks: bool,
+}
+
+/// One world border queued for `Boot.setBorder`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BorderPush {
+    pub min_x: i32,
+    pub min_z: i32,
+    pub max_x: i32,
+    pub max_z: i32,
+    pub color: u32,
+}
+
+/// One block highlight box queued for `Boot.setHighlight`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HighlightPush {
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+    pub color: u32,
+    pub line_width: f32,
+}
+
+/// One waypoint label queued for `Boot.setLabel` (anchor in world space, double precision).
+#[derive(Debug, Clone, PartialEq)]
+pub struct LabelPush {
+    pub text: String,
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+    pub color: u32,
+}
+
+impl LabelPush {
+    pub fn new(text: impl Into<String>, x: f64, y: f64, z: f64, color: u32) -> Self {
+        Self {
+            text: text.into(),
+            x,
+            y,
+            z,
+            color,
+        }
     }
 }
 
@@ -80,20 +161,17 @@ pub struct RenderState {
     pub last_pushed_revision: u64,
     /// `RenderSceneState.revision` last accepted by `OjbsWorld` (`0` = none pushed yet).
     pub last_scene_revision: u64,
+    /// `apollo_render_revision` last seen by the waypoint push.
+    pub last_waypoint_revision: u64,
+    /// Signature of the Apollo waypoint set last pushed (`0` = none pushed yet).
+    pub last_waypoint_signature: u64,
+    /// Frames left before the waypoint set is re-read even without a revision bump (expiry).
+    pub waypoint_frames: u32,
 }
 
 /// True when both cached `Boot` cosmetics setter IDs were resolved during [`init_helper`].
 pub fn supports_cosmetics(set_hud: jni::jmethodID, set_panel: jni::jmethodID) -> bool {
     !set_hud.is_null() && !set_panel.is_null()
-}
-
-/// True when all three cached `OjbsWorld` wrapper IDs were resolved during [`init_helper`].
-pub fn supports_world(
-    set_texture: jni::jmethodID,
-    clear_attachments: jni::jmethodID,
-    add_attachment: jni::jmethodID,
-) -> bool {
-    !set_texture.is_null() && !clear_attachments.is_null() && !add_attachment.is_null()
 }
 
 unsafe fn clear_exception(jni: &JniEnvRef<'_>) {
@@ -110,15 +188,16 @@ unsafe fn clear_exception(jni: &JniEnvRef<'_>) {
 pub unsafe fn push_world_scene(
     jni: &JniEnvRef<'_>,
     boot: jni::jclass,
-    set_texture: jni::jmethodID,
-    clear_attachments: jni::jmethodID,
-    add_attachment: jni::jmethodID,
+    ids: WorldPushIds,
     scene: &RenderScene,
 ) -> bool {
     unsafe {
-        if !supports_world(set_texture, clear_attachments, add_attachment) {
+        if !ids.supports_scene() {
             return false;
         }
+        let set_texture = ids.set_texture as jni::jmethodID;
+        let clear_attachments = ids.clear_attachments as jni::jmethodID;
+        let add_attachment = ids.add_attachment as jni::jmethodID;
         let cleared = jni.call_static_boolean_method(boot, clear_attachments, &[]);
         let failed = jni.exception_check();
         if failed {
@@ -161,6 +240,66 @@ pub unsafe fn push_world_scene(
                 return false;
             }
         }
+        // Posed GeckoLib models: parallel float arrays (positions xyz per corner, uv per
+        // corner), one JNI call per model.
+        if ids.supports_models() {
+            let set_model = ids.set_model as jni::jmethodID;
+            for model in &scene.models {
+                if model.quads.is_empty() {
+                    continue;
+                }
+                let mut positions: Vec<jni::jfloat> = Vec::with_capacity(model.quads.len() * 12);
+                let mut uvs: Vec<jni::jfloat> = Vec::with_capacity(model.quads.len() * 8);
+                for quad in &model.quads {
+                    for corner in &quad.corners {
+                        positions.extend_from_slice(corner);
+                    }
+                    for uv in &quad.uv {
+                        uvs.extend_from_slice(uv);
+                    }
+                }
+                let Some(pos_arr) = jni.new_float_array(positions.len() as jni::jsize) else {
+                    clear_exception(jni);
+                    return false;
+                };
+                jni.set_float_array_region(pos_arr, 0, positions.len() as jni::jsize, &positions);
+                if jni.exception_check() {
+                    jni.exception_clear();
+                    jni.delete_local_ref(pos_arr as jni::jobject);
+                    return false;
+                }
+                let Some(uv_arr) = jni.new_float_array(uvs.len() as jni::jsize) else {
+                    clear_exception(jni);
+                    jni.delete_local_ref(pos_arr as jni::jobject);
+                    return false;
+                };
+                jni.set_float_array_region(uv_arr, 0, uvs.len() as jni::jsize, &uvs);
+                if jni.exception_check() {
+                    jni.exception_clear();
+                    jni.delete_local_ref(pos_arr as jni::jobject);
+                    jni.delete_local_ref(uv_arr as jni::jobject);
+                    return false;
+                }
+                let args = [
+                    jni::jvalue { i: model.slot as jni::jint },
+                    jni::jvalue { i: model.texture_slot as jni::jint },
+                    jni::jvalue { i: model.quads.len() as jni::jint },
+                    jni::jvalue { f: model.anchor_y },
+                    jni::jvalue { l: pos_arr as jni::jobject },
+                    jni::jvalue { l: uv_arr as jni::jobject },
+                ];
+                let ok = jni.call_static_boolean_method(boot, set_model, &args);
+                let failed = jni.exception_check();
+                if failed {
+                    jni.exception_clear();
+                }
+                jni.delete_local_ref(pos_arr as jni::jobject);
+                jni.delete_local_ref(uv_arr as jni::jobject);
+                if failed || !ok {
+                    return false;
+                }
+            }
+        }
         for att in &scene.attachments {
             let Some(uuid) = jni.new_string(&att.player_uuid) else {
                 clear_exception(jni);
@@ -171,10 +310,17 @@ pub unsafe fn push_world_scene(
                 jni.delete_local_ref(uuid as jni::jobject);
                 return false;
             };
+            // `model` attachments carry their model slot in the int argument; the model entry
+            // holds the texture slot.
+            let slot = if att.kind == RenderKind::Model {
+                att.model_slot
+            } else {
+                att.texture_slot
+            };
             let args = [
                 jni::jvalue { l: uuid as jni::jobject },
                 jni::jvalue { l: kind as jni::jobject },
-                jni::jvalue { i: att.texture_slot as jni::jint },
+                jni::jvalue { i: slot as jni::jint },
                 jni::jvalue { j: att.cosmetic_id as jni::jlong },
             ];
             let ok = jni.call_static_boolean_method(boot, add_attachment, &args);
@@ -339,24 +485,42 @@ pub unsafe fn init_helper(jni: &JniEnvRef<'_>) -> Option<RenderHelper> {
                 c"setCosmeticsPanel",
                 c"(Ljava/lang/String;)V",
             );
-            let set_world_texture = optional_static_method(
-                jni,
-                boot_cls,
-                c"setWorldTexture",
-                c"(IIIII[B)Z",
-            );
-            let clear_world = optional_static_method(
-                jni,
-                boot_cls,
-                c"clearWorldAttachments",
-                c"()Z",
-            );
-            let add_world = optional_static_method(
-                jni,
-                boot_cls,
-                c"addWorldAttachment",
-                c"(Ljava/lang/String;Ljava/lang/String;IJ)Z",
-            );
+            let world = WorldPushIds {
+                set_texture: optional_static_method(
+                    jni,
+                    boot_cls,
+                    c"setWorldTexture",
+                    c"(IIIII[B)Z",
+                ),
+                clear_attachments: optional_static_method(
+                    jni,
+                    boot_cls,
+                    c"clearWorldAttachments",
+                    c"()Z",
+                ),
+                add_attachment: optional_static_method(
+                    jni,
+                    boot_cls,
+                    c"addWorldAttachment",
+                    c"(Ljava/lang/String;Ljava/lang/String;IJ)Z",
+                ),
+                set_model: optional_static_method(
+                    jni,
+                    boot_cls,
+                    c"setWorldModel",
+                    c"(IIIF[F[F)Z",
+                ),
+                clear_waypoints: optional_static_method(jni, boot_cls, c"clearWaypoints", c"()V"),
+                set_beam: optional_static_method(jni, boot_cls, c"setBeam", c"(IIIIZ)V"),
+                set_border: optional_static_method(jni, boot_cls, c"setBorder", c"(IIIII)V"),
+                set_highlight: optional_static_method(jni, boot_cls, c"setHighlight", c"(IIIIF)V"),
+                set_label: optional_static_method(
+                    jni,
+                    boot_cls,
+                    c"setLabel",
+                    c"(Ljava/lang/String;DDDI)V",
+                ),
+            };
             let global = jni.new_global_ref(boot_cls);
             if global.is_null() {
                 return None;
@@ -366,9 +530,7 @@ pub unsafe fn init_helper(jni: &JniEnvRef<'_>) -> Option<RenderHelper> {
                 on_frame: on_frame as usize,
                 set_hud_cosmetics: set_hud,
                 set_cosmetics_panel: set_panel,
-                set_world_texture,
-                clear_world_attachments: clear_world,
-                add_world_attachment: add_world,
+                world,
             })
         })();
         for r in refs.into_iter().rev() {
@@ -378,6 +540,96 @@ pub unsafe fn init_helper(jni: &JniEnvRef<'_>) -> Option<RenderHelper> {
             jni.exception_clear();
         }
         result
+    }
+}
+
+/// Push the Apollo 3D waypoint set to `OjbsWorld`: clear, then beams, borders, highlight
+/// boxes and labels. Called only when the set changed (the caller tracks a signature), so
+/// the Java strings are created once per change, never per frame. Returns `true` only when
+/// every call completed without throwing.
+pub unsafe fn push_waypoints(
+    jni: &JniEnvRef<'_>,
+    boot: jni::jclass,
+    ids: WorldPushIds,
+    beams: &[BeamPush],
+    borders: &[BorderPush],
+    highlights: &[HighlightPush],
+    labels: &[LabelPush],
+) -> bool {
+    unsafe {
+        if !ids.supports_waypoints() {
+            return false;
+        }
+        jni.call_static_void_method(boot, ids.clear_waypoints as jni::jmethodID, &[]);
+        if jni.exception_check() {
+            jni.exception_clear();
+            return false;
+        }
+        for beam in beams {
+            let args = [
+                jni::jvalue { i: beam.x as jni::jint },
+                jni::jvalue { i: beam.y as jni::jint },
+                jni::jvalue { i: beam.z as jni::jint },
+                jni::jvalue { i: beam.color as jni::jint },
+                jni::jvalue { z: beam.through_blocks as jni::jboolean },
+            ];
+            jni.call_static_void_method(boot, ids.set_beam as jni::jmethodID, &args);
+            if jni.exception_check() {
+                jni.exception_clear();
+                return false;
+            }
+        }
+        for border in borders {
+            let args = [
+                jni::jvalue { i: border.min_x as jni::jint },
+                jni::jvalue { i: border.min_z as jni::jint },
+                jni::jvalue { i: border.max_x as jni::jint },
+                jni::jvalue { i: border.max_z as jni::jint },
+                jni::jvalue { i: border.color as jni::jint },
+            ];
+            jni.call_static_void_method(boot, ids.set_border as jni::jmethodID, &args);
+            if jni.exception_check() {
+                jni.exception_clear();
+                return false;
+            }
+        }
+        for highlight in highlights {
+            let args = [
+                jni::jvalue { i: highlight.x as jni::jint },
+                jni::jvalue { i: highlight.y as jni::jint },
+                jni::jvalue { i: highlight.z as jni::jint },
+                jni::jvalue { i: highlight.color as jni::jint },
+                jni::jvalue { f: highlight.line_width },
+            ];
+            jni.call_static_void_method(boot, ids.set_highlight as jni::jmethodID, &args);
+            if jni.exception_check() {
+                jni.exception_clear();
+                return false;
+            }
+        }
+        for label in labels {
+            let Some(text) = jni.new_string(&label.text) else {
+                clear_exception(jni);
+                return false;
+            };
+            let args = [
+                jni::jvalue { l: text as jni::jobject },
+                jni::jvalue { d: label.x },
+                jni::jvalue { d: label.y },
+                jni::jvalue { d: label.z },
+                jni::jvalue { i: label.color as jni::jint },
+            ];
+            jni.call_static_void_method(boot, ids.set_label as jni::jmethodID, &args);
+            let failed = jni.exception_check();
+            if failed {
+                jni.exception_clear();
+            }
+            jni.delete_local_ref(text as jni::jobject);
+            if failed {
+                return false;
+            }
+        }
+        true
     }
 }
 

@@ -19,12 +19,15 @@ import org.lwjgl.opengl.GL11;
  * any inner class would be invisible to the dedicated child ClassLoader.
  *
  * Phase 1: textured cloak / wings quads for the local player and nearby players whose
- * Route A appearance data resolved to a local decode-able WebP texture. The agent's
- * background worker decodes WebP/mcmeta strips and pushes the scene via
- * {@code ojbs.ingame.Boot.setWorldTexture / clearWorldAttachments / addWorldAttachment};
- * {@link OjbsHelper#onFrame(Object)} calls {@link #render(ave)} once per frame at the
- * {@code ave.h()V} (updateDisplay) breakpoint, after the world and vanilla HUD have drawn and
- * before {@code Display.update()} swaps buffers.
+ * Route A appearance data resolved to a local decode-able WebP texture. Phase 2 adds posed
+ * GeckoLib model quads and the Apollo beam / border / waypoint 3D pass plus its 2D label
+ * sub-pass. The agent's background worker decodes assets and poses models, then pushes the
+ * scene via {@code ojbs.ingame.Boot.setWorldTexture / clearWorldAttachments / setWorldModel /
+ * addWorldAttachment} and the waypoint set via {@code Boot.clearWaypoints / setBeam /
+ * setBorder / setHighlight / setLabel}; {@link OjbsHelper#onFrame(Object)} calls
+ * {@link #render(ave)} once per frame at the {@code ave.h()V} (updateDisplay) breakpoint,
+ * after the world and vanilla HUD have drawn and before {@code Display.update()} swaps
+ * buffers.
  *
  * The world pass saves and restores its own GL state and matrices; any failure is caught,
  * counted, and after {@link #MAX_ERRORS} consecutive failures the in-world renderer disables
@@ -54,9 +57,27 @@ public final class OjbsWorld {
     private static final int MAX_ATTACHMENTS = 128;
     private static final int MAX_ERRORS = 5;
 
+    // Phase-2 model and waypoint budgets (mirrored by the agent-side caps).
+    private static final int MAX_MODELS = 16;
+    private static final int MAX_MODEL_QUADS = 1024;
+    private static final int MAX_WORLD_QUADS = 4096;
+    private static final int MAX_BEAMS = 64;
+    private static final int MAX_BORDERS = 8;
+    private static final int MAX_HIGHLIGHTS = 64;
+    private static final int MAX_LABELS = 64;
+    private static final int MAX_LABEL_CHARS = 32;
+    private static final int MAX_TEXT_PX = 220;
+    private static final int MAX_BEAM_HEIGHT = 256;
+    private static final int MAX_BORDER_SPAN = 512;
+    private static final float MAX_LINE_WIDTH = 4.0f;
+
     private static final int GL_CLAMP_TO_EDGE = 33071;
     private static final double NEAR = 0.05;
     private static final double FAR = 512.0;
+    private static final double MIN_DEPTH = 0.05;
+    private static final double MAX_DEPTH = 512.0;
+    /** Box corner edge template: 12 edges, 24 vertex indices. */
+    private static final int[] EDGE = {0, 1, 1, 2, 2, 3, 3, 0, 4, 5, 5, 6, 6, 7, 7, 4, 0, 4, 1, 5, 2, 6, 3, 7};
 
     // Texture table indexed by agent-assigned slot (0..MAX_TEXTURE_SLOTS-1).
     private static final byte[][] texRgba = new byte[MAX_TEXTURE_SLOTS][];
@@ -72,6 +93,69 @@ public final class OjbsWorld {
     // Each attachment is Object[] { String uuid, String kind, Integer slot, Long cosmeticId }.
     private static final List<Object[]> attachments = new ArrayList<Object[]>();
     private static final Map<String, List<Object[]>> byUuid = new HashMap<String, List<Object[]>>();
+
+    // Posed GeckoLib models: parallel arrays, indexed by agent-assigned model slot.
+    private static final int[] modelTexture = new int[MAX_MODELS];
+    private static final int[] modelQuadCount = new int[MAX_MODELS];
+    private static final float[] modelAnchorY = new float[MAX_MODELS];
+    private static final float[][] modelPositions = new float[MAX_MODELS][];
+    private static final float[][] modelUvs = new float[MAX_MODELS][];
+
+    // Apollo 3D waypoint state: bounded flat arrays, replaced whenever the agent pushes.
+    private static final int[] beamX = new int[MAX_BEAMS];
+    private static final int[] beamY = new int[MAX_BEAMS];
+    private static final int[] beamZ = new int[MAX_BEAMS];
+    private static final int[] beamColor = new int[MAX_BEAMS];
+    private static final boolean[] beamThrough = new boolean[MAX_BEAMS];
+    private static int beamCount;
+
+    private static final int[] borderMinX = new int[MAX_BORDERS];
+    private static final int[] borderMinZ = new int[MAX_BORDERS];
+    private static final int[] borderMaxX = new int[MAX_BORDERS];
+    private static final int[] borderMaxZ = new int[MAX_BORDERS];
+    private static final int[] borderColor = new int[MAX_BORDERS];
+    private static int borderCount;
+
+    private static final int[] highlightX = new int[MAX_HIGHLIGHTS];
+    private static final int[] highlightY = new int[MAX_HIGHLIGHTS];
+    private static final int[] highlightZ = new int[MAX_HIGHLIGHTS];
+    private static final int[] highlightColor = new int[MAX_HIGHLIGHTS];
+    private static final float[] highlightWidth = new float[MAX_HIGHLIGHTS];
+    private static int highlightCount;
+
+    private static final String[] labelText = new String[MAX_LABELS];
+    private static final double[] labelX = new double[MAX_LABELS];
+    private static final double[] labelY = new double[MAX_LABELS];
+    private static final double[] labelZ = new double[MAX_LABELS];
+    private static final int[] labelColor = new int[MAX_LABELS];
+    private static int labelCount;
+
+    // Render-thread scratch for sorting / projection / box corners (preallocated).
+    private static final double[] sortKey = new double[MAX_BEAMS + MAX_LABELS];
+    private static final int[] sortId = new int[MAX_BEAMS + MAX_LABELS];
+    private static final double[] labelScreenX = new double[MAX_LABELS];
+    private static final double[] labelScreenY = new double[MAX_LABELS];
+    private static final double[] projectOut = new double[3];
+    private static final double[] boxX = new double[8];
+    private static final double[] boxY = new double[8];
+    private static final double[] boxZ = new double[8];
+    private static final double[] quadScratch = new double[24];
+    private static final double[] clipScratch = new double[24];
+
+    // Current waypoint pass parameters (render thread only; avoids parameter soup).
+    private static double passEyeX;
+    private static double passEyeY;
+    private static double passEyeZ;
+    private static double passCosT;
+    private static double passSinT;
+    private static double passCosP;
+    private static double passSinP;
+    private static float passYaw;
+    private static float passPitch;
+    private static double passTanHalf;
+    private static double passAspect;
+    private static int passWidth;
+    private static int passHeight;
 
     private static boolean disabled;
     private static int consecutiveErrors;
@@ -143,13 +227,138 @@ public final class OjbsWorld {
         texBroken[slot] = false;
     }
 
-    /** Drop every queued attachment before the agent pushes a new scene. */
+    /** Drop every queued attachment (and posed model) before the agent pushes a new scene. */
     public static void clearAttachments() {
         attachments.clear();
         byUuid.clear();
+        for (int i = 0; i < MAX_MODELS; i++) {
+            modelPositions[i] = null;
+            modelUvs[i] = null;
+            modelQuadCount[i] = 0;
+            modelTexture[i] = 0;
+            modelAnchorY[i] = 0.0f;
+        }
     }
 
-    /** Queue one attachment: draw texture {@code slot} on player {@code uuid} ({@code cloak}/{@code wings}). */
+    /**
+     * Register one posed model: {@code positions} is {@code quadCount * 4} corners of
+     * {@code x,y,z} (model space, block units) and {@code uvs} is {@code quadCount * 4}
+     * corners of normalized {@code u,v}. Parallel arrays only (no objects on the wire).
+     */
+    public static boolean setModel(int slot, int textureSlot, int quadCount, float anchorY,
+            float[] positions, float[] uvs) {
+        if (slot < 0 || slot >= MAX_MODELS || textureSlot < 0 || textureSlot >= MAX_TEXTURE_SLOTS) {
+            return false;
+        }
+        if (quadCount <= 0 || quadCount > MAX_MODEL_QUADS) {
+            return false;
+        }
+        if (positions == null || positions.length != quadCount * 12) {
+            return false;
+        }
+        if (uvs == null || uvs.length != quadCount * 8) {
+            return false;
+        }
+        modelTexture[slot] = textureSlot;
+        modelQuadCount[slot] = quadCount;
+        modelAnchorY[slot] = anchorY;
+        modelPositions[slot] = positions;
+        modelUvs[slot] = uvs;
+        return true;
+    }
+
+    /** Drop every queued 3D waypoint primitive before a fresh push. */
+    public static void clearWaypoints() {
+        beamCount = 0;
+        borderCount = 0;
+        highlightCount = 0;
+        for (int i = 0; i < MAX_LABELS; i++) {
+            labelText[i] = null;
+        }
+        labelCount = 0;
+    }
+
+    /** Queue one beacon beam column at a block position. */
+    public static boolean setBeam(int x, int y, int z, int color, boolean throughBlocks) {
+        if (beamCount >= MAX_BEAMS) {
+            return false;
+        }
+        beamX[beamCount] = x;
+        beamY[beamCount] = y;
+        beamZ[beamCount] = z;
+        beamColor[beamCount] = color;
+        beamThrough[beamCount] = throughBlocks;
+        beamCount++;
+        return true;
+    }
+
+    /** Queue one world border (X/Z cuboid, full world height). */
+    public static boolean setBorder(int minX, int minZ, int maxX, int maxZ, int color) {
+        if (borderCount >= MAX_BORDERS) {
+            return false;
+        }
+        int x0 = Math.min(minX, maxX);
+        int x1 = Math.max(minX, maxX);
+        int z0 = Math.min(minZ, maxZ);
+        int z1 = Math.max(minZ, maxZ);
+        if (x1 - x0 > MAX_BORDER_SPAN) {
+            x1 = x0 + MAX_BORDER_SPAN;
+        }
+        if (z1 - z0 > MAX_BORDER_SPAN) {
+            z1 = z0 + MAX_BORDER_SPAN;
+        }
+        borderMinX[borderCount] = x0;
+        borderMinZ[borderCount] = z0;
+        borderMaxX[borderCount] = x1;
+        borderMaxZ[borderCount] = z1;
+        borderColor[borderCount] = color;
+        borderCount++;
+        return true;
+    }
+
+    /** Queue one highlighted block box. */
+    public static boolean setHighlight(int x, int y, int z, int color, float lineWidth) {
+        if (highlightCount >= MAX_HIGHLIGHTS) {
+            return false;
+        }
+        highlightX[highlightCount] = x;
+        highlightY[highlightCount] = y;
+        highlightZ[highlightCount] = z;
+        highlightColor[highlightCount] = color;
+        highlightWidth[highlightCount] = clamp(lineWidth, 1.0f, MAX_LINE_WIDTH);
+        highlightCount++;
+        return true;
+    }
+
+    /** Queue one 3D-anchored label (drawn in the 2D sub-pass when on screen and in front). */
+    public static boolean setLabel(String text, double x, double y, double z, int color) {
+        if (text == null || labelCount >= MAX_LABELS) {
+            return false;
+        }
+        String value = text.length() > MAX_LABEL_CHARS ? text.substring(0, MAX_LABEL_CHARS) : text;
+        if (value.isEmpty()) {
+            return false;
+        }
+        labelText[labelCount] = value;
+        labelX[labelCount] = x;
+        labelY[labelCount] = y;
+        labelZ[labelCount] = z;
+        labelColor[labelCount] = color;
+        labelCount++;
+        return true;
+    }
+
+    private static float clamp(float value, float min, float max) {
+        if (!(value == value)) {
+            return min;
+        }
+        return value < min ? min : (value > max ? max : value);
+    }
+
+    /**
+     * Queue one attachment on player {@code uuid}: {@code cloak}/{@code wings} draw texture
+     * {@code slot}, {@code model} draws posed model {@code slot}.
+     */
     public static void addAttachment(String uuid, String kind, int slot, long cosmeticId) {
         if (uuid == null || kind == null || slot < 0 || slot >= MAX_TEXTURE_SLOTS
                 || attachments.size() >= MAX_ATTACHMENTS) {
@@ -159,7 +368,8 @@ public final class OjbsWorld {
         if (key.isEmpty()) {
             return;
         }
-        String k = "wings".equals(kind) || "dragon_wings".equals(kind) ? "wings" : "cloak";
+        String k = "model".equals(kind) ? "model"
+                : ("wings".equals(kind) || "dragon_wings".equals(kind) ? "wings" : "cloak");
         List<Object[]> list = byUuid.get(key);
         if (list == null) {
             list = new ArrayList<Object[]>(2);
@@ -363,7 +573,10 @@ public final class OjbsWorld {
         if (disabled || mc == null || mc.f == null || mc.o == null || mc.m != null) {
             return;
         }
-        if (attachments.isEmpty() || texCount == 0) {
+        boolean hasAttachments = !attachments.isEmpty() && texCount > 0;
+        boolean hasWaypoints = beamCount > 0 || borderCount > 0 || highlightCount > 0
+                || labelCount > 0;
+        if (!hasAttachments && !hasWaypoints) {
             return;
         }
         bhc info = bhc.a;
@@ -427,12 +640,18 @@ public final class OjbsWorld {
         intBuf.clear();
         GL11.glGetInteger(GL11.GL_BLEND_DST, intBuf);
         int prevBlendDst = intBuf.get(0);
+        intBuf.clear();
+        GL11.glGetInteger(GL11.GL_DEPTH_WRITEMASK, intBuf);
+        boolean prevDepthMask = intBuf.get(0) != 0;
         floatBuf.clear();
         GL11.glGetFloat(GL11.GL_CURRENT_COLOR, floatBuf);
         float prevR = floatBuf.get(0);
         float prevG = floatBuf.get(1);
         float prevB = floatBuf.get(2);
         float prevA = floatBuf.get(3);
+        floatBuf.clear();
+        GL11.glGetFloat(GL11.GL_LINE_WIDTH, floatBuf);
+        float prevLineWidth = floatBuf.get(0);
 
         boolean prevBlend = GL11.glIsEnabled(GL11.GL_BLEND);
         boolean prevDepth = GL11.glIsEnabled(GL11.GL_DEPTH_TEST);
@@ -471,6 +690,7 @@ public final class OjbsWorld {
             GL11.glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
 
             drawAttachments(mc, pt);
+            renderWaypoints(mc, dw, dh, fov, camX, camY, camZ, camYaw, camPitch);
         } finally {
             GL11.glMatrixMode(GL11.GL_MODELVIEW);
             GL11.glPopMatrix();
@@ -487,6 +707,8 @@ public final class OjbsWorld {
             restoreEnabled(GL11.GL_TEXTURE_2D, prevTexture);
             GL11.glBlendFunc(prevBlendSrc, prevBlendDst);
             GL11.glColor4f(prevR, prevG, prevB, prevA);
+            GL11.glDepthMask(prevDepthMask);
+            GL11.glLineWidth(prevLineWidth);
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, prevTextureId);
         }
     }
@@ -504,6 +726,7 @@ public final class OjbsWorld {
         if (players == null) {
             return;
         }
+        int quadBudget = MAX_WORLD_QUADS;
         int count = players.size();
         for (int i = 0; i < count; i++) {
             pk e = players.get(i);
@@ -530,7 +753,15 @@ public final class OjbsWorld {
             }
             for (int a = 0; a < list.size(); a++) {
                 Object[] att = list.get(a);
+                String kind = (String) att[1];
                 int slot = ((Integer) att[2]).intValue();
+                if ("model".equals(kind)) {
+                    if (quadBudget <= 0) {
+                        continue;
+                    }
+                    quadBudget -= drawModel(slot, px, py, pz, yaw, quadBudget);
+                    continue;
+                }
                 int[] ids = ensureUploaded(slot);
                 if (ids == null || ids.length == 0) {
                     continue;
@@ -540,9 +771,62 @@ public final class OjbsWorld {
                     continue;
                 }
                 GL11.glBindTexture(GL11.GL_TEXTURE_2D, ids[fi]);
-                drawQuad((String) att[1], px, py, pz, yaw);
+                drawQuad(kind, px, py, pz, yaw);
             }
         }
+    }
+
+    /**
+     * Draw one posed model anchored on a player; returns the quads actually emitted (bounded
+     * by {@code budget}). Back-face culling is off (Bedrock quads are single-sided) and alpha
+     * blending is on, matching the phase-1 quad path.
+     */
+    private static int drawModel(int slot, double px, double py, double pz, float yawDeg,
+            int budget) {
+        if (slot < 0 || slot >= MAX_MODELS || budget <= 0) {
+            return 0;
+        }
+        int quads = modelQuadCount[slot];
+        float[] positions = modelPositions[slot];
+        float[] uvs = modelUvs[slot];
+        if (quads <= 0 || positions == null || uvs == null) {
+            return 0;
+        }
+        int texSlot = modelTexture[slot];
+        int[] ids = ensureUploaded(texSlot);
+        if (ids == null || ids.length == 0) {
+            return 0;
+        }
+        int fi = frameIndex(texSlot);
+        if (fi < 0 || fi >= ids.length) {
+            return 0;
+        }
+        int draw = Math.min(quads, budget);
+        GL11.glEnable(GL11.GL_TEXTURE_2D);
+        GL11.glDisable(GL11.GL_CULL_FACE);
+        GL11.glEnable(GL11.GL_BLEND);
+        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+        GL11.glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, ids[fi]);
+        GL11.glPushMatrix();
+        try {
+            GL11.glTranslatef((float) px, (float) (py + modelAnchorY[slot]), (float) pz);
+            GL11.glRotatef(-yawDeg, 0.0f, 1.0f, 0.0f);
+            GL11.glBegin(GL11.GL_QUADS);
+            for (int q = 0; q < draw; q++) {
+                int p = q * 12;
+                int t = q * 8;
+                for (int c = 0; c < 4; c++) {
+                    GL11.glTexCoord2f(uvs[t + c * 2], uvs[t + c * 2 + 1]);
+                    GL11.glVertex3d(positions[p + c * 3], positions[p + c * 3 + 1],
+                            positions[p + c * 3 + 2]);
+                }
+            }
+            GL11.glEnd();
+        } finally {
+            GL11.glPopMatrix();
+        }
+        return draw;
     }
 
     private static void drawQuad(String kind, double px, double py, double pz, float yawDeg) {
@@ -598,5 +882,476 @@ public final class OjbsWorld {
         GL11.glTexCoord2f(0.0f, 0.0f);
         GL11.glVertex3d(tlx, topYY, tlz);
         GL11.glEnd();
+    }
+
+    // ------------------------------------------------------------------------------------------
+    // Apollo 3D pass: beams, borders, block highlights and the 2D label sub-pass.
+    // ------------------------------------------------------------------------------------------
+
+    /**
+     * Project a world point into the current view. Fills {@code out = {screenX, screenY, depth}}
+     * and returns false when the point is behind (or past) the camera. Pure: matches the
+     * world→view→NDC derivation in {@code research/11-waypoint-3d-math.md} §1-2.
+     */
+    public static boolean projectPoint(double x, double y, double z,
+            double eyeX, double eyeY, double eyeZ, float yawDeg, float pitchDeg,
+            double tanHalf, double aspect, int width, int height, double[] out) {
+        if (out == null || out.length < 3 || width <= 0 || height <= 0 || !(tanHalf > 0.0)) {
+            return false;
+        }
+        double yaw = Math.toRadians(yawDeg);
+        double pitch = Math.toRadians(pitchDeg);
+        double cosT = Math.cos(yaw);
+        double sinT = Math.sin(yaw);
+        double cosP = Math.cos(pitch);
+        double sinP = Math.sin(pitch);
+        double dx = x - eyeX;
+        double dy = y - eyeY;
+        double dz = z - eyeZ;
+        double rv = -cosT * dx - sinT * dz;
+        double zv0 = sinT * dx - cosT * dz;
+        double yv = cosP * dy - sinP * zv0;
+        double zv = sinP * dy + cosP * zv0;
+        double depth = -zv;
+        out[2] = depth;
+        if (!(depth > MIN_DEPTH) || depth > MAX_DEPTH) {
+            return false;
+        }
+        double xNdc = rv / (depth * tanHalf * aspect);
+        double yNdc = yv / (depth * tanHalf);
+        if (!(xNdc == xNdc) || !(yNdc == yNdc)) {
+            return false;
+        }
+        out[0] = (xNdc + 1.0) * 0.5 * width;
+        out[1] = (1.0 - yNdc) * 0.5 * height;
+        return true;
+    }
+
+    private static void renderWaypoints(ave mc, int dw, int dh, float fov,
+            double eyeX, double eyeY, double eyeZ, float yawDeg, float pitchDeg) {
+        if (beamCount == 0 && borderCount == 0 && highlightCount == 0 && labelCount == 0) {
+            return;
+        }
+        if (dw <= 0 || dh <= 0) {
+            return;
+        }
+        float safeFov = (fov > 1.0f && fov < 179.0f) ? fov : 70.0f;
+        double tanHalf = Math.tan(Math.toRadians(safeFov) * 0.5);
+        if (!(tanHalf > 1.0e-4)) {
+            return;
+        }
+        passEyeX = eyeX;
+        passEyeY = eyeY;
+        passEyeZ = eyeZ;
+        passYaw = yawDeg;
+        passPitch = pitchDeg;
+        passTanHalf = tanHalf;
+        passAspect = (double) dw / (double) dh;
+        passWidth = dw;
+        passHeight = dh;
+        double yaw = Math.toRadians(yawDeg);
+        double pitch = Math.toRadians(pitchDeg);
+        passCosT = Math.cos(yaw);
+        passSinT = Math.sin(yaw);
+        passCosP = Math.cos(pitch);
+        passSinP = Math.sin(pitch);
+
+        if (intBuf == null) {
+            intBuf = BufferUtils.createIntBuffer(4);
+            floatBuf = BufferUtils.createFloatBuffer(16);
+        }
+        intBuf.clear();
+        GL11.glGetInteger(GL11.GL_MATRIX_MODE, intBuf);
+        int prevMode = intBuf.get(0);
+        intBuf.clear();
+        GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D, intBuf);
+        int prevTex = intBuf.get(0);
+        intBuf.clear();
+        GL11.glGetInteger(GL11.GL_BLEND_SRC, intBuf);
+        int prevSrc = intBuf.get(0);
+        intBuf.clear();
+        GL11.glGetInteger(GL11.GL_BLEND_DST, intBuf);
+        int prevDst = intBuf.get(0);
+        intBuf.clear();
+        GL11.glGetInteger(GL11.GL_DEPTH_WRITEMASK, intBuf);
+        boolean prevMask = intBuf.get(0) != 0;
+        floatBuf.clear();
+        GL11.glGetFloat(GL11.GL_CURRENT_COLOR, floatBuf);
+        float prevR = floatBuf.get(0);
+        float prevG = floatBuf.get(1);
+        float prevB = floatBuf.get(2);
+        float prevA = floatBuf.get(3);
+        floatBuf.clear();
+        GL11.glGetFloat(GL11.GL_LINE_WIDTH, floatBuf);
+        float prevLine = floatBuf.get(0);
+        boolean prevBlend = GL11.glIsEnabled(GL11.GL_BLEND);
+        boolean prevDepth = GL11.glIsEnabled(GL11.GL_DEPTH_TEST);
+        boolean prevLighting = GL11.glIsEnabled(GL11.GL_LIGHTING);
+        boolean prevFog = GL11.glIsEnabled(GL11.GL_FOG);
+        boolean prevAlpha = GL11.glIsEnabled(GL11.GL_ALPHA_TEST);
+        boolean prevCull = GL11.glIsEnabled(GL11.GL_CULL_FACE);
+        boolean prevTexture = GL11.glIsEnabled(GL11.GL_TEXTURE_2D);
+
+        GL11.glMatrixMode(GL11.GL_MODELVIEW);
+        GL11.glPushMatrix();
+        try {
+            GL11.glDisable(GL11.GL_LIGHTING);
+            GL11.glDisable(GL11.GL_FOG);
+            GL11.glDisable(GL11.GL_ALPHA_TEST);
+            GL11.glDisable(GL11.GL_CULL_FACE);
+            GL11.glDisable(GL11.GL_TEXTURE_2D);
+            GL11.glEnable(GL11.GL_BLEND);
+            GL11.glDepthMask(false);
+            drawBeams();
+            drawBoxes();
+            drawLabels(mc);
+        } finally {
+            GL11.glMatrixMode(GL11.GL_MODELVIEW);
+            GL11.glPopMatrix();
+            GL11.glMatrixMode(prevMode);
+            restoreEnabled(GL11.GL_BLEND, prevBlend);
+            restoreEnabled(GL11.GL_DEPTH_TEST, prevDepth);
+            restoreEnabled(GL11.GL_LIGHTING, prevLighting);
+            restoreEnabled(GL11.GL_FOG, prevFog);
+            restoreEnabled(GL11.GL_ALPHA_TEST, prevAlpha);
+            restoreEnabled(GL11.GL_CULL_FACE, prevCull);
+            restoreEnabled(GL11.GL_TEXTURE_2D, prevTexture);
+            GL11.glDepthMask(prevMask);
+            GL11.glLineWidth(prevLine);
+            GL11.glBlendFunc(prevSrc, prevDst);
+            GL11.glColor4f(prevR, prevG, prevB, prevA);
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, prevTex);
+        }
+    }
+
+    /** Eye-space depth for a world point under the current pass parameters (positive = in front). */
+    private static double depthAt(double x, double y, double z) {
+        double dx = x - passEyeX;
+        double dy = y - passEyeY;
+        double dz = z - passEyeZ;
+        double zv0 = passSinT * dx - passCosT * dz;
+        return -(passSinP * dy + passCosP * zv0);
+    }
+
+    private static void drawBeams() {
+        if (beamCount == 0) {
+            return;
+        }
+        for (int i = 0; i < beamCount; i++) {
+            double dx = beamX[i] + 0.5 - passEyeX;
+            double dy = beamY[i] + 1.0 - passEyeY;
+            double dz = beamZ[i] + 0.5 - passEyeZ;
+            sortKey[i] = dx * dx + dy * dy + dz * dz;
+            sortId[i] = i;
+        }
+        sortFarFirst(beamCount);
+        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE);
+        for (int s = 0; s < beamCount; s++) {
+            int i = sortId[s];
+            if (beamY[i] < 0 || beamY[i] >= 256) {
+                continue;
+            }
+            double cx = beamX[i] + 0.5;
+            double cz = beamZ[i] + 0.5;
+            double hw = 0.1;
+            if (Math.hypot(cx - passEyeX, cz - passEyeZ) < hw + MIN_DEPTH) {
+                continue;
+            }
+            if (beamThrough[i]) {
+                GL11.glDisable(GL11.GL_DEPTH_TEST);
+            } else {
+                GL11.glEnable(GL11.GL_DEPTH_TEST);
+            }
+            double y0 = beamY[i];
+            double y1 = Math.min(256.0, y0 + MAX_BEAM_HEIGHT);
+            float r = colorR(beamColor[i]);
+            float g = colorG(beamColor[i]);
+            float b = colorB(beamColor[i]);
+            float alpha = colorA(beamColor[i]);
+            drawBeamColumn(cx, y0, cz, y1, hw, r, g, b, alpha);
+        }
+    }
+
+    private static void drawBeamColumn(double cx, double y0, double cz, double y1, double hw,
+            float r, float g, float b, float alpha) {
+        double xm = cx - hw;
+        double xp = cx + hw;
+        double zm = cz - hw;
+        double zp = cz + hw;
+        drawBeamSide(xm, y0, zm, xp, y0, zm, xp, y1, zm, xm, y1, zm, r, g, b, alpha, y0, y1);
+        drawBeamSide(xp, y0, zm, xp, y0, zp, xp, y1, zp, xp, y1, zm, r, g, b, alpha, y0, y1);
+        drawBeamSide(xp, y0, zp, xm, y0, zp, xm, y1, zp, xp, y1, zp, r, g, b, alpha, y0, y1);
+        drawBeamSide(xm, y0, zp, xm, y0, zm, xm, y1, zm, xm, y1, zp, r, g, b, alpha, y0, y1);
+    }
+
+    private static void drawBeamSide(double ax, double ay, double az,
+            double bx, double by, double bz, double cx, double cy, double cz,
+            double dx, double dy, double dz, float r, float g, float b, float alpha,
+            double y0, double y1) {
+        quadScratch[0] = ax;
+        quadScratch[1] = ay;
+        quadScratch[2] = az;
+        quadScratch[3] = bx;
+        quadScratch[4] = by;
+        quadScratch[5] = bz;
+        quadScratch[6] = cx;
+        quadScratch[7] = cy;
+        quadScratch[8] = cz;
+        quadScratch[9] = dx;
+        quadScratch[10] = dy;
+        quadScratch[11] = dz;
+        double da = depthAt(ax, ay, az);
+        double db = depthAt(bx, by, bz);
+        double dc = depthAt(cx, cy, cz);
+        double dd = depthAt(dx, dy, dz);
+        if (da < MIN_DEPTH && db < MIN_DEPTH && dc < MIN_DEPTH && dd < MIN_DEPTH) {
+            return;
+        }
+        int count;
+        if (da >= MIN_DEPTH && db >= MIN_DEPTH && dc >= MIN_DEPTH && dd >= MIN_DEPTH) {
+            for (int i = 0; i < 12; i++) {
+                clipScratch[i] = quadScratch[i];
+            }
+            count = 4;
+        } else {
+            count = clipNearPlane(4);
+        }
+        if (count < 3) {
+            return;
+        }
+        if (count == 4) {
+            GL11.glBegin(GL11.GL_QUADS);
+            for (int i = 0; i < 4; i++) {
+                emitBeamVertex(i, r, g, b, alpha, y0, y1);
+            }
+            GL11.glEnd();
+        } else {
+            GL11.glBegin(GL11.GL_TRIANGLES);
+            for (int i = 1; i < count - 1; i++) {
+                emitBeamVertex(0, r, g, b, alpha, y0, y1);
+                emitBeamVertex(i, r, g, b, alpha, y0, y1);
+                emitBeamVertex(i + 1, r, g, b, alpha, y0, y1);
+            }
+            GL11.glEnd();
+        }
+    }
+
+    private static void emitBeamVertex(int i, float r, float g, float b, float alpha,
+            double y0, double y1) {
+        double y = clipScratch[i * 3 + 1];
+        double t = y1 > y0 ? (y - y0) / (y1 - y0) : 0.0;
+        if (t < 0.0) {
+            t = 0.0;
+        } else if (t > 1.0) {
+            t = 1.0;
+        }
+        GL11.glColor4f(r, g, b, (float) (alpha * (1.0 - 0.65 * t)));
+        GL11.glVertex3d(clipScratch[i * 3], y, clipScratch[i * 3 + 2]);
+    }
+
+    /** Sutherland-Hodgman clip of the polygon in {@link #quadScratch} against depth = NEAR. */
+    private static int clipNearPlane(int count) {
+        int out = 0;
+        for (int i = 0; i < count; i++) {
+            int j = (i + 1) % count;
+            double xi = quadScratch[i * 3];
+            double yi = quadScratch[i * 3 + 1];
+            double zi = quadScratch[i * 3 + 2];
+            double xj = quadScratch[j * 3];
+            double yj = quadScratch[j * 3 + 1];
+            double zj = quadScratch[j * 3 + 2];
+            double di = depthAt(xi, yi, zi);
+            double dj = depthAt(xj, yj, zj);
+            boolean inI = di >= MIN_DEPTH;
+            boolean inJ = dj >= MIN_DEPTH;
+            if (inI && out < 8) {
+                clipScratch[out * 3] = xi;
+                clipScratch[out * 3 + 1] = yi;
+                clipScratch[out * 3 + 2] = zi;
+                out++;
+            }
+            if (inI != inJ && out < 8) {
+                double t = (MIN_DEPTH - di) / (dj - di);
+                clipScratch[out * 3] = xi + (xj - xi) * t;
+                clipScratch[out * 3 + 1] = yi + (yj - yi) * t;
+                clipScratch[out * 3 + 2] = zi + (zj - zi) * t;
+                out++;
+            }
+        }
+        return out;
+    }
+
+    private static void drawBoxes() {
+        if (borderCount == 0 && highlightCount == 0) {
+            return;
+        }
+        GL11.glDisable(GL11.GL_TEXTURE_2D);
+        GL11.glEnable(GL11.GL_DEPTH_TEST);
+        GL11.glDepthMask(true);
+        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+        GL11.glLineWidth(1.0f);
+        for (int i = 0; i < borderCount; i++) {
+            drawBoxEdges(borderMinX[i], 0.0, borderMinZ[i], borderMaxX[i], 256.0, borderMaxZ[i],
+                    borderColor[i]);
+        }
+        for (int i = 0; i < highlightCount; i++) {
+            GL11.glLineWidth(highlightWidth[i]);
+            drawBoxEdges(highlightX[i] - 0.002, highlightY[i] - 0.002, highlightZ[i] - 0.002,
+                    highlightX[i] + 1.002, highlightY[i] + 1.002, highlightZ[i] + 1.002,
+                    highlightColor[i]);
+        }
+        GL11.glLineWidth(1.0f);
+    }
+
+    private static void drawBoxEdges(double x0, double y0, double z0, double x1, double y1,
+            double z1, int color) {
+        boxX[0] = x0;
+        boxY[0] = y0;
+        boxZ[0] = z0;
+        boxX[1] = x1;
+        boxY[1] = y0;
+        boxZ[1] = z0;
+        boxX[2] = x1;
+        boxY[2] = y0;
+        boxZ[2] = z1;
+        boxX[3] = x0;
+        boxY[3] = y0;
+        boxZ[3] = z1;
+        boxX[4] = x0;
+        boxY[4] = y1;
+        boxZ[4] = z0;
+        boxX[5] = x1;
+        boxY[5] = y1;
+        boxZ[5] = z0;
+        boxX[6] = x1;
+        boxY[6] = y1;
+        boxZ[6] = z1;
+        boxX[7] = x0;
+        boxY[7] = y1;
+        boxZ[7] = z1;
+        GL11.glColor4f(colorR(color), colorG(color), colorB(color), colorA(color));
+        GL11.glBegin(GL11.GL_LINES);
+        for (int e = 0; e < EDGE.length; e += 2) {
+            int i = EDGE[e];
+            int j = EDGE[e + 1];
+            GL11.glVertex3d(boxX[i], boxY[i], boxZ[i]);
+            GL11.glVertex3d(boxX[j], boxY[j], boxZ[j]);
+        }
+        GL11.glEnd();
+    }
+
+    private static void drawLabels(ave mc) {
+        if (labelCount == 0 || mc == null || mc.k == null) {
+            return;
+        }
+        int visible = 0;
+        for (int i = 0; i < labelCount; i++) {
+            sortKey[i] = -1.0;
+            sortId[i] = i;
+            if (!projectPoint(labelX[i], labelY[i], labelZ[i], passEyeX, passEyeY, passEyeZ,
+                    passYaw, passPitch, passTanHalf, passAspect, passWidth, passHeight,
+                    projectOut)) {
+                continue;
+            }
+            labelScreenX[i] = projectOut[0];
+            labelScreenY[i] = projectOut[1];
+            double dx = labelX[i] - passEyeX;
+            double dy = labelY[i] - passEyeY;
+            double dz = labelZ[i] - passEyeZ;
+            sortKey[i] = dx * dx + dy * dy + dz * dz;
+            visible++;
+        }
+        if (visible == 0) {
+            return;
+        }
+        sortFarFirst(labelCount);
+        GL11.glMatrixMode(GL11.GL_PROJECTION);
+        GL11.glPushMatrix();
+        GL11.glLoadIdentity();
+        GL11.glOrtho(0, passWidth, passHeight, 0, 1000, 3000);
+        GL11.glMatrixMode(GL11.GL_MODELVIEW);
+        GL11.glPushMatrix();
+        GL11.glLoadIdentity();
+        GL11.glTranslatef(0.0f, 0.0f, -2000.0f);
+        try {
+            GL11.glDisable(GL11.GL_DEPTH_TEST);
+            GL11.glEnable(GL11.GL_TEXTURE_2D);
+            GL11.glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+            int placed = 0;
+            for (int s = 0; s < labelCount && placed < MAX_LABELS; s++) {
+                if (sortKey[s] < 0.0) {
+                    continue;
+                }
+                int i = sortId[s];
+                double sx = labelScreenX[i];
+                double sy = labelScreenY[i];
+                if (sx < -64.0 || sx > passWidth + 64.0 || sy < -64.0 || sy > passHeight + 64.0) {
+                    continue;
+                }
+                String text = fitLabel(mc.k, labelText[i]);
+                if (text == null || text.isEmpty()) {
+                    continue;
+                }
+                int w = mc.k.a(text);
+                int fh = mc.k.a;
+                int x = (int) Math.round(sx - w / 2.0);
+                int y = (int) Math.round(sy) - fh - 3;
+                mc.k.a(text, (float) x, (float) y, labelColor[i]);
+                placed++;
+            }
+        } finally {
+            GL11.glMatrixMode(GL11.GL_PROJECTION);
+            GL11.glPopMatrix();
+            GL11.glMatrixMode(GL11.GL_MODELVIEW);
+            GL11.glPopMatrix();
+        }
+    }
+
+    /** Pixel-width truncation of one label (bounded by {@link #MAX_TEXT_PX}). */
+    private static String fitLabel(avn font, String text) {
+        if (text == null) {
+            return null;
+        }
+        if (font.a(text) <= MAX_TEXT_PX) {
+            return text;
+        }
+        String cut = text;
+        while (cut.length() > 1 && font.a(cut + "\u2026") > MAX_TEXT_PX) {
+            cut = cut.substring(0, cut.length() - 1);
+        }
+        return cut + "\u2026";
+    }
+
+    /** Insertion sort of the first {@code n} entries of sortKey/sortId, farthest first. */
+    private static void sortFarFirst(int n) {
+        for (int i = 1; i < n; i++) {
+            double key = sortKey[i];
+            int id = sortId[i];
+            int j = i - 1;
+            while (j >= 0 && sortKey[j] < key) {
+                sortKey[j + 1] = sortKey[j];
+                sortId[j + 1] = sortId[j];
+                j--;
+            }
+            sortKey[j + 1] = key;
+            sortId[j + 1] = id;
+        }
+    }
+
+    private static float colorR(int argb) {
+        return ((argb >> 16) & 0xFF) / 255.0f;
+    }
+
+    private static float colorG(int argb) {
+        return ((argb >> 8) & 0xFF) / 255.0f;
+    }
+
+    private static float colorB(int argb) {
+        return (argb & 0xFF) / 255.0f;
+    }
+
+    private static float colorA(int argb) {
+        int a = (argb >>> 24) & 0xFF;
+        return a == 0 ? 1.0f : a / 255.0f;
     }
 }

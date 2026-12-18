@@ -1,15 +1,20 @@
 //! Worker-side scene building for in-world cosmetics and the decoded-texture cache.
 //!
 //! The background appearance worker runs this after every appearance publish: it selects
-//! renderable equipped cosmetics (phase 1: flat `cloak` and `dragon_wings` textures that
-//! resolved to local `.webp` assets), decodes each unique asset once through
-//! [`ojbs_render::load_texture`] (mcmeta strips become animation frames), and publishes an
+//! renderable equipped cosmetics, decodes each unique texture asset once through
+//! [`ojbs_render::load_texture`] (mcmeta strips become animation frames), poses GeckoLib
+//! cosmetics with the bounded evaluator in [`ojbs_render::gecko`], and publishes an
 //! immutable [`RenderScene`] under a monotonically increasing revision. The render thread
 //! notices the revision change, pushes the full scene to `OjbsWorld` through `Boot`, and
 //! never touches the filesystem or the decoder.
 //!
+//! Phase 1 is the flat path: `cloak` / `dragon_wings` textures on a fixed quad. Phase 2 adds
+//! GeckoLib models (`.gek.json` + `.geo.json` + `.anim.json` + texture, resolved from the
+//! catalogue's local `lunar:` assets): each unique model is posed once per scene rebuild and
+//! uploaded as bounded quad arrays.
+//!
 //! All scene selection, caching, eviction and signature logic is pure and unit-tested
-//! (no JNI, no network); only [`TextureCache::load`] touches disk.
+//! (no JNI, no network); only [`TextureCache::load`] and [`ModelCache::load`] touch disk.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fmt::Write as _;
@@ -17,11 +22,21 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use ojbs_core::cosmetics::{normalize_uuid, AppearanceSnapshot, ResolvedCosmetic};
+use ojbs_render::gecko::{self, AnimFile, GekDescriptor, GeoModel};
+use ojbs_render::molang::MolangContext;
 
 /// Maximum number of distinct decoded textures in one published scene.
 pub const MAX_SCENE_TEXTURES: usize = 24;
 /// Maximum number of player attachments in one published scene.
 pub const MAX_SCENE_ATTACHMENTS: usize = 64;
+/// Maximum number of distinct posed GeckoLib models in one published scene.
+pub const MAX_SCENE_MODELS: usize = 16;
+/// Maximum quads uploaded for one posed model.
+pub const MAX_MODEL_QUADS: usize = 1024;
+/// Maximum quads uploaded across every model of one scene.
+pub const MAX_SCENE_MODEL_QUADS: usize = 8192;
+/// Maximum number of parsed GeckoLib assets kept by the worker's model cache.
+pub const MAX_MODEL_CACHE_ENTRIES: usize = 32;
 /// Maximum animation frames uploaded per texture (first N frames of an mcmeta strip).
 pub const MAX_UPLOAD_FRAMES: usize = 64;
 /// Per-texture RGBA budget (16 MiB = 4 Mpx). Larger assets are skipped, never truncated.
@@ -38,6 +53,8 @@ pub const MAX_FRAMETIME_TICKS: u32 = 1000;
 pub enum RenderKind {
     Cloak,
     Wings,
+    /// A posed GeckoLib model; the attachment's `model_slot` selects it.
+    Model,
 }
 
 impl RenderKind {
@@ -46,6 +63,7 @@ impl RenderKind {
         match self {
             RenderKind::Cloak => "cloak",
             RenderKind::Wings => "wings",
+            RenderKind::Model => "model",
         }
     }
 }
@@ -62,19 +80,41 @@ pub struct SceneTexture {
     pub pixels: Arc<Vec<u8>>,
 }
 
-/// One player -> texture binding.
+/// One player -> texture (or model) binding.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SceneAttachment {
     pub player_uuid: String,
     pub kind: RenderKind,
+    /// Texture slot for `cloak`/`wings`; the model's texture slot for `model`.
     pub texture_slot: u32,
+    /// Model slot for `model` attachments (`0` otherwise).
+    pub model_slot: u32,
     pub cosmetic_id: i64,
 }
 
+/// One posed, textured quad in model space (block units) with normalized per-corner UVs.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SceneQuad {
+    pub corners: [[f32; 3]; 4],
+    /// Per-corner `[u, v]` in `0..1` texture space (top-down rows, v0 = top).
+    pub uv: [[f32; 2]; 4],
+}
+
+/// One posed GeckoLib model ready for JNI upload (parallel arrays, no objects).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SceneModel {
+    pub slot: u32,
+    pub texture_slot: u32,
+    /// Anchor height above the player's feet.
+    pub anchor_y: f32,
+    pub quads: Vec<SceneQuad>,
+}
+
 /// Immutable render scene published by the worker.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct RenderScene {
     pub textures: Vec<SceneTexture>,
+    pub models: Vec<SceneModel>,
     pub attachments: Vec<SceneAttachment>,
 }
 
@@ -157,6 +197,137 @@ fn decode_texture(path: &Path) -> Result<DecodedTexture, String> {
         frametime,
         pixels: Arc::new(pixels),
     })
+}
+
+/// One parsed GeckoLib cosmetic: descriptor plus geometry and animations.
+#[derive(Debug, Clone)]
+pub struct LoadedModel {
+    pub descriptor: GekDescriptor,
+    pub model: GeoModel,
+    pub anims: AnimFile,
+    /// Resolved local texture asset path (fed through [`TextureCache`]).
+    pub texture_path: PathBuf,
+}
+
+/// Resolve a `lunar:` reference from a `.gek.json`: the Lunar install first (when known),
+/// then the descriptor's own directory by file name (works for self-contained packs and
+/// tests without a full install tree).
+fn resolve_model_asset(lunar_root: Option<&Path>, gek_path: &Path, resource: &str) -> Option<PathBuf> {
+    if resource.trim().is_empty() {
+        return None;
+    }
+    if let Some(root) = lunar_root {
+        if let Some(path) = ojbs_core::cosmetics::resolve_local_asset(root, resource) {
+            return Some(path);
+        }
+    }
+    let name = resource.rsplit('/').next().filter(|n| !n.is_empty())?;
+    let sibling = gek_path.parent()?.join(name);
+    sibling.is_file().then_some(sibling)
+}
+
+/// Bounded worker-thread cache of parsed GeckoLib assets (negative entries included).
+#[derive(Default)]
+pub struct ModelCache {
+    entries: HashMap<PathBuf, Option<Arc<LoadedModel>>>,
+    order: VecDeque<PathBuf>,
+}
+
+impl ModelCache {
+    /// Parse the `.gek.json` at `gek_path` (and its referenced geo/anim/texture) or return the
+    /// cached result. Failures are cached and logged once.
+    pub fn load(&mut self, gek_path: &Path, lunar_root: Option<&Path>) -> Option<Arc<LoadedModel>> {
+        if let Some(entry) = self.entries.get(gek_path) {
+            return entry.clone();
+        }
+        let loaded = load_gecko(gek_path, lunar_root);
+        if loaded.is_none() {
+            eprintln!(
+                "[ojbs-agent] cosmetics: gecko model {} skipped (unreadable or invalid)",
+                gek_path.display()
+            );
+        }
+        let entry = loaded.map(Arc::new);
+        self.order.push_back(gek_path.to_path_buf());
+        self.entries.insert(gek_path.to_path_buf(), entry.clone());
+        while self.entries.len() > MAX_MODEL_CACHE_ENTRIES {
+            let Some(oldest) = self.order.pop_front() else {
+                break;
+            };
+            self.entries.remove(&oldest);
+        }
+        entry
+    }
+
+    /// Number of cached entries (models + failures). Test/diagnostic helper.
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+}
+
+fn load_gecko(gek_path: &Path, lunar_root: Option<&Path>) -> Option<LoadedModel> {
+    let descriptor = gecko::load_gek(gek_path).ok()?;
+    let model_path = resolve_model_asset(lunar_root, gek_path, &descriptor.model)?;
+    let texture_path = resolve_model_asset(lunar_root, gek_path, &descriptor.texture)?;
+    let anim_path = resolve_model_asset(lunar_root, gek_path, &descriptor.animation)?;
+    let model = gecko::load_geo(&model_path).ok()?;
+    let anims = gecko::load_anim(&anim_path).ok()?;
+    Some(LoadedModel {
+        descriptor,
+        model,
+        anims,
+        texture_path,
+    })
+}
+
+/// Anchor height for a descriptor's `attached_bone`.
+fn anchor_y(descriptor: &GekDescriptor) -> f32 {
+    match descriptor.attached_bone.trim().to_ascii_uppercase().as_str() {
+        "HEAD" => 1.62,
+        "SHOULDER" | "CHEST" | "BODY" => 1.25,
+        "LEGS" | "LEG" => 0.75,
+        _ => 1.0,
+    }
+}
+
+/// Pose one model at `time_seconds` and flatten it into bounded, textured quads.
+fn pose_model(loaded: &LoadedModel, time_seconds: f32) -> Vec<SceneQuad> {
+    let time = if time_seconds.is_finite() {
+        time_seconds.max(0.0)
+    } else {
+        0.0
+    };
+    let mut ctx = MolangContext::new();
+    ctx.set_query("life_time", time);
+    ctx.set_query("is_in_gui", 0.0);
+    let anim_name = loaded.descriptor.animation_at(&mut ctx);
+    let anim = loaded
+        .anims
+        .animations
+        .get(&anim_name)
+        .or_else(|| loaded.anims.animations.get("main"));
+    let Ok(posed) = gecko::evaluate_pose(&loaded.model, anim, time, &mut ctx) else {
+        return Vec::new();
+    };
+    let tex_w = posed.texture_width.max(1.0);
+    let tex_h = posed.texture_height.max(1.0);
+    let mut quads = Vec::new();
+    for quad in posed.flatten_quads(MAX_MODEL_QUADS) {
+        let [u, v, w, h] = quad.uv;
+        let u0 = u / tex_w;
+        let v0 = v / tex_h;
+        let u1 = (u + w) / tex_w;
+        let v1 = (v + h) / tex_h;
+        quads.push(SceneQuad {
+            corners: quad.corners,
+            uv: [[u0, v1], [u1, v1], [u1, v0], [u0, v0]],
+        });
+    }
+    quads
 }
 
 enum CacheEntry {
@@ -253,6 +424,48 @@ impl TextureCache {
     }
 }
 
+/// Dense texture-slot assignment shared by the flat and model paths: one slot per distinct
+/// asset path, capped at [`MAX_SCENE_TEXTURES`], decoded through the worker cache.
+#[derive(Default)]
+struct TextureSlots {
+    paths: BTreeMap<PathBuf, u32>,
+    decoded: HashMap<PathBuf, DecodedTexture>,
+}
+
+impl TextureSlots {
+    fn slot_for(&mut self, path: &Path, cache: &mut TextureCache) -> Option<u32> {
+        if let Some(&slot) = self.paths.get(path) {
+            return Some(slot);
+        }
+        if self.paths.len() >= MAX_SCENE_TEXTURES {
+            return None;
+        }
+        let tex = cache.load(path)?;
+        let slot = self.paths.len() as u32;
+        self.paths.insert(path.to_path_buf(), slot);
+        self.decoded.insert(path.to_path_buf(), tex);
+        Some(slot)
+    }
+
+    fn into_textures(self) -> Vec<SceneTexture> {
+        let mut textures: Vec<Option<SceneTexture>> = vec![None; self.paths.len()];
+        for (path, slot) in &self.paths {
+            let Some(tex) = self.decoded.get(path) else {
+                continue;
+            };
+            textures[*slot as usize] = Some(SceneTexture {
+                slot: *slot,
+                width: tex.width,
+                height: tex.height,
+                frames: tex.frames,
+                frametime: tex.frametime,
+                pixels: Arc::clone(&tex.pixels),
+            });
+        }
+        textures.into_iter().flatten().collect()
+    }
+}
+
 fn is_webp(path: &Path) -> bool {
     path.extension()
         .and_then(|ext| ext.to_str())
@@ -334,50 +547,144 @@ fn collect_candidates(snapshot: &AppearanceSnapshot) -> Vec<Candidate> {
     candidates
 }
 
-fn build_scene(snapshot: &AppearanceSnapshot, cache: &mut TextureCache) -> RenderScene {
-    let candidates = collect_candidates(snapshot);
-    let mut path_slots: BTreeMap<PathBuf, u32> = BTreeMap::new();
-    let mut decoded: HashMap<PathBuf, DecodedTexture> = HashMap::new();
-    let mut attachments: Vec<SceneAttachment> = Vec::new();
-    for candidate in candidates {
-        let slot = if let Some(&slot) = path_slots.get(&candidate.path) {
-            slot
-        } else {
-            if path_slots.len() >= MAX_SCENE_TEXTURES {
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ModelCandidate {
+    uuid: String,
+    cosmetic_id: i64,
+    gek_path: PathBuf,
+}
+
+/// GeckoLib cosmetics whose local asset is a `.gek.json` descriptor.
+fn collect_model_candidates(snapshot: &AppearanceSnapshot) -> Vec<ModelCandidate> {
+    let mut candidates: Vec<ModelCandidate> = Vec::new();
+    for (key, user) in &snapshot.users {
+        if !user.has_profile {
+            continue;
+        }
+        let uuid = normalize_uuid(&user.uuid).unwrap_or_else(|| key.to_ascii_lowercase());
+        for cosmetic in &user.cosmetics {
+            let geckolib = cosmetic
+                .catalog
+                .as_ref()
+                .is_some_and(|c| c.geckolib_cosmetic || c.resource_kind() == "geckolib");
+            if !geckolib {
                 continue;
             }
-            let Some(tex) = cache.load(&candidate.path) else {
+            let Some(path) = cosmetic.local_asset.as_deref() else {
                 continue;
             };
-            let slot = path_slots.len() as u32;
-            path_slots.insert(candidate.path.clone(), slot);
-            decoded.insert(candidate.path.clone(), tex);
-            slot
+            let is_gek = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.to_ascii_lowercase().ends_with(".gek.json"));
+            if !is_gek {
+                continue;
+            }
+            candidates.push(ModelCandidate {
+                uuid: uuid.clone(),
+                cosmetic_id: cosmetic.id,
+                gek_path: path.to_path_buf(),
+            });
+        }
+    }
+    candidates.sort_by(|a, b| {
+        a.uuid
+            .cmp(&b.uuid)
+            .then(a.cosmetic_id.cmp(&b.cosmetic_id))
+            .then(a.gek_path.cmp(&b.gek_path))
+    });
+    candidates.dedup_by(|a, b| {
+        a.uuid == b.uuid && a.cosmetic_id == b.cosmetic_id && a.gek_path == b.gek_path
+    });
+    candidates
+}
+
+fn build_scene(
+    snapshot: &AppearanceSnapshot,
+    cache: &mut TextureCache,
+    models: &mut ModelCache,
+    time_seconds: f32,
+) -> RenderScene {
+    let candidates = collect_candidates(snapshot);
+    let model_candidates = collect_model_candidates(snapshot);
+    let lunar_root = snapshot.lunar_root.as_deref().map(Path::new);
+    let mut slots = TextureSlots::default();
+    let mut attachments: Vec<SceneAttachment> = Vec::new();
+
+    // Phase 1: flat cloak / wings quads.
+    for candidate in candidates {
+        if attachments.len() >= MAX_SCENE_ATTACHMENTS {
+            break;
+        }
+        let Some(slot) = slots.slot_for(&candidate.path, cache) else {
+            continue;
         };
         attachments.push(SceneAttachment {
             player_uuid: candidate.uuid,
             kind: candidate.kind,
             texture_slot: slot,
+            model_slot: 0,
             cosmetic_id: candidate.cosmetic_id,
         });
     }
-    let mut textures: Vec<Option<SceneTexture>> = vec![None; path_slots.len()];
-    for (path, slot) in &path_slots {
-        let Some(tex) = decoded.get(path) else {
+
+    // Phase 2: posed GeckoLib models, one model slot per distinct descriptor.
+    let mut model_list: Vec<SceneModel> = Vec::new();
+    let mut model_slots: BTreeMap<PathBuf, u32> = BTreeMap::new();
+    let mut total_quads = 0usize;
+    for candidate in model_candidates {
+        if attachments.len() >= MAX_SCENE_ATTACHMENTS {
+            break;
+        }
+        let model_slot = match model_slots.get(&candidate.gek_path) {
+            Some(&slot) => slot,
+            None => {
+                if model_list.len() >= MAX_SCENE_MODELS || total_quads >= MAX_SCENE_MODEL_QUADS {
+                    break;
+                }
+                let Some(loaded) = models.load(&candidate.gek_path, lunar_root) else {
+                    continue;
+                };
+                let Some(texture_slot) = slots.slot_for(&loaded.texture_path, cache) else {
+                    continue;
+                };
+                let quads = pose_model(&loaded, time_seconds);
+                if quads.is_empty() {
+                    continue;
+                }
+                let room = MAX_SCENE_MODEL_QUADS - total_quads;
+                let quads = if quads.len() > room {
+                    quads[..room].to_vec()
+                } else {
+                    quads
+                };
+                total_quads += quads.len();
+                let slot = model_list.len() as u32;
+                model_list.push(SceneModel {
+                    slot,
+                    texture_slot,
+                    anchor_y: anchor_y(&loaded.descriptor),
+                    quads,
+                });
+                model_slots.insert(candidate.gek_path.clone(), slot);
+                slot
+            }
+        };
+        let Some(model) = model_list.get(model_slot as usize) else {
             continue;
         };
-        textures[*slot as usize] = Some(SceneTexture {
-            slot: *slot,
-            width: tex.width,
-            height: tex.height,
-            frames: tex.frames,
-            frametime: tex.frametime,
-            pixels: Arc::clone(&tex.pixels),
+        attachments.push(SceneAttachment {
+            player_uuid: candidate.uuid,
+            kind: RenderKind::Model,
+            texture_slot: model.texture_slot,
+            model_slot,
+            cosmetic_id: candidate.cosmetic_id,
         });
     }
-    let textures = textures.into_iter().flatten().collect();
+
     RenderScene {
-        textures,
+        textures: slots.into_textures(),
+        models: model_list,
         attachments,
     }
 }
@@ -396,13 +703,31 @@ fn scene_signature(scene: &RenderScene) -> String {
             tex.pixels.len()
         );
     }
+    for model in &scene.models {
+        let _ = write!(
+            sig,
+            "M{}:{}:{}:{};",
+            model.slot,
+            model.texture_slot,
+            model.anchor_y,
+            model.quads.len()
+        );
+        if let Some(first) = model.quads.first() {
+            let _ = write!(
+                sig,
+                "q{}:{}:{};",
+                first.corners[0][0], first.corners[0][1], first.corners[0][2]
+            );
+        }
+    }
     for att in &scene.attachments {
         let _ = write!(
             sig,
-            "A{}:{}:{}:{};",
+            "A{}:{}:{}:{}:{};",
             att.player_uuid,
             att.kind.as_str(),
             att.texture_slot,
+            att.model_slot,
             att.cosmetic_id
         );
     }
@@ -416,9 +741,11 @@ pub fn update_render_scene(
     state: &Mutex<RenderSceneState>,
     snapshot: Option<&AppearanceSnapshot>,
     cache: &mut TextureCache,
+    models: &mut ModelCache,
+    time_seconds: f32,
 ) {
     let scene = match snapshot {
-        Some(snapshot) => build_scene(snapshot, cache),
+        Some(snapshot) => build_scene(snapshot, cache, models, time_seconds),
         None => RenderScene::default(),
     };
     let signature = scene_signature(&scene);
@@ -514,6 +841,63 @@ mod tests {
             .join(name)
     }
 
+    fn build_test_scene(snapshot: &AppearanceSnapshot, cache: &mut TextureCache) -> RenderScene {
+        build_scene(snapshot, cache, &mut ModelCache::default(), 0.0)
+    }
+
+    fn publish_test_scene(
+        state: &Mutex<RenderSceneState>,
+        snapshot: Option<&AppearanceSnapshot>,
+        cache: &mut TextureCache,
+    ) {
+        update_render_scene(state, snapshot, cache, &mut ModelCache::default(), 0.0);
+    }
+
+    const MODEL_ANIM: &str = r#"{
+        "format_version": "1.8.0",
+        "animations": {
+            "main": {"loop": true, "animation_length": 2.0, "bones": {
+                "root": {"rotation": {"vector": [0, "q.anim_time * 90", 0]}}
+            }}
+        }
+    }"#;
+
+    /// Writes a self-contained gek/geo/anim set into `dir` (sibling references) and returns
+    /// the `.gek.json` path plus the texture path.
+    fn write_model_set(dir: &Path, cubes: usize) -> (PathBuf, PathBuf) {
+        std::fs::create_dir_all(dir).unwrap();
+        let mut cube_json = String::new();
+        for i in 0..cubes {
+            if i > 0 {
+                cube_json.push(',');
+            }
+            cube_json.push_str(&format!(
+                "{{\"origin\": [0, 0, 0], \"size\": [2, 2, 2], \"uv\": [0, 0]}}"
+            ));
+        }
+        let geo = format!(
+            "{{\"format_version\": \"1.12.0\", \"minecraft:geometry\": [{{ \
+                \"description\": {{\"identifier\": \"geometry.t\", \"texture_width\": 16, \"texture_height\": 16}}, \
+                \"bones\": [{{\"name\": \"root\", \"cubes\": [{cube_json}]}}] }}]}}"
+        );
+        let texture = dir.join("model.webp");
+        let gek = format!(
+            "{{\"type\": \"hat\", \"attached_bone\": \"HEAD\", \
+              \"model\": \"lunar:cosmetics/models/gek/t/model.geo.json\", \
+              \"texture\": \"lunar:cosmetics/models/gek/t/model.webp\", \
+              \"animation\": \"lunar:cosmetics/models/gek/t/model.anim.json\", \
+              \"state_machine\": {{\"name\": \"single\", \"anim\": \"main\"}}}}"
+        );
+        std::fs::write(dir.join("model.geo.json"), geo).unwrap();
+        std::fs::write(dir.join("model.anim.json"), MODEL_ANIM).unwrap();
+        // The decoder is bypassed in tests (the cache is seeded), but the resolver requires
+        // the referenced asset to exist on disk.
+        std::fs::write(&texture, b"webp").unwrap();
+        let gek_path = dir.join("model.gek.json");
+        std::fs::write(&gek_path, gek).unwrap();
+        (gek_path, texture)
+    }
+
     #[test]
     fn builds_cloak_and_wing_attachments_with_stable_slots_and_revision() {
         let cloak = fake_path("cloak.webp");
@@ -553,7 +937,7 @@ mod tests {
         cache.insert_test_texture(cloak.clone(), tex(88, 136, 1));
         cache.insert_test_texture(wings.clone(), tex(752, 512, 6));
         let state = Mutex::new(RenderSceneState::default());
-        update_render_scene(&state, Some(&snap), &mut cache);
+        publish_test_scene(&state, Some(&snap), &mut cache);
         let first = state.lock().unwrap().clone();
         assert_eq!(first.revision, 1);
         assert_eq!(first.scene.textures.len(), 2);
@@ -594,7 +978,7 @@ mod tests {
         assert_eq!(near_att.texture_slot, cloak_att.texture_slot);
 
         // Republishing identical state keeps the revision.
-        update_render_scene(&state, Some(&snap), &mut cache);
+        publish_test_scene(&state, Some(&snap), &mut cache);
         assert_eq!(state.lock().unwrap().revision, 1);
 
         // Removing the nearby player bumps the revision and drops that attachment.
@@ -608,7 +992,7 @@ mod tests {
                 false,
             )],
         )]);
-        update_render_scene(&state, Some(&snap2), &mut cache);
+        publish_test_scene(&state, Some(&snap2), &mut cache);
         let second = state.lock().unwrap().clone();
         assert_eq!(second.revision, 2);
         assert_eq!(second.scene.attachments.len(), 1);
@@ -640,7 +1024,7 @@ mod tests {
             ],
         )]);
         let mut cache = TextureCache::default();
-        let scene = build_scene(&snap, &mut cache);
+        let scene = build_test_scene(&snap, &mut cache);
         assert!(scene.attachments.is_empty());
         assert!(scene.textures.is_empty());
     }
@@ -660,12 +1044,12 @@ mod tests {
         )]);
         let mut cache = TextureCache::default();
         let state = Mutex::new(RenderSceneState::default());
-        update_render_scene(&state, Some(&snap), &mut cache);
+        publish_test_scene(&state, Some(&snap), &mut cache);
         assert_eq!(state.lock().unwrap().revision, 0, "empty scene keeps initial revision");
         assert_eq!(cache.len(), 1);
         assert!(!cache.is_empty());
         let len_before = cache.len();
-        update_render_scene(&state, Some(&snap), &mut cache);
+        publish_test_scene(&state, Some(&snap), &mut cache);
         assert_eq!(cache.len(), len_before, "second attempt hits the negative cache");
         assert_eq!(state.lock().unwrap().revision, 0);
     }
@@ -689,7 +1073,7 @@ mod tests {
             ));
         }
         let snap = snapshot(users.clone());
-        let scene = build_scene(&snap, &mut cache);
+        let scene = build_test_scene(&snap, &mut cache);
         // Distinct paths: the texture cap bounds the scene before the attachment cap.
         assert_eq!(scene.textures.len(), MAX_SCENE_TEXTURES);
         assert_eq!(scene.attachments.len(), MAX_SCENE_TEXTURES);
@@ -717,7 +1101,7 @@ mod tests {
                 )
             })
             .collect();
-        let scene = build_scene(&snapshot(shared_users), &mut cache);
+        let scene = build_test_scene(&snapshot(shared_users), &mut cache);
         assert_eq!(scene.textures.len(), 1);
         assert_eq!(scene.attachments.len(), MAX_SCENE_ATTACHMENTS);
         assert!(scene.attachments.iter().all(|a| a.texture_slot == 0));
@@ -739,14 +1123,14 @@ mod tests {
         let mut cache = TextureCache::default();
         cache.insert_test_texture(cloak, tex(4, 4, 1));
         let state = Mutex::new(RenderSceneState::default());
-        update_render_scene(&state, Some(&snap), &mut cache);
+        publish_test_scene(&state, Some(&snap), &mut cache);
         assert_eq!(state.lock().unwrap().revision, 1);
-        update_render_scene(&state, None, &mut cache);
+        publish_test_scene(&state, None, &mut cache);
         let cleared = state.lock().unwrap().clone();
         assert_eq!(cleared.revision, 2);
         assert!(cleared.scene.attachments.is_empty());
         assert!(cleared.scene.textures.is_empty());
-        update_render_scene(&state, None, &mut cache);
+        publish_test_scene(&state, None, &mut cache);
         assert_eq!(state.lock().unwrap().revision, 2, "still empty: no extra revision");
     }
 
@@ -758,5 +1142,129 @@ mod tests {
         }
         assert_eq!(cache.len(), MAX_CACHE_ENTRIES);
         assert_eq!(cache.cached_bytes(), MAX_CACHE_ENTRIES * 4);
+    }
+
+    #[test]
+    fn gecko_cosmetic_becomes_a_posed_model_attachment() {
+        let dir = fake_path("gecko-model");
+        let _ = std::fs::remove_dir_all(&dir);
+        let (gek, texture) = write_model_set(&dir, 1);
+        let snap = snapshot(vec![profile(
+            SELF,
+            vec![cosmetic(
+                500,
+                "hat",
+                "lunar:cosmetics/models/gek/t/model.gek.json",
+                gek.to_str(),
+                true,
+            )],
+        )]);
+        let mut cache = TextureCache::default();
+        cache.insert_test_texture(texture.clone(), tex(16, 16, 1));
+        let mut models = ModelCache::default();
+        let scene = build_scene(&snap, &mut cache, &mut models, 1.0);
+
+        assert_eq!(scene.models.len(), 1, "one posed model");
+        let model = &scene.models[0];
+        assert_eq!(model.slot, 0);
+        assert_eq!(model.quads.len(), 6, "one cube -> six quads");
+        assert!(model.anchor_y > 0.0);
+        assert_eq!(scene.textures.len(), 1);
+        assert_eq!(model.texture_slot, scene.textures[0].slot);
+        assert_eq!(scene.attachments.len(), 1);
+        let att = &scene.attachments[0];
+        assert_eq!(att.kind, RenderKind::Model);
+        assert_eq!(att.model_slot, 0);
+        assert_eq!(att.texture_slot, model.texture_slot);
+        assert_eq!(att.player_uuid, SELF);
+        // Every quad carries normalized UVs and finite corners.
+        for quad in &model.quads {
+            for uv in quad.uv {
+                assert!((0.0..=1.0).contains(&uv[0]) && (0.0..=1.0).contains(&uv[1]));
+            }
+            assert!(quad.corners.iter().flatten().all(|v| v.is_finite()));
+        }
+        // Republishing at the same time keeps the revision stable.
+        let state = Mutex::new(RenderSceneState::default());
+        update_render_scene(&state, Some(&snap), &mut cache, &mut models, 1.0);
+        assert_eq!(state.lock().unwrap().revision, 1);
+        update_render_scene(&state, Some(&snap), &mut cache, &mut models, 1.0);
+        assert_eq!(state.lock().unwrap().revision, 1);
+        // A different pose time changes the signature and bumps the revision.
+        update_render_scene(&state, Some(&snap), &mut cache, &mut models, 1.5);
+        assert_eq!(state.lock().unwrap().revision, 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn model_quad_and_model_count_caps_hold() {
+        let dir = fake_path("gecko-caps");
+        let _ = std::fs::remove_dir_all(&dir);
+        // 171 cubes = 1026 quads -> the per-model cap truncates to MAX_MODEL_QUADS.
+        let (gek, texture) = write_model_set(&dir.join("big"), 171);
+        let mut cache = TextureCache::default();
+        cache.insert_test_texture(texture, tex(16, 16, 1));
+        let mut models = ModelCache::default();
+        let scene = build_scene(
+            &snapshot(vec![profile(
+                SELF,
+                vec![cosmetic(1, "hat", "r", gek.to_str(), true)],
+            )]),
+            &mut cache,
+            &mut models,
+            0.0,
+        );
+        assert_eq!(scene.models.len(), 1);
+        assert_eq!(scene.models[0].quads.len(), MAX_MODEL_QUADS);
+
+        // More distinct descriptors than the model cap: only MAX_SCENE_MODELS survive.
+        let mut cosmetics = Vec::new();
+        let mut cache = TextureCache::default();
+        for i in 0..(MAX_SCENE_MODELS + 4) {
+            let (gek, texture) = write_model_set(&dir.join(format!("m{i}")), 1);
+            cache.insert_test_texture(texture, tex(16, 16, 1));
+            cosmetics.push(cosmetic(
+                i as i64 + 1,
+                "hat",
+                "r",
+                gek.to_str(),
+                true,
+            ));
+        }
+        let mut models = ModelCache::default();
+        let scene = build_scene(
+            &snapshot(vec![profile(SELF, cosmetics)]),
+            &mut cache,
+            &mut models,
+            0.0,
+        );
+        assert_eq!(scene.models.len(), MAX_SCENE_MODELS);
+        assert_eq!(scene.attachments.len(), MAX_SCENE_MODELS);
+        for att in &scene.attachments {
+            assert!((att.model_slot as usize) < scene.models.len());
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unreadable_gecko_model_is_negatively_cached() {
+        let dir = fake_path("gecko-missing");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let gek = dir.join("broken.gek.json");
+        std::fs::write(&gek, "{not json").unwrap();
+        let snap = snapshot(vec![profile(
+            SELF,
+            vec![cosmetic(9, "hat", "r", gek.to_str(), true)],
+        )]);
+        let mut cache = TextureCache::default();
+        let mut models = ModelCache::default();
+        let scene = build_scene(&snap, &mut cache, &mut models, 0.0);
+        assert!(scene.models.is_empty());
+        assert_eq!(models.len(), 1);
+        assert!(!models.is_empty());
+        let _ = build_scene(&snap, &mut cache, &mut models, 0.0);
+        assert_eq!(models.len(), 1, "second attempt hits the negative cache");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

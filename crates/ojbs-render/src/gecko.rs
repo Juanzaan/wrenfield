@@ -186,6 +186,26 @@ pub struct PosedModel {
     pub cubes: Vec<PosedCube>,
 }
 
+/// Maximum quads one pose may carry into the in-world upload path.
+pub const MAX_POSE_QUADS: usize = 1024;
+
+impl PosedModel {
+    /// Flatten the posed cubes into quads, stopping at `max_quads` (bounded by
+    /// [`MAX_POSE_QUADS`] at the call sites that upload).
+    pub fn flatten_quads(&self, max_quads: usize) -> Vec<GeoQuad> {
+        let mut out = Vec::new();
+        for cube in &self.cubes {
+            for quad in &cube.quads {
+                if out.len() >= max_quads {
+                    return out;
+                }
+                out.push(*quad);
+            }
+        }
+        out
+    }
+}
+
 type Mat4 = [[f32; 4]; 4];
 
 const IDENTITY: Mat4 = [
@@ -892,6 +912,16 @@ mod tests {
         // around Y, x' = z (so |x| = 1 unit) and z' = -x (so |z| = 2 units).
         assert!(xs.iter().any(|x| (*x - 0.0625).abs() < 1e-4), "{xs:?}");
         assert!(zs.iter().any(|z| (*z - 0.125).abs() < 1e-4), "{zs:?}");
+    }
+
+    #[test]
+    fn flatten_quads_is_bounded() {
+        let model = parse_geo(GEO).unwrap();
+        let mut ctx = MolangContext::new();
+        let posed = evaluate_pose(&model, None, 0.0, &mut ctx).unwrap();
+        assert_eq!(posed.flatten_quads(0).len(), 0);
+        assert_eq!(posed.flatten_quads(3).len(), 3);
+        assert_eq!(posed.flatten_quads(MAX_POSE_QUADS).len(), 6);
     }
 
     #[test]

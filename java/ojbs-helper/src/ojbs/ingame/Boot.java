@@ -25,6 +25,12 @@ public final class Boot {
     private static Method setWorldTextureMethod;
     private static Method clearWorldAttachmentsMethod;
     private static Method addWorldAttachmentMethod;
+    private static Method setWorldModelMethod;
+    private static Method clearWaypointsMethod;
+    private static Method setBeamMethod;
+    private static Method setBorderMethod;
+    private static Method setHighlightMethod;
+    private static Method setLabelMethod;
     private static ClassLoader helperLoader;
     private static boolean ready;
     private static boolean worldCallFailureLogged;
@@ -59,8 +65,9 @@ public final class Boot {
             }
             // Optional in-world renderer: define only when bytes were provided and resolvable.
             if (worldBytes != null && worldBytes.length > 0) {
+                Class<?> world = null;
                 try {
-                    Class<?> world = loader.define("OjbsWorld", worldBytes);
+                    world = loader.define("OjbsWorld", worldBytes);
                     setWorldTextureMethod = world.getMethod("setTexture", int.class, int.class,
                             int.class, int.class, int.class, byte[].class);
                     clearWorldAttachmentsMethod = world.getMethod("clearAttachments");
@@ -70,6 +77,44 @@ public final class Boot {
                     setWorldTextureMethod = null;
                     clearWorldAttachmentsMethod = null;
                     addWorldAttachmentMethod = null;
+                }
+                // Phase-2 entry points: optional one by one so an older OjbsWorld still boots.
+                if (world != null) {
+                    try {
+                        setWorldModelMethod = world.getMethod("setModel", int.class, int.class,
+                                int.class, float.class, float[].class, float[].class);
+                    } catch (Throwable missing) {
+                        setWorldModelMethod = null;
+                    }
+                    try {
+                        clearWaypointsMethod = world.getMethod("clearWaypoints");
+                    } catch (Throwable missing) {
+                        clearWaypointsMethod = null;
+                    }
+                    try {
+                        setBeamMethod = world.getMethod("setBeam", int.class, int.class, int.class,
+                                int.class, boolean.class);
+                    } catch (Throwable missing) {
+                        setBeamMethod = null;
+                    }
+                    try {
+                        setBorderMethod = world.getMethod("setBorder", int.class, int.class,
+                                int.class, int.class, int.class);
+                    } catch (Throwable missing) {
+                        setBorderMethod = null;
+                    }
+                    try {
+                        setHighlightMethod = world.getMethod("setHighlight", int.class, int.class,
+                                int.class, int.class, float.class);
+                    } catch (Throwable missing) {
+                        setHighlightMethod = null;
+                    }
+                    try {
+                        setLabelMethod = world.getMethod("setLabel", String.class, double.class,
+                                double.class, double.class, int.class);
+                    } catch (Throwable missing) {
+                        setLabelMethod = null;
+                    }
                 }
             }
             helperLoader = loader;
@@ -172,6 +217,116 @@ public final class Boot {
             return true;
         } catch (Throwable t) {
             logWorldCallFailure("addWorldAttachment", t);
+            return false;
+        }
+    }
+
+    /** Upload one posed model (parallel float arrays); true when OjbsWorld accepted it. */
+    public static boolean setWorldModel(int slot, int textureSlot, int quadCount, float anchorY,
+            float[] positions, float[] uvs) {
+        if (!ready) {
+            return false;
+        }
+        try {
+            Method method = setWorldModelMethod;
+            if (method == null) {
+                return false;
+            }
+            Object result = method.invoke(null, Integer.valueOf(slot), Integer.valueOf(textureSlot),
+                    Integer.valueOf(quadCount), Float.valueOf(anchorY), positions, uvs);
+            return Boolean.TRUE.equals(result);
+        } catch (Throwable t) {
+            logWorldCallFailure("setWorldModel", t);
+            return false;
+        }
+    }
+
+    /** Drop the queued 3D waypoint primitives before a fresh push. */
+    public static boolean clearWaypoints() {
+        if (!ready) {
+            return false;
+        }
+        try {
+            Method method = clearWaypointsMethod;
+            if (method == null) {
+                return false;
+            }
+            method.invoke(null);
+            return true;
+        } catch (Throwable t) {
+            logWorldCallFailure("clearWaypoints", t);
+            return false;
+        }
+    }
+
+    public static boolean setBeam(int x, int y, int z, int color, boolean throughBlocks) {
+        if (!ready) {
+            return false;
+        }
+        try {
+            Method method = setBeamMethod;
+            if (method == null) {
+                return false;
+            }
+            Object result = method.invoke(null, Integer.valueOf(x), Integer.valueOf(y),
+                    Integer.valueOf(z), Integer.valueOf(color), Boolean.valueOf(throughBlocks));
+            return Boolean.TRUE.equals(result);
+        } catch (Throwable t) {
+            logWorldCallFailure("setBeam", t);
+            return false;
+        }
+    }
+
+    public static boolean setBorder(int minX, int minZ, int maxX, int maxZ, int color) {
+        if (!ready) {
+            return false;
+        }
+        try {
+            Method method = setBorderMethod;
+            if (method == null) {
+                return false;
+            }
+            Object result = method.invoke(null, Integer.valueOf(minX), Integer.valueOf(minZ),
+                    Integer.valueOf(maxX), Integer.valueOf(maxZ), Integer.valueOf(color));
+            return Boolean.TRUE.equals(result);
+        } catch (Throwable t) {
+            logWorldCallFailure("setBorder", t);
+            return false;
+        }
+    }
+
+    public static boolean setHighlight(int x, int y, int z, int color, float lineWidth) {
+        if (!ready) {
+            return false;
+        }
+        try {
+            Method method = setHighlightMethod;
+            if (method == null) {
+                return false;
+            }
+            Object result = method.invoke(null, Integer.valueOf(x), Integer.valueOf(y),
+                    Integer.valueOf(z), Integer.valueOf(color), Float.valueOf(lineWidth));
+            return Boolean.TRUE.equals(result);
+        } catch (Throwable t) {
+            logWorldCallFailure("setHighlight", t);
+            return false;
+        }
+    }
+
+    public static boolean setLabel(String text, double x, double y, double z, int color) {
+        if (!ready) {
+            return false;
+        }
+        try {
+            Method method = setLabelMethod;
+            if (method == null) {
+                return false;
+            }
+            Object result = method.invoke(null, text, Double.valueOf(x), Double.valueOf(y),
+                    Double.valueOf(z), Integer.valueOf(color));
+            return Boolean.TRUE.equals(result);
+        } catch (Throwable t) {
+            logWorldCallFailure("setLabel", t);
             return false;
         }
     }
