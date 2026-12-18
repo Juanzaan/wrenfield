@@ -1,28 +1,37 @@
 //! Double-buffered 32-bpp DIB canvas and GDI drawing helpers.
 //!
 //! Everything the launcher paints goes through [`Renderer`]: one memory DC backed by a
-//! top-down DIB section (lifted from `ojbs-hud/src/platform.rs`), cached brushes/pens and
-//! cached fonts. `WM_PAINT` renders a full frame into the DIB and `BitBlt`s it to the window
-//! DC, so there is no flicker and no `WM_ERASEBKGND`.
+//! top-down DIB section (lifted from `ojbs-hud/src/platform.rs`), cached brushes/pens,
+//! cached fonts and cached bitmaps. `WM_PAINT` renders a full frame into the DIB and
+//! `BitBlt`s it to the window DC, so there is no flicker and no `WM_ERASEBKGND`.
+//!
+//! The primitive set (rounded fill + border, interactive surfaces, ellipsis, slim
+//! scrollbar, bitmap cover) is shared by every screen so the whole app keeps one shape.
 
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::mem::{size_of, zeroed};
+use std::os::windows::ffi::OsStrExt;
+use std::path::Path;
 
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{COLORREF, RECT};
 use windows::Win32::Graphics::Gdi::{
     BitBlt, CreateCompatibleDC, CreateDIBSection, CreateFontW, CreatePen, CreateSolidBrush,
-    DeleteDC, DeleteObject, DrawTextW, FillRect, GetStockObject, GetTextExtentPoint32W,
+    DeleteDC, DeleteObject, DrawTextW, FillRect, GetObjectW, GetStockObject, GetTextExtentPoint32W,
     IntersectClipRect, LineTo, MoveToEx, RestoreDC, RoundRect, SaveDC, SelectObject, SetBkMode,
-    SetTextColor, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS,
-    DEFAULT_CHARSET, DEFAULT_PITCH, DIB_RGB_COLORS, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX,
-    DT_SINGLELINE, DT_VCENTER, DT_WORDBREAK, FF_DONTCARE, FW_BOLD, FW_NORMAL, FW_SEMIBOLD,
-    HBITMAP, HBRUSH, HDC, HFONT, HGDIOBJ, HPEN, NULL_BRUSH, NULL_PEN, OUT_DEFAULT_PRECIS,
-    PS_SOLID, SRCCOPY, TRANSPARENT,
+    SetStretchBltMode, SetTextColor, StretchBlt, BITMAP, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
+    CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH, DIB_RGB_COLORS,
+    DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DT_WORDBREAK, FF_DONTCARE,
+    FW_BOLD, FW_NORMAL, FW_SEMIBOLD, HALFTONE, HBITMAP, HBRUSH, HDC, HFONT, HGDIOBJ, HPEN,
+    NULL_BRUSH, NULL_PEN, OUT_DEFAULT_PRECIS, PS_SOLID, SRCCOPY, TRANSPARENT,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    LoadImageW, IMAGE_BITMAP, LR_CREATEDIBSECTION, LR_LOADFROMFILE,
 };
 
-use super::theme::Metrics;
+use super::lunar_assets;
+use super::theme::{self, Metrics};
 
 /// Integer pixel rectangle, top-left origin.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -82,26 +91,28 @@ impl Rect {
 /// Text roles; the pixel size is `dip_size * dpi / 96`, rebuilt on `WM_DPICHANGED`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FontRole {
-    /// 14 px Segoe UI regular.
+    /// 13 px DM Sans regular (body copy, rows).
     Body,
-    /// 14 px Segoe UI semibold.
+    /// 13 px DM Sans medium/semibold.
     BodySemibold,
-    /// 12 px Segoe UI regular.
+    /// 11 px caption.
     Caption,
-    /// 12 px Segoe UI semibold (uppercase eyebrow labels).
+    /// 11 px semibold (uppercase eyebrow labels).
     CaptionSemibold,
-    /// 16 px Segoe UI semibold (brand).
+    /// 18 px semibold (brand).
     Brand,
-    /// 22 px Segoe UI bold (screen headings).
+    /// 22 px bold (screen headings).
     Heading,
-    /// 30 px Segoe UI bold (hero title).
+    /// 32 px bold (hero title).
     Title,
-    /// 13 px Consolas (paths, values, reserved for logs).
+    /// 12 px Consolas (paths, values, logs).
     Mono,
+    /// 10 px regular (footer / version micro copy).
+    Micro,
 }
 
 impl FontRole {
-    const COUNT: usize = 8;
+    const COUNT: usize = 9;
 
     fn slot(self) -> usize {
         match self {
@@ -113,20 +124,22 @@ impl FontRole {
             FontRole::Heading => 5,
             FontRole::Title => 6,
             FontRole::Mono => 7,
+            FontRole::Micro => 8,
         }
     }
 
-    /// (face, size in DIPs, weight, italic)
-    fn spec(self) -> (&'static str, i32, i32, bool) {
+    /// (face, size in DIPs, weight, italic); `face` is the runtime UI family.
+    fn spec(self, face: &'static str) -> (&'static str, i32, i32, bool) {
         match self {
-            FontRole::Body => ("Segoe UI", 14, FW_NORMAL.0 as i32, false),
-            FontRole::BodySemibold => ("Segoe UI", 14, FW_SEMIBOLD.0 as i32, false),
-            FontRole::Caption => ("Segoe UI", 12, FW_NORMAL.0 as i32, false),
-            FontRole::CaptionSemibold => ("Segoe UI", 12, FW_SEMIBOLD.0 as i32, false),
-            FontRole::Brand => ("Segoe UI", 16, FW_SEMIBOLD.0 as i32, false),
-            FontRole::Heading => ("Segoe UI", 22, FW_BOLD.0 as i32, false),
-            FontRole::Title => ("Segoe UI", 30, FW_BOLD.0 as i32, false),
-            FontRole::Mono => ("Consolas", 13, FW_NORMAL.0 as i32, false),
+            FontRole::Body => (face, 13, FW_NORMAL.0 as i32, false),
+            FontRole::BodySemibold => (face, 13, FW_SEMIBOLD.0 as i32, false),
+            FontRole::Caption => (face, 11, FW_NORMAL.0 as i32, false),
+            FontRole::CaptionSemibold => (face, 11, FW_SEMIBOLD.0 as i32, false),
+            FontRole::Brand => (face, 18, FW_SEMIBOLD.0 as i32, false),
+            FontRole::Heading => (face, 22, FW_BOLD.0 as i32, false),
+            FontRole::Title => (face, 32, FW_BOLD.0 as i32, false),
+            FontRole::Mono => ("Consolas", 12, FW_NORMAL.0 as i32, false),
+            FontRole::Micro => (face, 10, FW_NORMAL.0 as i32, false),
         }
     }
 }
@@ -225,6 +238,13 @@ struct Fonts {
 
 impl Fonts {
     unsafe fn new(metrics: Metrics) -> Self {
+        // DM Sans when the local Lunar-derived assets were copied next to the
+        // launcher; Segoe UI keeps the GUI readable when they are absent.
+        let face = if lunar_assets::ui_font_loaded() {
+            lunar_assets::UI_FONT_FACE
+        } else {
+            "Segoe UI"
+        };
         let mut handles = [HFONT::default(); FontRole::COUNT];
         for role in [
             FontRole::Body,
@@ -235,8 +255,9 @@ impl Fonts {
             FontRole::Heading,
             FontRole::Title,
             FontRole::Mono,
+            FontRole::Micro,
         ] {
-            let (face, dip, weight, italic) = role.spec();
+            let (face, dip, weight, italic) = role.spec(face);
             let px = metrics.px(dip).max(8);
             let face_w = wide_z(face);
             handles[role.slot()] = CreateFontW(
@@ -277,6 +298,49 @@ impl Drop for Fonts {
 }
 
 // ---------------------------------------------------------------------------
+// Bitmap cache
+// ---------------------------------------------------------------------------
+
+struct CachedBitmap {
+    handle: HBITMAP,
+    w: i32,
+    h: i32,
+}
+
+unsafe fn load_bitmap(path: &Path) -> Option<CachedBitmap> {
+    let wide: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let handle = LoadImageW(
+        None,
+        PCWSTR(wide.as_ptr()),
+        IMAGE_BITMAP,
+        0,
+        0,
+        LR_LOADFROMFILE | LR_CREATEDIBSECTION,
+    )
+    .ok()?;
+    let bitmap = HBITMAP(handle.0);
+    let mut info = BITMAP::default();
+    let got = GetObjectW(
+        HGDIOBJ(bitmap.0),
+        size_of::<BITMAP>() as i32,
+        Some(&mut info as *mut BITMAP as *mut c_void),
+    );
+    if got == 0 || info.bmWidth <= 0 || info.bmHeight <= 0 {
+        let _ = DeleteObject(bitmap);
+        return None;
+    }
+    Some(CachedBitmap {
+        handle: bitmap,
+        w: info.bmWidth,
+        h: info.bmHeight,
+    })
+}
+
+// ---------------------------------------------------------------------------
 // Renderer
 // ---------------------------------------------------------------------------
 
@@ -286,6 +350,7 @@ pub struct Renderer {
     fonts: Fonts,
     brushes: HashMap<u32, HBRUSH>,
     pens: HashMap<(u32, i32), HPEN>,
+    bitmaps: HashMap<String, Option<CachedBitmap>>,
     metrics: Metrics,
 }
 
@@ -302,6 +367,7 @@ impl Renderer {
             fonts,
             brushes: HashMap::new(),
             pens: HashMap::new(),
+            bitmaps: HashMap::new(),
             metrics,
         })
     }
@@ -410,6 +476,32 @@ impl Renderer {
         }
     }
 
+    /// The shared card/button primitive: rounded fill plus an optional 1 px border.
+    pub fn round_rect(&mut self, rect: Rect, radius: i32, fill: COLORREF, border: Option<COLORREF>) {
+        self.fill_round_rect(rect, radius, fill);
+        if let Some(color) = border {
+            self.stroke_round_rect(rect, radius, color, 1);
+        }
+    }
+
+    /// Pick the fill for an interactive surface: resting, hovered or pressed.
+    pub fn interactive_fill(
+        &self,
+        base: COLORREF,
+        hover: COLORREF,
+        pressed: COLORREF,
+        hovered: bool,
+        is_pressed: bool,
+    ) -> COLORREF {
+        if is_pressed {
+            pressed
+        } else if hovered {
+            hover
+        } else {
+            base
+        }
+    }
+
     /// Filled circle (used for status dots and avatars).
     pub fn fill_circle(&mut self, cx: i32, cy: i32, radius: i32, color: COLORREF) {
         let r = radius.max(1);
@@ -430,6 +522,28 @@ impl Renderer {
             let _ = LineTo(hdc, x2, y2);
             SelectObject(hdc, old);
         }
+    }
+
+    /// Slim rounded scrollbar; returns false when everything fits.
+    pub fn scrollbar(&mut self, track: Rect, offset: usize, visible: usize, total: usize) -> bool {
+        if total <= visible || visible == 0 || track.h <= 0 || track.w <= 0 {
+            return false;
+        }
+        let radius = track.w / 2;
+        self.fill_round_rect(track, radius, theme::BORDER);
+        let min_thumb = (track.w * 8).min(track.h).max(1);
+        let thumb_h = ((track.h as f32 * visible as f32 / total as f32).round() as i32)
+            .clamp(min_thumb, track.h);
+        let max_scroll = total - visible;
+        let travel = (track.h - thumb_h).max(0);
+        let thumb_y = track.y
+            + (travel as f32 * offset.min(max_scroll) as f32 / max_scroll as f32).round() as i32;
+        self.fill_round_rect(
+            Rect::new(track.x, thumb_y, track.w, thumb_h),
+            radius,
+            theme::TEXT_MUTED,
+        );
+        true
     }
 
     // -- text ---------------------------------------------------------------
@@ -469,6 +583,32 @@ impl Renderer {
         rc.bottom - rc.top
     }
 
+    /// `s` shortened with an ellipsis until it fits `max_w`, measured with `role`.
+    ///
+    /// `text` already ellipsizes through GDI; this is for composing inline runs
+    /// where the caller needs the final string (or its width) up front.
+    pub fn ellipsize(&mut self, s: &str, max_w: i32, role: FontRole) -> String {
+        if max_w <= 0 {
+            return String::new();
+        }
+        if self.text_width(s, role) <= max_w {
+            return s.to_string();
+        }
+        const ELL: &str = "…";
+        if self.text_width(ELL, role) > max_w {
+            return String::new();
+        }
+        let mut chars: Vec<char> = s.chars().collect();
+        while !chars.is_empty() {
+            chars.pop();
+            let candidate: String = chars.iter().collect::<String>() + ELL;
+            if self.text_width(&candidate, role) <= max_w {
+                return candidate;
+            }
+        }
+        ELL.to_string()
+    }
+
     fn draw_text_raw(
         &mut self,
         buf: &mut [u16],
@@ -503,6 +643,62 @@ impl Renderer {
             SelectObject(hdc, old_font);
         }
         size.cx
+    }
+
+    // -- bitmaps ------------------------------------------------------------
+
+    /// Draw a BMP file into `rect`, preserving aspect ratio (centre-cropped).
+    ///
+    /// Returns false when the file cannot be loaded; nothing is drawn then.
+    /// The bitmap is cached for the lifetime of this renderer.
+    pub fn bitmap_cover(&mut self, path: &Path, rect: Rect) -> bool {
+        if rect.w <= 0 || rect.h <= 0 {
+            return false;
+        }
+        let key = path.to_string_lossy().into_owned();
+        if !self.bitmaps.contains_key(&key) {
+            let loaded = unsafe { load_bitmap(path) };
+            self.bitmaps.insert(key.clone(), loaded);
+        }
+        let Some(Some(bmp)) = self.bitmaps.get(&key) else {
+            return false;
+        };
+        let (bw, bh, handle) = (bmp.w, bmp.h, bmp.handle);
+        // Source crop with the destination's aspect ratio, centred.
+        let dest_aspect = rect.w as f32 / rect.h as f32;
+        let src_aspect = bw as f32 / bh as f32;
+        let (sx, sy, sw, sh) = if src_aspect > dest_aspect {
+            let cw = ((bh as f32) * dest_aspect).round() as i32;
+            ((bw - cw) / 2, 0, cw.max(1), bh)
+        } else {
+            let ch = ((bw as f32) / dest_aspect).round() as i32;
+            (0, (bh - ch) / 2, bw, ch.max(1))
+        };
+        let hdc = self.hdc();
+        unsafe {
+            let src_dc = CreateCompatibleDC(None);
+            if src_dc.0.is_null() {
+                return false;
+            }
+            let old = SelectObject(src_dc, handle);
+            let _ = SetStretchBltMode(hdc, HALFTONE);
+            let _ = StretchBlt(
+                hdc,
+                rect.x,
+                rect.y,
+                rect.w,
+                rect.h,
+                src_dc,
+                sx,
+                sy,
+                sw,
+                sh,
+                SRCCOPY,
+            );
+            SelectObject(src_dc, old);
+            let _ = DeleteDC(src_dc);
+        }
+        true
     }
 
     // -- clipping -----------------------------------------------------------
@@ -545,6 +741,24 @@ impl Renderer {
     }
 }
 
+impl Drop for Renderer {
+    fn drop(&mut self) {
+        unsafe {
+            for (_, brush) in self.brushes.drain() {
+                let _ = DeleteObject(brush);
+            }
+            for (_, pen) in self.pens.drain() {
+                let _ = DeleteObject(pen);
+            }
+            for (_, bitmap) in self.bitmaps.drain() {
+                if let Some(bitmap) = bitmap {
+                    let _ = DeleteObject(bitmap.handle);
+                }
+            }
+        }
+    }
+}
+
 // Keep the raw bits pointer reachable for a future pixel-level smoke check.
 impl Renderer {
     #[allow(dead_code)]
@@ -569,5 +783,41 @@ mod tests {
         assert_eq!(r.inset(4, 4), Rect::new(14, 24, 92, 42));
         assert_eq!(r.offset(5, -5), Rect::new(15, 15, 100, 50));
         assert_eq!(Rect::new(0, 0, 4, 4).inset(8, 8), Rect::new(8, 8, 0, 0));
+    }
+
+    #[test]
+    fn font_roles_have_distinct_slots_and_stable_count() {
+        let roles = [
+            FontRole::Body,
+            FontRole::BodySemibold,
+            FontRole::Caption,
+            FontRole::CaptionSemibold,
+            FontRole::Brand,
+            FontRole::Heading,
+            FontRole::Title,
+            FontRole::Mono,
+            FontRole::Micro,
+        ];
+        let mut slots: Vec<usize> = roles.iter().map(|r| r.slot()).collect();
+        slots.sort_unstable();
+        slots.dedup();
+        assert_eq!(slots.len(), FontRole::COUNT);
+        assert_eq!(roles[8].spec("DM Sans").1, 10, "caption is the smallest role");
+        assert_eq!(FontRole::Heading.spec("DM Sans").1, 22);
+    }
+
+    #[test]
+    fn ellipsize_and_scrollbar_need_a_real_canvas() {
+        let Ok(mut r) = Renderer::new(400, 200, 96) else {
+            return;
+        };
+        assert_eq!(r.ellipsize("short", 200, FontRole::Body), "short");
+        assert_eq!(r.ellipsize("anything", 0, FontRole::Body), "");
+        let long = "a very long label that will not fit in the narrow column at all";
+        let cut = r.ellipsize(long, 80, FontRole::Body);
+        assert!(cut.ends_with('…'));
+        assert!(r.text_width(&cut, FontRole::Body) <= 80);
+        assert!(!r.scrollbar(Rect::new(0, 0, 4, 80), 0, 10, 10), "fits");
+        assert!(r.scrollbar(Rect::new(0, 0, 4, 80), 3, 4, 20), "overflow");
     }
 }

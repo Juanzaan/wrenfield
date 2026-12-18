@@ -21,6 +21,7 @@ use super::config::{
 };
 use super::integration::{self, UpdateLevel};
 use super::launch_options::{self, ProfileLaunchOptions};
+use super::lunar_assets;
 use super::profiles::{self, ProfileSummary};
 use super::render::{Align, FontRole, Rect, Renderer};
 use super::servers::{self, ServerEntry};
@@ -335,6 +336,7 @@ struct Layout {
 enum ButtonKind {
     Primary,
     Secondary,
+    Ghost,
 }
 
 pub struct App {
@@ -2197,34 +2199,46 @@ impl App {
     ) {
         let m = r.metrics();
         let (hovered, pressed) = self.button_state(action);
-        let (bg, fg, border) = match kind {
+        let radius = m.px(theme::RADIUS_BUTTON);
+        match kind {
             ButtonKind::Primary => {
-                let bg = if pressed {
-                    theme::ACCENT_PRESSED
-                } else if hovered {
-                    theme::ACCENT_HOVER
-                } else {
-                    theme::ACCENT
-                };
-                (bg, theme::BG, None)
+                let bg = r.interactive_fill(
+                    theme::ACCENT,
+                    theme::ACCENT_HOVER,
+                    theme::ACCENT_PRESSED,
+                    hovered,
+                    pressed,
+                );
+                r.fill_round_rect(rect, radius, bg);
+                r.text(label, rect, role, theme::BG, Align::Center);
             }
             ButtonKind::Secondary => {
-                let bg = if pressed {
-                    theme::RAISED
-                } else if hovered {
-                    theme::HOVER
-                } else {
-                    theme::RAISED
-                };
-                (bg, theme::TEXT, Some(theme::BORDER))
+                let bg = r.interactive_fill(
+                    theme::RAISED,
+                    theme::HOVER,
+                    theme::HOVER,
+                    hovered,
+                    pressed,
+                );
+                r.round_rect(rect, radius, bg, Some(theme::BORDER));
+                r.text(label, rect, role, theme::TEXT, Align::Center);
             }
-        };
-        let radius = m.px(theme::RADIUS_BUTTON);
-        r.fill_round_rect(rect, radius, bg);
-        if let Some(b) = border {
-            r.stroke_round_rect(rect, radius, b, 1);
+            ButtonKind::Ghost => {
+                if hovered || pressed {
+                    r.fill_round_rect(
+                        rect,
+                        radius,
+                        if pressed { theme::RAISED } else { theme::HOVER },
+                    );
+                }
+                let fg = if hovered || pressed {
+                    theme::TEXT
+                } else {
+                    theme::TEXT_DIM
+                };
+                r.text(label, rect, role, fg, Align::Center);
+            }
         }
-        r.text(label, rect, role, fg, Align::Center);
         self.register(rect, action);
     }
 
@@ -2234,21 +2248,19 @@ impl App {
     }
 
     fn paint_card(&mut self, r: &mut Renderer, rect: Rect) {
-        let m = r.metrics();
-        let radius = m.px(theme::RADIUS_CARD);
-        r.fill_round_rect(rect, radius, theme::PANEL);
-        r.stroke_round_rect(rect, radius, theme::BORDER, 1);
+        let radius = r.metrics().px(theme::RADIUS_CARD);
+        r.round_rect(rect, radius, theme::PANEL, Some(theme::BORDER));
     }
 
     fn paint_top_bar(&mut self, r: &mut Renderer, l: &Layout) {
         let m = l.m;
         let bar = l.top_bar;
         r.fill_rect(bar, theme::BG);
-        r.line(bar.x, bar.bottom() - 1, bar.right(), bar.bottom() - 1, theme::BORDER);
+        r.line(bar.x, bar.bottom() - 1, bar.right(), bar.bottom() - 1, theme::BORDER_SOFT);
 
-        // Brand: accent ring + "ojbs" + muted "launcher".
+        // Brand: accent orbital mark + "ojbs" + muted "launcher".
         let pad = m.px(20);
-        let logo_size = m.px(26);
+        let logo_size = m.px(24);
         let logo = Rect::new(
             bar.x + pad,
             bar.y + (bar.h - logo_size) / 2,
@@ -2256,17 +2268,18 @@ impl App {
             logo_size,
         );
         r.fill_round_rect(logo, m.px(7), theme::ACCENT);
-        let hole = m.px(10);
+        let hole = m.px(9);
         r.fill_round_rect(
             Rect::new(
                 logo.x + (logo.w - hole) / 2,
-                logo.y + (logo.h - hole) / 2,
+                logo.y + (logo.h - hole) / 2 - m.px(1),
                 hole,
                 hole,
             ),
-            m.px(3),
+            m.px(4),
             theme::BG,
         );
+        r.fill_circle(logo.right() - m.px(5), logo.y + m.px(6), m.px(2), theme::BG);
         let brand_x = logo.right() + m.px(10);
         let brand_w = r.text_width(theme::BRAND, FontRole::Brand);
         r.text(
@@ -2296,19 +2309,25 @@ impl App {
             chip_h,
         );
         let (hovered, pressed) = self.button_state(Action::AccountChip);
-        let chip_bg = if pressed {
-            theme::RAISED
-        } else if hovered {
-            theme::HOVER
-        } else {
-            theme::RAISED
-        };
-        r.fill_round_rect(chip, chip_h / 2, chip_bg);
-        r.stroke_round_rect(chip, chip_h / 2, theme::BORDER, 1);
+        let chip_bg = r.interactive_fill(
+            theme::RAISED,
+            theme::HOVER,
+            theme::HOVER,
+            hovered,
+            pressed,
+        );
+        let chip_radius = chip_h / 2;
+        r.round_rect(chip, chip_radius, chip_bg, Some(theme::BORDER));
         let avatar_r = m.px(11);
         let avatar_cx = chip.x + m.px(14) + avatar_r;
         let avatar_cy = chip.y + chip.h / 2;
         r.fill_circle(avatar_cx, avatar_cy, avatar_r, theme::ACCENT);
+        r.fill_circle(
+            avatar_cx + avatar_r - m.px(2),
+            avatar_cy + avatar_r - m.px(2),
+            m.px(3),
+            theme::SUCCESS,
+        );
         let name_x = avatar_cx + avatar_r + m.px(8);
         let name_w = r.text_width(&account_label, FontRole::BodySemibold);
         r.text(
@@ -2332,32 +2351,53 @@ impl App {
         let m = l.m;
         let rail = l.rail;
         r.fill_rect(rail, theme::PANEL);
-        r.line(rail.right() - 1, rail.y, rail.right() - 1, rail.bottom(), theme::BORDER);
+        r.line(
+            rail.right() - 1,
+            rail.y,
+            rail.right() - 1,
+            rail.bottom(),
+            theme::BORDER_SOFT,
+        );
 
-        let side = m.px(10);
+        let side = m.px(theme::RAIL_SIDE_PAD);
         let item_h = m.px(theme::RAIL_ITEM_H);
-        let gap = m.px(6);
-        let mut y = rail.y + m.px(16);
+        let gap = m.px(4);
+        let mut y = rail.y + m.px(18);
+        r.text(
+            "MENU",
+            Rect::new(rail.x + side + m.px(10), y, rail.w - side * 2, m.px(12)),
+            FontRole::Micro,
+            theme::TEXT_MUTED,
+            Align::Left,
+        );
+        y += m.px(12) + m.px(6);
         for screen in Screen::TOP {
             let row = Rect::new(rail.x + side, y, rail.w - side * 2, item_h);
             self.paint_rail_item(r, row, screen);
             y += item_h + gap;
         }
 
-        // Bottom: Settings above the version caption.
-        let caption_h = m.px(22);
+        // Bottom: divider, Settings, then the version caption.
+        let caption_h = m.px(18);
         let caption_y = rail.bottom() - m.px(14) - caption_h;
         let settings_row = Rect::new(
             rail.x + side,
-            caption_y - m.px(10) - item_h,
+            caption_y - m.px(14) - item_h,
             rail.w - side * 2,
             item_h,
+        );
+        r.line(
+            rail.x + side,
+            settings_row.y - m.px(8),
+            rail.right() - side,
+            settings_row.y - m.px(8),
+            theme::BORDER_SOFT,
         );
         self.paint_rail_item(r, settings_row, Screen::Settings);
         r.text(
             theme::VERSION_LABEL,
-            Rect::new(rail.x + m.px(20), caption_y, rail.w - m.px(30), caption_h),
-            FontRole::Caption,
+            Rect::new(rail.x + side + m.px(10), caption_y, rail.w - side * 2 - m.px(16), caption_h),
+            FontRole::Micro,
             theme::TEXT_MUTED,
             Align::Left,
         );
@@ -2368,29 +2408,25 @@ impl App {
         let action = Action::Nav(screen);
         let active = self.screen == screen;
         let (hovered, pressed) = self.button_state(action);
-        let radius = m.px(8);
-        if active || hovered {
-            let bg = if pressed {
-                theme::RAISED
-            } else if hovered {
-                theme::HOVER
-            } else {
-                theme::RAISED
-            };
-            r.fill_round_rect(row, radius, bg);
-        }
+        let radius = m.px(theme::RADIUS_BUTTON);
         if active {
-            let bar_w = m.px(3);
-            let bar_h = (row.h - m.px(16)).max(m.px(8));
+            r.fill_round_rect(row, radius, theme::ACCENT_SOFT);
+            let bar_h = m.px(20);
             r.fill_round_rect(
-                Rect::new(row.x, row.y + (row.h - bar_h) / 2, bar_w, bar_h),
+                Rect::new(row.x + 1, row.y + (row.h - bar_h) / 2, m.px(3), bar_h),
                 m.px(2),
                 theme::ACCENT,
             );
+        } else if hovered || pressed {
+            r.fill_round_rect(
+                row,
+                radius,
+                if pressed { theme::RAISED } else { theme::HOVER },
+            );
         }
-        let icon_size = m.px(16);
+        let icon_size = m.px(18);
         let icon = Rect::new(
-            row.x + m.px(14),
+            row.x + m.px(16),
             row.y + (row.h - icon_size) / 2,
             icon_size,
             icon_size,
@@ -2403,9 +2439,7 @@ impl App {
             theme::TEXT_DIM
         };
         paint_nav_icon(r, screen, icon, icon_color);
-        let text_color = if active {
-            theme::TEXT
-        } else if hovered {
+        let text_color = if active || hovered {
             theme::TEXT
         } else {
             theme::TEXT_DIM
@@ -2429,7 +2463,7 @@ impl App {
     fn paint_screen_header(&mut self, r: &mut Renderer, l: &Layout, title: &str, subtitle: &str) -> i32 {
         let m = l.m;
         let inner = l.inner;
-        let head_h = m.px(32);
+        let head_h = m.px(30);
         r.text(
             title,
             Rect::new(inner.x, inner.y, inner.w, head_h),
@@ -2437,23 +2471,22 @@ impl App {
             theme::TEXT,
             Align::Left,
         );
-        let sub_h = m.px(18);
+        let sub_h = m.px(16);
         let sub_y = inner.y + head_h + m.px(2);
         r.text(
             subtitle,
             Rect::new(inner.x, sub_y, inner.w, sub_h),
             FontRole::Caption,
-            theme::TEXT_DIM,
+            theme::TEXT_MUTED,
             Align::Left,
         );
-        sub_y + sub_h + m.px(10)
+        sub_y + sub_h + m.px(14)
     }
 
     fn paint_disabled_button(&mut self, r: &mut Renderer, rect: Rect, label: &str, role: FontRole) {
         let m = r.metrics();
         let radius = m.px(theme::RADIUS_BUTTON);
-        r.fill_round_rect(rect, radius, theme::PANEL);
-        r.stroke_round_rect(rect, radius, theme::BORDER, 1);
+        r.round_rect(rect, radius, theme::RAISED, Some(theme::BORDER_SOFT));
         r.text(label, rect, role, theme::TEXT_MUTED, Align::Center);
     }
 
@@ -2468,29 +2501,26 @@ impl App {
         let m = r.metrics();
         let (hovered, pressed) = self.button_state(action);
         let (bg, fg) = if active {
-            let bg = if pressed {
-                theme::ACCENT_PRESSED
-            } else if hovered {
-                theme::ACCENT_HOVER
-            } else {
-                theme::ACCENT
-            };
+            let bg = r.interactive_fill(
+                theme::ACCENT,
+                theme::ACCENT_HOVER,
+                theme::ACCENT_PRESSED,
+                hovered,
+                pressed,
+            );
             (bg, theme::BG)
         } else {
-            let bg = if pressed {
-                theme::RAISED
-            } else if hovered {
-                theme::HOVER
-            } else {
-                theme::RAISED
-            };
+            let bg = r.interactive_fill(
+                theme::RAISED,
+                theme::HOVER,
+                theme::HOVER,
+                hovered,
+                pressed,
+            );
             (bg, theme::TEXT)
         };
         let radius = m.px(theme::RADIUS_BUTTON);
-        r.fill_round_rect(rect, radius, bg);
-        if !active {
-            r.stroke_round_rect(rect, radius, theme::BORDER, 1);
-        }
+        r.round_rect(rect, radius, bg, if active { None } else { Some(theme::BORDER) });
         r.text(label, rect, FontRole::BodySemibold, fg, Align::Center);
         self.register(rect, action);
     }
@@ -2542,84 +2572,128 @@ impl App {
     fn paint_home(&mut self, r: &mut Renderer, l: &Layout) {
         let m = l.m;
         let inner = l.inner;
-        let pad = m.px(theme::CARD_PAD);
-        let title = self.config.profile_name.clone();
-        let version = self.config.version_id.clone();
-        let memory = self.effective_memory_mb();
-        let resolution = self.config.resolution_summary();
-        let agent = if self.config.java.agent_enabled {
-            "agent on"
-        } else {
-            "agent off"
-        };
-        let status_title = self.status_title;
-        let status = self.status.clone();
-        let tone = self.status_tone;
-        let lunar_line = lunar_summary(
-            self.lunar_found,
-            &self.lunar_defaults,
-            &self.paths.lunar_settings,
-        );
-        let config_line = format!("Config: {}", self.paths.own.display());
+        if inner.w < m.px(320) || inner.h < m.px(220) {
+            return;
+        }
 
         // ---- deep-link banner (one line; click dismisses) -------------------
         let mut top = inner.y;
         if let Some((tone, message)) = self.deeplink_notice.clone() {
-            let banner_h = m.px(36);
+            let banner_h = m.px(34);
             let banner = Rect::new(inner.x, top, inner.w, banner_h);
             let radius = m.px(theme::RADIUS_BUTTON);
-            r.fill_round_rect(banner, radius, theme::RAISED);
-            r.stroke_round_rect(banner, radius, tone_color(tone), 1);
+            r.round_rect(banner, radius, theme::RAISED, Some(tone_color(tone)));
             let dot_r = m.px(4);
             let dot_cx = banner.x + m.px(14) + dot_r;
             r.fill_circle(dot_cx, banner.y + banner.h / 2, dot_r, tone_color(tone));
+            let hint = "dismiss";
+            let hint_w = r.text_width(hint, FontRole::Caption);
             let text_x = dot_cx + dot_r + m.px(10);
             r.text(
                 &message,
-                Rect::new(text_x, banner.y, (banner.right() - m.px(12) - text_x).max(0), banner.h),
+                Rect::new(
+                    text_x,
+                    banner.y,
+                    (banner.right() - m.px(12) - hint_w - m.px(10) - text_x).max(0),
+                    banner.h,
+                ),
                 FontRole::Body,
                 theme::TEXT,
                 Align::Left,
             );
-            let hint = "dismiss";
-            let hint_w = r.text_width(hint, FontRole::Caption);
             r.text(
                 hint,
-                Rect::new(banner.right() - m.px(12) - hint_w, banner.y, hint_w + m.px(2), banner.h),
+                Rect::new(
+                    banner.right() - m.px(12) - hint_w,
+                    banner.y,
+                    hint_w + m.px(2),
+                    banner.h,
+                ),
                 FontRole::Caption,
                 theme::TEXT_MUTED,
                 Align::Right,
             );
             self.register(banner, Action::DismissDeepLink);
-            top = banner.bottom() + m.px(8);
+            top = banner.bottom() + m.px(10);
         }
 
-        // ---- hero card ----------------------------------------------------
-        let hero_h = m.px(238);
-        let hero = Rect::new(inner.x, top, inner.w, hero_h.min((inner.bottom() - top).max(0)));
+        // ---- vertical split: hero, secondary cards, footer ------------------
+        let gap = m.px(theme::CARD_GAP);
+        let avail_h = (inner.bottom() - top).max(0);
+        let footer_h = m.px(92).min((avail_h / 3).max(m.px(64)));
+        let footer = Rect::new(inner.x, inner.bottom() - footer_h, inner.w, footer_h);
+        let body_h = (footer.y - gap - top).max(0);
+        let mut cards_h = m.px(150).min(body_h / 3);
+        let mut hero_h = body_h - cards_h - gap;
+        if hero_h < m.px(220) {
+            cards_h = 0;
+            hero_h = body_h;
+        }
+        let hero = Rect::new(inner.x, top, inner.w, hero_h.max(0));
+        if hero.h >= m.px(120) {
+            self.paint_home_hero(r, l, hero);
+        }
+        if cards_h > 0 {
+            let cards = Rect::new(inner.x, hero.bottom() + gap, inner.w, cards_h);
+            if matches!(self.launch, LaunchState::Failed { .. }) {
+                self.paint_failure_card(r, cards);
+            } else {
+                let half = (inner.w - gap) / 2;
+                self.paint_servers_card(r, Rect::new(cards.x, cards.y, half, cards.h));
+                self.paint_profiles_card(
+                    r,
+                    Rect::new(cards.x + half + gap, cards.y, inner.w - half - gap, cards.h),
+                );
+            }
+        }
+        self.paint_home_footer(r, l, footer);
+    }
+
+    /// Hero card: account name, profile facts and the launch action row.
+    fn paint_home_hero(&mut self, r: &mut Renderer, l: &Layout, hero: Rect) {
+        let m = l.m;
+        let pad = m.px(theme::CARD_PAD);
         self.paint_card(r, hero);
 
-        // Eyebrow.
-        let eyebrow_y = hero.y + pad;
+        let version = self.config.version_id.clone();
+        let profile = self.config.profile_name.clone();
+        let name = self.active_account_label();
+        let agent = if self.config.java.agent_enabled {
+            "agent on"
+        } else {
+            "agent off"
+        };
+        let memory = self.effective_memory_mb();
+        let resolution = self.config.resolution_summary();
+        let quickplay = self.quickplay.as_ref().map(|s| s.label());
+        let (pill_text, pill_dot) = self.state_pill();
+        let (can_play, busy, cancelled) = (self.can_play(), self.launch_is_busy(), self.cancel_requested);
+        let running = matches!(
+            self.launch,
+            LaunchState::Running { .. } | LaunchState::Exiting { .. }
+        );
+        let play_label = match &self.launch {
+            LaunchState::Exited { .. } => "PLAY AGAIN",
+            LaunchState::Failed { .. } => "RETRY",
+            _ => "PLAY",
+        };
+
+        let mut y = hero.y + pad;
         let eyebrow_h = m.px(16);
         r.text(
-            &format!("MINECRAFT {}  ·  VANILLA", version.to_uppercase()),
-            Rect::new(hero.x + pad, eyebrow_y, hero.w / 2, eyebrow_h),
+            "WELCOME BACK",
+            Rect::new(hero.x + pad, y, hero.w / 2, eyebrow_h),
             FontRole::CaptionSemibold,
             theme::ACCENT,
             Align::Left,
         );
-
-        // State pill (top right).
-        let (pill_text, pill_dot) = self.state_pill();
         let pill_h = m.px(24);
-        let pill_w = m.px(14) * 2 + m.px(8) * 2 + r.text_width(pill_text, FontRole::CaptionSemibold);
-        let pill = Rect::new(hero.right() - pad - pill_w, eyebrow_y - m.px(4), pill_w, pill_h);
-        r.fill_round_rect(pill, pill_h / 2, theme::RAISED);
+        let pill_w = m.px(36) + r.text_width(pill_text, FontRole::CaptionSemibold);
+        let pill = Rect::new(hero.right() - pad - pill_w, y - m.px(2), pill_w, pill_h);
+        r.round_rect(pill, pill_h / 2, theme::RAISED, Some(theme::BORDER));
         let dot_r = m.px(4);
         let dot_cx = pill.x + m.px(12) + dot_r;
-        let dot_cy = pill.y + pill.h / 2;
-        r.fill_circle(dot_cx, dot_cy, dot_r, pill_dot);
+        r.fill_circle(dot_cx, pill.y + pill.h / 2, dot_r, pill_dot);
         r.text(
             pill_text,
             Rect::new(dot_cx + dot_r + m.px(6), pill.y, pill.w, pill.h),
@@ -2627,78 +2701,63 @@ impl App {
             theme::TEXT_DIM,
             Align::Left,
         );
+        y += eyebrow_h + m.px(6);
 
-        // Profile title.
-        let title_y = eyebrow_y + eyebrow_h + m.px(10);
+        // The account name is the hero's big line.
         let title_h = m.px(42);
         r.text(
-            &title,
-            Rect::new(hero.x + pad, title_y, hero.w - pad * 2, title_h),
+            &name,
+            Rect::new(hero.x + pad, y, hero.w - pad * 2, title_h),
             FontRole::Title,
             theme::TEXT,
             Align::Left,
         );
+        y += title_h + m.px(2);
 
-        // Sub line + meta line.
-        let sub_y = title_y + title_h + m.px(4);
-        let sub_h = m.px(22);
+        let line_h = m.px(20);
         r.text(
-            &format!("Profile {title}  ·  Version {version}  ·  {agent}"),
-            Rect::new(hero.x + pad, sub_y, hero.w - pad * 2, sub_h),
+            &format!("Profile {profile}  ·  Minecraft {version}  ·  {agent}"),
+            Rect::new(hero.x + pad, y, hero.w - pad * 2, line_h),
             FontRole::Body,
             theme::TEXT_DIM,
             Align::Left,
         );
-        let meta_y = sub_y + sub_h + m.px(2);
-        let resolved = self.resolved_launch_options();
-        let extra = if resolved.extra_jvm_args.is_empty() {
-            String::new()
-        } else {
-            format!("  ·  {} JVM arg(s)", resolved.extra_jvm_args.len())
-        };
-        let isolate = if self.config.isolate_versions {
-            "  ·  isolated"
-        } else {
-            ""
-        };
-        let meta = match &self.quickplay {
-            Some(server) => format!(
-                "Heap {memory} MB  ·  {resolution}{extra}{isolate}  ·  quickplay {}",
-                server.label()
-            ),
-            None => format!("Heap {memory} MB  ·  {resolution}{extra}{isolate}"),
-        };
+        y += line_h + m.px(2);
+
+        let mut meta = format!("Heap {memory} MB  ·  {resolution}");
+        if let Some(server) = &quickplay {
+            meta.push_str("  ·  quickplay ");
+            meta.push_str(server);
+        }
         r.text(
             &meta,
-            Rect::new(hero.x + pad, meta_y, hero.w - pad * 2, sub_h),
-            FontRole::Body,
-            theme::TEXT_DIM,
+            Rect::new(hero.x + pad, y, hero.w - pad * 2, m.px(18)),
+            FontRole::Caption,
+            theme::TEXT_MUTED,
             Align::Left,
         );
+        y += m.px(18) + m.px(10);
 
-        // Action row: PLAY/PLAY AGAIN/RETRY, STOP/CANCEL while busy, version chip, Settings.
+        // Action row: Play, Stop/Cancel, version chip, Settings.
         let btn_h = m.px(48);
-        let btn_y = hero.bottom() - pad - btn_h;
-        let play = Rect::new(hero.x + pad, btn_y, m.px(196), btn_h);
-        let can_play = self.can_play();
-        let play_label = match &self.launch {
-            LaunchState::Exited { .. } => "PLAY AGAIN",
-            LaunchState::Failed { .. } => "RETRY",
-            _ => "PLAY",
-        };
+        let btn_y = y;
+        let play = Rect::new(hero.x + pad, btn_y, m.px(208), btn_h);
         if can_play {
-            self.button(r, play, play_label, ButtonKind::Primary, FontRole::Brand, Action::Play);
+            self.button(
+                r,
+                play,
+                play_label,
+                ButtonKind::Primary,
+                FontRole::Brand,
+                Action::Play,
+            );
         } else {
             self.paint_disabled_button(r, play, play_label, FontRole::Brand);
         }
-        let mut next_x = play.right() + m.px(12);
-        if self.launch_is_busy() {
-            let stop = Rect::new(next_x, btn_y, m.px(132), btn_h);
-            let running = matches!(
-                self.launch,
-                LaunchState::Running { .. } | LaunchState::Exiting { .. }
-            );
-            if self.cancel_requested {
+        let mut next_x = play.right() + m.px(10);
+        if busy {
+            let stop = Rect::new(next_x, btn_y, m.px(124), btn_h);
+            if cancelled {
                 self.paint_disabled_button(r, stop, "STOPPING…", FontRole::BodySemibold);
             } else if running {
                 self.button(
@@ -2719,87 +2778,326 @@ impl App {
                     Action::CancelLaunch,
                 );
             }
-            next_x = stop.right() + m.px(12);
+            next_x = stop.right() + m.px(10);
         }
-        let chip = Rect::new(next_x, btn_y, m.px(128), btn_h);
-        self.button(
-            r,
-            chip,
-            &format!("{version}  ▾"),
-            ButtonKind::Secondary,
-            FontRole::BodySemibold,
-            Action::VersionChip,
-        );
-        self.version_chip_rect = Some(chip);
-        let settings = Rect::new(chip.right() + m.px(12), btn_y, m.px(120), btn_h);
-        self.button(
-            r,
-            settings,
-            "Settings",
-            ButtonKind::Secondary,
-            FontRole::BodySemibold,
-            Action::GoSettings,
-        );
+        // Version chip stays reachable; Settings folds away on narrow windows.
+        let chip_w = m.px(128).min((hero.right() - pad - next_x).max(0));
+        if chip_w >= m.px(84) {
+            let chip = Rect::new(next_x, btn_y, chip_w, btn_h);
+            self.button(
+                r,
+                chip,
+                &format!("{version}  ▾"),
+                ButtonKind::Secondary,
+                FontRole::BodySemibold,
+                Action::VersionChip,
+            );
+            self.version_chip_rect = Some(chip);
+            next_x = chip.right() + m.px(10);
+        }
+        let settings_w = m.px(112);
+        if next_x + settings_w <= hero.right() - pad {
+            self.button(
+                r,
+                Rect::new(next_x, btn_y, settings_w, btn_h),
+                "Settings",
+                ButtonKind::Ghost,
+                FontRole::BodySemibold,
+                Action::GoSettings,
+            );
+        }
 
-        // ---- status strip -------------------------------------------------
-        let gap = m.px(theme::CARD_GAP);
-        let strip_h = m.px(156);
-        let strip_y = hero.bottom() + gap;
-        let strip = Rect::new(
-            inner.x,
-            strip_y,
-            inner.w,
-            strip_h.min((inner.bottom() - strip_y).max(0)),
-        );
-        self.paint_card(r, strip);
+        // Art band fills whatever is left under the action row.
+        let band_top = btn_y + btn_h + m.px(10);
+        let band_h = (hero.bottom() - pad - band_top)
+            .clamp(0, m.px(96))
+            .max(0);
+        if band_h >= m.px(40) {
+            if let Some(path) = lunar_assets::hero_image() {
+                let band = Rect::new(
+                    hero.x + pad,
+                    hero.bottom() - pad - band_h,
+                    hero.w - pad * 2,
+                    band_h,
+                );
+                if r.bitmap_cover(&path, band) {
+                    r.stroke_round_rect(
+                        band,
+                        m.px(theme::RADIUS_SMALL),
+                        theme::BORDER_SOFT,
+                        1,
+                    );
+                }
+            }
+        }
+    }
 
-        let sx = strip.x + pad;
-        let sy = strip.y + m.px(16);
-        let row_h = m.px(22);
-        let dot_color = tone_color(tone);
-        let d_r = m.px(4);
-        r.fill_circle(sx + d_r, sy + row_h / 2, d_r, dot_color);
-        let title_x = sx + d_r * 2 + m.px(10);
-        let title_w = r.text_width(status_title, FontRole::BodySemibold);
+    /// Secondary card: saved servers with a one-click quickplay join.
+    fn paint_servers_card(&mut self, r: &mut Renderer, rect: Rect) {
+        let m = r.metrics();
+        let pad = m.px(16);
+        self.paint_card(r, rect);
+        let x = rect.x + pad;
+        let w = (rect.w - pad * 2).max(0);
+        let mut y = rect.y + pad;
+
+        let eyebrow_h = m.px(16);
         r.text(
-            status_title,
-            Rect::new(title_x, sy, title_w + m.px(4), row_h),
+            "SERVERS",
+            Rect::new(x, y, w / 2, eyebrow_h),
+            FontRole::CaptionSemibold,
+            theme::ACCENT,
+            Align::Left,
+        );
+        let count = format!("{} saved", self.servers.len());
+        let cw = r.text_width(&count, FontRole::Caption);
+        r.text(
+            &count,
+            Rect::new(x + w - cw, y, cw + m.px(2), eyebrow_h),
+            FontRole::Caption,
+            theme::TEXT_MUTED,
+            Align::Right,
+        );
+        y += eyebrow_h + m.px(5);
+
+        let entries: Vec<(usize, String, String)> = self
+            .servers
+            .iter()
+            .enumerate()
+            .take(2)
+            .map(|(i, s)| (i, s.name.clone(), s.address_label()))
+            .collect();
+        let can_play = self.can_play();
+        let row_h = m.px(32);
+        if entries.is_empty() {
+            r.text(
+                "No servers saved yet.",
+                Rect::new(x, y, w, m.px(20)),
+                FontRole::Caption,
+                theme::TEXT_MUTED,
+                Align::Left,
+            );
+        } else {
+            for (i, name, address) in entries {
+                if y + row_h > rect.bottom() - pad {
+                    break;
+                }
+                let row = Rect::new(x, y, w, row_h - m.px(3));
+                let join_w = m.px(54);
+                let join = Rect::new(
+                    row.right() - join_w,
+                    row.y + (row.h - m.px(22)) / 2,
+                    join_w,
+                    m.px(22),
+                );
+                let tx_w = (join.x - m.px(8) - row.x).max(0);
+                r.text(
+                    &name,
+                    Rect::new(row.x, row.y, tx_w, row.h / 2),
+                    FontRole::BodySemibold,
+                    theme::TEXT,
+                    Align::Left,
+                );
+                r.text(
+                    &address,
+                    Rect::new(row.x, row.y + row.h / 2, tx_w, row.h / 2),
+                    FontRole::Caption,
+                    theme::TEXT_MUTED,
+                    Align::Left,
+                );
+                if can_play {
+                    self.register(row, Action::Nav(Screen::Servers));
+                    self.button(
+                        r,
+                        join,
+                        "Join",
+                        ButtonKind::Secondary,
+                        FontRole::CaptionSemibold,
+                        Action::JoinServer(i),
+                    );
+                } else {
+                    self.register(row, Action::Nav(Screen::Servers));
+                    self.paint_disabled_button(r, join, "Join", FontRole::CaptionSemibold);
+                }
+                y += row_h;
+            }
+        }
+        let manage = Rect::new(x, rect.bottom() - pad - m.px(24), m.px(84), m.px(24));
+        self.button(
+            r,
+            manage,
+            "Manage",
+            ButtonKind::Ghost,
+            FontRole::CaptionSemibold,
+            Action::Nav(Screen::Servers),
+        );
+    }
+
+    /// Secondary card: Lunar profiles with a direct "Use" action.
+    fn paint_profiles_card(&mut self, r: &mut Renderer, rect: Rect) {
+        let m = r.metrics();
+        let pad = m.px(16);
+        self.paint_card(r, rect);
+        let x = rect.x + pad;
+        let w = (rect.w - pad * 2).max(0);
+        let mut y = rect.y + pad;
+
+        let eyebrow_h = m.px(16);
+        r.text(
+            "PROFILES",
+            Rect::new(x, y, w / 2, eyebrow_h),
+            FontRole::CaptionSemibold,
+            theme::ACCENT,
+            Align::Left,
+        );
+        let count = format!("{} found", self.profiles.len());
+        let cw = r.text_width(&count, FontRole::Caption);
+        r.text(
+            &count,
+            Rect::new(x + w - cw, y, cw + m.px(2), eyebrow_h),
+            FontRole::Caption,
+            theme::TEXT_MUTED,
+            Align::Right,
+        );
+        y += eyebrow_h + m.px(5);
+
+        let current = self.config.profile_name.clone();
+        let entries: Vec<(usize, String, String, bool, bool)> = self
+            .profiles
+            .iter()
+            .enumerate()
+            .take(2)
+            .map(|(i, p)| {
+                (
+                    i,
+                    p.entry.display_name.clone(),
+                    p.entry.status_label(),
+                    p.entry.active,
+                    current == p.entry.name,
+                )
+            })
+            .collect();
+        let row_h = m.px(32);
+        if entries.is_empty() {
+            r.text(
+                "No Lunar profiles found.",
+                Rect::new(x, y, w, m.px(20)),
+                FontRole::Caption,
+                theme::TEXT_MUTED,
+                Align::Left,
+            );
+        } else {
+            for (i, name, status, active, in_use) in entries {
+                if y + row_h > rect.bottom() - pad {
+                    break;
+                }
+                let row = Rect::new(x, y, w, row_h - m.px(3));
+                let use_w = m.px(50);
+                let use_rect = Rect::new(
+                    row.right() - use_w,
+                    row.y + (row.h - m.px(22)) / 2,
+                    use_w,
+                    m.px(22),
+                );
+                let dot = if active {
+                    theme::SUCCESS
+                } else if in_use {
+                    theme::ACCENT
+                } else {
+                    theme::TEXT_MUTED
+                };
+                r.fill_circle(row.x + m.px(4), row.y + row.h / 2, m.px(3), dot);
+                let tx = row.x + m.px(14);
+                let tx_w = (use_rect.x - m.px(8) - tx).max(0);
+                r.text(
+                    &name,
+                    Rect::new(tx, row.y, tx_w, row.h / 2),
+                    FontRole::BodySemibold,
+                    if in_use { theme::TEXT } else { theme::TEXT_DIM },
+                    Align::Left,
+                );
+                r.text(
+                    &status,
+                    Rect::new(tx, row.y + row.h / 2, tx_w, row.h / 2),
+                    FontRole::Caption,
+                    theme::TEXT_MUTED,
+                    Align::Left,
+                );
+                self.register(row, Action::Nav(Screen::Profiles));
+                self.button(
+                    r,
+                    use_rect,
+                    "Use",
+                    if in_use {
+                        ButtonKind::Secondary
+                    } else {
+                        ButtonKind::Primary
+                    },
+                    FontRole::CaptionSemibold,
+                    Action::UseProfile(i),
+                );
+                y += row_h;
+            }
+        }
+        let manage = Rect::new(x, rect.bottom() - pad - m.px(24), m.px(84), m.px(24));
+        self.button(
+            r,
+            manage,
+            "Manage",
+            ButtonKind::Ghost,
+            FontRole::CaptionSemibold,
+            Action::Nav(Screen::Profiles),
+        );
+    }
+
+    /// Footer status line: state, live message, clock, progress and the read-only sources.
+    fn paint_home_footer(&mut self, r: &mut Renderer, l: &Layout, rect: Rect) {
+        let m = l.m;
+        let pad = m.px(16);
+        self.paint_card(r, rect);
+        let x = rect.x + pad;
+        let w = (rect.w - pad * 2).max(0);
+        let mut y = rect.y + m.px(12);
+        let row_h = m.px(20);
+
+        let tone = self.status_tone;
+        let title = self.status_title;
+        let message = self.status.clone();
+        let clock = self.session_clock_text();
+        let dot_r = m.px(4);
+        r.fill_circle(x + dot_r, y + row_h / 2, dot_r, tone_color(tone));
+        let title_x = x + dot_r * 2 + m.px(10);
+        let title_w = r.text_width(title, FontRole::BodySemibold);
+        r.text(
+            title,
+            Rect::new(title_x, y, title_w + m.px(4), row_h),
             FontRole::BodySemibold,
             theme::TEXT,
             Align::Left,
         );
-        let session = self.session_clock_text();
-        let session_w = m.px(124);
-        let session_x = strip.right() - pad - session_w;
-        let msg_x = title_x + title_w + m.px(10);
-        let msg_w = (session_x - m.px(12) - msg_x).max(0);
+        let clock_w = m.px(84);
+        let clock_x = rect.right() - pad - clock_w;
         r.text(
-            &status,
-            Rect::new(msg_x, sy, msg_w, row_h),
+            &clock,
+            Rect::new(clock_x, y, clock_w, row_h),
+            FontRole::Mono,
+            theme::TEXT_MUTED,
+            Align::Right,
+        );
+        let msg_x = title_x + title_w + m.px(10);
+        r.text(
+            &message,
+            Rect::new(msg_x, y, (clock_x - m.px(10) - msg_x).max(0), row_h),
             FontRole::Body,
             theme::TEXT_DIM,
             Align::Left,
         );
-        r.text(
-            &session,
-            Rect::new(session_x, sy, session_w, row_h),
-            FontRole::Mono,
-            theme::TEXT_DIM,
-            Align::Right,
-        );
+        y += row_h + m.px(6);
 
-        // Progress row + caption + last line, then the Lunar/config lines.
-        let track_x = sx;
-        let track_w = (strip.w - pad * 2).max(0);
-        let bar_y = sy + row_h + m.px(8);
-        let bar_h = m.px(8);
-        let caption_y = bar_y + bar_h + m.px(6);
-        let cap_h = m.px(18);
-        let last_y = caption_y + m.px(20);
         if self.launch_is_busy() {
-            let track = Rect::new(track_x, bar_y, track_w, bar_h);
-            let radius = bar_h / 2;
-            r.fill_round_rect(track, radius, theme::RAISED);
+            let bar = Rect::new(x, y + m.px(2), w, m.px(6));
+            let radius = bar.h / 2;
+            r.fill_round_rect(bar, radius, theme::RAISED);
             let determinate = match &self.launch {
                 LaunchState::Preparing {
                     progress: Some((done, total)),
@@ -2809,44 +3107,36 @@ impl App {
             };
             if let Some((done, total)) = determinate {
                 let frac = (done as f32 / total as f32).clamp(0.0, 1.0);
-                let fill_w = if done == 0 {
-                    0
-                } else {
-                    ((track_w as f32) * frac).round().max(bar_h as f32) as i32
-                };
-                let fill_w = fill_w.clamp(0, track_w);
+                let fill_w = ((w as f32) * frac).round() as i32;
                 if fill_w > 0 {
                     r.fill_round_rect(
-                        Rect::new(track_x, bar_y, fill_w, bar_h),
+                        Rect::new(x, bar.y, fill_w.max(bar.h), bar.h),
                         radius,
                         theme::ACCENT,
                     );
                 }
             } else {
-                // Indeterminate pulse: 30% segment bouncing with the 33 ms timer.
-                let seg_w = (track_w * 30 / 100).max(bar_h * 2).min(track_w.max(0));
+                let seg_w = (w * 30 / 100).max(bar.h * 2).min(w.max(0));
                 let phase = (self.pulse % 64) as i32;
                 let tri = if phase < 32 { phase } else { 64 - phase };
-                let x = track_x + (track_w - seg_w).max(0) * tri / 32;
-                r.fill_round_rect(Rect::new(x, bar_y, seg_w, bar_h), radius, theme::ACCENT);
+                let bx = x + (w - seg_w).max(0) * tri / 32;
+                r.fill_round_rect(Rect::new(bx, bar.y, seg_w, bar.h), radius, theme::ACCENT);
             }
+            y += m.px(12);
             let caption = self.progress_caption();
+            let last = self.last_line.clone().unwrap_or_default();
+            let text = if last.is_empty() {
+                caption
+            } else {
+                format!("{caption}  ·  {last}")
+            };
             r.text(
-                &caption,
-                Rect::new(track_x, caption_y, track_w, cap_h),
+                &text,
+                Rect::new(x, y, w, m.px(14)),
                 FontRole::Caption,
                 theme::TEXT_DIM,
                 Align::Left,
             );
-            if let Some(last) = self.last_line.clone() {
-                r.text(
-                    &last,
-                    Rect::new(track_x, last_y, track_w, cap_h),
-                    FontRole::Mono,
-                    theme::TEXT_MUTED,
-                    Align::Left,
-                );
-            }
         } else {
             let last = self
                 .last_line
@@ -2854,180 +3144,79 @@ impl App {
                 .unwrap_or_else(|| "No launch output yet.".to_string());
             r.text(
                 &last,
-                Rect::new(track_x, caption_y, track_w, cap_h),
+                Rect::new(x, y, w, m.px(16)),
                 FontRole::Mono,
                 theme::TEXT_MUTED,
                 Align::Left,
             );
         }
 
-        let lunar_y = sy + m.px(88);
-        r.text(
-            &lunar_line,
-            Rect::new(sx, lunar_y, track_w, m.px(18)),
-            FontRole::Caption,
-            theme::TEXT_MUTED,
-            Align::Left,
-        );
-        let config_y = lunar_y + m.px(20);
-        r.text(
-            &config_line,
-            Rect::new(sx, config_y, track_w, m.px(20)),
-            FontRole::Mono,
-            theme::TEXT_MUTED,
-            Align::Left,
-        );
+        // Bottom micro line: Lunar defaults plus our config path, ellipsized.
+        let bottom = Rect::new(x, rect.bottom() - pad - m.px(12), w, m.px(12));
+        let lunar = lunar_summary(self.lunar_found, &self.lunar_defaults, &self.paths.lunar_settings);
+        let line = format!("{lunar}  ·  Config: {}", self.paths.own.display());
+        let cut = r.ellipsize(&line, bottom.w, FontRole::Micro);
+        r.text(&cut, bottom, FontRole::Micro, theme::TEXT_MUTED, Align::Left);
+    }
 
-        // ---- failure card (Failed only) / footer ----------------------------
-        let failure = match &self.launch {
+    /// Failure card shown in the secondary-card slot (Copy info / Open logs / Retry).
+    fn paint_failure_card(&mut self, r: &mut Renderer, rect: Rect) {
+        let m = r.metrics();
+        let pad = m.px(16);
+        self.paint_card(r, rect);
+        if rect.h < m.px(92) {
+            return;
+        }
+        let (stage, message, tail_last) = match &self.launch {
             LaunchState::Failed {
                 stage,
                 message,
                 tail,
-            } => Some((*stage, message.clone(), tail.last().cloned())),
-            _ => None,
+            } => (*stage, message.clone(), tail.last().cloned()),
+            _ => return,
         };
-        if let Some((stage, message, tail_last)) = failure {
-            let card_y = strip.bottom() + gap;
-            let card_h = m.px(176).min((inner.bottom() - card_y).max(0));
-            if card_h >= m.px(120) {
-                let card = Rect::new(inner.x, card_y, inner.w, card_h);
-                self.paint_card(r, card);
-                let fx = card.x + pad;
-                let fw = (card.w - pad * 2).max(0);
-                let mut fy = card.y + m.px(14);
-                r.text(
-                    &format!("LAUNCH FAILED  ·  {}", stage.label().to_uppercase()),
-                    Rect::new(fx, fy, fw, m.px(16)),
-                    FontRole::CaptionSemibold,
-                    theme::DANGER,
-                    Align::Left,
-                );
-                fy += m.px(16) + m.px(8);
-                let msg_h = m.px(40);
-                r.text_block(&message, Rect::new(fx, fy, fw, msg_h), FontRole::Body, theme::TEXT);
-                fy += msg_h + m.px(4);
-                if let Some(last) = &tail_last {
-                    r.text(
-                        last,
-                        Rect::new(fx, fy, fw, m.px(18)),
-                        FontRole::Mono,
-                        theme::TEXT_MUTED,
-                        Align::Left,
-                    );
-                }
-                fy += m.px(18) + m.px(10);
-                let btn_h = m.px(34);
-                let mut bx = fx;
-                for (label, action, kind) in [
-                    ("Copy info", Action::CopyInfo, ButtonKind::Secondary),
-                    ("Open logs", Action::OpenLogsFolder, ButtonKind::Secondary),
-                    ("Retry", Action::Play, ButtonKind::Primary),
-                ] {
-                    let w = if kind == ButtonKind::Primary {
-                        m.px(96)
-                    } else {
-                        self.button_width(r, label)
-                    };
-                    let rect = Rect::new(bx, fy, w, btn_h);
-                    self.button(r, rect, label, kind, FontRole::BodySemibold, action);
-                    bx += w + m.px(8);
-                }
-                let hint = "Copy info includes the last 15 log lines.";
-                let hint_w = r.text_width(hint, FontRole::Caption);
-                if bx + m.px(12) + hint_w <= card.right() - pad {
-                    r.text(
-                        hint,
-                        Rect::new(
-                            card.right() - pad - hint_w - m.px(2),
-                            fy,
-                            hint_w + m.px(4),
-                            btn_h,
-                        ),
-                        FontRole::Caption,
-                        theme::TEXT_MUTED,
-                        Align::Right,
-                    );
-                }
-            }
-        } else {
-            // Compact launch-options card: the full editors live on Settings.
-            let card_y = strip.bottom() + gap;
-            let card_h = m.px(104).min((inner.bottom() - card_y).max(0));
-            let mut footer_y = strip.bottom() + m.px(16);
-            if card_h >= m.px(72) {
-                let card = Rect::new(inner.x, card_y, inner.w, card_h);
-                self.paint_card(r, card);
-                let ox = card.x + pad;
-                let ow = card.w - pad * 2;
-                let mut oy = card.y + m.px(14);
-                r.text(
-                    "LAUNCH OPTIONS",
-                    Rect::new(ox, oy, ow, m.px(16)),
-                    FontRole::CaptionSemibold,
-                    theme::ACCENT,
-                    Align::Left,
-                );
-                let edit_label = "Edit";
-                let ew = self.button_width(r, edit_label);
-                let edit = Rect::new(card.right() - pad - ew, oy - m.px(6), ew, m.px(26));
+        let x = rect.x + pad;
+        let w = (rect.w - pad * 2).max(0);
+        let mut y = rect.y + m.px(12);
+        r.text(
+            &format!("LAUNCH FAILED  ·  {}", stage.label().to_uppercase()),
+            Rect::new(x, y, w, m.px(14)),
+            FontRole::CaptionSemibold,
+            theme::DANGER,
+            Align::Left,
+        );
+        y += m.px(14) + m.px(4);
+        let msg_h = m.px(32);
+        r.text_block(&message, Rect::new(x, y, w, msg_h), FontRole::Body, theme::TEXT);
+        y += msg_h + m.px(2);
+        if let Some(last) = tail_last {
+            r.text(
+                &last,
+                Rect::new(x, y, w, m.px(14)),
+                FontRole::Mono,
+                theme::TEXT_MUTED,
+                Align::Left,
+            );
+            y += m.px(16);
+        }
+        let btn_h = m.px(28);
+        if y + btn_h <= rect.bottom() - m.px(8) {
+            let mut bx = x;
+            for (label, action, kind) in [
+                ("Copy info", Action::CopyInfo, ButtonKind::Secondary),
+                ("Open logs", Action::OpenLogsFolder, ButtonKind::Secondary),
+                ("Retry", Action::Play, ButtonKind::Primary),
+            ] {
+                let bw = r.text_width(label, FontRole::CaptionSemibold) + m.px(22);
                 self.button(
                     r,
-                    edit,
-                    edit_label,
-                    ButtonKind::Secondary,
+                    Rect::new(bx, y, bw, btn_h),
+                    label,
+                    kind,
                     FontRole::CaptionSemibold,
-                    Action::GoSettings,
+                    action,
                 );
-                oy += m.px(24);
-                let opts = self.resolved_launch_options();
-                let res = match (opts.width, opts.height) {
-                    (Some(w), Some(h)) => format!("{w}×{h}"),
-                    (Some(w), None) => format!("{w}×auto"),
-                    (None, Some(h)) => format!("auto×{h}"),
-                    (None, None) => "game default".to_string(),
-                };
-                let mode = if opts.fullscreen { "fullscreen" } else { "windowed" };
-                r.text(
-                    &format!(
-                        "Heap {} MB  ·  {res} {mode}  ·  isolate versions {}",
-                        opts.memory_mb,
-                        if self.config.isolate_versions { "on" } else { "off" }
-                    ),
-                    Rect::new(ox, oy, ow, m.px(18)),
-                    FontRole::Body,
-                    theme::TEXT_DIM,
-                    Align::Left,
-                );
-                oy += m.px(20);
-                let override_line = match self.config.profile_overrides.get(&self.config.profile_name) {
-                    Some(_) => format!(
-                        "Profile override on for \"{}\"  ·  {} extra JVM arg(s)",
-                        self.config.profile_name,
-                        opts.extra_jvm_args.len()
-                    ),
-                    None => format!(
-                        "Profile override off  ·  {} extra JVM arg(s)",
-                        opts.extra_jvm_args.len()
-                    ),
-                };
-                r.text(
-                    &override_line,
-                    Rect::new(ox, oy, ow, m.px(18)),
-                    FontRole::Caption,
-                    theme::TEXT_MUTED,
-                    Align::Left,
-                );
-                footer_y = card.bottom() + m.px(12);
-            }
-            if footer_y + m.px(18) <= inner.bottom() {
-                r.text(
-                    &format!("{}  ·  pure Win32/GDI  ·  launch worker live", theme::VERSION_LABEL),
-                    Rect::new(inner.x + m.px(4), footer_y, inner.w - m.px(8), m.px(18)),
-                    FontRole::Caption,
-                    theme::TEXT_MUTED,
-                    Align::Left,
-                );
+                bx += bw + m.px(6);
             }
         }
     }
@@ -3084,8 +3273,12 @@ impl App {
         if log_rect.h < m.px(40) {
             return;
         }
-        r.fill_round_rect(log_rect, m.px(theme::RADIUS_CARD), theme::LOG_BG);
-        r.stroke_round_rect(log_rect, m.px(theme::RADIUS_CARD), theme::BORDER, 1);
+        r.round_rect(
+            log_rect,
+            m.px(theme::RADIUS_CARD),
+            theme::LOG_BG,
+            Some(theme::BORDER),
+        );
         let line_h = m.px(18);
         let text_pad = m.px(12);
         let viewport = log_rect.inset(text_pad, text_pad);
@@ -3140,9 +3333,13 @@ impl App {
     ) {
         let m = r.metrics();
         let focused = self.focus == Some(field);
-        let radius = m.px(theme::RADIUS_BUTTON);
-        r.fill_round_rect(rect, radius, theme::RAISED);
-        r.stroke_round_rect(rect, radius, if focused { theme::ACCENT } else { theme::BORDER }, 1);
+        let radius = m.px(theme::RADIUS_SMALL);
+        r.round_rect(
+            rect,
+            radius,
+            theme::BG,
+            Some(if focused { theme::ACCENT } else { theme::BORDER }),
+        );
         let pad = m.px(10);
         let inner = Rect::new(rect.x + pad, rect.y, (rect.w - pad * 2).max(0), rect.h);
         let text = self.field_text(field).to_string();
@@ -3220,8 +3417,7 @@ impl App {
         }
         let menu = Rect::new(x, y, menu_w, menu_h);
         let radius = m.px(theme::RADIUS_BUTTON);
-        r.fill_round_rect(menu, radius, theme::PANEL);
-        r.stroke_round_rect(menu, radius, theme::BORDER, 1);
+        r.round_rect(menu, radius, theme::RAISED, Some(theme::BORDER));
         let mut iy = menu.y + pad;
         for (i, version) in items.iter().enumerate() {
             let row = Rect::new(menu.x + m.px(4), iy, menu.w - m.px(8), item_h);
@@ -3587,8 +3783,7 @@ impl App {
 
         let box_h = m.px(148);
         let summary_box = Rect::new(dx, dy, dw, box_h.min((detail.bottom() - pad - dy).max(0)));
-        r.fill_round_rect(summary_box, m.px(8), theme::RAISED);
-        r.stroke_round_rect(summary_box, m.px(8), theme::BORDER, 1);
+        r.round_rect(summary_box, m.px(theme::RADIUS_SMALL), theme::RAISED, Some(theme::BORDER_SOFT));
         let bx = summary_box.x + m.px(14);
         let bw = (summary_box.w - m.px(28)).max(0);
         let mut by = summary_box.y + m.px(12);
@@ -4063,12 +4258,11 @@ impl App {
                 let ly = rows_view.y + (pos - self.accounts_scroll) as i32 * row_h;
                 let card = Rect::new(rows_area.x, ly, row_w, row_h - m.px(8));
                 let radius = m.px(theme::RADIUS_BUTTON);
-                r.fill_round_rect(card, radius, theme::RAISED);
-                r.stroke_round_rect(
+                r.round_rect(
                     card,
                     radius,
-                    if row.active { theme::ACCENT } else { theme::BORDER },
-                    1,
+                    theme::RAISED,
+                    Some(if row.active { theme::ACCENT } else { theme::BORDER }),
                 );
                 let ar = m.px(12);
                 let acx = card.x + m.px(14) + ar;
@@ -4155,21 +4349,11 @@ impl App {
             }
             if self.accounts_scroll_max > 0 {
                 let bar_w = m.px(3);
-                let track = Rect::new(rows_area.right() - bar_w, rows_view.y, bar_w, rows_view.h);
-                r.fill_round_rect(track, bar_w / 2, theme::BORDER);
-                let min_thumb = m.px(24).min(track.h).max(1);
-                let thumb_h = ((track.h as f32 * visible_rows as f32 / rows.len() as f32)
-                    .round() as i32)
-                    .clamp(min_thumb, track.h.max(1));
-                let travel = (track.h - thumb_h).max(0);
-                let thumb_y = track.y
-                    + (travel as f32 * self.accounts_scroll as f32
-                        / self.accounts_scroll_max as f32)
-                        .round() as i32;
-                r.fill_round_rect(
-                    Rect::new(track.x, thumb_y, bar_w, thumb_h),
-                    bar_w / 2,
-                    theme::TEXT_MUTED,
+                r.scrollbar(
+                    Rect::new(rows_area.right() - bar_w, rows_view.y, bar_w, rows_view.h),
+                    self.accounts_scroll,
+                    visible_rows,
+                    rows.len(),
                 );
             }
         }
@@ -4601,9 +4785,9 @@ impl App {
 
         let mut bx = lx;
         for (label, action) in [
-            ("Open data folder", Action::OpenDataFolder),
-            ("Open logs folder", Action::OpenLogsFolder),
-            ("Open Lunar folder", Action::OpenLunarFolder),
+            ("Data folder", Action::OpenDataFolder),
+            ("Logs folder", Action::OpenLogsFolder),
+            ("Lunar folder", Action::OpenLunarFolder),
         ] {
             let w = self.button_width(r, label);
             let rect = Rect::new(bx, ly, w, btn_h);
@@ -4894,21 +5078,22 @@ impl App {
         };
         let bg = if !enabled {
             theme::PANEL
-        } else if pressed {
-            theme::RAISED
-        } else if hovered {
-            theme::HOVER
         } else {
-            theme::RAISED
+            r.interactive_fill(
+                theme::RAISED,
+                theme::HOVER,
+                theme::HOVER,
+                hovered,
+                pressed,
+            )
         };
         let fg = if !enabled {
             theme::TEXT_MUTED
         } else {
             theme::TEXT
         };
-        let radius = m.px(theme::RADIUS_BUTTON);
-        r.fill_round_rect(rect, radius, bg);
-        r.stroke_round_rect(rect, radius, theme::BORDER, 1);
+        let radius = m.px(theme::RADIUS_SMALL);
+        r.round_rect(rect, radius, bg, Some(theme::BORDER_SOFT));
         r.text(glyph, rect, FontRole::Brand, fg, Align::Center);
         if enabled {
             self.register(rect, action);
@@ -6645,5 +6830,29 @@ mod tests {
         app.perform(Action::CheckUpdates);
         assert_eq!(app.status_tone, Tone::Warn);
         assert!(app.update_plan.is_none());
+    }
+
+    #[test]
+    fn home_cards_register_join_and_nav_actions_above_the_row() {
+        let (_root, _paths, mut app) = fresh_app("home-hits");
+        let Ok(mut r) = Renderer::new(1120, 720, 96) else {
+            return;
+        };
+        app.screen = Screen::Home;
+        app.paint(&mut r, 1120, 720);
+        // The Join button is registered after its row, so it wins the hit test.
+        let join = app
+            .hits
+            .iter()
+            .rev()
+            .find(|h| matches!(h.action, Action::JoinServer(0)))
+            .map(|h| (h.rect.x + h.rect.w / 2, h.rect.y + h.rect.h / 2));
+        assert!(join.is_some(), "Home servers card offers a quick join");
+        if let Some((x, y)) = join {
+            assert_eq!(app.action_at(x, y), Some(Action::JoinServer(0)));
+        }
+        // Hero keeps the version chip anchor and the Play action.
+        assert!(app.version_chip_rect.is_some());
+        assert!(app.hits.iter().any(|h| h.action == Action::Play));
     }
 }

@@ -25,6 +25,7 @@ pub mod app;
 pub mod config;
 pub mod integration;
 pub mod launch_options;
+pub mod lunar_assets;
 pub mod profiles;
 pub mod render;
 pub mod servers;
