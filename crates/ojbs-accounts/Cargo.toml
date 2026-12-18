@@ -12,9 +12,19 @@ path = "src/lib.rs"
 name = "ojbs-accounts"
 path = "src/main.rs"
 
+[features]
+default = []
+# Real RFC 6455 WebSocket transport (TCP, plus TLS for wss:// through rustls).
+# Off by default so tests and offline builds never link a socket stack.
+native-ws = ["dep:rustls", "dep:webpki-roots"]
+
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ureq = "2"
 base64 = "0.22"
 uuid = { version = "1", features = ["v4"] }
+ring = "0.17"
+zeroize = "1"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"], optional = true }
+webpki-roots = { version = "0.26", optional = true }

@@ -19,6 +19,8 @@ pub mod auth;
 pub mod cookie;
 pub mod jwt;
 pub mod lunar;
+pub mod lunar_alt;
+pub mod lunar_net;
 pub mod redact;
 pub mod skins;
 pub mod store;

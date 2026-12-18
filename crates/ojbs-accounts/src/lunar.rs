@@ -40,7 +40,7 @@ use crate::limits::{
 };
 use crate::redact::{redact, redacted_secret};
 use crate::store::StoredAccount;
-use crate::token::TokenSet;
+use crate::token::{canonical_uuid, TokenSet};
 
 const BACKUP_SUFFIX: &str = ".ojbs.bak";
 const TEMP_SUFFIX: &str = ".ojbs.tmp";
@@ -1296,6 +1296,472 @@ fn sibling_with_suffix(path: &Path, suffix: &str) -> PathBuf {
     path.with_file_name(name)
 }
 
+/// Accounts whose access token `iat` is more than this far in the future are invalid.
+pub const MAX_FUTURE_IAT_SECS: u64 = 14 * 86_400;
+
+/// Session type installed into the running game for Microsoft accounts.
+pub const SESSION_TYPE_MSA: &str = "msa";
+
+/// Lunar's `AccountType`: legacy Mojang (deprecated) or Xbox/Microsoft.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccountType {
+    Mojang,
+    Xbox,
+}
+
+impl AccountType {
+    /// The string Lunar writes in `"type"`.
+    pub fn as_lunar_str(self) -> &'static str {
+        match self {
+            AccountType::Mojang => "Mojang",
+            AccountType::Xbox => "Xbox",
+        }
+    }
+
+    /// Case-insensitive read of the `"type"` field.
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "mojang" | "legacy" => Some(AccountType::Mojang),
+            "xbox" | "microsoft" | "msa" => Some(AccountType::Xbox),
+            _ => None,
+        }
+    }
+
+    pub fn is_xbox(self) -> bool {
+        self == AccountType::Xbox
+    }
+}
+
+/// `minecraftProfile{id, name}` inside an accounts.json entry.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct LunarProfileRef {
+    /// 32 hex (normalised on read).
+    pub id: String,
+    pub name: String,
+}
+
+/// The `Session(name, uuid, accessToken, "msa")` the game installs.
+#[derive(Clone, PartialEq, Eq)]
+pub struct LunarSession {
+    pub name: String,
+    /// Canonical dashed UUID.
+    pub uuid: String,
+    pub access_token: String,
+    pub session_type: String,
+}
+
+impl fmt::Debug for LunarSession {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LunarSession")
+            .field("name", &self.name)
+            .field("uuid", &self.uuid)
+            .field("access_token", &redacted_secret(self.access_token.len()))
+            .field("session_type", &self.session_type)
+            .finish()
+    }
+}
+
+/// One typed entry of the launcher-managed `settings/game/accounts.json`.
+#[derive(Clone, PartialEq, Eq)]
+pub struct LauncherAccount {
+    pub local_id: String,
+    pub username: String,
+    pub access_token: String,
+    pub access_token_expires_at: Option<String>,
+    pub refresh_token: String,
+    pub remote_id: Option<String>,
+    pub account_type: AccountType,
+    pub profile: Option<LunarProfileRef>,
+    pub avatar: Option<String>,
+    pub eligible_for_migration: bool,
+    pub has_multiple_profiles: bool,
+    pub legacy: bool,
+    pub persistent: bool,
+    /// Kept verbatim (the product spells it `userProperites`).
+    pub user_properties: Value,
+}
+
+impl fmt::Debug for LauncherAccount {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LauncherAccount")
+            .field("local_id", &self.local_id)
+            .field("username", &self.username)
+            .field("access_token", &redacted_secret(self.access_token.len()))
+            .field("access_token_expires_at", &self.access_token_expires_at)
+            .field("refresh_token", &redacted_secret(self.refresh_token.len()))
+            .field("remote_id", &self.remote_id)
+            .field("account_type", &self.account_type)
+            .field("profile", &self.profile)
+            .field("avatar", &self.avatar)
+            .field("eligible_for_migration", &self.eligible_for_migration)
+            .field("has_multiple_profiles", &self.has_multiple_profiles)
+            .field("legacy", &self.legacy)
+            .field("persistent", &self.persistent)
+            .field("user_properties", &self.user_properties)
+            .finish()
+    }
+}
+
+impl LauncherAccount {
+    /// Reads one entry. `local_id` is the accounts-map key (authoritative).
+    pub fn from_value(local_id: &str, value: &Value) -> Result<Self, LunarError> {
+        let object = value.as_object().ok_or_else(|| {
+            LunarError::Invalid(format!("Lunar account {local_id} is not a JSON object"))
+        })?;
+        let text = |name: &str| -> Option<String> {
+            object
+                .get(name)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_string)
+        };
+        let account_type = match text("type") {
+            Some(raw) => AccountType::parse(&raw).ok_or_else(|| {
+                LunarError::Invalid(format!("Lunar account {local_id} has unknown type {raw:?}"))
+            })?,
+            None => AccountType::Xbox,
+        };
+        let profile = object.get("minecraftProfile").and_then(|profile| {
+            profile.as_object().map(|profile| LunarProfileRef {
+                id: normalize_uuid(
+                    profile.get("id").and_then(Value::as_str).unwrap_or(""),
+                ),
+                name: profile
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    .to_string(),
+            })
+        });
+        let remote_id = match object.get("remoteId") {
+            Some(Value::String(value)) if !value.is_empty() => Some(value.clone()),
+            Some(Value::Number(number)) => Some(number.to_string()),
+            _ => None,
+        };
+        let user_properties = object
+            .get("userProperites")
+            .or_else(|| object.get("userProperties"))
+            .cloned()
+            .unwrap_or_else(|| Value::Array(Vec::new()));
+        Ok(Self {
+            local_id: local_id.to_string(),
+            username: text("username").unwrap_or_default(),
+            access_token: text("accessToken").unwrap_or_default(),
+            access_token_expires_at: text("accessTokenExpiresAt"),
+            refresh_token: text("refreshToken").unwrap_or_default(),
+            remote_id,
+            account_type,
+            profile,
+            avatar: text("avatar"),
+            eligible_for_migration: object
+                .get("eligibleForMigration")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            has_multiple_profiles: object
+                .get("hasMultipleProfiles")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            legacy: object.get("legacy").and_then(Value::as_bool).unwrap_or(false),
+            persistent: object.get("persistent").and_then(Value::as_bool).unwrap_or(true),
+            user_properties,
+        })
+    }
+
+    /// The fields the product writes back for this entry.
+    pub fn to_value(&self) -> Value {
+        let mut object = Map::new();
+        object.insert("accessToken".to_string(), Value::String(self.access_token.clone()));
+        if let Some(expires) = &self.access_token_expires_at {
+            object.insert("accessTokenExpiresAt".to_string(), Value::String(expires.clone()));
+        }
+        if let Some(avatar) = &self.avatar {
+            object.insert("avatar".to_string(), Value::String(avatar.clone()));
+        }
+        object.insert(
+            "eligibleForMigration".to_string(),
+            Value::Bool(self.eligible_for_migration),
+        );
+        object.insert(
+            "hasMultipleProfiles".to_string(),
+            Value::Bool(self.has_multiple_profiles),
+        );
+        object.insert("legacy".to_string(), Value::Bool(self.legacy));
+        object.insert("persistent".to_string(), Value::Bool(self.persistent));
+        object.insert("userProperites".to_string(), self.user_properties.clone());
+        object.insert("localId".to_string(), Value::String(self.local_id.clone()));
+        if let Some(profile) = &self.profile {
+            object.insert(
+                "minecraftProfile".to_string(),
+                serde_json::json!({ "id": profile.id, "name": profile.name }),
+            );
+        }
+        object.insert("refreshToken".to_string(), Value::String(self.refresh_token.clone()));
+        if let Some(remote) = &self.remote_id {
+            object.insert("remoteId".to_string(), Value::String(remote.clone()));
+        }
+        object.insert(
+            "type".to_string(),
+            Value::String(self.account_type.as_lunar_str().to_string()),
+        );
+        let username = if self.username.is_empty() {
+            self.profile.as_ref().map(|profile| profile.name.clone()).unwrap_or_default()
+        } else {
+            self.username.clone()
+        };
+        object.insert("username".to_string(), Value::String(username));
+        Value::Object(object)
+    }
+
+    /// `iat` of the access token, when it is a readable JWT.
+    pub fn iat(&self) -> Option<u64> {
+        token_claims(&self.access_token).and_then(|claims| claims.iat)
+    }
+
+    /// True when the access token claims to have been issued after `now` by more
+    /// than 14 days (the client calls such an account invalid).
+    pub fn has_future_iat(&self, now: u64) -> bool {
+        self.iat().map(|iat| iat > now.saturating_add(MAX_FUTURE_IAT_SECS)).unwrap_or(false)
+    }
+
+    /// Structural checks + the 14-day future-issue rule.
+    pub fn validate(&self, now: u64) -> Result<(), LunarError> {
+        let invalid = |reason: &str| {
+            LunarError::Invalid(format!(
+                "Account [{}] was invalid (2): {reason}",
+                self.profile.as_ref().map(|p| p.name.as_str()).unwrap_or(&self.local_id)
+            ))
+        };
+        if self.access_token.len() > MAX_ACCESS_TOKEN_BYTES {
+            return Err(invalid("access token is too long"));
+        }
+        if !self.access_token.is_empty()
+            && self.access_token.chars().any(|c| c.is_whitespace() || c.is_control())
+        {
+            return Err(invalid("access token has whitespace or control characters"));
+        }
+        if self.refresh_token.len() > MAX_REFRESH_TOKEN_BYTES {
+            return Err(invalid("refresh token is too long"));
+        }
+        if let Some(profile) = &self.profile {
+            if profile.id.len() != 32 || !profile.id.chars().all(|c| c.is_ascii_hexdigit()) {
+                return Err(invalid("minecraftProfile.id is not a 32-hex UUID"));
+            }
+        } else {
+            return Err(invalid("no minecraftProfile"));
+        }
+        if self.access_token.is_empty() && self.refresh_token.is_empty() {
+            return Err(invalid("no access token or refresh token"));
+        }
+        if self.has_future_iat(now) {
+            return Err(invalid("access token was issued more than 14 days in the future"));
+        }
+        Ok(())
+    }
+
+    /// The live session this account installs (`Session(..., "msa")`).
+    pub fn session(&self) -> Result<LunarSession, LunarError> {
+        let profile = self
+            .profile
+            .as_ref()
+            .ok_or_else(|| LunarError::Invalid("account has no minecraftProfile".to_string()))?;
+        let uuid = canonical_uuid(&profile.id)
+            .map_err(|error| LunarError::Invalid(error.to_string()))?;
+        let name = if profile.name.is_empty() { self.username.clone() } else { profile.name.clone() };
+        Ok(LunarSession {
+            name,
+            uuid,
+            access_token: self.access_token.clone(),
+            session_type: SESSION_TYPE_MSA.to_string(),
+        })
+    }
+
+    pub fn expiry_unix(&self) -> Option<u64> {
+        self.access_token_expires_at.as_deref().and_then(parse_iso8601)
+    }
+}
+
+/// Typed view of the launcher-managed `settings/game/accounts.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct LauncherAccounts {
+    pub mojang_client_token: Option<String>,
+    pub active_account_local_id: Option<String>,
+    pub accounts: std::collections::BTreeMap<String, LauncherAccount>,
+}
+
+/// What [`LauncherAccounts::cleanup`] removed, by local id.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct LauncherCleanup {
+    pub removed_non_xbox: Vec<String>,
+    pub removed_invalid: Vec<String>,
+    pub removed_duplicates: Vec<String>,
+    /// Accounts left after cleanup.
+    pub remaining: usize,
+}
+
+impl LauncherAccounts {
+    pub fn load(path: impl Into<PathBuf>) -> Result<Self, LunarError> {
+        let path = path.into();
+        let metadata = fs::metadata(&path).map_err(|source| LunarError::Io {
+            path: path.clone(),
+            source,
+        })?;
+        if metadata.len() > MAX_STORE_BYTES as u64 {
+            return Err(LunarError::Parse {
+                path,
+                message: format!("file is larger than {MAX_STORE_BYTES} bytes"),
+            });
+        }
+        let text = fs::read_to_string(&path).map_err(|source| LunarError::Io {
+            path: path.clone(),
+            source,
+        })?;
+        let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+        let root: Value = serde_json::from_str(text).map_err(|error| LunarError::Parse {
+            path: path.clone(),
+            message: error.to_string(),
+        })?;
+        Self::from_value(&root)
+    }
+
+    pub fn from_value(root: &Value) -> Result<Self, LunarError> {
+        check_root(Path::new("accounts.json"), root)?;
+        let object = root.as_object().expect("root checked");
+        let mut accounts = std::collections::BTreeMap::new();
+        if let Some(entries) = object.get("accounts").and_then(Value::as_object) {
+            for (local_id, entry) in entries {
+                let account = LauncherAccount::from_value(local_id, entry)?;
+                accounts.insert(local_id.clone(), account);
+            }
+        }
+        Ok(Self {
+            mojang_client_token: object
+                .get("mojangClientToken")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            active_account_local_id: object
+                .get("activeAccountLocalId")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            accounts,
+        })
+    }
+
+    pub fn to_value(&self) -> Value {
+        let mut root = Map::new();
+        if let Some(token) = &self.mojang_client_token {
+            root.insert("mojangClientToken".to_string(), Value::String(token.clone()));
+        }
+        if let Some(active) = &self.active_account_local_id {
+            root.insert("activeAccountLocalId".to_string(), Value::String(active.clone()));
+        }
+        let mut accounts = Map::new();
+        for (local_id, account) in &self.accounts {
+            accounts.insert(local_id.clone(), account.to_value());
+        }
+        root.insert("accounts".to_string(), Value::Object(accounts));
+        Value::Object(root)
+    }
+
+    pub fn save(&self, path: &Path) -> Result<(), LunarError> {
+        write_json_with_backup(path, &self.to_value())
+    }
+
+    pub fn active(&self) -> Option<&LauncherAccount> {
+        self.active_account_local_id
+            .as_ref()
+            .and_then(|id| self.accounts.get(id))
+    }
+
+    pub fn set_active(&mut self, local_id: &str) -> Result<(), LunarError> {
+        if !self.accounts.contains_key(local_id) {
+            return Err(LunarError::NotFound(local_id.to_string()));
+        }
+        self.active_account_local_id = Some(local_id.to_string());
+        Ok(())
+    }
+
+    /// Mirrors the client's load-time cleanup: drop every non-Xbox account,
+    /// drop entries that fail validation (including a token issued >14 days in
+    /// the future), collapse duplicate profile ids, and clear a dangling active id.
+    pub fn cleanup(&mut self, now: u64) -> LauncherCleanup {
+        let mut report = LauncherCleanup::default();
+        let non_xbox: Vec<String> = self
+            .accounts
+            .iter()
+            .filter(|(_, account)| !account.account_type.is_xbox())
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in non_xbox {
+            self.accounts.remove(&id);
+            report.removed_non_xbox.push(id);
+        }
+        let invalid: Vec<String> = self
+            .accounts
+            .iter()
+            .filter(|(_, account)| account.validate(now).is_err())
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in invalid {
+            self.accounts.remove(&id);
+            report.removed_invalid.push(id);
+        }
+        let mut seen: std::collections::HashMap<String, Vec<String>> =
+            std::collections::HashMap::new();
+        for (id, account) in &self.accounts {
+            let key = account
+                .profile
+                .as_ref()
+                .map(|profile| profile.id.clone())
+                .unwrap_or_default();
+            seen.entry(key).or_default().push(id.clone());
+        }
+        let active = self.active_account_local_id.clone();
+        let mut duplicates = Vec::new();
+        for (_, ids) in seen {
+            if ids.len() < 2 {
+                continue;
+            }
+            // Keep the active account when it is in the group; otherwise the
+            // entry with the latest token expiry (then the smallest local id).
+            let keeper = active
+                .as_ref()
+                .and_then(|active| ids.iter().find(|id| *id == active).cloned())
+                .unwrap_or_else(|| {
+                    let mut best = ids[0].clone();
+                    let mut best_expiry =
+                        self.accounts.get(&best).and_then(LauncherAccount::expiry_unix).unwrap_or(0);
+                    for id in &ids[1..] {
+                        let expiry = self
+                            .accounts
+                            .get(id)
+                            .and_then(LauncherAccount::expiry_unix)
+                            .unwrap_or(0);
+                        if expiry > best_expiry || (expiry == best_expiry && id < &best) {
+                            best = id.clone();
+                            best_expiry = expiry;
+                        }
+                    }
+                    best
+                });
+            duplicates.extend(ids.into_iter().filter(|id| *id != keeper));
+        }
+        duplicates.sort();
+        for id in duplicates {
+            self.accounts.remove(&id);
+            report.removed_duplicates.push(id);
+        }
+        if let Some(active) = &self.active_account_local_id {
+            if !self.accounts.contains_key(active) {
+                self.active_account_local_id = None;
+            }
+        }
+        report.remaining = self.accounts.len();
+        report
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2144,5 +2610,163 @@ mod tests {
             import.warnings.len()
         );
         assert!(import.accounts.iter().all(|account| is_uuid_hex(&account.uuid)));
+    }
+
+    // -----------------------------------------------------------------------
+    // Typed launcher accounts schema
+    // -----------------------------------------------------------------------
+
+    fn launcher_root(now: u64) -> Value {
+        let fresh = fake_jwt_claims(json!({ "iat": now - 60, "exp": now + 3600 }));
+        let future = fake_jwt_claims(json!({ "iat": now + MAX_FUTURE_IAT_SECS + 1, "exp": now + 3600 }));
+        json!({
+            "mojangClientToken": "legacy-client-token",
+            "activeAccountLocalId": "xbox-1",
+            "unknownTopLevel": { "keep": true },
+            "accounts": {
+                "xbox-1": {
+                    "accessToken": fresh,
+                    "accessTokenExpiresAt": "2026-12-17T22:04:26.002Z",
+                    "avatar": "https://example/avatar.png",
+                    "eligibleForMigration": true,
+                    "hasMultipleProfiles": false,
+                    "legacy": false,
+                    "persistent": true,
+                    "userProperites": [],
+                    "localId": "xbox-1",
+                    "minecraftProfile": { "id": "A125A790-4A34-4C52-BE4E-F104E3EA6D6E", "name": "Alpha" },
+                    "refreshToken": "M.C_refresh_1",
+                    "remoteId": "1111111111111111",
+                    "type": "Xbox",
+                    "username": "Alpha"
+                },
+                "mojang-1": {
+                    "accessToken": fresh,
+                    "localId": "mojang-1",
+                    "minecraftProfile": { "id": "bbbb0000000000000000000000000002", "name": "Legacy" },
+                    "type": "Mojang",
+                    "username": "Legacy"
+                },
+                "future-1": {
+                    "accessToken": future,
+                    "localId": "future-1",
+                    "minecraftProfile": { "id": "cccc0000000000000000000000000003", "name": "Future" },
+                    "type": "Xbox",
+                    "username": "Future"
+                },
+                "duplicate-1": {
+                    "accessToken": fresh,
+                    "localId": "duplicate-1",
+                    "minecraftProfile": { "id": "a125a7904a344c52be4ef104e3ea6d6e", "name": "Alpha2" },
+                    "type": "Xbox",
+                    "username": "Alpha2"
+                }
+            }
+        })
+    }
+
+    #[test]
+    fn launcher_accounts_round_trip() {
+        let now = 1_800_000_000;
+        let root = launcher_root(now);
+        let accounts = LauncherAccounts::from_value(&root).unwrap();
+        assert_eq!(accounts.accounts.len(), 4);
+        let alpha = &accounts.accounts["xbox-1"];
+        assert_eq!(alpha.account_type, AccountType::Xbox);
+        assert_eq!(alpha.profile.as_ref().unwrap().id, "a125a7904a344c52be4ef104e3ea6d6e");
+        assert_eq!(alpha.remote_id.as_deref(), Some("1111111111111111"));
+        assert_eq!(alpha.username, "Alpha");
+        assert_eq!(accounts.active().unwrap().username, "Alpha");
+
+        // Serialise, reparse: the typed view is stable.
+        let value = accounts.to_value();
+        let again = LauncherAccounts::from_value(&value).unwrap();
+        assert_eq!(again, accounts);
+        // The product's typo'd field survives a round trip.
+        assert!(value["accounts"]["xbox-1"].get("userProperites").is_some());
+    }
+
+    #[test]
+    fn cleanup_drops_non_xbox_invalid_and_duplicates() {
+        let now = 1_800_000_000;
+        let mut accounts = LauncherAccounts::from_value(&launcher_root(now)).unwrap();
+        let report = accounts.cleanup(now);
+        assert_eq!(report.removed_non_xbox, vec!["mojang-1".to_string()]);
+        assert!(report.removed_invalid.contains(&"future-1".to_string()));
+        assert_eq!(report.removed_duplicates.len(), 1);
+        assert_eq!(accounts.accounts.len(), 1);
+        assert_eq!(report.remaining, 1);
+        assert!(accounts.accounts.contains_key("xbox-1"));
+        assert_eq!(accounts.active_account_local_id.as_deref(), Some("xbox-1"));
+        // A second pass has nothing left to do.
+        let report = accounts.cleanup(now);
+        assert!(report.removed_non_xbox.is_empty());
+        assert!(report.removed_invalid.is_empty());
+        assert!(report.removed_duplicates.is_empty());
+    }
+
+    #[test]
+    fn dangling_active_id_is_cleared() {
+        let now = 1_800_000_000;
+        let mut root = launcher_root(now);
+        root["activeAccountLocalId"] = json!("gone");
+        let mut accounts = LauncherAccounts::from_value(&root).unwrap();
+        accounts.cleanup(now);
+        assert_eq!(accounts.active_account_local_id, None);
+    }
+
+    #[test]
+    fn session_install_is_msa_with_dashed_uuid() {
+        let now = 1_800_000_000;
+        let accounts = LauncherAccounts::from_value(&launcher_root(now)).unwrap();
+        let session = accounts.accounts["xbox-1"].session().unwrap();
+        assert_eq!(session.name, "Alpha");
+        assert_eq!(session.uuid, "a125a790-4a34-4c52-be4e-f104e3ea6d6e");
+        assert_eq!(session.session_type, SESSION_TYPE_MSA);
+        assert_eq!(session.session_type, "msa");
+        // Debug never prints the token.
+        let debug = format!("{session:?}");
+        assert!(!debug.contains(&session.access_token), "{debug}");
+    }
+
+    #[test]
+    fn launcher_schema_rejects_hostile_input() {
+        for bad in [
+            json!(null),
+            json!([]),
+            json!({ "accounts": [] }),
+            json!({ "accounts": { "a": 7 } }),
+            json!({ "accounts": { "a": { "type": "Wat" } } }),
+        ] {
+            assert!(LauncherAccounts::from_value(&bad).is_err(), "{bad}");
+        }
+        // A token with control characters or an oversized value fails validation.
+        let now = 1_800_000_000;
+        let mut accounts = LauncherAccounts::from_value(&launcher_root(now)).unwrap();
+        let entry = accounts.accounts.get_mut("xbox-1").unwrap();
+        entry.access_token = "bad token".to_string();
+        assert!(entry.validate(now).is_err());
+        entry.access_token = "a".repeat(MAX_ACCESS_TOKEN_BYTES + 1);
+        assert!(entry.validate(now).is_err());
+        // A missing profile is invalid.
+        entry.access_token = "token".to_string();
+        entry.profile = None;
+        assert!(entry.validate(now).is_err());
+    }
+
+    #[test]
+    fn launcher_accounts_load_and_save() {
+        let now = 1_800_000_000;
+        let dir = TempDir::new("launcher");
+        let path = dir.path().join("settings").join("game").join("accounts.json");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, serde_json::to_string_pretty(&launcher_root(now)).unwrap()).unwrap();
+        let mut accounts = LauncherAccounts::load(&path).unwrap();
+        accounts.cleanup(now);
+        accounts.save(&path).unwrap();
+        let reloaded = LauncherAccounts::load(&path).unwrap();
+        assert_eq!(reloaded, accounts);
+        // A backup of the launcher file is kept, like the dynamic store.
+        assert!(path.with_file_name("accounts.json.ojbs.bak").exists());
     }
 }
