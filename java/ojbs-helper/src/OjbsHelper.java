@@ -23,6 +23,18 @@ import java.nio.IntBuffer;
  *   public static int frameCount;                     static field I
  *   public static boolean hudEnabled;                 static field Z
  *
+ * Mod menu model (pushed by the agent, edit ring drained back; formats on MOD_ROW_FIELDS /
+ * OPTION_SPEC_FIELDS):
+ *   public static void setModTable(String[])             descriptor ([Ljava/lang/String;)V
+ *   public static String[] getModTable()                 descriptor ()[Ljava/lang/String;
+ *   public static void setOptionSpec(String, String[])   descriptor (Ljava/lang/String;[Ljava/lang/String;)V
+ *   public static String[] getOptionSpec(String)         descriptor (Ljava/lang/String;)[Ljava/lang/String;
+ *   public static void addModEdit(String, String, String) descriptor (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+ *   public static String[] getModEdits()                 descriptor ()[Ljava/lang/String;
+ *   public static void clearModEdits()                   descriptor ()V
+ *   public static void setProfileName(String)            descriptor (Ljava/lang/String;)V
+ *   public static boolean getSetting(int) / setSetting(int, boolean)
+ *
  * Apollo HUD data (server-pushed via reflection): setCooldown / removeCooldown /
  * clearCooldowns, setNotification / clearNotifications, setTitle / clearTitle,
  * setBeam / clearBeams, setBorder / clearBorders, setTeamMembers, plus matching getters.
@@ -197,6 +209,415 @@ public final class OjbsHelper {
 
     public static String getCosmeticsPanel() {
         return cosmeticsPanel;
+    }
+
+    // ---- Mod menu model ------------------------------------------------------------------
+    // The helper has no handle on the Rust registry, so the menu model is pushed in from the
+    // agent: mod rows, per-mod option specs and the pending edit list Rust drains later.
+    // Every store is bounded and every setter is null-safe; OjbsScreen only reads snapshots.
+
+    /** Maximum mod rows accepted by {@link #setModTable(String[])}. */
+    public static final int MAX_MODS = 64;
+    /** Maximum option specs accepted per mod by {@link #setOptionSpec(String, String[])}. */
+    public static final int MAX_OPTION_SPECS = 256;
+    /** Maximum pending edits kept by {@link #addModEdit(String, String, String)}. */
+    public static final int MAX_MOD_EDITS = 64;
+
+    private static final int MAX_MENU_ID_LENGTH = 32;
+    private static final int MAX_MENU_NAME_LENGTH = 48;
+    private static final int MAX_MENU_VALUE_LENGTH = 64;
+    /** Mod row: {@code id|name|enabled|category|optionCount|keybind}. */
+    public static final int MOD_ROW_FIELDS = 6;
+    /**
+     * Option spec: {@code key|type|value|default|min|max|label}.
+     * <ul>
+     *   <li>{@code boolean}: value {@code true|false}, min/max ignored.</li>
+     *   <li>{@code int}: value in min..max, step 1.</li>
+     *   <li>{@code float}: value in min..max, step {@code (max-min)/100} floored at 0.01.</li>
+     *   <li>{@code enum}: value is the selected choice, default is the comma-separated
+     *       choice list, min/max are the first/last choice indexes.</li>
+     * </ul>
+     */
+    public static final int OPTION_SPEC_FIELDS = 7;
+
+    private static final Object MENU_LOCK = new Object();
+    private static volatile String[] modTable = defaultModTable();
+    private static volatile int modTableRevision = 1;
+    private static final String[] optionModIds = new String[MAX_MODS];
+    private static final String[][] optionSpecs = new String[MAX_MODS][];
+    private static volatile int optionRevision = 1;
+    private static final String[] modEdits = new String[MAX_MOD_EDITS];
+    private static volatile int modEditCount;
+
+    /** Profile name shown in the menu header; blank falls back to "Default". */
+    private static volatile String profileName = "Default";
+
+    // Menu settings flipped from the Settings tab (index order matches getSettingLabel).
+    public static boolean settingCompactRows;
+    public static boolean settingShowCounts = true;
+    public static boolean settingShowBadges = true;
+    public static boolean settingFooterHints = true;
+
+    /** Replaces the mod table. Rows are {@code id|name|enabled|category|optionCount|keybind};
+     *  malformed rows are dropped, at most {@link #MAX_MODS} are kept, and an empty result
+     *  restores the built-in 23-mod default. Never throws. */
+    public static void setModTable(String[] rows) {
+        String[] clean = new String[MAX_MODS];
+        int n = 0;
+        if (rows != null) {
+            for (int i = 0; i < rows.length && n < MAX_MODS; i++) {
+                String row = sanitizeModRow(rows[i]);
+                if (row != null) {
+                    clean[n++] = row;
+                }
+            }
+        }
+        if (n == 0) {
+            String[] defaults = defaultModTable();
+            for (int i = 0; i < defaults.length && n < MAX_MODS; i++) {
+                clean[n++] = defaults[i];
+            }
+        }
+        String[] snapshot = new String[n];
+        System.arraycopy(clean, 0, snapshot, 0, n);
+        synchronized (MENU_LOCK) {
+            modTable = snapshot;
+            modTableRevision++;
+        }
+    }
+
+    /** Copy of the current mod table (never null, never the internal array). */
+    public static String[] getModTable() {
+        String[] table = modTable;
+        String[] copy = new String[table.length];
+        System.arraycopy(table, 0, copy, 0, table.length);
+        return copy;
+    }
+
+    /** Bumped on every {@link #setModTable(String[])} so the screen can reparse lazily. */
+    public static int getModTableRevision() {
+        return modTableRevision;
+    }
+
+    /** Stores one mod's option specs (capped at {@link #MAX_OPTION_SPECS}); null clears it. */
+    public static void setOptionSpec(String modId, String[] specs) {
+        String id = sanitizeId(modId);
+        if (id == null) {
+            return;
+        }
+        String[] clean = null;
+        if (specs != null) {
+            String[] tmp = new String[Math.min(specs.length, MAX_OPTION_SPECS)];
+            int n = 0;
+            for (int i = 0; i < specs.length && n < tmp.length; i++) {
+                String spec = sanitizeOptionSpec(specs[i]);
+                if (spec != null) {
+                    tmp[n++] = spec;
+                }
+            }
+            clean = new String[n];
+            System.arraycopy(tmp, 0, clean, 0, n);
+        }
+        synchronized (MENU_LOCK) {
+            int slot = indexOfModLocked(id);
+            if (slot < 0) {
+                slot = firstFreeOptionSlotLocked();
+                if (slot < 0) {
+                    return;
+                }
+                optionModIds[slot] = id;
+            }
+            optionSpecs[slot] = clean;
+            optionRevision++;
+        }
+    }
+
+    /** Copy of one mod's option specs; falls back to the 4 generic defaults. Never null. */
+    public static String[] getOptionSpec(String modId) {
+        String id = sanitizeId(modId);
+        if (id != null) {
+            synchronized (MENU_LOCK) {
+                int slot = indexOfModLocked(id);
+                if (slot >= 0 && optionSpecs[slot] != null) {
+                    String[] spec = optionSpecs[slot];
+                    String[] copy = new String[spec.length];
+                    System.arraycopy(spec, 0, copy, 0, spec.length);
+                    return copy;
+                }
+            }
+        }
+        return defaultOptionSpec();
+    }
+
+    /** Bumped on every {@link #setOptionSpec(String, String[])}. */
+    public static int getOptionRevision() {
+        return optionRevision;
+    }
+
+    /**
+     * Records one pending edit as {@code id|key|value}. Repeating the same id+key replaces the
+     * earlier value in place; when the 64-entry ring is full the oldest entry is dropped.
+     * Null or blank parts are ignored. Never throws.
+     */
+    public static void addModEdit(String modId, String key, String value) {
+        String id = sanitizeId(modId);
+        String k = sanitizeId(key);
+        String v = sanitizeValue(value);
+        if (id == null || k == null || v == null) {
+            return;
+        }
+        String entry = id + "|" + k + "|" + v;
+        String prefix = id + "|" + k + "|";
+        synchronized (MENU_LOCK) {
+            for (int i = 0; i < modEditCount; i++) {
+                if (modEdits[i] != null && modEdits[i].startsWith(prefix)) {
+                    modEdits[i] = entry;
+                    return;
+                }
+            }
+            if (modEditCount >= MAX_MOD_EDITS) {
+                System.arraycopy(modEdits, 1, modEdits, 0, MAX_MOD_EDITS - 1);
+                modEditCount = MAX_MOD_EDITS - 1;
+            }
+            modEdits[modEditCount++] = entry;
+        }
+    }
+
+    /** Snapshot of the pending edits, entry 0 oldest; Rust drains and then clears them. */
+    public static String[] getModEdits() {
+        synchronized (MENU_LOCK) {
+            String[] copy = new String[modEditCount];
+            System.arraycopy(modEdits, 0, copy, 0, modEditCount);
+            return copy;
+        }
+    }
+
+    public static int getModEditCount() {
+        return modEditCount;
+    }
+
+    public static void clearModEdits() {
+        synchronized (MENU_LOCK) {
+            for (int i = 0; i < MAX_MOD_EDITS; i++) {
+                modEdits[i] = null;
+            }
+            modEditCount = 0;
+        }
+    }
+
+    /** Header profile name, capped at 32 chars; blank becomes "Default". Never throws. */
+    public static void setProfileName(String name) {
+        String clean = cleanLine(name, MAX_MENU_ID_LENGTH);
+        profileName = clean == null ? "Default" : clean;
+    }
+
+    public static String getProfileName() {
+        return profileName;
+    }
+
+    // ---- Mod menu settings ---------------------------------------------------------------
+
+    public static final int SETTING_COUNT = 4;
+
+    public static boolean getSetting(int index) {
+        switch (index) {
+            case 0: return settingCompactRows;
+            case 1: return settingShowCounts;
+            case 2: return settingShowBadges;
+            case 3: return settingFooterHints;
+            default: return false;
+        }
+    }
+
+    public static void setSetting(int index, boolean value) {
+        switch (index) {
+            case 0: settingCompactRows = value; break;
+            case 1: settingShowCounts = value; break;
+            case 2: settingShowBadges = value; break;
+            case 3: settingFooterHints = value; break;
+            default: break;
+        }
+    }
+
+    public static String getSettingLabel(int index) {
+        switch (index) {
+            case 0: return "Compact rows";
+            case 1: return "Show counts";
+            case 2: return "Show badges";
+            case 3: return "Footer hints";
+            default: return "";
+        }
+    }
+
+    public static String getSettingHint(int index) {
+        switch (index) {
+            case 0: return "16 px rows instead of 20";
+            case 1: return "Option count on each mod row";
+            case 2: return "First-letter badge on each mod row";
+            case 3: return "Key hints in the footer";
+            default: return "";
+        }
+    }
+
+    // ---- Mod menu internals --------------------------------------------------------------
+
+    private static String[] defaultModTable() {
+        return new String[] {
+            "fps|FPS|true|HUD|3|",
+            "cps|CPS|true|HUD|3|",
+            "keystrokes|Keystrokes|true|HUD|4|",
+            "armorstatus|Armor Status|true|HUD|4|",
+            "potioneffects|Potion Effects|true|HUD|5|",
+            "coordinates|Coordinates|false|HUD|3|",
+            "directionhud|Direction HUD|false|HUD|2|",
+            "ping|Ping|true|HUD|3|",
+            "bossbar|Boss Bar|true|HUD|2|",
+            "chat|Chat|true|HUD|3|",
+            "scoreboard|Scoreboard|true|HUD|2|",
+            "tab|Tab List|true|HUD|2|",
+            "combocounter|Combo Counter|false|Combat|3|",
+            "attackindicator|Attack Indicator|true|Combat|4|",
+            "crosshair|Crosshair|true|Render|3|",
+            "hitbox|Hitbox|false|Render|3|",
+            "nametag|Nametags|true|Render|2|",
+            "zoom|Zoom|true|Render|3|C",
+            "freelook|Freelook|false|Render|3|V",
+            "waypoints|Waypoints|true|Server|3|",
+            "togglesneak|Toggle Sneak|false|Mechanic|2|",
+            "togglesprint|Toggle Sprint|false|Mechanic|2|",
+            "debugoverlay|Debug Overlay|false|Dev|2|"
+        };
+    }
+
+    private static String[] defaultOptionSpec() {
+        return new String[] {
+            "show|boolean|true|true|0|1|Show",
+            "scale|float|1.0|1.0|0.5|2.0|Scale",
+            "mode|enum|Normal|Normal,Compact,Minimal|0|2|Mode",
+            "offset|int|0|0|-50|50|Offset"
+        };
+    }
+
+    private static String sanitizeModRow(String row) {
+        if (row == null) {
+            return null;
+        }
+        String[] f = row.split("\\|", -1);
+        String id = sanitizeId(f.length > 0 ? f[0] : null);
+        if (id == null) {
+            return null;
+        }
+        String name = sanitizeDisplay(f.length > 1 ? f[1] : null, MAX_MENU_NAME_LENGTH);
+        if (name == null) {
+            name = id;
+        }
+        boolean enabled = f.length > 2 && "true".equalsIgnoreCase(f[2].trim());
+        String category = sanitizeDisplay(f.length > 3 ? f[3] : null, MAX_MENU_ID_LENGTH);
+        if (category == null) {
+            category = "Misc";
+        }
+        int count = 0;
+        if (f.length > 4) {
+            try {
+                count = Integer.parseInt(f[4].trim());
+            } catch (NumberFormatException ignored) {
+                count = 0;
+            }
+        }
+        if (count < 0) {
+            count = 0;
+        } else if (count > MAX_OPTION_SPECS) {
+            count = MAX_OPTION_SPECS;
+        }
+        String keybind = sanitizeDisplay(f.length > 5 ? f[5] : null, 12);
+        if (keybind == null) {
+            keybind = "";
+        }
+        return id + "|" + name + "|" + enabled + "|" + category + "|" + count + "|" + keybind;
+    }
+
+    private static String sanitizeOptionSpec(String spec) {
+        if (spec == null) {
+            return null;
+        }
+        String[] f = spec.split("\\|", -1);
+        String key = sanitizeId(f.length > 0 ? f[0] : null);
+        if (key == null) {
+            return null;
+        }
+        String type = f.length > 1 ? f[1].trim().toLowerCase(java.util.Locale.ROOT) : "boolean";
+        if (!"boolean".equals(type) && !"int".equals(type) && !"float".equals(type)
+                && !"enum".equals(type)) {
+            type = "boolean";
+        }
+        String value = sanitizeDisplay(f.length > 2 ? f[2] : null, MAX_MENU_VALUE_LENGTH);
+        if (value == null) {
+            value = "enum".equals(type) ? "Normal" : "0";
+        }
+        String def = sanitizeDisplay(f.length > 3 ? f[3] : null, MAX_MENU_VALUE_LENGTH);
+        if (def == null) {
+            def = value;
+        }
+        String min = sanitizeNumber(f.length > 4 ? f[4] : null, "0");
+        String max = sanitizeNumber(f.length > 5 ? f[5] : null, "1");
+        String label = sanitizeDisplay(f.length > 6 ? f[6] : null, MAX_MENU_NAME_LENGTH);
+        if (label == null) {
+            label = key;
+        }
+        return key + "|" + type + "|" + value + "|" + def + "|" + min + "|" + max + "|" + label;
+    }
+
+    private static String sanitizeNumber(String value, String fallback) {
+        if (value != null) {
+            String v = value.trim();
+            try {
+                double d = Double.parseDouble(v);
+                if (!Double.isNaN(d) && !Double.isInfinite(d)) {
+                    return v;
+                }
+            } catch (NumberFormatException ignored) {
+                // fall through to the fallback
+            }
+        }
+        return fallback;
+    }
+
+    private static String sanitizeId(String value) {
+        return sanitizeDisplay(value, MAX_MENU_ID_LENGTH);
+    }
+
+    private static String sanitizeValue(String value) {
+        return sanitizeDisplay(value, MAX_MENU_VALUE_LENGTH);
+    }
+
+    /** Trims, folds CR/LF/pipe to spaces and truncates; null when nothing is left. */
+    private static String sanitizeDisplay(String value, int maxLength) {
+        if (value == null) {
+            return null;
+        }
+        String clean = value.replace('\r', ' ').replace('\n', ' ').replace('|', ' ').trim();
+        if (clean.isEmpty()) {
+            return null;
+        }
+        return truncate(clean, maxLength);
+    }
+
+    private static int indexOfModLocked(String id) {
+        for (int i = 0; i < MAX_MODS; i++) {
+            if (id.equals(optionModIds[i])) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private static int firstFreeOptionSlotLocked() {
+        for (int i = 0; i < MAX_MODS; i++) {
+            if (optionModIds[i] == null) {
+                return i;
+            }
+        }
+        return -1;
     }
 
     // ---- Apollo HUD data: setters --------------------------------------------------------
