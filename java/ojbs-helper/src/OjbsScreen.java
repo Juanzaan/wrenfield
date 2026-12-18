@@ -304,6 +304,67 @@ public class OjbsScreen extends axu {
     private static final int MAX_EMOTE_NAME = 48;
     private static final int MAX_EMOTE_ID = 32;
 
+    // ---- cosmetics tab (research/78) -----------------------------------------------------
+    // Data source: the helper exposes no cosmetic-catalogue getter, so this tab parses the
+    // pushed appearance panel (OjbsHelper.getCosmeticsPanel()). The producer grammar
+    // (crates/ojbs-agent/src/appearance_display.rs) is:
+    //   #<id> <Name> [<category>] <kind> asset=ok|missing
+    // Optional trailing key=value fields are accepted when a future producer adds them:
+    //   owned=0|1 fav=0|1 equipped=0|1 new=0|1 animated=0|1 scalable=0|1
+    //   colors=<a,b> tags=<x,y> acquired=<epoch-ms>
+    // Outfits: "outfit <id> <name> [fav=0|1]". Every other line is a user header and only
+    // reaches the Raw sub-tab.
+    //
+    // Exact helper getters that would make this tab fully live (documented here because the
+    // bridge lives in OjbsHelper.java, which this file does not own):
+    //   OjbsHelper.getCosmeticCatalogue() -> String[] rows
+    //       "id|name|category|kind|asset|animated|scalable|colors|tags"
+    //   OjbsHelper.getCosmeticState()     -> String[] rows "id|owned|equipped|favorite|new"
+    //   OjbsHelper.getOutfitTable()       -> String[] rows "id|name|favorite"
+    // Equip / favourite / outfit actions already have a live path: the edit ring
+    // (OjbsHelper.addModEdit("cosmetics" or "outfits", <key>, <id>)).
+    private static final int COS_MAX_ITEMS = 256;
+    private static final int COS_MAX_LINES = 1024;
+    private static final int COS_MAX_CELLS = 64;
+    private static final int COS_MAX_CATEGORIES = 32;
+    private static final int COS_MAX_RAIL = COS_MAX_CATEGORIES * 2;
+    private static final int COS_MAX_TAGS = 44;
+    private static final int COS_MAX_COLOURS = 14;
+    private static final int COS_MAX_OUTFITS = 32;
+    private static final int COS_MAX_TOKENS = 8;
+    /** Virtual list flush budget: Lunar pushes at most 8 items per animation frame. */
+    private static final int COS_ITEMS_PER_FRAME = 8;
+    private static final int COS_OVERSCAN_ROWS = 2;
+    /** Lunar's Locker cell proportions (185x225, gap 10, 16 px scrollbar reserve). */
+    private static final int COS_CELL_W = 185;
+    private static final int COS_CELL_H = 225;
+    private static final int COS_CELL_GAP = 10;
+    private static final int COS_SCROLLBAR_RESERVE = 16;
+    private static final int COS_MODE_OWNED = 0;
+    private static final int COS_MODE_FILTER = 1;
+    private static final int COS_MODE_SEARCH = 2;
+    private static final String[] COS_MODE_LABELS = {"OWNED", "FILTER", "SEARCH"};
+    private static final int COS_SUB_ITEMS = 0;
+    private static final int COS_SUB_OUTFITS = 1;
+    private static final int COS_SUB_RAW = 2;
+    private static final String[] COS_SUB_LABELS = {"Items", "Outfits", "Raw"};
+    private static final int COS_SORT_COUNT = 6;
+    private static final String[] COS_SORT_LABELS = {
+        "Equipped first", "New first", "A-Z", "Z-A", "Acquired (recent)", "Acquired (oldest)"
+    };
+    /** Lunar's 9 top-level cosmetic tabs (research/78 section 3.1). */
+    private static final String[] COS_TOP_LEVEL = {
+        "CLOAK", "HEADWEAR", "PET", "COMPANION", "BODYWEAR_UI", "AURAS", "SUITS", "ITEM",
+        "DEV_COSMETICS"
+    };
+    private static final String[] COS_HEADWEAR_CHILDREN = {"hat", "bandana", "glasses", "mask"};
+    private static final String[] COS_BODYWEAR_CHILDREN = {
+        "backpack", "bodywear", "neckwear", "wings", "belts", "shoes", "wristwear", "shields"
+    };
+    private static final String[] COS_ITEM_CHILDREN = {
+        "sword", "pickaxe", "axe", "shovel", "hoe", "hand"
+    };
+
     // Corner radii, following Lunar's ModMenuWidget radii (research/52 section 3.7).
     private static final int RADIUS_PANEL = 4;
     private static final int RADIUS_CARD = 6;
@@ -724,6 +785,130 @@ public class OjbsScreen extends axu {
     private int wheelRowHi;
     private int lastMouseX;
     private int lastMouseY;
+
+    // ---- cosmetics tab (research/78) -----------------------------------------------------
+    // Parsed once per pushed panel; the getter returns the same String instance until the
+    // agent replaces it, so an identity compare is the cheap revision check.
+    private final String[] cosIds = new String[COS_MAX_ITEMS];
+    private final String[] cosNames = new String[COS_MAX_ITEMS];
+    private final String[] cosCategories = new String[COS_MAX_ITEMS];
+    private final String[] cosKinds = new String[COS_MAX_ITEMS];
+    private final String[] cosColors = new String[COS_MAX_ITEMS];
+    private final String[] cosTags = new String[COS_MAX_ITEMS];
+    private final boolean[] cosAssetOk = new boolean[COS_MAX_ITEMS];
+    private final boolean[] cosOwned = new boolean[COS_MAX_ITEMS];
+    private final boolean[] cosFavourite = new boolean[COS_MAX_ITEMS];
+    private final boolean[] cosEquipped = new boolean[COS_MAX_ITEMS];
+    private final boolean[] cosIsNew = new boolean[COS_MAX_ITEMS];
+    private final boolean[] cosAnimated = new boolean[COS_MAX_ITEMS];
+    private final boolean[] cosScalable = new boolean[COS_MAX_ITEMS];
+    private final long[] cosAcquired = new long[COS_MAX_ITEMS];
+    private int cosItemCount;
+    private String cosParsedRaw;
+    private boolean cosParsed;
+
+    private final int[] cosView = new int[COS_MAX_ITEMS];
+    private int cosViewCount;
+    private boolean cosViewDirty = true;
+    private int cosMode;
+    private int cosSort;
+    private int cosSubTab;
+    private String cosQuery = "";
+    private final String[] cosTokens = new String[COS_MAX_TOKENS];
+    private int cosTokenCount;
+    private boolean cosAnimatedOnly;
+    private boolean cosScalableOnly;
+    private String cosCategoryFilter = "";
+    private int cosColourFilter = -1;
+    private int cosTagFilter = -1;
+    private final String[] cosColourNames = new String[COS_MAX_COLOURS];
+    private int cosColourCount;
+    private final String[] cosTagNames = new String[COS_MAX_TAGS];
+    private int cosTagCount;
+    private int cosSelected = -1;
+    private int cosHover = -1;
+
+    private final String[] cosCatNames = new String[COS_MAX_CATEGORIES];
+    private int cosCatCount;
+    private final String[] cosRailLabels = new String[COS_MAX_RAIL];
+    private final String[] cosRailFilters = new String[COS_MAX_RAIL];
+    private final int[] cosRailDepth = new int[COS_MAX_RAIL];
+    private final int[] cosRailCount = new int[COS_MAX_RAIL];
+    private final int[] cosRailY = new int[COS_MAX_RAIL];
+    private int cosRailRows;
+    private int cosRailScroll;
+    private int cosRailTop = -1;
+    private int cosRailBottom = -1;
+    private int cosRailRowH = 12;
+
+    private int cosGridX;
+    private int cosGridY;
+    private int cosGridW;
+    private int cosGridH;
+    private int cosCellW;
+    private int cosCellH;
+    private int cosCols = 1;
+    private int cosRowsVisible;
+    private int cosRowCount;
+    private int cosGridScroll;
+    private final int[] cosCellIndex = new int[COS_MAX_CELLS];
+    private final int[] cosCellX = new int[COS_MAX_CELLS];
+    private final int[] cosCellY = new int[COS_MAX_CELLS];
+    private int cosCellCursor;
+    private int cosCellScroll = -1;
+    private int cosCellCols = -1;
+
+    private int cosDetailX;
+    private int cosDetailY;
+    private int cosDetailW;
+    private int cosDetailH;
+    private int cosPreviewX;
+    private int cosPreviewY;
+    private int cosPreviewW;
+    private int cosPreviewH;
+    private int cosEquipX;
+    private int cosEquipY;
+    private int cosEquipW;
+    private int cosEquipH;
+    private int cosFavX;
+    private int cosFavY;
+    private int cosFavW;
+    private int cosFavH;
+
+    private final int[] cosSubX = new int[3];
+    private final int[] cosSubW = new int[3];
+    private int cosSubY;
+    private final int[] cosModeX = new int[3];
+    private final int[] cosModeW = new int[3];
+    private int cosModeY;
+    private int cosSearchX;
+    private int cosSearchY;
+    private int cosSearchW;
+    private int cosSearchH;
+    private int cosSortX;
+    private int cosSortY;
+    private int cosSortW;
+    private int cosSortH;
+    private final int[] cosFilterX = new int[4];
+    private final int[] cosFilterW = new int[4];
+    private int cosFilterY;
+    private int cosToolbarBottom;
+
+    private final String[] cosOutfitIds = new String[COS_MAX_OUTFITS];
+    private final String[] cosOutfitNames = new String[COS_MAX_OUTFITS];
+    private final boolean[] cosOutfitFav = new boolean[COS_MAX_OUTFITS];
+    private int cosOutfitCount;
+    private int cosOutfitSelected;
+    private int cosOutfitScroll;
+    private int cosOutfitTop;
+    private int cosOutfitRowsVisible;
+    private int cosOutfitApplyX;
+    private int cosOutfitApplyY;
+    private int cosOutfitApplyW;
+    private int cosOutfitApplyH;
+    private int cosOutfitSaveX;
+    private int cosOutfitFavX;
+    private int cosOutfitBtnW;
 
     // ---- focus / hover -------------------------------------------------------------------
     private int focusArea;
@@ -1311,6 +1496,25 @@ public class OjbsScreen extends axu {
                         ring(emoteCellX[slot], emoteCellY[slot], emoteCellW, emoteCellH);
                     } else if (emoteGridTop >= 0 && emoteGridBottom > emoteGridTop) {
                         ring(contentX, emoteGridTop, contentW, emoteGridBottom - emoteGridTop);
+                    }
+                }
+                break;
+            case TAB_COSMETICS:
+                if (focusArea == AREA_SEARCH) {
+                    ring(cosSearchX, cosSearchY, cosSearchW, cosSearchH);
+                } else if (focusArea == AREA_DETAIL && cosDetailW > 0) {
+                    ring(cosDetailX, cosDetailY, cosDetailW, cosDetailH);
+                } else if (cosCellW > 0) {
+                    boolean ringed = false;
+                    for (int slot = 0; slot < COS_MAX_CELLS; slot++) {
+                        if (cosCellIndex[slot] == cosSelected) {
+                            ring(cosCellX[slot], cosCellY[slot], cosCellW, cosCellH);
+                            ringed = true;
+                            break;
+                        }
+                    }
+                    if (!ringed) {
+                        ring(cosGridX, cosGridY, cosGridW, cosGridH);
                     }
                 }
                 break;
@@ -2610,22 +2814,530 @@ public class OjbsScreen extends axu {
     // Cosmetics tab
     // ======================================================================================
 
+    /**
+     * Category rail: Lunar's 27-node tree collapsed to the top-level 9 plus the children that
+     * actually appear in the pushed data. Rows above {@link #cosRailRows} are scrolled.
+     */
     private void drawRailCosmetics() {
         int y = railY + PAD;
-        this.q.a("Sections", railX + PAD, y, TEXT_DIM);
-        y += 14;
-        roundRect(railX + PAD, y, railW - PAD * 2, 14, RADIUS_ROW, TAB_BG_SELECTED);
-        roundRect(railX + PAD, y, 2, 14, 1, ACCENT);
-        this.q.a("Appearance", railX + PAD + 6, y + 3, TEXT);
-        y += 18;
-        this.q.a(fit("pushed by Rust", railW - PAD * 2), railX + PAD, y, TEXT_DISABLED);
+        this.q.a("Categories", railX + PAD, y, TEXT_DIM);
+        y += 12;
+        String total = cosItemCount == 1 ? "1 cosmetic" : cosItemCount + " cosmetics";
+        this.q.a(fit(total, railW - PAD * 2), railX + PAD, y, TEXT_DISABLED);
+        y += 11;
+        boolean all = cosCategoryFilter.length() == 0;
+        if (all) {
+            roundRect(railX + PAD, y, railW - PAD * 2, cosRailRowH, RADIUS_ROW, TAB_BG_SELECTED);
+            roundRect(railX + PAD, y, 2, cosRailRowH, 1, ACCENT);
+        }
+        this.q.a(fit("All", railW - PAD * 2 - 22), railX + PAD + 6, y + 2, all ? TEXT : TEXT_DIM);
+        String allCount = String.valueOf(cosItemCount);
+        this.q.a(allCount, railX + railW - PAD - 2 - this.q.a(allCount), y + 2,
+                all ? TEXT : TEXT_DISABLED);
+        y += cosRailRowH + 2;
+        if (cosRailTop != y) {
+            cosRailTop = y;
+            cosRailBottom = railY + railH - PAD;
+        }
+        if (cosRailRows == 0) {
+            this.q.a(fit("no catalogue", railW - PAD * 2), railX + PAD, y + 2, TEXT_DISABLED);
+            return;
+        }
+        for (int i = 0; i < cosRailRows; i++) {
+            int ry = cosRailY[i];
+            if (ry < 0 || ry + cosRailRowH > cosRailBottom) {
+                continue;
+            }
+            boolean selected = cosRailFilters[i] != null
+                    && cosRailFilters[i].equalsIgnoreCase(cosCategoryFilter);
+            boolean hover = inRect(lastMouseX, lastMouseY, railX + PAD, ry,
+                    railW - PAD * 2, cosRailRowH);
+            if (selected || hover) {
+                roundRect(railX + PAD, ry, railW - PAD * 2, cosRailRowH, RADIUS_ROW,
+                        selected ? TAB_BG_SELECTED : ROW_HOVER);
+            }
+            if (selected) {
+                roundRect(railX + PAD, ry, 2, cosRailRowH, 1, ACCENT);
+            }
+            int indent = cosRailDepth[i] * 8;
+            String label = cosRailLabels[i] == null ? "-" : cosRailLabels[i];
+            String count = String.valueOf(cosRailCount[i]);
+            int right = railX + railW - PAD - 2;
+            int labelW = Math.max(1, right - (railX + PAD + 6 + indent) - this.q.a(count) - 4);
+            this.q.a(fit(label, labelW), railX + PAD + 6 + indent, ry + 2,
+                    selected ? TEXT : (cosRailDepth[i] == 0 ? TEXT_DIM : TEXT_DISABLED));
+            this.q.a(count, right - this.q.a(count), ry + 2,
+                    selected ? TEXT : TEXT_DISABLED);
+        }
+        drawScrollbar(railX + railW - 4, cosRailTop, 3,
+                Math.max(0, cosRailBottom - cosRailTop), cosRailRows,
+                Math.max(1, (cosRailBottom - cosRailTop) / cosRailRowH), cosRailScroll);
     }
 
     private void drawCosmeticsContent() {
         int x = contentX;
         int y = contentY;
         int w = contentW;
-        int bottom = contentY + contentH;
+        drawCosmeticSubtabs(x, y, w);
+        String raw = OjbsHelper.getCosmeticsPanel();
+        boolean empty = raw == null || raw.trim().isEmpty();
+        if (empty && cosItemCount == 0) {
+            this.q.a(fit("No appearance data yet (run with cosmetics=on)", w), x,
+                    cosToolbarBottom + 2, TEXT_DIM);
+            return;
+        }
+        if (cosSubTab == COS_SUB_RAW) {
+            drawCosmeticRaw(x, cosSubY + CHIP_H + 4, w);
+            return;
+        }
+        if (cosSubTab == COS_SUB_OUTFITS) {
+            drawCosmeticOutfits();
+            return;
+        }
+        drawCosmeticToolbar();
+        if (cosItemCount == 0) {
+            this.q.a(fit("Panel has no cosmetic lines - see Raw", Math.max(1, cosGridW)),
+                    cosGridX, cosGridY + 2, TEXT_DIM);
+            this.q.a(fit("Grammar: #id Name [category] kind asset=ok", Math.max(1, cosGridW)),
+                    cosGridX, cosGridY + 12, TEXT_DISABLED);
+            if (cosDetailW > 0) {
+                drawCosmeticDetail();
+            }
+            return;
+        }
+        drawCosmeticGrid();
+        if (cosDetailW > 0) {
+            drawCosmeticDetail();
+        }
+    }
+
+    private void drawCosmeticSubtabs(int x, int y, int w) {
+        for (int i = 0; i < COS_SUB_LABELS.length; i++) {
+            boolean on = i == cosSubTab;
+            boolean hover = inRect(lastMouseX, lastMouseY, cosSubX[i], cosSubY, cosSubW[i], CHIP_H);
+            roundRect(cosSubX[i], cosSubY, cosSubW[i], CHIP_H, RADIUS_CHIP,
+                    on ? CHIP_BG_ON : (hover ? ROW_HOVER : CHIP_BG));
+            if (on) {
+                fill(cosSubX[i] + 3, cosSubY + CHIP_H - 2, Math.max(1, cosSubW[i] - 6), 1, ACCENT);
+            }
+            String label = fit(COS_SUB_LABELS[i], cosSubW[i] - 8);
+            this.q.a(label, cosSubX[i] + (cosSubW[i] - this.q.a(label)) / 2, cosSubY + 3,
+                    on ? WHITE : TEXT_DIM);
+        }
+        String source = "panel";
+        int sw = this.q.a(source);
+        if (x + w - sw > cosSubX[2] + cosSubW[2] + 4) {
+            this.q.a(source, x + w - sw, cosSubY + 3, TEXT_DISABLED);
+        }
+    }
+
+    /** Mode chips, search field, sort button and the four filter chips. */
+    private void drawCosmeticToolbar() {
+        for (int i = 0; i < COS_MODE_LABELS.length; i++) {
+            boolean on = i == cosMode;
+            boolean hover = inRect(lastMouseX, lastMouseY, cosModeX[i], cosModeY, cosModeW[i], CHIP_H);
+            roundRect(cosModeX[i], cosModeY, cosModeW[i], CHIP_H, RADIUS_CHIP,
+                    on ? ACCENT_DARK : (hover ? ROW_HOVER : CHIP_BG));
+            if (on) {
+                roundedOutline(cosModeX[i], cosModeY, cosModeW[i], CHIP_H, RADIUS_CHIP, ACCENT);
+            }
+            String label = fit(COS_MODE_LABELS[i], cosModeW[i] - 6);
+            this.q.a(label, cosModeX[i] + (cosModeW[i] - this.q.a(label)) / 2, cosModeY + 3,
+                    on ? WHITE : TEXT_DIM);
+        }
+        roundRect(cosSearchX, cosSearchY, cosSearchW, cosSearchH, RADIUS_CHIP, FIELD_BG);
+        roundedOutline(cosSearchX, cosSearchY, cosSearchW, cosSearchH, RADIUS_CHIP,
+                focusArea == AREA_SEARCH ? ACCENT : PANEL_BORDER);
+        drawMagnifier(cosSearchX + 4, cosSearchY + (cosSearchH - 7) / 2,
+                focusArea == AREA_SEARCH ? ACCENT_LIGHT : TEXT_DIM);
+        String shown = cosQuery.length() == 0
+                ? "search name, category, #id..."
+                : cosQuery + ((tick / 10) % 2 == 0 ? "_" : "");
+        this.q.a(fit(shown, cosSearchW - 15), cosSearchX + 13,
+                cosSearchY + (cosSearchH - this.q.a) / 2 + 1,
+                cosQuery.length() == 0 ? TEXT_DISABLED : TEXT);
+
+        boolean sortHover = inRect(lastMouseX, lastMouseY, cosSortX, cosSortY, cosSortW, cosSortH);
+        roundRect(cosSortX, cosSortY, cosSortW, cosSortH, RADIUS_CHIP,
+                sortHover ? TAB_BG_SELECTED : TAB_BG);
+        drawSortGlyph(cosSortX + 3, cosSortY + 4, sortHover ? WHITE : TEXT_DIM);
+        String sort = COS_SORT_LABELS[cosSort];
+        this.q.a(fit(sort, cosSortW - 15), cosSortX + 13, cosSortY + 3, TEXT_DIM);
+
+        String[] labels = new String[4];
+        labels[0] = cosAnimatedOnly ? "Animated: on" : "Animated";
+        labels[1] = cosScalableOnly ? "Scalable: on" : "Scalable";
+        labels[2] = cosColourFilter >= 0 && cosColourFilter < cosColourCount
+                ? "Colour: " + cosColourNames[cosColourFilter] : "Colour: any";
+        labels[3] = cosTagFilter >= 0 && cosTagFilter < cosTagCount
+                ? "Tag: " + cosTagNames[cosTagFilter] : "Tag: any";
+        for (int i = 0; i < 4; i++) {
+            boolean on = (i == 0 && cosAnimatedOnly) || (i == 1 && cosScalableOnly)
+                    || (i == 2 && cosColourFilter >= 0) || (i == 3 && cosTagFilter >= 0);
+            boolean hover = inRect(lastMouseX, lastMouseY, cosFilterX[i], cosFilterY,
+                    cosFilterW[i], CHIP_H);
+            roundRect(cosFilterX[i], cosFilterY, cosFilterW[i], CHIP_H, RADIUS_CHIP,
+                    on ? CHIP_BG_ON : (hover ? ROW_HOVER : CHIP_BG));
+            String label = fit(labels[i], cosFilterW[i] - 6);
+            this.q.a(label, cosFilterX[i] + 3, cosFilterY + 3, on ? WHITE : TEXT_DIM);
+        }
+    }
+
+    private void drawCosmeticGrid() {
+        if (cosGridW <= 0 || cosGridH <= 0 || cosCellW <= 0 || cosCellH <= 0) {
+            return;
+        }
+        if (cosViewCount == 0) {
+            String empty = cosMode == COS_MODE_SEARCH && cosQuery.length() > 0
+                    ? "No matches" : "No cosmetics in this filter";
+            this.q.a(fit(empty, cosGridW), cosGridX + 2, cosGridY + 4, TEXT_DISABLED);
+        }
+        for (int slot = 0; slot < COS_MAX_CELLS; slot++) {
+            int index = cosCellIndex[slot];
+            if (index < 0 || index >= cosItemCount) {
+                continue;
+            }
+            int cx = cosCellX[slot];
+            int cy = cosCellY[slot];
+            // No scissor exists in this renderer: a partially visible cell is skipped rather
+            // than bleeding over the toolbar or the detail pane.
+            if (cx < cosGridX || cx + cosCellW > cosGridX + cosGridW) {
+                continue;
+            }
+            if (cy < cosGridY || cy + cosCellH > cosGridY + cosGridH) {
+                continue;
+            }
+            drawCosmeticCard(cx, cy, index);
+        }
+        drawScrollbar(cosGridX + cosGridW - 4, cosGridY, 3, cosGridH,
+                cosRowCount, Math.max(1, cosRowsVisible), cosGridScroll);
+    }
+
+    /** One 185x225-proportioned cell: glyph, name, category, #id, state badges. */
+    private void drawCosmeticCard(int x, int y, int index) {
+        int w = cosCellW;
+        int h = cosCellH;
+        boolean selected = index == cosSelected;
+        boolean hover = index == cosHover;
+        roundRectGradient(x, y, w, h, RADIUS_CARD, CARD_FILL_TOP, CARD_FILL_BOTTOM);
+        roundRect(x, y, w, h, RADIUS_CARD, CARD_OVERLAY);
+        if (selected || hover) {
+            roundRect(x, y, w, h, RADIUS_CARD, selected ? CARD_SELECTED : CARD_HOVER);
+        }
+        if (selected) {
+            roundedOutline(x, y, w, h, RADIUS_CARD, ACCENT);
+        }
+        int inset = w < 60 ? 2 : 5;
+        int iconSize = Math.min(w - inset * 2, Math.max(12, h / 2));
+        int iconX = x + (w - iconSize) / 2;
+        int iconY = y + inset + 2;
+        drawCosmeticGlyph(iconX, iconY, iconSize, cosCategories[index]);
+        // Equipped badge, top right.
+        if (cosEquipped[index]) {
+            int bw = this.q.a("EQ") + 4;
+            roundRect(x + w - bw - 3, y + 3, bw, 9, RADIUS_CHIP, ACCENT_DARK);
+            this.q.a("EQ", x + w - bw - 1, y + 4, WHITE);
+        }
+        // Favourite star, top left (always visible when set, hover-only otherwise).
+        if (cosFavourite[index] || hover) {
+            drawStar(x + 4, y + 3, 9, cosFavourite[index] ? 0xFFFFD24A : TEXT_DISABLED);
+        }
+        if (!cosOwned[index]) {
+            drawPadlock(x + 4, y + 16, 7, TEXT_DISABLED);
+        }
+        int textX = x + inset + 1;
+        int textW = w - inset * 2 - 2;
+        int ty = iconY + iconSize + 4;
+        int fh = this.q.a;
+        if (ty + fh <= y + h - 12) {
+            String name = cosNames[index] == null ? "-" : cosNames[index];
+            this.q.a(fit(name, textW), textX, ty, selected ? WHITE : TEXT);
+            ty += fh + 1;
+        }
+        if (ty + fh <= y + h - 12) {
+            this.q.a(fit(cosCategories[index], textW), textX, ty, TEXT_DIM);
+        }
+        String id = "#" + (cosIds[index] == null ? "?" : cosIds[index]);
+        this.q.a(fit(id, Math.max(1, textW / 2)), textX, y + h - 10, TEXT_DISABLED);
+        if (h > 40) {
+            String kind = cosKinds[index] == null ? "" : cosKinds[index];
+            int kw = this.q.a(kind);
+            this.q.a(fit(kind, textW / 2), x + w - inset - 1 - Math.min(kw, textW / 2),
+                    y + h - 10, cosAssetOk[index] ? TEXT_DISABLED : WARN);
+        }
+    }
+
+    /**
+     * Procedural category glyph. OjbsScreen has no texture loader (it draws only avp quads),
+     * so a catalogue texture path cannot be resolved here; the glyph is a coloured tile with
+     * the category initial plus a shape per family. A real icon texture would slot in at the
+     * top of this method once the helper exposes one.
+     */
+    private void drawCosmeticGlyph(int x, int y, int size, String category) {
+        if (size <= 0) {
+            return;
+        }
+        String cat = category == null ? "unknown" : category.toLowerCase(java.util.Locale.ROOT);
+        int fillColor = badgeColor(cat);
+        roundRect(x, y, size, size, Math.max(2, size / 8), fillColor);
+        roundRect(x + 1, y + 1, size - 2, Math.max(1, size / 2), Math.max(1, size / 8),
+                0x30FFFFFF);
+        int ink = 0xFF10141A;
+        if (cat.equals("hat") || cat.equals("headwear") || cat.equals("bandana")
+                || cat.equals("mask") || cat.equals("glasses")) {
+            fill(x + size / 5, y + size / 2, size - size * 2 / 5, Math.max(1, size / 10), ink);
+            fill(x + size / 4, y + size / 3, size / 2, Math.max(1, size / 5), ink);
+        } else if (cat.equals("cloak") || cat.equals("wings") || cat.equals("backpack")) {
+            for (int r = 0; r < size / 2; r++) {
+                int span = (size / 2 - r) * 2 / 3;
+                fill(x + size / 2 - span, y + size / 2 + r, Math.max(1, span * 2), 1, ink);
+            }
+        } else if (cat.equals("pet") || cat.equals("companion")) {
+            fill(x + size / 4, y + size / 3, size / 5, size / 3, ink);
+            fill(x + size / 2, y + size / 3, size / 5, size / 3, ink);
+            fill(x + size / 4, y + size / 2, size / 2, size / 4, ink);
+        } else if (size >= 9) {
+            String letter = cat.length() > 0
+                    ? cat.substring(0, 1).toUpperCase(java.util.Locale.ROOT) : "?";
+            this.q.a(letter, x + (size - this.q.a(letter)) / 2, y + (size - this.q.a) / 2,
+                    ink);
+        }
+    }
+
+    /** 7x9 padlock from quads: body plus a three-row shackle. */
+    private void drawPadlock(int x, int y, int size, int argb) {
+        int bodyH = Math.max(2, size / 2);
+        fill(x, y + size - bodyH, size, bodyH, argb);
+        int inner = Math.max(1, size - 2);
+        fill(x + 1, y + 1, 1, size - bodyH - 1, argb);
+        fill(x + inner - 1, y + 1, 1, size - bodyH - 1, argb);
+        fill(x + 1, y, inner, 1, argb);
+        fill(x + size / 2 - 1, y + size - bodyH - 1, 1, 2, 0xFF10141A);
+    }
+
+    /** Right-hand selection pane: preview, metadata and the Equip / Favourite actions. */
+    private void drawCosmeticDetail() {
+        if (cosDetailW <= 0 || cosDetailH <= 0) {
+            return;
+        }
+        roundRect(cosDetailX, cosDetailY, cosDetailW, cosDetailH, RADIUS_CARD, 0x50000000);
+        roundedOutline(cosDetailX, cosDetailY, cosDetailW, cosDetailH, RADIUS_CARD,
+                PANEL_BORDER);
+        if (cosSelected < 0 || cosSelected >= cosItemCount) {
+            this.q.a(fit("Select an item", cosDetailW - 8), cosDetailX + 4, cosDetailY + 4,
+                    TEXT_DISABLED);
+            return;
+        }
+        int index = cosSelected;
+        drawCosmeticPreview();
+        int x = cosDetailX + 4;
+        int w = cosDetailW - 8;
+        int y = cosPreviewY + cosPreviewH + 3;
+        int bottom = cosEquipY - 2;
+        int fh = this.q.a;
+        String name = cosNames[index] == null ? "-" : cosNames[index];
+        if (y + fh <= bottom) {
+            this.q.a(fit(name, w), x, y, WHITE);
+            y += fh + 1;
+        }
+        if (y + fh <= bottom) {
+            this.q.a(fit("#" + cosIds[index] + "  " + cosCategories[index], w), x, y, TEXT_DIM);
+            y += fh;
+        }
+        if (y + fh <= bottom) {
+            this.q.a(fit(cosKinds[index] + (cosAssetOk[index] ? "  asset ok" : "  asset missing"),
+                    w), x, y, cosAssetOk[index] ? TEXT_DIM : WARN);
+            y += fh;
+        }
+        if (y + fh <= bottom) {
+            this.q.a(fit(cosEquipped[index] ? "equipped" : (cosOwned[index] ? "owned" : "locked"),
+                    w), x, y, cosEquipped[index] ? ACCENT_LIGHT
+                    : (cosOwned[index] ? OK : TEXT_DISABLED));
+            y += fh;
+        }
+        if (y + fh <= bottom && cosColors[index] != null && cosColors[index].length() > 0) {
+            this.q.a(fit("colours: " + cosColors[index], w), x, y, TEXT_DIM);
+            y += fh;
+        }
+        if (y + fh <= bottom && cosTags[index] != null && cosTags[index].length() > 0) {
+            this.q.a(fit("tags: " + cosTags[index], w), x, y, TEXT_DIM);
+            y += fh;
+        }
+        if (y + fh <= bottom) {
+            String flags = (cosAnimated[index] ? "animated" : "static")
+                    + (cosScalable[index] ? "  scalable" : "");
+            this.q.a(fit(flags, w), x, y, TEXT_DISABLED);
+        }
+        // Equip / unequip.
+        boolean equipHover = inRect(lastMouseX, lastMouseY, cosEquipX, cosEquipY,
+                cosEquipW, cosEquipH);
+        boolean canEquip = cosOwned[index];
+        roundRect(cosEquipX, cosEquipY, cosEquipW, cosEquipH, RADIUS_CHIP,
+                canEquip ? (equipHover ? ACCENT : ACCENT_DARK) : TAB_BG);
+        if (canEquip) {
+            roundedOutline(cosEquipX, cosEquipY, cosEquipW, cosEquipH, RADIUS_CHIP, ACCENT_LIGHT);
+        }
+        String equipLabel = cosEquipped[index] ? "Unequip" : "Equip";
+        this.q.a(equipLabel, cosEquipX + (cosEquipW - this.q.a(equipLabel)) / 2,
+                cosEquipY + 2, canEquip ? WHITE : TEXT_DISABLED);
+        // Favourite.
+        boolean favHover = inRect(lastMouseX, lastMouseY, cosFavX, cosFavY, cosFavW, cosFavH);
+        roundRect(cosFavX, cosFavY, cosFavW, cosFavH, RADIUS_CHIP,
+                favHover ? ROW_HOVER : TAB_BG);
+        drawStar(cosFavX + 3, cosFavY + 2, 8, cosFavourite[index] ? 0xFFFFD24A : TEXT_DIM);
+        this.q.a("Fav", cosFavX + 14, cosFavY + 2,
+                cosFavourite[index] ? 0xFFFFD24A : TEXT_DIM);
+    }
+
+    /**
+     * 2D stand-in for Lunar's 3D dummy: a pedestal built row by row from {@code isqrt}, a bust
+     * (head, shoulders, torso) and a category-tinted glow behind the item. Same primitives the
+     * rest of the screen uses; no GL state beyond avp quads.
+     */
+    private void drawCosmeticPreview() {
+        int x = cosPreviewX;
+        int y = cosPreviewY;
+        int w = cosPreviewW;
+        int h = cosPreviewH;
+        if (w <= 0 || h <= 0) {
+            return;
+        }
+        roundRect(x, y, w, h, RADIUS_CARD, 0x40101418);
+        int cx = x + w / 2;
+        int baseY = y + h - 6;
+        int rx = Math.max(4, w / 3);
+        // Pedestal: half-ellipse rows.
+        for (int dy = 0; dy < 4; dy++) {
+            int span = isqrt(Math.max(0, rx * rx - (dy * rx / 4) * (dy * rx / 4)));
+            fill(cx - span, baseY + dy, span * 2, 1, dy == 0 ? 0x604F94FC : 0x301E1E1E);
+        }
+        int scale = Math.min(w / 3, h / 3);
+        if (scale < 6) {
+            return;
+        }
+        int bodyW = scale * 2 / 3;
+        int head = Math.max(3, scale / 4);
+        int bustY = baseY - scale;
+        // Shoulders and torso.
+        for (int r = 0; r < scale; r++) {
+            int span = bodyW / 2 + (r < scale / 3 ? (scale / 3 - r) / 2 : 0);
+            fill(cx - span, bustY + r, span * 2, 1, r < 2 ? 0x30FFFFFF : 0x204F94FC);
+        }
+        // Head.
+        roundRect(cx - head / 2, bustY - head - 1, head, head, Math.max(1, head / 3),
+                0xFFB8A88E);
+        // Item glow: a category-tinted diamond above the bust.
+        int glow = Math.max(4, scale / 3);
+        int tint = badgeColor(cosCategories[cosSelected]);
+        for (int r = 0; r < glow; r++) {
+            int span = glow - r;
+            fill(cx - span, bustY - head - 3 - glow + r, span * 2, 1, (tint & 0x00FFFFFF)
+                    | (((r + 1) * 0x30 / glow) << 24));
+        }
+        if (cosEquipped[cosSelected]) {
+            roundedOutline(x + 1, y + 1, w - 2, h - 2, RADIUS_CARD, ACCENT);
+        }
+        String preset = cosCategoryPreset(cosCategories[cosSelected]);
+        this.q.a(fit(preset, w - 6), x + 3, y + h - 10, TEXT_DISABLED);
+    }
+
+    /** Lunar camera-preset name for a category (research/78 section 3.6), display only. */
+    private String cosCategoryPreset(String category) {
+        String cat = category == null ? "" : category.toLowerCase(java.util.Locale.ROOT);
+        if (cat.equals("hat") || cat.equals("bandana") || cat.equals("glasses")
+                || cat.equals("mask")) {
+            return "HAT";
+        }
+        if (cat.equals("cloak") || cat.equals("backpack")) {
+            return "CLOAK";
+        }
+        if (cat.equals("wings")) {
+            return "WING";
+        }
+        if (cat.equals("shoes")) {
+            return "SHOES";
+        }
+        if (cat.equals("belts")) {
+            return "BELT";
+        }
+        if (cat.equals("neckwear")) {
+            return "NECK";
+        }
+        if (cat.equals("wristwear")) {
+            return "WRIST";
+        }
+        if (cat.equals("sword") || cat.equals("pickaxe") || cat.equals("axe")
+                || cat.equals("shovel") || cat.equals("hoe") || cat.equals("hand")) {
+            return "ITEM";
+        }
+        if (cat.equals("suits")) {
+            return "SUITS";
+        }
+        return "BUST";
+    }
+
+    private void drawCosmeticOutfits() {
+        int x = contentX;
+        int w = contentW;
+        int top = cosOutfitTop;
+        if (cosOutfitCount == 0) {
+            this.q.a(fit("No outfits pushed", w), x, top, TEXT_DIM);
+            int y = top + 12;
+            String[] notes = {
+                "The helper exposes no outfit table.",
+                "API: OjbsHelper.getOutfitTable() -> String[]",
+                "     rows \"id|name|favorite\"",
+                "Edits: addModEdit(\"outfits\", \"apply|save|favourite\", id)"
+            };
+            for (int i = 0; i < notes.length && y + this.q.a < contentY + contentH; i++) {
+                this.q.a(fit(notes[i], w), x, y, TEXT_DISABLED);
+                y += this.q.a + 1;
+            }
+            return;
+        }
+        int rowH = 20;
+        for (int r = 0; r < cosOutfitRowsVisible; r++) {
+            int i = cosOutfitScroll + r;
+            if (i >= cosOutfitCount) {
+                break;
+            }
+            int ry = top + r * rowH;
+            boolean selected = i == cosOutfitSelected;
+            boolean hover = inRect(lastMouseX, lastMouseY, x, ry, w, rowH - 1);
+            roundRect(x, ry, w, rowH - 1, RADIUS_ROW,
+                    selected ? ROW_SELECTED : (hover ? ROW_HOVER : ROW_BG));
+            if (selected) {
+                roundRect(x, ry, 2, rowH - 1, 1, ACCENT);
+            }
+            drawStar(x + 4, ry + 5, 9, cosOutfitFav[i] ? 0xFFFFD24A : TEXT_DISABLED);
+            String name = cosOutfitNames[i] == null ? "-" : cosOutfitNames[i];
+            this.q.a(fit(name, w - 60), x + 16, ry + 5, selected ? WHITE : TEXT);
+            String id = cosOutfitIds[i] == null ? "" : cosOutfitIds[i];
+            this.q.a(fit(id, 34), x + w - 36, ry + 5, TEXT_DISABLED);
+        }
+        drawScrollbar(x + w - 4, top, 3, Math.max(0, cosOutfitRowsVisible * rowH),
+                cosOutfitCount, Math.max(1, cosOutfitRowsVisible), cosOutfitScroll);
+        int by = cosOutfitApplyY;
+        boolean applyHover = inRect(lastMouseX, lastMouseY, cosOutfitApplyX, by,
+                cosOutfitBtnW, cosOutfitApplyH);
+        roundRect(cosOutfitApplyX, by, cosOutfitBtnW, cosOutfitApplyH, RADIUS_CHIP,
+                applyHover ? ACCENT : ACCENT_DARK);
+        this.q.a("Apply", cosOutfitApplyX + 4, by + 2, WHITE);
+        boolean saveHover = inRect(lastMouseX, lastMouseY, cosOutfitSaveX, by,
+                cosOutfitBtnW, cosOutfitApplyH);
+        roundRect(cosOutfitSaveX, by, cosOutfitBtnW, cosOutfitApplyH, RADIUS_CHIP,
+                saveHover ? ROW_HOVER : TAB_BG);
+        this.q.a("Save", cosOutfitSaveX + 4, by + 2, TEXT_DIM);
+        boolean favHover = inRect(lastMouseX, lastMouseY, cosOutfitFavX, by,
+                cosOutfitBtnW, cosOutfitApplyH);
+        roundRect(cosOutfitFavX, by, cosOutfitBtnW, cosOutfitApplyH, RADIUS_CHIP,
+                favHover ? ROW_HOVER : TAB_BG);
+        drawStar(cosOutfitFavX + 3, by + 2, 8, TEXT_DIM);
+        this.q.a("Fav", cosOutfitFavX + 13, by + 2, TEXT_DIM);
+    }
+
+    /** Original text view, kept as the Raw sub-tab. */
+    private void drawCosmeticRaw(int x, int y, int w) {
         String raw = OjbsHelper.getCosmeticsPanel();
         if (raw == null || raw.trim().isEmpty()) {
             this.q.a(fit("No appearance data yet (run with cosmetics=on)", w), x, y, TEXT_DIM);
@@ -2633,18 +3345,1108 @@ public class OjbsScreen extends axu {
         }
         String[] lines = raw.split("\n", -1);
         int lineH = this.q.a + 2;
+        int bottom = contentY + contentH;
         int maxLines = Math.max(1, (bottom - y) / lineH + 1);
-        int total = lines.length;
-        boolean overflow = total > maxLines;
+        int total = Math.min(lines.length, COS_MAX_LINES);
+        boolean overflow = lines.length > maxLines;
         int shown = overflow ? Math.max(1, maxLines - 1) : total;
-        for (int i = 0; i < shown; i++) {
+        for (int i = 0; i < shown && i < total; i++) {
             String line = lines[i] == null ? "" : lines[i];
             this.q.a(fit(line, w), x, y, i == 0 ? TEXT : TEXT_DIM);
             y += lineH;
         }
         if (overflow) {
-            String more = "... (+" + (total - shown) + " more)";
+            String more = "... (+" + (lines.length - shown) + " more)";
             this.q.a(fit(more, w), x, y, TEXT_DIM);
+        }
+    }
+
+    // ======================================================================================
+    // Cosmetics model: parse the pushed panel, build the tree and the view
+    // ======================================================================================
+
+    /** Reparses only when the panel string instance changed. Never throws. */
+    private void syncCosmetics() {
+        String raw = OjbsHelper.getCosmeticsPanel();
+        if (raw == null) {
+            raw = "";
+        }
+        if (cosParsed && raw == cosParsedRaw) {
+            return;
+        }
+        cosParsedRaw = raw;
+        cosParsed = true;
+        parseCosmeticsPanel(raw);
+    }
+
+    /**
+     * Parses the producer's line grammar into the bounded catalogue arrays. Lines that do not
+     * match are user headers; the Raw sub-tab still shows them.
+     */
+    private void parseCosmeticsPanel(String raw) {
+        if (raw == null) {
+            raw = "";
+        }
+        cosItemCount = 0;
+        cosOutfitCount = 0;
+        int start = 0;
+        int length = raw.length();
+        int parsedLines = 0;
+        while (start <= length && parsedLines < COS_MAX_LINES) {
+            int end = raw.indexOf('\n', start);
+            if (end < 0) {
+                end = length;
+            }
+            String line = raw.substring(start, end).trim();
+            start = end + 1;
+            parsedLines++;
+            if (line.length() == 0) {
+                continue;
+            }
+            if (line.charAt(0) == '#') {
+                parseCosmeticLine(line);
+            } else if (cosIsOutfitLine(line)) {
+                parseOutfitLine(line);
+            }
+        }
+        rebuildCosmeticsCategories();
+        rebuildCosmeticFilterNames();
+        cosTokenizeQuery();
+        if (cosSelected < 0 || cosSelected >= cosItemCount) {
+            cosSelected = cosItemCount > 0 ? 0 : -1;
+        }
+        cosOutfitSelected = clampInt(cosOutfitSelected, 0, Math.max(0, cosOutfitCount - 1));
+        cosViewDirty = true;
+        cosCellScroll = -1;
+        rebuildCosmeticsView();
+    }
+
+    /** One item line: {@code #<id> <Name> [<category>] <kind> asset=ok|missing [k=v ...]}. */
+    private void parseCosmeticLine(String line) {
+        if (cosItemCount >= COS_MAX_ITEMS) {
+            return;
+        }
+        int idEnd = line.indexOf(' ', 1);
+        String id = (idEnd < 0 ? line.substring(1) : line.substring(1, idEnd)).trim();
+        if (id.length() == 0) {
+            return;
+        }
+        for (int i = 0; i < cosItemCount; i++) {
+            if (id.equals(cosIds[i])) {
+                return;
+            }
+        }
+        int lb = line.indexOf('[');
+        int rb = lb >= 0 ? line.indexOf(']', lb + 1) : -1;
+        String name = idEnd < 0 ? id
+                : line.substring(idEnd + 1, lb >= 0 ? lb : line.length()).trim();
+        String category = rb > lb ? line.substring(lb + 1, rb).trim() : "unknown";
+        String rest = rb >= 0 ? line.substring(rb + 1).trim() : "";
+        String[] words = rest.length() == 0 ? new String[0] : rest.split("\\s+");
+        boolean kindFirst = words.length > 0 && words[0].indexOf('=') < 0;
+        int slot = cosItemCount;
+        cosIds[slot] = id;
+        cosNames[slot] = name.length() == 0 ? "#" + id : name;
+        cosCategories[slot] = category.length() == 0 ? "unknown" : category;
+        cosKinds[slot] = kindFirst ? words[0] : "unknown";
+        cosColors[slot] = "";
+        cosTags[slot] = "";
+        cosAssetOk[slot] = true;
+        cosOwned[slot] = true;
+        cosFavourite[slot] = false;
+        cosEquipped[slot] = false;
+        cosIsNew[slot] = false;
+        cosAnimated[slot] = false;
+        cosScalable[slot] = false;
+        cosAcquired[slot] = cosParseLong(id, slot);
+        for (int k = kindFirst ? 1 : 0; k < words.length; k++) {
+            cosParseField(slot, words[k]);
+        }
+        cosItemCount++;
+    }
+
+    /** Optional {@code key=value} tail fields; unknown keys are ignored. */
+    private void cosParseField(int slot, String word) {
+        int eq = word.indexOf('=');
+        if (eq <= 0) {
+            return;
+        }
+        String key = word.substring(0, eq).toLowerCase(java.util.Locale.ROOT);
+        String value = word.substring(eq + 1);
+        if (key.equals("asset")) {
+            cosAssetOk[slot] = value.equalsIgnoreCase("ok");
+        } else if (key.equals("owned")) {
+            cosOwned[slot] = cosBool(value, true);
+        } else if (key.equals("fav") || key.equals("favorite") || key.equals("favourite")) {
+            cosFavourite[slot] = cosBool(value, false);
+        } else if (key.equals("equipped") || key.equals("active")) {
+            cosEquipped[slot] = cosBool(value, false);
+        } else if (key.equals("new")) {
+            cosIsNew[slot] = cosBool(value, false);
+        } else if (key.equals("animated")) {
+            cosAnimated[slot] = cosBool(value, false);
+        } else if (key.equals("scalable")) {
+            cosScalable[slot] = cosBool(value, false);
+        } else if (key.equals("colors") || key.equals("colours")) {
+            cosColors[slot] = cosCleanList(value);
+        } else if (key.equals("tags")) {
+            cosTags[slot] = cosCleanList(value);
+        } else if (key.equals("acquired")) {
+            cosAcquired[slot] = cosParseLong(value, slot);
+        }
+    }
+
+    /** {@code outfit <id> <name>} - the prefix must be the whole word, not "outfits ...". */
+    private static boolean cosIsOutfitLine(String line) {
+        if (!line.regionMatches(true, 0, "outfit", 0, 6)) {
+            return false;
+        }
+        return line.length() == 6 || line.charAt(6) == ' ' || line.charAt(6) == ':';
+    }
+
+    private void parseOutfitLine(String line) {
+        if (cosOutfitCount >= COS_MAX_OUTFITS) {
+            return;
+        }
+        String rest = line.substring(6).trim();
+        if (rest.startsWith(":")) {
+            rest = rest.substring(1).trim();
+        }
+        String[] words = rest.length() == 0 ? new String[0] : rest.split("\\s+");
+        if (words.length == 0) {
+            return;
+        }
+        int slot = cosOutfitCount;
+        cosOutfitIds[slot] = words[0];
+        StringBuilder name = new StringBuilder();
+        for (int i = 1; i < words.length; i++) {
+            if (words[i].indexOf('=') > 0) {
+                String[] pair = words[i].split("=", 2);
+                if (pair[0].equalsIgnoreCase("fav") || pair[0].equalsIgnoreCase("favorite")
+                        || pair[0].equalsIgnoreCase("favourite")) {
+                    cosOutfitFav[slot] = cosBool(pair[1], false);
+                }
+                continue;
+            }
+            if (name.length() > 0) {
+                name.append(' ');
+            }
+            name.append(words[i]);
+        }
+        cosOutfitNames[slot] = name.length() == 0 ? words[0] : name.toString();
+        cosOutfitCount++;
+    }
+
+    /**
+     * Rebuilds the category rail: the 9 Lunar top-level tabs in their enum order, each with
+     * the child categories present in the data, then any unknown category as its own root.
+     */
+    private void rebuildCosmeticsCategories() {
+        cosCatCount = 0;
+        for (int i = 0; i < cosItemCount && cosCatCount < COS_MAX_CATEGORIES; i++) {
+            String cat = cosCategories[i];
+            if (cat == null || cat.length() == 0) {
+                cat = "unknown";
+            }
+            boolean seen = false;
+            for (int k = 0; k < cosCatCount; k++) {
+                if (cat.equalsIgnoreCase(cosCatNames[k])) {
+                    seen = true;
+                    break;
+                }
+            }
+            if (!seen) {
+                cosCatNames[cosCatCount++] = cat;
+            }
+        }
+        int rows = 0;
+        for (int t = 0; t < COS_TOP_LEVEL.length && rows < COS_MAX_RAIL; t++) {
+            String top = COS_TOP_LEVEL[t];
+            int count = cosCategoryCount(top);
+            if (count == 0) {
+                continue;
+            }
+            rows = cosAddRailRow(rows, top, top, 0, count);
+            for (int c = 0; c < cosCatCount && rows < COS_MAX_RAIL; c++) {
+                String child = cosCatNames[c];
+                if (!cosParentOf(child).equals(top) || child.equalsIgnoreCase(top)) {
+                    continue;
+                }
+                rows = cosAddRailRow(rows, child, child, 1, cosCategoryCount(child));
+            }
+        }
+        // Categories outside the known Lunar tree become roots of their own.
+        for (int c = 0; c < cosCatCount && rows < COS_MAX_RAIL; c++) {
+            String cat = cosCatNames[c];
+            if (cosIsKnownCategory(cat)) {
+                continue;
+            }
+            rows = cosAddRailRow(rows, cat, cat, 0, cosCategoryCount(cat));
+        }
+        cosRailRows = rows;
+        cosRailScroll = clampInt(cosRailScroll, 0,
+                Math.max(0, cosRailRows - Math.max(1, (cosRailBottom - cosRailTop) / cosRailRowH)));
+    }
+
+    private int cosAddRailRow(int row, String label, String filter, int depth, int count) {
+        cosRailLabels[row] = label;
+        cosRailFilters[row] = filter;
+        cosRailDepth[row] = depth;
+        cosRailCount[row] = count;
+        return row + 1;
+    }
+
+    private boolean cosIsKnownCategory(String cat) {
+        if (cat == null) {
+            return false;
+        }
+        for (int t = 0; t < COS_TOP_LEVEL.length; t++) {
+            if (cat.equalsIgnoreCase(COS_TOP_LEVEL[t])) {
+                return true;
+            }
+        }
+        return !cosParentOf(cat).equalsIgnoreCase(cat);
+    }
+
+    /** Items whose category (or whose parent group) equals {@code filter}. */
+    private int cosCategoryCount(String filter) {
+        int count = 0;
+        for (int i = 0; i < cosItemCount; i++) {
+            if (cosItemMatchesCategory(i, filter)) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private boolean cosItemMatchesCategory(int item, String filter) {
+        if (filter == null || filter.length() == 0) {
+            return true;
+        }
+        String cat = cosCategories[item] == null ? "unknown" : cosCategories[item];
+        return cat.equalsIgnoreCase(filter) || cosParentOf(cat).equalsIgnoreCase(filter);
+    }
+
+    /** Maps a category to its Lunar parent tab; unknown categories are their own parent. */
+    private String cosParentOf(String category) {
+        String cat = category == null ? "" : category.toLowerCase(java.util.Locale.ROOT);
+        for (int i = 0; i < COS_HEADWEAR_CHILDREN.length; i++) {
+            if (cat.equals(COS_HEADWEAR_CHILDREN[i])) {
+                return "HEADWEAR";
+            }
+        }
+        for (int i = 0; i < COS_BODYWEAR_CHILDREN.length; i++) {
+            if (cat.equals(COS_BODYWEAR_CHILDREN[i])) {
+                return "BODYWEAR_UI";
+            }
+        }
+        for (int i = 0; i < COS_ITEM_CHILDREN.length; i++) {
+            if (cat.equals(COS_ITEM_CHILDREN[i])) {
+                return "ITEM";
+            }
+        }
+        return category == null ? "UNKNOWN" : category.toUpperCase(java.util.Locale.ROOT);
+    }
+
+    /** Distinct tags and colours across the catalogue, capped per Lunar's chip lists. */
+    private void rebuildCosmeticFilterNames() {
+        cosTagCount = 0;
+        cosColourCount = 0;
+        for (int i = 0; i < cosItemCount; i++) {
+            cosTagCount = cosCollectNames(cosTags[i], cosTagNames, cosTagCount, COS_MAX_TAGS);
+            cosColourCount = cosCollectNames(cosColors[i], cosColourNames, cosColourCount,
+                    COS_MAX_COLOURS);
+        }
+        if (cosTagFilter >= cosTagCount) {
+            cosTagFilter = -1;
+        }
+        if (cosColourFilter >= cosColourCount) {
+            cosColourFilter = -1;
+        }
+    }
+
+    private int cosCollectNames(String csv, String[] into, int count, int cap) {
+        if (csv == null || csv.length() == 0 || count >= cap) {
+            return count;
+        }
+        String[] parts = csv.split(",");
+        for (int p = 0; p < parts.length && count < cap; p++) {
+            String name = parts[p].trim();
+            if (name.length() == 0) {
+                continue;
+            }
+            boolean seen = false;
+            for (int i = 0; i < count; i++) {
+                if (name.equalsIgnoreCase(into[i])) {
+                    seen = true;
+                    break;
+                }
+            }
+            if (!seen) {
+                into[count++] = name;
+            }
+        }
+        return count;
+    }
+
+    // ---- list modes, sort, search ---------------------------------------------------------
+
+    private void rebuildCosmeticsView() {
+        cosViewDirty = false;
+        cosViewCount = 0;
+        boolean[] added = new boolean[COS_MAX_ITEMS];
+        boolean searching = cosMode == COS_MODE_SEARCH && cosQuery.trim().length() > 0;
+        boolean filters = cosMode == COS_MODE_FILTER;
+        if (searching) {
+            String whole = cosQuery.trim().toLowerCase(java.util.Locale.ROOT);
+            // Pass 1: exact substring, source order.
+            for (int i = 0; i < cosItemCount; i++) {
+                if (!cosItemMatchesCategory(i, cosCategoryFilter) || !cosSearchable(i, whole)) {
+                    continue;
+                }
+                added[i] = true;
+                cosView[cosViewCount++] = i;
+            }
+            // Pass 2: every token matches.
+            for (int i = 0; i < cosItemCount; i++) {
+                if (added[i] || !cosItemMatchesCategory(i, cosCategoryFilter)
+                        || !cosAllTokens(i)) {
+                    continue;
+                }
+                added[i] = true;
+                cosView[cosViewCount++] = i;
+            }
+            // Pass 3: fuzzy, score-sorted inside the fuzzy segment only.
+            int fuzzyStart = cosViewCount;
+            for (int i = 0; i < cosItemCount; i++) {
+                if (added[i] || !cosItemMatchesCategory(i, cosCategoryFilter)) {
+                    continue;
+                }
+                if (cosTokenScore(i) <= 0) {
+                    continue;
+                }
+                added[i] = true;
+                cosView[cosViewCount++] = i;
+            }
+            for (int i = fuzzyStart + 1; i < cosViewCount; i++) {
+                int value = cosView[i];
+                int score = cosTokenScore(value);
+                int j = i - 1;
+                while (j >= fuzzyStart && cosTokenScore(cosView[j]) < score) {
+                    cosView[j + 1] = cosView[j];
+                    j--;
+                }
+                cosView[j + 1] = value;
+            }
+        } else {
+            for (int i = 0; i < cosItemCount; i++) {
+                if (!cosItemMatchesCategory(i, cosCategoryFilter)) {
+                    continue;
+                }
+                if (filters && !cosFilterMatch(i)) {
+                    continue;
+                }
+                cosView[cosViewCount++] = i;
+            }
+            cosSortView();
+        }
+        cosRowCount = (cosViewCount + Math.max(1, cosCols) - 1) / Math.max(1, cosCols);
+        cosGridScroll = clampInt(cosGridScroll, 0,
+                Math.max(0, cosRowCount - Math.max(1, cosRowsVisible)));
+        if (cosSelected < 0 || cosSelected >= cosItemCount) {
+            cosSelected = cosViewCount > 0 ? cosView[0] : -1;
+        }
+        cosCellScroll = -1;
+    }
+
+    private boolean cosSearchable(int item, String whole) {
+        return cosContainsIgnoreCase(cosNames[item], whole)
+                || cosContainsIgnoreCase(cosCategories[item], whole)
+                || cosContainsIgnoreCase(cosIds[item], whole);
+    }
+
+    private boolean cosAllTokens(int item) {
+        for (int t = 0; t < cosTokenCount; t++) {
+            String token = cosTokens[t];
+            if (!cosContainsIgnoreCase(cosNames[item], token)
+                    && !cosContainsIgnoreCase(cosCategories[item], token)
+                    && !cosContainsIgnoreCase(cosIds[item], token)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private int cosTokenScore(int item) {
+        int total = 0;
+        for (int t = 0; t < cosTokenCount; t++) {
+            int best = cosFuzzyScore(cosNames[item], cosTokens[t]);
+            best = Math.max(best, cosFuzzyScore(cosCategories[item], cosTokens[t]));
+            best = Math.max(best, cosFuzzyScore(cosIds[item], cosTokens[t]));
+            if (best <= 0) {
+                return 0;
+            }
+            total += best;
+        }
+        return total;
+    }
+
+    /** Subsequence score: consecutive and word-start hits weigh more; 0 when no match. */
+    private int cosFuzzyScore(String text, String token) {
+        if (text == null || token == null || token.length() == 0) {
+            return 0;
+        }
+        String hay = text.toLowerCase(java.util.Locale.ROOT);
+        String needle = token.toLowerCase(java.util.Locale.ROOT);
+        int hi = 0;
+        int score = 0;
+        int last = -2;
+        for (int ni = 0; ni < needle.length(); ni++) {
+            char c = needle.charAt(ni);
+            int found = -1;
+            while (hi < hay.length()) {
+                if (hay.charAt(hi) == c) {
+                    found = hi;
+                    hi++;
+                    break;
+                }
+                hi++;
+            }
+            if (found < 0) {
+                return 0;
+            }
+            score += 2;
+            if (found == last + 1) {
+                score += 3;
+            }
+            if (found == 0 || hay.charAt(found - 1) == ' ' || hay.charAt(found - 1) == '_'
+                    || hay.charAt(found - 1) == '-') {
+                score += 2;
+            }
+            last = found;
+        }
+        return score;
+    }
+
+    private void cosSortView() {
+        for (int i = 1; i < cosViewCount; i++) {
+            int value = cosView[i];
+            int j = i - 1;
+            while (j >= 0 && cosCompare(cosView[j], value) > 0) {
+                cosView[j + 1] = cosView[j];
+                j--;
+            }
+            cosView[j + 1] = value;
+        }
+    }
+
+    /** Lunar's six comparators; favourites always float first (research/78 section 3.3). */
+    private int cosCompare(int a, int b) {
+        if (cosFavourite[a] != cosFavourite[b]) {
+            return cosFavourite[a] ? -1 : 1;
+        }
+        switch (cosSort) {
+            case 0: // Equipped first
+                if (cosEquipped[a] != cosEquipped[b]) {
+                    return cosEquipped[a] ? -1 : 1;
+                }
+                return cosCompareName(a, b);
+            case 1: // New first
+                if (cosIsNew[a] != cosIsNew[b]) {
+                    return cosIsNew[a] ? -1 : 1;
+                }
+                return cosCompareName(a, b);
+            case 2: // Alphabetical A-Z
+                return cosCompareName(a, b);
+            case 3: // Alphabetical Z-A
+                return -cosCompareName(a, b);
+            case 4: // Acquired, most recent
+                return cosAcquired[a] == cosAcquired[b] ? cosCompareName(a, b)
+                        : (cosAcquired[a] < cosAcquired[b] ? 1 : -1);
+            case 5: // Acquired, oldest
+                return cosAcquired[a] == cosAcquired[b] ? cosCompareName(a, b)
+                        : (cosAcquired[a] < cosAcquired[b] ? -1 : 1);
+            default:
+                return cosCompareName(a, b);
+        }
+    }
+
+    private int cosCompareName(int a, int b) {
+        String na = cosNames[a] == null ? "" : cosNames[a];
+        String nb = cosNames[b] == null ? "" : cosNames[b];
+        int byName = na.compareToIgnoreCase(nb);
+        return byName != 0 ? byName : cosIds[a].compareTo(cosIds[b]);
+    }
+
+    private boolean cosFilterMatch(int item) {
+        if (cosAnimatedOnly && !cosAnimated[item]) {
+            return false;
+        }
+        if (cosScalableOnly && !cosScalable[item]) {
+            return false;
+        }
+        if (cosColourFilter >= 0 && cosColourFilter < cosColourCount
+                && !cosCsvHas(cosColors[item], cosColourNames[cosColourFilter])) {
+            return false;
+        }
+        if (cosTagFilter >= 0 && cosTagFilter < cosTagCount
+                && !cosCsvHas(cosTags[item], cosTagNames[cosTagFilter])) {
+            return false;
+        }
+        return true;
+    }
+
+    private void cosTokenizeQuery() {
+        cosTokenCount = 0;
+        String query = cosQuery.trim();
+        if (query.length() == 0) {
+            return;
+        }
+        String[] parts = query.split("[\\s\\-/_.,:;!?()\\[\\]'\"]+");
+        for (int i = 0; i < parts.length && cosTokenCount < COS_MAX_TOKENS; i++) {
+            if (parts[i].length() > 0) {
+                cosTokens[cosTokenCount++] = parts[i];
+            }
+        }
+    }
+
+    // ---- actions -------------------------------------------------------------------------
+
+    private int cosIndexOf(String id) {
+        if (id == null) {
+            return -1;
+        }
+        for (int i = 0; i < cosItemCount; i++) {
+            if (id.equals(cosIds[i])) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /** Equip/unequip through the edit ring (the cosmetics equip path when one exists). */
+    private void cosToggleEquip(int item) {
+        if (item < 0 || item >= cosItemCount) {
+            return;
+        }
+        if (!cosOwned[item]) {
+            toast("Locked - not owned");
+            return;
+        }
+        cosEquipped[item] = !cosEquipped[item];
+        OjbsHelper.addModEdit("cosmetics", cosEquipped[item] ? "equip" : "unequip", cosIds[item]);
+        toast((cosEquipped[item] ? "Equipped " : "Unequipped ") + cosNames[item]);
+        cosViewDirty = true;
+    }
+
+    private void cosToggleFavourite(int item) {
+        if (item < 0 || item >= cosItemCount) {
+            return;
+        }
+        cosFavourite[item] = !cosFavourite[item];
+        OjbsHelper.addModEdit("cosmetics", "favourite", cosIds[item]);
+        cosViewDirty = true;
+        rebuildCosmeticsView();
+    }
+
+    private void cosSelect(int item) {
+        if (item < 0 || item >= cosItemCount) {
+            return;
+        }
+        cosSelected = item;
+    }
+
+    private void cosMoveSelection(int delta) {
+        if (cosViewCount == 0) {
+            return;
+        }
+        int pos = 0;
+        for (int i = 0; i < cosViewCount; i++) {
+            if (cosView[i] == cosSelected) {
+                pos = i;
+                break;
+            }
+        }
+        pos = clampInt(pos + delta, 0, cosViewCount - 1);
+        cosSelected = cosView[pos];
+        int row = pos / Math.max(1, cosCols);
+        if (row < cosGridScroll) {
+            cosGridScroll = row;
+        } else if (row >= cosGridScroll + Math.max(1, cosRowsVisible)) {
+            cosGridScroll = row - Math.max(1, cosRowsVisible) + 1;
+        }
+    }
+
+    // ---- panel value helpers --------------------------------------------------------------
+
+    private static boolean cosBool(String value, boolean fallback) {
+        if (value == null) {
+            return fallback;
+        }
+        return value.equals("1") || value.equalsIgnoreCase("true")
+                || value.equalsIgnoreCase("yes") || value.equalsIgnoreCase("on");
+    }
+
+    private static long cosParseLong(String value, int fallback) {
+        if (value == null) {
+            return fallback;
+        }
+        try {
+            return Long.parseLong(value.trim());
+        } catch (NumberFormatException ignored) {
+            return fallback;
+        }
+    }
+
+    private static String cosCleanList(String value) {
+        if (value == null) {
+            return "";
+        }
+        String clean = value.replace('[', ' ').replace(']', ' ').replace(';', ',');
+        String[] parts = clean.split(",");
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < parts.length; i++) {
+            String part = parts[i].trim();
+            if (part.length() == 0) {
+                continue;
+            }
+            if (out.length() > 0) {
+                out.append(',');
+            }
+            out.append(part);
+        }
+        return out.toString();
+    }
+
+    private static boolean cosCsvHas(String csv, String name) {
+        if (csv == null || name == null || csv.length() == 0) {
+            return false;
+        }
+        String[] parts = csv.split(",");
+        for (int i = 0; i < parts.length; i++) {
+            if (parts[i].trim().equalsIgnoreCase(name)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean cosContainsIgnoreCase(String haystack, String needle) {
+        if (haystack == null || needle == null) {
+            return false;
+        }
+        return haystack.toLowerCase(java.util.Locale.ROOT)
+                .indexOf(needle.toLowerCase(java.util.Locale.ROOT)) >= 0;
+    }
+
+    // ======================================================================================
+    // Cosmetics layout
+    // ======================================================================================
+
+    private void layoutCosmetics() {
+        if (this.q == null) {
+            return;
+        }
+        syncCosmetics();
+        // Rail rows: "Categories" + count line + the "All" row, then the tree rows.
+        cosRailTop = railY + PAD + 23 + cosRailRowH + 2;
+        cosRailBottom = railY + railH - PAD;
+        int railView = Math.max(1, (cosRailBottom - cosRailTop) / cosRailRowH);
+        cosRailScroll = clampInt(cosRailScroll, 0, Math.max(0, cosRailRows - railView));
+        for (int i = 0; i < cosRailRows; i++) {
+            int row = i - cosRailScroll;
+            cosRailY[i] = row < 0 || row >= railView ? -1 : cosRailTop + row * cosRailRowH;
+        }
+
+        int x = contentX;
+        int y = contentY;
+        int w = contentW;
+        int cx = x;
+        for (int i = 0; i < COS_SUB_LABELS.length; i++) {
+            cosSubW[i] = Math.min(Math.max(16, this.q.a(COS_SUB_LABELS[i]) + 8),
+                    Math.max(10, w / 4));
+            cosSubX[i] = cx;
+            cx += cosSubW[i] + 3;
+        }
+        cosSubY = y;
+        int row = y + CHIP_H + 4;
+        int modeW = Math.max(14, this.q.a("OWNED") + 8);
+        for (int i = 0; i < COS_MODE_LABELS.length; i++) {
+            cosModeW[i] = Math.min(modeW, Math.max(10, w / 4));
+            cosModeX[i] = cx + i * (cosModeW[i] + 3);
+        }
+        // Modes right-align on the sub-tab row when they fit, otherwise wrap.
+        int modesW = cosModeW[0] * 3 + 6;
+        if (cx + modesW <= x + w) {
+            for (int i = 0; i < 3; i++) {
+                cosModeX[i] = cx + i * (cosModeW[i] + 3);
+            }
+            cosModeY = y;
+            row = y + CHIP_H + 4;
+        } else {
+            for (int i = 0; i < 3; i++) {
+                cosModeX[i] = x + i * (cosModeW[i] + 3);
+            }
+            cosModeY = y + CHIP_H + 2;
+            row = cosModeY + CHIP_H + 4;
+        }
+        cosSortH = SEARCH_H;
+        cosSortW = Math.min(Math.max(30, this.q.a(COS_SORT_LABELS[cosSort]) + 16),
+                Math.max(30, w / 2));
+        cosSearchX = x;
+        cosSearchY = row;
+        cosSearchH = SEARCH_H;
+        cosSearchW = Math.max(20, w - cosSortW - 3);
+        cosSortX = x + w - cosSortW;
+        cosSortY = row;
+        row += SEARCH_H + 3;
+        int filterGap = 3;
+        int fw = Math.max(12, (w - filterGap * 3) / 4);
+        for (int i = 0; i < 4; i++) {
+            cosFilterW[i] = fw;
+            cosFilterX[i] = x + i * (fw + filterGap);
+        }
+        cosFilterY = row;
+        cosToolbarBottom = cosFilterY + CHIP_H + 4;
+        cosOutfitTop = cosSubTab == COS_SUB_ITEMS
+                ? cosToolbarBottom + 2 : cosSubY + CHIP_H + 4;
+        cosOutfitRowsVisible = Math.max(1, (contentY + contentH - cosOutfitTop - 18) / 20);
+        cosOutfitApplyH = 14;
+        cosOutfitApplyY = contentY + contentH - cosOutfitApplyH;
+        cosOutfitBtnW = Math.max(18, (w - 6) / 3);
+        cosOutfitApplyX = x;
+        cosOutfitSaveX = x + cosOutfitBtnW + 3;
+        cosOutfitFavX = x + (cosOutfitBtnW + 3) * 2;
+        cosOutfitScroll = clampInt(cosOutfitScroll, 0,
+                Math.max(0, cosOutfitCount - cosOutfitRowsVisible));
+
+        int areaTop = cosToolbarBottom;
+        int areaH = Math.max(0, contentY + contentH - areaTop);
+        int detailW = Math.max(0, Math.min(w / 2, w * 36 / 100));
+        if (w < 180) {
+            detailW = 0;
+        }
+        cosDetailX = x + w - detailW;
+        cosDetailY = areaTop;
+        cosDetailW = detailW;
+        cosDetailH = areaH;
+        cosGridX = x;
+        cosGridY = areaTop;
+        cosGridW = Math.max(1, w - detailW - (detailW > 0 ? 4 : 0));
+        cosGridH = areaH;
+        if (cosViewDirty) {
+            rebuildCosmeticsView();
+        }
+        layoutCosmeticGrid();
+        layoutCosmeticDetail();
+    }
+
+    /** Scales Lunar's 185x225 cell to the grid viewport, keeping the aspect and gap. */
+    private void layoutCosmeticGrid() {
+        int gap = COS_CELL_GAP;
+        if (cosGridW <= 0 || cosGridH <= 0) {
+            cosCellW = 0;
+            cosCellH = 0;
+            cosCols = 1;
+            cosRowsVisible = 0;
+            return;
+        }
+        int baseW = Math.max(24, Math.min(cosGridW, cosGridH * COS_CELL_W / COS_CELL_H));
+        int cols = Math.max(1, Math.min(8,
+                (cosGridW - COS_SCROLLBAR_RESERVE + gap) / (baseW + gap)));
+        int cellW = Math.max(20,
+                (cosGridW - COS_SCROLLBAR_RESERVE - gap * (cols - 1)) / cols);
+        int cellH = Math.max(20, cellW * COS_CELL_H / COS_CELL_W);
+        int rows = Math.max(1, Math.min(8, (cosGridH + gap) / (cellH + gap)));
+        if (rows * cellH + (rows - 1) * gap > cosGridH) {
+            cellH = Math.max(20, (cosGridH - gap * (rows - 1)) / rows);
+            cellW = Math.max(16, cellH * COS_CELL_W / COS_CELL_H);
+        }
+        cosCols = cols;
+        cosCellW = cellW;
+        cosCellH = cellH;
+        cosRowsVisible = rows;
+        cosRowCount = (cosViewCount + cols - 1) / cols;
+        cosGridScroll = clampInt(cosGridScroll, 0, Math.max(0, cosRowCount - rows));
+
+        // Virtual flush: at most 8 cells are prepared per pass; the arrays keep the rest
+        // from the previous pass, exactly like Lunar's rAF-budgeted row hydration.
+        if (cosCellScroll != cosGridScroll || cosCellCols != cols) {
+            cosCellScroll = cosGridScroll;
+            cosCellCols = cols;
+            cosCellCursor = 0;
+            for (int i = 0; i < COS_MAX_CELLS; i++) {
+                cosCellIndex[i] = -1;
+            }
+        }
+        int startRow = Math.max(0, cosGridScroll - COS_OVERSCAN_ROWS);
+        int endRow = Math.min(cosRowCount, cosGridScroll + rows + COS_OVERSCAN_ROWS);
+        int totalSlots = Math.min(COS_MAX_CELLS, Math.max(0, (endRow - startRow) * cols));
+        int budget = COS_ITEMS_PER_FRAME;
+        while (cosCellCursor < totalSlots && budget > 0) {
+            int slot = cosCellCursor;
+            int vi = startRow * cols + slot;
+            if (vi >= cosViewCount) {
+                cosCellIndex[slot] = -1;
+            } else {
+                int gridRow = vi / cols;
+                int col = vi % cols;
+                cosCellIndex[slot] = cosView[vi];
+                cosCellX[slot] = cosGridX + col * (cellW + gap);
+                cosCellY[slot] = cosGridY + (gridRow - cosGridScroll) * (cellH + gap);
+            }
+            cosCellCursor++;
+            budget--;
+        }
+        // Slots at or past the cursor are not valid this cycle (also clears a shrunk viewport).
+        for (int s = cosCellCursor; s < COS_MAX_CELLS; s++) {
+            cosCellIndex[s] = -1;
+        }
+    }
+
+    private void layoutCosmeticDetail() {
+        if (cosDetailW <= 0 || cosDetailH <= 0) {
+            cosPreviewW = 0;
+            cosPreviewH = 0;
+            return;
+        }
+        cosPreviewX = cosDetailX + 4;
+        cosPreviewY = cosDetailY + 4;
+        cosPreviewW = Math.max(0, cosDetailW - 8);
+        cosPreviewH = Math.min(Math.max(20, cosDetailH / 3), 64);
+        if (cosPreviewH > cosDetailH - 40) {
+            cosPreviewH = Math.max(0, cosDetailH - 40);
+        }
+        cosEquipH = 13;
+        cosEquipX = cosDetailX + 4;
+        cosEquipW = Math.max(0, cosDetailW - 8);
+        cosEquipY = cosDetailY + cosDetailH - cosEquipH - 3;
+        cosFavH = cosEquipH;
+        cosFavW = Math.max(0, (cosEquipW - 3) / 2);
+        cosFavX = cosEquipX + cosEquipW - cosFavW;
+        cosFavY = cosEquipY;
+        cosEquipW = Math.max(0, cosEquipW - cosFavW - 3);
+    }
+
+    // ======================================================================================
+    // Cosmetics input
+    // ======================================================================================
+
+    private void mouseCosmetics(int mouseX, int mouseY, int mouseButton) {
+        for (int i = 0; i < COS_SUB_LABELS.length; i++) {
+            if (inRect(mouseX, mouseY, cosSubX[i], cosSubY, cosSubW[i], CHIP_H)) {
+                cosSubTab = i;
+                focusArea = AREA_LIST;
+                return;
+            }
+        }
+        if (cosSubTab == COS_SUB_RAW) {
+            focusArea = AREA_DETAIL;
+            return;
+        }
+        if (cosSubTab == COS_SUB_OUTFITS) {
+            mouseCosmeticOutfits(mouseX, mouseY);
+            return;
+        }
+        for (int i = 0; i < COS_MODE_LABELS.length; i++) {
+            if (inRect(mouseX, mouseY, cosModeX[i], cosModeY, cosModeW[i], CHIP_H)) {
+                cosMode = i;
+                focusArea = i == COS_MODE_SEARCH ? AREA_SEARCH : AREA_LIST;
+                cosViewDirty = true;
+                rebuildCosmeticsView();
+                return;
+            }
+        }
+        if (inRect(mouseX, mouseY, cosSearchX, cosSearchY, cosSearchW, cosSearchH)) {
+            focusArea = AREA_SEARCH;
+            cosMode = COS_MODE_SEARCH;
+            cosViewDirty = true;
+            return;
+        }
+        if (inRect(mouseX, mouseY, cosSortX, cosSortY, cosSortW, cosSortH)) {
+            cosSort = mouseButton == 1
+                    ? (cosSort + COS_SORT_COUNT - 1) % COS_SORT_COUNT
+                    : (cosSort + 1) % COS_SORT_COUNT;
+            cosViewDirty = true;
+            rebuildCosmeticsView();
+            return;
+        }
+        if (inRect(mouseX, mouseY, cosFilterX[0], cosFilterY, cosFilterW[0], CHIP_H)) {
+            cosAnimatedOnly = !cosAnimatedOnly;
+            cosViewDirty = true;
+            rebuildCosmeticsView();
+            return;
+        }
+        if (inRect(mouseX, mouseY, cosFilterX[1], cosFilterY, cosFilterW[1], CHIP_H)) {
+            cosScalableOnly = !cosScalableOnly;
+            cosViewDirty = true;
+            rebuildCosmeticsView();
+            return;
+        }
+        if (inRect(mouseX, mouseY, cosFilterX[2], cosFilterY, cosFilterW[2], CHIP_H)) {
+            cosColourFilter = cosColourFilter + 1 >= cosColourCount ? -1 : cosColourFilter + 1;
+            cosViewDirty = true;
+            rebuildCosmeticsView();
+            return;
+        }
+        if (inRect(mouseX, mouseY, cosFilterX[3], cosFilterY, cosFilterW[3], CHIP_H)) {
+            cosTagFilter = cosTagFilter + 1 >= cosTagCount ? -1 : cosTagFilter + 1;
+            cosViewDirty = true;
+            rebuildCosmeticsView();
+            return;
+        }
+        // Category rail: the "All" row first, then the tree rows.
+        if (inRect(mouseX, mouseY, railX + PAD, railY + PAD + 23, railW - PAD * 2,
+                cosRailRowH)) {
+            cosCategoryFilter = "";
+            focusArea = AREA_LIST;
+            cosViewDirty = true;
+            rebuildCosmeticsView();
+            return;
+        }
+        for (int i = 0; i < cosRailRows; i++) {
+            if (cosRailY[i] < 0 || !inRect(mouseX, mouseY, railX + PAD, cosRailY[i],
+                    railW - PAD * 2, cosRailRowH)) {
+                continue;
+            }
+            String filter = cosRailFilters[i];
+            if (filter != null && filter.equalsIgnoreCase(cosCategoryFilter)) {
+                cosCategoryFilter = "";
+            } else {
+                cosCategoryFilter = filter == null ? "" : filter;
+            }
+            focusArea = AREA_LIST;
+            cosViewDirty = true;
+            rebuildCosmeticsView();
+            return;
+        }
+        // Grid cells.
+        for (int slot = 0; slot < COS_MAX_CELLS; slot++) {
+            int index = cosCellIndex[slot];
+            if (index < 0 || cosCellIndex[slot] >= cosItemCount) {
+                continue;
+            }
+            if (inRect(mouseX, mouseY, cosCellX[slot], cosCellY[slot], cosCellW, cosCellH)) {
+                cosSelect(index);
+                focusArea = AREA_LIST;
+                return;
+            }
+        }
+        // Detail actions (only when the pane is on screen).
+        if (cosDetailW > 0 && cosSelected >= 0 && cosSelected < cosItemCount) {
+            if (inRect(mouseX, mouseY, cosEquipX, cosEquipY, cosEquipW, cosEquipH)) {
+                cosToggleEquip(cosSelected);
+                return;
+            }
+            if (inRect(mouseX, mouseY, cosFavX, cosFavY, cosFavW, cosFavH)) {
+                cosToggleFavourite(cosSelected);
+                return;
+            }
+        }
+        focusArea = AREA_DETAIL;
+    }
+
+    private void mouseCosmeticOutfits(int mouseX, int mouseY) {
+        int rowH = 20;
+        for (int r = 0; r < cosOutfitRowsVisible; r++) {
+            int i = cosOutfitScroll + r;
+            if (i >= cosOutfitCount) {
+                break;
+            }
+            if (inRect(mouseX, mouseY, contentX, cosOutfitTop + r * rowH, contentW, rowH - 1)) {
+                cosOutfitSelected = i;
+                return;
+            }
+        }
+        if (cosOutfitCount == 0) {
+            return;
+        }
+        String id = cosOutfitIds[cosOutfitSelected];
+        if (id == null) {
+            return;
+        }
+        if (inRect(mouseX, mouseY, cosOutfitApplyX, cosOutfitApplyY, cosOutfitBtnW,
+                cosOutfitApplyH)) {
+            OjbsHelper.addModEdit("outfits", "apply", id);
+            toast("Apply outfit " + cosOutfitNames[cosOutfitSelected]);
+        } else if (inRect(mouseX, mouseY, cosOutfitSaveX, cosOutfitApplyY, cosOutfitBtnW,
+                cosOutfitApplyH)) {
+            OjbsHelper.addModEdit("outfits", "save", id);
+            toast("Saved outfit " + cosOutfitNames[cosOutfitSelected]);
+        } else if (inRect(mouseX, mouseY, cosOutfitFavX, cosOutfitApplyY, cosOutfitBtnW,
+                cosOutfitApplyH)) {
+            cosOutfitFav[cosOutfitSelected] = !cosOutfitFav[cosOutfitSelected];
+            OjbsHelper.addModEdit("outfits", "favourite", id);
+        }
+    }
+
+    private void keyCosmetics(char typedChar, int keyCode) {
+        if (focusArea == AREA_SEARCH) {
+            if (keyCode == KEY_ESCAPE) {
+                focusArea = AREA_LIST;
+            } else if (keyCode == KEY_ENTER) {
+                focusArea = AREA_LIST;
+            } else if (keyCode == KEY_BACK) {
+                if (cosQuery.length() > 0) {
+                    cosQuery = cosQuery.substring(0, cosQuery.length() - 1);
+                    cosTokenizeQuery();
+                    cosViewDirty = true;
+                    rebuildCosmeticsView();
+                }
+            } else if (typedChar >= 32 && typedChar != 127 && cosQuery.length() < MAX_SEARCH) {
+                cosQuery += typedChar;
+                cosTokenizeQuery();
+                cosViewDirty = true;
+                rebuildCosmeticsView();
+            }
+            return;
+        }
+        if (cosSubTab == COS_SUB_OUTFITS) {
+            if (keyCode == KEY_UP) {
+                cosOutfitSelected = Math.max(0, cosOutfitSelected - 1);
+            } else if (keyCode == KEY_DOWN) {
+                cosOutfitSelected = Math.min(Math.max(0, cosOutfitCount - 1),
+                        cosOutfitSelected + 1);
+            } else if (keyCode == KEY_ENTER || keyCode == KEY_SPACE) {
+                if (cosOutfitCount > 0 && cosOutfitIds[cosOutfitSelected] != null) {
+                    OjbsHelper.addModEdit("outfits", "apply", cosOutfitIds[cosOutfitSelected]);
+                    toast("Apply outfit " + cosOutfitNames[cosOutfitSelected]);
+                }
+            }
+            return;
+        }
+        if (cosSubTab != COS_SUB_ITEMS) {
+            return;
+        }
+        if (keyCode == KEY_LEFT) {
+            cosMoveSelection(-1);
+        } else if (keyCode == KEY_RIGHT) {
+            cosMoveSelection(1);
+        } else if (keyCode == KEY_UP) {
+            cosMoveSelection(-Math.max(1, cosCols));
+        } else if (keyCode == KEY_DOWN) {
+            cosMoveSelection(Math.max(1, cosCols));
+        } else if (keyCode == KEY_PAGE_UP) {
+            cosMoveSelection(-Math.max(1, cosRowsVisible * cosCols));
+        } else if (keyCode == KEY_PAGE_DOWN) {
+            cosMoveSelection(Math.max(1, cosRowsVisible * cosCols));
+        } else if (keyCode == KEY_HOME) {
+            cosMoveSelection(-cosViewCount);
+        } else if (keyCode == KEY_END) {
+            cosMoveSelection(cosViewCount);
+        } else if (keyCode == KEY_ENTER || keyCode == KEY_SPACE) {
+            cosToggleEquip(cosSelected);
+        } else if (typedChar == 'f' || typedChar == 'F') {
+            cosToggleFavourite(cosSelected);
+        } else if (typedChar == 'm' || typedChar == 'M') {
+            cosMode = (cosMode + 1) % COS_MODE_LABELS.length;
+            focusArea = cosMode == COS_MODE_SEARCH ? AREA_SEARCH : AREA_LIST;
+            cosViewDirty = true;
+            rebuildCosmeticsView();
+        } else if (typedChar == 's' || typedChar == 'S') {
+            cosSort = (cosSort + 1) % COS_SORT_COUNT;
+            cosViewDirty = true;
+            rebuildCosmeticsView();
         }
     }
 
@@ -4390,6 +6192,10 @@ public class OjbsScreen extends axu {
             listVisibleRows = 0;
             return;
         }
+        if (selectedTab == TAB_COSMETICS) {
+            layoutCosmetics();
+            return;
+        }
         if (selectedTab == TAB_MODS) {
             layoutCards();
             return;
@@ -4842,6 +6648,16 @@ public class OjbsScreen extends axu {
             hoverPlay = inRect(mouseX, mouseY, emotePlayX, emotePlayY, emotePlayW, emotePlayH);
             hoverPrevPage = inRect(mouseX, mouseY, emotePrevX, emotePrevY, emotePrevW, emotePrevH);
             hoverNextPage = inRect(mouseX, mouseY, emoteNextX, emoteNextY, emoteNextW, emoteNextH);
+        }
+        cosHover = -1;
+        if (selectedTab == TAB_COSMETICS && cosSubTab == COS_SUB_ITEMS) {
+            for (int slot = 0; slot < COS_MAX_CELLS; slot++) {
+                int index = cosCellIndex[slot];
+                if (index >= 0 && inRect(mouseX, mouseY, cosCellX[slot], cosCellY[slot],
+                        cosCellW, cosCellH)) {
+                    cosHover = index;
+                }
+            }
         }
         if (selectedTab == TAB_HUD && hudEditMode) {
             hudHoverMod = hudModAt(mouseX, mouseY);
@@ -7388,6 +9204,9 @@ public class OjbsScreen extends axu {
             case TAB_EMOTES:
                 keyEmotes(keyCode);
                 break;
+            case TAB_COSMETICS:
+                keyCosmetics(typedChar, keyCode);
+                break;
             case TAB_SETTINGS:
                 keySettings(typedChar, keyCode);
                 break;
@@ -7682,6 +9501,9 @@ public class OjbsScreen extends axu {
         if (selectedTab == TAB_SETTINGS && focusArea == AREA_SEARCH) {
             focusArea = AREA_CHIPS;
         }
+        if (selectedTab == TAB_COSMETICS && focusArea == AREA_CHIPS) {
+            focusArea = AREA_LIST;
+        }
         if (focusArea == AREA_CHIPS) {
             if (focusChip < 0 || focusChip >= Math.max(1, chipActiveCount)) {
                 focusChip = 0;
@@ -7708,6 +9530,8 @@ public class OjbsScreen extends axu {
                 return 5;
             case TAB_SETTINGS:
                 return 4;
+            case TAB_COSMETICS:
+                return 5;
             default:
                 return 2;
         }
@@ -7777,6 +9601,10 @@ public class OjbsScreen extends axu {
             hudDragging = false;
             hudDragArmed = false;
             hudPressMod = -1;
+            return;
+        }
+        if (selectedTab == TAB_COSMETICS && focusArea == AREA_SEARCH) {
+            focusArea = AREA_LIST;
             return;
         }
         if (searchQuery.length() > 0) {
@@ -7862,6 +9690,9 @@ public class OjbsScreen extends axu {
                 break;
             case TAB_EMOTES:
                 mouseEmotes(mouseX, mouseY);
+                break;
+            case TAB_COSMETICS:
+                mouseCosmetics(mouseX, mouseY, mouseButton);
                 break;
             case TAB_SETTINGS:
                 mouseSettings(mouseX, mouseY, mouseButton);
@@ -8376,6 +10207,21 @@ public class OjbsScreen extends axu {
                         Math.max(0, settingsOptionsBottom - settingsOptionsTop))) {
                     optScroll = clampInt(optScroll + (wheel > 0 ? -1 : 1), 0,
                             Math.max(0, optPackRowCount - optVisibleRows));
+                }
+            }
+            if (selectedTab == TAB_COSMETICS) {
+                int railView = Math.max(1, (cosRailBottom - cosRailTop) / cosRailRowH);
+                if (cosRailTop >= 0 && inRect(mouseX, mouseY, railX, cosRailTop, railW,
+                        Math.max(0, cosRailBottom - cosRailTop))) {
+                    cosRailScroll = clampInt(cosRailScroll + (wheel > 0 ? -1 : 1), 0,
+                            Math.max(0, cosRailRows - railView));
+                } else if (cosSubTab == COS_SUB_OUTFITS) {
+                    cosOutfitScroll = clampInt(cosOutfitScroll + (wheel > 0 ? -1 : 1), 0,
+                            Math.max(0, cosOutfitCount - Math.max(1, cosOutfitRowsVisible)));
+                } else if (cosSubTab == COS_SUB_ITEMS
+                        && inRect(mouseX, mouseY, cosGridX, cosGridY, cosGridW, cosGridH)) {
+                    cosGridScroll = clampInt(cosGridScroll + (wheel > 0 ? -1 : 1), 0,
+                            Math.max(0, cosRowCount - Math.max(1, cosRowsVisible)));
                 }
             }
             if (selectedTab == TAB_EMOTES && !wheelActive && emoteGridTop >= 0
