@@ -53,9 +53,9 @@ Binaries land in `target\release\ojbs-hud.exe`, `target\release\ojbs-accounts.ex
 `target\release\ojbs-cosmetics.exe`, `target\release\ojbs-decomp.exe` and
 `target\release\ojbs_agent.dll`.
 
-Test status at the time of writing: 346 tests pass (52 `ojbs-accounts`, 90 `ojbs-core`,
-13 `ojbs-cosmetics`, 17 `ojbs-decomp`, 15 `ojbs-hud`, 101 `ojbs-launch`, 44 `ojbs-agent`,
-14 `ojbs-render`). Live-network auth code is
+Test status at the time of writing: 533 tests pass (89 `ojbs-accounts`, 117 `ojbs-core`,
+25 `ojbs-cosmetics`, 37 `ojbs-decomp`, 23 `ojbs-hud`, 132 `ojbs-launch`, 70 `ojbs-agent`,
+40 `ojbs-render`). Live-network auth code is
 exercised only through unit tests for response parsing plus a negative test (synthetic token →
 clean error); no real account tokens were rotated during development. The launcher, the agent and
 the runtime hooks were smoke-tested against the real 1.8.9 jar and a default-package hook harness
