@@ -11,6 +11,7 @@ pub mod game_state;
 pub mod input;
 pub mod keys;
 pub mod modules;
+pub mod mods_spec;
 pub mod waypoints;
 
 pub use clock::{format_clock, LocalTime};
