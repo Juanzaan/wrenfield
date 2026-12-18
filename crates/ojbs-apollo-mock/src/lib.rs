@@ -25,11 +25,11 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use ojbs_core::apollo::{
-    self, ApolloAnyMessage, ApolloMessage, BeamMessage, BlockLocation, BorderMessage,
-    CooldownMessage, CosmeticMessage, Cuboid2D, DisplayBeaconBeam, DisplayBorder,
-    DisplayCooldown, DisplayNotification, DisplayTitle, DisplayWaypoint, Duration,
-    Location, NotificationMessage, StaffModMessage, TeamMember, TeamMessage, TitleMessage,
-    TitleType, UpdateTeamMembers, Uuid,
+    self, ApolloAnyMessage, ApolloMessage, ApolloModuleMessage, BeamMessage, BlockLocation,
+    BorderMessage, CooldownMessage, CosmeticMessage, Cuboid2D, DisplayBeaconBeam, DisplayBorder,
+    DisplayCooldown, DisplayNotification, DisplayTitle, DisplayWaypoint, Duration, Location,
+    NotificationMessage, StaffModMessage, TeamMember, TeamMessage, TitleMessage, TitleType,
+    UpdateTeamMembers, Uuid,
 };
 use serde_json::{json, Map, Value};
 
@@ -231,6 +231,22 @@ impl JsonMessage {
     }
     pub fn is_unsupported(&self) -> bool {
         self.message.is_unsupported()
+    }
+}
+
+/// One decoded `apollo:json` payload carrying an [`ApolloModuleMessage`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct JsonModuleMessage {
+    pub request_id: Option<String>,
+    pub message: ApolloModuleMessage,
+}
+
+impl JsonModuleMessage {
+    pub fn type_name(&self) -> &str {
+        self.message.type_name()
+    }
+    pub fn is_unsupported(&self) -> bool {
+        matches!(self.message, ApolloModuleMessage::Unsupported(_))
     }
 }
 
@@ -646,16 +662,68 @@ pub fn json_encode(message: &ApolloAnyMessage) -> Option<Vec<u8>> {
             obj.insert("members".into(), Value::Array(members));
         }
         ApolloAnyMessage::Team(TeamMessage::Reset) => {}
-        // No agent JSON arm for these families.
-        ApolloAnyMessage::Border(_)
-        | ApolloAnyMessage::Configurable(_)
-        | ApolloAnyMessage::StaffMod(_)
-        | ApolloAnyMessage::Cosmetic(_)
-        | ApolloAnyMessage::PlayerWorld(_)
-        | ApolloAnyMessage::PlayerHandshake(_)
-        | ApolloAnyMessage::Unsupported(_) => return None,
+        // No agent JSON arm for these families (and any future variant).
+        _ => return None,
     }
     Some(Value::Object(obj).to_string().into_bytes())
+}
+
+/// Encode one [`ApolloModuleMessage`] as an `apollo:json` payload. Returns
+/// `None` for `Unsupported` and for serialization failures.
+pub fn json_encode_module(message: &ApolloModuleMessage) -> Option<Vec<u8>> {
+    if matches!(message, ApolloModuleMessage::Unsupported(_)) {
+        return None;
+    }
+    let mut value = serde_json::to_value(message).ok()?;
+    let obj = value.as_object_mut()?;
+    obj.insert(
+        "@type".to_string(),
+        Value::String(format!("{}{}", apollo::TYPE_URL_PREFIX, message.type_name())),
+    );
+    Some(value.to_string().into_bytes())
+}
+
+/// Tolerant `apollo:json` reader for module messages. Unknown or malformed
+/// payloads come back as `Unsupported`.
+pub fn json_decode_module(raw: &[u8]) -> Result<JsonModuleMessage, JsonMockError> {
+    if raw.len() > MAX_JSON_BYTES {
+        return Err(JsonMockError::TooLarge(raw.len()));
+    }
+    let text = std::str::from_utf8(raw).map_err(|_| JsonMockError::InvalidUtf8)?;
+    let value: Value =
+        serde_json::from_str(text).map_err(|e| JsonMockError::InvalidJson(e.to_string()))?;
+    if !value.is_object() {
+        return Err(JsonMockError::InvalidJson(
+            "top-level value is not an object".to_string(),
+        ));
+    }
+    let type_url = value
+        .get("@type")
+        .and_then(Value::as_str)
+        .ok_or_else(|| JsonMockError::InvalidJson("missing @type".to_string()))?;
+    let name = type_url
+        .strip_prefix(apollo::TYPE_URL_PREFIX)
+        .unwrap_or(type_url);
+    let request_id = value
+        .get("request_id")
+        .or_else(|| value.get("requestId"))
+        .and_then(|id| match id {
+            Value::String(text) => Some(text.clone()),
+            Value::Number(number) => Some(number.to_string()),
+            _ => None,
+        });
+    let mut body = value.clone();
+    if let Some(obj) = body.as_object_mut() {
+        obj.remove("@type");
+        obj.remove("request_id");
+        obj.remove("requestId");
+    }
+    let message = serde_json::from_value::<ApolloModuleMessage>(body)
+        .unwrap_or_else(|_| ApolloModuleMessage::Unsupported(name.to_string()));
+    Ok(JsonModuleMessage {
+        request_id,
+        message,
+    })
 }
 
 fn block_location_json(loc: &BlockLocation) -> Value {
@@ -1697,5 +1765,116 @@ mod tests {
             Err(ScenarioError::TooManySteps(_))
         ));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // -- module binary round-trips ---------------------------------------------
+
+    fn module_round_trip(message: ApolloModuleMessage) {
+        let bytes = apollo::encode_any_module(&message).expect("encodes");
+        assert!(bytes.len() <= MAX_PLUGIN_PAYLOAD);
+        let decoded = apollo::decode_any_module(&bytes).expect("decodes");
+        assert_eq!(decoded, message);
+    }
+
+    #[test]
+    fn module_binary_round_trips_new_families() {
+        module_round_trip(ApolloModuleMessage::Hologram(apollo::HologramMessage::Remove(
+            "h".into(),
+        )));
+        module_round_trip(ApolloModuleMessage::Marker(apollo::MarkerMessage::Remove(
+            "m".into(),
+        )));
+        module_round_trip(ApolloModuleMessage::Nametag(apollo::NametagMessage::ResetAll));
+        module_round_trip(ApolloModuleMessage::Glow(apollo::GlowMessage::ResetAll));
+        module_round_trip(ApolloModuleMessage::Limb(apollo::LimbMessage::ResetBody(
+            apollo::ResetBodyPart::default(),
+        )));
+        module_round_trip(ApolloModuleMessage::Entity(apollo::EntityMessage::ResetFliped(
+            apollo::ResetFlipedEntity::default(),
+        )));
+        module_round_trip(ApolloModuleMessage::Chat(apollo::ChatMessage::ResetButtons));
+        module_round_trip(ApolloModuleMessage::ModSetting(
+            apollo::ModSettingMessage::ModStatusRequest(apollo::ModStatusRequest {
+                request_id: vec![1],
+            }),
+        ));
+        module_round_trip(ApolloModuleMessage::ColoredFire(
+            apollo::ColoredFireMessage::ResetAll,
+        ));
+        module_round_trip(ApolloModuleMessage::HeightLimit(
+            apollo::HeightLimitMessage::Reset,
+        ));
+        module_round_trip(ApolloModuleMessage::PayNow(apollo::PayNowMessage::Open(
+            apollo::OpenPayNowEmbeddedCheckout::default(),
+        )));
+        module_round_trip(ApolloModuleMessage::Tebex(apollo::TebexMessage::Open(
+            apollo::OpenTebexEmbeddedCheckout::default(),
+        )));
+        module_round_trip(ApolloModuleMessage::TntCountdown(
+            apollo::TntCountdownMessage::Set(apollo::SetTntCountdown::default()),
+        ));
+        module_round_trip(ApolloModuleMessage::TotemCounter(
+            apollo::TotemCounterMessage::ResetAll,
+        ));
+        module_round_trip(ApolloModuleMessage::Vignette(apollo::VignetteMessage::Reset));
+        module_round_trip(ApolloModuleMessage::Stopwatch(apollo::StopwatchMessage::ResetTimers));
+        module_round_trip(ApolloModuleMessage::PingMarker(
+            apollo::PingMarkerMessage::Reset,
+        ));
+        module_round_trip(ApolloModuleMessage::ServerLink(
+            apollo::ServerLinkMessage::Reset,
+        ));
+        module_round_trip(ApolloModuleMessage::Inventory(
+            apollo::InventoryMessage::Reset,
+        ));
+        module_round_trip(ApolloModuleMessage::Button(apollo::ButtonMessage::Content(
+            apollo::ButtonContent::default(),
+        )));
+        module_round_trip(ApolloModuleMessage::NickHider(
+            apollo::NickHiderMessage::Reset,
+        ));
+        module_round_trip(ApolloModuleMessage::RichPresence(
+            apollo::RichPresenceMessage::Reset,
+        ));
+        module_round_trip(ApolloModuleMessage::Transfer(apollo::TransferMessage::PingRequest(
+            apollo::PingRequest::default(),
+        )));
+    }
+
+    // -- module JSON round-trips ----------------------------------------------
+
+    fn module_json_round_trip(message: ApolloModuleMessage) {
+        let bytes = json_encode_module(&message).expect("json-encodes");
+        let decoded = json_decode_module(&bytes).expect("json-decodes");
+        assert_eq!(decoded.message, message);
+    }
+
+    #[test]
+    fn module_json_round_trips_new_families() {
+        module_json_round_trip(ApolloModuleMessage::Hologram(apollo::HologramMessage::Remove(
+            "h".into(),
+        )));
+        module_json_round_trip(ApolloModuleMessage::Marker(apollo::MarkerMessage::Remove(
+            "m".into(),
+        )));
+        module_json_round_trip(ApolloModuleMessage::Nametag(apollo::NametagMessage::ResetAll));
+        module_json_round_trip(ApolloModuleMessage::Glow(apollo::GlowMessage::ResetAll));
+        module_json_round_trip(ApolloModuleMessage::Limb(apollo::LimbMessage::ResetBody(
+            apollo::ResetBodyPart::default(),
+        )));
+        module_json_round_trip(ApolloModuleMessage::Entity(apollo::EntityMessage::ResetFliped(
+            apollo::ResetFlipedEntity::default(),
+        )));
+        module_json_round_trip(ApolloModuleMessage::Chat(apollo::ChatMessage::ResetButtons));
+        module_json_round_trip(ApolloModuleMessage::ModSetting(
+            apollo::ModSettingMessage::ModStatusRequest(apollo::ModStatusRequest {
+                request_id: vec![1],
+            }),
+        ));
+        // Unsupported / unknown must not encode.
+        assert!(json_encode_module(&ApolloModuleMessage::Unsupported(
+            "nope".into()
+        ))
+        .is_none());
     }
 }
