@@ -18,8 +18,9 @@ use super::accounts::{
     self, AccountRow, ExpiryState, RefreshEvent, RefreshHandle, SignInEvent, SignInHandle,
 };
 use super::config::{
-    ConfigPaths, GuiConfig, GAME_HEIGHT_MAX, GAME_HEIGHT_MIN, GAME_RES_STEP, GAME_WIDTH_MAX,
-    GAME_WIDTH_MIN, MEMORY_MAX_MB, MEMORY_MIN_MB, MEMORY_STEP_MB,
+    ConfigPaths, GuiConfig, LowLatencyConfig, GAME_HEIGHT_MAX, GAME_HEIGHT_MIN, GAME_RES_STEP,
+    GAME_WIDTH_MAX, GAME_WIDTH_MIN, LOG_SEARCH_MAX_CHARS, MEMORY_MAX_MB, MEMORY_MIN_MB,
+    MEMORY_STEP_MB,
 };
 use super::integration::{self, UpdateLevel};
 use super::launch_options::{self, ProfileLaunchOptions};
@@ -45,6 +46,20 @@ pub const DRAWER_W: i32 = 340;
 pub const REFRESH_LINES_CAP: usize = 4;
 /// Recent sign-in status lines kept for the Accounts drawer.
 pub const SIGN_IN_LINES_CAP: usize = 6;
+/// Memory preset chips on Settings (MB); every value sits inside the stepper range.
+pub const MEMORY_PRESETS_MB: [u32; 4] = [2048, 3072, 4096, 6144];
+/// Game window preset chips on Settings (width, height).
+pub const RESOLUTION_PRESETS: [(u32, u32); 3] = [(1280, 720), (1600, 900), (1920, 1080)];
+/// Settings list row height (DIPs).
+pub const SETTINGS_ROW_H: i32 = 56;
+/// Settings section eyebrow height (DIPs).
+pub const SETTINGS_SECTION_H: i32 = 30;
+/// One mouse-wheel notch scrolls the Settings list by this many pixels.
+pub const SETTINGS_SCROLL_STEP: i32 = 120;
+/// FPS-cap stepper grid for the low-latency profile.
+pub const FPS_STEP: u32 = 30;
+/// First cap chosen when the stepper leaves `0 = automatic`.
+pub const FPS_AUTO_START: u32 = 60;
 
 /// Sidebar destinations. `Settings` sits at the bottom of the rail; the other three are the
 /// main list.
@@ -93,6 +108,15 @@ pub enum Field {
     ProfileName,
     ProfileSettingKey,
     ProfileSettingValue,
+    // Settings tab.
+    SettingsSearch,
+    GameDir,
+    JavaPath,
+    UpdateChannel,
+    // Logs tab.
+    LogSearch,
+    // Profiles tab (per-profile launch override editor).
+    ProfileExtraJvmArgs,
 }
 
 impl Field {
@@ -108,6 +132,12 @@ impl Field {
             Field::ProfileName => Field::ProfileName,
             Field::ProfileSettingKey => Field::ProfileSettingValue,
             Field::ProfileSettingValue => Field::ProfileSettingKey,
+            Field::SettingsSearch => Field::SettingsSearch,
+            Field::GameDir => Field::GameDir,
+            Field::JavaPath => Field::JavaPath,
+            Field::UpdateChannel => Field::UpdateChannel,
+            Field::LogSearch => Field::LogSearch,
+            Field::ProfileExtraJvmArgs => Field::ProfileExtraJvmArgs,
         }
     }
 
@@ -122,6 +152,12 @@ impl Field {
             Field::ProfileName => profiles::MAX_PROFILE_NAME_CHARS,
             Field::ProfileSettingKey => profiles::MAX_SETTING_KEY_CHARS,
             Field::ProfileSettingValue => 256,
+            Field::SettingsSearch => 64,
+            Field::GameDir => 260,
+            Field::JavaPath => 260,
+            Field::UpdateChannel => 32,
+            Field::LogSearch => LOG_SEARCH_MAX_CHARS,
+            Field::ProfileExtraJvmArgs => super::config::MAX_EXTRA_JVM_ARGS_CHARS,
         }
     }
 }
@@ -217,6 +253,92 @@ pub enum Action {
     ApplyUpdate,
     RegisterProtocol,
     DismissDeepLink,
+    // -- settings breadth --
+    MemoryPreset(u32),
+    MemoryDetect,
+    ResolutionPreset(u32, u32),
+    LowLatencyToggle(LowLatencyField),
+    LowLatencyFpsDown,
+    LowLatencyFpsUp,
+    LowLatencyPreRenderDown,
+    LowLatencyPreRenderUp,
+    ToggleAfterLaunch,
+    ToggleHideToTray,
+    ToggleAutoUpdate,
+    ToggleMirrorToLunar,
+    ToggleJavaAutoDownload,
+    CycleAssetsMode,
+    OpenJavaStore,
+    ClearSettingsSearch,
+    // -- logs --
+    ToggleLogRegex,
+    ClearLogSearch,
+    CopyLogs,
+    RelaunchLaunch,
+    // -- per-profile launch overrides --
+    ToggleProfileOptionsEditor,
+    ProfileMemoryDown,
+    ProfileMemoryUp,
+    ProfileWidthDown,
+    ProfileWidthUp,
+    ProfileHeightDown,
+    ProfileHeightUp,
+    ToggleProfileFullscreen,
+}
+
+/// Boolean sub-options of the low-latency profile, each one a Settings toggle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LowLatencyField {
+    Enabled,
+    Vsync,
+    ExclusiveFullscreen,
+    TimerResolution,
+    GcPreset,
+    RawInput,
+}
+
+impl LowLatencyField {
+    pub const ALL: [LowLatencyField; 6] = [
+        LowLatencyField::Enabled,
+        LowLatencyField::Vsync,
+        LowLatencyField::ExclusiveFullscreen,
+        LowLatencyField::TimerResolution,
+        LowLatencyField::GcPreset,
+        LowLatencyField::RawInput,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            LowLatencyField::Enabled => "Low latency mode",
+            LowLatencyField::Vsync => "VSync",
+            LowLatencyField::ExclusiveFullscreen => "Exclusive fullscreen",
+            LowLatencyField::TimerResolution => "High-resolution timer",
+            LowLatencyField::GcPreset => "GC preset",
+            LowLatencyField::RawInput => "Raw input",
+        }
+    }
+
+    pub fn get(self, cfg: &LowLatencyConfig) -> bool {
+        match self {
+            LowLatencyField::Enabled => cfg.enabled,
+            LowLatencyField::Vsync => cfg.vsync,
+            LowLatencyField::ExclusiveFullscreen => cfg.exclusive_fullscreen,
+            LowLatencyField::TimerResolution => cfg.timer_resolution,
+            LowLatencyField::GcPreset => cfg.gc_preset,
+            LowLatencyField::RawInput => cfg.raw_input,
+        }
+    }
+
+    pub fn set(self, cfg: &mut LowLatencyConfig, value: bool) {
+        match self {
+            LowLatencyField::Enabled => cfg.enabled = value,
+            LowLatencyField::Vsync => cfg.vsync = value,
+            LowLatencyField::ExclusiveFullscreen => cfg.exclusive_fullscreen = value,
+            LowLatencyField::TimerResolution => cfg.timer_resolution = value,
+            LowLatencyField::GcPreset => cfg.gc_preset = value,
+            LowLatencyField::RawInput => cfg.raw_input = value,
+        }
+    }
 }
 
 /// Window behaviour on `Spawned` (report §4.7 `afterLaunch`).
@@ -310,6 +432,244 @@ impl LogFilter {
             LogFilter::Game => matches!(kind, LogKind::GameOut | LogKind::GameErr),
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// Settings catalogue + search
+// ---------------------------------------------------------------------------
+
+/// Widget painted on the right of one Settings row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingControl {
+    VersionStepper,
+    GameDirInput,
+    IsolateToggle,
+    AssetsCycle,
+    MemoryStepper,
+    MemoryPresets,
+    ResolutionStepper,
+    ResolutionPresets,
+    FullscreenToggle,
+    ExtraJvmInput,
+    LowLatencyToggle(LowLatencyField),
+    FpsStepper,
+    PreRenderStepper,
+    JavaPathInput,
+    JavaAutoDownloadToggle,
+    JavaStore,
+    AfterLaunchCycle,
+    HideToTrayToggle,
+    AutoUpdateToggle,
+    UpdateChannelInput,
+    MirrorToggle,
+    UpdateButtons,
+    InstallInfo,
+    RegisterProtocol,
+    FolderButtons,
+    ResetLunar,
+    AboutInfo,
+}
+
+/// One searchable Settings row: name + description + hidden keywords + its control.
+#[derive(Debug, Clone, Copy)]
+pub struct SettingSpec {
+    pub section: &'static str,
+    pub name: &'static str,
+    pub description: &'static str,
+    pub keywords: &'static [&'static str],
+    pub control: SettingControl,
+}
+
+const SETTINGS_ROWS: &[SettingSpec] = &[
+    // -- GAME --
+    SettingSpec { section: "GAME", name: "Minecraft version", description: "Installed version used for the next launch.", keywords: &["version", "minecraft", "game"], control: SettingControl::VersionStepper },
+    SettingSpec { section: "GAME", name: "Game directory", description: "Folder for versions, assets, saves and mods.", keywords: &["path", "minecraft", "directory", "game"], control: SettingControl::GameDirInput },
+    SettingSpec { section: "GAME", name: "Isolate versions", description: "Run each version from gameDir\\versions\\<version>.", keywords: &["isolation", "instance", "version"], control: SettingControl::IsolateToggle },
+    SettingSpec { section: "GAME", name: "Assets mode", description: "default, Lunar shared assets or custom:<dir>.", keywords: &["assets", "resources", "lunar"], control: SettingControl::AssetsCycle },
+    // -- MEMORY & WINDOW --
+    SettingSpec { section: "MEMORY & WINDOW", name: "Allocated memory", description: "Java heap for the game (-Xmx), stepped in 512 MB.", keywords: &["ram", "heap", "memory", "xmx"], control: SettingControl::MemoryStepper },
+    SettingSpec { section: "MEMORY & WINDOW", name: "Memory presets", description: "Quick heap values, or detect half of physical RAM.", keywords: &["ram", "heap", "memory", "preset", "detect"], control: SettingControl::MemoryPresets },
+    SettingSpec { section: "MEMORY & WINDOW", name: "Game resolution", description: "Window width and height sent as --width/--height.", keywords: &["window", "resolution", "width", "height", "size"], control: SettingControl::ResolutionStepper },
+    SettingSpec { section: "MEMORY & WINDOW", name: "Resolution presets", description: "720p, 900p or 1080p window sizes.", keywords: &["window", "resolution", "preset", "size"], control: SettingControl::ResolutionPresets },
+    SettingSpec { section: "MEMORY & WINDOW", name: "Fullscreen", description: "Launch the game fullscreen instead of windowed.", keywords: &["window", "fullscreen", "display"], control: SettingControl::FullscreenToggle },
+    SettingSpec { section: "MEMORY & WINDOW", name: "Extra JVM args", description: "Space-split, quotes group, 512 character cap.", keywords: &["jvm", "java", "args", "flags"], control: SettingControl::ExtraJvmInput },
+    // -- PERFORMANCE --
+    SettingSpec { section: "PERFORMANCE", name: "Low latency mode", description: "JVM tuning preset for frame pacing and input.", keywords: &["performance", "latency", "fps"], control: SettingControl::LowLatencyToggle(LowLatencyField::Enabled) },
+    SettingSpec { section: "PERFORMANCE", name: "VSync", description: "Low-latency sub-option: synchronise with the display.", keywords: &["performance", "latency", "vsync"], control: SettingControl::LowLatencyToggle(LowLatencyField::Vsync) },
+    SettingSpec { section: "PERFORMANCE", name: "FPS cap", description: "0 = automatic (refresh rate minus headroom).", keywords: &["performance", "latency", "fps", "cap"], control: SettingControl::FpsStepper },
+    SettingSpec { section: "PERFORMANCE", name: "Pre-rendered frames", description: "Frames queued ahead of the display (1-8).", keywords: &["performance", "latency", "prerender", "frames"], control: SettingControl::PreRenderStepper },
+    SettingSpec { section: "PERFORMANCE", name: "Exclusive fullscreen", description: "Low-latency sub-option: take the display exclusively.", keywords: &["performance", "latency", "fullscreen"], control: SettingControl::LowLatencyToggle(LowLatencyField::ExclusiveFullscreen) },
+    SettingSpec { section: "PERFORMANCE", name: "High-resolution timer", description: "Low-latency sub-option: raise the Windows timer rate.", keywords: &["performance", "latency", "timer"], control: SettingControl::LowLatencyToggle(LowLatencyField::TimerResolution) },
+    SettingSpec { section: "PERFORMANCE", name: "GC preset", description: "Low-latency sub-option: tuned garbage collector flags.", keywords: &["performance", "latency", "gc", "jvm"], control: SettingControl::LowLatencyToggle(LowLatencyField::GcPreset) },
+    SettingSpec { section: "PERFORMANCE", name: "Raw input", description: "Low-latency sub-option: bypass mouse acceleration.", keywords: &["performance", "latency", "mouse", "input"], control: SettingControl::LowLatencyToggle(LowLatencyField::RawInput) },
+    // -- JAVA --
+    SettingSpec { section: "JAVA", name: "Java executable", description: "Explicit java.exe; empty auto-detects a Java 8 runtime.", keywords: &["java", "jre", "jdk", "path"], control: SettingControl::JavaPathInput },
+    SettingSpec { section: "JAVA", name: "Download Java automatically", description: "Install the Mojang jre-legacy runtime when missing.", keywords: &["java", "jre", "download", "runtime"], control: SettingControl::JavaAutoDownloadToggle },
+    SettingSpec { section: "JAVA", name: "Java runtime store", description: "Mojang runtime folder under the game directory.", keywords: &["java", "jre", "store", "runtime", "folder"], control: SettingControl::JavaStore },
+    // -- LAUNCHER --
+    SettingSpec { section: "LAUNCHER", name: "After launch", description: "Hide, minimize or keep the launcher when the game starts.", keywords: &["window", "after", "launch", "tray"], control: SettingControl::AfterLaunchCycle },
+    SettingSpec { section: "LAUNCHER", name: "Hide to tray", description: "The close button hides to the tray instead of exiting.", keywords: &["tray", "close", "window"], control: SettingControl::HideToTrayToggle },
+    SettingSpec { section: "LAUNCHER", name: "Auto update", description: "Allow the launcher to apply updates when available.", keywords: &["update", "auto"], control: SettingControl::AutoUpdateToggle },
+    SettingSpec { section: "LAUNCHER", name: "Mirror to Lunar", description: "Also write supported settings into Lunar's files.", keywords: &["lunar", "mirror", "sync"], control: SettingControl::MirrorToggle },
+    // -- UPDATES --
+    SettingSpec { section: "UPDATES", name: "Update channel", description: "Channel name used for update feeds (stable, beta, ...).", keywords: &["update", "channel", "feed"], control: SettingControl::UpdateChannelInput },
+    SettingSpec { section: "UPDATES", name: "Update actions", description: "Check the configured manifest, then apply a staged release.", keywords: &["update", "check", "apply", "install"], control: SettingControl::UpdateButtons },
+    SettingSpec { section: "UPDATES", name: "Installed marker", description: "Version recorded in installation.json under the install root.", keywords: &["update", "marker", "version", "install"], control: SettingControl::InstallInfo },
+    // -- LINKS & FOLDERS --
+    SettingSpec { section: "LINKS & FOLDERS", name: "ojbs:// protocol", description: "Register deep links for this user (HKCU only).", keywords: &["deeplink", "protocol", "links", "register"], control: SettingControl::RegisterProtocol },
+    SettingSpec { section: "LINKS & FOLDERS", name: "Folders", description: "Open the data, logs or Lunar folder.", keywords: &["folder", "open", "logs", "data", "lunar", "explorer"], control: SettingControl::FolderButtons },
+    SettingSpec { section: "LINKS & FOLDERS", name: "Reset from Lunar defaults", description: "Restore memory and game directory from Lunar's launcher.json.", keywords: &["reset", "defaults", "lunar", "memory", "directory"], control: SettingControl::ResetLunar },
+    // -- ABOUT --
+    SettingSpec { section: "ABOUT", name: "About", description: "Launcher build, install and config path.", keywords: &["about", "version", "config", "path"], control: SettingControl::AboutInfo },
+];
+
+/// True when every whitespace-separated token of `query` appears (case-insensitively) in the
+/// row's name, description or keywords. An empty query matches every row.
+pub fn settings_match(query: &str, spec: &SettingSpec) -> bool {
+    let query = query.trim().to_ascii_lowercase();
+    if query.is_empty() {
+        return true;
+    }
+    let mut haystack = format!("{} {}", spec.name, spec.description).to_ascii_lowercase();
+    for keyword in spec.keywords {
+        haystack.push(' ');
+        haystack.push_str(&keyword.to_ascii_lowercase());
+    }
+    query.split_whitespace().all(|token| haystack.contains(token))
+}
+
+/// Total painted height of the filtered Settings rows (section headers included).
+fn settings_content_height(rows: &[&SettingSpec], row_h: i32, section_h: i32) -> i32 {
+    let mut height = 0;
+    let mut last = "";
+    for spec in rows {
+        if spec.section != last {
+            height += section_h;
+            last = spec.section;
+        }
+        height += row_h;
+    }
+    height
+}
+
+// ---------------------------------------------------------------------------
+// Minimal regex for the Logs search
+// ---------------------------------------------------------------------------
+
+/// One token of the minimal regex: a literal character or `.` (any character).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RxToken {
+    Literal(char),
+    Any,
+}
+
+/// The small regex dialect the Logs search accepts when regex mode is on:
+/// literals, `.`, `*` (zero or more of the previous token), `^` / `$` anchors and backslash
+/// escapes. Character classes, groups and alternation are not supported; their punctuation
+/// matches literally, so an unsupported pattern simply finds nothing rather than erroring.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogPattern {
+    tokens: Vec<(RxToken, bool)>,
+    anchored_start: bool,
+    anchored_end: bool,
+}
+
+impl LogPattern {
+    pub fn parse(pattern: &str) -> Self {
+        let chars: Vec<char> = pattern.chars().collect();
+        let mut tokens: Vec<(RxToken, bool)> = Vec::new();
+        let mut anchored_start = false;
+        let mut anchored_end = false;
+        let mut i = 0;
+        if chars.first() == Some(&'^') {
+            anchored_start = true;
+            i = 1;
+        }
+        while i < chars.len() {
+            let c = chars[i];
+            if c == '$' && i + 1 == chars.len() {
+                anchored_end = true;
+            } else if c == '\\' && i + 1 < chars.len() {
+                i += 1;
+                tokens.push((RxToken::Literal(chars[i]), false));
+            } else if c == '.' {
+                tokens.push((RxToken::Any, false));
+            } else if c == '*' {
+                match tokens.last_mut() {
+                    Some(last) => last.1 = true,
+                    None => tokens.push((RxToken::Literal('*'), false)),
+                }
+            } else {
+                tokens.push((RxToken::Literal(c), false));
+            }
+            i += 1;
+        }
+        Self {
+            tokens,
+            anchored_start,
+            anchored_end,
+        }
+    }
+
+    pub fn matches(&self, text: &str) -> bool {
+        let chars: Vec<char> = text.chars().collect();
+        let starts = if self.anchored_start { 0..=0 } else { 0..=chars.len() };
+        for start in starts {
+            let mut steps = RX_STEP_LIMIT;
+            if self.match_from(0, &chars, start, &mut steps) {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn match_from(&self, ti: usize, chars: &[char], ci: usize, steps: &mut usize) -> bool {
+        if *steps == 0 {
+            return false;
+        }
+        *steps -= 1;
+        if ti == self.tokens.len() {
+            return !self.anchored_end || ci == chars.len();
+        }
+        let (token, star) = self.tokens[ti];
+        if star {
+            let mut end = ci;
+            loop {
+                if self.match_from(ti + 1, chars, end, steps) {
+                    return true;
+                }
+                if end < chars.len() && rx_token_matches(token, chars[end]) {
+                    end += 1;
+                } else {
+                    return false;
+                }
+            }
+        } else if ci < chars.len() && rx_token_matches(token, chars[ci]) {
+            self.match_from(ti + 1, chars, ci + 1, steps)
+        } else {
+            false
+        }
+    }
+}
+
+/// Backtracking budget: a pathological pattern gives up instead of hanging the UI.
+const RX_STEP_LIMIT: usize = 100_000;
+
+fn rx_token_matches(token: RxToken, c: char) -> bool {
+    match token {
+        RxToken::Literal(want) => want == c,
+        RxToken::Any => true,
+    }
+}
+
+/// Case-insensitive substring test without allocating a lowercase copy per line.
+fn contains_ignore_case(haystack: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    let hay: Vec<char> = haystack.chars().flat_map(char::to_lowercase).collect();
+    let needle: Vec<char> = needle.chars().flat_map(char::to_lowercase).collect();
+    hay.windows(needle.len()).any(|window| window == needle.as_slice())
 }
 
 /// Launch state machine (report §4.9).
@@ -415,6 +775,10 @@ pub struct App {
     pub profile_setting_file: usize,
     pub profile_setting_key: String,
     pub profile_setting_value: String,
+    /// Per-profile override editor expanded (inside the summary box).
+    pub profile_options_editor: bool,
+    /// Buffer for the profile override's extra JVM args field.
+    pub profile_extra_args_input: String,
     // -- Servers tab --
     pub servers: Vec<ServerEntry>,
     pub servers_error: Option<String>,
@@ -444,6 +808,11 @@ pub struct App {
     pub installed_versions: Vec<String>,
     pub versions: Vec<String>,
     pub version_menu_open: bool,
+    // -- Settings search / scroll --
+    /// Search text over the Settings rows (transient; values persist, the query does not).
+    pub settings_search: String,
+    settings_scroll: i32,
+    settings_scroll_max: i32,
     // -- Keyboard focus --
     pub focus: Option<Field>,
     pulse: u32,
@@ -502,6 +871,8 @@ impl App {
             profile_setting_file: 0,
             profile_setting_key: String::new(),
             profile_setting_value: String::new(),
+            profile_options_editor: false,
+            profile_extra_args_input: String::new(),
             servers: Vec::new(),
             servers_error: None,
             servers_notice: None,
@@ -519,6 +890,9 @@ impl App {
             installed_versions: Vec::new(),
             versions: Vec::new(),
             version_menu_open: false,
+            settings_search: String::new(),
+            settings_scroll: 0,
+            settings_scroll_max: 0,
             focus: None,
             pulse: 0,
             lunar_defaults,
@@ -1454,11 +1828,20 @@ impl App {
         self.logs.push_back(LogEntry { kind, text });
     }
 
-    /// Filtered log lines for the Logs tab (and tests).
+    /// Filtered log lines for the Logs tab (and tests): source chip plus search text.
+    /// The search is a case-insensitive substring, or the [`LogPattern`] dialect when
+    /// `logRegex` is on.
     pub fn filtered_logs(&self) -> Vec<&LogEntry> {
+        let needle = self.config.log_search.trim();
+        let pattern = (self.config.log_regex && !needle.is_empty())
+            .then(|| LogPattern::parse(needle));
         self.logs
             .iter()
             .filter(|e| self.log_filter.matches(e.kind))
+            .filter(|e| match &pattern {
+                Some(pattern) => pattern.matches(&e.text),
+                None => contains_ignore_case(&e.text, needle),
+            })
             .collect()
     }
 
@@ -1692,6 +2075,12 @@ impl App {
             Field::ProfileName => &self.profile_name_input,
             Field::ProfileSettingKey => &self.profile_setting_key,
             Field::ProfileSettingValue => &self.profile_setting_value,
+            Field::SettingsSearch => &self.settings_search,
+            Field::GameDir => &self.config.game_dir,
+            Field::JavaPath => &self.config.java.path,
+            Field::UpdateChannel => &self.config.update_channel,
+            Field::LogSearch => &self.config.log_search,
+            Field::ProfileExtraJvmArgs => &self.profile_extra_args_input,
         }
     }
 
@@ -1706,6 +2095,12 @@ impl App {
             Field::ProfileName => &mut self.profile_name_input,
             Field::ProfileSettingKey => &mut self.profile_setting_key,
             Field::ProfileSettingValue => &mut self.profile_setting_value,
+            Field::SettingsSearch => &mut self.settings_search,
+            Field::GameDir => &mut self.config.game_dir,
+            Field::JavaPath => &mut self.config.java.path,
+            Field::UpdateChannel => &mut self.config.update_channel,
+            Field::LogSearch => &mut self.config.log_search,
+            Field::ProfileExtraJvmArgs => &mut self.profile_extra_args_input,
         }
     }
 
@@ -1719,6 +2114,9 @@ impl App {
         };
         if ch.is_control() {
             return false;
+        }
+        if field == Field::SettingsSearch {
+            self.settings_scroll = 0;
         }
         let max = field.max_len();
         let text = self.field_text_mut(field);
@@ -1755,6 +2153,9 @@ impl App {
             }
             VK_BACK => {
                 if let Some(field) = self.focus {
+                    if field == Field::SettingsSearch {
+                        self.settings_scroll = 0;
+                    }
                     self.field_text_mut(field).pop();
                     true
                 } else {
@@ -1777,8 +2178,14 @@ impl App {
                         | Field::ServerAddress
                         | Field::ServerPort
                         | Field::ServerNote => self.perform(Action::SaveServer),
-                        Field::ExtraJvmArgs => self.persist_config_quiet(),
+                        Field::ExtraJvmArgs
+                        | Field::GameDir
+                        | Field::JavaPath
+                        | Field::UpdateChannel
+                        | Field::LogSearch
+                        | Field::SettingsSearch => self.persist_config_quiet(),
                         Field::ProfileName => self.commit_profile_rename(),
+                        Field::ProfileExtraJvmArgs => self.commit_profile_extra_args(),
                         Field::ProfileSettingKey | Field::ProfileSettingValue => {}
                     }
                     true
@@ -1878,29 +2285,52 @@ impl App {
     /// Returns true when the offset changed and the frame needs repainting.
     pub fn on_mouse_wheel(&mut self, wheel_delta: i32) -> bool {
         const WHEEL_DELTA: i32 = 120;
-        if !self.drawer_open {
-            return false;
-        }
         let notches = wheel_delta / WHEEL_DELTA;
         if notches == 0 {
             return false;
         }
-        let next = (self.accounts_scroll as i32 - notches)
-            .clamp(0, self.accounts_scroll_max as i32) as usize;
-        if next == self.accounts_scroll {
-            return false;
+        if self.drawer_open {
+            let next = (self.accounts_scroll as i32 - notches)
+                .clamp(0, self.accounts_scroll_max as i32) as usize;
+            if next == self.accounts_scroll {
+                return false;
+            }
+            self.accounts_scroll = next;
+            return true;
         }
-        self.accounts_scroll = next;
-        true
+        if self.screen == Screen::Settings {
+            let next = (self.settings_scroll - notches * SETTINGS_SCROLL_STEP)
+                .clamp(0, self.settings_scroll_max);
+            if next == self.settings_scroll {
+                return false;
+            }
+            self.settings_scroll = next;
+            return true;
+        }
+        false
     }
 
     /// Run a click action. Public so tests can drive it without a window.
     pub fn perform(&mut self, action: Action) {
         if !matches!(&action, Action::FocusField(_)) {
-            let commit_args = self.focus == Some(Field::ExtraJvmArgs);
+            let commit_config = matches!(
+                self.focus,
+                Some(
+                    Field::ExtraJvmArgs
+                        | Field::GameDir
+                        | Field::JavaPath
+                        | Field::UpdateChannel
+                        | Field::LogSearch
+                        | Field::SettingsSearch
+                )
+            );
+            let commit_profile_args = self.focus == Some(Field::ProfileExtraJvmArgs);
             self.focus = None;
-            if commit_args {
+            if commit_config {
                 self.persist_config_quiet();
+            }
+            if commit_profile_args {
+                self.commit_profile_extra_args();
             }
         }
         match action {
@@ -2001,6 +2431,10 @@ impl App {
             Action::SelectProfile(index) => {
                 if index < self.profiles.len() {
                     self.selected_profile = Some(index);
+                    self.profile_extra_args_input = self
+                        .selected_profile_override()
+                        .and_then(|options| options.extra_jvm_args.clone())
+                        .unwrap_or_default();
                     if self.renaming_profile != Some(index) {
                         self.renaming_profile = None;
                         if self.focus == Some(Field::ProfileName) {
@@ -2124,6 +2558,71 @@ impl App {
                 Err(e) => self.set_error(format!("Could not locate the launcher executable: {e}")),
             },
             Action::DismissDeepLink => self.deeplink_notice = None,
+            // -- settings breadth -------------------------------------------
+            Action::MemoryPreset(mb) => self.set_memory_preset(mb),
+            Action::MemoryDetect => self.detect_memory(),
+            Action::ResolutionPreset(w, h) => self.set_resolution_preset(w, h),
+            Action::LowLatencyToggle(field) => self.toggle_low_latency(field),
+            Action::LowLatencyFpsDown => self.step_fps_cap(-(FPS_STEP as i32)),
+            Action::LowLatencyFpsUp => self.step_fps_cap(FPS_STEP as i32),
+            Action::LowLatencyPreRenderDown => self.step_pre_render(-1),
+            Action::LowLatencyPreRenderUp => self.step_pre_render(1),
+            Action::ToggleAfterLaunch => self.cycle_after_launch(),
+            Action::ToggleHideToTray => {
+                self.config.hide_to_tray = !self.config.hide_to_tray;
+                let on = self.config.hide_to_tray;
+                self.persist(&format!("Hide to tray {}.", if on { "on" } else { "off" }));
+            }
+            Action::ToggleAutoUpdate => {
+                self.config.auto_update = !self.config.auto_update;
+                let on = self.config.auto_update;
+                self.persist(&format!("Auto update {}.", if on { "on" } else { "off" }));
+            }
+            Action::ToggleMirrorToLunar => {
+                self.config.mirror_to_lunar = !self.config.mirror_to_lunar;
+                let on = self.config.mirror_to_lunar;
+                self.persist(&format!("Mirror to Lunar {}.", if on { "on" } else { "off" }));
+            }
+            Action::ToggleJavaAutoDownload => {
+                self.config.java.auto_download = !self.config.java.auto_download;
+                let on = self.config.java.auto_download;
+                self.persist(&format!("Java auto-download {}.", if on { "on" } else { "off" }));
+            }
+            Action::CycleAssetsMode => self.cycle_assets_mode(),
+            Action::OpenJavaStore => self.open_java_store(),
+            Action::ClearSettingsSearch => {
+                self.settings_search.clear();
+                self.settings_scroll = 0;
+                if self.focus == Some(Field::SettingsSearch) {
+                    self.focus = None;
+                }
+            }
+            // -- logs --------------------------------------------------------
+            Action::ToggleLogRegex => {
+                self.config.log_regex = !self.config.log_regex;
+                let on = self.config.log_regex;
+                self.persist_config_quiet();
+                self.set_status(
+                    "Logs",
+                    format!("Regex search {}.", if on { "on" } else { "off (substring)" }),
+                    Tone::Info,
+                );
+            }
+            Action::ClearLogSearch => {
+                self.config.log_search.clear();
+                self.persist_config_quiet();
+            }
+            Action::CopyLogs => self.do_copy_logs(),
+            Action::RelaunchLaunch => self.do_relaunch(),
+            // -- per-profile launch overrides --------------------------------
+            Action::ToggleProfileOptionsEditor => self.toggle_profile_options_editor(),
+            Action::ProfileMemoryDown => self.step_profile_memory(-(MEMORY_STEP_MB as i32)),
+            Action::ProfileMemoryUp => self.step_profile_memory(MEMORY_STEP_MB as i32),
+            Action::ProfileWidthDown => self.step_profile_width(-(GAME_RES_STEP as i32)),
+            Action::ProfileWidthUp => self.step_profile_width(GAME_RES_STEP as i32),
+            Action::ProfileHeightDown => self.step_profile_height(-(GAME_RES_STEP as i32)),
+            Action::ProfileHeightUp => self.step_profile_height(GAME_RES_STEP as i32),
+            Action::ToggleProfileFullscreen => self.toggle_profile_fullscreen(),
         }
     }
 
@@ -2673,6 +3172,267 @@ impl App {
         self.persist(&format!("Game height set to {next}."));
     }
 
+    // -- Settings actions ----------------------------------------------------
+
+    fn set_memory_preset(&mut self, mb: u32) {
+        let next = launch_options::clamped_memory(mb);
+        self.config.memory_mb = Some(next);
+        self.persist(&format!("Memory set to {next} MB."));
+    }
+
+    /// Half of physical RAM, clamped into the stepper range (OneLauncher's recommendation).
+    fn detect_memory(&mut self) {
+        match launch_options::physical_memory_mb() {
+            Some(phys) => {
+                let half = (phys / 2).clamp(MEMORY_MIN_MB, MEMORY_MAX_MB);
+                let next = step_clamped(half, 0, MEMORY_MIN_MB, MEMORY_MAX_MB, MEMORY_STEP_MB);
+                self.config.memory_mb = Some(next);
+                self.persist(&format!(
+                    "Detected {phys} MB physical; heap set to {next} MB (half, capped at {MEMORY_MAX_MB})."
+                ));
+            }
+            None => self.set_status("Settings", "Could not query physical memory.", Tone::Warn),
+        }
+    }
+
+    fn set_resolution_preset(&mut self, width: u32, height: u32) {
+        self.config.resolution.width = width.clamp(GAME_WIDTH_MIN, GAME_WIDTH_MAX);
+        self.config.resolution.height = height.clamp(GAME_HEIGHT_MIN, GAME_HEIGHT_MAX);
+        self.persist(&format!(
+            "Game resolution set to {}×{}.",
+            self.config.resolution.width, self.config.resolution.height
+        ));
+    }
+
+    fn toggle_low_latency(&mut self, field: LowLatencyField) {
+        let next = !field.get(&self.config.low_latency);
+        field.set(&mut self.config.low_latency, next);
+        self.config.low_latency.sanitize();
+        self.persist(&format!("{} {}.", field.label(), if next { "on" } else { "off" }));
+    }
+
+    fn step_fps_cap(&mut self, delta: i32) {
+        let current = self.config.low_latency.fps_cap;
+        let next = if current == 0 && delta > 0 {
+            FPS_AUTO_START
+        } else {
+            (current as i64 + delta as i64).clamp(0, crate::launch::FPS_CAP_MAX as i64) as u32
+        };
+        if next == current {
+            return;
+        }
+        self.config.low_latency.fps_cap = next;
+        self.persist(&format!(
+            "FPS cap {}.",
+            if next == 0 { "automatic".to_string() } else { format!("{next}") }
+        ));
+    }
+
+    fn step_pre_render(&mut self, delta: i32) {
+        let current = self.config.low_latency.pre_rendered_frames;
+        let next = (current as i32 + delta).clamp(1, 8) as u32;
+        if next == current {
+            return;
+        }
+        self.config.low_latency.pre_rendered_frames = next;
+        self.persist(&format!("Pre-rendered frames set to {next}."));
+    }
+
+    fn cycle_after_launch(&mut self) {
+        let next = match AfterLaunch::from_config(&self.config.after_launch) {
+            AfterLaunch::Hide => "minimize",
+            AfterLaunch::Minimize => "keep",
+            AfterLaunch::Keep => "hide",
+        };
+        self.config.after_launch = next.to_string();
+        self.persist(&format!("After launch set to {next}."));
+    }
+
+    fn cycle_assets_mode(&mut self) {
+        let mode = self.config.assets_mode.trim().to_ascii_lowercase();
+        let next = if mode.is_empty() || mode == "default" {
+            "lunar"
+        } else {
+            "default"
+        };
+        self.config.assets_mode = next.to_string();
+        self.persist(&format!("Assets mode set to {next}."));
+    }
+
+    fn open_java_store(&mut self) {
+        let dir = PathBuf::from(self.config.effective_game_dir())
+            .join("runtime")
+            .join(crate::jre::LEGACY_COMPONENT);
+        if dir.is_dir() {
+            self.pending.push(External::OpenPath(dir.clone()));
+            self.set_status(
+                "Settings",
+                format!("Opened Java runtime store: {}", dir.display()),
+                Tone::Info,
+            );
+        } else {
+            self.set_status(
+                "Settings",
+                format!(
+                    "Java runtime store not installed yet at {} (Play installs it when auto-download is on).",
+                    dir.display()
+                ),
+                Tone::Info,
+            );
+        }
+    }
+
+    fn do_copy_logs(&mut self) {
+        let lines: Vec<String> = self.filtered_logs().iter().map(|e| e.text.clone()).collect();
+        if lines.is_empty() {
+            self.set_status("Logs", "Nothing to copy: the filter has no lines.", Tone::Warn);
+            return;
+        }
+        let mut text = format!("{} — logs ({} lines)\r\n", theme::VERSION_LABEL, lines.len());
+        for line in &lines {
+            text.push_str(line);
+            text.push_str("\r\n");
+        }
+        let count = lines.len();
+        self.pending.push(External::CopyText(text));
+        self.set_status("Logs", format!("Copied {count} log line(s) to the clipboard."), Tone::Ok);
+    }
+
+    fn do_relaunch(&mut self) {
+        if !self.can_play() {
+            self.set_status("Logs", "A launch is already running.", Tone::Warn);
+            return;
+        }
+        self.start_launch_job(self.quickplay_args());
+    }
+
+    // -- per-profile launch override actions ---------------------------------
+
+    /// Run `apply` on the selected profile's override, capturing the effective options
+    /// first when the profile has none yet. Returns false when no profile is selected.
+    fn with_profile_override<F: FnOnce(&mut ProfileLaunchOptions)>(&mut self, apply: F) -> bool {
+        let Some(index) = self.selected_profile.filter(|i| *i < self.profiles.len()) else {
+            return false;
+        };
+        let name = self.profiles[index].entry.name.clone();
+        if !self.config.profile_overrides.contains_key(&name) {
+            let captured =
+                ProfileLaunchOptions::capture(&self.config, self.lunar_defaults.allocated_memory_mb);
+            self.config.profile_overrides.insert(name.clone(), captured);
+            self.config.profile_name = name.clone();
+        }
+        if let Some(options) = self.config.profile_overrides.get_mut(&name) {
+            apply(options);
+            options.sanitize();
+        }
+        true
+    }
+
+    fn require_profile(&mut self) -> bool {
+        if self.selected_profile.filter(|i| *i < self.profiles.len()).is_some() {
+            true
+        } else {
+            self.set_status("Profiles", "Select a profile first.", Tone::Warn);
+            false
+        }
+    }
+
+    fn step_profile_memory(&mut self, delta: i32) {
+        if !self.require_profile() {
+            return;
+        }
+        let current = self
+            .selected_profile_override()
+            .and_then(|options| options.memory_mb)
+            .unwrap_or_else(|| self.effective_memory_mb());
+        let next = step_memory(current, delta);
+        if self.with_profile_override(|options| options.memory_mb = Some(next)) {
+            self.persist(&format!("Profile heap set to {next} MB."));
+        }
+    }
+
+    fn step_profile_width(&mut self, delta: i32) {
+        if !self.require_profile() {
+            return;
+        }
+        let current = self
+            .selected_profile_override()
+            .and_then(|options| options.width)
+            .unwrap_or(self.config.resolution.width);
+        let current = if current == 0 { 1280 } else { current };
+        let next = step_clamped(current, delta, GAME_WIDTH_MIN, GAME_WIDTH_MAX, GAME_RES_STEP);
+        if self.with_profile_override(|options| options.width = Some(next)) {
+            self.persist(&format!("Profile width set to {next}."));
+        }
+    }
+
+    fn step_profile_height(&mut self, delta: i32) {
+        if !self.require_profile() {
+            return;
+        }
+        let current = self
+            .selected_profile_override()
+            .and_then(|options| options.height)
+            .unwrap_or(self.config.resolution.height);
+        let current = if current == 0 { 720 } else { current };
+        let next = step_clamped(current, delta, GAME_HEIGHT_MIN, GAME_HEIGHT_MAX, GAME_RES_STEP);
+        if self.with_profile_override(|options| options.height = Some(next)) {
+            self.persist(&format!("Profile height set to {next}."));
+        }
+    }
+
+    fn toggle_profile_fullscreen(&mut self) {
+        if !self.require_profile() {
+            return;
+        }
+        let current = self
+            .selected_profile_override()
+            .and_then(|options| options.fullscreen)
+            .unwrap_or(self.config.resolution.fullscreen);
+        if self.with_profile_override(|options| options.fullscreen = Some(!current)) {
+            self.persist(&format!("Profile fullscreen {}.", if current { "off" } else { "on" }));
+        }
+    }
+
+    fn toggle_profile_options_editor(&mut self) {
+        if self.selected_profile_override().is_none() {
+            self.set_status(
+                "Profiles",
+                "Turn on Use profile first, then edit its overrides.",
+                Tone::Warn,
+            );
+            return;
+        }
+        self.profile_options_editor = !self.profile_options_editor;
+        if self.profile_options_editor {
+            self.profile_extra_args_input = self
+                .selected_profile_override()
+                .and_then(|options| options.extra_jvm_args.clone())
+                .unwrap_or_default();
+        } else if self.focus == Some(Field::ProfileExtraJvmArgs) {
+            self.focus = None;
+        }
+    }
+
+    fn commit_profile_extra_args(&mut self) {
+        if self.selected_profile.is_none() {
+            return;
+        }
+        let text = self.profile_extra_args_input.clone();
+        let value = if text.trim().is_empty() {
+            None
+        } else {
+            Some(launch_options::cap_jvm_args_text(&text))
+        };
+        let saved = value.clone();
+        if self.with_profile_override(|options| options.extra_jvm_args = value) {
+            self.persist(&format!(
+                "Profile extra JVM args {}.",
+                if saved.is_some() { "saved" } else { "cleared" }
+            ));
+        }
+    }
+
     /// Enable/disable the selected profile's launch override. Enabling captures the current
     /// effective options and also makes that profile the launcher's profile, so the override
     /// is what the next launch resolves.
@@ -2683,12 +3443,15 @@ impl App {
         };
         let name = self.profiles[index].entry.name.clone();
         if self.config.profile_overrides.remove(&name).is_some() {
+            self.profile_options_editor = false;
             self.persist(&format!("Per-profile launch options off for \"{name}\"."));
             return;
         }
         let captured = ProfileLaunchOptions::capture(&self.config, self.lunar_defaults.allocated_memory_mb);
+        self.profile_extra_args_input = captured.extra_jvm_args.clone().unwrap_or_default();
         self.config.profile_overrides.insert(name.clone(), captured);
         self.config.profile_name = name.clone();
+        self.profile_options_editor = true;
         self.persist(&format!(
             "Per-profile launch options on for \"{name}\" (captured the current options)."
         ));
@@ -3967,7 +4730,7 @@ impl App {
         let inner = l.inner;
         let mut y = self.paint_screen_header(r, l, "Logs", Screen::Logs.subtitle());
 
-        // Toolbar: filter chips on the left, Open logs folder on the right.
+        // Toolbar: source chips and regex mode on the left, log actions on the right.
         let chip_h = m.px(30);
         let mut cx = inner.x;
         for filter in [LogFilter::All, LogFilter::Launcher, LogFilter::Game] {
@@ -3978,18 +4741,47 @@ impl App {
             self.chip_button(r, rect, label, active, Action::LogFilter(filter));
             cx = rect.right() + m.px(8);
         }
-        let open_label = "Open logs folder";
-        let ow = self.button_width(r, open_label);
-        let open_rect = Rect::new(inner.right() - ow, y, ow, chip_h);
+        let regex_on = self.config.log_regex;
+        let regex_w = m.px(26) + r.text_width("Regex", FontRole::BodySemibold);
+        let regex = Rect::new(cx, y, regex_w, chip_h);
+        self.chip_button(r, regex, "Regex", regex_on, Action::ToggleLogRegex);
+        cx = regex.right() + m.px(8);
+
+        let relaunch_w = self.button_width(r, "Relaunch");
+        let relaunch = Rect::new(inner.right() - relaunch_w, y, relaunch_w, chip_h);
+        let copy_w = self.button_width(r, "Copy");
+        let copy = Rect::new(relaunch.x - m.px(8) - copy_w, y, copy_w, chip_h);
+        let open_w = self.button_width(r, "Open in Explorer");
+        let open = Rect::new(copy.x - m.px(8) - open_w, y, open_w, chip_h);
         self.button(
             r,
-            open_rect,
-            open_label,
+            open,
+            "Open in Explorer",
             ButtonKind::Secondary,
             FontRole::BodySemibold,
             Action::OpenLogsFolder,
         );
-        // Count caption between chips and the open button, when it fits.
+        self.button(
+            r,
+            copy,
+            "Copy",
+            ButtonKind::Secondary,
+            FontRole::BodySemibold,
+            Action::CopyLogs,
+        );
+        if self.can_play() {
+            self.button(
+                r,
+                relaunch,
+                "Relaunch",
+                ButtonKind::Primary,
+                FontRole::BodySemibold,
+                Action::RelaunchLaunch,
+            );
+        } else {
+            self.paint_disabled_button(r, relaunch, "Relaunch", FontRole::BodySemibold);
+        }
+        // Count caption between the chips and the action row, when it fits.
         let counts = format!(
             "{} shown · {} kept (cap {})",
             self.filtered_logs().len(),
@@ -3997,7 +4789,7 @@ impl App {
             LOG_CAP
         );
         let counts_x = cx + m.px(12);
-        let counts_w = (open_rect.x - m.px(12) - counts_x).max(0);
+        let counts_w = (open.x - m.px(12) - counts_x).max(0);
         if counts_w > m.px(120) {
             r.text(
                 &counts,
@@ -4007,7 +4799,39 @@ impl App {
                 Align::Left,
             );
         }
-        y += chip_h + m.px(10);
+        y += chip_h + m.px(8);
+
+        // Search row over the live buffer (substring, or the regex dialect when enabled).
+        let clear_w = if self.config.log_search.is_empty() {
+            0
+        } else {
+            m.px(64)
+        };
+        let search_gap = if clear_w > 0 { m.px(8) } else { 0 };
+        let search = Rect::new(
+            inner.x,
+            y,
+            (inner.w - clear_w - search_gap).max(0),
+            m.px(30),
+        );
+        self.paint_input_field(
+            r,
+            search,
+            Field::LogSearch,
+            "Search logs (substring, or regex when enabled)…",
+            FontRole::Mono,
+        );
+        if clear_w > 0 {
+            self.button(
+                r,
+                Rect::new(search.right() + search_gap, y, clear_w, m.px(30)),
+                "Clear",
+                ButtonKind::Secondary,
+                FontRole::CaptionSemibold,
+                Action::ClearLogSearch,
+            );
+        }
+        y += m.px(30) + m.px(10);
 
         // Dark log surface, bottom-aligned so the newest line is always visible.
         let log_rect = Rect::new(inner.x, y, inner.w, (inner.bottom() - y).max(0));
@@ -4033,8 +4857,10 @@ impl App {
         if entries.is_empty() {
             let hint = if self.logs.is_empty() {
                 "No log lines yet. Press Play on Home to start a launch."
-            } else {
+            } else if self.config.log_search.trim().is_empty() {
                 "No lines match this filter."
+            } else {
+                "No lines match the filter and search."
             };
             r.text(
                 hint,
@@ -4651,12 +5477,26 @@ impl App {
             }
             None => "Profile launch options: inherit the global settings.".to_string(),
         };
+        let mut after_toggle = toggle_rect.right() + m.px(10);
+        if override_active {
+            let edit_label = if self.profile_options_editor { "Done" } else { "Edit" };
+            let edit_w = r.text_width(edit_label, FontRole::CaptionSemibold) + m.px(20);
+            let edit_rect = Rect::new(after_toggle, dy, edit_w, m.px(28));
+            self.chip_button(
+                r,
+                edit_rect,
+                edit_label,
+                self.profile_options_editor,
+                Action::ToggleProfileOptionsEditor,
+            );
+            after_toggle = edit_rect.right() + m.px(10);
+        }
         r.text(
             &summary_text,
             Rect::new(
-                toggle_rect.right() + m.px(10),
+                after_toggle,
                 dy,
-                (dw - toggle_w - m.px(10)).max(0),
+                (dw - (after_toggle - dx)).max(0),
                 m.px(28),
             ),
             FontRole::Caption,
@@ -4667,48 +5507,52 @@ impl App {
 
         let box_h = m.px(148);
         let summary_box = Rect::new(dx, dy, dw, box_h.min((detail.bottom() - pad - dy).max(0)));
-        r.round_rect(summary_box, m.px(theme::RADIUS_SMALL), theme::RAISED, Some(theme::BORDER_SOFT));
-        let bx = summary_box.x + m.px(14);
-        let bw = (summary_box.w - m.px(28)).max(0);
-        let mut by = summary_box.y + m.px(12);
-        let line_h = m.px(24);
-        let rows = [
-            format!(
-                "Mods enabled: {} / {}  (from mods.json)",
-                summary.mods_enabled, summary.mods_total
-            ),
-            format!(
-                "Override files: {}  (mods\\*.json with settings beyond the header)",
-                summary.mod_overrides
-            ),
-            format!(
-                "General: {} keys{}",
-                summary.general_keys,
-                if summary.has_general {
-                    ""
-                } else {
-                    " (general.json missing)"
+        if self.profile_options_editor && override_active {
+            self.paint_profile_override_editor(r, summary_box);
+        } else {
+            r.round_rect(summary_box, m.px(theme::RADIUS_SMALL), theme::RAISED, Some(theme::BORDER_SOFT));
+            let bx = summary_box.x + m.px(14);
+            let bw = (summary_box.w - m.px(28)).max(0);
+            let mut by = summary_box.y + m.px(12);
+            let line_h = m.px(24);
+            let rows = [
+                format!(
+                    "Mods enabled: {} / {}  (from mods.json)",
+                    summary.mods_enabled, summary.mods_total
+                ),
+                format!(
+                    "Override files: {}  (mods\\*.json with settings beyond the header)",
+                    summary.mod_overrides
+                ),
+                format!(
+                    "General: {} keys{}",
+                    summary.general_keys,
+                    if summary.has_general {
+                        ""
+                    } else {
+                        " (general.json missing)"
+                    }
+                ),
+                format!("Controls: {} bindings", summary.control_bindings),
+                format!("Performance: {} keys", summary.performance_keys),
+            ];
+            for (i, line) in rows.iter().enumerate() {
+                if by + line_h > summary_box.bottom() {
+                    break;
                 }
-            ),
-            format!("Controls: {} bindings", summary.control_bindings),
-            format!("Performance: {} keys", summary.performance_keys),
-        ];
-        for (i, line) in rows.iter().enumerate() {
-            if by + line_h > summary_box.bottom() {
-                break;
+                r.text(
+                    line,
+                    Rect::new(bx, by, bw, line_h),
+                    if i == 0 {
+                        FontRole::BodySemibold
+                    } else {
+                        FontRole::Body
+                    },
+                    if i == 0 { theme::TEXT } else { theme::TEXT_DIM },
+                    Align::Left,
+                );
+                by += line_h;
             }
-            r.text(
-                line,
-                Rect::new(bx, by, bw, line_h),
-                if i == 0 {
-                    FontRole::BodySemibold
-                } else {
-                    FontRole::Body
-                },
-                if i == 0 { theme::TEXT } else { theme::TEXT_DIM },
-                Align::Left,
-            );
-            by += line_h;
         }
         dy = summary_box.bottom() + m.px(10);
         r.text(
@@ -4807,6 +5651,122 @@ impl App {
                 Align::Left,
             );
         }
+    }
+
+    /// Inline editor for the selected profile's launch override (shown in the summary box
+    /// while `profile_options_editor` is on).
+    fn paint_profile_override_editor(&mut self, r: &mut Renderer, rect: Rect) {
+        let m = r.metrics();
+        r.round_rect(
+            rect,
+            m.px(theme::RADIUS_SMALL),
+            theme::RAISED,
+            Some(theme::ACCENT),
+        );
+        if rect.h < m.px(110) {
+            return;
+        }
+        let bx = rect.x + m.px(14);
+        let bw = (rect.w - m.px(28)).max(0);
+        let mut by = rect.y + m.px(10);
+        let row_h = m.px(28);
+        let options = self.selected_profile_override().cloned().unwrap_or_default();
+
+        // Row 1: heap stepper + fullscreen toggle.
+        r.text(
+            "Heap",
+            Rect::new(bx, by, m.px(48), row_h),
+            FontRole::Caption,
+            theme::TEXT_DIM,
+            Align::Left,
+        );
+        let memory = options.memory_mb.unwrap_or_else(|| self.effective_memory_mb());
+        let step_w = m.px(24);
+        let value_w = m.px(56);
+        let minus = Rect::new(
+            bx + m.px(52),
+            by + (row_h - step_w) / 2,
+            step_w,
+            step_w,
+        );
+        let value = Rect::new(minus.right() + m.px(4), by, value_w, row_h);
+        let plus = Rect::new(
+            value.right() + m.px(4),
+            by + (row_h - step_w) / 2,
+            step_w,
+            step_w,
+        );
+        self.stepper_button(r, minus, "-", Action::ProfileMemoryDown, true);
+        r.text(
+            &format!("{memory}m"),
+            value,
+            FontRole::BodySemibold,
+            theme::TEXT,
+            Align::Center,
+        );
+        self.stepper_button(r, plus, "+", Action::ProfileMemoryUp, true);
+        let fullscreen = options.fullscreen.unwrap_or(false);
+        let fs_label = if fullscreen { "Fullscreen" } else { "Windowed" };
+        let fs_w = r.text_width(fs_label, FontRole::CaptionSemibold) + m.px(20);
+        let fs_rect = Rect::new(rect.right() - m.px(14) - fs_w, by, fs_w, row_h);
+        self.chip_button(
+            r,
+            fs_rect,
+            fs_label,
+            fullscreen,
+            Action::ToggleProfileFullscreen,
+        );
+        by += row_h;
+
+        // Row 2: window width / height steppers.
+        r.text(
+            "Window",
+            Rect::new(bx, by, m.px(48), row_h),
+            FontRole::Caption,
+            theme::TEXT_DIM,
+            Align::Left,
+        );
+        let width = options.width.unwrap_or(self.config.resolution.width);
+        let height = options.height.unwrap_or(self.config.resolution.height);
+        let half = (bw - m.px(52) - m.px(8)) / 2;
+        self.paint_stepper(
+            r,
+            Rect::new(bx + m.px(52), by, half, row_h),
+            &if width == 0 { "auto".to_string() } else { width.to_string() },
+            Action::ProfileWidthDown,
+            Action::ProfileWidthUp,
+            true,
+            true,
+            m.px(40),
+        );
+        self.paint_stepper(
+            r,
+            Rect::new(bx + m.px(52) + half + m.px(8), by, half, row_h),
+            &if height == 0 { "auto".to_string() } else { height.to_string() },
+            Action::ProfileHeightDown,
+            Action::ProfileHeightUp,
+            true,
+            true,
+            m.px(40),
+        );
+        by += row_h;
+
+        // Row 3: extra JVM args (Enter or leaving the field commits).
+        r.text(
+            "Extra args",
+            Rect::new(bx, by, m.px(70), row_h),
+            FontRole::Caption,
+            theme::TEXT_DIM,
+            Align::Left,
+        );
+        let input = Rect::new(bx + m.px(72), by, (bw - m.px(72)).max(0), row_h);
+        self.paint_input_field(
+            r,
+            input,
+            Field::ProfileExtraJvmArgs,
+            field_placeholder(Field::ProfileExtraJvmArgs),
+            FontRole::Mono,
+        );
     }
 
     fn paint_servers(&mut self, r: &mut Renderer, l: &Layout) {
@@ -5554,568 +6514,591 @@ impl App {
         let m = l.m;
         let inner = l.inner;
         let pad = m.px(16);
-
-        let version = self.config.version_id.clone();
-        let profile = self.config.profile_name.clone();
-        let game_dir = self.config.effective_game_dir();
-        let own_path = self.paths.own.display().to_string();
-        let lunar_dir = self.paths.lunar_dir.display().to_string();
-        let lunar_found = self.lunar_found;
-
         let y = self.paint_screen_header(r, l, "Settings", Screen::Settings.subtitle());
 
-        let row_h = m.px(36);
-        let eyebrow_h = m.px(16);
-        let hint_h = m.px(18);
-        let col_gap = m.px(12);
-        let game_w = ((inner.w - col_gap) / 2).max(m.px(280));
-
-        // Launch options card: memory / resolution / fullscreen rows, the JVM args field
-        // and the version-isolation toggle.
-        let launch_pad = m.px(14);
-        let jvm_input_h = m.px(28);
-        let launch_h = launch_pad
-            + eyebrow_h
-            + m.px(6)
-            + row_h * 3
-            + m.px(4)
-            + m.px(16)
-            + jvm_input_h
-            + m.px(4)
-            + row_h
-            + m.px(4)
-            + m.px(16)
-            + launch_pad;
-        let row1_h = launch_h;
-
-        // ---- GAME card ----------------------------------------------------
-        let game = Rect::new(inner.x, y, game_w, row1_h);
-        self.paint_card(r, game);
-        let gx = game.x + pad;
-        let gw = game.w - pad * 2;
-        let mut gy = game.y + pad;
-        self.paint_eyebrow(
+        // ---- search row ---------------------------------------------------
+        let search_h = m.px(32);
+        let clear_w = if self.settings_search.is_empty() { 0 } else { m.px(64) };
+        let gap = if clear_w > 0 { m.px(8) } else { 0 };
+        let input = Rect::new(inner.x, y, (inner.w - clear_w - gap).max(0), search_h);
+        self.paint_input_field(
             r,
-            Rect::new(gx, gy, gw, eyebrow_h),
-            "GAME",
-            lunar_assets::ui().setting_general.as_ref(),
-        );
-        gy += eyebrow_h + m.px(6);
-
-        // Row 1: Game directory.
-        let row1 = Rect::new(gx, gy, gw, row_h);
-        r.text(
-            "Game directory",
-            Rect::new(row1.x, row1.y, m.px(96), row_h),
+            input,
+            Field::SettingsSearch,
+            "Search settings by name, description or keyword…",
             FontRole::Body,
-            theme::TEXT_DIM,
-            Align::Left,
         );
-        let val_x = row1.x + m.px(100);
-        r.text(
-            &game_dir,
-            Rect::new(val_x, row1.y, row1.right() - val_x, row_h),
-            FontRole::Mono,
-            theme::TEXT_DIM,
-            Align::Right,
-        );
-        gy += row_h;
-
-        // Row 2: version picker (installed versions under .minecraft\versions).
-        let row2 = Rect::new(gx, gy, gw, row_h);
-        r.text(
-            "Version",
-            Rect::new(row2.x, row2.y, m.px(96), row_h),
-            FontRole::Body,
-            theme::TEXT_DIM,
-            Align::Left,
-        );
-        let ver_step = m.px(30);
-        let ver_val_w = m.px(150);
-        let ver_plus = Rect::new(row2.right() - ver_step, row2.y + (row_h - ver_step) / 2, ver_step, ver_step);
-        let ver_minus = Rect::new(
-            ver_plus.x - m.px(6) - ver_val_w - m.px(6) - ver_step,
-            ver_plus.y,
-            ver_step,
-            ver_step,
-        );
-        let ver_value = Rect::new(ver_minus.right() + m.px(6), row2.y, ver_val_w, row_h);
-        let ver_installed = self.installed_versions.iter().any(|v| v == &version);
-        let can_cycle = self.versions.len() > 1;
-        self.stepper_button(r, ver_minus, "<", Action::VersionPrev, can_cycle);
-        r.text(
-            &format!(
-                "{version}{}",
-                if ver_installed { "" } else { "  (not installed)" }
-            ),
-            ver_value,
-            if ver_installed {
-                FontRole::BodySemibold
-            } else {
-                FontRole::Body
-            },
-            if ver_installed { theme::TEXT } else { theme::WARNING },
-            Align::Center,
-        );
-        self.stepper_button(r, ver_plus, ">", Action::VersionNext, can_cycle);
-        gy += row_h;
-
-        // Row 3: launcher profile (metadata; picked on the Profiles tab).
-        let row3 = Rect::new(gx, gy, gw, row_h);
-        r.text(
-            "Profile",
-            Rect::new(row3.x, row3.y, m.px(96), row_h),
-            FontRole::Body,
-            theme::TEXT_DIM,
-            Align::Left,
-        );
-        r.text(
-            &profile,
-            Rect::new(val_x, row3.y, row3.right() - val_x, row_h),
-            FontRole::BodySemibold,
-            theme::TEXT,
-            Align::Right,
-        );
-        gy += row_h + m.px(2);
-
-        r.text(
-            &format!(
-                "Installed versions: {}. Heap, resolution and JVM args live in Launch options.",
-                self.installed_versions.len()
-            ),
-            Rect::new(gx, gy, gw, hint_h),
-            FontRole::Caption,
-            theme::TEXT_MUTED,
-            Align::Left,
-        );
-
-        // ---- LAUNCH OPTIONS card ------------------------------------------
-        let launch = Rect::new(
-            game.right() + col_gap,
-            y,
-            (inner.w - game_w - col_gap).max(0),
-            row1_h,
-        );
-        self.paint_card(r, launch);
-        self.paint_launch_options(r, launch);
-
-        // ---- row 2 ---------------------------------------------------------
-        let row2_y = game.bottom() + m.px(10);
-
-        // ---- UPDATES card --------------------------------------------------
-        let updates_h = m.px(194);
-        let updates = Rect::new(inner.x, row2_y, game_w, updates_h);
-        self.paint_card(r, updates);
-        let ux = updates.x + pad;
-        let uw = (updates.w - pad * 2).max(0);
-        let mut uy = updates.y + pad;
-        self.paint_eyebrow(
-            r,
-            Rect::new(ux, uy, uw, eyebrow_h),
-            "UPDATES",
-            lunar_assets::ui().star_icon.as_ref(),
-        );
-        uy += eyebrow_h + m.px(6);
-        let install_root = self.install_root();
-        let install_text = install_root.display().to_string();
-        r.text(
-            &install_text,
-            Rect::new(ux, uy, uw, m.px(18)),
-            FontRole::Mono,
-            theme::TEXT_DIM,
-            Align::Left,
-        );
-        let open_w = self.button_width(r, "Open folder");
-        let open_rect = Rect::new(ux + uw - open_w, uy - m.px(4), open_w, m.px(26));
-        self.button(
-            r,
-            open_rect,
-            "Open folder",
-            ButtonKind::Secondary,
-            FontRole::CaptionSemibold,
-            Action::OpenInstallFolder,
-        );
-        uy += m.px(22);
-        let marker = self.marker_version.clone().unwrap_or_else(|| "none".to_string());
-        r.text(
-            &format!(
-                "Launcher {}  ·  installed marker {}",
-                packaging::product_version(),
-                marker
-            ),
-            Rect::new(ux, uy, uw, m.px(18)),
-            FontRole::Caption,
-            theme::TEXT_MUTED,
-            Align::Left,
-        );
-        uy += m.px(22);
-
-        let btn_h = m.px(30);
-        let half = (uw - m.px(8)) / 2;
-        let check = Rect::new(ux, uy, half.max(m.px(90)), btn_h);
-        self.button(
-            r,
-            check,
-            "Check for updates",
-            ButtonKind::Primary,
-            FontRole::CaptionSemibold,
-            Action::CheckUpdates,
-        );
-        let apply_enabled = self
-            .update_plan
-            .as_ref()
-            .map_or(false, |plan| !plan.up_to_date && !plan.blocked_by_min);
-        let apply = Rect::new(check.right() + m.px(8), uy, (uw - check.w - m.px(8)).max(m.px(90)), btn_h);
-        if apply_enabled {
+        if clear_w > 0 {
             self.button(
                 r,
-                apply,
-                "Apply update",
+                Rect::new(input.right() + gap, y, clear_w, search_h),
+                "Clear",
                 ButtonKind::Secondary,
                 FontRole::CaptionSemibold,
-                Action::ApplyUpdate,
+                Action::ClearSettingsSearch,
             );
-        } else {
-            self.paint_disabled_button(r, apply, "Apply update", FontRole::CaptionSemibold);
         }
-        uy += btn_h + m.px(8);
-        let update_line = match &self.update_plan {
-            Some(plan) => integration::update_status(
-                self.marker_version.as_deref().unwrap_or("0.0.0"),
-                &self.update_target_version,
-                plan,
-            )
-            .1,
-            None => "Not checked yet.".to_string(),
-        };
-        r.text_block(
-            &update_line,
-            Rect::new(ux, uy, uw, m.px(30)),
-            FontRole::Caption,
-            theme::TEXT_DIM,
-        );
-        uy += m.px(32);
-        let reg_label = "Register ojbs:// links";
-        let reg_w = self.button_width(r, reg_label);
-        let reg = Rect::new(ux, uy, reg_w.min(uw), btn_h);
-        self.button(
-            r,
-            reg,
-            reg_label,
-            ButtonKind::Secondary,
-            FontRole::CaptionSemibold,
-            Action::RegisterProtocol,
-        );
-        let reg_hint_x = reg.right() + m.px(8);
-        if updates.right() - pad > reg_hint_x + m.px(40) {
+        let matched = SETTINGS_ROWS
+            .iter()
+            .filter(|spec| settings_match(&self.settings_search, spec))
+            .count();
+        let count_text = format!("{matched} of {} settings", SETTINGS_ROWS.len());
+        let count_w = r.text_width(&count_text, FontRole::Caption);
+        if clear_w == 0 && inner.right() - count_w > input.right() + m.px(12) {
             r.text(
-                "HKCU only · links open here",
-                Rect::new(reg_hint_x, uy, updates.right() - pad - reg_hint_x, btn_h),
+                &count_text,
+                Rect::new(inner.right() - count_w, y, count_w + m.px(2), search_h),
                 FontRole::Caption,
+                theme::TEXT_MUTED,
+                Align::Right,
+            );
+        }
+        let y = y + search_h + m.px(10);
+
+        // ---- scrollable grouped list --------------------------------------
+        let card = Rect::new(inner.x, y, inner.w, (inner.bottom() - y).max(0));
+        if card.h < m.px(80) {
+            return;
+        }
+        self.paint_card(r, card);
+        let viewport = Rect::new(
+            card.x + pad,
+            card.y + pad,
+            (card.w - pad * 2).max(0),
+            (card.h - pad * 2).max(0),
+        );
+        let visible: Vec<&SettingSpec> = SETTINGS_ROWS
+            .iter()
+            .filter(|spec| settings_match(&self.settings_search, spec))
+            .collect();
+        let row_h = m.px(SETTINGS_ROW_H);
+        let section_h = m.px(SETTINGS_SECTION_H);
+        let content_h = settings_content_height(&visible, row_h, section_h);
+        self.settings_scroll_max = (content_h - viewport.h).max(0);
+        self.settings_scroll = self.settings_scroll.clamp(0, self.settings_scroll_max);
+
+        let saved = r.push_clip(viewport);
+        let mut ry = viewport.y - self.settings_scroll;
+        let mut last_section = "";
+        for spec in &visible {
+            if spec.section != last_section {
+                if ry + section_h > viewport.y && ry < viewport.bottom() {
+                    r.text(
+                        spec.section,
+                        Rect::new(viewport.x + m.px(4), ry + m.px(12), viewport.w, m.px(14)),
+                        FontRole::CaptionSemibold,
+                        theme::ACCENT,
+                        Align::Left,
+                    );
+                }
+                ry += section_h;
+                last_section = spec.section;
+            }
+            let row = Rect::new(viewport.x, ry, viewport.w, row_h);
+            if row.bottom() > viewport.y && row.y < viewport.bottom() {
+                self.paint_setting_row(r, row, spec);
+            }
+            ry += row_h;
+        }
+        if visible.is_empty() {
+            r.text(
+                "No settings match the search.",
+                Rect::new(viewport.x, viewport.y, viewport.w, m.px(20)),
+                FontRole::Body,
                 theme::TEXT_MUTED,
                 Align::Left,
             );
         }
+        r.pop_clip(saved);
 
-        // ---- LAUNCHER card ------------------------------------------------
-        let btn_h = m.px(34);
-        let path_h = m.px(18);
-        let launcher_h = pad + eyebrow_h + m.px(6) + btn_h + m.px(8) + btn_h + m.px(8) + path_h + m.px(14);
-        let launcher = Rect::new(
-            updates.right() + col_gap,
-            row2_y,
-            (inner.w - game_w - col_gap).max(0),
-            launcher_h,
-        );
-        self.paint_card(r, launcher);
-        let lx = launcher.x + pad;
-        let lw = launcher.w - pad * 2;
-        let mut ly = launcher.y + pad;
-        self.paint_eyebrow(
-            r,
-            Rect::new(lx, ly, lw, eyebrow_h),
-            "LAUNCHER",
-            lunar_assets::ui().setting_controls.as_ref(),
-        );
-        ly += eyebrow_h + m.px(6);
-
-        let mut bx = lx;
-        for (label, action) in [
-            ("Data folder", Action::OpenDataFolder),
-            ("Logs folder", Action::OpenLogsFolder),
-            ("Lunar folder", Action::OpenLunarFolder),
-        ] {
-            let w = self.button_width(r, label);
-            let rect = Rect::new(bx, ly, w, btn_h);
-            self.button(r, rect, label, ButtonKind::Secondary, FontRole::BodySemibold, action);
-            bx += w + m.px(8);
+        if self.settings_scroll_max > 0 {
+            let bar_w = m.px(3);
+            r.scrollbar(
+                Rect::new(card.right() - bar_w - m.px(4), viewport.y, bar_w, viewport.h),
+                self.settings_scroll as usize,
+                (viewport.h / row_h).max(1) as usize,
+                ((content_h + row_h - 1) / row_h).max(1) as usize,
+            );
         }
-        ly += btn_h + m.px(8);
-
-        let reset_label = "Reset from Lunar defaults";
-        let rw = self.button_width(r, reset_label);
-        let reset = Rect::new(lx, ly, rw, btn_h);
-        self.button(
-            r,
-            reset,
-            reset_label,
-            ButtonKind::Secondary,
-            FontRole::BodySemibold,
-            Action::ResetFromLunar,
-        );
-        let lunar_state = if lunar_found {
-            "Lunar folder found — read-only"
-        } else {
-            "Lunar folder not found — built-in defaults"
-        };
-        let state_x = reset.right() + m.px(12);
-        r.text(
-            lunar_state,
-            Rect::new(state_x, ly, (launcher.right() - pad - state_x).max(0), btn_h),
-            FontRole::Caption,
-            if lunar_found { theme::SUCCESS } else { theme::TEXT_MUTED },
-            Align::Left,
-        );
-        ly += btn_h + m.px(8);
-
-        r.text(
-            &own_path,
-            Rect::new(lx, ly, lw, path_h),
-            FontRole::Mono,
-            theme::TEXT_MUTED,
-            Align::Left,
-        );
-
-        // ---- ABOUT card ---------------------------------------------------
-        let line_h = m.px(20);
-        let about_h = pad + eyebrow_h + m.px(6) + line_h * 2 + m.px(14);
-        let about = Rect::new(launcher.x, launcher.bottom() + m.px(10), launcher.w, about_h);
-        self.paint_card(r, about);
-        let ax = about.x + pad;
-        let aw = about.w - pad * 2;
-        let mut ay = about.y + pad;
-        self.paint_eyebrow(
-            r,
-            Rect::new(ax, ay, aw, eyebrow_h),
-            "ABOUT",
-            lunar_assets::ui().logo_mark.as_ref(),
-        );
-        ay += eyebrow_h + m.px(6);
-        r.text(
-            &format!(
-                "{}  ·  pure Win32/GDI (windows 0.58)  ·  Minecraft {version}  ·  profile {profile}",
-                theme::VERSION_LABEL
-            ),
-            Rect::new(ax, ay, aw, line_h),
-            FontRole::Caption,
-            theme::TEXT_DIM,
-            Align::Left,
-        );
-        ay += line_h;
-        let scale_pct = (m.scale() * 100.0).round() as i32;
-        let lunar_about = if lunar_found {
-            format!("found at {lunar_dir}")
-        } else {
-            "not found".to_string()
-        };
-        r.text(
-            &format!(
-                "Client {}×{} px at {} DPI ({}%)  ·  Lunar: {}",
-                l.w, l.h, m.dpi(), scale_pct, lunar_about
-            ),
-            Rect::new(ax, ay, aw, line_h),
-            FontRole::Caption,
-            theme::TEXT_MUTED,
-            Align::Left,
-        );
     }
 
-    /// Memory / resolution / fullscreen steppers, the extra JVM args field and the
-    /// per-version isolation toggle (one card on Settings).
-    fn paint_launch_options(&mut self, r: &mut Renderer, card: Rect) {
+    fn paint_setting_row(&mut self, r: &mut Renderer, row: Rect, spec: &SettingSpec) {
         let m = r.metrics();
-        let pad = m.px(14);
-        let row_h = m.px(36);
-        let eyebrow_h = m.px(16);
-        let x = card.x + pad;
-        let w = (card.w - pad * 2).max(0);
-        let mut y = card.y + pad;
-
-        self.paint_eyebrow(
-            r,
-            Rect::new(x, y, w, eyebrow_h),
-            "LAUNCH OPTIONS",
-            lunar_assets::ui().setting_performance.as_ref(),
+        let control_w =
+            Self::setting_control_width(m, spec.control).min((row.w - m.px(120)).max(m.px(60)));
+        let control = Rect::new(
+            row.right() - control_w,
+            row.y + (row.h - m.px(28)) / 2,
+            control_w,
+            m.px(28),
         );
-        y += eyebrow_h + m.px(6);
-
-        // ---- memory -------------------------------------------------------
-        let row = Rect::new(x, y, w, row_h);
+        let text_w = (control.x - m.px(16) - row.x).max(0);
         r.text(
-            "Memory",
-            Rect::new(row.x, row.y, m.px(76), row_h),
-            FontRole::Body,
-            theme::TEXT_DIM,
+            spec.name,
+            Rect::new(row.x + m.px(4), row.y + m.px(8), text_w, m.px(18)),
+            FontRole::BodySemibold,
+            theme::TEXT,
             Align::Left,
         );
-        let step = m.px(28);
-        let value_w = m.px(66);
-        let plus = Rect::new(row.right() - step, row.y + (row_h - step) / 2, step, step);
-        let minus = Rect::new(
-            plus.x - m.px(6) - value_w - m.px(6) - step,
-            plus.y,
-            step,
-            step,
-        );
-        let value = Rect::new(minus.right() + m.px(6), row.y, value_w, row_h);
-        let memory = self.global_memory_mb();
-        let phys_text = match launch_options::physical_memory_mb() {
-            Some(mb) => format!("of {mb}m phys"),
-            None => "of -- phys".to_string(),
-        };
-        let phys_x = row.x + m.px(82);
+        let desc = r.ellipsize(spec.description, text_w, FontRole::Caption);
         r.text(
-            &phys_text,
-            Rect::new(phys_x, row.y, (minus.x - m.px(8) - phys_x).max(0), row_h),
+            &desc,
+            Rect::new(row.x + m.px(4), row.y + m.px(27), text_w, m.px(14)),
             FontRole::Caption,
             theme::TEXT_MUTED,
             Align::Left,
         );
-        self.stepper_button(r, minus, "-", Action::MemoryDown, memory > MEMORY_MIN_MB);
-        r.text(
-            &format!("{memory}m"),
-            value,
-            FontRole::BodySemibold,
-            theme::TEXT,
-            Align::Center,
-        );
-        self.stepper_button(r, plus, "+", Action::MemoryUp, memory < MEMORY_MAX_MB);
-        y += row_h;
-
-        // ---- resolution ---------------------------------------------------
-        let row = Rect::new(x, y, w, row_h);
-        r.text(
-            "Resolution",
-            Rect::new(row.x, row.y, m.px(76), row_h),
-            FontRole::Body,
-            theme::TEXT_DIM,
-            Align::Left,
-        );
-        let s_step = m.px(24);
-        let s_val = m.px(44);
-        let s_gap = m.px(3);
-        let sy = row.y + (row_h - s_step) / 2;
-        let wm = Rect::new(row.x + m.px(82), sy, s_step, s_step);
-        let wv = Rect::new(wm.right() + s_gap, row.y, s_val, row_h);
-        let wp = Rect::new(wv.right() + s_gap, sy, s_step, s_step);
-        let hm = Rect::new(wp.right() + m.px(10), sy, s_step, s_step);
-        let hv = Rect::new(hm.right() + s_gap, row.y, s_val, row_h);
-        let hp = Rect::new(hv.right() + s_gap, sy, s_step, s_step);
-        let width = self.config.resolution.width;
-        let height = self.config.resolution.height;
-        self.stepper_button(r, wm, "-", Action::ResolutionWidthDown, true);
-        r.text(
-            &if width == 0 { "auto".to_string() } else { width.to_string() },
-            wv,
-            FontRole::BodySemibold,
-            theme::TEXT,
-            Align::Center,
-        );
-        self.stepper_button(r, wp, "+", Action::ResolutionWidthUp, true);
-        self.stepper_button(r, hm, "-", Action::ResolutionHeightDown, true);
-        r.text(
-            &if height == 0 { "auto".to_string() } else { height.to_string() },
-            hv,
-            FontRole::BodySemibold,
-            theme::TEXT,
-            Align::Center,
-        );
-        self.stepper_button(r, hp, "+", Action::ResolutionHeightUp, true);
-        y += row_h;
-
-        // ---- fullscreen ---------------------------------------------------
-        let row = Rect::new(x, y, w, row_h);
-        r.text(
-            "Fullscreen",
-            Rect::new(row.x, row.y, m.px(96), row_h),
-            FontRole::Body,
-            theme::TEXT_DIM,
-            Align::Left,
-        );
-        let fs_on = self.config.resolution.fullscreen;
-        let chip = Rect::new(
-            row.right() - m.px(64),
-            row.y + (row_h - m.px(26)) / 2,
-            m.px(64),
-            m.px(26),
-        );
-        self.chip_button(
-            r,
-            chip,
-            if fs_on { "On" } else { "Off" },
-            fs_on,
-            Action::ToggleFullscreen,
-        );
-        y += row_h + m.px(4);
-
-        // ---- extra JVM args ----------------------------------------------
-        r.text(
-            "Extra JVM args (space-split, quotes group, max 512 chars)",
-            Rect::new(x, y, w, m.px(16)),
-            FontRole::Caption,
-            theme::TEXT_MUTED,
-            Align::Left,
-        );
-        y += m.px(16);
-        let input = Rect::new(x, y, w, m.px(28));
-        self.paint_input_field(
-            r,
-            input,
-            Field::ExtraJvmArgs,
-            "-XX:+UseG1GC -Dfoo=\"bar baz\"",
-            FontRole::Mono,
-        );
-        y += m.px(28) + m.px(4);
-
-        // ---- version isolation -------------------------------------------
-        let row = Rect::new(x, y, w, row_h);
-        r.text(
-            "Isolate versions",
-            Rect::new(row.x, row.y, m.px(120), row_h),
-            FontRole::Body,
-            theme::TEXT_DIM,
-            Align::Left,
-        );
-        let iso_on = self.config.isolate_versions;
-        let chip = Rect::new(
-            row.right() - m.px(64),
-            row.y + (row_h - m.px(26)) / 2,
-            m.px(64),
-            m.px(26),
-        );
-        self.chip_button(
-            r,
-            chip,
-            if iso_on { "On" } else { "Off" },
-            iso_on,
-            Action::ToggleIsolateVersions,
-        );
-        y += row_h + m.px(4);
-
-        let lunar_text = match self.lunar_defaults.allocated_memory_mb {
-            Some(mb) => format!("{mb} MB"),
-            None => "not found".to_string(),
-        };
-        r.text(
-            &format!(
-                "Heap steps {MEMORY_STEP_MB} MB ({MEMORY_MIN_MB}–{MEMORY_MAX_MB}). Lunar allocatedMemory: {lunar_text}."
-            ),
-            Rect::new(x, y, w, m.px(16)),
-            FontRole::Caption,
-            theme::TEXT_MUTED,
-            Align::Left,
+        self.paint_setting_control(r, spec.control, control);
+        r.line(
+            row.x,
+            row.bottom() - 1,
+            row.right(),
+            row.bottom() - 1,
+            theme::BORDER_SOFT,
         );
     }
+
+    fn paint_setting_control(&mut self, r: &mut Renderer, control: SettingControl, rect: Rect) {
+        let m = r.metrics();
+        match control {
+            SettingControl::VersionStepper => {
+                let version = self.config.version_id.clone();
+                let can_cycle = self.versions.len() > 1;
+                self.paint_stepper(
+                    r,
+                    rect,
+                    &version,
+                    Action::VersionPrev,
+                    Action::VersionNext,
+                    can_cycle,
+                    can_cycle,
+                    m.px(80),
+                );
+            }
+            SettingControl::GameDirInput => self.paint_input_field(
+                r,
+                rect,
+                Field::GameDir,
+                field_placeholder(Field::GameDir),
+                FontRole::Mono,
+            ),
+            SettingControl::IsolateToggle => {
+                let on = self.config.isolate_versions;
+                self.chip_button(
+                    r,
+                    rect,
+                    if on { "On" } else { "Off" },
+                    on,
+                    Action::ToggleIsolateVersions,
+                );
+            }
+            SettingControl::AssetsCycle => {
+                let mode = self.config.assets_mode.trim().to_string();
+                let label = if mode.is_empty() { "default".to_string() } else { mode };
+                let active = !label.eq_ignore_ascii_case("default");
+                self.chip_button(r, rect, &label, active, Action::CycleAssetsMode);
+            }
+            SettingControl::MemoryStepper => {
+                let memory = self.global_memory_mb();
+                self.paint_stepper(
+                    r,
+                    rect,
+                    &format!("{memory}m"),
+                    Action::MemoryDown,
+                    Action::MemoryUp,
+                    memory > MEMORY_MIN_MB,
+                    memory < MEMORY_MAX_MB,
+                    m.px(64),
+                );
+            }
+            SettingControl::MemoryPresets => {
+                let memory = self.global_memory_mb();
+                let mut x = rect.x;
+                let chip_w = m.px(54);
+                for preset in MEMORY_PRESETS_MB {
+                    self.chip_button(
+                        r,
+                        Rect::new(x, rect.y, chip_w, rect.h),
+                        &format!("{}G", preset / 1024),
+                        memory == preset,
+                        Action::MemoryPreset(preset),
+                    );
+                    x += chip_w + m.px(4);
+                }
+                let detect = Rect::new(x, rect.y, (rect.right() - x).max(m.px(60)), rect.h);
+                self.button(
+                    r,
+                    detect,
+                    "Detect",
+                    ButtonKind::Secondary,
+                    FontRole::CaptionSemibold,
+                    Action::MemoryDetect,
+                );
+            }
+            SettingControl::ResolutionStepper => {
+                let width = self.config.resolution.width;
+                let height = self.config.resolution.height;
+                let half = (rect.w - m.px(8)) / 2;
+                self.paint_stepper(
+                    r,
+                    Rect::new(rect.x, rect.y, half, rect.h),
+                    &if width == 0 { "auto".to_string() } else { width.to_string() },
+                    Action::ResolutionWidthDown,
+                    Action::ResolutionWidthUp,
+                    true,
+                    true,
+                    m.px(48),
+                );
+                self.paint_stepper(
+                    r,
+                    Rect::new(rect.x + half + m.px(8), rect.y, half, rect.h),
+                    &if height == 0 { "auto".to_string() } else { height.to_string() },
+                    Action::ResolutionHeightDown,
+                    Action::ResolutionHeightUp,
+                    true,
+                    true,
+                    m.px(48),
+                );
+            }
+            SettingControl::ResolutionPresets => {
+                let mut x = rect.x;
+                let chip_w = m.px(70);
+                for (width, height) in RESOLUTION_PRESETS {
+                    let active = self.config.resolution.width == width
+                        && self.config.resolution.height == height;
+                    self.chip_button(
+                        r,
+                        Rect::new(x, rect.y, chip_w, rect.h),
+                        &format!("{height}p"),
+                        active,
+                        Action::ResolutionPreset(width, height),
+                    );
+                    x += chip_w + m.px(4);
+                }
+            }
+            SettingControl::FullscreenToggle => {
+                let on = self.config.resolution.fullscreen;
+                self.chip_button(
+                    r,
+                    rect,
+                    if on { "On" } else { "Off" },
+                    on,
+                    Action::ToggleFullscreen,
+                );
+            }
+            SettingControl::ExtraJvmInput => self.paint_input_field(
+                r,
+                rect,
+                Field::ExtraJvmArgs,
+                field_placeholder(Field::ExtraJvmArgs),
+                FontRole::Mono,
+            ),
+            SettingControl::LowLatencyToggle(field) => {
+                let on = field.get(&self.config.low_latency);
+                self.chip_button(
+                    r,
+                    rect,
+                    if on { "On" } else { "Off" },
+                    on,
+                    Action::LowLatencyToggle(field),
+                );
+            }
+            SettingControl::FpsStepper => {
+                let cap = self.config.low_latency.fps_cap;
+                let text = if cap == 0 { "auto".to_string() } else { cap.to_string() };
+                self.paint_stepper(
+                    r,
+                    rect,
+                    &text,
+                    Action::LowLatencyFpsDown,
+                    Action::LowLatencyFpsUp,
+                    cap > 0,
+                    cap < crate::launch::FPS_CAP_MAX,
+                    m.px(48),
+                );
+            }
+            SettingControl::PreRenderStepper => {
+                let frames = self.config.low_latency.pre_rendered_frames;
+                self.paint_stepper(
+                    r,
+                    rect,
+                    &frames.to_string(),
+                    Action::LowLatencyPreRenderDown,
+                    Action::LowLatencyPreRenderUp,
+                    frames > 1,
+                    frames < 8,
+                    m.px(40),
+                );
+            }
+            SettingControl::JavaPathInput => self.paint_input_field(
+                r,
+                rect,
+                Field::JavaPath,
+                field_placeholder(Field::JavaPath),
+                FontRole::Mono,
+            ),
+            SettingControl::JavaAutoDownloadToggle => {
+                let on = self.config.java.auto_download;
+                self.chip_button(
+                    r,
+                    rect,
+                    if on { "On" } else { "Off" },
+                    on,
+                    Action::ToggleJavaAutoDownload,
+                );
+            }
+            SettingControl::JavaStore => {
+                let dir = PathBuf::from(self.config.effective_game_dir())
+                    .join("runtime")
+                    .join(crate::jre::LEGACY_COMPONENT);
+                let text_w = (rect.w - m.px(72)).max(0);
+                let text = r.ellipsize(&dir.display().to_string(), text_w, FontRole::Micro);
+                r.text(
+                    &text,
+                    Rect::new(rect.x, rect.y, text_w, rect.h),
+                    FontRole::Micro,
+                    theme::TEXT_MUTED,
+                    Align::Left,
+                );
+                let open = Rect::new(rect.right() - m.px(64), rect.y, m.px(64), rect.h);
+                self.button(
+                    r,
+                    open,
+                    "Open",
+                    ButtonKind::Secondary,
+                    FontRole::CaptionSemibold,
+                    Action::OpenJavaStore,
+                );
+            }
+            SettingControl::AfterLaunchCycle => {
+                let label = match AfterLaunch::from_config(&self.config.after_launch) {
+                    AfterLaunch::Hide => "Hide",
+                    AfterLaunch::Minimize => "Minimize",
+                    AfterLaunch::Keep => "Keep",
+                };
+                self.chip_button(r, rect, label, false, Action::ToggleAfterLaunch);
+            }
+            SettingControl::HideToTrayToggle => {
+                let on = self.config.hide_to_tray;
+                self.chip_button(
+                    r,
+                    rect,
+                    if on { "On" } else { "Off" },
+                    on,
+                    Action::ToggleHideToTray,
+                );
+            }
+            SettingControl::AutoUpdateToggle => {
+                let on = self.config.auto_update;
+                self.chip_button(
+                    r,
+                    rect,
+                    if on { "On" } else { "Off" },
+                    on,
+                    Action::ToggleAutoUpdate,
+                );
+            }
+            SettingControl::UpdateChannelInput => self.paint_input_field(
+                r,
+                rect,
+                Field::UpdateChannel,
+                field_placeholder(Field::UpdateChannel),
+                FontRole::Body,
+            ),
+            SettingControl::MirrorToggle => {
+                let on = self.config.mirror_to_lunar;
+                self.chip_button(
+                    r,
+                    rect,
+                    if on { "On" } else { "Off" },
+                    on,
+                    Action::ToggleMirrorToLunar,
+                );
+            }
+            SettingControl::UpdateButtons => {
+                let half = (rect.w - m.px(8)) / 2;
+                self.button(
+                    r,
+                    Rect::new(rect.x, rect.y, half, rect.h),
+                    "Check",
+                    ButtonKind::Primary,
+                    FontRole::CaptionSemibold,
+                    Action::CheckUpdates,
+                );
+                let apply = Rect::new(rect.x + half + m.px(8), rect.y, half, rect.h);
+                let apply_enabled = self
+                    .update_plan
+                    .as_ref()
+                    .map_or(false, |plan| !plan.up_to_date && !plan.blocked_by_min);
+                if apply_enabled {
+                    self.button(
+                        r,
+                        apply,
+                        "Apply",
+                        ButtonKind::Secondary,
+                        FontRole::CaptionSemibold,
+                        Action::ApplyUpdate,
+                    );
+                } else {
+                    self.paint_disabled_button(r, apply, "Apply", FontRole::CaptionSemibold);
+                }
+            }
+            SettingControl::InstallInfo => {
+                let marker = self.marker_version.clone().unwrap_or_else(|| "none".to_string());
+                let text = format!("marker {marker}");
+                let text_w = (rect.w - m.px(88)).max(0);
+                r.text(
+                    &text,
+                    Rect::new(rect.x, rect.y, text_w, rect.h),
+                    FontRole::Caption,
+                    theme::TEXT_DIM,
+                    Align::Left,
+                );
+                let open = Rect::new(rect.right() - m.px(80), rect.y, m.px(80), rect.h);
+                self.button(
+                    r,
+                    open,
+                    "Open folder",
+                    ButtonKind::Secondary,
+                    FontRole::CaptionSemibold,
+                    Action::OpenInstallFolder,
+                );
+            }
+            SettingControl::RegisterProtocol => self.button(
+                r,
+                rect,
+                "Register",
+                ButtonKind::Secondary,
+                FontRole::CaptionSemibold,
+                Action::RegisterProtocol,
+            ),
+            SettingControl::FolderButtons => {
+                let mut x = rect.x;
+                for (label, action) in [
+                    ("Data", Action::OpenDataFolder),
+                    ("Logs", Action::OpenLogsFolder),
+                    ("Lunar", Action::OpenLunarFolder),
+                ] {
+                    let w = m.px(92);
+                    self.button(
+                        r,
+                        Rect::new(x, rect.y, w, rect.h),
+                        label,
+                        ButtonKind::Secondary,
+                        FontRole::CaptionSemibold,
+                        action,
+                    );
+                    x += w + m.px(6);
+                }
+            }
+            SettingControl::ResetLunar => self.button(
+                r,
+                rect,
+                "Reset",
+                ButtonKind::Secondary,
+                FontRole::CaptionSemibold,
+                Action::ResetFromLunar,
+            ),
+            SettingControl::AboutInfo => {
+                let line = format!("{}  ·  {}", theme::VERSION_LABEL, self.paths.own.display());
+                let cut = r.ellipsize(&line, rect.w, FontRole::Micro);
+                r.text(
+                    &cut,
+                    Rect::new(rect.x, rect.y + m.px(3), rect.w, m.px(12)),
+                    FontRole::Micro,
+                    theme::TEXT_MUTED,
+                    Align::Left,
+                );
+                let line2 = format!(
+                    "install {}  ·  {}×{} window",
+                    self.install_root().display(),
+                    self.config.window.width,
+                    self.config.window.height
+                );
+                let cut2 = r.ellipsize(&line2, rect.w, FontRole::Micro);
+                r.text(
+                    &cut2,
+                    Rect::new(rect.x, rect.y + m.px(15), rect.w, m.px(12)),
+                    FontRole::Micro,
+                    theme::TEXT_MUTED,
+                    Align::Left,
+                );
+            }
+        }
+    }
+
+    /// Preferred control width (DIPs) for one Settings row.
+    fn setting_control_width(m: Metrics, control: SettingControl) -> i32 {
+        match control {
+            SettingControl::VersionStepper => m.px(170),
+            SettingControl::GameDirInput
+            | SettingControl::JavaPathInput
+            | SettingControl::UpdateChannelInput
+            | SettingControl::ExtraJvmInput => m.px(340),
+            SettingControl::IsolateToggle
+            | SettingControl::FullscreenToggle
+            | SettingControl::JavaAutoDownloadToggle
+            | SettingControl::HideToTrayToggle
+            | SettingControl::AutoUpdateToggle
+            | SettingControl::MirrorToggle => m.px(64),
+            SettingControl::AssetsCycle => m.px(110),
+            SettingControl::MemoryStepper => m.px(150),
+            SettingControl::MemoryPresets => m.px(300),
+            SettingControl::ResolutionStepper => m.px(240),
+            SettingControl::ResolutionPresets => m.px(228),
+            SettingControl::LowLatencyToggle(_) => m.px(64),
+            SettingControl::FpsStepper | SettingControl::PreRenderStepper => m.px(130),
+            SettingControl::JavaStore => m.px(300),
+            SettingControl::AfterLaunchCycle => m.px(110),
+            SettingControl::UpdateButtons => m.px(280),
+            SettingControl::InstallInfo => m.px(280),
+            SettingControl::RegisterProtocol => m.px(150),
+            SettingControl::FolderButtons => m.px(300),
+            SettingControl::ResetLunar => m.px(190),
+            SettingControl::AboutInfo => m.px(320),
+        }
+    }
+
+    /// Minus / value / plus stepper used by every numeric Settings row.
+    fn paint_stepper(
+        &mut self,
+        r: &mut Renderer,
+        rect: Rect,
+        value: &str,
+        down: Action,
+        up: Action,
+        down_enabled: bool,
+        up_enabled: bool,
+        value_w_requested: i32,
+    ) {
+        let m = r.metrics();
+        let step = m.px(26);
+        let plus = Rect::new(
+            rect.right() - step,
+            rect.y + (rect.h - step) / 2,
+            step,
+            step,
+        );
+        let value_w = value_w_requested.min((rect.w - step * 2 - m.px(8)).max(m.px(24)));
+        let value_rect = Rect::new(plus.x - m.px(4) - value_w, rect.y, value_w, rect.h);
+        let minus = Rect::new(
+            value_rect.x - m.px(4) - step,
+            rect.y + (rect.h - step) / 2,
+            step,
+            step,
+        );
+        self.stepper_button(r, minus, "-", down, down_enabled);
+        r.text(
+            value,
+            value_rect,
+            FontRole::BodySemibold,
+            theme::TEXT,
+            Align::Center,
+        );
+        self.stepper_button(r, plus, "+", up, up_enabled);
+    }
+
+
     fn stepper_button(
         &mut self,
         r: &mut Renderer,
@@ -6263,6 +7246,27 @@ fn short_java(java: &str) -> &str {
 
 fn format_mmss(secs: u64) -> String {
     format!("{:02}:{:02}", secs / 60, secs % 60)
+}
+
+/// Placeholder shown when a text field is empty.
+fn field_placeholder(field: Field) -> &'static str {
+    match field {
+        Field::OfflineName => "Player",
+        Field::ServerName => "Hypixel",
+        Field::ServerAddress => "mc.hypixel.net",
+        Field::ServerPort => "25565",
+        Field::ServerNote => "Hypixel Network",
+        Field::ExtraJvmArgs => r#"-XX:+UseG1GC -Dfoo="bar baz""#,
+        Field::ProfileName => "Profile name",
+        Field::ProfileSettingKey => "e.g. FPS.enabled",
+        Field::ProfileSettingValue => "true",
+        Field::SettingsSearch => "Search settings…",
+        Field::GameDir => r"C:\Users\you\AppData\Roaming\.minecraft",
+        Field::JavaPath => r"C:\Program Files\Java\jre1.8.0_xxx\bin\java.exe",
+        Field::UpdateChannel => "stable",
+        Field::LogSearch => "Search logs…",
+        Field::ProfileExtraJvmArgs => "-Dprofile=1",
+    }
 }
 
 fn lunar_summary(found: bool, lunar: &LunarLauncherSettings, path: &std::path::Path) -> String {
@@ -6561,6 +7565,127 @@ mod tests {
     }
 
     #[test]
+    fn settings_search_matches_names_descriptions_and_keywords() {
+        fn names(query: &str) -> Vec<&'static str> {
+            SETTINGS_ROWS
+                .iter()
+                .filter(|spec| settings_match(query, spec))
+                .map(|spec| spec.name)
+                .collect()
+        }
+        assert_eq!(names("").len(), SETTINGS_ROWS.len());
+        assert_eq!(names("   ").len(), SETTINGS_ROWS.len(), "blank query shows all");
+        assert!(names("java").contains(&"Java executable"));
+        assert!(names("jre").contains(&"Java runtime store"), "keyword match");
+        assert!(names("heap").contains(&"Allocated memory"), "memory keyword");
+        assert!(names("window").contains(&"Game resolution"));
+        assert!(names("tray").contains(&"Hide to tray"));
+        assert!(names("zzz-nothing").is_empty());
+        // Multi-token searches are AND: every token must appear somewhere.
+        assert!(names("low latency vsync").contains(&"VSync"));
+        assert!(!names("low latency game directory").contains(&"Game directory"));
+
+        assert!(SETTINGS_ROWS
+            .iter()
+            .all(|spec| !spec.section.is_empty() && !spec.name.is_empty() && !spec.description.is_empty()));
+        // Section headers count once each in the painted height.
+        let all: Vec<&SettingSpec> = SETTINGS_ROWS.iter().collect();
+        let sections: std::collections::BTreeSet<&str> =
+            SETTINGS_ROWS.iter().map(|spec| spec.section).collect();
+        assert_eq!(
+            settings_content_height(&all, 56, 30),
+            SETTINGS_ROWS.len() as i32 * 56 + sections.len() as i32 * 30
+        );
+        assert_eq!(settings_content_height(&[], 56, 30), 0);
+    }
+
+    #[test]
+    fn settings_breadth_actions_dispatch_and_persist() {
+        let (_root, paths, mut app) = fresh_app("settings-breadth");
+        app.perform(Action::MemoryPreset(4096));
+        assert_eq!(app.config.memory_mb, Some(4096));
+        app.perform(Action::ResolutionPreset(1920, 1080));
+        assert_eq!(
+            (app.config.resolution.width, app.config.resolution.height),
+            (1920, 1080)
+        );
+        app.perform(Action::LowLatencyToggle(LowLatencyField::Enabled));
+        assert!(app.config.low_latency.enabled);
+        app.perform(Action::LowLatencyToggle(LowLatencyField::Vsync));
+        assert!(app.config.low_latency.vsync);
+        app.perform(Action::LowLatencyFpsUp);
+        assert_eq!(app.config.low_latency.fps_cap, 60);
+        app.perform(Action::LowLatencyPreRenderUp);
+        assert_eq!(app.config.low_latency.pre_rendered_frames, 2);
+        app.perform(Action::ToggleHideToTray);
+        assert!(!app.config.hide_to_tray);
+        app.perform(Action::ToggleAutoUpdate);
+        assert!(!app.config.auto_update);
+        app.perform(Action::ToggleMirrorToLunar);
+        assert!(app.config.mirror_to_lunar);
+        app.perform(Action::ToggleJavaAutoDownload);
+        assert!(!app.config.java.auto_download);
+        app.perform(Action::CycleAssetsMode);
+        assert_eq!(app.config.assets_mode, "lunar");
+        app.perform(Action::CycleAssetsMode);
+        assert_eq!(app.config.assets_mode, "default");
+        app.perform(Action::ToggleAfterLaunch);
+        assert_eq!(app.config.after_launch, "minimize");
+        app.perform(Action::ToggleAfterLaunch);
+        assert_eq!(app.config.after_launch, "keep");
+        app.perform(Action::ToggleAfterLaunch);
+        assert_eq!(app.config.after_launch, "hide");
+
+        // Typing in the search field snaps the list back to the top; the wheel scrolls it.
+        app.settings_scroll = 400;
+        app.perform(Action::FocusField(Field::SettingsSearch));
+        app.on_char('a' as u32);
+        assert_eq!(app.settings_scroll, 0);
+        app.screen = Screen::Settings;
+        app.settings_scroll_max = 400;
+        assert!(app.on_mouse_wheel(-120));
+        assert_eq!(app.settings_scroll, SETTINGS_SCROLL_STEP);
+        assert!(app.on_mouse_wheel(120));
+        assert_eq!(app.settings_scroll, 0);
+        assert!(!app.on_mouse_wheel(120), "already at the top");
+        app.perform(Action::ClearSettingsSearch);
+        assert_eq!(app.settings_search, "");
+
+        let saved = GuiConfig::load(&paths.own, &paths.lunar_settings);
+        assert_eq!(saved.memory_mb, Some(4096));
+        assert_eq!(saved.resolution.width, 1920);
+        assert!(saved.low_latency.enabled && saved.low_latency.vsync);
+        assert_eq!(saved.low_latency.fps_cap, 60);
+        assert_eq!(saved.low_latency.pre_rendered_frames, 2);
+        assert!(!saved.hide_to_tray);
+        assert!(!saved.auto_update);
+        assert!(saved.mirror_to_lunar);
+        assert!(!saved.java.auto_download);
+        assert_eq!(saved.assets_mode, "default");
+        assert_eq!(saved.after_launch, "hide");
+    }
+
+    #[test]
+    fn detect_memory_uses_half_of_physical_when_available() {
+        let (_root, _paths, mut app) = fresh_app("detect-memory");
+        app.perform(Action::MemoryDetect);
+        match launch_options::physical_memory_mb() {
+            Some(phys) => {
+                let expected = step_clamped(
+                    (phys / 2).clamp(MEMORY_MIN_MB, MEMORY_MAX_MB),
+                    0,
+                    MEMORY_MIN_MB,
+                    MEMORY_MAX_MB,
+                    MEMORY_STEP_MB,
+                );
+                assert_eq!(app.config.memory_mb, Some(expected));
+                assert_eq!(app.status_tone, Tone::Ok);
+            }
+            None => assert_eq!(app.status_tone, Tone::Warn),
+        }
+    }
+
+    #[test]
     fn jvm_args_field_types_caps_persists_and_splits_quoted() {
         let (_root, paths, mut app) = fresh_app("jvm-args");
         app.perform(Action::FocusField(Field::ExtraJvmArgs));
@@ -6626,6 +7751,81 @@ mod tests {
         app.perform(Action::ToggleProfileOptions);
         assert!(app.selected_profile_override().is_none());
         assert_eq!(app.resolved_launch_options().memory_mb, 2048);
+        assert!(GuiConfig::load(&paths.own, &paths.lunar_settings)
+            .profile_overrides
+            .is_empty());
+    }
+
+    #[test]
+    fn profile_override_editor_steps_and_persists() {
+        let root = TempRoot::new("profile-editor");
+        let paths = test_paths(&root.0);
+        let game = profiles::game_settings_dir(&paths.lunar_dir);
+        std::fs::create_dir_all(game.join("Default")).unwrap();
+        std::fs::create_dir_all(game.join("Arena PvP")).unwrap();
+        std::fs::write(
+            game.join("profile_manager.json"),
+            serde_json::to_vec(&serde_json::json!([
+                {"name": "Default", "displayName": "Default", "default": true, "active": true},
+                {"name": "Arena PvP", "displayName": "Arena PvP"}
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+        let mut app = App::new(
+            GuiConfig::load(&paths.own, &paths.lunar_settings),
+            paths.clone(),
+        );
+        // With no profile selected the override actions are refused.
+        app.selected_profile = None;
+        app.perform(Action::ProfileMemoryUp);
+        assert!(app.selected_profile_override().is_none());
+        assert_eq!(app.status_tone, Tone::Warn);
+
+        app.perform(Action::Nav(Screen::Profiles));
+        app.perform(Action::SelectProfile(1));
+        app.perform(Action::ToggleProfileOptions);
+        assert!(app.selected_profile_override().is_some());
+        assert!(app.profile_options_editor, "enabling opens the editor");
+        let before = app.selected_profile_override().unwrap().memory_mb.unwrap();
+        app.perform(Action::ProfileMemoryUp);
+        assert_eq!(
+            app.selected_profile_override().unwrap().memory_mb,
+            Some(step_memory(before, MEMORY_STEP_MB as i32))
+        );
+        app.perform(Action::ProfileWidthUp);
+        app.perform(Action::ProfileHeightUp);
+        assert!(app.selected_profile_override().unwrap().width.is_some());
+        assert!(app.selected_profile_override().unwrap().height.is_some());
+        let fullscreen = app
+            .selected_profile_override()
+            .unwrap()
+            .fullscreen
+            .unwrap_or(false);
+        app.perform(Action::ToggleProfileFullscreen);
+        assert_eq!(
+            app.selected_profile_override().unwrap().fullscreen,
+            Some(!fullscreen)
+        );
+
+        // Extra args commit when the field loses focus.
+        app.perform(Action::FocusField(Field::ProfileExtraJvmArgs));
+        for ch in "-Dprofile=1".chars() {
+            app.on_char(ch as u32);
+        }
+        app.perform(Action::Nav(Screen::Home));
+        let saved = GuiConfig::load(&paths.own, &paths.lunar_settings);
+        assert_eq!(
+            saved.profile_overrides["Arena PvP"].extra_jvm_args.as_deref(),
+            Some("-Dprofile=1")
+        );
+        assert_eq!(saved.profile_name, "Arena PvP");
+
+        // Turning the override off removes the entry and closes the editor.
+        app.perform(Action::Nav(Screen::Profiles));
+        app.perform(Action::SelectProfile(1));
+        app.perform(Action::ToggleProfileOptions);
+        assert!(!app.profile_options_editor);
         assert!(GuiConfig::load(&paths.own, &paths.lunar_settings)
             .profile_overrides
             .is_empty());
@@ -7023,6 +8223,112 @@ mod tests {
 
         app.perform(Action::LogFilter(LogFilter::All));
         assert_eq!(app.filtered_logs().len(), LOG_CAP);
+    }
+
+    #[test]
+    fn log_search_filters_substring_and_regex() {
+        let (_root, _paths, mut app) = fresh_app("log-search");
+        app.push_log(LogKind::Launcher, "[10:00:00] assets: 100/400 checked".into());
+        app.push_log(LogKind::GameOut, "[game] Sound engine started".into());
+        app.push_log(LogKind::GameErr, "[game:err] LWJGL warning".into());
+
+        app.config.log_search = "ASSETS".into();
+        assert_eq!(app.filtered_logs().len(), 1, "substring is case-insensitive");
+        app.log_filter = LogFilter::Game;
+        assert_eq!(app.filtered_logs().len(), 0, "the source chip still applies");
+        app.log_filter = LogFilter::All;
+
+        app.config.log_search = r"^\[game.*started$".into();
+        app.config.log_regex = true;
+        assert_eq!(app.filtered_logs().len(), 1);
+        app.config.log_search = "warning$".into();
+        assert_eq!(app.filtered_logs().len(), 1);
+        app.config.log_search = "nothing-matches".into();
+        assert!(app.filtered_logs().is_empty());
+        app.config.log_search.clear();
+        assert_eq!(app.filtered_logs().len(), 3, "empty search keeps everything");
+    }
+
+    #[test]
+    fn log_pattern_supports_literals_wildcards_stars_and_anchors() {
+        assert!(LogPattern::parse("assets").matches("[10:00:00] assets: 100/400 checked"));
+        assert!(!LogPattern::parse("assets").matches("[10:00:00] java: 3/120"));
+        assert!(LogPattern::parse("S.und").matches("Sound engine started"));
+        assert!(LogPattern::parse(r"^\[game\]").matches("[game] Sound engine started"));
+        assert!(!LogPattern::parse(r"^\[game\]").matches("[game:err] LWJGL warning"));
+        assert!(LogPattern::parse("started$").matches("[game] Sound engine started"));
+        assert!(!LogPattern::parse("started$").matches("[game] started engine"));
+        assert!(LogPattern::parse("a.*z").matches("abcz"));
+        assert!(LogPattern::parse("ab*c").matches("ac"));
+        assert!(LogPattern::parse("ab*c").matches("abbbc"));
+        assert!(LogPattern::parse("*").matches("* literal star"), "a leading star is a literal");
+        assert!(!LogPattern::parse("*").matches("no star"));
+        // Unsupported syntax (here a group) matches literally, never panics.
+        assert!(!LogPattern::parse("warn(ing)?").matches("warning"));
+        // The backtracking budget keeps a pathological pattern bounded on a long line.
+        let long = "x".repeat(4096);
+        assert!(!LogPattern::parse(".*y").matches(&long));
+    }
+
+    #[test]
+    fn log_search_persists_clears_and_copy_queues_filtered_text() {
+        let (_root, paths, mut app) = fresh_app("log-persist");
+        app.push_log(LogKind::Launcher, "alpha line".into());
+        app.push_log(LogKind::GameOut, "[game] beta line".into());
+
+        app.perform(Action::FocusField(Field::LogSearch));
+        for ch in "alpha".chars() {
+            assert!(app.on_char(ch as u32));
+        }
+        assert!(app.on_key_down(0x0D), "Enter commits the search field");
+        assert_eq!(
+            GuiConfig::load(&paths.own, &paths.lunar_settings).log_search,
+            "alpha"
+        );
+
+        app.perform(Action::ToggleLogRegex);
+        assert!(GuiConfig::load(&paths.own, &paths.lunar_settings).log_regex);
+
+        app.perform(Action::CopyLogs);
+        match app.take_external().as_slice() {
+            [External::CopyText(text)] => {
+                assert!(text.contains("alpha line"));
+                assert!(!text.contains("beta line"), "copy follows the filter");
+            }
+            other => panic!("expected CopyText, got {other:?}"),
+        }
+
+        app.perform(Action::ClearLogSearch);
+        assert_eq!(app.config.log_search, "");
+        assert_eq!(
+            GuiConfig::load(&paths.own, &paths.lunar_settings).log_search,
+            ""
+        );
+
+        // An empty filter result refuses to copy.
+        app.config.log_search = "no-such-line".into();
+        app.perform(Action::CopyLogs);
+        assert!(app.take_external().is_empty());
+    }
+
+    #[test]
+    fn relaunch_action_starts_a_launch_and_refuses_while_busy() {
+        let (_root, _paths, mut app) = fresh_app("relaunch");
+        app.perform(Action::RelaunchLaunch);
+        assert!(app.launch_is_busy());
+        assert!(matches!(
+            app.take_external().as_slice(),
+            [External::StartLaunch(_)]
+        ));
+        app.perform(Action::RelaunchLaunch);
+        assert!(app.take_external().is_empty(), "no second launch while busy");
+        assert_eq!(app.status_tone, Tone::Warn);
+        app.handle_worker_event(WorkerEvent::Cancelled { stage: Stage::Account });
+        app.perform(Action::RelaunchLaunch);
+        assert!(matches!(
+            app.take_external().as_slice(),
+            [External::StartLaunch(_)]
+        ));
     }
 
     #[test]

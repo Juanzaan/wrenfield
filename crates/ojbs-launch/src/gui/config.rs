@@ -25,6 +25,8 @@ pub const GAME_HEIGHT_MIN: u32 = 240;
 pub const GAME_HEIGHT_MAX: u32 = 2160;
 pub const GAME_RES_STEP: u32 = 10;
 pub const MAX_EXTRA_JVM_ARGS_CHARS: usize = 512;
+/// Longest Logs tab search text kept in `launcher.json`.
+pub const LOG_SEARCH_MAX_CHARS: usize = 128;
 pub const WINDOW_MIN_W: u32 = 940;
 pub const WINDOW_MIN_H: u32 = 620;
 pub const WINDOW_MAX_W: u32 = 3840;
@@ -207,6 +209,10 @@ pub struct GuiConfig {
     pub window: WindowConfig,
     /// Low-latency launch profile (Settings tab): mode plus its sub-options.
     pub low_latency: LowLatencyConfig,
+    /// Logs tab search text (substring, or a regex when [`Self::log_regex`] is set).
+    pub log_search: String,
+    /// Treat `logSearch` as a regex instead of a plain substring.
+    pub log_regex: bool,
     /// Local update manifest (`update --check <manifest.json>` reads the same file).
     pub update_manifest_path: String,
     /// Staged release folder `apply_update` copies verified files from.
@@ -237,6 +243,8 @@ impl Default for GuiConfig {
             mirror_to_lunar: false,
             window: WindowConfig::default(),
             low_latency: LowLatencyConfig::default(),
+            log_search: String::new(),
+            log_regex: false,
             update_manifest_path: String::new(),
             update_source_dir: String::new(),
             install_dir: String::new(),
@@ -290,6 +298,9 @@ impl GuiConfig {
         self.window.width = self.window.width.clamp(WINDOW_MIN_W, WINDOW_MAX_W);
         self.window.height = self.window.height.clamp(WINDOW_MIN_H, WINDOW_MAX_H);
         self.low_latency.sanitize();
+        if self.log_search.chars().count() > LOG_SEARCH_MAX_CHARS {
+            self.log_search = self.log_search.chars().take(LOG_SEARCH_MAX_CHARS).collect();
+        }
         if self.version_id.trim().is_empty() {
             self.version_id = "1.8.9".to_string();
         }
@@ -484,6 +495,8 @@ mod tests {
         assert_eq!(cfg.update_channel, "stable");
         assert!(!cfg.mirror_to_lunar);
         assert_eq!((cfg.window.width, cfg.window.height), (1120, 720));
+        assert_eq!(cfg.log_search, "");
+        assert!(!cfg.log_regex);
         assert_eq!(cfg.resolution_summary(), "1280Ã—720 windowed");
     }
 
@@ -532,6 +545,8 @@ mod tests {
         cfg.java.extra_args = vec!["-XX:+UseG1GC".to_string()];
         cfg.extra_jvm_args = "-Dfoo=\"bar baz\" -Xss1M".to_string();
         cfg.isolate_versions = true;
+        cfg.log_search = "assets".to_string();
+        cfg.log_regex = true;
         cfg.profile_overrides.insert(
             "Arena PvP".to_string(),
             ProfileLaunchOptions {
@@ -548,6 +563,8 @@ mod tests {
         assert_eq!(loaded, cfg);
         assert_eq!(loaded.profile_overrides["Arena PvP"].memory_mb, Some(6144));
         assert!(loaded.isolate_versions);
+        assert_eq!(loaded.log_search, "assets");
+        assert!(loaded.log_regex);
         let leftovers: Vec<_> = fs::read_dir(own.parent().unwrap())
             .unwrap()
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
@@ -624,6 +641,30 @@ mod tests {
         assert_eq!(cfg.extra_jvm_args, "");
         assert!(!cfg.isolate_versions);
         assert!(cfg.profile_overrides.is_empty());
+        assert_eq!(cfg.log_search, "", "new log search defaults empty");
+        assert!(!cfg.log_regex, "regex mode is opt-in");
+    }
+
+    #[test]
+    fn log_search_caps_and_round_trips() {
+        let tmp = TempDir::new("logsearch");
+        let own = tmp.path().join("launcher.json");
+        let mut cfg = GuiConfig::default();
+        cfg.log_search = "x".repeat(LOG_SEARCH_MAX_CHARS + 40);
+        cfg.log_regex = true;
+        cfg.save(&own).unwrap();
+
+        let loaded = GuiConfig::load(&own, &tmp.path().join("absent.json"));
+        assert_eq!(loaded.log_search.chars().count(), LOG_SEARCH_MAX_CHARS);
+        assert!(loaded.log_regex);
+        let doc: serde_json::Value = serde_json::from_slice(&fs::read(&own).unwrap()).unwrap();
+        assert_eq!(doc["logRegex"], true);
+
+        // Old documents without the keys still load with the defaults.
+        fs::write(&own, br#"{"profileName": "Default"}"#).unwrap();
+        let old = GuiConfig::load(&own, &tmp.path().join("absent.json"));
+        assert_eq!(old.log_search, "");
+        assert!(!old.log_regex);
     }
 
     #[test]
@@ -763,6 +804,8 @@ mod tests {
         fs::write(&own, br#"{"memoryMb": 3072}"#).unwrap();
         let cfg = GuiConfig::load(&own, &tmp.path().join("absent.json"));
         assert_eq!(cfg.low_latency, LowLatencyConfig::default());
+        assert_eq!(cfg.log_search, "");
+        assert!(!cfg.log_regex);
         // Unknown-to-this-build keys from a newer launcher are ignored, not fatal.
         fs::write(&own, br#"{"lowLatency": {"enabled": true, "futureKnob": 7}}"#).unwrap();
         let cfg = GuiConfig::load(&own, &tmp.path().join("absent.json"));
