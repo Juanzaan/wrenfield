@@ -1,5 +1,5 @@
 //! Windows platform layer: layered click-through overlay window, low-level input hooks,
-//! game-window tracking and the `--check` window scan.
+//! game-window tracking, the layout editor's input plumbing and the `--check` window scan.
 
 use std::ffi::c_void;
 use std::mem::{size_of, zeroed};
@@ -7,14 +7,15 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicPtr, Ordering};
 use std::time::Instant;
 
+use ojbs_core::keys::vk_from_name;
 use ojbs_core::{Config, GameState, HotkeyAction, InputState, LocalTime, MouseButton};
 use windows::core::{w, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{
     CloseHandle, COLORREF, GetLastError, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM,
 };
 use windows::Win32::Graphics::Gdi::{
-    ClientToScreen, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, SelectObject,
-    AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION,
+    ClientToScreen, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, ScreenToClient,
+    SelectObject, AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION,
     DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -23,25 +24,37 @@ use windows::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
-use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, VK_CONTROL, VK_SHIFT,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, CreateWindowExW, DefWindowProcW, DispatchMessageW, EnumWindows, GetClassNameW,
-    GetClientRect, GetForegroundWindow, GetMessageW, GetWindowTextLengthW, GetWindowTextW,
-    GetWindowThreadProcessId, IsIconic, IsWindowVisible, PostQuitMessage, RegisterClassW,
-    SetTimer, SetWindowPos, SetWindowsHookExW, ShowWindow, TranslateMessage, UnhookWindowsHookEx,
-    UpdateLayeredWindow, DestroyWindow, KillTimer, HHOOK, HWND_TOPMOST, KBDLLHOOKSTRUCT, MSG,
-    SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE, ULW_ALPHA, WH_KEYBOARD_LL,
-    WH_MOUSE_LL, WNDCLASSW, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_RBUTTONDOWN,
-    WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WM_DESTROY, CS_HREDRAW, CS_VREDRAW,
-    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    GetClientRect, GetCursorPos, GetForegroundWindow, GetMessageW, GetWindowLongPtrW,
+    GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
+    LoadCursorW, PostQuitMessage, RegisterClassW, SetCursor, SetTimer, SetWindowLongPtrW,
+    SetWindowPos, SetWindowsHookExW, ShowWindow, TranslateMessage, UnhookWindowsHookEx,
+    UpdateLayeredWindow, DestroyWindow, KillTimer, GWL_EXSTYLE, HHOOK, HWND_TOPMOST,
+    IDC_ARROW, KBDLLHOOKSTRUCT, MSG, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE,
+    ULW_ALPHA, WH_KEYBOARD_LL, WH_MOUSE_LL, WNDCLASSW, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SYSKEYDOWN, WM_SYSKEYUP,
+    WM_TIMER, WM_DESTROY, CS_HREDRAW, CS_VREDRAW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 
-use crate::canvas::Canvas;
+use crate::canvas::{Canvas, ElementRect};
+use crate::editor::{Debounce, Editor, EditorKey, Modifiers};
 use crate::hud;
 
 /// Single-threaded app pointer: hooks and the window proc both run on the UI thread that
 /// owns the message loop, so they can hand the same `&mut App` back and forth without locks.
 static APP: AtomicPtr<App> = AtomicPtr::new(std::ptr::null_mut());
+
+/// A mouse event captured by the hook and replayed at the next frame, when the editor's
+/// hit map for the current layout is available.
+enum MouseEvent {
+    Down(f32, f32, Modifiers),
+    Up,
+}
 
 // ---------------------------------------------------------------------------
 // Config helpers shared with main
@@ -63,6 +76,19 @@ pub fn resolve_font_path(cfg: &Config) -> Option<PathBuf> {
         .iter()
         .map(PathBuf::from)
         .find(|p| p.is_file())
+}
+
+/// `true` while a key is physically held. Used for Ctrl/Shift modifiers around clicks and
+/// for editor keys that arrive through the low-level hook.
+fn key_held(vk: u16) -> bool {
+    unsafe { (GetAsyncKeyState(vk as i32) as u16 & 0x8000) != 0 }
+}
+
+fn current_modifiers() -> Modifiers {
+    Modifiers {
+        ctrl: key_held(VK_CONTROL.0),
+        shift: key_held(VK_SHIFT.0),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -322,6 +348,16 @@ struct App {
     /// snapshot says `in_game`.
     playtime: std::time::Duration,
     playtime_at: Option<Instant>,
+    /// Layout editor state; inactive means the overlay stays click-through.
+    editor: Editor,
+    /// Module boxes from the last frame, in draw order.
+    bounds: Vec<ElementRect>,
+    /// Mouse events captured by the hook since the last frame.
+    pending_mouse: Vec<MouseEvent>,
+    /// Save debounce shared by every editor change.
+    save_debounce: Debounce,
+    /// Set when the config on disk could not be parsed and defaults are in use.
+    config_warning: Option<String>,
 }
 
 impl App {
@@ -341,6 +377,62 @@ impl App {
         if let Some(state) = GameState::load(path) {
             self.state = Some(state);
         }
+    }
+
+    /// Cursor position in canvas pixels. The overlay sits exactly over the game's client
+    /// area, so screen coordinates map 1:1 onto the canvas (the process is per-monitor
+    /// DPI aware, which keeps physical pixels consistent across monitors).
+    unsafe fn cursor_in_canvas(&self) -> (f32, f32) {
+        let mut pt = POINT::default();
+        if GetCursorPos(&mut pt).is_err() {
+            return (0.0, 0.0);
+        }
+        let _ = ScreenToClient(self.hwnd, &mut pt);
+        (pt.x as f32, pt.y as f32)
+    }
+
+    /// Click-through is the normal mode; the editor needs real mouse input, so the
+    /// `WS_EX_TRANSPARENT` bit comes off while it is open.
+    unsafe fn set_click_through(&self, on: bool) {
+        let ex = GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE);
+        let flag = WS_EX_TRANSPARENT.0 as isize;
+        let next = if on { ex | flag } else { ex & !flag };
+        if next != ex {
+            SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, next);
+        }
+    }
+
+    fn toggle_editor(&mut self, want: Option<bool>) {
+        let want = want.unwrap_or(!self.editor.active);
+        if self.editor.set_active(want) {
+            unsafe { self.set_click_through(!self.editor.active) };
+        }
+    }
+
+    /// Handles editor keys. Returns true when the key belongs to the editor and must not
+    /// reach module hotkeys.
+    unsafe fn handle_editor_key(&mut self, vk: u16) -> bool {
+        let mods = current_modifiers();
+        let step = if mods.shift { 10 } else { 1 };
+        let key = match vk {
+            0x1B => EditorKey::Escape,                                            // Esc
+            0x09 if mods.shift => EditorKey::TabBack,                             // Shift+Tab
+            0x09 => EditorKey::Tab,                                              // Tab
+            0x52 if !mods.ctrl => EditorKey::Reset,                               // R
+            0x2E => EditorKey::Delete,                                           // Del
+            0x5A if mods.ctrl => EditorKey::Undo,                                 // Ctrl+Z
+            0x59 if mods.ctrl => EditorKey::Redo,                                 // Ctrl+Y
+            0x41 if mods.ctrl => EditorKey::SelectAll,                            // Ctrl+A
+            0x47 if !mods.ctrl => EditorKey::ToggleGrid,                          // G
+            0x53 if !mods.ctrl => EditorKey::ToggleSnap,                          // S
+            0x25 => EditorKey::Nudge { dx: -step, dy: 0 },                        // Left
+            0x26 => EditorKey::Nudge { dx: 0, dy: -step },                        // Up
+            0x27 => EditorKey::Nudge { dx: step, dy: 0 },                         // Right
+            0x28 => EditorKey::Nudge { dx: 0, dy: step },                         // Down
+            _ => return false,
+        };
+        self.editor.key(&mut self.cfg, key);
+        true
     }
 
     unsafe fn tick(&mut self) {
@@ -365,7 +457,8 @@ impl App {
             }
         };
         let focused = GetForegroundWindow() == target;
-        if self.cfg.general.only_when_focused && !focused {
+        // The editor stays usable while the game is in the background; the HUD itself does not.
+        if self.cfg.general.only_when_focused && !focused && !self.editor.active {
             self.hide();
             return;
         }
@@ -392,6 +485,29 @@ impl App {
             return;
         }
 
+        // Editor input: queued press/release events first, then the live cursor so a drag
+        // tracks every frame without a flood of hook events.
+        if self.editor.active {
+            let (cx, cy) = self.cursor_in_canvas();
+            for ev in std::mem::take(&mut self.pending_mouse) {
+                match ev {
+                    MouseEvent::Down(x, y, mods) => self.editor.mouse_down(&mut self.cfg, x, y, mods),
+                    MouseEvent::Up => {
+                        self.editor.mouse_move(&mut self.cfg, cx, cy);
+                        self.editor.mouse_up();
+                    }
+                }
+            }
+            self.editor.mouse_move(&mut self.cfg, cx, cy);
+        } else {
+            self.pending_mouse.clear();
+        }
+
+        // A resolution/DPI change invalidates the layout; pull boxes back in before drawing.
+        if self.editor.needs_clamp((w as u32, h as u32)) && !self.bounds.is_empty() {
+            self.editor.clamp_all(&mut self.cfg, w as f32, h as f32);
+        }
+
         let st = GetLocalTime();
         let local = LocalTime::new(st.wHour as u8, st.wMinute as u8, st.wSecond as u8);
         self.refresh_state(now);
@@ -407,15 +523,50 @@ impl App {
         }
         self.playtime_at = Some(now);
         let playtime_secs = self.playtime.as_secs();
-        hud::render(
-            &mut self.canvas,
-            &self.cfg,
-            &mut self.input,
-            now,
-            local,
-            state,
-            playtime_secs,
-        );
+        let editor_active = self.editor.active;
+        let bounds = if editor_active {
+            hud::render_with(
+                &mut self.canvas,
+                &self.cfg,
+                &mut self.input,
+                now,
+                local,
+                state,
+                playtime_secs,
+                true,
+            )
+        } else {
+            hud::render(
+                &mut self.canvas,
+                &self.cfg,
+                &mut self.input,
+                now,
+                local,
+                state,
+                playtime_secs,
+            )
+        };
+        self.bounds = bounds;
+        if editor_active {
+            let s = self.cfg.hud.scale.clamp(0.5, 4.0);
+            self.editor.paint(&mut self.canvas, &self.cfg, &self.bounds, s);
+            if let Some(warning) = self.config_warning.as_deref() {
+                let text = format!("config: {warning} - defaults in use, file untouched");
+                let theme = &self.cfg.hud.theme;
+                self.canvas.fill_rounded_rect(6.0, 6.0, 420.0, 20.0, 3.0, [40, 16, 16, 210]);
+                self.canvas.draw_text(12.0, 11.0, &text, 10.0, theme.text);
+            }
+        }
+
+        // Debounced atomic save: one write 250 ms after the last editor change.
+        if self.editor.take_dirty() {
+            self.save_debounce.mark(now);
+        }
+        if self.save_debounce.due(now) {
+            if let Err(e) = self.cfg.save(&self.cfg_path) {
+                eprintln!("ojbs-hud: could not save config: {e}");
+            }
+        }
 
         let dib = self.dib.as_ref().expect("surface ensured before render");
         std::ptr::copy_nonoverlapping(
@@ -509,13 +660,50 @@ impl App {
         }
     }
 
+    /// Saves any pending editor change before the process stops.
+    fn flush_save(&mut self) {
+        let dirty = self.editor.take_dirty();
+        if !(self.save_debounce.pending() || dirty) {
+            return;
+        }
+        match self.cfg.save(&self.cfg_path) {
+            Ok(()) => self.save_debounce = Debounce::default(),
+            Err(e) => {
+                // Keep the change marked so a later flush can retry.
+                self.editor.mark_dirty();
+                eprintln!("ojbs-hud: could not save config: {e}");
+            }
+        }
+    }
+
     unsafe fn on_key_down(&mut self, vk: u16) {
         let now = Instant::now();
         if !self.input.key_down(vk, now) {
             return; // auto-repeat
         }
+        let editor_vk = vk_from_name(&self.cfg.hud.editor.toggle_key).unwrap_or(0x77); // F8
+        if vk == editor_vk {
+            self.toggle_editor(None);
+            return;
+        }
+        if self.editor.active {
+            if self.handle_editor_key(vk) {
+                if !self.editor.active {
+                    self.set_click_through(true);
+                    self.flush_save();
+                }
+                return;
+            }
+            // The exit key still works while editing; module hotkeys stay swallowed.
+            if let Some(HotkeyAction::Exit) = self.cfg.hotkey_action(vk) {
+                self.flush_save();
+                PostQuitMessage(0);
+            }
+            return;
+        }
         match self.cfg.hotkey_action(vk) {
             Some(HotkeyAction::Exit) => {
+                self.flush_save();
                 PostQuitMessage(0);
             }
             Some(HotkeyAction::Toggle(id)) => {
@@ -563,8 +751,23 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) 
             let msg = wparam.0 as u32;
             if msg == WM_LBUTTONDOWN {
                 app.input.mouse_down(MouseButton::Left, Instant::now());
+                if app.editor.active {
+                    let (x, y) = app.cursor_in_canvas();
+                    // Clicks outside the overlay belong to other windows even while it is
+                    // not click-through; only inside presses drive the editor.
+                    if x >= 0.0
+                        && y >= 0.0
+                        && x < app.canvas.width() as f32
+                        && y < app.canvas.height() as f32
+                    {
+                        app.pending_mouse.push(MouseEvent::Down(x, y, current_modifiers()));
+                    }
+                }
             } else if msg == WM_LBUTTONUP {
                 app.input.mouse_up(MouseButton::Left);
+                if app.editor.active {
+                    app.pending_mouse.push(MouseEvent::Up);
+                }
             } else if msg == WM_RBUTTONDOWN {
                 app.input.mouse_down(MouseButton::Right, Instant::now());
             } else if msg == WM_RBUTTONUP {
@@ -585,6 +788,14 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             }
             LRESULT(0)
         }
+        WM_SETCURSOR => {
+            // The window class has no cursor of its own; without this the editor would
+            // draw no pointer over its own surface.
+            if let Ok(cursor) = LoadCursorW(None, IDC_ARROW) {
+                SetCursor(cursor);
+            }
+            LRESULT(1)
+        }
         WM_DESTROY => {
             PostQuitMessage(0);
             LRESULT(0)
@@ -597,11 +808,14 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
 // Entry
 // ---------------------------------------------------------------------------
 
+#[allow(clippy::too_many_arguments)]
 pub fn run(
     cfg: Config,
     config_path: PathBuf,
     title_override: Option<String>,
     state_path: Option<PathBuf>,
+    start_editor: bool,
+    config_warning: Option<String>,
 ) -> Result<(), String> {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -634,7 +848,11 @@ pub fn run(
         }
     }
 
-    let ex_style = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+    // The editor needs mouse input; normal mode is click-through.
+    let mut ex_style = WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+    if !start_editor {
+        ex_style |= WS_EX_TRANSPARENT;
+    }
     let hwnd = unsafe {
         CreateWindowExW(
             ex_style,
@@ -668,7 +886,14 @@ pub fn run(
         state_read_at: None,
         playtime: std::time::Duration::ZERO,
         playtime_at: None,
+        editor: Editor::default(),
+        bounds: Vec::new(),
+        pending_mouse: Vec::new(),
+        save_debounce: Debounce::default(),
+        config_warning,
     });
+    // `--editor` opens the editor on a cold start; the first measured frame clamps the layout.
+    app.editor.set_active(start_editor);
 
     let app_ptr: *mut App = &mut *app;
     APP.store(app_ptr, Ordering::Relaxed);
@@ -716,7 +941,9 @@ pub fn run(
 
     APP.store(std::ptr::null_mut(), Ordering::Relaxed);
     // Own the box again so App (canvas, DIB surface, config) drops in order.
-    drop(unsafe { Box::from_raw(app_ptr) });
+    let mut app = unsafe { Box::from_raw(app_ptr) };
+    app.flush_save();
+    drop(app);
 
     result
 }

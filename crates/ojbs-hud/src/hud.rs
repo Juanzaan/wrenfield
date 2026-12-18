@@ -4,10 +4,11 @@
 use std::time::Instant;
 
 use ojbs_core::{
-    format_clock, Anchor, Config, GameState, InputState, LocalTime, ModuleConfig, MouseButton, Theme,
+    format_clock, Anchor, Config, GameState, InputState, LocalTime, ModuleConfig, MouseButton,
+    Theme, REGISTRY,
 };
 
-use crate::canvas::Canvas;
+use crate::canvas::{Canvas, ElementRect};
 
 /// Virtual keys rendered by the keystrokes module.
 const VK_W: u16 = 0x57;
@@ -19,6 +20,19 @@ const VK_SPACE: u16 = 0x20;
 /// Longest list-panel title kept from config before it is truncated with `...`.
 const MAX_LIST_TITLE_CHARS: usize = 64;
 
+/// Effective render scale of one module: the global HUD scale times the element's
+/// `scale` option, bounded so a corrupt config cannot ask for a zero or absurd size.
+fn module_scale(cfg: &Config, id: &str) -> f32 {
+    cfg.module(id)
+        .and_then(|m| m.option_f32("scale"))
+        .unwrap_or(1.0)
+        .clamp(0.25, 5.0)
+}
+
+fn scaled(cfg: &Config, id: &str, s: f32) -> f32 {
+    (s * module_scale(cfg, id)).clamp(0.05, 20.0)
+}
+
 /// Fixed draw order (back to front).
 #[allow(clippy::too_many_arguments)]
 pub fn render(
@@ -29,32 +43,70 @@ pub fn render(
     local: LocalTime,
     state: Option<&GameState>,
     playtime_secs: u64,
-) {
+) -> Vec<ElementRect> {
+    render_with(
+        canvas, cfg, input, now, local, state, playtime_secs, false,
+    )
+}
+
+/// Same as [`render`], but `editor` keeps a placeholder box for every enabled module that
+/// has no live content, so empty panels stay selectable while the layout is being edited.
+#[allow(clippy::too_many_arguments)]
+pub fn render_with(
+    canvas: &mut Canvas,
+    cfg: &Config,
+    input: &mut InputState,
+    now: Instant,
+    local: LocalTime,
+    state: Option<&GameState>,
+    playtime_secs: u64,
+    editor: bool,
+) -> Vec<ElementRect> {
     canvas.clear();
     let s = cfg.hud.scale.clamp(0.5, 4.0);
-    draw_watermark(canvas, cfg, s);
-    draw_clock(canvas, cfg, s, local);
-    draw_cps(canvas, cfg, input, now, s);
-    draw_keystrokes(canvas, cfg, input, now, s);
-    draw_coordinates(canvas, cfg, state, s);
-    draw_direction(canvas, cfg, state, s);
-    draw_fps(canvas, cfg, state, s);
-    draw_ping(canvas, cfg, state, s);
-    draw_armor_status(canvas, cfg, state, s);
-    draw_potion_effects(canvas, cfg, state, s);
-    draw_saturation(canvas, cfg, state, s);
-    draw_potion_counter(canvas, cfg, state, s);
-    draw_day_counter(canvas, cfg, state, s);
-    draw_server_address(canvas, cfg, state, s);
-    draw_memory(canvas, cfg, state, s);
-    draw_playtime(canvas, cfg, state, s, playtime_secs);
-    draw_velocity(canvas, cfg, state, s);
-    draw_reach(canvas, cfg, state, s);
-    draw_item_counter(canvas, cfg, state, s);
-    draw_scoreboard(canvas, cfg, state, s);
-    draw_staff_list(canvas, cfg, state, s);
-    draw_xp_bar(canvas, cfg, state, s);
-    draw_food_bar(canvas, cfg, state, s);
+    draw_watermark(canvas, cfg, scaled(cfg, "watermark", s));
+    draw_clock(canvas, cfg, scaled(cfg, "clock", s), local);
+    draw_cps(canvas, cfg, input, now, scaled(cfg, "cps", s));
+    draw_keystrokes(canvas, cfg, input, now, scaled(cfg, "keystrokes", s));
+    draw_coordinates(canvas, cfg, state, scaled(cfg, "coordinates", s));
+    draw_direction(canvas, cfg, state, scaled(cfg, "direction", s));
+    draw_fps(canvas, cfg, state, scaled(cfg, "fps", s));
+    draw_ping(canvas, cfg, state, scaled(cfg, "ping", s));
+    draw_armor_status(canvas, cfg, state, scaled(cfg, "armor-status", s));
+    draw_potion_effects(canvas, cfg, state, scaled(cfg, "potion-effects", s));
+    draw_saturation(canvas, cfg, state, scaled(cfg, "saturation", s));
+    draw_potion_counter(canvas, cfg, state, scaled(cfg, "potion-counter", s));
+    draw_day_counter(canvas, cfg, state, scaled(cfg, "day-counter", s));
+    draw_server_address(canvas, cfg, state, scaled(cfg, "server-address", s));
+    draw_memory(canvas, cfg, state, scaled(cfg, "memory", s));
+    draw_playtime(canvas, cfg, state, scaled(cfg, "playtime", s), playtime_secs);
+    draw_velocity(canvas, cfg, state, scaled(cfg, "velocity", s));
+    draw_reach(canvas, cfg, state, scaled(cfg, "reach", s));
+    draw_item_counter(canvas, cfg, state, scaled(cfg, "item_counter", s));
+    draw_scoreboard(canvas, cfg, state, scaled(cfg, "scoreboard", s));
+    draw_staff_list(canvas, cfg, state, scaled(cfg, "staff_list", s));
+    draw_xp_bar(canvas, cfg, state, scaled(cfg, "xp_bar", s));
+    draw_food_bar(canvas, cfg, state, scaled(cfg, "food_bar", s));
+
+    if editor {
+        // Modules with no live data drew nothing; give them a box so they stay draggable.
+        let drawn: Vec<&'static str> = canvas.bounds().iter().map(|b| b.id).collect();
+        let cw = canvas.width() as f32;
+        let ch = canvas.height() as f32;
+        for def in REGISTRY {
+            if drawn.contains(&def.id) {
+                continue;
+            }
+            let Some(m) = cfg.module(def.id).filter(|m| m.enabled) else {
+                continue;
+            };
+            let (w, h) = (140.0, 24.0);
+            let (x, y) = resolve_position(m, w, h, cw, ch);
+            canvas.note_bounds(def.id, x, y, w, h);
+        }
+    }
+
+    canvas.bounds().to_vec()
 }
 
 fn enabled_module<'a>(cfg: &'a Config, id: &str) -> Option<&'a ModuleConfig> {
@@ -62,7 +114,7 @@ fn enabled_module<'a>(cfg: &'a Config, id: &str) -> Option<&'a ModuleConfig> {
     m.enabled.then_some(m)
 }
 
-fn resolve_position(m: &ModuleConfig, w: f32, h: f32, cw: f32, ch: f32) -> (f32, f32) {
+pub(crate) fn resolve_position(m: &ModuleConfig, w: f32, h: f32, cw: f32, ch: f32) -> (f32, f32) {
     let dx = m.dx as f32;
     let dy = m.dy as f32;
     match m.anchor {
@@ -72,6 +124,22 @@ fn resolve_position(m: &ModuleConfig, w: f32, h: f32, cw: f32, ch: f32) -> (f32,
         Anchor::BottomRight => (cw - dx - w, ch - dy - h),
         Anchor::Center => ((cw - w) * 0.5 + dx, (ch - h) * 0.5 + dy),
     }
+}
+
+/// Resolves a module's position and records its box for the editor's hit testing.
+#[allow(clippy::too_many_arguments)]
+fn place(
+    canvas: &mut Canvas,
+    id: &'static str,
+    m: &ModuleConfig,
+    w: f32,
+    h: f32,
+    cw: f32,
+    ch: f32,
+) -> (f32, f32) {
+    let (x, y) = resolve_position(m, w, h, cw, ch);
+    canvas.note_bounds(id, x, y, w, h);
+    (x, y)
 }
 
 fn draw_watermark(canvas: &mut Canvas, cfg: &Config, s: f32) {
@@ -90,7 +158,7 @@ fn draw_watermark(canvas: &mut Canvas, cfg: &Config, s: f32) {
     let w = pad * 2.0 + 3.0 * s + brand_w + sub_w;
     let cw = canvas.width() as f32;
     let ch = canvas.height() as f32;
-    let (x, y) = resolve_position(m, w, h, cw, ch);
+    let (x, y) = place(canvas, "watermark", m, w, h, cw, ch);
 
     canvas.fill_rounded_rect(x, y, w, h, 7.0 * s, theme.panel);
     canvas.stroke_rounded_rect(x, y, w, h, 7.0 * s, 1.0, theme.border);
@@ -122,7 +190,7 @@ fn draw_clock(canvas: &mut Canvas, cfg: &Config, s: f32, local: LocalTime) {
     let w = canvas.text_width(&text, px) + pad_x * 2.0;
     let cw = canvas.width() as f32;
     let ch = canvas.height() as f32;
-    let (x, y) = resolve_position(m, w, h, cw, ch);
+    let (x, y) = place(canvas, "clock", m, w, h, cw, ch);
 
     canvas.fill_rounded_rect(x, y, w, h, 6.0 * s, theme.panel);
     canvas.stroke_rounded_rect(x, y, w, h, 6.0 * s, 1.0, theme.border);
@@ -159,7 +227,7 @@ fn draw_cps(
     let w = pad * 2.0 + content_w;
     let cw = canvas.width() as f32;
     let ch = canvas.height() as f32;
-    let (x, y) = resolve_position(m, w, h, cw, ch);
+    let (x, y) = place(canvas, "cps", m, w, h, cw, ch);
 
     canvas.fill_rounded_rect(x, y, w, h, 6.0 * s, theme.panel);
     canvas.stroke_rounded_rect(x, y, w, h, 6.0 * s, 1.0, theme.border);
@@ -196,7 +264,7 @@ fn draw_keystrokes(
     let total_h = b * 3.0 + space_h + gap * 3.0;
     let cw = canvas.width() as f32;
     let ch = canvas.height() as f32;
-    let (x, y) = resolve_position(m, grid_w, total_h, cw, ch);
+    let (x, y) = place(canvas, "keystrokes", m, grid_w, total_h, cw, ch);
 
     let col = |i: f32| x + i * (b + gap);
     let row = |i: f32| y + i * (b + gap);
@@ -272,14 +340,21 @@ pub fn format_xyz(state: &GameState, labels: bool) -> String {
 }
 
 /// Draw a single-line status panel for `m` with the given text.
-fn draw_status_panel(canvas: &mut Canvas, theme: &Theme, m: &ModuleConfig, text: &str, s: f32) {
+fn draw_status_panel(
+    canvas: &mut Canvas,
+    theme: &Theme,
+    id: &'static str,
+    m: &ModuleConfig,
+    text: &str,
+    s: f32,
+) {
     let px = 13.0 * s;
     let pad_x = 9.0 * s;
     let h = 24.0 * s;
     let w = canvas.text_width(text, px) + pad_x * 2.0;
     let cw = canvas.width() as f32;
     let ch = canvas.height() as f32;
-    let (x, y) = resolve_position(m, w, h, cw, ch);
+    let (x, y) = place(canvas, id, m, w, h, cw, ch);
     if m.option_bool("background").unwrap_or(true) {
         canvas.fill_rounded_rect(x, y, w, h, 6.0 * s, theme.panel);
         canvas.stroke_rounded_rect(x, y, w, h, 6.0 * s, 1.0, theme.border);
@@ -296,7 +371,7 @@ fn draw_coordinates(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>
     };
     let labels = m.option_bool("labels").unwrap_or(true);
     let text = format_xyz(state, labels);
-    draw_status_panel(canvas, &cfg.hud.theme, m, &text, s);
+    draw_status_panel(canvas, &cfg.hud.theme, "coordinates", m, &text, s);
 }
 
 fn draw_direction(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, s: f32) {
@@ -308,7 +383,7 @@ fn draw_direction(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, 
     };
     let facing = compass_direction(state.yaw);
     let text = format!("Facing {facing}  yaw {:.1} pitch {:.1}", state.yaw, state.pitch);
-    draw_status_panel(canvas, &cfg.hud.theme, m, &text, s);
+    draw_status_panel(canvas, &cfg.hud.theme, "direction", m, &text, s);
 }
 
 fn draw_fps(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, s: f32) {
@@ -319,7 +394,7 @@ fn draw_fps(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, s: f32
         return;
     };
     let text = format!("FPS {}", state.fps);
-    draw_status_panel(canvas, &cfg.hud.theme, m, &text, s);
+    draw_status_panel(canvas, &cfg.hud.theme, "fps", m, &text, s);
 }
 
 fn draw_ping(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, s: f32) {
@@ -334,7 +409,7 @@ fn draw_ping(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, s: f3
     } else {
         "Ping --".to_string()
     };
-    draw_status_panel(canvas, &cfg.hud.theme, m, &text, s);
+    draw_status_panel(canvas, &cfg.hud.theme, "ping", m, &text, s);
 }
 
 fn draw_armor_status(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, s: f32) {
@@ -346,7 +421,7 @@ fn draw_armor_status(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState
     };
     let pct = (state.armor.clamp(0.0, 1.0) * 100.0).round() as i32;
     let text = format!("Armor {pct}%");
-    draw_status_panel(canvas, &cfg.hud.theme, m, &text, s);
+    draw_status_panel(canvas, &cfg.hud.theme, "armor-status", m, &text, s);
 }
 
 /// `H:MM:SS` for a playtime in seconds (hours are not truncated at 24).
@@ -367,7 +442,7 @@ fn draw_saturation(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>,
         return;
     };
     let text = format!("Saturation {:.1}  Food {:.0}", state.saturation, state.food);
-    draw_status_panel(canvas, &cfg.hud.theme, m, &text, s);
+    draw_status_panel(canvas, &cfg.hud.theme, "saturation", m, &text, s);
 }
 
 fn draw_potion_counter(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, s: f32) {
@@ -378,7 +453,7 @@ fn draw_potion_counter(canvas: &mut Canvas, cfg: &Config, state: Option<&GameSta
         return;
     };
     let text = format!("Potions {}", state.effects.len());
-    draw_status_panel(canvas, &cfg.hud.theme, m, &text, s);
+    draw_status_panel(canvas, &cfg.hud.theme, "potion-counter", m, &text, s);
 }
 
 fn draw_day_counter(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, s: f32) {
@@ -389,7 +464,7 @@ fn draw_day_counter(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>
         return;
     };
     let text = format!("Day {}", state.day.max(1));
-    draw_status_panel(canvas, &cfg.hud.theme, m, &text, s);
+    draw_status_panel(canvas, &cfg.hud.theme, "day-counter", m, &text, s);
 }
 
 fn draw_server_address(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, s: f32) {
@@ -400,7 +475,7 @@ fn draw_server_address(canvas: &mut Canvas, cfg: &Config, state: Option<&GameSta
         return;
     };
     let text = format!("Server {}", state.server);
-    draw_status_panel(canvas, &cfg.hud.theme, m, &text, s);
+    draw_status_panel(canvas, &cfg.hud.theme, "server-address", m, &text, s);
 }
 
 fn draw_memory(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, s: f32) {
@@ -412,7 +487,7 @@ fn draw_memory(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, s: 
     };
     let used = state.memory_used_mb.min(state.memory_total_mb);
     let text = format!("Mem {} / {} MB", used, state.memory_total_mb);
-    draw_status_panel(canvas, &cfg.hud.theme, m, &text, s);
+    draw_status_panel(canvas, &cfg.hud.theme, "memory", m, &text, s);
 }
 
 fn draw_playtime(
@@ -429,7 +504,7 @@ fn draw_playtime(
         return;
     };
     let text = format!("Playtime {}", format_playtime(playtime_secs));
-    draw_status_panel(canvas, &cfg.hud.theme, m, &text, s);
+    draw_status_panel(canvas, &cfg.hud.theme, "playtime", m, &text, s);
 }
 
 fn draw_potion_effects(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, s: f32) {
@@ -456,7 +531,7 @@ fn draw_potion_effects(canvas: &mut Canvas, cfg: &Config, state: Option<&GameSta
     let h = labels.len() as f32 * row_h + pad_y * 2.0;
     let cw = canvas.width() as f32;
     let ch = canvas.height() as f32;
-    let (x, y) = resolve_position(m, w, h, cw, ch);
+    let (x, y) = place(canvas, "potion-effects", m, w, h, cw, ch);
     if m.option_bool("background").unwrap_or(true) {
         canvas.fill_rounded_rect(x, y, w, h, 6.0 * s, theme.panel);
         canvas.stroke_rounded_rect(x, y, w, h, 6.0 * s, 1.0, theme.border);
@@ -510,7 +585,7 @@ fn draw_velocity(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, s
         return;
     };
     let text = format_velocity(state.motion_x, state.motion_y, state.motion_z);
-    draw_status_panel(canvas, &cfg.hud.theme, m, &text, s);
+    draw_status_panel(canvas, &cfg.hud.theme, "velocity", m, &text, s);
 }
 
 fn draw_reach(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, s: f32) {
@@ -521,7 +596,7 @@ fn draw_reach(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, s: f
         return;
     };
     let text = format_reach(state.reach);
-    draw_status_panel(canvas, &cfg.hud.theme, m, &text, s);
+    draw_status_panel(canvas, &cfg.hud.theme, "reach", m, &text, s);
 }
 
 fn draw_item_counter(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, s: f32) {
@@ -535,7 +610,7 @@ fn draw_item_counter(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState
     if text.is_empty() {
         return;
     }
-    draw_status_panel(canvas, &cfg.hud.theme, m, &text, s);
+    draw_status_panel(canvas, &cfg.hud.theme, "item_counter", m, &text, s);
 }
 
 /// Truncates `text` with a trailing `...` until it fits `max_w` at `px`. Used so a hostile
@@ -591,6 +666,7 @@ fn draw_optional_shadow(
 fn draw_list_panel(
     canvas: &mut Canvas,
     theme: &Theme,
+    id: &'static str,
     m: &ModuleConfig,
     title: &str,
     rows: &[String],
@@ -636,6 +712,7 @@ fn draw_list_panel(
     // Pin inside the canvas: oversized panels hug the top-left instead of running off it.
     let x = x.clamp(0.0, (cw - w).max(0.0));
     let y = y.clamp(0.0, (ch - h).max(0.0));
+    canvas.note_bounds(id, x, y, w, h);
     if m.option_bool("background").unwrap_or(true) {
         canvas.fill_rounded_rect(x, y, w, h, 6.0 * s, theme.panel);
         canvas.stroke_rounded_rect(x, y, w, h, 6.0 * s, 1.0, theme.border);
@@ -678,7 +755,7 @@ fn draw_scoreboard(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>,
     if rows.is_empty() {
         return;
     }
-    draw_list_panel(canvas, &cfg.hud.theme, m, &title, &rows, s);
+    draw_list_panel(canvas, &cfg.hud.theme, "scoreboard", m, &title, &rows, s);
 }
 
 fn draw_staff_list(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, s: f32) {
@@ -707,13 +784,15 @@ fn draw_staff_list(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>,
     if rows.is_empty() {
         return;
     }
-    draw_list_panel(canvas, &cfg.hud.theme, m, &title, &rows, s);
+    draw_list_panel(canvas, &cfg.hud.theme, "staff_list", m, &title, &rows, s);
 }
 
 /// Filled fraction bar (background track + accent fill) used by the XP and food modules.
+#[allow(clippy::too_many_arguments)]
 fn draw_progress_bar(
     canvas: &mut Canvas,
     theme: &Theme,
+    id: &'static str,
     m: &ModuleConfig,
     label: &str,
     fraction: f32,
@@ -731,7 +810,9 @@ fn draw_progress_bar(
     let label_h = canvas.line_height(px);
     let w = 140.0 * s;
     let h = label_h + bar_h + pad_y * 2.0 + 3.0 * s;
-    let (x, y) = resolve_position(m, w, h, canvas.width() as f32, canvas.height() as f32);
+    let cw = canvas.width() as f32;
+    let ch = canvas.height() as f32;
+    let (x, y) = place(canvas, id, m, w, h, cw, ch);
     if m.option_bool("background").unwrap_or(true) {
         canvas.fill_rounded_rect(x, y, w, h, 6.0 * s, theme.panel);
         canvas.stroke_rounded_rect(x, y, w, h, 6.0 * s, 1.0, theme.border);
@@ -762,7 +843,7 @@ fn draw_xp_bar(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, s: 
     };
     let next_level = state.xp_level.saturating_mul(10).saturating_add(10);
     let label = format!("XP {} ({}/{})", state.xp_level, state.xp_total, next_level);
-    draw_progress_bar(canvas, &cfg.hud.theme, m, &label, state.xp_progress, s);
+    draw_progress_bar(canvas, &cfg.hud.theme, "xp_bar", m, &label, state.xp_progress, s);
 }
 
 fn draw_food_bar(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, s: f32) {
@@ -783,7 +864,7 @@ fn draw_food_bar(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, s
         0.0
     };
     let label = format!("Food {food:.0}/20  Sat {saturation:.1}");
-    draw_progress_bar(canvas, &cfg.hud.theme, m, &label, food / 20.0, s);
+    draw_progress_bar(canvas, &cfg.hud.theme, "food_bar", m, &label, food / 20.0, s);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -940,6 +1021,102 @@ mod tests {
         m.dx = 0;
         m.dy = 0;
         assert_eq!(resolve_position(&m, 100.0, 30.0, 800.0, 600.0), (350.0, 285.0));
+    }
+
+    #[test]
+    fn render_records_boxes_and_editor_mode_keeps_placeholders() {
+        let mut canvas = test_canvas();
+        let cfg = Config::new();
+        let mut input = InputState::new();
+        let plain = render(
+            &mut canvas,
+            &cfg,
+            &mut input,
+            Instant::now(),
+            LocalTime::new(0, 0, 0),
+            None,
+            0,
+        );
+        let plain_pixels = canvas.pixels().to_vec();
+        assert!(plain.iter().any(|b| b.id == "watermark"), "always-visible module has a box");
+        assert!(
+            !plain.iter().any(|b| b.id == "coordinates"),
+            "a state module without live data draws no box in normal mode"
+        );
+
+        // Normal-mode rendering is byte-identical through the editor-capable entry point.
+        let again = render_with(
+            &mut canvas,
+            &cfg,
+            &mut input,
+            Instant::now(),
+            LocalTime::new(0, 0, 0),
+            None,
+            0,
+            false,
+        );
+        assert_eq!(plain, again);
+        assert_eq!(plain_pixels, canvas.pixels());
+
+        // Editor mode gives every enabled module a draggable box, even with no live data.
+        let edited = render_with(
+            &mut canvas,
+            &cfg,
+            &mut input,
+            Instant::now(),
+            LocalTime::new(0, 0, 0),
+            None,
+            0,
+            true,
+        );
+        for def in ojbs_core::REGISTRY {
+            if cfg.module(def.id).map(|m| m.enabled).unwrap_or(false) {
+                assert!(edited.iter().any(|b| b.id == def.id), "{} needs a box", def.id);
+            }
+        }
+    }
+
+    #[test]
+    fn per_module_scale_option_grows_that_module() {
+        let mut canvas = test_canvas();
+        let mut cfg = Config::new();
+        for def in ojbs_core::REGISTRY {
+            cfg.modules.get_mut(def.id).unwrap().enabled = def.id == "keystrokes";
+        }
+        let mut input = InputState::new();
+        let first = render(
+            &mut canvas,
+            &cfg,
+            &mut input,
+            Instant::now(),
+            LocalTime::new(0, 0, 0),
+            None,
+            0,
+        );
+        let small = first.iter().find(|b| b.id == "keystrokes").copied().unwrap();
+        cfg.modules.get_mut("keystrokes").unwrap().options.insert(
+            "scale".into(),
+            serde_json::Value::from(2.0),
+        );
+        let second = render(
+            &mut canvas,
+            &cfg,
+            &mut input,
+            Instant::now(),
+            LocalTime::new(0, 0, 0),
+            None,
+            0,
+        );
+        let big = second.iter().find(|b| b.id == "keystrokes").copied().unwrap();
+        assert!(big.w > small.w * 1.5, "{} -> {}", small.w, big.w);
+        assert!(big.h > small.h * 1.5, "{} -> {}", small.h, big.h);
+        // The option is clamped, not trusted: a silly value behaves like the ceiling.
+        cfg.modules.get_mut("keystrokes").unwrap().options.insert(
+            "scale".into(),
+            serde_json::Value::from(999.0),
+        );
+        render(&mut canvas, &cfg, &mut input, Instant::now(), LocalTime::new(0, 0, 0), None, 0);
+        assert!(count_painted(&canvas) > 0);
     }
 
     #[test]

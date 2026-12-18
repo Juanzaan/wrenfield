@@ -105,6 +105,53 @@ impl Default for Theme {
     }
 }
 
+/// HUD layout editor settings. Every field is additive with a serde default, so a
+/// `hud.json` written before the editor existed loads unchanged.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct EditorConfig {
+    /// Key that toggles the layout editor (also `--editor` on the command line).
+    pub toggle_key: String,
+    /// Grid spacing and snap step in canvas pixels.
+    pub grid: u32,
+    /// Snap dragged boxes to the grid.
+    pub snap: bool,
+    /// Draw the grid while the editor is open.
+    pub show_grid: bool,
+    /// Draw a label above every module box.
+    pub show_labels: bool,
+    /// Distance in pixels at which a dragged box snaps to the grid.
+    pub snap_threshold: f32,
+    /// Extra hit-test padding around a module box.
+    pub handle_padding: f32,
+    /// Mouse travel before a press becomes a drag.
+    pub drag_threshold: f32,
+    /// Per-element scale increment.
+    pub scale_step: f32,
+    /// Per-element scale floor.
+    pub scale_min: f32,
+    /// Per-element scale ceiling.
+    pub scale_max: f32,
+}
+
+impl Default for EditorConfig {
+    fn default() -> Self {
+        Self {
+            toggle_key: "F8".to_string(),
+            grid: 8,
+            snap: true,
+            show_grid: true,
+            show_labels: true,
+            snap_threshold: 5.0,
+            handle_padding: 8.0,
+            drag_threshold: 3.0,
+            scale_step: 0.01,
+            scale_min: 0.25,
+            scale_max: 5.0,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct HudConfig {
@@ -113,6 +160,7 @@ pub struct HudConfig {
     /// Font file path; empty means "pick the first available Windows HUD font".
     pub font_path: String,
     pub theme: Theme,
+    pub editor: EditorConfig,
 }
 
 impl Default for HudConfig {
@@ -121,6 +169,7 @@ impl Default for HudConfig {
             scale: 1.0,
             font_path: String::new(),
             theme: Theme::default(),
+            editor: EditorConfig::default(),
         }
     }
 }
@@ -168,6 +217,16 @@ impl ModuleConfig {
                 "false" | "0" | "no" | "off" => Some(false),
                 _ => None,
             },
+            _ => None,
+        }
+    }
+
+    /// Accepts JSON numbers and numeric strings, so `scale` can be written as either
+    /// `1.05` or `"1.05"`; anything else is treated as absent.
+    pub fn option_f32(&self, key: &str) -> Option<f32> {
+        match self.options.get(key)? {
+            Value::Number(n) => n.as_f64().map(|v| v as f32).filter(|v| v.is_finite()),
+            Value::String(s) => s.trim().parse::<f32>().ok().filter(|v| v.is_finite()),
             _ => None,
         }
     }
@@ -483,6 +542,53 @@ mod tests {
             assert_eq!(m.option_bool("x"), want);
         }
         assert_eq!(m.option_bool("missing"), None);
+    }
+
+    #[test]
+    fn option_f32_accepts_numbers_and_numeric_strings() {
+        let mut m = ModuleConfig::from_def(find("clock").unwrap());
+        m.options.insert("a".into(), Value::from(1.5));
+        m.options.insert("b".into(), Value::String("2.25".into()));
+        m.options.insert("c".into(), Value::String("loud".into()));
+        m.options.insert("d".into(), Value::Bool(true));
+        m.options.insert("e".into(), Value::from(f64::INFINITY));
+        assert_eq!(m.option_f32("a"), Some(1.5));
+        assert_eq!(m.option_f32("b"), Some(2.25));
+        assert_eq!(m.option_f32("c"), None);
+        assert_eq!(m.option_f32("d"), None);
+        assert_eq!(m.option_f32("e"), None, "non-finite numbers are treated as absent");
+        assert_eq!(m.option_f32("missing"), None);
+    }
+
+    #[test]
+    fn legacy_config_without_editor_block_gets_editor_defaults() {
+        // A hud.json written before the editor existed: no `editor` key at all.
+        let cfg = Config::from_json_str(r#"{"hud":{"scale":1.25}}"#).unwrap();
+        assert_eq!(cfg.hud.scale, 1.25);
+        assert_eq!(cfg.hud.editor, EditorConfig::default());
+        assert_eq!(cfg.hud.editor.toggle_key, "F8");
+        assert_eq!(cfg.hud.editor.grid, 8);
+        assert!(cfg.hud.editor.snap);
+    }
+
+    #[test]
+    fn editor_block_round_trips_and_partial_overrides_keep_defaults() {
+        let cfg = Config::from_json_str(
+            r#"{"hud":{"editor":{"grid":16,"snap":false,"scaleMax":2.0}}}"#,
+        )
+        .unwrap();
+        assert_eq!(cfg.hud.editor.grid, 16);
+        assert!(!cfg.hud.editor.snap);
+        assert_eq!(cfg.hud.editor.scale_max, 2.0);
+        // Untouched keys keep their defaults.
+        assert_eq!(cfg.hud.editor.toggle_key, "F8");
+        assert_eq!(cfg.hud.editor.show_grid, true);
+
+        let path = temp_path("editor-roundtrip");
+        cfg.save(&path).unwrap();
+        let loaded = Config::load(&path).unwrap();
+        assert_eq!(loaded, cfg);
+        let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 
     impl Config {

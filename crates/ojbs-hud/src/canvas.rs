@@ -6,11 +6,43 @@ use fontdue::{Font, FontSettings};
 
 const MAX_TEXT_PX: f32 = 256.0;
 
+/// A module's drawn rectangle in canvas pixels. The HUD records one per module while it
+/// draws, so the layout editor hit-tests exactly what is on screen instead of re-deriving
+/// sizes from a second copy of the layout math.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ElementRect {
+    pub id: &'static str,
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+impl ElementRect {
+    pub fn contains(&self, x: f32, y: f32) -> bool {
+        self.w > 0.0
+            && self.h > 0.0
+            && x >= self.x
+            && x <= self.x + self.w
+            && y >= self.y
+            && y <= self.y + self.h
+    }
+
+    pub fn intersects(&self, x: f32, y: f32, w: f32, h: f32) -> bool {
+        self.x < x + w && x < self.x + self.w && self.y < y + h && y < self.y + self.h
+    }
+
+    pub fn center(&self) -> (f32, f32) {
+        (self.x + self.w * 0.5, self.y + self.h * 0.5)
+    }
+}
+
 pub struct Canvas {
     width: u32,
     height: u32,
     pixels: Vec<u32>,
     font: Font,
+    bounds: Vec<ElementRect>,
 }
 
 impl Canvas {
@@ -22,6 +54,7 @@ impl Canvas {
             height,
             pixels: vec![0; width as usize * height as usize],
             font,
+            bounds: Vec::new(),
         })
     }
 
@@ -37,8 +70,22 @@ impl Canvas {
         &self.pixels
     }
 
+    /// Module rectangles recorded during the current frame, in draw order.
+    pub fn bounds(&self) -> &[ElementRect] {
+        &self.bounds
+    }
+
+    /// Records a drawn module box. Non-positive sizes are ignored so a hidden or
+    /// degenerate element never becomes a phantom hit target.
+    pub fn note_bounds(&mut self, id: &'static str, x: f32, y: f32, w: f32, h: f32) {
+        if w > 0.0 && h > 0.0 && x.is_finite() && y.is_finite() {
+            self.bounds.push(ElementRect { id, x, y, w, h });
+        }
+    }
+
     pub fn clear(&mut self) {
         self.pixels.fill(0);
+        self.bounds.clear();
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
@@ -46,6 +93,7 @@ impl Canvas {
         self.height = height;
         self.pixels.resize(width as usize * height as usize, 0);
         self.pixels.fill(0);
+        self.bounds.clear();
     }
 
     // ----- text -----
@@ -308,5 +356,19 @@ mod tests {
         assert_eq!((c.width(), c.height()), (30, 20));
         assert_eq!(c.pixels().len(), 600);
         assert!(c.pixels().iter().all(|&p| p == 0));
+    }
+
+    #[test]
+    fn bounds_collect_per_frame_and_reject_degenerate_boxes() {
+        let mut c = Canvas::new(10, 10, &font_bytes()).unwrap();
+        c.note_bounds("fps", 1.0, 2.0, 30.0, 12.0);
+        c.note_bounds("cps", 4.0, 4.0, 0.0, 12.0); // zero width: ignored
+        c.note_bounds("clock", f32::NAN, 0.0, 10.0, 10.0); // non-finite: ignored
+        assert_eq!(c.bounds().len(), 1);
+        assert_eq!(c.bounds()[0].id, "fps");
+        assert!(c.bounds()[0].contains(20.0, 8.0));
+        assert!(!c.bounds()[0].contains(40.0, 8.0));
+        c.clear();
+        assert!(c.bounds().is_empty(), "bounds belong to one frame");
     }
 }

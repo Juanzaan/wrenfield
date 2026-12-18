@@ -1,4 +1,5 @@
 mod canvas;
+mod editor;
 mod hud;
 mod platform;
 
@@ -21,6 +22,7 @@ OPTIONS:
     --state <path>          Agent state file (default: %APPDATA%\\ojbs\\state.json)
     --window-title <text>   Attach to any visible window whose title contains <text>
                             (overrides the process/class/title rule; handy for testing)
+    --editor                Start with the HUD layout editor open (same as F8)
     --check                 Scan visible windows, print the match and module states, then exit
     --version               Print version
     -h, --help              Print this help
@@ -28,13 +30,21 @@ OPTIONS:
 HOTKEYS (configurable in config.json):
     F6    toggle Keystrokes
     F7    toggle CPS
-    END   exit the overlay";
+    F8    toggle the HUD layout editor
+    END   exit the overlay
+
+EDITOR:
+    drag a box to move it          Ctrl+click to add/remove from selection
+    marquee on empty space        Tab / Shift+Tab cycle the z-stack
+    arrows nudge (Shift = 10 px)   R reset selected       Del disable selected
+    G grid    S snap             Ctrl+Z undo   Ctrl+Y redo   Esc close";
 
 #[derive(Default)]
 struct Args {
     config: Option<PathBuf>,
     state: Option<PathBuf>,
     window_title: Option<String>,
+    editor: bool,
     check: bool,
     help: bool,
     version: bool,
@@ -58,6 +68,7 @@ fn parse_args() -> Result<Args, String> {
                 args.window_title = Some(v);
             }
             "--check" => args.check = true,
+            "--editor" => args.editor = true,
             "--version" | "-V" => args.version = true,
             "--help" | "-h" => args.help = true,
             other => return Err(format!("unknown argument: {other}")),
@@ -139,6 +150,7 @@ fn main() -> ExitCode {
 
     let cfg_path = args.config.clone().unwrap_or_else(default_config_path);
     let first_run = !cfg_path.exists();
+    let mut config_warning: Option<String> = None;
     let cfg = if first_run {
         Config::new()
     } else {
@@ -146,6 +158,7 @@ fn main() -> ExitCode {
             Ok(c) => c,
             Err(e) => {
                 eprintln!("ojbs-hud: {e}; using built-in defaults, existing file left untouched");
+                config_warning = Some(e.to_string());
                 Config::new()
             }
         }
@@ -197,7 +210,14 @@ fn main() -> ExitCode {
         cfg_path.display()
     );
     let state_path = args.state.clone().unwrap_or_else(default_state_path);
-    match platform::run(cfg, cfg_path, title_override, Some(state_path)) {
+    match platform::run(
+        cfg,
+        cfg_path,
+        title_override,
+        Some(state_path),
+        args.editor,
+        config_warning,
+    ) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("ojbs-hud: {e}");
@@ -216,13 +236,16 @@ mod tests {
         let report = modules_report(&cfg);
         let lines: Vec<&str> = report.lines().skip(1).collect();
         assert_eq!(lines.len(), REGISTRY.len());
-        assert_eq!(REGISTRY.len(), 23, "16 original modules plus 7 parity additions");
+        // The registry is shared with the agent side and keeps growing; the report must
+        // cover every entry rather than a pinned count.
+        assert!(REGISTRY.len() >= 23, "the original 23 modules remain registered");
         for def in REGISTRY {
             let line = lines
                 .iter()
                 .find(|l| l.trim_start().starts_with(def.id))
                 .unwrap_or_else(|| panic!("{} missing from the report", def.id));
-            assert!(line.contains(" on "), "{} should default to on: {line}", def.id);
+            let status_on = line.split_whitespace().nth(1) == Some("on");
+            assert_eq!(status_on, def.default_enabled, "{} status: {line}", def.id);
             assert!(line.contains(def.name), "{} missing its display name", def.id);
         }
         // Default hotkeys still resolve to their virtual-key codes.
