@@ -227,6 +227,9 @@ public final class OjbsHelper {
     private static final int HUD_CHROMA_WAVE = 0;
     private static final int HUD_CHROMA_SHIFT = 1;
     private static final int HUD_CLICK_RING = 64;
+    // The ping bar group is 5 bars, 1 px wide on a 2 px pitch, 7 tall, drawn at 2x.
+    private static final int HUD_PING_BARS_WIDTH = 18;
+    private static final int HUD_PING_BARS_HEIGHT = 14;
 
     private static final String[] hudElementIds = {
         "watermark", "clock", "cps", "keystrokes", "coordinates", "direction", "fps",
@@ -259,15 +262,36 @@ public final class OjbsHelper {
     private static int hudElementContentHeight;
     private static boolean hudElementVisible;
 
+    // Drawn rects in display pixels, one row per element, for the occlusion pass.
+    private static final float[] hudRectX = new float[HUD_ELEMENT_COUNT];
+    private static final float[] hudRectY = new float[HUD_ELEMENT_COUNT];
+    private static final float[] hudRectW = new float[HUD_ELEMENT_COUNT];
+    private static final float[] hudRectH = new float[HUD_ELEMENT_COUNT];
+    private static final boolean[] hudClipTop = new boolean[HUD_ELEMENT_COUNT];
+    private static final boolean[] hudClipBottom = new boolean[HUD_ELEMENT_COUNT];
+    private static final boolean[] hudClipLeft = new boolean[HUD_ELEMENT_COUNT];
+    private static final boolean[] hudClipRight = new boolean[HUD_ELEMENT_COUNT];
+    private static boolean hudClipDirty = true;
+    private static long hudClipMillis;
+
+    // Keystroke press animation: one float per key, fade starts after 75 ms.
+    private static final int HUD_KEY_COUNT = 7;
+    private static final float[] hudKeyAnim = new float[HUD_KEY_COUNT];
+    private static final long[] hudKeyReleasedAt = new long[HUD_KEY_COUNT];
+    private static long hudAnimLastMillis;
+
     // Scoreboard scratch, copied under one bounded pass.
     private static final String[] hudScoreboardNames = new String[HUD_MAX_SCOREBOARD_ROWS];
     private static final int[] hudScoreboardScores = new int[HUD_MAX_SCOREBOARD_ROWS];
+    private static final int[] hudPotionSeconds = new int[HUD_MAX_POTION_LINES];
     private static int hudScoreboardRowCount;
     private static String hudScoreboardTitle;
 
-    private static float hudGuiScale = 1.0f;
+    private static float hudGuiScale;
     private static boolean hudUseMinecraftGuiScale;
     private static boolean hudClock24h;
+    private static int hudPotionMode;
+    private static boolean hudScoreboardLockToVanilla;
     private static long hudSessionStartMillis;
 
     // Framebuffer cache (research/36 §2): HUD drawn into an FBO at display resolution,
@@ -289,6 +313,9 @@ public final class OjbsHelper {
     private static int hudRightClickHead;
     private static boolean hudLastLeftDown;
     private static boolean hudLastRightDown;
+    private static long hudLastAttackMillis;
+    private static double hudLastAttackDistance;
+    private static boolean hudHasAttack;
 
     // HSB scratch for chroma (no allocation per character).
     private static float hudHsbHue;
@@ -336,6 +363,8 @@ public final class OjbsHelper {
         // Scoreboard draws its own header/body panels and text inset.
         hudElementBackground[18] = false;
         hudElementShadow[18] = false;
+        // Armor status draws its own panel with Lunar's 4 px total pad.
+        hudElementBackground[8] = false;
     }
 
     // Scratch buffers for GL state save/restore. Allocated lazily on the first drawHud call
@@ -414,6 +443,8 @@ public final class OjbsHelper {
      *   <li>{@code float}: value in min..max, step {@code (max-min)/100} floored at 0.01.</li>
      *   <li>{@code enum}: value is the selected choice, default is the comma-separated
      *       choice list, min/max are the first/last choice indexes.</li>
+     *   <li>{@code color}: value is an ARGB hex string; {@code colour} is accepted as an
+     *       alias so the screen's HSV picker sees the row.</li>
      * </ul>
      */
     public static final int OPTION_SPEC_FIELDS = 7;
@@ -724,8 +755,11 @@ public final class OjbsHelper {
             return null;
         }
         String type = f.length > 1 ? f[1].trim().toLowerCase(java.util.Locale.ROOT) : "boolean";
+        if ("colour".equals(type)) {
+            type = "color";
+        }
         if (!"boolean".equals(type) && !"int".equals(type) && !"float".equals(type)
-                && !"enum".equals(type)) {
+                && !"enum".equals(type) && !"color".equals(type)) {
             type = "boolean";
         }
         String value = sanitizeDisplay(f.length > 2 ? f[2] : null, MAX_MENU_VALUE_LENGTH);
@@ -1438,12 +1472,14 @@ public final class OjbsHelper {
         return i >= 0 ? hudGetScale(i) : 1.0f;
     }
 
-    /** HUD scale factor Lunar divides the element option by (its own GUI scale). */
+    /**
+     * Divisor in {@code scale = option / guiScale}. Zero (the default) follows Minecraft:
+     * the divisor is {@code 1 / minecraftGuiScale}, so option 1.0 renders at the same
+     * pixel size as the vanilla HUD. A positive value is an explicit override.
+     */
     public static void setHudGuiScale(float scale) {
-        if (scale > 0.0f) {
-            hudGuiScale = scale;
-            hudMarkDirty();
-        }
+        hudGuiScale = scale;
+        hudMarkDirty();
     }
 
     public static float getHudGuiScale() {
@@ -1482,6 +1518,43 @@ public final class OjbsHelper {
 
     public static boolean isHudClock24h() {
         return hudClock24h;
+    }
+
+    /** Potion renderer: {@code normal} (default), {@code minimal} or {@code vanilla}. */
+    public static void setHudPotionMode(String mode) {
+        if (mode == null) {
+            hudPotionMode = 0;
+        } else if ("minimal".equalsIgnoreCase(mode.trim())) {
+            hudPotionMode = 1;
+        } else if ("vanilla".equalsIgnoreCase(mode.trim())) {
+            hudPotionMode = 2;
+        } else {
+            hudPotionMode = 0;
+        }
+        hudMarkDirty();
+    }
+
+    public static String getHudPotionMode() {
+        return hudPotionMode == 1 ? "minimal" : (hudPotionMode == 2 ? "vanilla" : "normal");
+    }
+
+    /**
+     * Pins the scoreboard to the vanilla sidebar slot. The caller is responsible for
+     * suppressing the vanilla sidebar while this is on; {@link #isScoreboardReplacingVanilla()}
+     * is the flag it reads.
+     */
+    public static void setHudScoreboardLockToVanilla(boolean lock) {
+        hudScoreboardLockToVanilla = lock;
+        hudMarkDirty();
+    }
+
+    public static boolean isHudScoreboardLockToVanilla() {
+        return hudScoreboardLockToVanilla;
+    }
+
+    /** True when our scoreboard is meant to replace the vanilla sidebar. */
+    public static boolean isScoreboardReplacingVanilla() {
+        return hudElementEnabled[18] && hudScoreboardLockToVanilla;
     }
 
     public static void setHudElementBackground(String id, boolean background) {
@@ -1552,6 +1625,37 @@ public final class OjbsHelper {
     public static boolean isHudElementChroma(String id) {
         int i = hudIndexOf(id);
         return i >= 0 && hudElementChroma[i];
+    }
+
+    /** Chroma speed 1..100, Lunar's default 40. */
+    public static void setHudElementChromaSpeed(String id, int speed) {
+        int i = hudIndexOf(id);
+        if (i < 0) {
+            return;
+        }
+        hudElementChromaSpeed[i] = speed < 1 ? 1 : (speed > 100 ? 100 : speed);
+        hudMarkDirty();
+    }
+
+    public static int getHudElementChromaSpeed(String id) {
+        int i = hudIndexOf(id);
+        return i >= 0 ? hudElementChromaSpeed[i] : 40;
+    }
+
+    /** {@code wave} (default) or {@code shift}, matching Lunar's chroma type enum. */
+    public static void setHudElementChromaType(String id, String type) {
+        int i = hudIndexOf(id);
+        if (i < 0) {
+            return;
+        }
+        hudElementChromaType[i] = type != null && "shift".equalsIgnoreCase(type.trim())
+                ? HUD_CHROMA_SHIFT : HUD_CHROMA_WAVE;
+        hudMarkDirty();
+    }
+
+    public static String getHudElementChromaType(String id) {
+        int i = hudIndexOf(id);
+        return i >= 0 && hudElementChromaType[i] == HUD_CHROMA_SHIFT ? "shift" : "wave";
     }
 
     /** Forces the HUD cache to redraw on the next frame. */
@@ -1754,7 +1858,9 @@ public final class OjbsHelper {
 
     /** Lunar {@code fffhzjqphggrtu#getScale}. */
     private static float hudGetScale(int i) {
-        float gui = hudUseMinecraftGuiScale ? hudMinecraftGuiScale() : hudGuiScale;
+        float mcScale = hudMinecraftGuiScale();
+        float gui = hudUseMinecraftGuiScale ? mcScale
+                : (hudGuiScale > 0.0f ? hudGuiScale : 1.0f / mcScale);
         if (!(gui > 0.0f)) {
             gui = 1.0f;
         }
@@ -1974,11 +2080,13 @@ public final class OjbsHelper {
      */
     private static void hudDrawElement(avn fr, ave mc, int i, int sw, int sh) {
         if (!hudElementEnabled[i]) {
+            hudRectW[i] = 0.0f;
             return;
         }
         float s = hudGetScale(i);
         hudMeasureElement(fr, mc, i);
         if (!hudElementVisible) {
+            hudRectW[i] = 0.0f;
             return;
         }
         int w = hudElementBackground[i] ? hudElementContentWidth + 8 : hudElementContentWidth;
@@ -1990,26 +2098,117 @@ public final class OjbsHelper {
             float unscaledH = sh / s;
             float x = hudAnchorOriginX(hudElementAnchor[i], unscaledW, w) + hudElementX[i] / s;
             float y = hudAnchorOriginY(hudElementAnchor[i], unscaledH, h) + hudElementY[i] / s;
-            hudDrawElementBody(fr, mc, i, x, y, w, h);
+            if (i == 18 && hudScoreboardLockToVanilla) {
+                // Lunar lockToVanillaPosition: the vanilla sidebar slot.
+                x = unscaledW - w - 1.0f;
+                y = unscaledH / 2.0f + hudScoreboardRowCount * 9.0f / 3.0f - h;
+            }
+            hudRectX[i] = x * s;
+            hudRectY[i] = y * s;
+            hudRectW[i] = w * s;
+            hudRectH[i] = h * s;
+            hudUpdateClips(sw, sh, System.currentTimeMillis());
+            hudDrawElementBody(fr, mc, i, x, y, w, h, hudClipTop[i], hudClipBottom[i],
+                    hudClipLeft[i], hudClipRight[i]);
         } finally {
             GL11.glPopMatrix();
         }
     }
 
-    private static void hudDrawElementBody(avn fr, ave mc, int i, float x, float y, int w, int h) {
+    /**
+     * Lunar {@code ervtdafitiwape}: a panel is clipped against the screen edges and every
+     * other HUD element. Results are cached for 200 ms.
+     */
+    private static void hudUpdateClips(int sw, int sh, long now) {
+        if (!hudClipDirty && now - hudClipMillis < 200L && now >= hudClipMillis) {
+            return;
+        }
+        hudClipMillis = now;
+        hudClipDirty = false;
+        for (int a = 0; a < HUD_ELEMENT_COUNT; a++) {
+            boolean top = false;
+            boolean bottom = false;
+            boolean left = false;
+            boolean right = false;
+            float ax = hudRectX[a];
+            float ay = hudRectY[a];
+            float aw = hudRectW[a];
+            float ah = hudRectH[a];
+            if (aw > 0.0f && ah > 0.0f) {
+                if (ax < 0.0f) {
+                    left = true;
+                }
+                if (ay < 0.0f) {
+                    top = true;
+                }
+                if (ax + aw > sw) {
+                    right = true;
+                }
+                if (ay + ah > sh) {
+                    bottom = true;
+                }
+                for (int b = 0; b < HUD_ELEMENT_COUNT; b++) {
+                    if (b == a) {
+                        continue;
+                    }
+                    float bx = hudRectX[b];
+                    float by = hudRectY[b];
+                    float bw = hudRectW[b];
+                    float bh = hudRectH[b];
+                    if (bw <= 0.0f || bh <= 0.0f) {
+                        continue;
+                    }
+                    if (ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by) {
+                        if (bx <= ax) {
+                            left = true;
+                        }
+                        if (by <= ay) {
+                            top = true;
+                        }
+                        if (bx + bw >= ax + aw) {
+                            right = true;
+                        }
+                        if (by + bh >= ay + ah) {
+                            bottom = true;
+                        }
+                    }
+                }
+            }
+            hudClipTop[a] = top;
+            hudClipBottom[a] = bottom;
+            hudClipLeft[a] = left;
+            hudClipRight[a] = right;
+        }
+    }
+
+    private static void hudDrawElementBody(avn fr, ave mc, int i, float x, float y, int w, int h,
+            boolean clipTop, boolean clipBottom, boolean clipLeft, boolean clipRight) {
         boolean standardPanel = i != 18;
+        // Lunar: a fully transparent panel colour takes the unclipped path.
+        boolean opaque = (hudElementPanelColor[i] >>> 24) != 0;
+        boolean ct = opaque && clipTop;
+        boolean cb = opaque && clipBottom;
+        boolean cl = opaque && clipLeft;
+        boolean cr = opaque && clipRight;
         if (standardPanel && hudElementBackground[i]) {
-            hudRoundedRect(x, y, w, h,
-                    hudElementRounded[i] ? HUD_CORNER_RADIUS : 0.0f, hudElementPanelColor[i]);
+            hudRoundedRectClipped(x, y, w, h,
+                    hudElementRounded[i] ? HUD_CORNER_RADIUS : 0.0f, hudElementPanelColor[i],
+                    ct, cb, cl, cr);
         }
         if (standardPanel && hudElementBorder[i]) {
-            hudRoundedOutline(x, y, w, h,
+            hudRoundedOutlineClipped(x, y, w, h,
                     hudElementRounded[i] ? HUD_CORNER_RADIUS : 0.0f,
-                    HUD_BORDER_THICKNESS, hudElementBorderColor[i]);
+                    HUD_BORDER_THICKNESS, hudElementBorderColor[i], ct, cb, cl, cr);
         }
         switch (i) {
             case 3:
                 hudDrawKeystrokes(fr, x, y);
+                break;
+            case 7:
+                hudDrawPing(fr, mc, x, y, w, h);
+                break;
+            case 8:
+                hudDrawArmorStatus(fr, mc, x, y, w, h);
                 break;
             case 18:
                 hudDrawScoreboard(fr, x, y, w, h);
@@ -2060,29 +2259,90 @@ public final class OjbsHelper {
         }
     }
 
-    /** Keystrokes: 18 px boxes, 1 px gap, pressed fill 0x6FFFFFFF and black text. */
+    /**
+     * Keystrokes: Lunar's box solver. W sits one gap right of the A/S/D column start,
+     * SPACE spans the row under the middle, and the mouse pair splits the last row.
+     * Each box's fill and text colour are animated by a press float: 75 ms in, then
+     * the fade-out starts after a 75 ms delay and runs 500 ms.
+     */
     private static void hudDrawKeystrokes(avn fr, float x, float y) {
         int box = 18;
         int gap = 1;
-        boolean rounded = hudElementRounded[3];
-        hudKeyBox(fr, x + box + gap, y, box, "W", Keyboard.isKeyDown(Keyboard.KEY_W), rounded);
-        hudKeyBox(fr, x, y + box + gap, box, "A", Keyboard.isKeyDown(Keyboard.KEY_A), rounded);
-        hudKeyBox(fr, x + box + gap, y + box + gap, box, "S",
-                Keyboard.isKeyDown(Keyboard.KEY_S), rounded);
-        hudKeyBox(fr, x + (box + gap) * 2, y + box + gap, box, "D",
-                Keyboard.isKeyDown(Keyboard.KEY_D), rounded);
-        hudKeyBox(fr, x, y + (box + gap) * 2, box, "LMB", hudMouseDown(0), rounded);
-        hudKeyBox(fr, x + box + gap, y + (box + gap) * 2, box, "RMB", hudMouseDown(1), rounded);
+        long now = System.currentTimeMillis();
+        long deltaMillis = hudAnimLastMillis == 0L ? 16L : now - hudAnimLastMillis;
+        hudAnimLastMillis = now;
+        if (deltaMillis < 0L) {
+            deltaMillis = 0L;
+        } else if (deltaMillis > 100L) {
+            deltaMillis = 100L;
+        }
+        float dt = deltaMillis / 1000.0f;
+
+        float wAnim = hudKeyAnimStep(0, Keyboard.isKeyDown(Keyboard.KEY_W), now, dt);
+        float aAnim = hudKeyAnimStep(1, Keyboard.isKeyDown(Keyboard.KEY_A), now, dt);
+        float sAnim = hudKeyAnimStep(2, Keyboard.isKeyDown(Keyboard.KEY_S), now, dt);
+        float dAnim = hudKeyAnimStep(3, Keyboard.isKeyDown(Keyboard.KEY_D), now, dt);
+        float spaceAnim = hudKeyAnimStep(4, Keyboard.isKeyDown(Keyboard.KEY_SPACE), now, dt);
+        float lmbAnim = hudKeyAnimStep(5, hudMouseDown(0), now, dt);
+        float rmbAnim = hudKeyAnimStep(6, hudMouseDown(1), now, dt);
+
+        float full = box * 3 + gap * 2;
+        float half = (full - gap) / 2.0f;
+        hudKeyBox(fr, x + box + gap, y, box, box, "W", wAnim);
+        hudKeyBox(fr, x, y + box + gap, box, box, "A", aAnim);
+        hudKeyBox(fr, x + box + gap, y + box + gap, box, box, "S", sAnim);
+        hudKeyBox(fr, x + (box + gap) * 2, y + box + gap, box, box, "D", dAnim);
+        hudKeyBox(fr, x, y + (box + gap) * 2, full, box, "SPACE", spaceAnim);
+        hudKeyBox(fr, x, y + (box + gap) * 3, half, box, "LMB", lmbAnim);
+        hudKeyBox(fr, x + half + gap, y + (box + gap) * 3, half, box, "RMB", rmbAnim);
     }
 
-    private static void hudKeyBox(avn fr, float x, float y, int size, String label,
-            boolean pressed, boolean rounded) {
-        float radius = rounded ? HUD_CORNER_RADIUS : 0.0f;
-        hudRoundedRect(x, y, size, size, radius, pressed ? 0x6FFFFFFF : HUD_PANEL_COLOR);
-        hudRoundedOutline(x, y, size, size, radius, 1.0f, HUD_BORDER_COLOR);
+    /** Advances one key's press float; returns the new 0..1 value. */
+    private static float hudKeyAnimStep(int key, boolean pressed, long now, float dt) {
+        float value = hudKeyAnim[key];
+        if (pressed) {
+            value += dt / 0.075f;
+            hudKeyReleasedAt[key] = now;
+        } else if (now - hudKeyReleasedAt[key] >= 75L) {
+            value -= dt / 0.5f;
+        }
+        if (value < 0.0f) {
+            value = 0.0f;
+        } else if (value > 1.0f) {
+            value = 1.0f;
+        }
+        hudKeyAnim[key] = value;
+        return value;
+    }
+
+    private static void hudKeyBox(avn fr, float x, float y, float w, float h, String label,
+            float anim) {
+        float radius = hudElementRounded[3] ? HUD_CORNER_RADIUS : 0.0f;
+        hudRoundedRect(x, y, w, h, radius, hudLerpArgb(HUD_PANEL_COLOR, 0x6FFFFFFF, anim));
+        hudRoundedOutline(x, y, w, h, radius, 1.0f, HUD_BORDER_COLOR);
         int textW = fr.a(label);
-        hudDrawText(fr, label, x + size / 2.0f - textW / 2.0f, y + size / 2.0f - 4.0f,
-                pressed ? 0xFF000000 : -1, false, false, 40, HUD_CHROMA_WAVE, size, size);
+        hudDrawText(fr, label, x + w / 2.0f - textW / 2.0f, y + h / 2.0f - 4.0f,
+                hudLerpArgb(-1, 0xFF000000, anim), false, false, 40, HUD_CHROMA_WAVE,
+                (int) w, (int) h);
+    }
+
+    /** Channel-wise ARGB interpolation, rounded to the nearest byte. */
+    private static int hudLerpArgb(int from, int to, float t) {
+        float v = t;
+        if (!(v >= 0.0f)) {
+            v = 0.0f;
+        } else if (v > 1.0f) {
+            v = 1.0f;
+        }
+        int a = hudLerpChannel((from >>> 24) & 0xFF, (to >>> 24) & 0xFF, v);
+        int r = hudLerpChannel((from >> 16) & 0xFF, (to >> 16) & 0xFF, v);
+        int g = hudLerpChannel((from >> 8) & 0xFF, (to >> 8) & 0xFF, v);
+        int b = hudLerpChannel(from & 0xFF, to & 0xFF, v);
+        return (a << 24) | (r << 16) | (g << 8) | b;
+    }
+
+    private static int hudLerpChannel(int from, int to, float t) {
+        return (int) (from + (to - from) * t + 0.5f);
     }
 
     /** XP bar: 80 px track, level label right of it. */
@@ -2191,8 +2451,8 @@ public final class OjbsHelper {
                 break;
             }
             case 3:
-                hudElementContentWidth = 3 * 18 + 2;
-                hudElementContentHeight = 3 * 18 + 2;
+                hudElementContentWidth = 56;
+                hudElementContentHeight = 75;
                 return;
             case 4: {
                 if (player == null) {
@@ -2218,14 +2478,24 @@ public final class OjbsHelper {
                 break;
             case 7: {
                 int ping = hudPing(mc);
-                hudAddLine(ping < 0 ? "[--ms]" : "[" + ping + "ms]", hudElementTextColor[7]);
-                break;
+                String text = ping < 0 ? "[--ms]" : "[" + ping + "ms]";
+                hudAddLine(text, hudElementTextColor[7]);
+                hudElementContentWidth = HUD_PING_BARS_WIDTH + 2 + fr.a(text);
+                hudElementContentHeight = Math.max(HUD_PING_BARS_HEIGHT, fr.a);
+                return;
             }
-            case 8:
-                hudArmorLines(player);
-                break;
+            case 8: {
+                int pieces = hudArmorCount(player);
+                if (pieces <= 0) {
+                    hudElementVisible = false;
+                    return;
+                }
+                hudElementContentWidth = 20;
+                hudElementContentHeight = pieces * 18 + 2;
+                return;
+            }
             case 9:
-                hudPotionLines(player);
+                hudPotionLines(fr, player);
                 break;
             case 10: {
                 int food = 0;
@@ -2323,27 +2593,113 @@ public final class OjbsHelper {
                 ? fr.a : hudElementLineCount * fr.a + hudElementLineCount;
     }
 
-    private static void hudArmorLines(bew player) {
-        int shown = 0;
+    private static int hudArmorCount(bew player) {
+        int count = 0;
         if (player != null && player.bi != null && player.bi.b != null) {
             for (int slot = 0; slot < player.bi.b.length && slot < 4; slot++) {
-                zx stack = player.bi.b[slot];
+                if (player.bi.b[slot] != null) {
+                    count++;
+                }
+            }
+        }
+        return count;
+    }
+
+    /**
+     * Armor status: one item icon per worn piece in a column, 2 px gap, panel pad 2/3.
+     * Icons go through RenderItem's GUI paths, the same calls the vanilla inventory uses,
+     * including the durability overlay.
+     */
+    private static void hudDrawArmorStatus(avn fr, ave mc, float x, float y, int w, int h) {
+        float radius = hudElementRounded[8] ? HUD_CORNER_RADIUS : 0.0f;
+        hudRoundedRect(x, y, w, h, radius, hudElementPanelColor[8]);
+        if (hudElementBorder[8]) {
+            hudRoundedOutline(x, y, w, h, radius, HUD_BORDER_THICKNESS,
+                    hudElementBorderColor[8]);
+        }
+        if (mc.h == null || mc.h.bi == null || mc.h.bi.b == null) {
+            return;
+        }
+        bjh renderer = mc.ag();
+        if (renderer == null) {
+            return;
+        }
+        boolean prevTexture = GL11.glIsEnabled(GL11.GL_TEXTURE_2D);
+        boolean prevDepth = GL11.glIsEnabled(GL11.GL_DEPTH_TEST);
+        boolean prevLighting = GL11.glIsEnabled(GL11.GL_LIGHTING);
+        GL11.glEnable(GL11.GL_TEXTURE_2D);
+        GL11.glEnable(GL11.GL_BLEND);
+        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+        GL11.glEnable(GL11.GL_DEPTH_TEST);
+        GL11.glDisable(GL11.GL_LIGHTING);
+        try {
+            int row = 0;
+            for (int slot = 0; slot < mc.h.bi.b.length && slot < 4; slot++) {
+                zx stack = mc.h.bi.b[slot];
                 if (stack == null) {
                     continue;
                 }
-                int max = stack.j();
-                int damage = stack.h();
-                String pct = max > 0 ? ((max - damage) * 100 / max) + "%" : "?";
-                hudAddLine(hudShort(stack.q()) + " " + pct, hudElementTextColor[8]);
-                shown++;
+                int ix = (int) (x + 2.0f);
+                int iy = (int) (y + 3.0f + row * 18.0f);
+                GL11.glPushMatrix();
+                try {
+                    renderer.a(stack, ix, iy);
+                    renderer.a(fr, stack, ix, iy);
+                } finally {
+                    GL11.glPopMatrix();
+                }
+                row++;
             }
-        }
-        if (shown == 0) {
-            hudAddLine("Armor: --", hudElementTextColor[8]);
+        } finally {
+            restoreEnabled(GL11.GL_TEXTURE_2D, prevTexture);
+            restoreEnabled(GL11.GL_DEPTH_TEST, prevDepth);
+            restoreEnabled(GL11.GL_LIGHTING, prevLighting);
         }
     }
 
-    private static void hudPotionLines(bew player) {
+    /** Ping: 5-bar icon at 2x plus the bracketed millisecond text. */
+    private static void hudDrawPing(avn fr, ave mc, float x, float y, int w, int h) {
+        int ping = hudPing(mc);
+        int tier = hudPingTier(ping);
+        for (int b = 0; b < 5; b++) {
+            setColor(b < tier ? hudPingColor(ping) : 0xFF606060);
+            hudQuad(x + b * 4.0f, y + (h - HUD_PING_BARS_HEIGHT) / 2.0f, 2.0f,
+                    HUD_PING_BARS_HEIGHT);
+        }
+        String text = ping < 0 ? "[--ms]" : "[" + ping + "ms]";
+        hudDrawText(fr, text, x + HUD_PING_BARS_WIDTH + 2.0f, y + (h - fr.a) / 2.0f,
+                hudElementTextColor[7], hudElementShadow[7], hudElementChroma[7],
+                hudElementChromaSpeed[7], hudElementChromaType[7], w, h);
+    }
+
+    /** Lunar's ping tiers: 150 / 300 / 600 / 1000. */
+    private static int hudPingTier(int ping) {
+        if (ping < 0) {
+            return 0;
+        }
+        if (ping < 150) {
+            return 5;
+        }
+        if (ping < 300) {
+            return 4;
+        }
+        if (ping < 600) {
+            return 3;
+        }
+        if (ping < 1000) {
+            return 2;
+        }
+        return 1;
+    }
+
+    /** Dynamic ping colour: green at 0 ms through red at 1000 ms. */
+    private static int hudPingColor(int ping) {
+        int p = ping < 0 ? 0 : (ping > 1000 ? 1000 : ping);
+        float hue = (1.0f - p / 1000.0f) * 0.33f;
+        return hsbToRgb(hue, 1.0f, 1.0f);
+    }
+
+    private static void hudPotionLines(avn fr, bew player) {
         if (player == null) {
             return;
         }
@@ -2368,15 +2724,56 @@ public final class OjbsHelper {
             if (name == null || name.isEmpty()) {
                 name = "Effect";
             }
+            int amplifier = effect.c();
+            hudPotionSeconds[shown] = effect.b() / 20;
             StringBuilder sb = new StringBuilder(24);
             sb.append(name);
-            int amplifier = effect.c();
-            if (amplifier > 0) {
-                sb.append(' ').append(amplifier + 1);
+            if (amplifier > 0 && hudPotionMode != 1) {
+                sb.append(' ').append(hudRoman(amplifier + 1));
             }
-            sb.append(' ').append(hudDuration(effect.b() / 20));
+            if (hudPotionMode != 2) {
+                sb.append(' ').append(hudDuration(hudPotionSeconds[shown]));
+            }
             hudAddLine(sb.toString(), hudElementTextColor[9]);
             shown++;
+        }
+        if (hudPotionMode == 2 && shown > 0) {
+            // Vanilla style: duration in a right-hand column, aligned in pixels.
+            int column = 0;
+            for (int i = 0; i < shown; i++) {
+                int lineWidth = fr.a(hudElementLines[i]);
+                if (lineWidth > column) {
+                    column = lineWidth;
+                }
+            }
+            column += 2;
+            for (int i = 0; i < shown; i++) {
+                StringBuilder sb = new StringBuilder(hudElementLines[i]);
+                int guard = 0;
+                while (fr.a(sb.toString()) < column && guard < 64) {
+                    sb.append(' ');
+                    guard++;
+                }
+                sb.append(hudDuration(hudPotionSeconds[i]));
+                hudElementLines[i] = sb.toString();
+            }
+        }
+    }
+
+    /** Roman numerals for potion amplifiers, capped at X. */
+    private static String hudRoman(int value) {
+        switch (value) {
+            case 1: return "I";
+            case 2: return "II";
+            case 3: return "III";
+            case 4: return "IV";
+            case 5: return "V";
+            case 6: return "VI";
+            case 7: return "VII";
+            case 8: return "VIII";
+            case 9: return "IX";
+            case 10: return "X";
+            default: return Integer.toString(value);
         }
     }
 
@@ -2421,17 +2818,18 @@ public final class OjbsHelper {
     }
 
     private static String hudReachText(ave mc, bew player) {
-        pk target = mc.i;
-        if (player == null || target == null) {
+        if (player == null || !hudHasAttack) {
             return "Reach: --";
         }
-        double dx = target.s - player.s;
-        double dy = (target.t + target.aS()) - (player.t + player.aS());
-        double dz = target.u - player.u;
-        double distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
-        // Only a target actually within arm's length is a reach reading, not a memory.
-        if (distance > 6.0) {
+        long age = System.currentTimeMillis() - hudLastAttackMillis;
+        // Lunar shows a hit for four ticks (200 ms) and then drops it.
+        if (age < 0L || age > 200L) {
             return "Reach: --";
+        }
+        double range = 4.5;
+        double distance = hudLastAttackDistance;
+        if (distance > range) {
+            distance = range;
         }
         return "Reach: " + hudFixed(distance);
     }
@@ -2600,7 +2998,7 @@ public final class OjbsHelper {
         }
     }
 
-    private static void hudPollClicks() {
+    private static void hudPollClicks(ave mc) {
         try {
             long now = System.currentTimeMillis();
             boolean left = Mouse.isButtonDown(0);
@@ -2608,6 +3006,7 @@ public final class OjbsHelper {
             if (left && !hudLastLeftDown) {
                 hudLeftClicks[hudLeftClickHead % HUD_CLICK_RING] = now;
                 hudLeftClickHead++;
+                hudRecordAttack(mc, now);
             }
             if (right && !hudLastRightDown) {
                 hudRightClicks[hudRightClickHead % HUD_CLICK_RING] = now;
@@ -2618,6 +3017,25 @@ public final class OjbsHelper {
         } catch (Throwable ignored) {
             // No mouse on this thread: CPS stays at zero.
         }
+    }
+
+    /**
+     * Lunar's REACH_DISPLAY keeps the last landed attack, not the current pointed entity.
+     * The click edge is the only attack signal this file can see, so the hit is sampled
+     * there and shown for four ticks.
+     */
+    private static void hudRecordAttack(ave mc, long now) {
+        if (mc == null || mc.h == null || mc.i == null) {
+            return;
+        }
+        bew player = mc.h;
+        pk target = mc.i;
+        double dx = target.s - player.s;
+        double dy = (target.t + target.aS()) - (player.t + player.aS());
+        double dz = target.u - player.u;
+        hudLastAttackDistance = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        hudLastAttackMillis = now;
+        hudHasAttack = true;
     }
 
     private static int hudClicksPerSecond(long[] ring, int head, long now) {
@@ -2761,6 +3179,16 @@ public final class OjbsHelper {
      * discs, each a 4-segment cos/sin arc. Radius 0 draws a plain quad.
      */
     private static void hudRoundedRect(float x, float y, float w, float h, float radius, int argb) {
+        hudRoundedRectClipped(x, y, w, h, radius, argb, false, false, false, false);
+    }
+
+    /**
+     * Rounded rect with Lunar's occlusion clip flags: a clipped side loses its corner
+     * rounding (the corner is hidden behind another element), and clipped corners emit no
+     * quarter disc. Shape is exactly the three rects + four discs from research/56 §1.5.
+     */
+    private static void hudRoundedRectClipped(float x, float y, float w, float h, float radius,
+            int argb, boolean clipTop, boolean clipBottom, boolean clipLeft, boolean clipRight) {
         if (w <= 0.0f || h <= 0.0f) {
             return;
         }
@@ -2776,13 +3204,25 @@ public final class OjbsHelper {
             hudQuad(x, y, w, h);
             return;
         }
-        hudQuad(x + r, y, w - r * 2.0f, r);
-        hudQuad(x, y + r, w, h - r * 2.0f);
-        hudQuad(x + r, y + h - r, w - r * 2.0f, r);
-        hudQuarterDisc(x + r, y + r, r, -1, -1);
-        hudQuarterDisc(x + w - r, y + r, r, 1, -1);
-        hudQuarterDisc(x + w - r, y + h - r, r, 1, 1);
-        hudQuarterDisc(x + r, y + h - r, r, -1, 1);
+        float top = clipTop ? r : 0.0f;
+        float bottom = clipBottom ? r : 0.0f;
+        float left = clipLeft ? r : 0.0f;
+        float right = clipRight ? r : 0.0f;
+        hudQuad(x + left, y, w - left - right, top);
+        hudQuad(x, y + top, w, h - top - bottom);
+        hudQuad(x + left, y + h - bottom, w - left - right, bottom);
+        if (!clipTop && !clipLeft) {
+            hudQuarterDisc(x + r, y + r, r, -1, -1);
+        }
+        if (!clipTop && !clipRight) {
+            hudQuarterDisc(x + w - r, y + r, r, 1, -1);
+        }
+        if (!clipBottom && !clipRight) {
+            hudQuarterDisc(x + w - r, y + h - r, r, 1, 1);
+        }
+        if (!clipBottom && !clipLeft) {
+            hudQuarterDisc(x + r, y + h - r, r, -1, 1);
+        }
     }
 
     /** Four triangles sweeping {@code k * PI/8}, k = 0..4, the corner arc table. */
@@ -2800,9 +3240,21 @@ public final class OjbsHelper {
         }
     }
 
-    /** Rounded outline over the same path as {@link #hudRoundedRect}, as a line loop. */
+    /** Rounded outline: edge quads plus four corner annulus sectors (exact stroke fill). */
     private static void hudRoundedOutline(float x, float y, float w, float h, float radius,
             float thickness, int argb) {
+        hudRoundedOutlineClipped(x, y, w, h, radius, thickness, argb,
+                false, false, false, false);
+    }
+
+    /**
+     * Lunar {@code guqxwzteavxnzn#xnktffnoeosaid}: the border is the same rounded path
+     * filled at {@code thickness} - four edge strips plus a 4-segment annulus sector per
+     * unclipped corner. Clipped sides and corners are skipped.
+     */
+    private static void hudRoundedOutlineClipped(float x, float y, float w, float h,
+            float radius, float thickness, int argb,
+            boolean clipTop, boolean clipBottom, boolean clipLeft, boolean clipRight) {
         if (w <= 0.0f || h <= 0.0f) {
             return;
         }
@@ -2816,38 +3268,58 @@ public final class OjbsHelper {
         if (r < 0.0f) {
             r = 0.0f;
         }
+        float t = thickness > 0.0f ? thickness : HUD_BORDER_THICKNESS;
+        if (t > r && r > 0.0f) {
+            t = r;
+        }
         setColor(argb);
-        GL11.glLineWidth(thickness > 0.0f ? thickness : HUD_BORDER_THICKNESS);
-        GL11.glBegin(GL11.GL_LINE_LOOP);
+        if (!clipTop) {
+            hudQuad(x + r, y, w - r * 2.0f, t);
+        }
+        if (!clipBottom) {
+            hudQuad(x + r, y + h - t, w - r * 2.0f, t);
+        }
+        if (!clipLeft) {
+            hudQuad(x, y + r, t, h - r * 2.0f);
+        }
+        if (!clipRight) {
+            hudQuad(x + w - t, y + r, t, h - r * 2.0f);
+        }
+        if (r <= 0.0f) {
+            return;
+        }
+        if (!clipTop && !clipLeft) {
+            hudCornerStroke(x + r, y + r, r, t, -1, -1);
+        }
+        if (!clipTop && !clipRight) {
+            hudCornerStroke(x + w - r, y + r, r, t, 1, -1);
+        }
+        if (!clipBottom && !clipRight) {
+            hudCornerStroke(x + w - r, y + h - r, r, t, 1, 1);
+        }
+        if (!clipBottom && !clipLeft) {
+            hudCornerStroke(x + r, y + h - r, r, t, -1, 1);
+        }
+    }
+
+    /** One corner of the stroke: a triangle strip between the outer and inner arc. */
+    private static void hudCornerStroke(float cx, float cy, float r, float thickness,
+            int sx, int sy) {
+        float inner = r - thickness;
+        if (inner < 0.0f) {
+            inner = 0.0f;
+        }
+        GL11.glBegin(GL11.GL_TRIANGLE_STRIP);
         try {
-            GL11.glVertex2f(x + r, y);
-            GL11.glVertex2f(x + w - r, y);
-            for (int k = 1; k <= 4; k++) {
-                double a = k * Math.PI / 8.0;
-                GL11.glVertex2f(x + w - r + r * (float) Math.sin(a),
-                        y + r - r * (float) Math.cos(a));
-            }
-            GL11.glVertex2f(x + w, y + h - r);
-            for (int k = 1; k <= 4; k++) {
-                double a = k * Math.PI / 8.0;
-                GL11.glVertex2f(x + w - r + r * (float) Math.cos(a),
-                        y + h - r + r * (float) Math.sin(a));
-            }
-            GL11.glVertex2f(x + r, y + h);
-            for (int k = 1; k <= 4; k++) {
-                double a = k * Math.PI / 8.0;
-                GL11.glVertex2f(x + r - r * (float) Math.sin(a),
-                        y + h - r + r * (float) Math.cos(a));
-            }
-            GL11.glVertex2f(x, y + r);
-            for (int k = 1; k <= 4; k++) {
-                double a = k * Math.PI / 8.0;
-                GL11.glVertex2f(x + r - r * (float) Math.cos(a),
-                        y + r - r * (float) Math.sin(a));
+            for (int k = 0; k <= 4; k++) {
+                double angle = k * Math.PI / 8.0;
+                float cos = (float) Math.cos(angle);
+                float sin = (float) Math.sin(angle);
+                GL11.glVertex2f(cx + sx * r * cos, cy + sy * r * sin);
+                GL11.glVertex2f(cx + sx * inner * cos, cy + sy * inner * sin);
             }
         } finally {
             GL11.glEnd();
-            GL11.glLineWidth(1.0f);
         }
     }
 
@@ -2874,7 +3346,7 @@ public final class OjbsHelper {
 
             frameCount++;
             updateFps();
-            hudPollClicks();
+            hudPollClicks(mc);
 
             // RSHIFT rising edge opens the menu when no screen is open. The held flag stays
             // true until the key is released, so closing the menu with the key still down
