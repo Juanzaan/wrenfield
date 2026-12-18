@@ -36,6 +36,10 @@
 //!                               hook every ~100 ms; enables the tick hook automatically
 //!   apollo=<file>               write the live Apollo server-waypoint snapshot (JSON, atomic)
 //!                               whenever a `lunar:apollo` message changes it
+//!   apollo-state=<file>         write the bounded Apollo module state (beams, borders,
+//!                               cooldowns, notifications, titles, team members, staff mods,
+//!                               configurable settings) as a JSON snapshot whenever it changes
+//!                               (atomic, background writer, flushed on unload); default off
 //!   register=off                disable the Apollo `REGISTER` + `PlayerHandshakeMessage` sent on
 //!                               join (outbound `MC|Brand` / server `REGISTER`) (default on)
 //!
@@ -69,12 +73,13 @@
 //!   addWorldAttachment` before drawing the frame.
 
 mod apollo_client;
+mod apollo_modules;
 mod appearance_display;
 mod hooks;
 mod render;
 mod render_scene;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::CStr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -82,6 +87,7 @@ use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
+use apollo_modules::{ApolloModuleSnapshot, ApolloModuleState};
 use appearance_display::{derive_display, AppearanceDisplayState};
 use hooks::{HookFlags, HookKind, HookState};
 use render_scene::{RenderSceneState, TextureCache};
@@ -95,6 +101,10 @@ use ojbs_core::waypoints::{Location, WaypointStore};
 const APPEARANCE_TICK_INTERVAL: u64 = 20;
 /// Cap on nearby player UUIDs collected per refresh (plus the local player).
 const MAX_APPEARANCE_NEARBY_PLAYERS: usize = 32;
+/// Cap on distinct unsupported Apollo type names remembered for once-per-type logging.
+const MAX_LOGGED_UNSUPPORTED_TYPES: usize = 64;
+/// Longest unsupported type name kept (and logged); the wire field is server-controlled.
+const MAX_UNSUPPORTED_TYPE_NAME: usize = 256;
 
 const DEFAULT_INSPECT: &[&str] = &["net/minecraft/", "com/moonsworth/"];
 
@@ -113,6 +123,7 @@ struct Config {
     dimension: i32,
     state: Option<PathBuf>,
     apollo: Option<PathBuf>,
+    apollo_state: Option<PathBuf>,
     apollo_register: bool,
     cosmetics: bool,
     appearance: Option<PathBuf>,
@@ -135,6 +146,7 @@ impl Default for Config {
             dimension: 0,
             state: None,
             apollo: None,
+            apollo_state: None,
             apollo_register: true,
             cosmetics: false,
             appearance: None,
@@ -205,6 +217,11 @@ fn parse_config(options: &str) -> Config {
             "apollo" => {
                 if !value.is_empty() {
                     config.apollo = Some(PathBuf::from(value));
+                }
+            }
+            "apollo-state" => {
+                if !value.is_empty() {
+                    config.apollo_state = Some(PathBuf::from(value));
                 }
             }
             "register" => {
@@ -508,6 +525,60 @@ fn spawn_apollo_worker(path: PathBuf) -> ApolloSink {
     }
 }
 
+/// A snapshot job for the Apollo module-state writer thread.
+enum ApolloStateJob {
+    Snapshot(ApolloModuleSnapshot),
+    Stop(mpsc::Sender<()>),
+}
+
+struct ApolloStateSink {
+    tx: SyncSender<ApolloStateJob>,
+    worker: Option<std::thread::JoinHandle<()>>,
+}
+
+/// Spawn the background Apollo module-state writer. Plugin breakpoints only enqueue; the JSON
+/// serialization and atomic rename happen here so the game thread never blocks on disk.
+fn spawn_apollo_state_worker(path: PathBuf) -> ApolloStateSink {
+    let (tx, rx) = mpsc::sync_channel::<ApolloStateJob>(1);
+    let spawned = std::thread::Builder::new()
+        .name("ojbs-apollo-state".to_string())
+        .spawn(move || {
+            let mut last_error_logged = 0u32;
+            while let Ok(job) = rx.recv() {
+                match job {
+                    ApolloStateJob::Snapshot(snapshot) => {
+                        if let Err(e) = snapshot.save(&path) {
+                            // A queued snapshot is superseded by the next one; throttle logs.
+                            last_error_logged += 1;
+                            if last_error_logged == 1 || last_error_logged % 100 == 0 {
+                                eprintln!(
+                                    "[ojbs-agent] apollo-state write failed ({}): {e}",
+                                    path.display()
+                                );
+                            }
+                        } else {
+                            last_error_logged = 0;
+                        }
+                    }
+                    ApolloStateJob::Stop(ack) => {
+                        let _ = ack.send(());
+                        break;
+                    }
+                }
+            }
+        });
+    match spawned {
+        Ok(worker) => ApolloStateSink {
+            tx,
+            worker: Some(worker),
+        },
+        Err(e) => {
+            eprintln!("[ojbs-agent] apollo-state worker failed to start: {e}");
+            ApolloStateSink { tx, worker: None }
+        }
+    }
+}
+
 /// A cosmetics refresh job for the background appearance worker.
 enum CosmeticJob {
     /// Refresh the appearance cache/snapshot for these UUIDs (local player first).
@@ -651,6 +722,13 @@ pub struct OjbsAgent {
     /// Live server-provided waypoints decoded from the `lunar:apollo` plugin channel.
     apollo_waypoints: Mutex<ApolloWaypoints>,
     apollo_sink: Mutex<Option<ApolloSink>>,
+    /// Bounded module state (beams, borders, cooldowns, notifications, titles, team, staff
+    /// mods, configurable settings) decoded from the Apollo channels.
+    apollo_modules: ApolloModuleState,
+    apollo_state_sink: Mutex<Option<ApolloStateSink>>,
+    /// Unsupported Apollo message types already logged, bounded so a hostile server cannot
+    /// grow it (see `MAX_LOGGED_UNSUPPORTED_TYPES`).
+    apollo_unsupported: Mutex<HashSet<String>>,
     /// Packet class -> is `im` (C17PacketCustomPayload), so the generic outbound breakpoint
     /// does not pay a `GetClassSignature` JVMTI call for every packet.
     payload_out_classes: Mutex<HashMap<usize, bool>>,
@@ -682,6 +760,9 @@ impl Default for OjbsAgent {
             cosmetic_sink: Mutex::new(None),
             apollo_waypoints: Mutex::new(ApolloWaypoints::new()),
             apollo_sink: Mutex::new(None),
+            apollo_modules: ApolloModuleState::new(),
+            apollo_state_sink: Mutex::new(None),
+            apollo_unsupported: Mutex::new(HashSet::new()),
             payload_out_classes: Mutex::new(HashMap::new()),
             apollo_handshake_sent: AtomicBool::new(false),
             apollo_send_failure_logged: AtomicBool::new(false),
@@ -922,14 +1003,23 @@ impl OjbsAgent {
             eprintln!("[ojbs-agent] payload-in #{count} channel={channel} bytes={len_text}");
             if is_apollo {
                 match bytes {
-                    Some(bytes) => match apollo::decode_any(&bytes) {
+                    Some(bytes) => match apollo::decode_any_ext(&bytes) {
                         Ok(message) => {
-                            eprintln!(
-                                "[ojbs-agent] apollo-in {} ({})",
-                                message.summary(),
-                                message.type_name()
-                            );
-                            self.apply_apollo(&message);
+                            // Unsupported types log once each; handled messages log every
+                            // time (waypoints keep their old per-message behavior).
+                            if message.is_unsupported() {
+                                let name = bounded_type_name(message.type_name());
+                                if self.should_log_unsupported(name) {
+                                    eprintln!("[ojbs-agent] apollo-in unsupported type={name}");
+                                }
+                            } else {
+                                eprintln!(
+                                    "[ojbs-agent] apollo-in {} ({})",
+                                    message.summary(),
+                                    message.type_name()
+                                );
+                            }
+                            self.apply_apollo_ext(&message);
                         }
                         Err(e) => eprintln!(
                             "[ojbs-agent] apollo decode failed ({} bytes): {e}",
@@ -940,13 +1030,29 @@ impl OjbsAgent {
                 }
             } else if is_apollo_json {
                 match &bytes {
-                    Some(raw) => {
-                        let ty = apollo_client::json_type(raw);
-                        eprintln!(
-                            "[ojbs-agent] payload-in #{count} apollo-json type={}",
-                            ty.as_deref().unwrap_or("<missing>")
-                        );
-                    }
+                    Some(raw) => match apollo_client::json_message(raw) {
+                        Ok(message) => {
+                            if message.is_unsupported() {
+                                let name = bounded_type_name(message.type_name());
+                                if self.should_log_unsupported(name) {
+                                    eprintln!(
+                                        "[ojbs-agent] payload-in #{count} apollo-json unsupported type={name}"
+                                    );
+                                }
+                            } else {
+                                eprintln!(
+                                    "[ojbs-agent] payload-in #{count} apollo-json type={}",
+                                    message.type_name()
+                                );
+                            }
+                            self.apply_apollo_ext(&message.message);
+                        }
+                        Err(e) => eprintln!(
+                            "[ojbs-agent] payload-in #{count} apollo-json decode failed ({} bytes, type={}): {e}",
+                            raw.len(),
+                            apollo_client::json_type(raw).as_deref().unwrap_or("<missing>")
+                        ),
+                    },
                     None => eprintln!(
                         "[ojbs-agent] payload-in #{count} apollo-json unreadable (bytes={len_text})"
                     ),
@@ -1013,6 +1119,89 @@ impl OjbsAgent {
             Err(mpsc::TrySendError::Disconnected(_)) => {
                 eprintln!("[ojbs-agent] apollo writer stopped; snapshot not written");
             }
+        }
+    }
+
+    /// Apply a decoded extended Apollo message: waypoint variants keep feeding the existing
+    /// waypoint state machine, every module message updates [`ApolloModuleState`]. The module
+    /// snapshot is queued for the background writer when `apollo-state=<file>` is configured.
+    fn apply_apollo_ext(&self, message: &apollo::ApolloAnyMessage) {
+        if let Some(waypoint) = message.as_waypoint() {
+            self.apply_apollo(waypoint);
+        }
+        if self.apollo_modules.apply(message) {
+            self.queue_apollo_state();
+        }
+    }
+
+    /// True exactly once per unsupported type name (bounded set, no log spam).
+    fn should_log_unsupported(&self, type_name: &str) -> bool {
+        let type_name = bounded_type_name(type_name);
+        let Ok(mut seen) = self.apollo_unsupported.lock() else {
+            return false;
+        };
+        if seen.contains(type_name) {
+            return false;
+        }
+        if seen.len() >= MAX_LOGGED_UNSUPPORTED_TYPES {
+            return false;
+        }
+        seen.insert(type_name.to_string());
+        true
+    }
+
+    /// Hand the current module-state snapshot to the background writer, spawning it on first
+    /// use. The state lock is released before the sink is touched.
+    fn queue_apollo_state(&self) {
+        let Some(path) = self.config().apollo_state.clone() else {
+            return;
+        };
+        let snapshot = self.apollo_modules.snapshot();
+        let Ok(mut guard) = self.apollo_state_sink.lock() else {
+            return;
+        };
+        if guard.is_none() {
+            *guard = Some(spawn_apollo_state_worker(path));
+        }
+        let Some(sink) = guard.as_ref() else {
+            return;
+        };
+        match sink.tx.try_send(ApolloStateJob::Snapshot(snapshot)) {
+            Ok(()) => {}
+            // The queued snapshot is superseded by the next change; the final state is
+            // flushed on unload.
+            Err(mpsc::TrySendError::Full(_)) => {}
+            Err(mpsc::TrySendError::Disconnected(_)) => {
+                eprintln!("[ojbs-agent] apollo-state writer stopped; snapshot not written");
+            }
+        }
+    }
+
+    /// Persist the final module state, then stop and join the writer.
+    fn flush_apollo_state(&self) {
+        let sink = self
+            .apollo_state_sink
+            .lock()
+            .ok()
+            .and_then(|mut guard| guard.take());
+        let Some(sink) = sink else {
+            return;
+        };
+        // Ensure the latest state is the last snapshot the worker sees.
+        if self.config().apollo_state.is_some() {
+            let _ = sink
+                .tx
+                .send(ApolloStateJob::Snapshot(self.apollo_modules.snapshot()));
+        }
+        let (ack_tx, ack_rx) = mpsc::channel();
+        let sent = sink.tx.send(ApolloStateJob::Stop(ack_tx)).is_ok();
+        let stopped = sent && ack_rx.recv_timeout(Duration::from_secs(2)).is_ok();
+        if stopped {
+            if let Some(worker) = sink.worker {
+                let _ = worker.join();
+            }
+        } else {
+            eprintln!("[ojbs-agent] apollo-state flush timed out; leaving the writer to finish");
         }
     }
 
@@ -1742,6 +1931,16 @@ unsafe fn read_game_state(
                 if let Some(f) = jni.get_field_id_cstr(pcls, c"u", c"D") {
                     state.z = jni.get_double_field(player, f);
                 }
+                // Velocity (`Entity.motionX/Y/Z` = `pk.v/w/x`, blocks per tick).
+                if let Some(f) = jni.get_field_id_cstr(pcls, c"v", c"D") {
+                    state.motion_x = jni.get_double_field(player, f);
+                }
+                if let Some(f) = jni.get_field_id_cstr(pcls, c"w", c"D") {
+                    state.motion_y = jni.get_double_field(player, f);
+                }
+                if let Some(f) = jni.get_field_id_cstr(pcls, c"x", c"D") {
+                    state.motion_z = jni.get_double_field(player, f);
+                }
                 if let Some(f) = jni.get_field_id_cstr(pcls, c"y", c"F") {
                     state.yaw = jni.get_float_field(player, f);
                 }
@@ -1768,6 +1967,31 @@ unsafe fn read_game_state(
                 // Armor: fraction of non-empty armor slots (`wn.bY()F`).
                 if let Some(mid) = jni.get_method_id_cstr(pcls, c"bY", c"()F") {
                     state.armor = jni.call_float_method(player, mid, &[]);
+                }
+                clear_exc(jni);
+
+                // Held item (`wn.bZ()Lzx;` = getCurrentEquippedItem): display name `zx.q()`,
+                // stack size `zx.b`.
+                if let Some(mid) = jni.get_method_id_cstr(pcls, c"bZ", c"()Lzx;") {
+                    let stack = jni.call_object_method(player, mid, &[]);
+                    clear_exc(jni);
+                    if !stack.is_null() {
+                        let scls = jni.get_object_class(stack);
+                        if let Some(g) = jni.get_method_id_cstr(scls, c"q", c"()Ljava/lang/String;") {
+                            let name = jni.call_object_method(stack, g, &[]);
+                            clear_exc(jni);
+                            if !name.is_null() {
+                                state.held_item = jni.get_string_lossy(name).unwrap_or_default();
+                                jni.delete_local_ref(name);
+                            }
+                        }
+                        if let Some(f) = jni.get_field_id_cstr(scls, c"b", c"I") {
+                            state.held_count = jni.get_int_field(stack, f);
+                        }
+                        clear_exc(jni);
+                        jni.delete_local_ref(scls);
+                        jni.delete_local_ref(stack);
+                    }
                 }
                 clear_exc(jni);
 
@@ -1894,6 +2118,209 @@ unsafe fn read_game_state(
                     }
                 }
                 clear_exc(jni);
+
+                // Scoreboard sidebar (`World.getScoreboard()` = `adm.Z()Lauo;`, display slot 1,
+                // objective title `auk.d()`, scores `auo.i(auk)` collection of `aum` with
+                // player name `aum.e()`). Bounded to the HUD caps.
+                if let Some(wf) = jni.get_field_id_cstr(mc_cls, c"f", c"Lbdb;") {
+                    let world = jni.get_object_field(minecraft, wf);
+                    clear_exc(jni);
+                    if !world.is_null() {
+                        let wcls = jni.get_object_class(world);
+                        if let Some(mid) = jni.get_method_id_cstr(wcls, c"Z", c"()Lauo;") {
+                            let board = jni.call_object_method(world, mid, &[]);
+                            clear_exc(jni);
+                            if !board.is_null() {
+                                let bcls = jni.get_object_class(board);
+                                if let Some(mid) = jni.get_method_id_cstr(bcls, c"a", c"(I)Lauk;") {
+                                    let objective =
+                                        jni.call_object_method(board, mid, &[jni::jvalue { i: 1 }]);
+                                    clear_exc(jni);
+                                    if !objective.is_null() {
+                                        let ocls = jni.get_object_class(objective);
+                                        if let Some(g) =
+                                            jni.get_method_id_cstr(ocls, c"d", c"()Ljava/lang/String;")
+                                        {
+                                            let title = jni.call_object_method(objective, g, &[]);
+                                            clear_exc(jni);
+                                            if !title.is_null() {
+                                                state.sidebar_title =
+                                                    jni.get_string_lossy(title).unwrap_or_default();
+                                                jni.delete_local_ref(title);
+                                            }
+                                        }
+                                        if let Some(g) = jni.get_method_id_cstr(
+                                            bcls,
+                                            c"i",
+                                            c"(Lauk;)Ljava/util/Collection;",
+                                        ) {
+                                            let scores = jni.call_object_method(
+                                                board,
+                                                g,
+                                                &[jni::jvalue { l: objective }],
+                                            );
+                                            clear_exc(jni);
+                                            if !scores.is_null() {
+                                                let scls = jni.get_object_class(scores);
+                                                if let Some(tmid) = jni.get_method_id_cstr(
+                                                    scls,
+                                                    c"toArray",
+                                                    c"()[Ljava/lang/Object;",
+                                                ) {
+                                                    let array = jni
+                                                        .call_object_method(scores, tmid, &[]);
+                                                    clear_exc(jni);
+                                                    if !array.is_null() {
+                                                        let len = jni
+                                                            .get_array_length(array as jni::jarray)
+                                                            .clamp(
+                                                                0,
+                                                                ojbs_core::game_state::MAX_SIDEBAR_LINES
+                                                                    as i32,
+                                                            );
+                                                        for i in 0..len {
+                                                            let entry = jni
+                                                                .get_object_array_element(
+                                                                    array as jni::jobjectArray,
+                                                                    i,
+                                                                );
+                                                            if entry.is_null() {
+                                                                continue;
+                                                            }
+                                                            let ecls =
+                                                                jni.get_object_class(entry);
+                                                            if let Some(g) = jni.get_method_id_cstr(
+                                                                ecls,
+                                                                c"e",
+                                                                c"()Ljava/lang/String;",
+                                                            ) {
+                                                                let name = jni.call_object_method(
+                                                                    entry, g, &[],
+                                                                );
+                                                                clear_exc(jni);
+                                                                if !name.is_null() {
+                                                                    state.sidebar_lines.push(
+                                                                        jni.get_string_lossy(name)
+                                                                            .unwrap_or_default(),
+                                                                    );
+                                                                    jni.delete_local_ref(name);
+                                                                }
+                                                            }
+                                                            clear_exc(jni);
+                                                            jni.delete_local_ref(ecls);
+                                                            jni.delete_local_ref(entry);
+                                                        }
+                                                        jni.delete_local_ref(array);
+                                                    }
+                                                }
+                                                clear_exc(jni);
+                                                jni.delete_local_ref(scls);
+                                                jni.delete_local_ref(scores);
+                                            }
+                                        }
+                                        clear_exc(jni);
+                                        jni.delete_local_ref(ocls);
+                                        jni.delete_local_ref(objective);
+                                    }
+                                }
+                                clear_exc(jni);
+                                jni.delete_local_ref(bcls);
+                                jni.delete_local_ref(board);
+                            }
+                        }
+                        clear_exc(jni);
+                        jni.delete_local_ref(wcls);
+                        jni.delete_local_ref(world);
+                    }
+                }
+                clear_exc(jni);
+
+                // Tab-list players (`Minecraft.getNetHandler()` = `ave.u()Lbcy;`, then
+                // `bcy.d()` Collection of `bdc`; each `bdc.a()` GameProfile, `getName()`).
+                if let Some(mid) = jni.get_method_id_cstr(mc_cls, c"u", c"()Lbcy;") {
+                    let handler = jni.call_object_method(minecraft, mid, &[]);
+                    clear_exc(jni);
+                    if !handler.is_null() {
+                        let hcls = jni.get_object_class(handler);
+                        if let Some(g) =
+                            jni.get_method_id_cstr(hcls, c"d", c"()Ljava/util/Collection;")
+                        {
+                            let infos = jni.call_object_method(handler, g, &[]);
+                            clear_exc(jni);
+                            if !infos.is_null() {
+                                let icls = jni.get_object_class(infos);
+                                if let Some(tmid) = jni.get_method_id_cstr(
+                                    icls,
+                                    c"toArray",
+                                    c"()[Ljava/lang/Object;",
+                                ) {
+                                    let array = jni.call_object_method(infos, tmid, &[]);
+                                    clear_exc(jni);
+                                    if !array.is_null() {
+                                        let len = jni
+                                            .get_array_length(array as jni::jarray)
+                                            .clamp(
+                                                0,
+                                                ojbs_core::game_state::MAX_TAB_PLAYERS as i32,
+                                            );
+                                        for i in 0..len {
+                                            let info = jni.get_object_array_element(
+                                                array as jni::jobjectArray,
+                                                i,
+                                            );
+                                            if info.is_null() {
+                                                continue;
+                                            }
+                                            let ncls = jni.get_object_class(info);
+                                            if let Some(g) = jni.get_method_id_cstr(
+                                                ncls,
+                                                c"a",
+                                                c"()Lcom/mojang/authlib/GameProfile;",
+                                            ) {
+                                                let profile = jni.call_object_method(info, g, &[]);
+                                                clear_exc(jni);
+                                                if !profile.is_null() {
+                                                    let pcls = jni.get_object_class(profile);
+                                                    if let Some(nm) = jni.get_method_id_cstr(
+                                                        pcls,
+                                                        c"getName",
+                                                        c"()Ljava/lang/String;",
+                                                    ) {
+                                                        let name = jni.call_object_method(
+                                                            profile, nm, &[],
+                                                        );
+                                                        clear_exc(jni);
+                                                        if !name.is_null() {
+                                                            state.tab_players.push(
+                                                                jni.get_string_lossy(name)
+                                                                    .unwrap_or_default(),
+                                                            );
+                                                            jni.delete_local_ref(name);
+                                                        }
+                                                    }
+                                                    clear_exc(jni);
+                                                    jni.delete_local_ref(pcls);
+                                                    jni.delete_local_ref(profile);
+                                                }
+                                            }
+                                            clear_exc(jni);
+                                            jni.delete_local_ref(ncls);
+                                            jni.delete_local_ref(info);
+                                        }
+                                        jni.delete_local_ref(array);
+                                    }
+                                }
+                                clear_exc(jni);
+                                jni.delete_local_ref(icls);
+                                jni.delete_local_ref(infos);
+                            }
+                        }
+                        clear_exc(jni);
+                        jni.delete_local_ref(hcls);
+                        jni.delete_local_ref(handler);
+                    }
+                }
+                clear_exc(jni);
                 jni.delete_local_ref(pcls);
                 jni.delete_local_ref(player);
             }
@@ -1961,6 +2388,18 @@ fn short_name(text: &str) -> &str {
 
 fn coords_label(c: hooks::Coords) -> String {
     c.label()
+}
+
+/// Truncate a server-controlled type name for the bounded unsupported-type log set.
+fn bounded_type_name(name: &str) -> &str {
+    if name.len() <= MAX_UNSUPPORTED_TYPE_NAME {
+        return name;
+    }
+    let mut end = MAX_UNSUPPORTED_TYPE_NAME;
+    while end > 0 && !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    &name[..end]
 }
 
 /// Call a no-argument method returning `String` on `obj` and convert the result.
@@ -2253,13 +2692,15 @@ impl Agent for OjbsAgent {
             eprintln!("[ojbs-agent] {warning}");
         }
         eprintln!(
-            "[ojbs-agent] load inspect={:?} show={:?} log_classes={} log_methods={} dump={:?} hooks={:?} cosmetics={} appearance={:?} appearance_cache={:?}",
+            "[ojbs-agent] load inspect={:?} show={:?} log_classes={} log_methods={} dump={:?} hooks={:?} apollo={:?} apollo_state={:?} cosmetics={} appearance={:?} appearance_cache={:?}",
             config.inspect,
             config.show,
             config.log_classes,
             config.log_methods,
             config.dump.as_ref().map(|p| p.display().to_string()),
             config.hooks,
+            config.apollo.as_ref().map(|p| p.display().to_string()),
+            config.apollo_state.as_ref().map(|p| p.display().to_string()),
             config.cosmetics,
             config.appearance.as_ref().map(|p| p.display().to_string()),
             config.appearance_cache.as_ref().map(|p| p.display().to_string()),
@@ -2478,6 +2919,7 @@ impl Agent for OjbsAgent {
         self.flush_waypoints();
         self.flush_state();
         self.flush_apollo();
+        self.flush_apollo_state();
         self.flush_cosmetics();
         eprintln!("[ojbs-agent] unloaded");
     }
@@ -2579,6 +3021,92 @@ mod tests {
         assert_eq!(parse_config("register=true").apollo_register, true);
         assert_eq!(parse_config("apollo=").apollo, None);
         assert_eq!(parse_config("").apollo, None);
+        assert_eq!(
+            parse_config("apollo-state=C:/tmp/apollo-state.json").apollo_state,
+            Some(PathBuf::from("C:/tmp/apollo-state.json"))
+        );
+        assert_eq!(parse_config("apollo-state=").apollo_state, None);
+        assert_eq!(parse_config("").apollo_state, None, "module snapshot is off by default");
+    }
+
+    #[test]
+    fn apply_apollo_ext_feeds_waypoints_and_modules() {
+        let agent = OjbsAgent::default();
+        let waypoint = apollo::ApolloAnyMessage::Waypoint(apollo::ApolloMessage::Display(
+            apollo::DisplayWaypoint {
+                name: "Rally".into(),
+                ..Default::default()
+            },
+        ));
+        agent.apply_apollo_ext(&waypoint);
+        assert_eq!(agent.apollo_waypoints.lock().unwrap().len(), 1);
+
+        let beam = apollo::ApolloAnyMessage::Beam(apollo::BeamMessage::Display(
+            apollo::DisplayBeaconBeam {
+                id: "spawn".into(),
+                ..Default::default()
+            },
+        ));
+        agent.apply_apollo_ext(&beam);
+        assert_eq!(agent.apollo_modules.beams().len(), 1);
+        assert!(
+            agent.apollo_state_sink.lock().unwrap().is_none(),
+            "no writer is spawned without apollo-state="
+        );
+    }
+
+    #[test]
+    fn apollo_state_option_persists_module_snapshot() {
+        let dir =
+            std::env::temp_dir().join(format!("ojbs-agent-apollo-state-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("apollo-state.json");
+        let agent = OjbsAgent::default();
+        agent
+            .config
+            .set(parse_config(&format!("apollo-state={}", path.display())))
+            .unwrap();
+        agent.apply_apollo_ext(&apollo::ApolloAnyMessage::Beam(
+            apollo::BeamMessage::Display(apollo::DisplayBeaconBeam {
+                id: "spawn".into(),
+                ..Default::default()
+            }),
+        ));
+        agent.flush_apollo_state();
+        let snapshot = ApolloModuleSnapshot::load(&path).expect("snapshot written on flush");
+        assert_eq!(snapshot.beams.len(), 1);
+        assert_eq!(snapshot.beams[0].id, "spawn");
+        assert!(snapshot.updated_ms > 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bounded_type_name_truncates_on_char_boundary() {
+        assert_eq!(bounded_type_name("short.Type"), "short.Type");
+        let long = format!("a.{}", "é".repeat(MAX_UNSUPPORTED_TYPE_NAME));
+        let cut = bounded_type_name(&long);
+        assert!(cut.len() <= MAX_UNSUPPORTED_TYPE_NAME);
+        assert!(cut.is_char_boundary(cut.len()));
+        assert!(!cut.is_empty());
+    }
+
+    #[test]
+    fn unsupported_apollo_types_log_once_and_stay_bounded() {
+        let agent = OjbsAgent::default();
+        assert!(agent.should_log_unsupported("a.B"));
+        assert!(!agent.should_log_unsupported("a.B"), "same type logs once");
+        assert!(agent.should_log_unsupported("c.D"));
+        for i in 0..MAX_LOGGED_UNSUPPORTED_TYPES {
+            agent.should_log_unsupported(&format!("filler.{i}"));
+        }
+        assert!(
+            !agent.should_log_unsupported("overflow.Type"),
+            "bounded set stops growing"
+        );
+        assert_eq!(
+            agent.apollo_unsupported.lock().unwrap().len(),
+            MAX_LOGGED_UNSUPPORTED_TYPES
+        );
     }
 
     #[test]

@@ -11,7 +11,15 @@
 //!   `LunarClientVersion { 1 string git_branch; 2 string git_commit; 3 string semver; }`
 //! - `google.protobuf.Any`: field 1 `type_url`, field 2 `value` (bytes of the message body).
 
-use ojbs_core::apollo;
+use std::fmt;
+
+use ojbs_core::apollo::{
+    self, ApolloAnyMessage, ApolloMessage, BeamMessage, BlockLocation, CooldownMessage,
+    DisplayBeaconBeam, DisplayCooldown, DisplayNotification, DisplayTitle, DisplayWaypoint,
+    Duration, Location, NotificationMessage, TeamMember, TeamMessage, TitleMessage,
+    UpdateTeamMembers, Uuid,
+};
+use serde_json::Value;
 
 /// Binary Apollo plugin channel (also the presence/detection channel).
 pub const CHANNEL: &str = apollo::CHANNEL;
@@ -238,6 +246,334 @@ pub fn json_type(bytes: &[u8]) -> Option<String> {
     None
 }
 
+/// Cap on items read from one repeated JSON field (team members etc.).
+pub const MAX_JSON_ARRAY_ITEMS: usize = 64;
+
+/// Error from [`json_message`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum JsonApolloError {
+    /// Payload larger than [`MAX_JSON_BYTES`].
+    TooLarge(usize),
+    InvalidUtf8,
+    InvalidJson(String),
+}
+
+impl fmt::Display for JsonApolloError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::TooLarge(n) => write!(f, "apollo:json payload too large ({n} bytes)"),
+            Self::InvalidUtf8 => write!(f, "apollo:json payload is not valid UTF-8"),
+            Self::InvalidJson(reason) => write!(f, "invalid apollo:json payload: {reason}"),
+        }
+    }
+}
+
+impl std::error::Error for JsonApolloError {}
+
+/// One decoded `apollo:json` payload: the `request_id` envelope field plus the same message
+/// enum the binary codec produces, so both channels feed the same state machines.
+#[derive(Debug, Clone, PartialEq)]
+pub struct JsonApolloMessage {
+    pub request_id: Option<String>,
+    pub message: ApolloAnyMessage,
+}
+
+impl JsonApolloMessage {
+    pub fn type_name(&self) -> &str {
+        self.message.type_name()
+    }
+
+    pub fn is_unsupported(&self) -> bool {
+        self.message.is_unsupported()
+    }
+}
+
+/// Tolerant `apollo:json` reader for the simple module messages.
+///
+/// Parses the top-level object with `serde_json` (bounded by [`MAX_JSON_BYTES`]; the default
+/// serde_json recursion limit of 128 levels applies because `unbounded_depth` is not enabled),
+/// reads `@type` and `request_id`, then maps the known waypoint/beam/cooldown/notification/
+/// title/team fields. Missing or wrongly typed fields keep their proto3 defaults, repeated
+/// fields stop at [`MAX_JSON_ARRAY_ITEMS`], and an unknown `@type` comes back as
+/// [`ApolloAnyMessage::Unsupported`] (same as the binary codec).
+pub fn json_message(raw: &[u8]) -> Result<JsonApolloMessage, JsonApolloError> {
+    if raw.len() > MAX_JSON_BYTES {
+        return Err(JsonApolloError::TooLarge(raw.len()));
+    }
+    let text = std::str::from_utf8(raw).map_err(|_| JsonApolloError::InvalidUtf8)?;
+    let value: Value =
+        serde_json::from_str(text).map_err(|e| JsonApolloError::InvalidJson(e.to_string()))?;
+    if !value.is_object() {
+        return Err(JsonApolloError::InvalidJson(
+            "top-level value is not an object".to_string(),
+        ));
+    }
+    let type_url = value
+        .get("@type")
+        .and_then(Value::as_str)
+        .ok_or_else(|| JsonApolloError::InvalidJson("missing @type".to_string()))?;
+    let name = type_url
+        .strip_prefix(apollo::TYPE_URL_PREFIX)
+        .unwrap_or(type_url);
+    let request_id = value
+        .get("request_id")
+        .or_else(|| value.get("requestId"))
+        .and_then(|id| match id {
+            Value::String(text) => Some(text.clone()),
+            Value::Number(number) => Some(number.to_string()),
+            _ => None,
+        });
+    Ok(JsonApolloMessage {
+        request_id,
+        message: decode_json_message(name, &value),
+    })
+}
+
+fn decode_json_message(name: &str, value: &Value) -> ApolloAnyMessage {
+    match name {
+        apollo::DISPLAY_TYPE => ApolloAnyMessage::Waypoint(ApolloMessage::Display(
+            json_display_waypoint(value),
+        )),
+        apollo::SHOW_TYPE => {
+            ApolloAnyMessage::Waypoint(ApolloMessage::Show(json_string(value, "name")))
+        }
+        apollo::HIDE_TYPE => {
+            ApolloAnyMessage::Waypoint(ApolloMessage::Hide(json_string(value, "name")))
+        }
+        apollo::REMOVE_TYPE => {
+            ApolloAnyMessage::Waypoint(ApolloMessage::Remove(json_string(value, "name")))
+        }
+        apollo::RESET_TYPE => ApolloAnyMessage::Waypoint(ApolloMessage::Reset),
+        apollo::DISPLAY_BEACON_BEAM_TYPE => {
+            ApolloAnyMessage::Beam(BeamMessage::Display(DisplayBeaconBeam {
+                id: json_string(value, "id"),
+                color: json_u32_color(value.get("color")),
+                location: json_block_location(value.get("location")),
+            }))
+        }
+        apollo::REMOVE_BEACON_BEAM_TYPE => {
+            ApolloAnyMessage::Beam(BeamMessage::Remove(json_string(value, "id")))
+        }
+        apollo::RESET_BEACON_BEAMS_TYPE => ApolloAnyMessage::Beam(BeamMessage::Reset),
+        apollo::DISPLAY_COOLDOWN_TYPE => {
+            ApolloAnyMessage::Cooldown(CooldownMessage::Display(DisplayCooldown {
+                name: json_string(value, "name"),
+                duration: json_duration(value.get("duration")),
+                icon: None,
+                style: None,
+            }))
+        }
+        apollo::REMOVE_COOLDOWN_TYPE => {
+            ApolloAnyMessage::Cooldown(CooldownMessage::Remove(json_string(value, "name")))
+        }
+        apollo::RESET_COOLDOWNS_TYPE => ApolloAnyMessage::Cooldown(CooldownMessage::Reset),
+        apollo::DISPLAY_NOTIFICATION_TYPE => {
+            ApolloAnyMessage::Notification(NotificationMessage::Display(DisplayNotification {
+                title: json_string(value, "title"),
+                description: json_string(value, "description"),
+                resource_location: json_string(value, "resourceLocation"),
+                display_time: json_duration(value.get("displayTime")),
+                title_adventure_json_lines: json_string(value, "titleAdventureJsonLines"),
+                description_adventure_json_lines: json_string(
+                    value,
+                    "descriptionAdventureJsonLines",
+                ),
+                icon: None,
+            }))
+        }
+        apollo::RESET_NOTIFICATIONS_TYPE => {
+            ApolloAnyMessage::Notification(NotificationMessage::Reset)
+        }
+        apollo::DISPLAY_TITLE_TYPE => {
+            ApolloAnyMessage::Title(TitleMessage::Display(DisplayTitle {
+                title_type: json_title_type(value.get("titleType")),
+                message: None,
+                scale: json_f32(value, "scale"),
+                fade_in_time: json_duration(value.get("fadeInTime")),
+                display_time: json_duration(value.get("displayTime")),
+                fade_out_time: json_duration(value.get("fadeOutTime")),
+                adventure_json_message: json_string(value, "adventureJsonMessage"),
+                interpolation_scale: json_f32(value, "interpolationScale"),
+                interpolation_rate: json_f32(value, "interpolationRate"),
+            }))
+        }
+        apollo::RESET_TITLES_TYPE => ApolloAnyMessage::Title(TitleMessage::Reset),
+        apollo::UPDATE_TEAM_MEMBERS_TYPE => {
+            ApolloAnyMessage::Team(TeamMessage::Update(UpdateTeamMembers {
+                members: json_array(value, "members")
+                    .iter()
+                    .map(|member| json_team_member(member))
+                    .collect(),
+            }))
+        }
+        apollo::RESET_TEAM_MEMBERS_TYPE => ApolloAnyMessage::Team(TeamMessage::Reset),
+        other => ApolloAnyMessage::Unsupported(other.to_string()),
+    }
+}
+
+fn json_array<'a>(value: &'a Value, key: &str) -> Vec<&'a Value> {
+    value
+        .get(key)
+        .and_then(Value::as_array)
+        .map(|items| items.iter().take(MAX_JSON_ARRAY_ITEMS).collect())
+        .unwrap_or_default()
+}
+
+fn json_string(value: &Value, key: &str) -> String {
+    value
+        .get(key)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string()
+}
+
+fn json_bool(value: &Value, key: &str) -> bool {
+    value.get(key).and_then(Value::as_bool).unwrap_or(false)
+}
+
+fn json_f32(value: &Value, key: &str) -> f32 {
+    match value.get(key) {
+        Some(Value::Number(number)) => number.as_f64().unwrap_or(0.0) as f32,
+        Some(Value::String(text)) => text.parse().unwrap_or(0.0),
+        _ => 0.0,
+    }
+}
+
+/// Protobuf JSON encodes 64-bit integers as strings; accept numbers too.
+fn json_i64(value: &Value) -> i64 {
+    match value {
+        Value::Number(number) => number.as_i64().unwrap_or(0),
+        Value::String(text) => text.parse().unwrap_or(0),
+        _ => 0,
+    }
+}
+
+fn json_u64(value: &Value) -> u64 {
+    match value {
+        Value::Number(number) => number
+            .as_u64()
+            .or_else(|| number.as_i64().map(|n| n as u64))
+            .unwrap_or(0),
+        Value::String(text) => text.parse().unwrap_or(0),
+        _ => 0,
+    }
+}
+
+/// Colour as a bare number, a numeric string, or a `Color { color }` message object.
+fn json_u32_color(value: Option<&Value>) -> Option<u32> {
+    match value? {
+        Value::Number(number) => Some(
+            number
+                .as_u64()
+                .map(|n| n as u32)
+                .or_else(|| number.as_i64().map(|n| n as u32))?,
+        ),
+        Value::String(text) => {
+            let text = text.trim();
+            if let Some(hex) = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
+                u32::from_str_radix(hex, 16).ok()
+            } else if let Some(hex) = text.strip_prefix('#') {
+                u32::from_str_radix(hex, 16).ok()
+            } else {
+                text.parse().ok()
+            }
+        }
+        Value::Object(map) => json_u32_color(map.get("color")),
+        _ => None,
+    }
+}
+
+fn json_block_location(value: Option<&Value>) -> Option<BlockLocation> {
+    let map = value?.as_object()?;
+    Some(BlockLocation {
+        world: map
+            .get("world")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        x: map.get("x").map(json_i64).unwrap_or(0) as i32,
+        y: map.get("y").map(json_i64).unwrap_or(0) as i32,
+        z: map.get("z").map(json_i64).unwrap_or(0) as i32,
+    })
+}
+
+fn json_location(value: Option<&Value>) -> Option<Location> {
+    let map = value?.as_object()?;
+    Some(Location {
+        world: map
+            .get("world")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        x: map.get("x").and_then(Value::as_f64).unwrap_or(0.0),
+        y: map.get("y").and_then(Value::as_f64).unwrap_or(0.0),
+        z: map.get("z").and_then(Value::as_f64).unwrap_or(0.0),
+    })
+}
+
+fn json_uuid(value: Option<&Value>) -> Option<Uuid> {
+    let map = value?.as_object()?;
+    Some(Uuid {
+        high64: map.get("high64").map(json_u64).unwrap_or(0),
+        low64: map.get("low64").map(json_u64).unwrap_or(0),
+    })
+}
+
+/// `google.protobuf.Duration` as the protobuf JSON string (`"1.500s"`), the `{seconds, nanos}`
+/// object, or a plain number of seconds.
+fn json_duration(value: Option<&Value>) -> Option<Duration> {
+    match value? {
+        Value::Object(map) => Some(Duration {
+            seconds: map.get("seconds").map(json_i64).unwrap_or(0),
+            nanos: map.get("nanos").map(json_i64).unwrap_or(0) as i32,
+        }),
+        Value::String(text) => {
+            let seconds = text.strip_suffix('s').unwrap_or(text).parse::<f64>().ok()?;
+            Some(Duration::from_millis((seconds * 1000.0).round() as i64))
+        }
+        Value::Number(number) => number
+            .as_f64()
+            .map(|seconds| Duration::from_millis((seconds * 1000.0).round() as i64)),
+        _ => None,
+    }
+}
+
+fn json_title_type(value: Option<&Value>) -> i32 {
+    match value {
+        Some(Value::Number(number)) => number.as_i64().unwrap_or(0) as i32,
+        Some(Value::String(text)) => match text.to_ascii_lowercase().as_str() {
+            "title" => apollo::TitleType::Title as i32,
+            "subtitle" => apollo::TitleType::Subtitle as i32,
+            _ => apollo::TitleType::Unspecified as i32,
+        },
+        _ => 0,
+    }
+}
+
+fn json_display_waypoint(value: &Value) -> DisplayWaypoint {
+    DisplayWaypoint {
+        name: json_string(value, "name"),
+        location: json_block_location(value.get("location")).unwrap_or_default(),
+        color: json_u32_color(value.get("color")),
+        prevent_removal: json_bool(value, "preventRemoval"),
+        hidden: json_bool(value, "hidden"),
+        show_beam: json_bool(value, "showBeam"),
+        highlight_block: json_bool(value, "highlightBlock"),
+        highlight_block_line_width: json_f32(value, "highlightBlockLineWidth"),
+        style: None,
+    }
+}
+
+fn json_team_member(value: &Value) -> TeamMember {
+    TeamMember {
+        player_uuid: json_uuid(value.get("playerUuid")),
+        player_display_name: None,
+        location: json_location(value.get("location")),
+        marker_color: json_u32_color(value.get("markerColor")),
+        adventure_json_player_name: json_string(value, "adventureJsonPlayerName"),
+    }
+}
+
 /// Split a server `REGISTER` payload on NUL bytes; empty entries are dropped.
 pub fn parse_register_channels(bytes: &[u8]) -> Vec<String> {
     bytes
@@ -452,5 +788,297 @@ mod tests {
         assert_eq!(json_type(&[0xff, 0xfe]), None);
         // Raw control character inside a JSON string is invalid.
         assert_eq!(json_type(b"{\"@type\":\"a\nb\"}"), None);
+    }
+}
+
+#[cfg(test)]
+mod json_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn decode(raw: &str) -> JsonApolloMessage {
+        json_message(raw.as_bytes()).expect("json payload decodes")
+    }
+
+    fn any(type_name: &str, fields: Value) -> String {
+        let mut object = fields.as_object().cloned().unwrap_or_default();
+        object.insert(
+            "@type".to_string(),
+            Value::String(format!("{}{}", apollo::TYPE_URL_PREFIX, type_name)),
+        );
+        Value::Object(object).to_string()
+    }
+
+    #[test]
+    fn json_message_reads_waypoint_display_and_request_id() {
+        let raw = any(
+            apollo::DISPLAY_TYPE,
+            json!({
+                "request_id": "req-7",
+                "name": "Rally",
+                "location": { "world": "world", "x": 120, "y": 64, "z": -340 },
+                "color": -43176,
+                "preventRemoval": true,
+                "hidden": false,
+                "showBeam": true,
+                "highlightBlock": true,
+                "highlightBlockLineWidth": 2.5
+            }),
+        );
+        let decoded = decode(&raw);
+        assert_eq!(decoded.request_id.as_deref(), Some("req-7"));
+        assert_eq!(decoded.type_name(), apollo::DISPLAY_TYPE);
+        let ApolloAnyMessage::Waypoint(ApolloMessage::Display(wp)) = decoded.message else {
+            panic!("expected waypoint display");
+        };
+        assert_eq!(wp.name, "Rally");
+        assert_eq!(wp.location.world, "world");
+        assert_eq!((wp.location.x, wp.location.y, wp.location.z), (120, 64, -340));
+        assert_eq!(wp.color, Some(-43176i32 as u32));
+        assert!(wp.prevent_removal && wp.show_beam && wp.highlight_block && !wp.hidden);
+        assert_eq!(wp.highlight_block_line_width, 2.5);
+
+        // Show / hide / remove / reset carry the name (or nothing).
+        let show = decode(&any(apollo::SHOW_TYPE, json!({ "name": "A" })));
+        assert_eq!(show.message, ApolloAnyMessage::Waypoint(ApolloMessage::Show("A".into())));
+        let hide = decode(&any(apollo::HIDE_TYPE, json!({ "name": "A" })));
+        assert_eq!(hide.message, ApolloAnyMessage::Waypoint(ApolloMessage::Hide("A".into())));
+        let remove = decode(&any(apollo::REMOVE_TYPE, json!({ "name": "A" })));
+        assert_eq!(remove.message, ApolloAnyMessage::Waypoint(ApolloMessage::Remove("A".into())));
+        let reset = decode(&any(apollo::RESET_TYPE, json!({})));
+        assert_eq!(reset.message, ApolloAnyMessage::Waypoint(ApolloMessage::Reset));
+
+        // Numeric request ids are tolerated.
+        let numeric_id = decode(&any(apollo::SHOW_TYPE, json!({ "request_id": 42, "name": "A" })));
+        assert_eq!(numeric_id.request_id.as_deref(), Some("42"));
+
+        // Missing fields keep proto3 defaults instead of failing.
+        let sparse = decode(&any(apollo::DISPLAY_TYPE, json!({ "name": "Only" })));
+        let ApolloAnyMessage::Waypoint(ApolloMessage::Display(wp)) = sparse.message else {
+            panic!("expected waypoint display");
+        };
+        assert_eq!(wp.name, "Only");
+        assert_eq!(wp.location, BlockLocation::default());
+        assert_eq!(wp.color, None);
+    }
+
+    #[test]
+    fn json_message_reads_beam() {
+        let raw = any(
+            apollo::DISPLAY_BEACON_BEAM_TYPE,
+            json!({
+                "id": "spawn",
+                "color": { "color": 16711680 },
+                "location": { "world": "world", "x": 1, "y": 2, "z": 3 }
+            }),
+        );
+        let decoded = decode(&raw);
+        let ApolloAnyMessage::Beam(BeamMessage::Display(beam)) = decoded.message else {
+            panic!("expected beam display");
+        };
+        assert_eq!(beam.id, "spawn");
+        assert_eq!(beam.color, Some(0x00ff_0000));
+        assert_eq!(beam.location.unwrap().y, 2);
+
+        // Hex colour strings are accepted too.
+        let hex = decode(&any(
+            apollo::DISPLAY_BEACON_BEAM_TYPE,
+            json!({ "id": "hex", "color": "0x00ff00" }),
+        ));
+        let ApolloAnyMessage::Beam(BeamMessage::Display(beam)) = hex.message else {
+            panic!("expected beam display");
+        };
+        assert_eq!(beam.color, Some(0x00ff00));
+
+        let removed = decode(&any(apollo::REMOVE_BEACON_BEAM_TYPE, json!({ "id": "spawn" })));
+        assert_eq!(removed.message, ApolloAnyMessage::Beam(BeamMessage::Remove("spawn".into())));
+        let reset = decode(&any(apollo::RESET_BEACON_BEAMS_TYPE, json!({})));
+        assert_eq!(reset.message, ApolloAnyMessage::Beam(BeamMessage::Reset));
+    }
+
+    #[test]
+    fn json_message_reads_cooldown() {
+        // seconds/nanos as strings (protobuf JSON) and duration as an object.
+        let raw = any(
+            apollo::DISPLAY_COOLDOWN_TYPE,
+            json!({ "name": "dash", "duration": { "seconds": "5", "nanos": 500000000 } }),
+        );
+        let decoded = decode(&raw);
+        let ApolloAnyMessage::Cooldown(CooldownMessage::Display(cooldown)) = decoded.message else {
+            panic!("expected cooldown display");
+        };
+        assert_eq!(cooldown.name, "dash");
+        assert_eq!(cooldown.duration, Some(Duration::from_nanos(5, 500_000_000)));
+
+        let removed = decode(&any(apollo::REMOVE_COOLDOWN_TYPE, json!({ "name": "dash" })));
+        assert_eq!(
+            removed.message,
+            ApolloAnyMessage::Cooldown(CooldownMessage::Remove("dash".into()))
+        );
+        let reset = decode(&any(apollo::RESET_COOLDOWNS_TYPE, json!({})));
+        assert_eq!(reset.message, ApolloAnyMessage::Cooldown(CooldownMessage::Reset));
+    }
+
+    #[test]
+    fn json_message_reads_notification() {
+        let raw = any(
+            apollo::DISPLAY_NOTIFICATION_TYPE,
+            json!({
+                "title": "Hello",
+                "description": "world",
+                "resourceLocation": "textures/gui/icon.png",
+                "displayTime": "2.500s",
+                "titleAdventureJsonLines": "[{\"text\":\"Hello\"}]",
+                "descriptionAdventureJsonLines": "[]"
+            }),
+        );
+        let decoded = decode(&raw);
+        let ApolloAnyMessage::Notification(NotificationMessage::Display(notification)) =
+            decoded.message
+        else {
+            panic!("expected notification display");
+        };
+        assert_eq!(notification.title, "Hello");
+        assert_eq!(notification.description, "world");
+        assert_eq!(notification.resource_location, "textures/gui/icon.png");
+        assert_eq!(notification.display_time, Some(Duration::from_millis(2_500)));
+        assert_eq!(notification.title_adventure_json_lines, "[{\"text\":\"Hello\"}]");
+
+        let reset = decode(&any(apollo::RESET_NOTIFICATIONS_TYPE, json!({})));
+        assert_eq!(
+            reset.message,
+            ApolloAnyMessage::Notification(NotificationMessage::Reset)
+        );
+    }
+
+    #[test]
+    fn json_message_reads_title() {
+        let raw = any(
+            apollo::DISPLAY_TITLE_TYPE,
+            json!({
+                "titleType": "SUBTITLE",
+                "scale": 1.25,
+                "displayTime": { "seconds": 3, "nanos": 0 },
+                "fadeInTime": { "seconds": 1 },
+                "fadeOutTime": { "seconds": 1 },
+                "adventureJsonMessage": "{\"text\":\"sub\"}",
+                "interpolationScale": 0.5,
+                "interpolationRate": 2.0
+            }),
+        );
+        let decoded = decode(&raw);
+        let ApolloAnyMessage::Title(TitleMessage::Display(title)) = decoded.message else {
+            panic!("expected title display");
+        };
+        assert_eq!(title.title_type, apollo::TitleType::Subtitle as i32);
+        assert_eq!(title.scale, 1.25);
+        assert_eq!(title.display_time, Some(Duration::from_seconds(3)));
+        assert_eq!(title.fade_in_time, Some(Duration::from_seconds(1)));
+        assert_eq!(title.adventure_json_message, "{\"text\":\"sub\"}");
+        assert_eq!(title.interpolation_scale, 0.5);
+        assert_eq!(title.interpolation_rate, 2.0);
+
+        let numeric = decode(&any(apollo::DISPLAY_TITLE_TYPE, json!({ "titleType": 1 })));
+        let ApolloAnyMessage::Title(TitleMessage::Display(title)) = numeric.message else {
+            panic!("expected title display");
+        };
+        assert_eq!(title.title_type, apollo::TitleType::Title as i32);
+
+        let reset = decode(&any(apollo::RESET_TITLES_TYPE, json!({})));
+        assert_eq!(reset.message, ApolloAnyMessage::Title(TitleMessage::Reset));
+    }
+
+    #[test]
+    fn json_message_reads_team() {
+        let raw = any(
+            apollo::UPDATE_TEAM_MEMBERS_TYPE,
+            json!({
+                "members": [{
+                    "playerUuid": { "high64": "1", "low64": "2" },
+                    "location": { "world": "world", "x": 1.5, "y": 2.5, "z": 3.5 },
+                    "markerColor": 255,
+                    "adventureJsonPlayerName": "[\"a\"]"
+                }]
+            }),
+        );
+        let decoded = decode(&raw);
+        let ApolloAnyMessage::Team(TeamMessage::Update(update)) = decoded.message else {
+            panic!("expected team update");
+        };
+        assert_eq!(update.members.len(), 1);
+        let member = &update.members[0];
+        assert_eq!(member.player_uuid, Some(Uuid { high64: 1, low64: 2 }));
+        let location = member.location.as_ref().unwrap();
+        assert_eq!((location.x, location.y, location.z), (1.5, 2.5, 3.5));
+        assert_eq!(member.marker_color, Some(255));
+        assert_eq!(member.adventure_json_player_name, "[\"a\"]");
+
+        let reset = decode(&any(apollo::RESET_TEAM_MEMBERS_TYPE, json!({})));
+        assert_eq!(reset.message, ApolloAnyMessage::Team(TeamMessage::Reset));
+    }
+
+    #[test]
+    fn json_message_unknown_type_is_unsupported() {
+        let decoded = decode(&any(
+            "lunarclient.apollo.border.v1.DisplayBorderMessage",
+            json!({ "id": "arena" }),
+        ));
+        assert!(decoded.is_unsupported());
+        assert_eq!(
+            decoded.type_name(),
+            "lunarclient.apollo.border.v1.DisplayBorderMessage"
+        );
+        assert!(decoded.message.summary().contains("unsupported"));
+        // The type URL prefix is optional, like the binary codec.
+        let bare = decode(&format!("{{\"@type\":\"{}\"}}", apollo::DISPLAY_TYPE));
+        assert_eq!(bare.type_name(), apollo::DISPLAY_TYPE);
+    }
+
+    #[test]
+    fn json_message_rejects_malformed_and_oversized() {
+        assert!(matches!(json_message(b""), Err(JsonApolloError::InvalidJson(_))));
+        assert!(matches!(json_message(b"[]"), Err(JsonApolloError::InvalidJson(_))));
+        assert!(matches!(
+            json_message(br#"{"name":"x"}"#),
+            Err(JsonApolloError::InvalidJson(_))
+        ));
+        assert!(matches!(
+            json_message(br#"{"@type":123}"#),
+            Err(JsonApolloError::InvalidJson(_))
+        ));
+        assert!(matches!(
+            json_message(br#"{"@type":"lunarclient.apollo.waypoint.v1.DisplayWaypointMessage""#),
+            Err(JsonApolloError::InvalidJson(_))
+        ));
+        assert_eq!(json_message(&[0xff, 0xfe]), Err(JsonApolloError::InvalidUtf8));
+        let big = vec![b' '; MAX_JSON_BYTES + 1];
+        assert_eq!(
+            json_message(&big),
+            Err(JsonApolloError::TooLarge(MAX_JSON_BYTES + 1))
+        );
+        // Deep nesting is bounded by serde_json's default recursion limit.
+        let deep = format!("{}{}", "[".repeat(200), "]".repeat(200));
+        assert!(matches!(json_message(deep.as_bytes()), Err(JsonApolloError::InvalidJson(_))));
+    }
+
+    #[test]
+    fn json_message_caps_repeated_array_items() {
+        let members: Vec<Value> = (0..(MAX_JSON_ARRAY_ITEMS + 10))
+            .map(|i| json!({ "adventureJsonPlayerName": format!("p{i}") }))
+            .collect();
+        let raw = any(
+            apollo::UPDATE_TEAM_MEMBERS_TYPE,
+            json!({ "members": members }),
+        );
+        let decoded = decode(&raw);
+        let ApolloAnyMessage::Team(TeamMessage::Update(update)) = decoded.message else {
+            panic!("expected team update");
+        };
+        assert_eq!(update.members.len(), MAX_JSON_ARRAY_ITEMS);
+        assert_eq!(update.members[0].adventure_json_player_name, "p0");
+        assert_eq!(
+            update.members[MAX_JSON_ARRAY_ITEMS - 1].adventure_json_player_name,
+            format!("p{}", MAX_JSON_ARRAY_ITEMS - 1)
+        );
     }
 }
