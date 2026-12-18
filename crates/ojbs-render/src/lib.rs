@@ -10,6 +10,7 @@ mod error;
 pub mod gecko;
 mod image;
 pub mod molang;
+pub mod obj;
 mod texture;
 
 pub use decode::{
