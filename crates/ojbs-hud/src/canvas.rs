@@ -132,14 +132,19 @@ impl Canvas {
                 let gx = (pen + metrics.xmin as f32).round() as i32;
                 let gy = (baseline - metrics.ymin as f32 - metrics.height as f32).round() as i32;
                 for row in 0..metrics.height {
-                    let cy = gy + row as i32;
+                    let cy = gy.saturating_add(row as i32);
                     if cy < 0 || cy >= self.height as i32 {
                         continue;
                     }
                     for col in 0..metrics.width {
                         let cov = bitmap[row * metrics.width + col];
                         if cov != 0 {
-                            self.blend(gx + col as i32, cy, color, cov as f32 / 255.0);
+                            self.blend(
+                                gx.saturating_add(col as i32),
+                                cy,
+                                color,
+                                cov as f32 / 255.0,
+                            );
                         }
                     }
                 }
@@ -169,10 +174,14 @@ impl Canvas {
         if w <= 0.0 || h <= 0.0 || color[3] == 0 {
             return;
         }
-        let x0 = (x.floor() as i32 - 1).max(0);
-        let y0 = (y.floor() as i32 - 1).max(0);
-        let x1 = ((x + w).ceil() as i32 + 1).min(self.width as i32);
-        let y1 = ((y + h).ceil() as i32 + 1).min(self.height as i32);
+        let x0 = (x.floor() as i32).saturating_sub(1).max(0);
+        let y0 = (y.floor() as i32).saturating_sub(1).max(0);
+        let x1 = ((x + w).ceil() as i32)
+            .saturating_add(1)
+            .min(self.width as i32);
+        let y1 = ((y + h).ceil() as i32)
+            .saturating_add(1)
+            .min(self.height as i32);
         for py in y0..y1 {
             for px in x0..x1 {
                 let cov = rrect_coverage(px as f32 + 0.5, py as f32 + 0.5, x, y, w, h, radius);
@@ -198,10 +207,14 @@ impl Canvas {
             return;
         }
         let t = thickness.min(w * 0.5).min(h * 0.5);
-        let x0 = (x.floor() as i32 - 1).max(0);
-        let y0 = (y.floor() as i32 - 1).max(0);
-        let x1 = ((x + w).ceil() as i32 + 1).min(self.width as i32);
-        let y1 = ((y + h).ceil() as i32 + 1).min(self.height as i32);
+        let x0 = (x.floor() as i32).saturating_sub(1).max(0);
+        let y0 = (y.floor() as i32).saturating_sub(1).max(0);
+        let x1 = ((x + w).ceil() as i32)
+            .saturating_add(1)
+            .min(self.width as i32);
+        let y1 = ((y + h).ceil() as i32)
+            .saturating_add(1)
+            .min(self.height as i32);
         for py in y0..y1 {
             for px in x0..x1 {
                 let fx = px as f32 + 0.5;
@@ -356,6 +369,17 @@ mod tests {
         assert_eq!((c.width(), c.height()), (30, 20));
         assert_eq!(c.pixels().len(), 600);
         assert!(c.pixels().iter().all(|&p| p == 0));
+    }
+
+    #[test]
+    fn extreme_coordinates_do_not_overflow() {
+        let mut c = Canvas::new(16, 16, &font_bytes()).unwrap();
+        // Saturating f32 -> i32 casts must not be followed by an overflowing +1/-1.
+        c.fill_rounded_rect(f32::MAX, f32::MAX, f32::MAX, f32::MAX, 4.0, [255; 4]);
+        c.fill_rounded_rect(f32::MIN, f32::MIN, 10.0, 10.0, 4.0, [255; 4]);
+        c.stroke_rounded_rect(f32::MAX, 0.0, f32::MAX, 10.0, 4.0, 2.0, [255; 4]);
+        c.stroke_rounded_rect(f32::MIN, 0.0, 10.0, 10.0, 4.0, 2.0, [255; 4]);
+        c.draw_text(f32::MAX, f32::MAX, "Ag", 20.0, [255; 4]);
     }
 
     #[test]

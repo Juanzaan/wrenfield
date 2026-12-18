@@ -51,6 +51,11 @@ impl Args {
                     .next()
                     .ok_or_else(|| format!("--{name} needs a value"))?;
                 flags.insert(name.to_string(), value);
+            } else if arg == "-o" {
+                // The usage block documents `-o FILE` for `json`; it is the one
+                // single-dash option the CLI accepts.
+                let value = iter.next().ok_or_else(|| "-o needs a value".to_string())?;
+                flags.insert("-o".to_string(), value);
             } else {
                 positional.push(arg);
             }
@@ -323,7 +328,7 @@ fn gen(path: &Path, args: &Args) -> Result<(), String> {
     let entries = archive.entries().to_vec();
     let limit = args.limit().unwrap_or(usize::MAX);
     let mut modules: Vec<(String, String)> = Vec::new();
-    let mut taken: BTreeMap<String, usize> = BTreeMap::new();
+    let mut taken = reserved_module_names();
     let mut written = 0usize;
     let mut failed = 0usize;
 
@@ -352,13 +357,7 @@ fn gen(path: &Path, args: &Args) -> Result<(), String> {
             }
         };
         let base = emit::sanitize_ident(&class.name.replace('.', "_"));
-        let counter = taken.entry(base.clone()).or_insert(0);
-        let module = if *counter == 0 {
-            base.clone()
-        } else {
-            format!("{base}_{counter}")
-        };
-        *counter += 1;
+        let module = next_module_name(&base, &mut taken);
 
         let source = emit::class_to_rust(&class);
         let file = out_dir.join(format!("{module}.rs"));
@@ -384,4 +383,54 @@ fn gen(path: &Path, args: &Args) -> Result<(), String> {
     let mut stdout = std::io::stdout();
     let _ = stdout.flush();
     Ok(())
+}
+
+/// Module names the generator writes itself; a class module may never take one.
+fn reserved_module_names() -> BTreeMap<String, usize> {
+    // `model.rs` is emitted after every class module, so a class named `model`
+    // would be overwritten and `mod.rs` would declare `pub mod model;` twice.
+    BTreeMap::from([("model".to_string(), 1)])
+}
+
+/// Allocates the next unique module name for an already-sanitized class name.
+fn next_module_name(base: &str, taken: &mut BTreeMap<String, usize>) -> String {
+    let counter = taken.entry(base.to_string()).or_insert(0);
+    let module = if *counter == 0 {
+        base.to_string()
+    } else {
+        format!("{base}_{counter}")
+    };
+    *counter += 1;
+    module
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dash_o_is_a_flag_not_a_positional() {
+        let args = Args::parse(
+            ["json", "a.jar", "-o", "out.json"]
+                .map(str::to_string)
+                .to_vec(),
+        )
+        .expect("parse");
+        assert_eq!(args.value("-o"), Some("out.json"));
+        assert_eq!(args.positional, vec!["json".to_string(), "a.jar".to_string()]);
+    }
+
+    #[test]
+    fn dash_o_without_a_value_is_an_error() {
+        assert!(Args::parse(["json", "a.jar", "-o"].map(str::to_string).to_vec()).is_err());
+    }
+
+    #[test]
+    fn class_module_names_never_take_the_generated_model_module() {
+        let mut taken = reserved_module_names();
+        assert_eq!(next_module_name("model", &mut taken), "model_1");
+        assert_eq!(next_module_name("model", &mut taken), "model_2");
+        assert_eq!(next_module_name("Foo", &mut taken), "Foo");
+        assert_eq!(next_module_name("Foo", &mut taken), "Foo_1");
+    }
 }

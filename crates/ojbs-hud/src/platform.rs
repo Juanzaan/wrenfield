@@ -895,7 +895,9 @@ pub fn run(
     // `--editor` opens the editor on a cold start; the first measured frame clamps the layout.
     app.editor.set_active(start_editor);
 
-    let app_ptr: *mut App = &mut *app;
+    // Ownership moves into the raw pointer: the `Box::from_raw` in the teardown
+    // below must be the only owner, or the allocation is freed twice.
+    let app_ptr: *mut App = Box::into_raw(app);
     APP.store(app_ptr, Ordering::Relaxed);
 
     let mut kb_hook: Option<HHOOK> = None;

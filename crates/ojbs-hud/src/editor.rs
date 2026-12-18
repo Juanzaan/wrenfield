@@ -617,8 +617,8 @@ impl Editor {
             EditorKey::Nudge { dx, dy } => {
                 for id in &ids {
                     if let Some(m) = cfg.modules.get_mut(id) {
-                        m.dx = (m.dx + dx).clamp(-POSITION_LIMIT, POSITION_LIMIT);
-                        m.dy = (m.dy + dy).clamp(-POSITION_LIMIT, POSITION_LIMIT);
+                        m.dx = m.dx.saturating_add(dx).clamp(-POSITION_LIMIT, POSITION_LIMIT);
+                        m.dy = m.dy.saturating_add(dy).clamp(-POSITION_LIMIT, POSITION_LIMIT);
                     }
                 }
             }
@@ -772,10 +772,10 @@ impl Editor {
                     set_panel_index(m, panel_index(m).saturating_add(1));
                 }
                 PanelAction::NudgeX(d) => {
-                    m.dx = (m.dx + d).clamp(-POSITION_LIMIT, POSITION_LIMIT);
+                    m.dx = m.dx.saturating_add(d).clamp(-POSITION_LIMIT, POSITION_LIMIT);
                 }
                 PanelAction::NudgeY(d) => {
-                    m.dy = (m.dy + d).clamp(-POSITION_LIMIT, POSITION_LIMIT);
+                    m.dy = m.dy.saturating_add(d).clamp(-POSITION_LIMIT, POSITION_LIMIT);
                 }
             }
         }
@@ -1296,6 +1296,23 @@ mod tests {
         ed.mouse_move(&mut cfg, 420.0, 200.0);
         ed.mouse_up();
         assert!(ed.is_selected("fps") && ed.is_selected("cps"));
+    }
+
+    #[test]
+    fn nudge_saturates_instead_of_overflowing() {
+        let mut cfg = Config::new();
+        let mut ed = open();
+        ed.mouse_down(&mut cfg, 120.0, 110.0, Modifiers::default());
+        ed.mouse_up();
+
+        // A hand-edited config can carry any i32; nudging past the edge must clamp.
+        cfg.modules.get_mut("fps").unwrap().dx = i32::MAX;
+        ed.key(&mut cfg, EditorKey::Nudge { dx: 1, dy: 0 });
+        assert_eq!(cfg.module("fps").unwrap().dx, POSITION_LIMIT);
+
+        cfg.modules.get_mut("fps").unwrap().dy = i32::MIN;
+        ed.apply_action(&mut cfg, PanelAction::NudgeY(-1));
+        assert_eq!(cfg.module("fps").unwrap().dy, -POSITION_LIMIT);
     }
 
     #[test]

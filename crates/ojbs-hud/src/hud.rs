@@ -842,15 +842,22 @@ fn draw_potion_effects(canvas: &mut Canvas, cfg: &Config, state: Option<&GameSta
     let pad_x = 9.0 * s;
     let pad_y = 5.0 * s;
     let row_h = 20.0 * s;
-    let labels: Vec<String> = state.effects.iter().map(|e| e.label()).collect();
+    let cw = canvas.width() as f32;
+    let ch = canvas.height() as f32;
+    // The snapshot is untrusted: only build rows the canvas can actually show.
+    let max_rows = (((ch - pad_y * 2.0) / row_h).floor().max(1.0)) as usize;
+    let labels: Vec<String> = state
+        .effects
+        .iter()
+        .take(max_rows)
+        .map(|e| e.label())
+        .collect();
     let content_w = labels
         .iter()
         .map(|l| canvas.text_width(l, px))
         .fold(0.0f32, f32::max);
     let w = content_w + pad_x * 2.0;
     let h = labels.len() as f32 * row_h + pad_y * 2.0;
-    let cw = canvas.width() as f32;
-    let ch = canvas.height() as f32;
     let (x, y) = place(canvas, "potion-effects", m, w, h, cw, ch);
     if m.option_bool("background").unwrap_or(true) {
         canvas.fill_rounded_rect(x, y, w, h, 6.0 * s, theme.panel);
@@ -1652,6 +1659,45 @@ mod tests {
             "coordinates/direction hidden outside a world"
         );
         assert!(painted(&canvas, 800, 0, 1280, 160) > 100, "fps/ping still drawn");
+    }
+
+    #[test]
+    fn potion_panel_is_capped_for_a_hostile_effect_list() {
+        let mut canvas = test_canvas();
+        let mut cfg = Config::new();
+        for def in ojbs_core::REGISTRY {
+            cfg.modules.get_mut(def.id).unwrap().enabled = def.id == "potion-effects";
+        }
+        let state = GameState {
+            in_game: true,
+            effects: (0..1_000)
+                .map(|i| ojbs_core::PotionEffect {
+                    id: 1,
+                    duration: i,
+                    amplifier: 0,
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let mut input = InputState::new();
+        let bounds = render(
+            &mut canvas,
+            &cfg,
+            &mut input,
+            Instant::now(),
+            LocalTime::new(0, 0, 0),
+            Some(&state),
+            0,
+        );
+        let panel = bounds
+            .iter()
+            .find(|b| b.id == "potion-effects")
+            .expect("the panel draws");
+        assert!(
+            panel.h <= canvas.height() as f32,
+            "1000 effects must not build a {}-px panel",
+            panel.h
+        );
     }
 
     #[test]
