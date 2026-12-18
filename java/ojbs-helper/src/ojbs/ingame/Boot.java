@@ -1,11 +1,20 @@
 package ojbs.ingame;
 
+import java.io.File;
+import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
+import java.net.URL;
+import java.net.URLClassLoader;
 
 /**
  * Agent boot shim: defines the default-package helper classes in one dedicated child
  * ClassLoader (avoids the signed 1.8.9 jar signer mismatch) and exposes their static entry
  * points to JNI without a compile-time reference to the default package.
+ *
+ * <p>The Lunar mod menu is resolved reflectively through a parent-delegating loader (see
+ * {@link #openLunarMenu(Object)}): Lunar classes come from the game's own loader when they are
+ * already loaded, or from the Lunar jars listed on {@code java.class.path}. Every Lunar name is
+ * per-release and every failure falls back to the ojbs screen.
  */
 public final class Boot {
     public static final class ByteLoader extends ClassLoader {
@@ -33,8 +42,22 @@ public final class Boot {
     private static Method setLabelMethod;
     private static Method onEntityRenderMethod;
     private static ClassLoader helperLoader;
+    private static ClassLoader lunarLoader;
     private static boolean ready;
     private static boolean worldCallFailureLogged;
+    private static boolean lunarMenuFailureLogged;
+    private static int lunarMenuFailures;
+
+    // Lunar names are per-release (research/52 section 1.2); a miss is caught and falls back.
+    private static final String LUNAR_SCREEN =
+            "com.moonsworth.lunar.client.bhpewoijxhvutg.qzccivjzzflgzg.sexwudjluyhhpl";
+    private static final String LUNAR_MC_BRIDGE =
+            "com.moonsworth.lunar.dqzijtbjmcqnnv.kqsgbmqrcnszsl.kewlwgzrxblseh";
+    private static final String LUNAR_SCREEN_BRIDGE =
+            "com.moonsworth.lunar.dqzijtbjmcqnnv.kqsgbmqrcnszsl.rkpqyrmmjgnvwb.unvfyvqjemomyl";
+    private static final String LUNAR_OPEN_REASON =
+            "com.moonsworth.lunar.client.fezrnkshcocqyz.sxfhddqftyswiu.jfkrvxvhvxfjnp$cjjxjbcfxowpyd";
+    private static final int MAX_LUNAR_MENU_FAILURES = 3;
 
     private Boot() {}
 
@@ -380,8 +403,15 @@ public final class Boot {
         }
     }
 
+    /**
+     * RSHIFT entry point: try Lunar's real mod menu first, then the ojbs screen. Never throws
+     * into the game.
+     */
     public static void openMenu(Object minecraft) {
         if (!ready) {
+            return;
+        }
+        if (openLunarMenu(minecraft)) {
             return;
         }
         try {
@@ -391,6 +421,113 @@ public final class Boot {
             }
         } catch (Throwable t) {
             System.err.println("[ojbs-helper] Boot.openMenu failed: " + t);
+        }
+    }
+
+    /**
+     * Opens Lunar's mod menu in the running game and returns true when it was displayed.
+     *
+     * <p>Resolution is parent-first: the game's own loader already holds the Lunar classes, so
+     * the dedicated {@link URLClassLoader} only ever defines them when they were not loaded
+     * (jars listed on {@code java.class.path}). The screen is constructed with the current
+     * screen bridge and {@code MOD_MENU_KEYBIND}, then shown through
+     * {@code bridge$displayScreen} (the Lunar screen is not a vanilla {@code axu}, so
+     * {@code mc.a((axu) screen)} would throw a ClassCastException; research/52 section 1.2).
+     * {@code init()} runs after the display because the root widget is created by initGui.
+     *
+     * <p>Any Throwable is logged once, counted, and answered with false so the caller falls
+     * back to the ojbs screen.
+     */
+    public static boolean openLunarMenu(Object minecraft) {
+        if (!ready || minecraft == null || lunarMenuFailures >= MAX_LUNAR_MENU_FAILURES) {
+            return false;
+        }
+        try {
+            ClassLoader loader = lunarLoader();
+            Class<?> screenClass = Class.forName(LUNAR_SCREEN, true, loader);
+            Class<?> mcBridgeClass = Class.forName(LUNAR_MC_BRIDGE, false, loader);
+            if (!mcBridgeClass.isInstance(minecraft)) {
+                return false;
+            }
+            Class<?> screenBridgeClass = Class.forName(LUNAR_SCREEN_BRIDGE, false, loader);
+            Object bridge = mcBridgeClass.getMethod("bridge$getCurrentScreen").invoke(minecraft);
+            if (bridge == null || !screenBridgeClass.isInstance(bridge)) {
+                return false;
+            }
+            Class<?> reasonClass = Class.forName(LUNAR_OPEN_REASON, false, loader);
+            Object reason = reasonClass.getField("MOD_MENU_KEYBIND").get(null);
+            Constructor<?> constructor =
+                    screenClass.getConstructor(screenBridgeClass, reasonClass);
+            Object screen = constructor.newInstance(bridge, reason);
+
+            Method display = mcBridgeClass.getMethod("bridge$displayScreen", screenBridgeClass);
+            display.invoke(minecraft, screen);
+            try {
+                screenClass.getMethod("init").invoke(screen);
+            } catch (Throwable initFailure) {
+                logLunarMenuFailure("init", initFailure);
+            }
+            lunarMenuFailures = 0;
+            return true;
+        } catch (Throwable t) {
+            logLunarMenuFailure("open", t);
+            return false;
+        }
+    }
+
+    /**
+     * Parent-delegating loader for the Lunar menu classes. Its parent is Boot's own loader
+     * (the game's loader chain), so already-loaded Lunar classes always win; jars listed on
+     * {@code java.class.path} are only a second source for the same names.
+     */
+    private static synchronized ClassLoader lunarLoader() throws Exception {
+        if (lunarLoader != null) {
+            return lunarLoader;
+        }
+        URL[] urls = lunarJarUrls();
+        ClassLoader parent = Boot.class.getClassLoader();
+        lunarLoader = new URLClassLoader(urls, parent);
+        return lunarLoader;
+    }
+
+    /** File URLs for the Lunar jars on {@code java.class.path} (empty when none are listed). */
+    private static URL[] lunarJarUrls() throws Exception {
+        String classpath = System.getProperty("java.class.path", "");
+        String[] entries = classpath.split(java.util.regex.Pattern.quote(File.pathSeparator));
+        URL[] urls = new URL[entries.length];
+        int count = 0;
+        for (int i = 0; i < entries.length; i++) {
+            String entry = entries[i];
+            if (entry.length() == 0 || !isLunarJar(entry)) {
+                continue;
+            }
+            File file = new File(entry);
+            if (file.isFile()) {
+                urls[count++] = file.toURI().toURL();
+            }
+        }
+        URL[] trimmed = new URL[count];
+        System.arraycopy(urls, 0, trimmed, 0, count);
+        return trimmed;
+    }
+
+    /** True for the Lunar multiver jars the launcher appends (lunar, genesis, common, legacy...). */
+    private static boolean isLunarJar(String path) {
+        String name = new File(path).getName().toLowerCase(java.util.Locale.ROOT);
+        return name.equals("lunar.jar")
+                || name.equals("lunar-lang.jar")
+                || name.startsWith("genesis-")
+                || name.startsWith("common-")
+                || name.startsWith("legacy-")
+                || name.startsWith("lunar-platform-mappings-");
+    }
+
+    private static void logLunarMenuFailure(String call, Throwable t) {
+        lunarMenuFailures++;
+        if (!lunarMenuFailureLogged) {
+            lunarMenuFailureLogged = true;
+            System.err.println("[ojbs-helper] Boot.openLunarMenu " + call
+                    + " failed, falling back to the ojbs screen: " + t);
         }
     }
 

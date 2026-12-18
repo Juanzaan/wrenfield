@@ -47,6 +47,8 @@ struct Cli {
     agent_options: Option<String>,
     auto_download_java: bool,
     refresh_tokens: bool,
+    /// `--lunar-menu` (true) / `--no-lunar-menu` (false); None = on when the jars exist.
+    lunar_menu: Option<bool>,
     extra_jvm_args: Vec<String>,
     server: Option<String>,
     port: Option<u16>,
@@ -101,6 +103,7 @@ fn parse_cli() -> Result<Cli, String> {
         agent_options: None,
         auto_download_java: true,
         refresh_tokens: true,
+        lunar_menu: None,
         extra_jvm_args: Vec::new(),
         server: None,
         port: None,
@@ -137,6 +140,8 @@ fn parse_cli() -> Result<Cli, String> {
             "--agent-options" => cli.agent_options = Some(value("--agent-options")?),
             "--no-java-download" => cli.auto_download_java = false,
             "--no-refresh" => cli.refresh_tokens = false,
+            "--lunar-menu" => cli.lunar_menu = Some(true),
+            "--no-lunar-menu" => cli.lunar_menu = Some(false),
             "--jvm-arg" => cli.extra_jvm_args.push(value("--jvm-arg")?),
             "--server" => cli.server = Some(value("--server")?),
             "--port" => {
@@ -256,6 +261,8 @@ fn usage() -> &'static str {
        --agent-options <opts>  options appended to -agentpath:<dll>=<opts>\n\
        --no-java-download      do not auto-install Mojang jre-legacy when Java 8 is missing\n\
        --no-refresh            skip the Lunar access-token refresh check before launch\n\
+       --lunar-menu            add the Lunar mod-menu jars to the classpath (Java 17+)\n\
+       --no-lunar-menu         never add the Lunar mod-menu jars (use the ojbs menu)\n\
        --jvm-arg <arg>         extra JVM argument (repeatable)\n\
        --dir <path>            install root for install/update/deeplink (default %APPDATA%\\ojbs)\n\
        --from <dir>            payload root for install (default: the ojbs-launch exe folder)\n\
@@ -519,6 +526,16 @@ fn run() -> Result<(), String> {
             }
         })
         .unwrap_or_else(|| cli.mc_root.clone());
+    // The Lunar menu switch travels as a JVM property so LaunchRequest stays unchanged for
+    // the GUI worker; build_plan reads it back to include or skip the Lunar jars.
+    let mut extra_jvm_args = cli.extra_jvm_args.clone();
+    if let Some(on) = cli.lunar_menu {
+        extra_jvm_args.push(format!(
+            "-D{}={}",
+            ojbs_launch::launch::LUNAR_MENU_PROPERTY,
+            if on { "on" } else { "off" }
+        ));
+    }
     let request = LaunchRequest {
         version_id: cli.version_id.clone(),
         mc_root: cli.mc_root.clone(),
@@ -527,7 +544,7 @@ fn run() -> Result<(), String> {
         java: cli.java.clone(),
         account,
         xmx: xmx.clone(),
-        extra_jvm_args: cli.extra_jvm_args.clone(),
+        extra_jvm_args,
         agent_path: cli.agent.clone(),
         agent_options: cli.agent_options.clone(),
         auto_download_java: cli.auto_download_java,

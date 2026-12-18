@@ -97,6 +97,69 @@ pub struct LaunchPlan {
     pub assets_dir: PathBuf,
 }
 
+/// JVM property that forces the Lunar mod-menu classpath on (`on`) or off (`off`).
+/// `--lunar-menu` / `--no-lunar-menu` on the CLI append it to the extra JVM args.
+pub const LUNAR_MENU_PROPERTY: &str = "ojbs.lunarMenu";
+
+/// Whole-name Lunar multiver jars (exact file names).
+pub const LUNAR_MENU_JAR_NAMES: &[&str] = &["lunar.jar", "lunar-lang.jar"];
+
+/// Versioned Lunar multiver jars (matched by file-name prefix so a release bump still works).
+pub const LUNAR_MENU_JAR_PREFIXES: &[&str] = &[
+    "genesis-",
+    "common-",
+    "legacy-",
+    "lunar-platform-mappings-",
+];
+
+/// Lunar multiver jars under `<lunar_dir>/offline/multiver`, sorted, existing files only.
+/// Empty when the Lunar install is absent, so a non-Lunar install still launches.
+pub fn lunar_menu_jars(lunar_dir: &Path) -> Vec<PathBuf> {
+    let dir = lunar_dir.join("offline").join("multiver");
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(_) => return Vec::new(),
+    };
+    let mut jars: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.is_file())
+        .filter(|path| {
+            let name = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("");
+            LUNAR_MENU_JAR_NAMES.contains(&name)
+                || LUNAR_MENU_JAR_PREFIXES
+                    .iter()
+                    .any(|prefix| name.starts_with(prefix))
+        })
+        .collect();
+    jars.sort();
+    jars
+}
+
+/// Forced Lunar-menu setting from `-Dojbs.lunarMenu=on|off` in the extra JVM args.
+/// `None` means automatic: on when the jars exist and the runtime can load them.
+pub fn lunar_menu_setting(jvm_args: &[String]) -> Option<bool> {
+    let flag = format!("-D{LUNAR_MENU_PROPERTY}=");
+    jvm_args
+        .iter()
+        .rev()
+        .find_map(|arg| arg.strip_prefix(&flag))
+        .and_then(|value| match value.trim().to_ascii_lowercase().as_str() {
+            "on" | "true" | "1" => Some(true),
+            "off" | "false" | "0" => Some(false),
+            _ => None,
+        })
+}
+
+/// True when `java` can load the Lunar menu classes (class-file major 61, Java 17+).
+/// An undeterminable version is left to the class loader, which fails soft in the helper.
+fn lunar_menu_runtime_ok(java: &Path) -> bool {
+    jre::java_major(java).map_or(true, |major| major >= 17)
+}
+
 /// Substitute `${name}` placeholders in one argument token.
 pub fn substitute_placeholders(token: &str, vars: &[(&str, &str)]) -> String {
     let mut out = token.to_string();
@@ -369,6 +432,46 @@ pub fn build_plan(req: &LaunchRequest, log: &mut dyn FnMut(&str)) -> Result<Laun
         }
     };
 
+    // Lunar mod-menu classpath: the Lunar multiver jars are Java 17 class files, so they are
+    // only added when the chosen runtime can load them. --no-lunar-menu (or
+    // -Dojbs.lunarMenu=off) opts out; without a runtime flag the menu is on when jars exist.
+    let lunar_setting = lunar_menu_setting(&req.extra_jvm_args);
+    if lunar_setting == Some(false) {
+        log("lunar-menu: disabled");
+    } else {
+        let lunar_root = crate::profile::default_lunar_dir();
+        let lunar_jars = lunar_menu_jars(&lunar_root);
+        if lunar_jars.is_empty() {
+            if lunar_setting == Some(true) {
+                log(&format!(
+                    "lunar-menu: enabled but no Lunar jars under {}; using the ojbs menu",
+                    lunar_root.join("offline").join("multiver").display()
+                ));
+            }
+        } else if !lunar_menu_runtime_ok(&java) {
+            log(&format!(
+                "lunar-menu: skipped {} jar(s): {} is older than Java 17, the Lunar menu needs Java 17+; the game runs with the ojbs menu",
+                lunar_jars.len(),
+                java.display()
+            ));
+        } else {
+            for jar in &lunar_jars {
+                if seen.insert(jar.clone()) {
+                    classpath.push(jar.clone());
+                }
+            }
+            log(&format!(
+                "lunar-menu: added {} jar(s): {}",
+                lunar_jars.len(),
+                lunar_jars
+                    .iter()
+                    .map(|jar| jar.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join(";")
+            ));
+        }
+    }
+
     // JVM flags.
     jvm_args.push(format!("-Djava.library.path={}", natives_dir.display()));
     jvm_args.push("-Dminecraft.launcher.brand=ojbs-launch".to_string());
@@ -526,6 +629,66 @@ mod tests {
             display_args(Some(0), Some(0), true),
             vec!["--fullscreen"],
             "zero sizes are dropped"
+        );
+    }
+
+    #[test]
+    fn lunar_menu_jars_match_multiver_names_only() {
+        let root = std::env::temp_dir().join(format!("ojbs-lunar-jars-{}", std::process::id()));
+        let multiver = root.join("offline").join("multiver");
+        std::fs::create_dir_all(&multiver).unwrap();
+        for name in [
+            "lunar.jar",
+            "lunar-lang.jar",
+            "genesis-0.1.0-SNAPSHOT-all.jar",
+            "common-0.1.0-SNAPSHOT-all-nomappings.jar",
+            "legacy-0.1.0-SNAPSHOT-all-nomappings.jar",
+            "lunar-platform-mappings-v1_8.jar",
+            "optifine-0.1.0-SNAPSHOT-all.jar",
+            "tier-tagger.json",
+        ] {
+            std::fs::write(multiver.join(name), b"stub").unwrap();
+        }
+        let jars = lunar_menu_jars(&root);
+        let names: Vec<String> = jars
+            .iter()
+            .map(|jar| jar.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            names,
+            vec![
+                "common-0.1.0-SNAPSHOT-all-nomappings.jar",
+                "genesis-0.1.0-SNAPSHOT-all.jar",
+                "legacy-0.1.0-SNAPSHOT-all-nomappings.jar",
+                "lunar-lang.jar",
+                "lunar-platform-mappings-v1_8.jar",
+                "lunar.jar",
+            ],
+            "sorted, existing files, no optifine/json entries"
+        );
+        assert!(lunar_menu_jars(Path::new("C:/definitely/not/here")).is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn lunar_menu_setting_reads_forced_property() {
+        let on = vec![format!("-D{LUNAR_MENU_PROPERTY}=on")];
+        let off = vec![format!("-D{LUNAR_MENU_PROPERTY}=off")];
+        assert_eq!(lunar_menu_setting(&on), Some(true));
+        assert_eq!(lunar_menu_setting(&off), Some(false));
+        assert_eq!(lunar_menu_setting(&[]), None, "automatic by default");
+        assert_eq!(
+            lunar_menu_setting(&[format!("-D{LUNAR_MENU_PROPERTY}=maybe")]),
+            None,
+            "unknown value stays automatic"
+        );
+        assert_eq!(
+            lunar_menu_setting(&[
+                format!("-D{LUNAR_MENU_PROPERTY}=on"),
+                format!("-D{LUNAR_MENU_PROPERTY}=off"),
+            ]),
+            Some(false),
+            "the last flag wins"
         );
     }
 
