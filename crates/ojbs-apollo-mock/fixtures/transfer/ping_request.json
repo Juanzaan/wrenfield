@@ -1,0 +1,1 @@
+{"@type":"type.googleapis.com/lunarclient.apollo.transfer.v1.PingRequest","transfer":{"pingRequest":{"requestId":[112,105,110,103,45,114,101,113,45,49],"serverIps":["play.example.invalid","eu.example.invalid:25566"]}}}

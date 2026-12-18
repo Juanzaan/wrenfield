@@ -1,0 +1,1 @@
+{"@type":"type.googleapis.com/lunarclient.apollo.richpresence.v1.OverrideServerRichPresenceMessage","richPresence":{"override":{"gameName":"SkyWars","gameState":"In Game","gameVariantName":"Solo Insane","mapName":"Aegis","playerState":"Alive","subServer":"mini42","teamCurrentSize":4,"teamMaxSize":8}}}

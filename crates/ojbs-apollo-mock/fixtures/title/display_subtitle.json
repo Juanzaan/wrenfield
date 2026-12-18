@@ -1,0 +1,1 @@
+{"@type":"type.googleapis.com/lunarclient.apollo.title.v1.DisplayTitleMessage","adventureJsonMessage":"{\"text\":\"Match Point\"}","displayTime":{"nanos":0,"seconds":3},"fadeInTime":{"nanos":500000000,"seconds":0},"fadeOutTime":{"nanos":0,"seconds":1},"interpolationRate":1.5,"interpolationScale":0.5,"scale":1.0,"titleType":"subtitle"}

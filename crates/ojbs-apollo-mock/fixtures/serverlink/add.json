@@ -1,0 +1,1 @@
+{"@type":"type.googleapis.com/lunarclient.apollo.serverlink.v1.AddServerLinkMessage","serverLink":{"add":{"serverLinks":[{"displayNameAdventureJsonLines":"{\"text\":\"Discord\"}","id":"discord","url":"https://discord.example.invalid/invite"},{"displayNameAdventureJsonLines":"{\"text\":\"Store\"}","id":"store","url":"https://store.example.invalid/"}]}}}

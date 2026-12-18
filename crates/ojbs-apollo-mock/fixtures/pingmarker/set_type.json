@@ -1,0 +1,1 @@
+{"@type":"type.googleapis.com/lunarclient.apollo.pingmarker.v1.SetPingMarkerTypeMessage","pingMarker":{"setType":{"icon":{"contents":{"simpleResourceLocation":{"resourceLocation":"lunar:textures/icons/danger.png","size":16}}},"id":"danger"}}}

@@ -1,0 +1,1 @@
+{"@type":"type.googleapis.com/lunarclient.apollo.title.v1.DisplayTitleMessage","adventureJsonMessage":"{\"text\":\"Victory\"}","displayTime":{"nanos":500000000,"seconds":4},"fadeInTime":{"nanos":0,"seconds":1},"fadeOutTime":{"nanos":250000000,"seconds":1},"interpolationRate":2.5,"interpolationScale":1.25,"scale":1.5,"titleType":"title"}

@@ -1,0 +1,1 @@
+{"@type":"type.googleapis.com/lunarclient.apollo.transfer.v1.TransferRequest","transfer":{"transferRequest":{"requestId":[116,114,97,110,115,102,101,114,45,49],"serverIp":"lobby.example.invalid:25565"}}}

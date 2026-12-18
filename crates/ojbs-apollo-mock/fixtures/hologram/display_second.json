@@ -1,0 +1,1 @@
+{"@type":"type.googleapis.com/lunarclient.apollo.hologram.v1.DisplayHologramMessage","hologram":{"display":{"adventureJsonLines":["{\"text\":\"Kills: 42\"}"],"id":"stats-holo","lines":[],"location":{"world":"world","x":10.0,"y":70.0,"z":20.0},"showBackground":false,"showShadow":true,"showThroughWalls":false}}}

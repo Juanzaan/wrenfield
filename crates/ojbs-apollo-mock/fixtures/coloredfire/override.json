@@ -1,0 +1,1 @@
+{"@type":"type.googleapis.com/lunarclient.apollo.coloredfire.v1.OverrideColoredFireMessage","coloredFire":{"override":{"color":4278255360,"playerUuid":{"high64":1234605616436508552,"low64":1089357896855742840}}}}

@@ -33,6 +33,9 @@ use ojbs_core::apollo::{
 };
 use serde_json::{json, Map, Value};
 
+mod sha256;
+pub use sha256::{sha256, sha256_hex};
+
 /// Binary Apollo plugin channel (also the presence/detection channel).
 pub const CHANNEL: &str = apollo::CHANNEL; // "lunar:apollo"
 /// Lightweight JSON Apollo channel.
@@ -809,12 +812,34 @@ pub fn handle_inbound(session: &mut Session, channel: &str, payload: &[u8]) -> I
             Err(err) => InboundAction::Refused(format!("in {CHANNEL} decode failed: {err}")),
         },
         JSON_CHANNEL => match json_decode(payload) {
-            Ok(message) => InboundAction::Summary(format!(
+            Ok(message) if !message.is_unsupported() => InboundAction::Summary(format!(
                 "in {JSON_CHANNEL} {} type={}",
                 message.message.summary(),
                 message.type_name()
             )),
-            Err(err) => InboundAction::Refused(format!("in {JSON_CHANNEL} decode failed: {err}")),
+            // Families without an `ApolloAnyMessage` JSON arm still have a
+            // typed module aggregate arm; try that before reporting unsupported.
+            other => {
+                if let Ok(module) = json_decode_module(payload) {
+                    if !module.is_unsupported() {
+                        return InboundAction::Summary(format!(
+                            "in {JSON_CHANNEL} {} type={}",
+                            module.message.summary(),
+                            module.type_name()
+                        ));
+                    }
+                }
+                match other {
+                    Ok(message) => InboundAction::Summary(format!(
+                        "in {JSON_CHANNEL} {} type={}",
+                        message.message.summary(),
+                        message.type_name()
+                    )),
+                    Err(err) => {
+                        InboundAction::Refused(format!("in {JSON_CHANNEL} decode failed: {err}"))
+                    }
+                }
+            }
         },
         LEGACY_CHANNEL => InboundAction::Ignored(format!(
             "in {LEGACY_CHANNEL} {} bytes (legacy channel not decoded by the mock)",

@@ -1,0 +1,1 @@
+{"@type":"type.googleapis.com/lunarclient.apollo.glow.v1.OverrideGlowEffectMessage","glow":{"override":{"color":4278255615,"playerUuid":{"high64":1234605616436508552,"low64":1089357896855742840}}}}

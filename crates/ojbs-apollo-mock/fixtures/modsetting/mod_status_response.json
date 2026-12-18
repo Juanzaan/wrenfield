@@ -1,0 +1,1 @@
+{"@type":"type.googleapis.com/lunarclient.apollo.modsetting.v1.ModStatusResponse","modSetting":{"modStatusResponse":{"modOptions":[{"key":"fps.show","value":true},{"key":"fps.scale","value":1.25},{"key":"fps.label","value":"FPS"}],"page":1,"requestId":[114,101,113,45,48,48,50],"totalPages":3}}}

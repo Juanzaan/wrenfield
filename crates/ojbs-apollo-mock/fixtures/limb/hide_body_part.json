@@ -1,0 +1,1 @@
+{"@type":"type.googleapis.com/lunarclient.apollo.limb.v1.HideBodyPartMessage","limb":{"hideBody":{"bodyParts":[1,3],"playerUuid":{"high64":1234605616436508552,"low64":1089357896855742840}}}}

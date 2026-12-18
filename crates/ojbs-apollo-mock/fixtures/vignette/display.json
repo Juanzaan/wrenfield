@@ -1,0 +1,1 @@
+{"@type":"type.googleapis.com/lunarclient.apollo.vignette.v1.DisplayVignetteMessage","vignette":{"display":{"opacity":0.6499999761581421,"resourceLocation":"lunar:textures/misc/vignette_dark.png"}}}

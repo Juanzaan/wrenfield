@@ -1,0 +1,1 @@
+{"@type":"type.googleapis.com/lunarclient.apollo.button.v1.ButtonContent","button":{"content":{"parts":[{"part":{"adventureJsonText":"{\"text\":\"Buy\"}"}},{"part":{"adventureJsonText":"{\"text\":\"Now\"}"}}],"scale":1.5}}}

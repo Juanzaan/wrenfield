@@ -1,0 +1,1 @@
+{"@type":"type.googleapis.com/lunarclient.apollo.waypoint.v1.DisplayWaypointMessage","color":-43776,"hidden":false,"highlightBlock":true,"highlightBlockLineWidth":2.5,"location":{"world":"world","x":120,"y":64,"z":-340},"name":"Rally","preventRemoval":true,"showBeam":true}

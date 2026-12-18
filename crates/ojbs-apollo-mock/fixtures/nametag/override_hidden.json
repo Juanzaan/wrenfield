@@ -1,0 +1,1 @@
+{"@type":"type.googleapis.com/lunarclient.apollo.nametag.v1.OverrideNametagMessage","nametag":{"override":{"adventureJsonLines":["{\"text\":\"Hidden\"}"],"lines":[],"playerUuid":{"high64":9833440827789222417,"low64":8676565436284608015},"visibilityOverride":3}}}

@@ -1,0 +1,1 @@
+{"@type":"type.googleapis.com/lunarclient.apollo.waypoint.v1.DisplayWaypointMessage","color":-16711936,"hidden":true,"highlightBlock":false,"highlightBlockLineWidth":1.25,"location":{"world":"world_nether","x":-64,"y":80,"z":128},"name":"Nether Portal","preventRemoval":false,"showBeam":true}

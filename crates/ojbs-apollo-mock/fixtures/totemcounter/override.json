@@ -1,0 +1,1 @@
+{"@type":"type.googleapis.com/lunarclient.apollo.totemcounter.v1.OverrideTotemCountersMessage","totemCounter":{"override":{"totemCounters":[{"playerUuid":{"high64":1234605616436508552,"low64":1089357896855742840},"pops":3},{"playerUuid":{"high64":9833440827789222417,"low64":8676565436284608015},"pops":5}]}}}

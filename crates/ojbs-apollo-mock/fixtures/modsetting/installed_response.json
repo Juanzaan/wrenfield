@@ -1,0 +1,1 @@
+{"@type":"type.googleapis.com/lunarclient.apollo.modsetting.v1.InstalledModsResponse","modSetting":{"installedModsResponse":{"modGroups":[{"mods":[{"id":"sodium","version":"0.5.11"},{"id":"lithium","version":"0.12.1"}],"type":2},{"mods":[{"id":"optifine","version":"1.8.9_HD_U_M5"}],"type":3}],"page":2,"requestId":[114,101,113,45,48,48,49],"totalPages":5}}}

@@ -1,0 +1,1 @@
+{"@type":"type.googleapis.com/lunarclient.apollo.totemcounter.v1.ResetTotemCountersMessage","totemCounter":"resetAll"}

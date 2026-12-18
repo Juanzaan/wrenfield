@@ -1,0 +1,1 @@
+{"@type":"type.googleapis.com/lunarclient.apollo.totemcounter.v1.ResetTotemCounterMessage","totemCounter":{"reset":{"playerUuids":[{"high64":1234605616436508552,"low64":1089357896855742840}]}}}

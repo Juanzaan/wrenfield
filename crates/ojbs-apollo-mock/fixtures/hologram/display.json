@@ -1,0 +1,1 @@
+{"@type":"type.googleapis.com/lunarclient.apollo.hologram.v1.DisplayHologramMessage","hologram":{"display":{"adventureJsonLines":["{\"text\":\"Welcome!\"}"],"id":"welcome-holo","lines":[{"children":[],"color":16776960,"content":"Welcome!","decorators":[2]}],"location":{"world":"world","x":0.5,"y":65.0,"z":-10.5},"showBackground":true,"showShadow":true,"showThroughWalls":true}}}

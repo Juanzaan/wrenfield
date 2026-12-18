@@ -1,0 +1,1 @@
+{"@type":"type.googleapis.com/lunarclient.apollo.tntcountdown.v1.SetTntCountdownMessage","tntCountdown":{"set":{"durationTicks":80,"entityId":{"entityId":1001,"entityUuid":{"high64":1234605616436508552,"low64":1089357896855742840}}}}}

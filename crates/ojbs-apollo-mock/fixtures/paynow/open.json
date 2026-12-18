@@ -1,0 +1,1 @@
+{"@type":"type.googleapis.com/lunarclient.apollo.paynow.v1.OpenPayNowEmbeddedCheckoutMessage","payNow":{"open":{"checkoutToken":"paynow-token-abc123"}}}

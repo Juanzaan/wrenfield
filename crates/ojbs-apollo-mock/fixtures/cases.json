@@ -1,0 +1,2107 @@
+[
+ {
+  "module": "beam",
+  "case": "display",
+  "type": "lunarclient.apollo.beam.v1.DisplayBeaconBeamMessage",
+  "kind": "any",
+  "fields": {
+   "id": "spawn-beam",
+   "color": {
+    "color": -16711681
+   },
+   "location": {
+    "world": "world",
+    "x": 32,
+    "y": 60,
+    "z": -48
+   }
+  },
+  "notes": "DisplayBeaconBeam: cyan beam with BlockLocation (zigzag x/y/z)"
+ },
+ {
+  "module": "beam",
+  "case": "display_second",
+  "type": "lunarclient.apollo.beam.v1.DisplayBeaconBeamMessage",
+  "kind": "any",
+  "fields": {
+   "id": "nether-gate",
+   "color": {
+    "color": 2130706432
+   },
+   "location": {
+    "world": "world_nether",
+    "x": -128,
+    "y": 96,
+    "z": 256
+   }
+  },
+  "notes": "Second DisplayBeaconBeam: alpha 0x7f green, negative x, second world"
+ },
+ {
+  "module": "beam",
+  "case": "reset",
+  "type": "lunarclient.apollo.beam.v1.ResetBeaconBeamsMessage",
+  "kind": "any",
+  "fields": {},
+  "notes": "Empty reset envelope (Any carries type_url, no value bytes)"
+ },
+ {
+  "module": "border",
+  "case": "display",
+  "type": "lunarclient.apollo.border.v1.DisplayBorderMessage",
+  "kind": "any",
+  "fields": {
+   "id": "arena-ring",
+   "world": "world",
+   "cancel_entry": true,
+   "cancel_exit": true,
+   "can_shrink_or_expand": true,
+   "color": {
+    "color": -65536
+   },
+   "bounds": {
+    "min_x": -64.5,
+    "min_z": -32.5,
+    "max_x": 96.5,
+    "max_z": 128.5
+   },
+   "duration_ticks": 240
+  },
+  "notes": "DisplayBorder: all flags true, negative color, non-square bounds, 240 ticks"
+ },
+ {
+  "module": "border",
+  "case": "display_nether",
+  "type": "lunarclient.apollo.border.v1.DisplayBorderMessage",
+  "kind": "any",
+  "fields": {
+   "id": "lobby-gate",
+   "world": "world_nether",
+   "cancel_exit": true,
+   "color": {
+    "color": 65280
+   },
+   "bounds": {
+    "min_x": -10.0,
+    "min_z": -20.0,
+    "max_x": 30.0,
+    "max_z": 40.0
+   },
+   "duration_ticks": 100
+  },
+  "notes": "Second DisplayBorder: cancel_exit only, green color"
+ },
+ {
+  "module": "border",
+  "case": "reset",
+  "type": "lunarclient.apollo.border.v1.ResetBordersMessage",
+  "kind": "any",
+  "fields": {},
+  "notes": "Empty ResetBordersMessage"
+ },
+ {
+  "module": "button",
+  "case": "display",
+  "type": "lunarclient.apollo.button.v1.Button",
+  "kind": "any",
+  "fields": {
+   "id": "open-shop",
+   "position": {
+    "x": 12.5,
+    "y": 8.25
+   },
+   "size": {
+    "width": 96.0,
+    "height": 24.5
+   },
+   "shape": "BUTTON_SHAPE_ROUNDED_SQUARE",
+   "background_color": {
+    "color": -1442840576
+   },
+   "border_color": {
+    "color": -1
+   },
+   "content": {
+    "parts": [
+     {
+      "adventure_json_text": "{\"text\":\"Shop\"}"
+     }
+    ],
+    "scale": 1.25
+   },
+   "tooltip": {
+    "adventure_json_lines": [
+     "{\"text\":\"Open the shop\"}"
+    ]
+   },
+   "run_command": "/shop",
+   "hovered_background_color": {
+    "color": -14540254
+   },
+   "hovered_border_color": {
+    "color": -16711681
+   }
+  },
+  "notes": "Button root with HudPosition, ButtonSize, rounded shape, content, tooltip, run_command oneof"
+ },
+ {
+  "module": "button",
+  "case": "update",
+  "type": "lunarclient.apollo.button.v1.ButtonUpdate",
+  "kind": "any",
+  "fields": {
+   "content": {
+    "parts": [
+     {
+      "adventure_json_text": "{\"text\":\"Shop (2)\"}"
+     }
+    ],
+    "scale": 1.0
+   },
+   "tooltip": {
+    "adventure_json_lines": [
+     "{\"text\":\"Sale live\"}",
+     "{\"text\":\"10% off\"}"
+    ]
+   }
+  },
+  "notes": "ButtonUpdate: replacement content and two tooltip lines"
+ },
+ {
+  "module": "button",
+  "case": "content",
+  "type": "lunarclient.apollo.button.v1.ButtonContent",
+  "kind": "any",
+  "fields": {
+   "parts": [
+    {
+     "adventure_json_text": "{\"text\":\"Buy\"}"
+    },
+    {
+     "adventure_json_text": "{\"text\":\"Now\"}"
+    }
+   ],
+   "scale": 1.5
+  },
+  "notes": "ButtonContent: two content parts and non-unit scale"
+ },
+ {
+  "module": "chat",
+  "case": "display_live",
+  "type": "lunarclient.apollo.chat.v1.DisplayLiveChatMessageMessage",
+  "kind": "any",
+  "fields": {
+   "message_id": 7,
+   "adventure_json_lines": "{\"text\":\"Welcome\"}",
+   "tab_id": "faction"
+  },
+  "notes": "DisplayLiveChatMessage: id 7, tab_id faction, adventure JSON"
+ },
+ {
+  "module": "chat",
+  "case": "display_tabs",
+  "type": "lunarclient.apollo.chat.v1.DisplayChatTabsMessage",
+  "kind": "any",
+  "fields": {
+   "chat_tabs": [
+    {
+     "id": "faction",
+     "display_name": {
+      "parts": [
+       {
+        "adventure_json_text": "{\"text\":\"Faction\"}"
+       }
+      ],
+      "scale": 1.0
+     },
+     "patterns": [
+      {
+       "contains": "[F]",
+       "case_sensitive": true
+      }
+     ],
+     "input_prefix": "!",
+     "hide_from_all": false,
+     "tooltip": {
+      "adventure_json_lines": [
+       "{\"text\":\"Faction chat\"}"
+      ]
+     },
+     "background_color": {
+      "color": -16777216
+     }
+    }
+   ]
+  },
+  "notes": "DisplayChatTabs: ChatTab with TextPattern, prefix, tooltip, background color"
+ },
+ {
+  "module": "chat",
+  "case": "display_popup",
+  "type": "lunarclient.apollo.chat.v1.DisplayChatPopupMessage",
+  "kind": "any",
+  "fields": {
+   "chat_popup": {
+    "id": "vote-popup",
+    "title_adventure_json_lines": "{\"text\":\"Vote\"}",
+    "description_adventure_json_lines": "{\"text\":\"Pick a reward\"}",
+    "display_time": {
+     "seconds": 15,
+     "nanos": 500000000
+    },
+    "options": [
+     {
+      "id": "vote-a",
+      "label_adventure_json_lines": "{\"text\":\"Reward A\"}",
+      "run_command": "/vote a"
+     }
+    ]
+   }
+  },
+  "notes": "DisplayChatPopup: ChatPopup with option oneof run_command and timed display"
+ },
+ {
+  "module": "coloredfire",
+  "case": "override",
+  "type": "lunarclient.apollo.coloredfire.v1.OverrideColoredFireMessage",
+  "kind": "any",
+  "fields": {
+   "player_uuid": {
+    "high64": 1234605616436508552,
+    "low64": 1089357896855742840
+   },
+   "color": {
+    "color": -16711936
+   }
+  },
+  "notes": "OverrideColoredFire: opaque green fire for one player"
+ },
+ {
+  "module": "coloredfire",
+  "case": "override_second",
+  "type": "lunarclient.apollo.coloredfire.v1.OverrideColoredFireMessage",
+  "kind": "any",
+  "fields": {
+   "player_uuid": {
+    "high64": 9833440827789222417,
+    "low64": 8676565436284608015
+   },
+   "color": {
+    "color": 8323327
+   }
+  },
+  "notes": "Second OverrideColoredFire: distinct UUID and 0x007f00ff color"
+ },
+ {
+  "module": "coloredfire",
+  "case": "reset_all",
+  "type": "lunarclient.apollo.coloredfire.v1.ResetColoredFiresMessage",
+  "kind": "any",
+  "fields": {},
+  "notes": "Empty ResetColoredFiresMessage"
+ },
+ {
+  "module": "common",
+  "case": "player_location",
+  "type": "lunarclient.apollo.common.v1.PlayerLocation",
+  "kind": "raw",
+  "fields": {
+   "location": {
+    "world": "world",
+    "x": 12.5,
+    "y": 64.25,
+    "z": -8.75
+   },
+   "yaw": 135.0,
+   "pitch": -22.5
+  },
+  "notes": "Raw body (embedded common message): PlayerLocation with Location, yaw, pitch"
+ },
+ {
+  "module": "common",
+  "case": "item_stack_icon",
+  "type": "lunarclient.apollo.common.v1.ItemStackIcon",
+  "kind": "raw",
+  "fields": {
+   "item_id": 276,
+   "custom_model_data": 7,
+   "profile": {
+    "id": {
+     "high64": 72623859790382856,
+     "low64": 1230066625199609624
+    },
+    "texture": "ZHVtbXktdGV4dHVyZQ==",
+    "signature": "c2lnbmF0dXJl"
+   },
+   "custom_model_data_object": {
+    "floats": [
+     0.5,
+     1.5
+    ],
+    "flags": [
+     true,
+     false,
+     true
+    ],
+    "strings": [
+     "tier:gold"
+    ],
+    "colors": [
+     16711680
+    ]
+   },
+   "potion": "minecraft:healing"
+  },
+  "notes": "Raw body: ItemStackIcon with oneof item_id, Profile, CustomModelData packed fields"
+ },
+ {
+  "module": "common",
+  "case": "component",
+  "type": "lunarclient.apollo.common.v1.Component",
+  "kind": "raw",
+  "fields": {
+   "content": "Server",
+   "color": {
+    "color": 16776960
+   },
+   "decorators": [
+    "TEXT_DECORATOR_BOLD",
+    "TEXT_DECORATOR_ITALIC"
+   ],
+   "children": [
+    {
+     "content": "!",
+     "color": {
+      "color": -1
+     },
+     "decorators": [
+      "TEXT_DECORATOR_ITALIC"
+     ]
+    }
+   ]
+  },
+  "notes": "Raw body: Component with packed decorators and nested child component"
+ },
+ {
+  "module": "configurable",
+  "case": "override",
+  "type": "lunarclient.apollo.configurable.v1.OverrideConfigurableSettingsMessage",
+  "kind": "any",
+  "fields": {
+   "configurable_settings": [
+    {
+     "lunar_client_mod": "fps",
+     "enable": true,
+     "properties": [
+      {
+       "key": "scale",
+       "value": {
+        "$number": 1.5
+       }
+      },
+      {
+       "key": "show_label",
+       "value": {
+        "$bool": true
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "notes": "OverrideConfigurableSettings: one mod target with sorted map<string, Value> entries"
+ },
+ {
+  "module": "configurable",
+  "case": "settings",
+  "type": "lunarclient.apollo.configurable.v1.ConfigurableSettings",
+  "kind": "any",
+  "fields": {
+   "apollo_module": "waypoint",
+   "enable": false,
+   "properties": [
+    {
+     "key": "height",
+     "value": {
+      "$number": 72.5
+     }
+    }
+   ]
+  },
+  "notes": "Bare ConfigurableSettings in Any: apollo_module target, disabled, one Value property"
+ },
+ {
+  "module": "configurable",
+  "case": "override_second",
+  "type": "lunarclient.apollo.configurable.v1.OverrideConfigurableSettingsMessage",
+  "kind": "any",
+  "fields": {
+   "configurable_settings": [
+    {
+     "lunar_client_mod": "keystrokes",
+     "enable": false
+    }
+   ]
+  },
+  "notes": "Second OverrideConfigurableSettings: no properties, disabled mod"
+ },
+ {
+  "module": "cooldown",
+  "case": "display",
+  "type": "lunarclient.apollo.cooldown.v1.DisplayCooldownMessage",
+  "kind": "any",
+  "fields": {
+   "name": "fireball",
+   "duration": {
+    "seconds": 7,
+    "nanos": 500000000
+   },
+   "icon": {
+    "simple_resource_location": {
+     "resource_location": "lunar:textures/icons/fireball.png",
+     "size": 32
+    }
+   },
+   "style": {
+    "circle_start_color": {
+     "color": -16776961
+    },
+    "circle_end_color": {
+     "color": -1
+    },
+    "circle_edge_color": {
+     "color": -16777216
+    },
+    "text_color": {
+     "color": 16777215
+    }
+   }
+  },
+  "notes": "DisplayCooldown: Duration with nanos, Icon oneof, CooldownStyle colors"
+ },
+ {
+  "module": "cooldown",
+  "case": "display_second",
+  "type": "lunarclient.apollo.cooldown.v1.DisplayCooldownMessage",
+  "kind": "any",
+  "fields": {
+   "name": "grapple",
+   "duration": {
+    "seconds": 12,
+    "nanos": 0
+   }
+  },
+  "notes": "Second DisplayCooldown: whole-second duration, no icon/style"
+ },
+ {
+  "module": "cooldown",
+  "case": "reset",
+  "type": "lunarclient.apollo.cooldown.v1.ResetCooldownsMessage",
+  "kind": "any",
+  "fields": {},
+  "notes": "Empty ResetCooldownsMessage"
+ },
+ {
+  "module": "cosmetic",
+  "case": "equip",
+  "type": "lunarclient.apollo.cosmetic.v1.EquipNpcCosmeticsMessage",
+  "kind": "any",
+  "fields": {
+   "npc_uuid": {
+    "high64": 1234605616436508552,
+    "low64": 1089357896855742840
+   },
+   "cosmetics": [
+    {
+     "id": 42,
+     "hat_options": {
+      "show_over_helmet": true,
+      "show_over_skin_layer": false,
+      "height_offset": 0.5
+     }
+    },
+    {
+     "id": 77,
+     "pet_options": {
+      "flip_shoulder": true
+     }
+    }
+   ],
+   "copy_local_cosmetics": false
+  },
+  "notes": "EquipNpcCosmetics: two cosmetics, hat_options and pet_options oneofs"
+ },
+ {
+  "module": "cosmetic",
+  "case": "start_emote",
+  "type": "lunarclient.apollo.cosmetic.v1.StartNpcEmoteMessage",
+  "kind": "any",
+  "fields": {
+   "npc_uuid": {
+    "high64": 9833440827789222417,
+    "low64": 8676565436284608015
+   },
+   "emote": {
+    "id": 9,
+    "metadata": 3
+   }
+  },
+  "notes": "StartNpcEmote: emote id 9, metadata 3"
+ },
+ {
+  "module": "cosmetic",
+  "case": "display_spray",
+  "type": "lunarclient.apollo.cosmetic.v1.DisplaySprayMessage",
+  "kind": "any",
+  "fields": {
+   "spray_id": 5,
+   "location": {
+    "world": "world",
+    "x": 12,
+    "y": 65,
+    "z": -4
+   },
+   "facing": "DIRECTION_NORTH",
+   "rotation": 45.0,
+   "duration": {
+    "seconds": 20,
+    "nanos": 0
+   }
+  },
+  "notes": "DisplaySpray: BlockLocation, Direction enum, rotation, duration"
+ },
+ {
+  "module": "entity",
+  "case": "override_rainbow_sheep",
+  "type": "lunarclient.apollo.entity.v1.OverrideRainbowSheepMessage",
+  "kind": "any",
+  "fields": {
+   "entity_ids": [
+    {
+     "entity_id": 1001
+    },
+    {
+     "entity_id": 1002,
+     "entity_uuid": {
+      "high64": 1234605616436508552,
+      "low64": 1089357896855742840
+     }
+    }
+   ]
+  },
+  "notes": "OverrideRainbowSheep: two EntityId entries (numeric and UUID)"
+ },
+ {
+  "module": "entity",
+  "case": "flip",
+  "type": "lunarclient.apollo.entity.v1.FlipEntityMessage",
+  "kind": "any",
+  "fields": {
+   "entity_ids": [
+    {
+     "entity_id": 2001,
+     "entity_uuid": {
+      "high64": 9833440827789222417,
+      "low64": 8676565436284608015
+     }
+    }
+   ]
+  },
+  "notes": "FlipEntity: one EntityId with both numeric id and UUID"
+ },
+ {
+  "module": "entity",
+  "case": "reset_flipped",
+  "type": "lunarclient.apollo.entity.v1.ResetFlipedEntityMessage",
+  "kind": "any",
+  "fields": {
+   "entity_ids": [
+    {
+     "entity_id": 2001,
+     "entity_uuid": {
+      "high64": 9833440827789222417,
+      "low64": 8676565436284608015
+     }
+    }
+   ]
+  },
+  "notes": "ResetFlipedEntity: mirrors the FlipEntity target"
+ },
+ {
+  "module": "evnt",
+  "case": "event_player_status",
+  "type": "lunarclient.apollo.evnt.v1.EventPlayerStatusMessage",
+  "kind": "any",
+  "fields": {
+   "player_uuid": {
+    "high64": 1234605616436508552,
+    "low64": 1089357896855742840
+   },
+   "health": 17.5,
+   "ultimate_percentage": 62.5,
+   "respawn_at": 1766000000000
+  },
+  "notes": "EventPlayerStatus: non-default health, ultimate %, int64 respawn_at"
+ },
+ {
+  "module": "evnt",
+  "case": "event_game_overview",
+  "type": "lunarclient.apollo.evnt.v1.EventGameOverviewMessage",
+  "kind": "any",
+  "fields": {
+   "team_one_status": {
+    "top_wither_health": 300.0,
+    "top_crystal_health": 150.0,
+    "middle_wither_health": 250.0,
+    "middle_crystal_health": 125.0,
+    "bottom_wither_health": 200.0,
+    "bottom_crystal_health": 100.0,
+    "dragon_health": 80.0
+   },
+   "team_two_status": {
+    "top_wither_health": 280.0,
+    "top_crystal_health": 140.0,
+    "middle_wither_health": 230.0,
+    "middle_crystal_health": 115.0,
+    "bottom_wither_health": 180.0,
+    "bottom_crystal_health": 90.0,
+    "dragon_health": 60.0
+   },
+   "tier_three_health": 400.0,
+   "game_start_time": 1766000000000,
+   "wither_shields": true,
+   "lock_game_time": true,
+   "mid_respawn_time": 1766000120000
+  },
+  "notes": "EventGameOverview: two nested EventTeamStatus blocks, booleans and times"
+ },
+ {
+  "module": "evnt",
+  "case": "override_character",
+  "type": "lunarclient.apollo.evnt.v1.OverrideCharacterMessage",
+  "kind": "any",
+  "fields": {
+   "character_type": "CHARACTER_TYPE_ANGEL",
+   "player_uuid": {
+    "high64": 9833440827789222417,
+    "low64": 8676565436284608015
+   },
+   "color": {
+    "color": -16711936
+   },
+   "equipped": true,
+   "suit_name": "angel-default"
+  },
+  "notes": "OverrideCharacter: CharacterType enum, color, equipped, suit name"
+ },
+ {
+  "module": "glow",
+  "case": "override",
+  "type": "lunarclient.apollo.glow.v1.OverrideGlowEffectMessage",
+  "kind": "any",
+  "fields": {
+   "player_uuid": {
+    "high64": 1234605616436508552,
+    "low64": 1089357896855742840
+   },
+   "color": {
+    "color": -16711681
+   }
+  },
+  "notes": "OverrideGlowEffect: cyan glow for one player"
+ },
+ {
+  "module": "glow",
+  "case": "override_second",
+  "type": "lunarclient.apollo.glow.v1.OverrideGlowEffectMessage",
+  "kind": "any",
+  "fields": {
+   "player_uuid": {
+    "high64": 9833440827789222417,
+    "low64": 8676565436284608015
+   },
+   "color": {
+    "color": 65280
+   }
+  },
+  "notes": "Second OverrideGlowEffect: distinct UUID, green color"
+ },
+ {
+  "module": "glow",
+  "case": "reset_all",
+  "type": "lunarclient.apollo.glow.v1.ResetGlowEffectsMessage",
+  "kind": "any",
+  "fields": {},
+  "notes": "Empty ResetGlowEffectsMessage"
+ },
+ {
+  "module": "heightlimit",
+  "case": "override",
+  "type": "lunarclient.apollo.heightlimit.v1.OverrideHeightLimitMessage",
+  "kind": "any",
+  "fields": {
+   "world": "world",
+   "limit": 128,
+   "display_name_adventure_json_lines": "{\"text\":\"Build Limit 128\"}"
+  },
+  "notes": "OverrideHeightLimit: world, limit 128, adventure JSON display name"
+ },
+ {
+  "module": "heightlimit",
+  "case": "override_second",
+  "type": "lunarclient.apollo.heightlimit.v1.OverrideHeightLimitMessage",
+  "kind": "any",
+  "fields": {
+   "world": "world_the_end",
+   "limit": 256,
+   "display_name_adventure_json_lines": "{\"text\":\"End Limit 256\"}"
+  },
+  "notes": "Second OverrideHeightLimit: second world and limit"
+ },
+ {
+  "module": "heightlimit",
+  "case": "reset",
+  "type": "lunarclient.apollo.heightlimit.v1.ResetHeightLimitsMessage",
+  "kind": "any",
+  "fields": {},
+  "notes": "Empty ResetHeightLimitsMessage"
+ },
+ {
+  "module": "hologram",
+  "case": "display",
+  "type": "lunarclient.apollo.hologram.v1.DisplayHologramMessage",
+  "kind": "any",
+  "fields": {
+   "id": "welcome-holo",
+   "location": {
+    "world": "world",
+    "x": 0.5,
+    "y": 65.0,
+    "z": -10.5
+   },
+   "lines": [
+    {
+     "content": "Welcome!",
+     "color": {
+      "color": 16776960
+     },
+     "decorators": [
+      "TEXT_DECORATOR_BOLD"
+     ]
+    }
+   ],
+   "show_through_walls": true,
+   "show_shadow": true,
+   "show_background": true,
+   "adventure_json_lines": [
+    "{\"text\":\"Welcome!\"}"
+   ]
+  },
+  "notes": "DisplayHologram: Location, Component line, all display flags true"
+ },
+ {
+  "module": "hologram",
+  "case": "display_second",
+  "type": "lunarclient.apollo.hologram.v1.DisplayHologramMessage",
+  "kind": "any",
+  "fields": {
+   "id": "stats-holo",
+   "location": {
+    "world": "world",
+    "x": 10.0,
+    "y": 70.0,
+    "z": 20.0
+   },
+   "show_shadow": true,
+   "adventure_json_lines": [
+    "{\"text\":\"Kills: 42\"}"
+   ]
+  },
+  "notes": "Second DisplayHologram: adventure JSON only, shadow on, walls off"
+ },
+ {
+  "module": "hologram",
+  "case": "reset",
+  "type": "lunarclient.apollo.hologram.v1.ResetHologramsMessage",
+  "kind": "any",
+  "fields": {},
+  "notes": "Empty ResetHologramsMessage"
+ },
+ {
+  "module": "hud",
+  "case": "position",
+  "type": "lunarclient.apollo.hud.v1.HudPosition",
+  "kind": "raw",
+  "fields": {
+   "x": 12.5,
+   "y": 40.25
+  },
+  "notes": "Raw body (embedded in Button): HudPosition positive floats"
+ },
+ {
+  "module": "hud",
+  "case": "position_negative",
+  "type": "lunarclient.apollo.hud.v1.HudPosition",
+  "kind": "raw",
+  "fields": {
+   "x": -8.75,
+   "y": -3.5
+  },
+  "notes": "Raw body: HudPosition negative floats"
+ },
+ {
+  "module": "inventory",
+  "case": "display",
+  "type": "lunarclient.apollo.inventory.v1.DisplayInventoryButtonsMessage",
+  "kind": "any",
+  "fields": {
+   "inventory_buttons": [
+    {
+     "button": {
+      "id": "inv-shop",
+      "position": {
+       "x": 144.0,
+       "y": 96.0
+      },
+      "size": {
+       "width": 48.0,
+       "height": 18.0
+      },
+      "shape": "BUTTON_SHAPE_CIRCLE",
+      "background_color": {
+       "color": -16777216
+      },
+      "content": {
+       "parts": [
+        {
+         "adventure_json_text": "{\"text\":\"Shop\"}"
+        }
+       ],
+       "scale": 1.0
+      },
+      "tooltip": {
+       "adventure_json_lines": [
+        "{\"text\":\"Open shop\"}"
+       ]
+      },
+      "open_url": "https://example.invalid/shop"
+     },
+     "inventory_type": "INVENTORY_TYPE_PLAYER",
+     "box": "INVENTORY_BUTTON_BOX_RIGHT"
+    }
+   ]
+  },
+  "notes": "DisplayInventoryButtons: InventoryButton with nested Button, box right, open_url"
+ },
+ {
+  "module": "inventory",
+  "case": "update",
+  "type": "lunarclient.apollo.inventory.v1.UpdateInventoryButtonMessage",
+  "kind": "any",
+  "fields": {
+   "id": "inv-shop",
+   "update": {
+    "content": {
+     "parts": [
+      {
+       "adventure_json_text": "{\"text\":\"Shop!\"}"
+      }
+     ],
+     "scale": 1.25
+    },
+    "tooltip": {
+     "adventure_json_lines": [
+      "{\"text\":\"Flash sale\"}"
+     ]
+    }
+   }
+  },
+  "notes": "UpdateInventoryButton: content and tooltip replacement"
+ },
+ {
+  "module": "inventory",
+  "case": "reset",
+  "type": "lunarclient.apollo.inventory.v1.ResetInventoryButtonsMessage",
+  "kind": "any",
+  "fields": {},
+  "notes": "Empty ResetInventoryButtonsMessage"
+ },
+ {
+  "module": "limb",
+  "case": "hide_armor",
+  "type": "lunarclient.apollo.limb.v1.HideArmorPiecesMessage",
+  "kind": "any",
+  "fields": {
+   "player_uuid": {
+    "high64": 1234605616436508552,
+    "low64": 1089357896855742840
+   },
+   "armor_pieces": [
+    "ARMOR_PIECE_HELMET",
+    "ARMOR_PIECE_BOOTS"
+   ]
+  },
+  "notes": "HideArmorPieces: packed enum list [1,4]"
+ },
+ {
+  "module": "limb",
+  "case": "hide_body_part",
+  "type": "lunarclient.apollo.limb.v1.HideBodyPartMessage",
+  "kind": "any",
+  "fields": {
+   "player_uuid": {
+    "high64": 1234605616436508552,
+    "low64": 1089357896855742840
+   },
+   "body_parts": [
+    "BODY_PART_HEAD",
+    "BODY_PART_LEFT_ARM"
+   ]
+  },
+  "notes": "HideBodyPart: packed enum list [1,3]"
+ },
+ {
+  "module": "limb",
+  "case": "reset_body_part",
+  "type": "lunarclient.apollo.limb.v1.ResetBodyPartMessage",
+  "kind": "any",
+  "fields": {
+   "player_uuid": {
+    "high64": 1234605616436508552,
+    "low64": 1089357896855742840
+   },
+   "body_parts": [
+    "BODY_PART_HEAD"
+   ]
+  },
+  "notes": "ResetBodyPart: packed enum list [1]"
+ },
+ {
+  "module": "marker",
+  "case": "display",
+  "type": "lunarclient.apollo.marker.v1.DisplayMarkerMessage",
+  "kind": "any",
+  "fields": {
+   "id": "base-marker",
+   "location": {
+    "world": "world",
+    "x": 120.5,
+    "y": 64.0,
+    "z": -340.75
+   },
+   "owner_id": {
+    "high64": 1234605616436508552,
+    "low64": 1089357896855742840
+   },
+   "owner_name": "Scout",
+   "flag": {
+    "normal": {
+     "color": {
+      "color": -16711681
+     }
+    }
+   },
+   "target": {
+    "block": {
+     "item_stack": {
+      "item_id": 1,
+      "custom_model_data": 0
+     }
+    }
+   },
+   "duration": {
+    "seconds": 120,
+    "nanos": 0
+   },
+   "in_game_notification": true,
+   "chat_notify": true,
+   "middle_click_remove": true,
+   "style": {
+    "scale": 1.25,
+    "animate_marker_on_hover": true,
+    "compact_mode": true,
+    "text_shadow": true,
+    "owner_suffix": "'s marker",
+    "owner_display": "MARKER_OWNER_DISPLAY_NAME",
+    "show_owner": "MARKER_DISPLAY_CONDITION_ALWAYS",
+    "show_coordinates": "MARKER_DISPLAY_CONDITION_HOVER",
+    "show_distance": "MARKER_DISPLAY_CONDITION_ALWAYS",
+    "show_description": "MARKER_DISPLAY_CONDITION_HOVER",
+    "description_display": "MARKER_DESCRIPTION_DISPLAY_TEXT"
+   }
+  },
+  "notes": "DisplayMarker: normal flag, block target, full style enum set, 120s duration"
+ },
+ {
+  "module": "marker",
+  "case": "display_second",
+  "type": "lunarclient.apollo.marker.v1.DisplayMarkerMessage",
+  "kind": "any",
+  "fields": {
+   "id": "enemy-marker",
+   "location": {
+    "world": "world_nether",
+    "x": -100.0,
+    "y": 70.5,
+    "z": 200.25
+   },
+   "owner_id": {
+    "high64": 9833440827789222417,
+    "low64": 8676565436284608015
+   },
+   "owner_name": "Watcher",
+   "flag": {
+    "danger": {
+     "color": {
+      "color": -65536
+     }
+    }
+   },
+   "target": {
+    "player": {
+     "uuid": {
+      "high64": 72623859790382856,
+      "low64": 1230066625199609624
+     },
+     "name": "Angel"
+    }
+   },
+   "duration": {
+    "seconds": 30,
+    "nanos": 0
+   },
+   "chat_notify": true,
+   "style": {
+    "scale": 0.75,
+    "compact_mode": true,
+    "text_shadow": true,
+    "show_owner": "MARKER_DISPLAY_CONDITION_HOVER",
+    "show_description": "MARKER_DISPLAY_CONDITION_NEVER",
+    "description_display": "MARKER_DESCRIPTION_DISPLAY_ICON"
+   }
+  },
+  "notes": "Second DisplayMarker: danger flag, player target, hover/never conditions"
+ },
+ {
+  "module": "marker",
+  "case": "reset",
+  "type": "lunarclient.apollo.marker.v1.ResetMarkersMessage",
+  "kind": "any",
+  "fields": {},
+  "notes": "Empty ResetMarkersMessage"
+ },
+ {
+  "module": "modsetting",
+  "case": "installed_request",
+  "type": "lunarclient.apollo.modsetting.v1.InstalledModsRequest",
+  "kind": "any",
+  "fields": {
+   "request_id": {
+    "$bytes": "7265712d303031"
+   }
+  },
+  "notes": "InstalledModsRequest: request_id bytes 'req-001'"
+ },
+ {
+  "module": "modsetting",
+  "case": "installed_response",
+  "type": "lunarclient.apollo.modsetting.v1.InstalledModsResponse",
+  "kind": "any",
+  "fields": {
+   "request_id": {
+    "$bytes": "7265712d303031"
+   },
+   "page": 2,
+   "total_pages": 5,
+   "mod_groups": [
+    {
+     "type": "TYPE_FABRIC_EXTERNAL",
+     "mods": [
+      {
+       "id": "sodium",
+       "version": "0.5.11"
+      },
+      {
+       "id": "lithium",
+       "version": "0.12.1"
+      }
+     ]
+    },
+    {
+     "type": "TYPE_FORGE_INTERNAL",
+     "mods": [
+      {
+       "id": "optifine",
+       "version": "1.8.9_HD_U_M5"
+      }
+     ]
+    }
+   ]
+  },
+  "notes": "InstalledModsResponse: bytes request_id, page 2/5, Fabric and Forge groups"
+ },
+ {
+  "module": "modsetting",
+  "case": "mod_status_response",
+  "type": "lunarclient.apollo.modsetting.v1.ModStatusResponse",
+  "kind": "any",
+  "fields": {
+   "request_id": {
+    "$bytes": "7265712d303032"
+   },
+   "page": 1,
+   "total_pages": 3,
+   "mod_options": [
+    {
+     "key": "fps.show",
+     "value": {
+      "$bool": true
+     }
+    },
+    {
+     "key": "fps.scale",
+     "value": {
+      "$number": 1.25
+     }
+    },
+    {
+     "key": "fps.label",
+     "value": {
+      "$string": "FPS"
+     }
+    }
+   ]
+  },
+  "notes": "ModStatusResponse: map<string, Value> options covering bool, number, string"
+ },
+ {
+  "module": "nametag",
+  "case": "override_lines",
+  "type": "lunarclient.apollo.nametag.v1.OverrideNametagMessage",
+  "kind": "any",
+  "fields": {
+   "player_uuid": {
+    "high64": 1234605616436508552,
+    "low64": 1089357896855742840
+   },
+   "lines": [
+    {
+     "content": "[VIP] Alex",
+     "color": {
+      "color": 16776960
+     },
+     "decorators": [
+      "TEXT_DECORATOR_BOLD"
+     ]
+    },
+    {
+     "content": "HP: 20",
+     "color": {
+      "color": 65280
+     }
+    }
+   ],
+   "adventure_json_lines": [
+    "{\"text\":\"[VIP] Alex\"}"
+   ],
+   "visibility_override": "NAMETAG_VISIBILITY_OVERRIDE_SHOWN"
+  },
+  "notes": "OverrideNametag: two Component lines, adventure JSON, visibility shown"
+ },
+ {
+  "module": "nametag",
+  "case": "override_hidden",
+  "type": "lunarclient.apollo.nametag.v1.OverrideNametagMessage",
+  "kind": "any",
+  "fields": {
+   "player_uuid": {
+    "high64": 9833440827789222417,
+    "low64": 8676565436284608015
+   },
+   "adventure_json_lines": [
+    "{\"text\":\"Hidden\"}"
+   ],
+   "visibility_override": "NAMETAG_VISIBILITY_OVERRIDE_HIDDEN"
+  },
+  "notes": "Second OverrideNametag: hidden visibility override"
+ },
+ {
+  "module": "nametag",
+  "case": "reset_all",
+  "type": "lunarclient.apollo.nametag.v1.ResetNametagsMessage",
+  "kind": "any",
+  "fields": {},
+  "notes": "Empty ResetNametagsMessage"
+ },
+ {
+  "module": "nickhider",
+  "case": "override",
+  "type": "lunarclient.apollo.nickhider.v1.OverrideNickHiderMessage",
+  "kind": "any",
+  "fields": {
+   "nick": "Knight"
+  },
+  "notes": "OverrideNickHider: replacement nick"
+ },
+ {
+  "module": "nickhider",
+  "case": "reset",
+  "type": "lunarclient.apollo.nickhider.v1.ResetNickHiderMessage",
+  "kind": "any",
+  "fields": {},
+  "notes": "Empty ResetNickHiderMessage"
+ },
+ {
+  "module": "notification",
+  "case": "display",
+  "type": "lunarclient.apollo.notification.v1.DisplayNotificationMessage",
+  "kind": "any",
+  "fields": {
+   "title": "Vote",
+   "description": "Vote for rewards",
+   "resource_location": "lunar:textures/gui/vote.png",
+   "display_time": {
+    "seconds": 5,
+    "nanos": 250000000
+   },
+   "title_adventure_json_lines": "{\"text\":\"Vote\"}",
+   "description_adventure_json_lines": "{\"text\":\"Vote for rewards\"}",
+   "icon": {
+    "resource_location": {
+     "resource_location": "lunar:textures/icons/vote.png"
+    }
+   }
+  },
+  "notes": "DisplayNotification: duration with nanos, adventure JSON, Icon oneof"
+ },
+ {
+  "module": "notification",
+  "case": "display_second",
+  "type": "lunarclient.apollo.notification.v1.DisplayNotificationMessage",
+  "kind": "any",
+  "fields": {
+   "title": "Event",
+   "description": "PvP event starting",
+   "resource_location": "lunar:textures/gui/event.png",
+   "display_time": {
+    "seconds": 8,
+    "nanos": 0
+   },
+   "title_adventure_json_lines": "{\"text\":\"Event\"}",
+   "description_adventure_json_lines": "{\"text\":\"PvP event starting\"}"
+  },
+  "notes": "Second DisplayNotification: no icon, whole-second duration"
+ },
+ {
+  "module": "notification",
+  "case": "reset",
+  "type": "lunarclient.apollo.notification.v1.ResetNotificationsMessage",
+  "kind": "any",
+  "fields": {},
+  "notes": "Empty ResetNotificationsMessage"
+ },
+ {
+  "module": "packetenrichment",
+  "case": "player_attack",
+  "type": "lunarclient.apollo.packetenrichment.v1.PlayerAttackMessage",
+  "kind": "any",
+  "fields": {
+   "packet_info": {
+    "instantiation_time": {
+     "seconds": 1766000000,
+     "nanos": 123000000
+    }
+   },
+   "target_info": {
+    "player_uuid": {
+     "high64": 1234605616436508552,
+     "low64": 1089357896855742840
+    },
+    "location": {
+     "location": {
+      "world": "world",
+      "x": 10.5,
+      "y": 64.0,
+      "z": 20.25
+     },
+     "yaw": 90.0,
+     "pitch": 12.5
+    },
+    "sprinting": true,
+    "forward_speed": 0.25,
+    "strafe_speed": 0.125
+   },
+   "attacker_info": {
+    "player_uuid": {
+     "high64": 9833440827789222417,
+     "low64": 8676565436284608015
+    },
+    "location": {
+     "location": {
+      "world": "world",
+      "x": 8.25,
+      "y": 64.0,
+      "z": 22.75
+     },
+     "yaw": -45.0,
+     "pitch": 8.0
+    },
+    "sneaking": true,
+    "jumping": true,
+    "strafe_speed": -0.15
+   },
+   "distance": 3.25
+  },
+  "notes": "PlayerAttack: Timestamp, two PlayerInfo (PlayerLocation/yaw/pitch), distance"
+ },
+ {
+  "module": "packetenrichment",
+  "case": "use_item_bucket",
+  "type": "lunarclient.apollo.packetenrichment.v1.PlayerUseItemBucketMessage",
+  "kind": "any",
+  "fields": {
+   "packet_info": {
+    "instantiation_time": {
+     "seconds": 1766000005,
+     "nanos": 500000000
+    }
+   },
+   "player_info": {
+    "player_uuid": {
+     "high64": 72623859790382856,
+     "low64": 1230066625199609624
+    },
+    "location": {
+     "location": {
+      "world": "world",
+      "x": 4.0,
+      "y": 65.0,
+      "z": -4.0
+     },
+     "yaw": 180.0,
+     "pitch": -30.0
+    },
+    "forward_speed": 0.2,
+    "strafe_speed": 0.05
+   },
+   "ray_trace_result": {
+    "block": {
+     "hit_location": {
+      "world": "world",
+      "x": 5.5,
+      "y": 64.0,
+      "z": -5.5
+     },
+     "block_location": {
+      "world": "world",
+      "x": 5,
+      "y": 64,
+      "z": -6
+     },
+     "direction": "DIRECTION_SOUTH"
+    }
+   }
+  },
+  "notes": "PlayerUseItemBucket: RayTraceResult oneof block with BlockHit fields"
+ },
+ {
+  "module": "packetenrichment",
+  "case": "use_item",
+  "type": "lunarclient.apollo.packetenrichment.v1.PlayerUseItemMessage",
+  "kind": "any",
+  "fields": {
+   "packet_info": {
+    "instantiation_time": {
+     "seconds": 1766000010,
+     "nanos": 0
+    }
+   },
+   "player_info": {
+    "player_uuid": {
+     "high64": 1234605616436508552,
+     "low64": 1089357896855742840
+    },
+    "location": {
+     "location": {
+      "world": "world",
+      "x": 0.0,
+      "y": 64.0,
+      "z": 0.0
+     },
+     "yaw": 0.0,
+     "pitch": 0.0
+    },
+    "sprinting": true,
+    "forward_speed": 0.3
+   },
+   "main_hand": true
+  },
+  "notes": "PlayerUseItem: main_hand true, sprinting PlayerInfo"
+ },
+ {
+  "module": "paynow",
+  "case": "open",
+  "type": "lunarclient.apollo.paynow.v1.OpenPayNowEmbeddedCheckoutMessage",
+  "kind": "any",
+  "fields": {
+   "checkout_token": "paynow-token-abc123"
+  },
+  "notes": "OpenPayNowEmbeddedCheckout: checkout_token"
+ },
+ {
+  "module": "paynow",
+  "case": "open_second",
+  "type": "lunarclient.apollo.paynow.v1.OpenPayNowEmbeddedCheckoutMessage",
+  "kind": "any",
+  "fields": {
+   "checkout_token": "paynow-token-xyz789"
+  },
+  "notes": "Second OpenPayNowEmbeddedCheckout: distinct token"
+ },
+ {
+  "module": "pingmarker",
+  "case": "set_type",
+  "type": "lunarclient.apollo.pingmarker.v1.SetPingMarkerTypeMessage",
+  "kind": "any",
+  "fields": {
+   "id": "danger",
+   "icon": {
+    "simple_resource_location": {
+     "resource_location": "lunar:textures/icons/danger.png",
+     "size": 16
+    }
+   }
+  },
+  "notes": "SetPingMarkerType: id danger with simple resource icon"
+ },
+ {
+  "module": "pingmarker",
+  "case": "display_ping",
+  "type": "lunarclient.apollo.pingmarker.v1.DisplayPlayerPingMessage",
+  "kind": "any",
+  "fields": {
+   "id": {
+    "high64": 1234605616436508552,
+    "low64": 1089357896855742840
+   },
+   "type": "danger",
+   "location": {
+    "world": "world",
+    "x": 100.5,
+    "y": 64.0,
+    "z": -50.25
+   },
+   "color": {
+    "color": -65536
+   },
+   "icon": {
+    "simple_resource_location": {
+     "resource_location": "lunar:textures/icons/danger.png",
+     "size": 16
+    }
+   },
+   "sound": {
+    "simple_resource_location": {
+     "resource_location": "lunar:ping"
+    }
+   },
+   "duration": {
+    "seconds": 6,
+    "nanos": 500000000
+   },
+   "focus": true
+  },
+  "notes": "DisplayPlayerPing: type, location, color, icon, Sound oneof, duration, focus"
+ },
+ {
+  "module": "pingmarker",
+  "case": "reset_player_pings",
+  "type": "lunarclient.apollo.pingmarker.v1.ResetPlayerPingMessage",
+  "kind": "any",
+  "fields": {},
+  "notes": "Empty ResetPlayerPingMessage"
+ },
+ {
+  "module": "player",
+  "case": "update_world",
+  "type": "lunarclient.apollo.player.v1.UpdatePlayerWorldMessage",
+  "kind": "any",
+  "fields": {
+   "world": "world_the_end"
+  },
+  "notes": "UpdatePlayerWorld: world_the_end"
+ },
+ {
+  "module": "player",
+  "case": "handshake",
+  "type": "lunarclient.apollo.player.v1.PlayerHandshakeMessage",
+  "kind": "any",
+  "fields": {
+   "minecraft_version": {
+    "enum": "v1_8_9"
+   },
+   "lunar_client_version": {
+    "git_branch": "ojbs",
+    "git_commit": "dev",
+    "semver": "v0.1.0"
+   },
+   "installed_mods": [
+    {
+     "id": "sodium",
+     "name": "Sodium",
+     "version": "0.5.11",
+     "type": "TYPE_FABRIC_EXTERNAL"
+    }
+   ],
+   "embedded_checkout_support": "EMBEDDED_CHECKOUT_SUPPORT_OVERLAY",
+   "mod_status": [
+    {
+     "key": "fps",
+     "value": {
+      "$bool": true
+     }
+    },
+    {
+     "key": "scale",
+     "value": {
+      "$number": 1.5
+     }
+    }
+   ]
+  },
+  "notes": "PlayerHandshake: 1.8.9 version, one mod, overlay checkout, map<string, Value>"
+ },
+ {
+  "module": "player",
+  "case": "update_world_second",
+  "type": "lunarclient.apollo.player.v1.UpdatePlayerWorldMessage",
+  "kind": "any",
+  "fields": {
+   "world": "world_nether"
+  },
+  "notes": "Second UpdatePlayerWorld: world_nether"
+ },
+ {
+  "module": "richpresence",
+  "case": "override",
+  "type": "lunarclient.apollo.richpresence.v1.OverrideServerRichPresenceMessage",
+  "kind": "any",
+  "fields": {
+   "game_name": "SkyWars",
+   "game_variant_name": "Solo Insane",
+   "game_state": "In Game",
+   "player_state": "Alive",
+   "map_name": "Aegis",
+   "sub_server": "mini42",
+   "team_current_size": 4,
+   "team_max_size": 8
+  },
+  "notes": "OverrideServerRichPresence: all eight fields populated"
+ },
+ {
+  "module": "richpresence",
+  "case": "reset",
+  "type": "lunarclient.apollo.richpresence.v1.ResetServerRichPresenceMessage",
+  "kind": "any",
+  "fields": {},
+  "notes": "Empty ResetServerRichPresenceMessage"
+ },
+ {
+  "module": "serverlink",
+  "case": "override_resource",
+  "type": "lunarclient.apollo.serverlink.v1.OverrideServerLinkResourceMessage",
+  "kind": "any",
+  "fields": {
+   "icon": {
+    "resource_location": "lunar:textures/icons/link.png"
+   }
+  },
+  "notes": "OverrideServerLinkResource: ResourceLocationIcon"
+ },
+ {
+  "module": "serverlink",
+  "case": "add",
+  "type": "lunarclient.apollo.serverlink.v1.AddServerLinkMessage",
+  "kind": "any",
+  "fields": {
+   "server_links": [
+    {
+     "id": "discord",
+     "display_name_adventure_json_lines": "{\"text\":\"Discord\"}",
+     "url": "https://discord.example.invalid/invite"
+    },
+    {
+     "id": "store",
+     "display_name_adventure_json_lines": "{\"text\":\"Store\"}",
+     "url": "https://store.example.invalid/"
+    }
+   ]
+  },
+  "notes": "AddServerLink: two ServerLink entries"
+ },
+ {
+  "module": "serverlink",
+  "case": "reset",
+  "type": "lunarclient.apollo.serverlink.v1.ResetServerLinksMessage",
+  "kind": "any",
+  "fields": {},
+  "notes": "Empty ResetServerLinksMessage"
+ },
+ {
+  "module": "staffmod",
+  "case": "enable",
+  "type": "lunarclient.apollo.staffmod.v1.EnableStaffModsMessage",
+  "kind": "any",
+  "fields": {
+   "staff_mods": [
+    "STAFF_MOD_XRAY",
+    "STAFF_MOD_NAMETAGS"
+   ],
+   "enabled_by_default": true
+  },
+  "notes": "EnableStaffMods: packed enum ids [1,3], enabled_by_default true"
+ },
+ {
+  "module": "staffmod",
+  "case": "disable",
+  "type": "lunarclient.apollo.staffmod.v1.DisableStaffModsMessage",
+  "kind": "any",
+  "fields": {
+   "staff_mods": [
+    "STAFF_MOD_XRAY"
+   ]
+  },
+  "notes": "DisableStaffMods: packed enum id [1]"
+ },
+ {
+  "module": "stopwatch",
+  "case": "add_stopwatch",
+  "type": "lunarclient.apollo.stopwatch.v1.AddStopwatchMessage",
+  "kind": "any",
+  "fields": {
+   "id": "fight-timer",
+   "name": "Fight",
+   "reset_on_start": true,
+   "prevent_modification": true,
+   "hide_when_stopped": true,
+   "display_format": "mm:ss.S",
+   "text_color": {
+    "color": -16711681
+   },
+   "hud_position": {
+    "x": 12.5,
+    "y": 24.5
+   }
+  },
+  "notes": "AddStopwatch: flags true, format, color, HudPosition"
+ },
+ {
+  "module": "stopwatch",
+  "case": "add_timer",
+  "type": "lunarclient.apollo.stopwatch.v1.AddTimerMessage",
+  "kind": "any",
+  "fields": {
+   "id": "storm-timer",
+   "name": "Storm",
+   "duration": {
+    "seconds": 120,
+    "nanos": 0
+   },
+   "loop": true,
+   "prevent_modification": true,
+   "in_game_notification": true,
+   "display_format": "mm:ss",
+   "title_text_adventure_json_lines": "{\"text\":\"Storm\"}",
+   "text_color": {
+    "color": -65536
+   },
+   "hud_position": {
+    "x": 120.0,
+    "y": 8.5
+   }
+  },
+  "notes": "AddTimer: duration 120s, loop and notification flags, title line"
+ },
+ {
+  "module": "stopwatch",
+  "case": "reset_timers",
+  "type": "lunarclient.apollo.stopwatch.v1.ResetTimersMessage",
+  "kind": "any",
+  "fields": {},
+  "notes": "Empty ResetTimersMessage"
+ },
+ {
+  "module": "team",
+  "case": "update",
+  "type": "lunarclient.apollo.team.v1.UpdateTeamMembersMessage",
+  "kind": "any",
+  "fields": {
+   "members": [
+    {
+     "player_uuid": {
+      "high64": 1234605616436508552,
+      "low64": 1089357896855742840
+     },
+     "player_display_name": {
+      "content": "Alex",
+      "color": {
+       "color": 16776960
+      },
+      "decorators": [
+       "TEXT_DECORATOR_BOLD"
+      ]
+     },
+     "location": {
+      "world": "world",
+      "x": 10.5,
+      "y": 64.0,
+      "z": 20.5
+     },
+     "marker_color": {
+      "color": -16711681
+     },
+     "adventure_json_player_name": "{\"text\":\"Alex\"}"
+    },
+    {
+     "player_uuid": {
+      "high64": 9833440827789222417,
+      "low64": 8676565436284608015
+     },
+     "location": {
+      "world": "world",
+      "x": -5.25,
+      "y": 63.5,
+      "z": 40.75
+     },
+     "marker_color": {
+      "color": 65280
+     },
+     "adventure_json_player_name": "{\"text\":\"Blake\"}"
+    }
+   ]
+  },
+  "notes": "UpdateTeamMembers: two members, Component display name, Location, marker colors"
+ },
+ {
+  "module": "team",
+  "case": "reset",
+  "type": "lunarclient.apollo.team.v1.ResetTeamMembersMessage",
+  "kind": "any",
+  "fields": {},
+  "notes": "Empty ResetTeamMembersMessage"
+ },
+ {
+  "module": "tebex",
+  "case": "open",
+  "type": "lunarclient.apollo.tebex.v1.OpenTebexEmbeddedCheckoutMessage",
+  "kind": "any",
+  "fields": {
+   "basket_ident": "basket-9f3c2a",
+   "locale": "en_US"
+  },
+  "notes": "OpenTebexEmbeddedCheckout: basket id and locale"
+ },
+ {
+  "module": "tebex",
+  "case": "open_second",
+  "type": "lunarclient.apollo.tebex.v1.OpenTebexEmbeddedCheckoutMessage",
+  "kind": "any",
+  "fields": {
+   "basket_ident": "basket-4d8e1b",
+   "locale": "de_DE"
+  },
+  "notes": "Second OpenTebexEmbeddedCheckout: distinct basket and locale"
+ },
+ {
+  "module": "title",
+  "case": "display_title",
+  "type": "lunarclient.apollo.title.v1.DisplayTitleMessage",
+  "kind": "any",
+  "fields": {
+   "title_type": "TITLE_TYPE_TITLE",
+   "message": {
+    "content": "Victory",
+    "color": {
+     "color": 16776960
+    },
+    "decorators": [
+     "TEXT_DECORATOR_BOLD"
+    ]
+   },
+   "scale": 1.5,
+   "fade_in_time": {
+    "seconds": 1,
+    "nanos": 0
+   },
+   "display_time": {
+    "seconds": 4,
+    "nanos": 500000000
+   },
+   "fade_out_time": {
+    "seconds": 1,
+    "nanos": 250000000
+   },
+   "adventure_json_message": "{\"text\":\"Victory\"}",
+   "interpolation_scale": 1.25,
+   "interpolation_rate": 2.5
+  },
+  "notes": "DisplayTitle: TITLE type, Component message, timed durations, interpolation"
+ },
+ {
+  "module": "title",
+  "case": "display_subtitle",
+  "type": "lunarclient.apollo.title.v1.DisplayTitleMessage",
+  "kind": "any",
+  "fields": {
+   "title_type": "TITLE_TYPE_SUBTITLE",
+   "scale": 1.0,
+   "fade_in_time": {
+    "seconds": 0,
+    "nanos": 500000000
+   },
+   "display_time": {
+    "seconds": 3,
+    "nanos": 0
+   },
+   "fade_out_time": {
+    "seconds": 1,
+    "nanos": 0
+   },
+   "adventure_json_message": "{\"text\":\"Match Point\"}",
+   "interpolation_scale": 0.5,
+   "interpolation_rate": 1.5
+  },
+  "notes": "Second DisplayTitle: SUBTITLE type, sub-second fade-in, adventure JSON"
+ },
+ {
+  "module": "title",
+  "case": "reset",
+  "type": "lunarclient.apollo.title.v1.ResetTitlesMessage",
+  "kind": "any",
+  "fields": {},
+  "notes": "Empty ResetTitlesMessage"
+ },
+ {
+  "module": "tntcountdown",
+  "case": "set_entity",
+  "type": "lunarclient.apollo.tntcountdown.v1.SetTntCountdownMessage",
+  "kind": "any",
+  "fields": {
+   "entity_id": {
+    "entity_id": 1001,
+    "entity_uuid": {
+     "high64": 1234605616436508552,
+     "low64": 1089357896855742840
+    }
+   },
+   "duration_ticks": 80
+  },
+  "notes": "SetTntCountdown: EntityId with numeric id and UUID, 80 ticks"
+ },
+ {
+  "module": "tntcountdown",
+  "case": "set_uuid_only",
+  "type": "lunarclient.apollo.tntcountdown.v1.SetTntCountdownMessage",
+  "kind": "any",
+  "fields": {
+   "entity_id": {
+    "entity_uuid": {
+     "high64": 9833440827789222417,
+     "low64": 8676565436284608015
+    }
+   },
+   "duration_ticks": 40
+  },
+  "notes": "Second SetTntCountdown: UUID-only EntityId, 40 ticks"
+ },
+ {
+  "module": "totemcounter",
+  "case": "override",
+  "type": "lunarclient.apollo.totemcounter.v1.OverrideTotemCountersMessage",
+  "kind": "any",
+  "fields": {
+   "totem_counters": [
+    {
+     "player_uuid": {
+      "high64": 1234605616436508552,
+      "low64": 1089357896855742840
+     },
+     "pops": 3
+    },
+    {
+     "player_uuid": {
+      "high64": 9833440827789222417,
+      "low64": 8676565436284608015
+     },
+     "pops": 5
+    }
+   ]
+  },
+  "notes": "OverrideTotemCounters: two TotemCounter entries"
+ },
+ {
+  "module": "totemcounter",
+  "case": "reset_one",
+  "type": "lunarclient.apollo.totemcounter.v1.ResetTotemCounterMessage",
+  "kind": "any",
+  "fields": {
+   "player_uuids": [
+    {
+     "high64": 1234605616436508552,
+     "low64": 1089357896855742840
+    }
+   ]
+  },
+  "notes": "ResetTotemCounter: one UUID"
+ },
+ {
+  "module": "totemcounter",
+  "case": "reset_all",
+  "type": "lunarclient.apollo.totemcounter.v1.ResetTotemCountersMessage",
+  "kind": "any",
+  "fields": {},
+  "notes": "Empty ResetTotemCountersMessage"
+ },
+ {
+  "module": "transfer",
+  "case": "ping_request",
+  "type": "lunarclient.apollo.transfer.v1.PingRequest",
+  "kind": "any",
+  "fields": {
+   "request_id": {
+    "$bytes": "70696e672d7265712d31"
+   },
+   "server_ips": [
+    "play.example.invalid",
+    "eu.example.invalid:25566"
+   ]
+  },
+  "notes": "PingRequest: bytes request_id, two server_ips"
+ },
+ {
+  "module": "transfer",
+  "case": "ping_response",
+  "type": "lunarclient.apollo.transfer.v1.PingResponse",
+  "kind": "any",
+  "fields": {
+   "request_id": {
+    "$bytes": "70696e672d7265712d31"
+   },
+   "ping_data": [
+    {
+     "server_ip": "play.example.invalid",
+     "status": "STATUS_SUCCESS",
+     "ping": 42
+    },
+    {
+     "server_ip": "eu.example.invalid:25566",
+     "status": "STATUS_TIMED_OUT"
+    }
+   ]
+  },
+  "notes": "PingResponse: PingData success/timed-out entries"
+ },
+ {
+  "module": "transfer",
+  "case": "transfer_request",
+  "type": "lunarclient.apollo.transfer.v1.TransferRequest",
+  "kind": "any",
+  "fields": {
+   "request_id": {
+    "$bytes": "7472616e736665722d31"
+   },
+   "server_ip": "lobby.example.invalid:25565"
+  },
+  "notes": "TransferRequest: bytes request_id and target server"
+ },
+ {
+  "module": "vignette",
+  "case": "display",
+  "type": "lunarclient.apollo.vignette.v1.DisplayVignetteMessage",
+  "kind": "any",
+  "fields": {
+   "resource_location": "lunar:textures/misc/vignette_dark.png",
+   "opacity": 0.65
+  },
+  "notes": "DisplayVignette: resource location and opacity 0.65"
+ },
+ {
+  "module": "vignette",
+  "case": "reset",
+  "type": "lunarclient.apollo.vignette.v1.ResetVignetteMessage",
+  "kind": "any",
+  "fields": {},
+  "notes": "Empty ResetVignetteMessage"
+ },
+ {
+  "module": "waypoint",
+  "case": "display",
+  "type": "lunarclient.apollo.waypoint.v1.DisplayWaypointMessage",
+  "kind": "any",
+  "fields": {
+   "name": "Rally",
+   "location": {
+    "world": "world",
+    "x": 120,
+    "y": 64,
+    "z": -340
+   },
+   "color": {
+    "color": -43776
+   },
+   "prevent_removal": true,
+   "show_beam": true,
+   "highlight_block": true,
+   "highlight_block_line_width": 2.5,
+   "style": {
+    "show_text": true,
+    "show_icons": true,
+    "text_icon_scale": 1.5,
+    "label_scale": 0.75,
+    "box_padding": 4.0,
+    "box_borders": true,
+    "text_shadow": true,
+    "show_distance": true
+   }
+  },
+  "notes": "DisplayWaypoint: official Rally values (negative zigzag z, style flags)"
+ },
+ {
+  "module": "waypoint",
+  "case": "display_second",
+  "type": "lunarclient.apollo.waypoint.v1.DisplayWaypointMessage",
+  "kind": "any",
+  "fields": {
+   "name": "Nether Portal",
+   "location": {
+    "world": "world_nether",
+    "x": -64,
+    "y": 80,
+    "z": 128
+   },
+   "color": {
+    "color": -16711936
+   },
+   "hidden": true,
+   "show_beam": true,
+   "highlight_block_line_width": 1.25,
+   "style": {
+    "show_text": true,
+    "only_show_text_when_looking_near": true,
+    "text_icon_scale": 1.0,
+    "label_scale": 1.25,
+    "box_padding": 2.0,
+    "text_shadow": true
+   }
+  },
+  "notes": "Second DisplayWaypoint: hidden, green, nether world, looking-near style"
+ },
+ {
+  "module": "waypoint",
+  "case": "reset",
+  "type": "lunarclient.apollo.waypoint.v1.ResetWaypointsMessage",
+  "kind": "any",
+  "fields": {},
+  "notes": "Empty ResetWaypointsMessage"
+ }
+]

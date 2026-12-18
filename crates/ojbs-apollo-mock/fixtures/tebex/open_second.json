@@ -1,0 +1,1 @@
+{"@type":"type.googleapis.com/lunarclient.apollo.tebex.v1.OpenTebexEmbeddedCheckoutMessage","tebex":{"open":{"basketIdent":"basket-4d8e1b","locale":"de_DE"}}}

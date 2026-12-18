@@ -67,6 +67,7 @@ pub mod hud;
 pub mod inventory;
 pub mod limb;
 pub mod marker;
+pub mod waypoint;
 pub mod modsetting;
 pub mod nametag;
 pub mod nickhider;
@@ -212,9 +213,9 @@ pub use limb::{
     HIDE_BODY_PART_TYPE, RESET_ARMOR_PIECES_TYPE, RESET_BODY_PART_TYPE,
 };
 pub use marker::{
-    decode_block_target, decode_entity_target, decode_item_target, decode_marker_color,
+    decode_block_target, decode_danger_marker, decode_entity_target, decode_info_marker, decode_interest_marker, decode_item_target, decode_marker_color, decode_normal_marker,
     decode_marker_flag, decode_marker_style, decode_marker_target, decode_player_target,
-    decode_display_marker, encode_block_target, encode_entity_target, encode_item_target,
+    decode_display_marker, encode_block_target, encode_danger_marker, encode_entity_target, encode_info_marker, encode_interest_marker, encode_item_target, encode_normal_marker,
     encode_marker_color, encode_marker_flag, encode_marker_style, encode_marker_target,
     encode_player_target, encode_display_marker, BlockTarget, DisplayMarker, EntityTarget,
     ItemTarget, MarkerColor, MarkerDescriptionDisplay, MarkerDisplayCondition, MarkerFlag,

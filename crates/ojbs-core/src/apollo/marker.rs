@@ -63,6 +63,15 @@ pub struct MarkerColor {
     pub color: Option<u32>,
 }
 
+/// NormalMarker (alias of [MarkerColor]).
+pub type NormalMarker = MarkerColor;
+/// DangerMarker (alias of [MarkerColor]).
+pub type DangerMarker = MarkerColor;
+/// InfoMarker (alias of [MarkerColor]).
+pub type InfoMarker = MarkerColor;
+/// InterestMarker (alias of [MarkerColor]).
+pub type InterestMarker = MarkerColor;
+
 pub fn decode_marker_color(bytes: &[u8]) -> Result<MarkerColor, ApolloError> {
     guard_len(bytes)?;
     let mut out = MarkerColor::default();
@@ -82,6 +91,31 @@ pub fn encode_marker_color(msg: &MarkerColor) -> Vec<u8> {
         put_color_field(&mut out, 1, color);
     }
     out
+}
+
+pub fn decode_normal_marker(bytes: &[u8]) -> Result<NormalMarker, ApolloError> {
+    decode_marker_color(bytes)
+}
+pub fn encode_normal_marker(msg: &NormalMarker) -> Vec<u8> {
+    encode_marker_color(msg)
+}
+pub fn decode_danger_marker(bytes: &[u8]) -> Result<DangerMarker, ApolloError> {
+    decode_marker_color(bytes)
+}
+pub fn encode_danger_marker(msg: &DangerMarker) -> Vec<u8> {
+    encode_marker_color(msg)
+}
+pub fn decode_info_marker(bytes: &[u8]) -> Result<InfoMarker, ApolloError> {
+    decode_marker_color(bytes)
+}
+pub fn encode_info_marker(msg: &InfoMarker) -> Vec<u8> {
+    encode_marker_color(msg)
+}
+pub fn decode_interest_marker(bytes: &[u8]) -> Result<InterestMarker, ApolloError> {
+    decode_marker_color(bytes)
+}
+pub fn encode_interest_marker(msg: &InterestMarker) -> Vec<u8> {
+    encode_marker_color(msg)
 }
 
 /// `MarkerFlag.flag` oneof member.

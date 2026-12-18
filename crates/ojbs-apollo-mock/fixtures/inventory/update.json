@@ -1,0 +1,1 @@
+{"@type":"type.googleapis.com/lunarclient.apollo.inventory.v1.UpdateInventoryButtonMessage","inventory":{"update":{"id":"inv-shop","update":{"content":{"parts":[{"part":{"adventureJsonText":"{\"text\":\"Shop!\"}"}}],"scale":1.25},"tooltip":{"adventureJsonLines":["{\"text\":\"Flash sale\"}"]}}}}}

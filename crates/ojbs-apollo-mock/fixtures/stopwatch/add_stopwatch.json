@@ -1,0 +1,1 @@
+{"@type":"type.googleapis.com/lunarclient.apollo.stopwatch.v1.AddStopwatchMessage","stopwatch":{"addStopwatch":{"displayFormat":"mm:ss.S","hideWhenStopped":true,"hudPosition":{"x":12.5,"y":24.5},"id":"fight-timer","name":"Fight","preventModification":true,"resetOnStart":true,"textColor":4278255615}}}
