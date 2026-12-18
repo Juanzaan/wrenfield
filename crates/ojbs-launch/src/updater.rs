@@ -6,8 +6,9 @@
 //! same whichever way the manifest arrived.
 //!
 //! Verification is SHA-256 (implemented below, no external crate) plus the declared size.
-//! Manifest paths are treated as hostile: absolute paths, drive prefixes and any `..`
-//! component are rejected before a file is read or written.
+//! Manifest paths are treated as hostile: absolute paths, drive prefixes, `..` components,
+//! components Win32 would normalize (trailing spaces/dots) and device names are rejected
+//! before a file is read or written.
 
 use std::cmp::Ordering;
 use std::fs;
@@ -416,9 +417,15 @@ fn is_timeout(error: &ureq::Error) -> bool {
 
 /// Validate a manifest path and turn it into a relative `PathBuf`.
 ///
-/// Rejects: empty paths, absolute paths (`/x`, `\x`, `\\server`), Windows drive prefixes
-/// (`C:x`, `C:\x`), empty components (`a//b`, trailing `/`), `.` and `..` components, NUL and
-/// any component containing `:`.
+/// Rejects: empty paths, absolute paths (`/x`, `\x`, `\\server`, `\\?\C:\x`), Windows drive
+/// prefixes (`C:x`, `C:\x`), empty components (`a//b`, trailing `/`), `.` and `..` components,
+/// NUL and any component containing `:`.
+///
+/// Win32 is stricter than string equality: it strips trailing spaces and dots from every
+/// component (`".. "` resolves to `..`, `"a."` to `a`) and treats the device names (`CON`,
+/// `PRN`, `AUX`, `NUL`, `COM1`-`COM9`, `LPT1`-`LPT9`, with or without an extension) as
+/// devices in every directory. Those forms are rejected too, before the path is joined to
+/// the install root.
 pub fn safe_relative(raw: &str) -> Result<PathBuf, UpdateError> {
     if raw.is_empty() {
         return Err(UpdateError::UnsafePath(raw.to_string()));
@@ -434,14 +441,49 @@ pub fn safe_relative(raw: &str) -> Result<PathBuf, UpdateError> {
     if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
         return Err(UpdateError::UnsafePath(raw.to_string()));
     }
+    // A manifest path longer than any real install layout is hostile, and a path built from
+    // it would overflow Win32's path buffer.
+    if normalized.len() > MAX_RELATIVE_PATH_BYTES {
+        return Err(UpdateError::UnsafePath(raw.to_string()));
+    }
     let mut out = PathBuf::new();
     for part in normalized.split('/') {
-        if part.is_empty() || part == "." || part == ".." || part.contains(':') {
+        if part.is_empty() || part.contains(':') || part.len() > MAX_COMPONENT_BYTES {
+            return Err(UpdateError::UnsafePath(raw.to_string()));
+        }
+        // Trailing spaces and dots change meaning in CreateFileW: reject anything Win32
+        // would normalize rather than guessing what it resolves to.
+        let trimmed = part.trim_end_matches([' ', '.']);
+        if trimmed.is_empty() || trimmed != part {
+            return Err(UpdateError::UnsafePath(raw.to_string()));
+        }
+        if is_windows_device_name(part) {
             return Err(UpdateError::UnsafePath(raw.to_string()));
         }
         out.push(part);
     }
     Ok(out)
+}
+
+/// Longest manifest path accepted: far above any real install layout, and short enough that
+/// install root + entry stays inside Win32's path buffer.
+const MAX_RELATIVE_PATH_BYTES: usize = 1024;
+
+/// NTFS/Win32 limit for one path component; a longer name cannot be created anyway.
+const MAX_COMPONENT_BYTES: usize = 255;
+
+/// Win32 device names open a device instead of a file in every directory (`CON`, `con.txt`,
+/// `COM1.log`, ...). The stem before the first dot is what the OS compares.
+fn is_windows_device_name(part: &str) -> bool {
+    let stem = part.split('.').next().unwrap_or(part);
+    let upper = stem.to_ascii_uppercase();
+    if matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL") {
+        return true;
+    }
+    upper.len() == 4
+        && (upper.starts_with("COM") || upper.starts_with("LPT"))
+        && upper.as_bytes()[3].is_ascii_digit()
+        && upper.as_bytes()[3] != b'0'
 }
 
 /// Compare dotted numeric versions ("1.10.0" > "1.9.9"). Pre-release/build suffixes after
@@ -858,6 +900,47 @@ mod tests {
             "a/b:c",
         ] {
             assert!(safe_relative(bad).is_err(), "{bad:?} should be rejected");
+        }
+    }
+
+    #[test]
+    fn safe_relative_rejects_windows_normalized_traversal_and_device_names() {
+        // Win32 strips trailing spaces and dots from every component, so ".. " resolves to
+        // ".." in CreateFileW and escapes the install root despite the exact-match check.
+        for bad in [
+            ".. /evil",
+            "a/.. /b",
+            ".. ./evil",
+            "../evil",
+            "a /b",
+            "a./b",
+            "a.../b",
+            " /evil",
+            "a/ ",
+            "a/.",
+            "a/..",
+        ] {
+            assert!(safe_relative(bad).is_err(), "{bad:?} must be rejected");
+        }
+        // Reserved device names open a device, not a file, in every directory.
+        for bad in [
+            "CON", "con.txt", "a/PRN", "aux.log", "NUL", "COM1", "com9.dll", "LPT1.log", "a/lpt9",
+        ] {
+            assert!(safe_relative(bad).is_err(), "{bad:?} must be rejected");
+        }
+        // UNC and extended-length prefixes are absolute once backslashes are normalized.
+        for bad in [r"\\?\C:\evil", r"\\.\pipe\x", r"\\server\share"] {
+            assert!(safe_relative(bad).is_err(), "{bad:?} must be rejected");
+        }
+        // Ordinary names still pass, including dots inside a name and COM10+.
+        for good in [
+            "bin/ojbs-launch.exe",
+            "lib/helper/Boot$ByteLoader.class",
+            "a.b/c.d",
+            "COM10",
+            "console.txt",
+        ] {
+            assert!(safe_relative(good).is_ok(), "{good:?} must be accepted");
         }
     }
 

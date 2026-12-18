@@ -26,6 +26,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -472,44 +473,98 @@ fn present_set(dir: &Path, present: &[&str]) -> BTreeSet<String> {
         .collect()
 }
 
-/// Atomic write: temp sibling in the same directory, then rename (retry once after removing
-/// the destination, matching the launcher's other writers).
+/// Atomic write: unique temp sibling in the same directory, then replace the destination.
+///
+/// The temp name carries the pid and a counter so two writers to the same path never share
+/// one (a fixed `<name>.tmp` let each rename the other's half-written file). Replacement on
+/// Windows is `MoveFileExW(MOVEFILE_REPLACE_EXISTING)`: the destination is never removed
+/// first, so a failed replace leaves the old file intact.
 pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
             fs::create_dir_all(parent)?;
         }
     }
-    let file_name = path
-        .file_name()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path has no file name"))?;
-    let mut tmp_name = file_name.to_os_string();
-    tmp_name.push(".tmp");
-    let tmp = path.with_file_name(tmp_name);
-
+    let tmp = temp_sibling(path)?;
     let result = (|| {
         fs::write(&tmp, bytes)?;
-        match fs::rename(&tmp, path) {
-            Ok(()) => Ok(()),
-            Err(first) => {
-                let _ = fs::remove_file(path);
-                fs::rename(&tmp, path).map_err(|second| {
-                    io::Error::new(
-                        second.kind(),
-                        format!(
-                            "rename {} -> {}: {first}; retry: {second}",
-                            tmp.display(),
-                            path.display()
-                        ),
-                    )
-                })
-            }
-        }
+        replace_file(&tmp, path)
     })();
     if result.is_err() {
         let _ = fs::remove_file(&tmp);
     }
     result
+}
+
+/// Counter half of the temp name; process-wide so concurrent writers in one process differ.
+static NEXT_TEMP_ID: AtomicU32 = AtomicU32::new(0);
+
+/// `<name>.<pid>.<id>.tmp` next to `path`.
+fn temp_sibling(path: &Path) -> io::Result<PathBuf> {
+    let file_name = path
+        .file_name()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path has no file name"))?;
+    let id = NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed);
+    let mut tmp_name = file_name.to_os_string();
+    tmp_name.push(format!(".{}.{id}.tmp", std::process::id()));
+    Ok(path.with_file_name(tmp_name))
+}
+
+#[cfg(windows)]
+fn replace_file(from: &Path, to: &Path) -> io::Result<()> {
+    /// A concurrent writer replacing the same destination holds it for a moment; the
+    /// collision surfaces as ERROR_ACCESS_DENIED or ERROR_SHARING_VIOLATION.
+    const ATTEMPTS: u32 = 20;
+    const RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(5);
+
+    let mut last = None;
+    for attempt in 0..ATTEMPTS {
+        match move_file_ex(from, to) {
+            Ok(()) => return Ok(()),
+            Err(e)
+                if matches!(e.raw_os_error(), Some(5) | Some(32)) && attempt + 1 < ATTEMPTS =>
+            {
+                last = Some(e);
+                std::thread::sleep(RETRY_DELAY);
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Err(last.unwrap_or_else(|| io::Error::other("replace failed")))
+}
+
+#[cfg(windows)]
+fn move_file_ex(from: &Path, to: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn MoveFileExW(existing: *const u16, new: *const u16, flags: u32) -> i32;
+    }
+    const MOVEFILE_REPLACE_EXISTING: u32 = 0x1;
+    const MOVEFILE_WRITE_THROUGH: u32 = 0x8;
+
+    fn wide_z(path: &Path) -> Vec<u16> {
+        path.as_os_str().encode_wide().chain(std::iter::once(0)).collect()
+    }
+    let from_w = wide_z(from);
+    let to_w = wide_z(to);
+    let ok = unsafe {
+        MoveFileExW(
+            from_w.as_ptr(),
+            to_w.as_ptr(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn replace_file(from: &Path, to: &Path) -> io::Result<()> {
+    fs::rename(from, to)
 }
 
 #[cfg(test)]
@@ -575,6 +630,30 @@ mod tests {
         assert!(files.contains(&CONFIG_FILE.to_string()));
         assert_eq!(layout.dirs().len(), LAYOUT_DIRS.len());
         assert_eq!(layout.marker_path(), Path::new("C:/ojbs").join(MARKER_FILE));
+    }
+
+    #[test]
+    fn concurrent_writers_to_one_path_never_lose_the_destination() {
+        let tmp = TempDir::new("atomic-race");
+        let path = tmp.path().join("shared.bin");
+        let payload = vec![b'a'; 256 * 1024];
+        let other = vec![b'b'; 256 * 1024];
+        for round in 0..25 {
+            let (p1, p2) = (path.clone(), path.clone());
+            let (a, b) = (payload.clone(), other.clone());
+            let h1 = std::thread::spawn(move || atomic_write(&p1, &a));
+            let h2 = std::thread::spawn(move || atomic_write(&p2, &b));
+            h1.join().unwrap().unwrap_or_else(|e| panic!("writer 1, round {round}: {e}"));
+            h2.join().unwrap().unwrap_or_else(|e| panic!("writer 2, round {round}: {e}"));
+            let got = fs::read(&path).unwrap();
+            assert!(got == payload || got == other, "round {round}: torn destination");
+            let leftovers: Vec<String> = fs::read_dir(tmp.path())
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                .filter(|name| name != "shared.bin")
+                .collect();
+            assert!(leftovers.is_empty(), "round {round}: temp leftovers {leftovers:?}");
+        }
     }
 
     #[test]

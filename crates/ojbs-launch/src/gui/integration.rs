@@ -39,8 +39,13 @@ where
         .skip(1)
         .map(|arg| arg.as_ref().trim().to_string())
         .find(|arg| {
-            arg.len() > URL_SCHEME.len() + 3 && arg[..URL_SCHEME.len()].eq_ignore_ascii_case(URL_SCHEME)
-                && arg[URL_SCHEME.len()..].starts_with("://")
+            // Byte slicing would panic on a non-ASCII argument whose 4th byte is inside a
+            // character; `get` returns None at a non-boundary.
+            arg.get(..URL_SCHEME.len())
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(URL_SCHEME))
+                && arg
+                    .get(URL_SCHEME.len()..)
+                    .is_some_and(|rest| rest.len() > 3 && rest.starts_with("://"))
         })
 }
 
@@ -239,6 +244,20 @@ mod tests {
         assert_eq!(
             find_deeplink_arg(["exe", "  ojbs://launch?profile=Main  "]),
             Some("ojbs://launch?profile=Main".to_string())
+        );
+    }
+
+    #[test]
+    fn deeplink_arg_scan_ignores_non_ascii_args_without_panicking() {
+        // "日本語" is 9 bytes: byte 4 is inside the second character, so `arg[..4]` panicked.
+        assert_eq!(find_deeplink_arg(["exe", "日本語"]), None);
+        assert_eq!(find_deeplink_arg(["exe", "日本語ojbs://x"]), None);
+        assert_eq!(find_deeplink_arg(["exe", "éééé"]), None);
+        // ASCII boundaries still work, and the scheme needs a non-empty target.
+        assert_eq!(find_deeplink_arg(["exe", "ojbs://"]), None);
+        assert_eq!(
+            find_deeplink_arg(["exe", "ojbs://x"]),
+            Some("ojbs://x".to_string())
         );
     }
 

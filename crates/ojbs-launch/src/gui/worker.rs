@@ -2,8 +2,11 @@
 //! streaming and log-file tee.
 //!
 //! The worker owns everything off the UI thread: one [`LaunchJob`] goes in, [`WorkerEvent`]s
-//! come out over `std::sync::mpsc`, and every send posts `WM_APP_WAKE` to the window (coalesced
-//! through `pending_wake` so a chatty game log cannot flood the message queue).
+//! come out over a bounded `std::sync::mpsc` channel, and every send posts `WM_APP_WAKE` to the
+//! window (coalesced through `pending_wake` so a chatty game log cannot flood the message
+//! queue). The game log file is the source of truth: when the UI falls behind, log-line events
+//! are dropped instead of growing the queue, and one pipe line is capped at
+//! [`MAX_GAME_LOG_LINE_BYTES`].
 //!
 //! Threading contract:
 //! - Worker thread: resolves the account, runs `build_plan`, spawns the JVM, then polls
@@ -22,7 +25,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -44,6 +47,22 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// How often the waiter polls `Child::try_wait` (also bounds Stop latency).
 const WAIT_POLL: Duration = Duration::from_millis(100);
+
+/// Longest game-log line kept from one pipe. A process that writes megabytes without a
+/// newline must not grow the reader buffer (and the UI line) without bound; the remainder of
+/// the line is discarded and the kept prefix is marked `[truncated]`.
+const MAX_GAME_LOG_LINE_BYTES: usize = 32 * 1024;
+
+/// Most worker events queued for the UI. Log lines are dropped when the UI falls behind (the
+/// log files have them); control events block briefly instead of being lost.
+const MAX_QUEUED_WORKER_EVENTS: usize = 1024;
+
+/// Cap for one teed game log file. Past it the tee stops after one note and the UI stream
+/// continues, so a multi-day session cannot fill the disk with a single log.
+const MAX_GAME_LOG_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Suffix of a kept prefix from an overlong pipe line.
+const TRUNCATED_MARK: &str = " … [truncated]";
 
 /// Launch stages, in pipeline order (report §4.6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -511,8 +530,18 @@ struct Waker {
 }
 
 impl Waker {
-    fn send(&self, tx: &Sender<WorkerEvent>, ev: WorkerEvent) {
-        let _ = tx.send(ev);
+    fn send(&self, tx: &SyncSender<WorkerEvent>, ev: WorkerEvent) {
+        match tx.try_send(ev) {
+            Ok(()) | Err(TrySendError::Disconnected(_)) => {}
+            Err(TrySendError::Full(ev)) => match ev {
+                // Droppable: the line is already in the log file and the UI only renders it.
+                WorkerEvent::GameLine { .. } | WorkerEvent::Log(_) | WorkerEvent::Progress { .. } => {}
+                // Never dropped: stage/terminal events are rare and drive the UI state machine.
+                other => {
+                    let _ = tx.send(other);
+                }
+            },
+        }
         if !self.pending.swap(true, Ordering::AcqRel) {
             if let Some(raw) = self.hwnd {
                 unsafe {
@@ -556,7 +585,7 @@ impl LogFile {
 }
 
 struct Ctx {
-    tx: Sender<WorkerEvent>,
+    tx: SyncSender<WorkerEvent>,
     waker: Waker,
     cancel: Arc<AtomicBool>,
     launcher: LogFile,
@@ -566,7 +595,7 @@ struct Ctx {
 }
 
 impl Ctx {
-    fn new(tx: Sender<WorkerEvent>, waker: Waker, cancel: Arc<AtomicBool>, launcher_path: PathBuf) -> Self {
+    fn new(tx: SyncSender<WorkerEvent>, waker: Waker, cancel: Arc<AtomicBool>, launcher_path: PathBuf) -> Self {
         let launcher = LogFile::create(&launcher_path);
         Self {
             tx,
@@ -606,7 +635,7 @@ impl Ctx {
 
 /// Start one launch on a dedicated worker thread. Only one worker should exist at a time.
 pub fn start_launch(hwnd: HWND, job: LaunchJob) -> WorkerHandle {
-    let (tx, rx) = mpsc::channel();
+    let (tx, rx) = mpsc::sync_channel(MAX_QUEUED_WORKER_EVENTS);
     let cancel = Arc::new(AtomicBool::new(false));
     let pending_wake = Arc::new(AtomicBool::new(false));
     let tx_err = tx.clone();
@@ -634,7 +663,7 @@ pub fn start_launch(hwnd: HWND, job: LaunchJob) -> WorkerHandle {
 /// Worker entry (also called synchronously by tests with `hwnd = None`).
 pub(crate) fn run_job(
     job: LaunchJob,
-    tx: Sender<WorkerEvent>,
+    tx: SyncSender<WorkerEvent>,
     cancel: Arc<AtomicBool>,
     hwnd: Option<isize>,
     pending_wake: Arc<AtomicBool>,
@@ -986,32 +1015,129 @@ mod windowed_java_tests {
     }
 }
 
-fn open_shared_game_log(path: &Path, ctx: &mut Ctx) -> Arc<Mutex<Option<File>>> {
+/// Tee sink for one game log: an append-only file with a byte cap shared by both pipe readers,
+/// so one noisy process cannot fill the disk with a single log.
+struct GameLogSink {
+    file: Option<File>,
+    bytes: u64,
+    cap: u64,
+    cap_noted: bool,
+}
+
+impl GameLogSink {
+    fn open(path: &Path) -> std::io::Result<Self> {
+        let file = OpenOptions::new().create(true).append(true).open(path)?;
+        let bytes = file.metadata().map(|meta| meta.len()).unwrap_or(0);
+        Ok(Self {
+            file: Some(file),
+            bytes,
+            cap: MAX_GAME_LOG_BYTES,
+            cap_noted: false,
+        })
+    }
+
+    fn disabled() -> Self {
+        Self {
+            file: None,
+            bytes: 0,
+            cap: MAX_GAME_LOG_BYTES,
+            cap_noted: false,
+        }
+    }
+
+    /// Append one line unless the file reached its cap; the cap note is written once.
+    fn write_line(&mut self, line: &str) {
+        let needed = line.len() as u64 + 1; // the newline writeln adds
+        if self.bytes.saturating_add(needed) > self.cap {
+            if let Some(file) = self.file.as_mut() {
+                if !self.cap_noted {
+                    let _ = writeln!(
+                        file,
+                        "… game log reached {} bytes; further lines are UI-only",
+                        self.cap
+                    );
+                    let _ = file.flush();
+                    self.cap_noted = true;
+                }
+                self.file = None;
+            }
+            return;
+        }
+        if let Some(file) = self.file.as_mut() {
+            if writeln!(file, "{line}").is_ok() {
+                self.bytes += needed;
+                let _ = file.flush();
+            }
+        }
+    }
+}
+
+fn open_shared_game_log(path: &Path, ctx: &mut Ctx) -> Arc<Mutex<GameLogSink>> {
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
             let _ = fs::create_dir_all(parent);
         }
     }
-    match OpenOptions::new().create(true).append(true).open(path) {
-        Ok(file) => Arc::new(Mutex::new(Some(file))),
+    match GameLogSink::open(path) {
+        Ok(sink) => Arc::new(Mutex::new(sink)),
         Err(e) => {
             ctx.log(&format!(
                 "warning: could not open game log {}: {e}",
                 path.display()
             ));
-            Arc::new(Mutex::new(None))
+            Arc::new(Mutex::new(GameLogSink::disabled()))
         }
     }
 }
 
+/// Read one line into `buf`, keeping at most [`MAX_GAME_LOG_LINE_BYTES`] and discarding the
+/// rest of an overlong line. Returns the kept byte count (0 at EOF) and whether it truncated.
+fn read_capped_line<R: BufRead>(reader: &mut R, buf: &mut Vec<u8>) -> std::io::Result<(usize, bool)> {
+    buf.clear();
+    let mut truncated = false;
+    loop {
+        let room = MAX_GAME_LOG_LINE_BYTES - buf.len();
+        // +1 so a line exactly at the cap plus its newline still fits, and one extra byte
+        // proves the line is longer than the cap.
+        let read = reader.by_ref().take(room as u64 + 1).read_until(b'\n', buf)?;
+        if read == 0 || buf.last() == Some(&b'\n') {
+            break;
+        }
+        if buf.len() > MAX_GAME_LOG_LINE_BYTES {
+            buf.truncate(MAX_GAME_LOG_LINE_BYTES);
+            truncated = true;
+            // Drop the rest of the line in fixed-size chunks; it is never buffered.
+            loop {
+                let available = reader.fill_buf()?;
+                if available.is_empty() {
+                    break;
+                }
+                match available.iter().position(|&b| b == b'\n') {
+                    Some(pos) => {
+                        reader.consume(pos + 1);
+                        break;
+                    }
+                    None => {
+                        let len = available.len();
+                        reader.consume(len);
+                    }
+                }
+            }
+            break;
+        }
+    }
+    Ok((buf.len(), truncated))
+}
+
 /// Read one pipe line-by-line as bytes (lossy UTF-8 so cp1252 output never kills the reader),
-/// tee each line into the game log and forward it to the UI.
+/// tee each line into the game log and forward it to the UI. One line is capped at
+/// [`MAX_GAME_LOG_LINE_BYTES`]; the rest of an overlong line is skipped.
 fn spawn_reader<R: Read + Send + 'static>(
     pipe: R,
     stream: Stream,
-    tx: Sender<WorkerEvent>,
+    tx: SyncSender<WorkerEvent>,
     waker: Waker,
-    game_log: Arc<Mutex<Option<File>>>,
+    game_log: Arc<Mutex<GameLogSink>>,
 ) -> Option<JoinHandle<()>> {
     thread::Builder::new()
         .name("ojbs-game-reader".to_string())
@@ -1019,24 +1145,24 @@ fn spawn_reader<R: Read + Send + 'static>(
             let mut reader = BufReader::new(pipe);
             let mut buf: Vec<u8> = Vec::new();
             loop {
-                buf.clear();
-                match reader.read_until(b'\n', &mut buf) {
-                    Ok(0) => break,
-                    Ok(_) => {
-                        while matches!(buf.last(), Some(b'\n') | Some(b'\r')) {
-                            buf.pop();
-                        }
-                        let line = String::from_utf8_lossy(&buf).into_owned();
-                        if let Ok(mut guard) = game_log.lock() {
-                            if let Some(file) = guard.as_mut() {
-                                let _ = writeln!(file, "{line}");
-                                let _ = file.flush();
-                            }
-                        }
-                        waker.send(&tx, WorkerEvent::GameLine { stream, line });
-                    }
+                let (kept, truncated) = match read_capped_line(&mut reader, &mut buf) {
+                    Ok(result) => result,
                     Err(_) => break,
+                };
+                if kept == 0 {
+                    break;
                 }
+                while matches!(buf.last(), Some(b'\n') | Some(b'\r')) {
+                    buf.pop();
+                }
+                let mut line = String::from_utf8_lossy(&buf).into_owned();
+                if truncated {
+                    line.push_str(TRUNCATED_MARK);
+                }
+                if let Ok(mut sink) = game_log.lock() {
+                    sink.write_line(&line);
+                }
+                waker.send(&tx, WorkerEvent::GameLine { stream, line });
             }
         })
         .ok()
@@ -1100,6 +1226,88 @@ mod tests {
         let (launcher, game) = log_paths(Path::new("C:/logs"), 1_700_000_000);
         assert_eq!(launcher, Path::new("C:/logs/launcher-20231114-221320.log"));
         assert_eq!(game, Path::new("C:/logs/game-20231114-221320.log"));
+    }
+
+    #[test]
+    fn reader_caps_one_line_and_skips_the_rest() {
+        // 1 MiB without a newline: read_until grew the buffer to the whole write.
+        let mut data = vec![b'x'; 1024 * 1024];
+        data.extend_from_slice(b"\nshort line\n");
+        let dir = TempDir::new("reader-cap");
+        let log_path = dir.0.join("game.log");
+        let game_log = Arc::new(Mutex::new(GameLogSink::open(&log_path).unwrap()));
+        let (tx, rx) = mpsc::sync_channel(64 * 1024);
+        let handle = spawn_reader(
+            std::io::Cursor::new(data),
+            Stream::Stdout,
+            tx,
+            Waker {
+                hwnd: None,
+                pending: Arc::new(AtomicBool::new(false)),
+            },
+            game_log,
+        )
+        .expect("reader thread");
+        handle.join().unwrap();
+
+        let lines: Vec<String> = rx
+            .try_iter()
+            .filter_map(|ev| match ev {
+                WorkerEvent::GameLine { line, .. } => Some(line),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            lines.len(),
+            2,
+            "line lengths: {:?}",
+            lines.iter().map(String::len).collect::<Vec<_>>()
+        );
+        assert!(
+            lines[0].len() <= MAX_GAME_LOG_LINE_BYTES + TRUNCATED_MARK.len(),
+            "overlong line kept {} bytes",
+            lines[0].len()
+        );
+        assert!(lines[0].ends_with(TRUNCATED_MARK));
+        assert_eq!(lines[1], "short line");
+        // The tee is capped too: the 1 MiB line never hits the file whole.
+        let teed = fs::read_to_string(&log_path).unwrap();
+        assert!(teed.len() < 1024 * 1024, "teed {} bytes", teed.len());
+    }
+
+    #[test]
+    fn full_event_queue_drops_log_lines_instead_of_blocking() {
+        let (tx, rx) = mpsc::sync_channel(1);
+        tx.send(WorkerEvent::Stage(Stage::Plan)).unwrap();
+        let waker = Waker {
+            hwnd: None,
+            pending: Arc::new(AtomicBool::new(false)),
+        };
+        waker.send(&tx, WorkerEvent::GameLine { stream: Stream::Stdout, line: "x".repeat(1024) });
+        waker.send(&tx, WorkerEvent::Log("later".to_string()));
+        waker.send(&tx, WorkerEvent::Progress { done: 1, total: 2 });
+        assert_eq!(rx.try_iter().count(), 1, "log spam must not grow the queue");
+    }
+
+    #[test]
+    fn game_log_tee_stops_at_the_file_cap() {
+        let dir = TempDir::new("tee-cap");
+        let path = dir.0.join("game.log");
+        let file = File::create(&path).unwrap();
+        let mut sink = GameLogSink {
+            file: Some(file),
+            bytes: 0,
+            cap: 64,
+            cap_noted: false,
+        };
+        for _ in 0..10 {
+            sink.write_line("0123456789");
+        }
+        assert!(sink.file.is_none(), "the tee closes itself at the cap");
+        let text = fs::read_to_string(&path).unwrap();
+        // 11 bytes per line: five fit in 64, the sixth would pass the cap.
+        assert_eq!(text.matches("0123456789\n").count(), 5, "{text}");
+        assert!(text.contains("reached 64 bytes"), "{text}");
     }
 
     #[test]
@@ -1433,7 +1641,7 @@ mod tests {
         let mc_root = tmp.0.join("mc-empty");
         fs::create_dir_all(&mc_root).unwrap();
         let job = sample_job(&tmp.0, &paths, mc_root.clone());
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = mpsc::sync_channel(64 * 1024);
         let cancel = Arc::new(AtomicBool::new(false));
         run_job(job, tx, cancel, None, Arc::new(AtomicBool::new(false)));
         let events: Vec<WorkerEvent> = rx.try_iter().collect();
@@ -1474,7 +1682,7 @@ mod tests {
         let mc_root = tmp.0.join("mc-empty");
         fs::create_dir_all(&mc_root).unwrap();
         let job = sample_job(&tmp.0, &paths, mc_root);
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = mpsc::sync_channel(64 * 1024);
         let cancel = Arc::new(AtomicBool::new(true));
         run_job(job, tx, cancel, None, Arc::new(AtomicBool::new(false)));
         let events: Vec<WorkerEvent> = rx.try_iter().collect();
@@ -1512,7 +1720,7 @@ mod tests {
                 "echo hello-out & echo hello-err 1>&2 & exit /b 3".to_string(),
             ],
         );
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = mpsc::sync_channel(64 * 1024);
         let cancel = Arc::new(AtomicBool::new(false));
         let mut ctx = Ctx::new(
             tx,
@@ -1575,7 +1783,7 @@ mod tests {
             "cmd.exe",
             vec!["/C".to_string(), "ping -n 30 127.0.0.1 >nul".to_string()],
         );
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = mpsc::sync_channel(64 * 1024);
         let cancel = Arc::new(AtomicBool::new(false));
         let cancel_thread = cancel.clone();
         let log_path = tmp.0.join("launcher-cancel.log");
