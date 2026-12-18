@@ -1,0 +1,540 @@
+{
+  "source": "Lunar-Client-Reversal 2.22.35-2637 mods (lang-derived, player-facing subset)",
+  "mods": {
+    "2ditems": {
+      "displayName": "2D Items",
+      "description": "Render blocks and items in a 2D perspective or with sprites.",
+      "category": "render"
+    },
+    "3dskins": {
+      "displayName": "3D Skins",
+      "description": "Adds additional depth and detail to player and skull models.",
+      "category": "render"
+    },
+    "actionbar": {
+      "displayName": "Action Bar",
+      "description": "Allows you to move and scale Minecraft's action bar.",
+      "category": "hud"
+    },
+    "armorstatus": {
+      "displayName": "Armor Status",
+      "description": "Displays information about the armor you have equipped and the item you are holding on the HUD.",
+      "category": "render"
+    },
+    "attackindicator": {
+      "displayName": "Attack Indicator",
+      "description": "Allows you to customize the crosshair attack indicator",
+      "category": "combat"
+    },
+    "audiosubtitles": {
+      "displayName": "Audio Subtitles",
+      "description": "Allows you to customize Minecraft's audio subtitles, if enabled.",
+      "category": "hud"
+    },
+    "autotextactions": {
+      "displayName": "Auto Text Actions",
+      "description": "Allows you to set up certain actions to be triggered on received chat messages.",
+      "category": "misc"
+    },
+    "autotexthotkey": {
+      "displayName": "Auto Text Hot Key",
+      "description": "Allows you to set a key or key combination that will send a command or chat message when pres...",
+      "category": "misc"
+    },
+    "blockoutline": {
+      "displayName": "Block Outline",
+      "description": "Allows you to customize the outline or add an overlay to the block you are pointing at.",
+      "category": "render"
+    },
+    "bossbar": {
+      "displayName": "Boss Bar",
+      "description": "Allows you to hide, move or customize the Minecraft boss bar.",
+      "category": "hud"
+    },
+    "chat": {
+      "displayName": "Chat",
+      "description": "Customize your chat options to your liking.",
+      "category": "misc"
+    },
+    "chunkborders": {
+      "displayName": "Chunk Borders",
+      "description": "View the border of the current chunk",
+      "category": "render"
+    },
+    "clock": {
+      "displayName": "Clock",
+      "description": "Display the current time on the HUD.",
+      "category": "hud"
+    },
+    "colorsaturation": {
+      "displayName": "Color Saturation",
+      "description": "Lunar mod: Color Saturation.",
+      "category": "render"
+    },
+    "combo": {
+      "displayName": "Combo Counter",
+      "description": "Displays how often you have hit another player within a certain amount of time on the HUD.",
+      "category": "combat"
+    },
+    "cooldowns": {
+      "displayName": "Cooldowns",
+      "description": "Allows servers to display items or abilities that are on cooldown on the HUD.",
+      "category": "combat"
+    },
+    "coordinates": {
+      "displayName": "Coordinates",
+      "description": "Displays your coordinates on the HUD.",
+      "category": "hud"
+    },
+    "cps": {
+      "displayName": "CPS",
+      "description": "Displays your clicking speed on the HUD.",
+      "category": "hud"
+    },
+    "crosshair": {
+      "displayName": "Crosshair",
+      "description": "Replace the default Minecraft crosshair with a customizable crosshair.",
+      "category": "render"
+    },
+    "customdroppeditems": {
+      "displayName": "Dropped Item Size",
+      "description": "Lunar mod: Dropped Item Size.",
+      "category": "render"
+    },
+    "customhelditems": {
+      "displayName": "First Person Items",
+      "description": "Lunar mod: First Person Items.",
+      "category": "render"
+    },
+    "damagetint": {
+      "displayName": "Damage Tint",
+      "description": "Adds a tint to the screen when you are low on health.",
+      "category": "combat"
+    },
+    "daycounter": {
+      "displayName": "Day Counter",
+      "description": "View the number of Minecraft Days you have played in a world.",
+      "category": "hud"
+    },
+    "directionhud": {
+      "displayName": "Direction HUD",
+      "description": "Display your cardinal direction on the HUD.",
+      "category": "hud"
+    },
+    "f3display": {
+      "displayName": "F3 Display",
+      "description": "Allows you to move and customize the F3 Debug Screen.",
+      "category": "hud"
+    },
+    "fog": {
+      "displayName": "Fog Customizer",
+      "description": "Allows you to adjust the strength of fog for various fog types",
+      "category": "render"
+    },
+    "fov": {
+      "displayName": "FOV Changer",
+      "description": "Allows you to customize your field of view for different potion or speed states.",
+      "category": "render"
+    },
+    "fps": {
+      "displayName": "FPS",
+      "description": "Display your FPS on the HUD.",
+      "category": "hud"
+    },
+    "freelook": {
+      "displayName": "Freelook",
+      "description": "When activated, allows you to change your camera perspective without rotating your player.",
+      "category": "movement"
+    },
+    "glintcolorizer": {
+      "displayName": "Glint Colorizer",
+      "description": "Customize the color of enchantment glints",
+      "category": "render"
+    },
+    "guiscale": {
+      "displayName": "GUI Scale",
+      "description": "Allows you to set a custom GUI scale different from the Minecraft settings.",
+      "category": "misc"
+    },
+    "heightlimit": {
+      "displayName": "Height Limit",
+      "description": "Block overlay and HUD display to help you build up to map height limits",
+      "category": "render"
+    },
+    "helditemanimations": {
+      "displayName": "Animations",
+      "description": "Customize various held item animations",
+      "category": "render"
+    },
+    "hitbox": {
+      "displayName": "Hitbox",
+      "description": "Customize the hitbox displayed in F3+B",
+      "category": "combat"
+    },
+    "hitcolor": {
+      "displayName": "Hit Color",
+      "description": "Changes the color of the damage indicator.",
+      "category": "combat"
+    },
+    "horsestats": {
+      "displayName": "Horse Stats",
+      "description": "Display the stats of the horse you are riding in the horse's inventory.",
+      "category": "hud"
+    },
+    "hotbarkeyoverlay": {
+      "displayName": "Hotbar Key Overlay",
+      "description": "Show hotbar slot keybinds in the hotbar",
+      "category": "player"
+    },
+    "hurtcam": {
+      "displayName": "Hurt Cam",
+      "description": "Manage the hurt camera shaking animation.",
+      "category": "render"
+    },
+    "hypixelbedwars": {
+      "displayName": "Hypixel Bedwars",
+      "description": "Various enhancements to assist you when playing Hypixel Bedwars",
+      "category": "misc"
+    },
+    "hypixelmod": {
+      "displayName": "Hypixel Mods",
+      "description": "A collection of mods that directly integrate with the Hypixel server network.",
+      "category": "misc"
+    },
+    "hypixeltps": {
+      "displayName": "TPS Hud",
+      "description": "Estimates the server side ticks per second on Hypixel only.",
+      "category": "misc"
+    },
+    "inventorymod": {
+      "displayName": "Inventory",
+      "description": "A collection of quality of life tweaks for the inventory.",
+      "category": "player"
+    },
+    "inventorysearch": {
+      "displayName": "Inventory Search",
+      "description": "Adds a search bar to inventories",
+      "category": "player"
+    },
+    "itemcounter": {
+      "displayName": "Item Counter",
+      "description": "Displays how many of the items you have selected are currently in your inventory, on the HUD.",
+      "category": "hud"
+    },
+    "itemcustomizer": {
+      "displayName": "Item Customizer",
+      "description": "Allows you to customize the rendering/animation of held and dropped items.",
+      "category": "render"
+    },
+    "itemdropprotection": {
+      "displayName": "Item Drop Protection",
+      "description": "Prevents specific items from being dropped from the inventory.",
+      "category": "player"
+    },
+    "itemphysics": {
+      "displayName": "Item Physics",
+      "description": "Replaces ground items with ones that have physics.",
+      "category": "render"
+    },
+    "itemtracker": {
+      "displayName": "Item Tracker",
+      "description": "Shows you when and how much items you pick up or drop.",
+      "category": "misc"
+    },
+    "keystrokes": {
+      "displayName": "Key Strokes",
+      "description": "Displays when your movement, mouse or space bar is pressed.",
+      "category": "hud"
+    },
+    "killsounds": {
+      "displayName": "Kill Sounds",
+      "description": "Allows you to change kill sounds for players.",
+      "category": "combat"
+    },
+    "knockbackgroundgraph": {
+      "displayName": "Ground Distance Graph",
+      "description": "Graph your height off the ground.",
+      "category": "combat"
+    },
+    "knockbackjumptiming": {
+      "displayName": "Jump Timing Feedback",
+      "description": "Title feedback for how far your jump was from the hit (early / perfect / late).",
+      "category": "combat"
+    },
+    "knockbackstats": {
+      "displayName": "Knockback Stats",
+      "description": "Session knockback training stats.",
+      "category": "combat"
+    },
+    "knockbacktrainer": {
+      "displayName": "Knockback Trainer",
+      "description": "Train jump resets: how close your jump press lands to the tick you were hit.",
+      "category": "combat"
+    },
+    "lighting": {
+      "displayName": "Lighting",
+      "description": "Allows you to configure or disable lighting effects, which can increase FPS.",
+      "category": "render"
+    },
+    "lightoverlay": {
+      "displayName": "Light Overlay",
+      "description": "Shows the light levels of blocks where mobs can spawn",
+      "category": "render"
+    },
+    "markers": {
+      "displayName": "Markers",
+      "description": "Allows you and your team to mark things in the world, like in various FPS games.",
+      "category": "render"
+    },
+    "memory": {
+      "displayName": "Memory Usage",
+      "description": "Displays your total and free memory usage.",
+      "category": "hud"
+    },
+    "menublur": {
+      "displayName": "Menu Blur",
+      "description": "Blurs the background behind menus.",
+      "category": "render"
+    },
+    "minimap": {
+      "displayName": "Minimap",
+      "description": "Display a miniature map of the world on your HUD.",
+      "category": "render"
+    },
+    "mobsize": {
+      "displayName": "Mob Size",
+      "description": "Changes the size of mobs.",
+      "category": "render"
+    },
+    "momentum": {
+      "displayName": "Momentum",
+      "description": "Shows your current velocity",
+      "category": "movement"
+    },
+    "motionblur": {
+      "displayName": "Motion Blur",
+      "description": "Blur your surroundings when moving.",
+      "category": "render"
+    },
+    "nametag": {
+      "displayName": "Nametags",
+      "description": "A mod that allows you to modify nametags.",
+      "category": "render"
+    },
+    "nickhider": {
+      "displayName": "Nick Hider",
+      "description": "Allows you to hide skins and usernames for yourself or others.",
+      "category": "render"
+    },
+    "onesevenvisuals": {
+      "displayName": "1.7 Visuals",
+      "description": "Revert certain visuals and animations to how they behaved on 1.7.\nNote: the settings of this ...",
+      "category": "render"
+    },
+    "overlaymod": {
+      "displayName": "Overlay",
+      "description": "Configure various texture overlays, tweaks, and modifiers.",
+      "category": "render"
+    },
+    "packdisplay": {
+      "displayName": "Pack Display",
+      "description": "Shows the currently active Resource Pack on the HUD.",
+      "category": "hud"
+    },
+    "packorganizer": {
+      "displayName": "Pack Organizer",
+      "description": "Allows you to organize your resource packs into folders",
+      "category": "misc"
+    },
+    "particlechanger": {
+      "displayName": "Particle Changer",
+      "description": "Change how particles look and work.",
+      "category": "render"
+    },
+    "ping": {
+      "displayName": "Ping",
+      "description": "Displays server latency on a nametag or HUD.",
+      "category": "hud"
+    },
+    "playtime": {
+      "displayName": "Playtime",
+      "description": "Track how long you are playing on Lunar Client!",
+      "category": "hud"
+    },
+    "potioncounter": {
+      "displayName": "Potion Counter",
+      "description": "Displays how many healing potions or soups are currently in your inventory on the HUD.",
+      "category": "combat"
+    },
+    "potioneffects": {
+      "displayName": "Potion Effects",
+      "description": "Display your currently active potion effects on the HUD.",
+      "category": "render"
+    },
+    "pvpinfo": {
+      "displayName": "PvP Info",
+      "description": "Displays various PvP statistics",
+      "category": "combat"
+    },
+    "quickplay": {
+      "displayName": "Hypixel Quickplay",
+      "description": "Quickly join games on the Hypixel network",
+      "category": "misc"
+    },
+    "radio": {
+      "displayName": "Radio",
+      "description": "Enjoy some of your favorite songs provided by Styngr.",
+      "category": "misc"
+    },
+    "reachdisplay": {
+      "displayName": "Reach Display",
+      "description": "Display how far away you attacked another player from.",
+      "category": "combat"
+    },
+    "replaymod": {
+      "displayName": "ReplayMod",
+      "description": "Record your game sessions and replay them from any perspective.",
+      "category": "misc"
+    },
+    "rewind": {
+      "displayName": "Rewind",
+      "description": "Record your game sessions and rewind them from any perspective.",
+      "category": "misc"
+    },
+    "saturation": {
+      "displayName": "Saturation",
+      "description": "Saturation HUD with AppleSkin features",
+      "category": "render"
+    },
+    "scoreboard": {
+      "displayName": "Scoreboard",
+      "description": "Allows you to hide, move, or customize the Minecraft scoreboard.",
+      "category": "hud"
+    },
+    "screenshot": {
+      "displayName": "Screenshot Uploader",
+      "description": "Updates the screenshot behaviour allowing you to instantly open, upload or tweet the image.",
+      "category": "misc"
+    },
+    "scrollabletooltips": {
+      "displayName": "Scrollable Tooltips",
+      "description": "Use your scroll wheel to read overly long item descriptions.",
+      "category": "render"
+    },
+    "serveraddress": {
+      "displayName": "Server Address",
+      "description": "Displays the server you are currently connected to on the HUD.",
+      "category": "hud"
+    },
+    "servercommandconfig": {
+      "displayName": "Server Command Config",
+      "description": "Allow the player to set a default allow/disallow preference for unrecognized chat commands.",
+      "category": "misc"
+    },
+    "shaderpackdisplay": {
+      "displayName": "Shader Pack Display",
+      "description": "Shows the currently active Shader Pack on the HUD.",
+      "category": "hud"
+    },
+    "shields": {
+      "displayName": "Shields",
+      "description": "Some QoL features for Minecraft shields",
+      "category": "combat"
+    },
+    "shinypots": {
+      "displayName": "Shiny Pots",
+      "description": "Gives potions the full box shiny enchantment effect.",
+      "category": "render"
+    },
+    "shulkerpreview": {
+      "displayName": "Shulker Preview",
+      "description": "Display a preview of the shulker box directly from your inventory.",
+      "category": "render"
+    },
+    "slotbinding": {
+      "displayName": "Slot Binding",
+      "description": "Helps the user quickly manage their hotbar.",
+      "category": "player"
+    },
+    "slotlocking": {
+      "displayName": "Slot Locking",
+      "description": "Keeps your precious items safe.",
+      "category": "player"
+    },
+    "snaplook": {
+      "displayName": "Snaplook",
+      "description": "When activated, allows you to change your camera perspective while a button is pressed.",
+      "category": "movement"
+    },
+    "soundchanger": {
+      "displayName": "Better Sounds",
+      "description": "Modify the volume of any sound in the game",
+      "category": "misc"
+    },
+    "staffxray": {
+      "displayName": "XRAY",
+      "description": "Lets you see through blocks.",
+      "category": "render"
+    },
+    "stopwatch": {
+      "displayName": "Stopwatch",
+      "description": "Adds stopwatches and timers to the HUD.",
+      "category": "hud"
+    },
+    "tab": {
+      "displayName": "Tab Editor",
+      "description": "Allows you to customize the in-game tab.",
+      "category": "hud"
+    },
+    "tiertagger": {
+      "displayName": "Tier Tagger",
+      "description": "Show player's PvP tier on their Name Tag. Also has a /lctiers command to look up player tiers",
+      "category": "render"
+    },
+    "timechanger": {
+      "displayName": "Time Changer",
+      "description": "Customize the current time of day to a fixed position.",
+      "category": "render"
+    },
+    "titles": {
+      "displayName": "Titles",
+      "description": "Adjust the minecraft title and subtitle scale and location.",
+      "category": "render"
+    },
+    "tntcountdown": {
+      "displayName": "TNT Countdown",
+      "description": "Displays the fuse countdown above TNT.",
+      "category": "combat"
+    },
+    "togglesneak": {
+      "displayName": "Toggle Sneak/Sprint",
+      "description": "Make the sprinting and sneaking keys toggleable instead of needing to be held down.",
+      "category": "movement"
+    },
+    "totemcounter": {
+      "displayName": "Totem Counter",
+      "description": "Keep track of players' totem usages. Totem pops aren't tracked when the mod is disabled, so t...",
+      "category": "combat"
+    },
+    "waila": {
+      "displayName": "WAILA",
+      "description": "What am I looking at?",
+      "category": "hud"
+    },
+    "waypoints": {
+      "displayName": "Waypoints",
+      "description": "Create a waypoint anywhere in the world that will show how for away from a location you are a...",
+      "category": "render"
+    },
+    "weatherchanger": {
+      "displayName": "Weather Changer",
+      "description": "Customize the current weather.",
+      "category": "render"
+    },
+    "zoom": {
+      "displayName": "Zoom",
+      "description": "Allows you to smoothly zoom in and out.",
+      "category": "movement"
+    }
+  }
+}

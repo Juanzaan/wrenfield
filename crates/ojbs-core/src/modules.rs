@@ -4,8 +4,10 @@
 //!
 //! The registry has two layers: the HUD modules this client implements
 //! (`implemented: true`), and one inert row per Lunar/Apollo catalog mod that is not
-//! implemented yet (`implemented: false`). `lunar_id` bridges a row to
-//! `research/apollo/mod-options-full.json`; see the mapping rules above [`REGISTRY`].
+//! implemented yet (`implemented: false`). `lunar_id` bridges a row to the catalogs
+//! under `research/apollo/` (`mod-options-full.json` from the Apollo docs and
+//! `mod-options-reversal.json` from the Reversal harvest); see the mapping rules above
+//! [`REGISTRY`].
 
 use std::collections::HashSet;
 
@@ -136,24 +138,33 @@ pub fn catalog_category(spec: &ModSpec) -> Category {
 
 /// Every module the client surfaces, HUD and catalog alike.
 ///
-/// The first block is the 23 implemented HUD modules. The second block is one row per
-/// Lunar/Apollo catalog mod not already covered by the first block. Rules used to
-/// generate the catalog rows from `research/apollo/mod-options-full.json`:
+/// The first block is the implemented HUD modules (`implemented: true`). The second
+/// block is one row per catalog mod not already covered by the first block. Two
+/// catalogs feed it, deduplicated by id:
+///
+/// - `research/apollo/mod-options-full.json` - the Apollo docs extract.
+/// - `research/apollo/mod-options-reversal.json` - the player-facing subset of the
+///   Reversal harvest (`research/data/lunar-reversal-modules.json`), with ids mapped
+///   to this file's convention: lowercase, separators removed (`ATTACK_INDICATOR` ->
+///   `attackindicator`). Debug/dev tools, internal HUD elements and handlers, and
+///   repeated ids are left out; the skip list lives next to the reversal tests below.
+///
+/// Rules used to generate the catalog rows:
 ///
 /// - `id`: the catalog id lowercased with `_` replaced by `-`. Every current catalog
-///   id is already lowercase alphanumeric, so `id == lunar_id` today; `lunar_id` always
-///   keeps the catalog's own spelling.
+///   id is already lowercase alphanumeric, so `id == lunar_id` today; `lunar_id`
+///   always keeps the catalog's own spelling.
 /// - Coverage: a catalog mod is already covered when its id or display name matches a
 ///   HUD id case-insensitively with separators removed (the same rule as
-///   [`ModCatalog::hud_registry_overlap`]). Those 16 mods do not get a second row;
-///   their HUD row carries the catalog id in `lunar_id` instead.
+///   [`ModCatalog::hud_registry_overlap`]). Those mods do not get a second row; their
+///   HUD row carries the catalog id in `lunar_id` instead.
 /// - `name`/`description`: the catalog display name and description, the description
 ///   cut to at most 96 chars with a trailing `...` when it was longer, and
 ///   `"Lunar mod: <name>."` when the catalog has no description.
 /// - `category`: [`catalog_category`]; all other defaults come from [`lunar_mod`].
 ///
-/// Regenerate the block when the catalog changes; the coverage tests fail loudly until
-/// it is back in sync.
+/// Regenerate the block when either catalog changes; the coverage tests fail loudly
+/// until it is back in sync.
 pub const REGISTRY: &[ModuleDef] = &[
     ModuleDef {
         id: "watermark",
@@ -492,6 +503,8 @@ pub const REGISTRY: &[ModuleDef] = &[
     lunar_mod("combo", "Combo Counter", "Displays how often you have hit another player within a certain amount of time on the HUD.", Category::Hud),
     lunar_mod("cooldowns", "Cooldowns", "Allows servers to display items or abilities that are on cooldown on the HUD.", Category::Hud),
     lunar_mod("crosshair", "Crosshair", "Replace the default Minecraft crosshair with a customizable crosshair.", Category::Hud),
+    lunar_mod("customdroppeditems", "Dropped Item Size", "Lunar mod: Dropped Item Size.", Category::Gameplay),
+    lunar_mod("customhelditems", "First Person Items", "Lunar mod: First Person Items.", Category::Gameplay),
     lunar_mod("damagetint", "Damage Tint", "Adds a tint to the screen when you are low on health.", Category::Gameplay),
     lunar_mod("directionhud", "Direction HUD", "Display your cardinal direction on the HUD.", Category::Hud),
     lunar_mod("f3display", "F3 Display", "Allows you to move and customize the F3 Debug Screen.", Category::Hud),
@@ -501,18 +514,26 @@ pub const REGISTRY: &[ModuleDef] = &[
     lunar_mod("glintcolorizer", "Glint Colorizer", "Customize the color of enchantment glints", Category::Gameplay),
     lunar_mod("guiscale", "GUI Scale", "Allows you to set a custom GUI scale different from the Minecraft settings.", Category::Gameplay),
     lunar_mod("heightlimit", "Height Limit", "Block overlay and HUD display to help you build up to map height limits", Category::Hud),
+    lunar_mod("helditemanimations", "Animations", "Customize various held item animations", Category::Gameplay),
     lunar_mod("hitbox", "Hitbox", "Customize the hitbox displayed in F3+B", Category::Hud),
     lunar_mod("hitcolor", "Hit Color", "Changes the color of the damage indicator.", Category::Hud),
     lunar_mod("horsestats", "Horse Stats", "Display the stats of the horse you are riding in the horse's inventory.", Category::Hud),
+    lunar_mod("hotbarkeyoverlay", "Hotbar Key Overlay", "Show hotbar slot keybinds in the hotbar", Category::Hud),
     lunar_mod("hurtcam", "Hurt Cam", "Manage the hurt camera shaking animation.", Category::Gameplay),
     lunar_mod("hypixelbedwars", "Hypixel Bedwars", "Various enhancements to assist you when playing Hypixel Bedwars", Category::Gameplay),
     lunar_mod("hypixelmod", "Hypixel Mods", "A collection of mods that directly integrate with the Hypixel server network.", Category::Gameplay),
     lunar_mod("hypixelstats", "Hypixel Stats", "Tracks stats across different Hypixel games.", Category::Hud),
+    lunar_mod("hypixeltps", "TPS Hud", "Estimates the server side ticks per second on Hypixel only.", Category::Hud),
     lunar_mod("inventorymod", "Inventory", "A collection of quality of life tweaks for the inventory.", Category::Gameplay),
+    lunar_mod("inventorysearch", "Inventory Search", "Adds a search bar to inventories", Category::Hud),
     lunar_mod("itemcustomizer", "Item Customizer", "Allows you to customize the rendering/animation of held and dropped items.", Category::Gameplay),
+    lunar_mod("itemdropprotection", "Item Drop Protection", "Prevents specific items from being dropped from the inventory.", Category::Gameplay),
     lunar_mod("itemphysics", "Item Physics", "Replaces ground items with ones that have physics.", Category::Gameplay),
     lunar_mod("itemtracker", "Item Tracker", "Shows you when and how much items you pick up or drop.", Category::Hud),
     lunar_mod("killsounds", "Kill Sounds", "Allows you to change kill sounds for players.", Category::Gameplay),
+    lunar_mod("knockbackgroundgraph", "Ground Distance Graph", "Graph your height off the ground.", Category::Gameplay),
+    lunar_mod("knockbackjumptiming", "Jump Timing Feedback", "Title feedback for how far your jump was from the hit (early / perfect / late).", Category::Hud),
+    lunar_mod("knockbackstats", "Knockback Stats", "Session knockback training stats.", Category::Gameplay),
     lunar_mod("knockbacktrainer", "Knockback Trainer", "Train jump resets: how close your jump press lands to the tick you were hit.", Category::Gameplay),
     lunar_mod("lighting", "Lighting", "Allows you to configure or disable lighting effects, which can increase FPS.", Category::Gameplay),
     lunar_mod("lightoverlay", "Light Overlay", "Shows the light levels of blocks where mobs can spawn", Category::Hud),
@@ -539,12 +560,17 @@ pub const REGISTRY: &[ModuleDef] = &[
     lunar_mod("rewind", "Rewind", "Record your game sessions and rewind them from any perspective.", Category::Gameplay),
     lunar_mod("screenshot", "Screenshot Uploader", "Updates the screenshot behaviour allowing you to instantly open, upload or tweet the image.", Category::Hud),
     lunar_mod("scrollabletooltips", "Scrollable Tooltips", "Use your scroll wheel to read overly long item descriptions.", Category::Hud),
+    lunar_mod("servercommandconfig", "Server Command Config", "Allow the player to set a default allow/disallow preference for unrecognized chat commands.", Category::Hud),
+    lunar_mod("shaderpackdisplay", "Shader Pack Display", "Shows the currently active Shader Pack on the HUD.", Category::Hud),
     lunar_mod("shields", "Shields", "Some QoL features for Minecraft shields", Category::Gameplay),
     lunar_mod("shinypots", "Shiny Pots", "Gives potions the full box shiny enchantment effect.", Category::Gameplay),
     lunar_mod("shulkerpreview", "Shulker Preview", "Display a preview of the shulker box directly from your inventory.", Category::Hud),
     lunar_mod("skyblock", "Hypixel Skyblock", "Various features to help in Hypixel Skyblock.", Category::Gameplay),
+    lunar_mod("slotbinding", "Slot Binding", "Helps the user quickly manage their hotbar.", Category::Gameplay),
+    lunar_mod("slotlocking", "Slot Locking", "Keeps your precious items safe.", Category::Gameplay),
     lunar_mod("snaplook", "Snaplook", "When activated, allows you to change your camera perspective while a button is pressed.", Category::Gameplay),
     lunar_mod("soundchanger", "Better Sounds", "Modify the volume of any sound in the game", Category::Gameplay),
+    lunar_mod("staffxray", "XRAY", "Lets you see through blocks.", Category::Gameplay),
     lunar_mod("stopwatch", "Stopwatch", "Adds stopwatches and timers to the HUD.", Category::Hud),
     lunar_mod("tab", "Tab Editor", "Allows you to customize the in-game tab.", Category::Hud),
     lunar_mod("teamview", "Team View", "Shows you where your teammates are on the HUD.", Category::Hud),
@@ -562,8 +588,14 @@ pub const REGISTRY: &[ModuleDef] = &[
     lunar_mod("zoom", "Zoom", "Allows you to smoothly zoom in and out.", Category::Gameplay),
 ];
 
+/// Looks up a module by its registry id, falling back to its Lunar catalog id
+/// (`lunar_id`) so catalog spellings like `armorstatus` resolve to the HUD row
+/// declared as `armor-status`.
 pub fn find(id: &str) -> Option<&'static ModuleDef> {
-    REGISTRY.iter().find(|d| d.id == id)
+    REGISTRY
+        .iter()
+        .find(|d| d.id == id)
+        .or_else(|| REGISTRY.iter().find(|d| !d.lunar_id.is_empty() && d.lunar_id == id))
 }
 
 /// Roll-up of the registry against one catalog.
@@ -601,14 +633,170 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
-    fn real_catalog() -> Option<ModCatalog> {
-        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../research/apollo/mod-options-full.json");
+    use serde_json::Value;
+
+    /// HUD modules with a draw/update path. Every count assertion is derived from
+    /// this list, so adding a HUD module means one row here plus its `ModuleDef`.
+    const IMPLEMENTED_IDS: &[&str] = &[
+        "watermark",
+        "clock",
+        "cps",
+        "keystrokes",
+        "coordinates",
+        "direction",
+        "fps",
+        "ping",
+        "armor-status",
+        "potion-effects",
+        "saturation",
+        "potion-counter",
+        "day-counter",
+        "server-address",
+        "memory",
+        "playtime",
+        "velocity",
+        "reach",
+        "scoreboard",
+        "staff_list",
+        "item_counter",
+        "xp_bar",
+        "food_bar",
+    ];
+
+    /// Reversal classes that are child HUD elements, handlers or option rows owned
+    /// by a module above them, not entries in Lunar's mod menu. Debug/dev classes
+    /// and repeated ids are filtered separately by [`reversal_is_player_facing`].
+    const REVERSAL_INTERNAL_CLASSES: &[&str] = &[
+        // HUD entries/elements of a module that is already listed.
+        "CoordinatesHudEntry",
+        "ItemCounterElement",
+        "F3DisplayModule",
+        "TotemCounterHud",
+        "StopwatchCounter",
+        "StopwatchTimer",
+        "PingHud",
+        "PingNametag",
+        "InventoryHud",
+        "ArmorstatusBars",
+        "ArmorstatusProtection",
+        "SaturationHud",
+        "OverlayTotemAnimation",
+        "ToggleSneakHud",
+        "TurboGroupRebuilds",
+        // Option rows, profiles and sub-settings of another module.
+        "ChatCommandAliases",
+        "KillSoundEntry",
+        "CrosshairStyle",
+        "HeightLimitProfile",
+        "ParticleStyle",
+        "HypixelBedwarsResourceCounter",
+        "HypixelBedwarsStats",
+        "HypixelBedwarsTeamDisplay",
+        "HypixelBedwarsTimers",
+        "HypixelBedwarsUpgradeDisplay",
+        "ReplayModRecordingIndicator",
+        "RewindRecordingIndicator",
+        "OneSevenAnimationsLegacy",
+        "OneSevenAnimationsModern",
+        "OneSevenItemsLegacy",
+        "OneSevenItemsModern",
+        // Rewind's recording/rendering handlers.
+        "RewindAudioManager",
+        "RewindHandlers",
+        "RewindHandlers2",
+        "RewindHandlers4",
+        "RewindHandlers5",
+        "RewindRecorder",
+        "RewindRenderQueue",
+        // Server-pushed render helpers with no menu entry.
+        "ServerBorders",
+        "ServerCustomNameplate",
+        "ServerHolograms",
+    ];
+
+    /// Path to a research artifact, relative to the workspace root.
+    fn research_path(relative: &str) -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(relative)
+    }
+
+    /// Loads a catalog, or returns `None` with a skip note when the file is absent.
+    fn catalog_at(relative: &str) -> Option<ModCatalog> {
+        let path = research_path(relative);
         if !path.exists() {
             eprintln!("skip: {} is not present", path.display());
             return None;
         }
-        Some(ModCatalog::load(&path).expect("the real mod-options file parses"))
+        Some(ModCatalog::load(&path).expect("the catalog parses"))
+    }
+
+    fn real_catalog() -> Option<ModCatalog> {
+        catalog_at("research/apollo/mod-options-full.json")
+    }
+
+    fn reversal_catalog() -> Option<ModCatalog> {
+        catalog_at("research/apollo/mod-options-reversal.json")
+    }
+
+    /// Raw Reversal harvest (`research/data/lunar-reversal-modules.json`).
+    fn reversal_harvest() -> Option<Value> {
+        let path = research_path("research/data/lunar-reversal-modules.json");
+        if !path.exists() {
+            eprintln!("skip: {} is not present", path.display());
+            return None;
+        }
+        let text = std::fs::read_to_string(&path).expect("the harvest reads");
+        Some(serde_json::from_str(&text).expect("the harvest parses"))
+    }
+
+    /// Registry spelling of a Reversal id: lowercase, separators removed
+    /// (`ATTACK_INDICATOR` -> `attackindicator`).
+    fn reversal_id(raw: &str) -> String {
+        raw.chars()
+            .filter(|c| c.is_ascii_alphanumeric())
+            .collect::<String>()
+            .to_ascii_lowercase()
+    }
+
+    /// Whether a harvest entry belongs to the player-facing mod surface, marking
+    /// its id as seen so a later entry with the same id is dropped as a duplicate.
+    fn reversal_is_player_facing(entry: &Value, seen: &mut HashSet<String>) -> bool {
+        let class = entry["class"].as_str().unwrap_or_default();
+        let dev = entry["modCategories"]
+            .as_array()
+            .map(|cats| cats.iter().any(|c| c == "dev"))
+            .unwrap_or(false);
+        if dev || class.to_ascii_lowercase().contains("debug") {
+            return false;
+        }
+        if REVERSAL_INTERNAL_CLASSES.contains(&class) {
+            return false;
+        }
+        seen.insert(reversal_id(entry["id"].as_str().unwrap_or_default()))
+    }
+
+    /// Player-facing ids the harvest declares, mapped to registry spelling.
+    fn reversal_player_facing_ids(harvest: &Value) -> HashSet<String> {
+        let mut seen = HashSet::new();
+        let mut ids = HashSet::new();
+        for entry in harvest["modules"].as_array().expect("modules is an array") {
+            if reversal_is_player_facing(entry, &mut seen) {
+                ids.insert(reversal_id(entry["id"].as_str().unwrap_or_default()));
+            }
+        }
+        ids
+    }
+
+    /// One catalog is fully declared, with no id missing from `lunar_id`.
+    fn assert_catalog_coverage(catalog: &ModCatalog) {
+        let coverage = registry_coverage(catalog);
+        assert!(coverage.missing.is_empty(), "missing: {:?}", coverage.missing);
+        assert_eq!(coverage.declared, REGISTRY.len());
+        assert_eq!(
+            coverage.implemented,
+            REGISTRY.iter().filter(|d| d.implemented).count()
+        );
     }
 
     #[test]
@@ -683,50 +871,29 @@ mod tests {
             "xp_bar",
             "food_bar",
         ] {
+            assert!(IMPLEMENTED_IDS.contains(&id), "{id} is not in IMPLEMENTED_IDS");
             let def = find(id).unwrap_or_else(|| panic!("missing module {id}"));
             assert_eq!(def.category, Category::Hud);
             assert!(!def.name.is_empty());
             assert!(!def.default_options.is_empty() || def.default_keybind.is_empty());
         }
-        // 16 original modules plus the seven parity additions.
-        assert_eq!(REGISTRY.iter().filter(|d| d.implemented).count(), 23);
+        assert_eq!(
+            REGISTRY.iter().filter(|d| d.implemented).count(),
+            IMPLEMENTED_IDS.len()
+        );
     }
 
     #[test]
     fn implemented_flags_mark_the_hud_modules() {
-        let implemented: Vec<&str> = REGISTRY
+        let mut implemented: Vec<&str> = REGISTRY
             .iter()
             .filter(|d| d.implemented)
             .map(|d| d.id)
             .collect();
-        assert_eq!(implemented.len(), 23);
-        for id in [
-            "watermark",
-            "clock",
-            "cps",
-            "keystrokes",
-            "coordinates",
-            "direction",
-            "fps",
-            "ping",
-            "armor-status",
-            "potion-effects",
-            "saturation",
-            "potion-counter",
-            "day-counter",
-            "server-address",
-            "memory",
-            "playtime",
-            "velocity",
-            "reach",
-            "scoreboard",
-            "staff_list",
-            "item_counter",
-            "xp_bar",
-            "food_bar",
-        ] {
-            assert!(find(id).unwrap().implemented, "{id} should be implemented");
-        }
+        implemented.sort_unstable();
+        let mut expected = IMPLEMENTED_IDS.to_vec();
+        expected.sort_unstable();
+        assert_eq!(implemented, expected);
         // Inert catalog rows carry the documented off defaults.
         for d in REGISTRY.iter().filter(|d| !d.implemented) {
             assert!(!d.lunar_id.is_empty(), "{} has no lunar id", d.id);
@@ -762,30 +929,41 @@ mod tests {
         );
         assert_eq!(catalog_category(&spec("Hurt Cam", None)), Category::Gameplay);
 
-        let Some(catalog) = real_catalog() else {
-            return;
-        };
-        for spec in &catalog.mods {
-            let def = REGISTRY
-                .iter()
-                .find(|d| d.lunar_id == spec.id)
-                .unwrap_or_else(|| panic!("no registry row for catalog mod {}", spec.id));
-            assert_eq!(def.category, catalog_category(spec), "category for {}", spec.id);
+        for catalog in [real_catalog(), reversal_catalog()].into_iter().flatten() {
+            for spec in &catalog.mods {
+                let def = REGISTRY
+                    .iter()
+                    .find(|d| d.lunar_id == spec.id)
+                    .unwrap_or_else(|| panic!("no registry row for catalog mod {}", spec.id));
+                assert_eq!(def.category, catalog_category(spec), "category for {}", spec.id);
+            }
         }
     }
 
     #[test]
-    fn registry_count_is_hud_plus_catalog_minus_overlap() {
-        let Some(catalog) = real_catalog() else {
+    fn registry_count_is_hud_plus_catalog_union() {
+        let (Some(real), Some(reversal)) = (real_catalog(), reversal_catalog()) else {
             return;
         };
-        let covered = REGISTRY
+        let union: HashSet<&str> = real
+            .mods
+            .iter()
+            .chain(&reversal.mods)
+            .map(|m| m.id.as_str())
+            .collect();
+        let implemented = REGISTRY.iter().filter(|d| d.implemented).count();
+        let bridged = REGISTRY
             .iter()
             .filter(|d| d.implemented && !d.lunar_id.is_empty())
             .count();
-        assert_eq!(covered, 16, "HUD ids with a catalog twin");
-        assert_eq!(REGISTRY.len(), 23 + catalog.mods.len() - covered);
-        assert_eq!(REGISTRY.len(), 106);
+        assert_eq!(implemented, IMPLEMENTED_IDS.len());
+        assert_eq!(REGISTRY.len(), implemented + union.len() - bridged);
+        let lunar: HashSet<&str> = REGISTRY
+            .iter()
+            .map(|d| d.lunar_id)
+            .filter(|id| !id.is_empty())
+            .collect();
+        assert_eq!(lunar, union, "one registry row per catalog id");
     }
 
     #[test]
@@ -793,11 +971,46 @@ mod tests {
         let Some(catalog) = real_catalog() else {
             return;
         };
-        let coverage = registry_coverage(&catalog);
-        assert!(coverage.missing.is_empty(), "missing: {:?}", coverage.missing);
-        assert_eq!(coverage.declared, REGISTRY.len());
-        assert_eq!(coverage.declared, 106);
-        assert_eq!(coverage.implemented, 23);
+        assert_catalog_coverage(&catalog);
+    }
+
+    #[test]
+    fn registry_coverage_is_complete_against_the_reversal_catalog() {
+        let Some(catalog) = reversal_catalog() else {
+            return;
+        };
+        assert_catalog_coverage(&catalog);
+    }
+
+    #[test]
+    fn reversal_harvest_player_facing_modules_resolve() {
+        let (Some(harvest), Some(catalog)) = (reversal_harvest(), reversal_catalog()) else {
+            return;
+        };
+        let expected = reversal_player_facing_ids(&harvest);
+        // The internal-class list is a hand-kept skip list; fail when it rots.
+        let classes: HashSet<&str> = harvest["modules"]
+            .as_array()
+            .expect("modules is an array")
+            .iter()
+            .filter_map(|entry| entry["class"].as_str())
+            .collect();
+        for class in REVERSAL_INTERNAL_CLASSES {
+            assert!(classes.contains(class), "stale internal class {class}");
+        }
+        let declared: HashSet<&str> = catalog.mods.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(
+            declared,
+            expected.iter().map(String::as_str).collect(),
+            "the reversal catalog is out of sync with the harvest"
+        );
+        for id in &expected {
+            assert!(find(id).is_some(), "no registry row for player-facing module {id}");
+        }
+        let mut lunar_seen = HashSet::new();
+        for d in REGISTRY.iter().filter(|d| !d.lunar_id.is_empty()) {
+            assert!(lunar_seen.insert(d.lunar_id), "duplicate lunar id {}", d.lunar_id);
+        }
     }
 
     #[test]
@@ -805,7 +1018,10 @@ mod tests {
         let catalog = ModCatalog::from_str(r#"{"mods":{"fps":{},"not-ours":{}}}"#).unwrap();
         let coverage = registry_coverage(&catalog);
         assert_eq!(coverage.declared, REGISTRY.len());
-        assert_eq!(coverage.implemented, 23);
+        assert_eq!(
+            coverage.implemented,
+            REGISTRY.iter().filter(|d| d.implemented).count()
+        );
         assert_eq!(coverage.missing, vec!["not-ours".to_string()]);
         assert!(registry_coverage(&ModCatalog::default()).missing.is_empty());
     }
