@@ -12,10 +12,10 @@
 //! overlap only. Inbound `lunar:apollo` (binary `Any`) and `apollo:json`
 //! payloads are decoded and printed as normalised one-line summaries.
 
-use std::io::{BufRead, Write};
+use std::io::{BufRead, ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::process::ExitCode;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -24,7 +24,7 @@ use ojbs_apollo_mock::{
     InboundAction, ScenarioMessage, Session, FAMILY_TYPES, MAX_PLUGIN_PAYLOAD,
     REGISTER_CHANNEL, SUPPORTED_CHANNELS,
 };
-use ojbs_proto::frame::{read_frame, FrameCodec};
+use ojbs_proto::frame::{read_frame, Frame, FrameCodec, FrameError};
 use ojbs_proto::varint::{Cursor, Writer};
 
 /// Play-state PluginMessage packet id (1.8.9 protocol 47): S3B clientbound
@@ -235,20 +235,24 @@ fn serve(cli: &Cli) -> Result<(), String> {
     );
 
     let scenario = Arc::new(scenario);
-    let mut clients = 0usize;
+    let clients = Arc::new(AtomicUsize::new(0));
     while !SHUTDOWN.load(Ordering::SeqCst) {
         match listener.accept() {
             Ok((stream, peer)) => {
-                if clients >= cli.max_clients {
+                let active = clients.load(Ordering::SeqCst);
+                if active >= cli.max_clients {
                     eprintln!("[ojbs-apollo-mock] {peer}: refused (max clients reached)");
                     drop(stream);
                     continue;
                 }
-                clients += 1;
-                println!("[ojbs-apollo-mock] {peer}: connected (client {clients})");
+                let slot = ClientSlot::acquire(Arc::clone(&clients));
+                println!("[ojbs-apollo-mock] {peer}: connected (client {})", active + 1);
                 let steps = Arc::clone(&scenario);
                 let push_on_connect = cli.no_wait_register;
                 std::thread::spawn(move || {
+                    // Held until the session thread ends, so a disconnected client
+                    // frees its slot for the next connection.
+                    let _slot = slot;
                     handle_client(stream, peer.to_string(), steps, push_on_connect);
                 });
             }
@@ -263,6 +267,24 @@ fn serve(cli: &Cli) -> Result<(), String> {
     }
     println!("[ojbs-apollo-mock] shutdown requested, closing listener");
     Ok(())
+}
+
+/// One admitted client session. Dropping it (normal end or unwind) releases
+/// the slot, so the admission count tracks live sessions instead of growing
+/// for the lifetime of the process.
+struct ClientSlot(Arc<AtomicUsize>);
+
+impl ClientSlot {
+    fn acquire(counter: Arc<AtomicUsize>) -> Self {
+        counter.fetch_add(1, Ordering::SeqCst);
+        Self(counter)
+    }
+}
+
+impl Drop for ClientSlot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 /// Encode one PluginMessage frame: `[string channel][payload]`.
@@ -320,6 +342,51 @@ fn push_scenario(
     }
 }
 
+/// Counts the bytes a frame read has taken, so a read timeout can be told apart
+/// from a partially consumed frame (which must close the connection: the bytes
+/// already read are gone).
+struct CountingReader<R> {
+    inner: R,
+    consumed: u64,
+}
+
+impl<R: Read> Read for CountingReader<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        self.consumed += n as u64;
+        Ok(n)
+    }
+}
+
+/// Outcome of one non-blocking frame read.
+enum PolledFrame {
+    /// A complete frame.
+    Frame(Frame),
+    /// The read timed out before consuming anything: safe to try again.
+    Idle,
+    /// The connection is done (error, or a timeout mid-frame).
+    Closed(FrameError),
+}
+
+fn poll_frame<R: Read>(reader: &mut CountingReader<R>, codec: &FrameCodec) -> PolledFrame {
+    let before = reader.consumed;
+    match read_frame(reader, codec) {
+        Ok(frame) => PolledFrame::Frame(frame),
+        Err(err) => {
+            let idle = matches!(
+                err,
+                FrameError::Io { kind: ErrorKind::WouldBlock | ErrorKind::TimedOut, .. }
+                    if reader.consumed == before
+            );
+            if idle {
+                PolledFrame::Idle
+            } else {
+                PolledFrame::Closed(err)
+            }
+        }
+    }
+}
+
 fn handle_client(
     mut stream: TcpStream,
     peer: String,
@@ -349,34 +416,27 @@ fn handle_client(
         push_scenario(&mut stream, &codec, &scenario, &ours, &peer);
     }
 
-    let mut reader = std::io::BufReader::new(match stream.try_clone() {
-        Ok(clone) => clone,
-        Err(err) => {
-            eprintln!("[ojbs-apollo-mock] {peer} clone stream: {err}");
-            return;
-        }
-    });
+    let mut reader = CountingReader {
+        inner: std::io::BufReader::new(match stream.try_clone() {
+            Ok(clone) => clone,
+            Err(err) => {
+                eprintln!("[ojbs-apollo-mock] {peer} clone stream: {err}");
+                return;
+            }
+        }),
+        consumed: 0,
+    };
     while !SHUTDOWN.load(Ordering::SeqCst) {
-        let frame = match read_frame(&mut reader, &codec) {
-            Ok(frame) => frame,
-            Err(e) => {
-                use ojbs_proto::frame::FrameError;
-                match e {
-                    FrameError::Io { kind, .. }
-                        if kind == std::io::ErrorKind::WouldBlock
-                            || kind == std::io::ErrorKind::TimedOut =>
-                    {
-                        continue;
-                    }
-                    FrameError::Io {
-                        kind: std::io::ErrorKind::UnexpectedEof,
-                        ..
-                    } => break,
-                    other => {
-                        eprintln!("[ojbs-apollo-mock] {peer} frame refused: {other}");
-                        break;
-                    }
-                }
+        let frame = match poll_frame(&mut reader, &codec) {
+            PolledFrame::Frame(frame) => frame,
+            PolledFrame::Idle => continue,
+            PolledFrame::Closed(FrameError::Io {
+                kind: ErrorKind::UnexpectedEof,
+                ..
+            }) => break,
+            PolledFrame::Closed(other) => {
+                eprintln!("[ojbs-apollo-mock] {peer} frame refused: {other}");
+                break;
             }
         };
         if frame.id != PLUGIN_MESSAGE_ID {
@@ -447,6 +507,67 @@ mod tests {
         assert!(run(vec!["--max-clients".into(), "0".into()]).is_err());
         assert!(run(vec!["--max-clients".into(), "x".into()]).is_err());
         assert!(run(vec!["--scenario".into(), "/nonexistent/scenario.json".into(), "--bind".into(), "127.0.0.1:0".into()]).is_err());
+    }
+
+    struct ScriptedReader {
+        chunks: std::collections::VecDeque<Result<Vec<u8>, ErrorKind>>,
+    }
+
+    impl Read for ScriptedReader {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            match self.chunks.pop_front() {
+                Some(Ok(bytes)) => {
+                    let n = bytes.len().min(buf.len());
+                    buf[..n].copy_from_slice(&bytes[..n]);
+                    if n < bytes.len() {
+                        self.chunks.push_front(Ok(bytes[n..].to_vec()));
+                    }
+                    Ok(n)
+                }
+                Some(Err(kind)) => Err(std::io::Error::new(kind, "scripted")),
+                None => Ok(0),
+            }
+        }
+    }
+
+    #[test]
+    fn a_timed_out_read_is_retried_only_when_nothing_was_consumed() {
+        let codec = FrameCodec::new();
+        let scripted = |chunks: Vec<Result<Vec<u8>, ErrorKind>>| CountingReader {
+            inner: ScriptedReader {
+                chunks: chunks.into(),
+            },
+            consumed: 0,
+        };
+
+        // Half a length prefix, then a timeout: retrying would resync on garbage.
+        let mut reader = scripted(vec![Ok(vec![0x05]), Err(ErrorKind::TimedOut)]);
+        assert!(matches!(
+            poll_frame(&mut reader, &codec),
+            PolledFrame::Closed(FrameError::Io { .. })
+        ));
+
+        // Timeout before any byte: an idle poll, safe to retry.
+        let mut reader = scripted(vec![Err(ErrorKind::WouldBlock)]);
+        assert!(matches!(poll_frame(&mut reader, &codec), PolledFrame::Idle));
+
+        // A complete frame still decodes.
+        let mut reader = scripted(vec![Ok(vec![0x01, 0x00])]);
+        assert!(matches!(poll_frame(&mut reader, &codec), PolledFrame::Frame(_)));
+    }
+
+    #[test]
+    fn client_slots_are_released_when_a_session_ends() {
+        let counter = Arc::new(AtomicUsize::new(0));
+        let first = ClientSlot::acquire(Arc::clone(&counter));
+        assert_eq!(counter.load(Ordering::SeqCst), 1);
+        // A second session would be refused at the limit of 1...
+        assert!(counter.load(Ordering::SeqCst) >= 1);
+        // ...until the first session thread ends.
+        drop(first);
+        assert_eq!(counter.load(Ordering::SeqCst), 0);
+        let _second = ClientSlot::acquire(Arc::clone(&counter));
+        assert_eq!(counter.load(Ordering::SeqCst), 1);
     }
 
     #[test]

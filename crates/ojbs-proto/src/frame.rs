@@ -155,10 +155,21 @@ impl FrameCodec {
             });
         }
 
+        // The length prefix counts towards the wire cap: decode (and vanilla) refuse
+        // an outer length above MAX_PACKET_SIZE, so never emit one.
+        let wire_len = |len: usize| -> Result<i32, FrameError> {
+            if len > MAX_PACKET_SIZE {
+                return Err(FrameError::PacketTooLarge {
+                    len,
+                    max: MAX_PACKET_SIZE,
+                });
+            }
+            Ok(len as i32)
+        };
         match self.compression_threshold {
             None => {
                 let mut out = Vec::with_capacity(body.len() + MAX_VARINT_BYTES);
-                write_varint(&mut out, body.len() as i32);
+                write_varint(&mut out, wire_len(body.len())?);
                 out.extend_from_slice(&body);
                 Ok(out)
             }
@@ -168,7 +179,7 @@ impl FrameCodec {
                     Vec::with_capacity(compressed.len() + 2 * MAX_VARINT_BYTES);
                 write_varint(
                     &mut out,
-                    (varint_len(body.len() as i32) + compressed.len()) as i32,
+                    wire_len(varint_len(body.len() as i32) + compressed.len())?,
                 );
                 write_varint(&mut out, body.len() as i32);
                 out.extend_from_slice(&compressed);
@@ -176,7 +187,7 @@ impl FrameCodec {
             }
             Some(_) => {
                 let mut out = Vec::with_capacity(body.len() + 1 + MAX_VARINT_BYTES);
-                write_varint(&mut out, (1 + body.len()) as i32);
+                write_varint(&mut out, wire_len(1 + body.len())?);
                 write_varint(&mut out, 0);
                 out.extend_from_slice(&body);
                 Ok(out)
@@ -478,6 +489,32 @@ mod tests {
                 max: MAX_PACKET_SIZE
             })
         );
+    }
+
+    #[test]
+    fn encode_never_emits_a_frame_over_the_wire_cap() {
+        let codec = FrameCodec::with_compression(1);
+        // A body at the cap that does not compress: the outer length (declared-size
+        // varint + compressed bytes) exceeds MAX_PACKET_SIZE, which decode refuses.
+        let mut payload = Vec::with_capacity(MAX_PACKET_SIZE);
+        let mut x = 0x9e37_79b9_7f4a_7c15u64;
+        while payload.len() < MAX_PACKET_SIZE - 1 {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            payload.extend_from_slice(&x.to_le_bytes());
+        }
+        payload.truncate(MAX_PACKET_SIZE - 1);
+        assert!(matches!(
+            codec.encode(0x00, &payload),
+            Err(FrameError::PacketTooLarge { .. })
+        ));
+
+        // A compressible body at the cap still fits on the wire and round-trips.
+        let payload = vec![0u8; MAX_PACKET_SIZE - 1];
+        let wire = codec.encode(0x00, &payload).unwrap();
+        assert!(wire.len() <= MAX_PACKET_SIZE);
+        assert_eq!(codec.decode(&wire).unwrap().payload.len(), payload.len());
     }
 
     #[test]

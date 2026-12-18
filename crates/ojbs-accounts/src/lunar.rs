@@ -75,7 +75,11 @@ pub fn running_pids(lunar_dir: &Path) -> Vec<u32> {
     };
     items
         .iter()
-        .filter_map(|item| item.get("pid").and_then(Value::as_u64).map(|p| p as u32))
+        .filter_map(|item| {
+            item.get("pid")
+                .and_then(Value::as_u64)
+                .and_then(|p| u32::try_from(p).ok())
+        })
         .collect()
 }
 
@@ -1631,6 +1635,18 @@ mod tests {
         assert!(!sibling_with_suffix(&path, BACKUP_SUFFIX).exists());
         let reloaded = LunarStore::load(&path).unwrap();
         assert!(reloaded.accounts().is_empty());
+    }
+
+    #[test]
+    fn running_pids_ignores_pids_that_do_not_fit_u32() {
+        let dir = TempDir::new("running-big");
+        fs::write(
+            dir.path().join("running-instances.json"),
+            r#"[{"pid":4294967296},{"pid":7},{"pid":-1}]"#,
+        )
+        .unwrap();
+        // A value above u32::MAX is not a Windows pid; truncating it would report pid 0.
+        assert_eq!(running_pids(dir.path()), vec![7]);
     }
 
     #[test]

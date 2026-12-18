@@ -28,12 +28,20 @@ fn ping_against_a_local_status_server() {
 
 #[test]
 fn ping_reports_a_clean_error_for_a_refused_connection() {
-    // Bind and drop so the port is (almost certainly) closed when we connect.
-    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
-    let port = listener.local_addr().expect("addr").port();
-    drop(listener);
-    let err = ping("127.0.0.1", port, Duration::from_millis(500)).unwrap_err();
-    assert!(matches!(err, StatusError::Io(_)), "err={err:?}");
+    // Bind and drop to find a closed port. Another test running in parallel can
+    // re-bind the just-released port (its listener then resets us), so retry with
+    // a fresh port until the connection is really refused.
+    let mut last = String::from("no attempt");
+    for _ in 0..20 {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        drop(listener);
+        match ping("127.0.0.1", port, Duration::from_millis(200)) {
+            Err(StatusError::Io(_)) => return,
+            other => last = format!("{other:?}"),
+        }
+    }
+    panic!("no refused connection after 20 attempts; last = {last}");
 }
 
 #[test]

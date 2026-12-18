@@ -960,7 +960,9 @@ fn https_host(url: &str) -> Option<&str> {
             .filter(|scheme| scheme.eq_ignore_ascii_case("https://"))
             .map(|_| &trimmed[8..])
     })?;
-    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    // `\` ends the authority for URL parsers (it is treated as `/` in https URLs),
+    // so `https://evil.example\@live.com/` really requests evil.example.
+    let end = rest.find(['/', '?', '#', '\\']).unwrap_or(rest.len());
     let authority = &rest[..end];
     if authority.is_empty() || authority.contains(char::is_whitespace) {
         return None;
@@ -1282,6 +1284,17 @@ mod tests {
         assert!(!is_sisu_cookie_target("https://xboxlive.com/"));
         assert!(!is_sisu_cookie_target("ftp://login.live.com/"));
         assert!(!is_sisu_cookie_target("not a url"));
+    }
+
+    #[test]
+    fn sisu_cookie_allowlist_sees_through_backslash_authorities() {
+        // WHATWG URL parsers treat '\' as a path separator for https URLs, so
+        // these requests really go to evil.com while a naive "host after the
+        // last '@'" read sees live.com. Cookies must not follow them.
+        assert!(!is_sisu_cookie_target("https://evil.com\\@live.com/"));
+        assert!(!is_sisu_cookie_target("https://evil.com\\@login.live.com/x"));
+        // A real live.com URL with a backslash in its path still qualifies.
+        assert!(is_sisu_cookie_target("https://login.live.com\\@x"));
     }
 
     #[test]

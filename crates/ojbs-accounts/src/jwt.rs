@@ -151,13 +151,17 @@ pub fn parse_iso8601(text: &str) -> Option<u64> {
     } else if (rest.starts_with('+') || rest.starts_with('-')) && rest.len() >= 3 {
         let sign = if rest.starts_with('-') { -1 } else { 1 };
         let tz = rest.get(1..)?;
-        let (oh, om): (i64, i64) = if tz.len() >= 5 && tz.as_bytes().get(2) == Some(&b':') {
-            (tz.get(0..2)?.parse().ok()?, tz.get(3..5)?.parse().ok()?)
+        let (oh, om, used): (i64, i64, usize) = if tz.len() >= 5 && tz.as_bytes().get(2) == Some(&b':') {
+            (tz.get(0..2)?.parse().ok()?, tz.get(3..5)?.parse().ok()?, 5)
         } else if tz.len() >= 4 {
-            (tz.get(0..2)?.parse().ok()?, tz.get(2..4)?.parse().ok()?)
+            (tz.get(0..2)?.parse().ok()?, tz.get(2..4)?.parse().ok()?, 4)
         } else {
             return None;
         };
+        // Anything after the offset means this is not a timestamp.
+        if !tz.get(used..)?.is_empty() {
+            return None;
+        }
         if oh > 23 || om > 59 {
             return None;
         }
@@ -250,6 +254,13 @@ mod tests {
         assert_eq!(parse_iso8601("2026-12-17T25:00:00Z"), None);
         assert_eq!(parse_iso8601("2026-12-17T22:04:26+99:00"), None);
         assert_eq!(parse_iso8601("2026-12-17T22:04:26.abcZ"), None);
+    }
+
+    #[test]
+    fn iso8601_rejects_trailing_garbage_after_the_zone() {
+        assert_eq!(parse_iso8601("2026-12-17T22:04:26+01:00junk"), None);
+        assert_eq!(parse_iso8601("2026-12-17T22:04:26+0100x"), None);
+        assert_eq!(parse_iso8601("2026-12-17T22:04:26Zjunk"), None);
     }
 
     #[test]

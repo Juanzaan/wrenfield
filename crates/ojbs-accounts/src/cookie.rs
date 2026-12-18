@@ -647,16 +647,19 @@ fn extract_embedded_refresh(cookies: &[Cookie]) -> Option<String> {
         if value.is_empty() {
             continue;
         }
-        let start = ["M.C", "M.", "0."]
+        let mut starts: Vec<usize> = ["M.C", "M.", "0."]
             .iter()
             .filter_map(|prefix| value.find(prefix))
-            .min()?;
-        let token: String = value[start..]
-            .chars()
-            .take_while(|c| !c.is_whitespace())
             .collect();
-        if looks_like_refresh_token(&token) {
-            return Some(token);
+        starts.sort_unstable();
+        for start in starts {
+            let token: String = value[start..]
+                .chars()
+                .take_while(|c| !c.is_whitespace())
+                .collect();
+            if looks_like_refresh_token(&token) {
+                return Some(token);
+            }
         }
     }
     None
@@ -954,6 +957,25 @@ mod tests {
     fn embedded_refresh_token_inside_cookie_is_found() {
         let jar = format!(
             ".login.live.com\tTRUE\t/\tTRUE\t0\tMSPShared\tprefix {REFRESH} suffix\n"
+        );
+        let creds = parse_text(&jar).unwrap();
+        assert_eq!(creds.refresh_token.as_deref(), Some(REFRESH));
+    }
+
+    #[test]
+    fn embedded_refresh_token_is_found_across_cookies_and_prefix_lookalikes() {
+        // The token is in the second cookie: a cookie without any token prefix
+        // must not end the scan.
+        let jar = format!(
+            ".login.live.com\tTRUE\t/\tTRUE\t0\tMSPAuth\tplain-value\n\
+             .login.live.com\tTRUE\t/\tTRUE\t0\tMSPShared\tprefix {REFRESH} suffix\n"
+        );
+        let creds = parse_text(&jar).unwrap();
+        assert_eq!(creds.refresh_token.as_deref(), Some(REFRESH));
+
+        // "0." appears before the real token: the scan must keep looking.
+        let jar = format!(
+            ".login.live.com\tTRUE\t/\tTRUE\t0\tMSPShared\tv0.1 {REFRESH} suffix\n"
         );
         let creds = parse_text(&jar).unwrap();
         assert_eq!(creds.refresh_token.as_deref(), Some(REFRESH));
