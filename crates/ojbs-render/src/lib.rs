@@ -7,6 +7,7 @@
 
 mod decode;
 mod error;
+pub mod atlas;
 pub mod bobj;
 pub mod display_model;
 pub mod emote_anim;
