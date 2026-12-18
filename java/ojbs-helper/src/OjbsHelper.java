@@ -42,6 +42,16 @@ import java.nio.IntBuffer;
  * setBeam / clearBeams, setBorder / clearBorders, setTeamMembers, plus matching getters.
  * Every setter is null/blank/range safe and every store is fixed-size (see MAX_* caps).
  *
+ * Sound hooks (ojbs-core::sound owns every id and config value; this side only plays):
+ *   public static void setSoundVolume(int)              descriptor (I)V
+ *   public static void setSoundVolumeFor(String, int)   descriptor (Ljava/lang/String;I)V
+ *   public static void playSound(String, float, float)  descriptor (Ljava/lang/String;FF)V
+ *   public static void playUiButton()                   descriptor ()V
+ *   public static void playKillSound()                  descriptor ()V
+ *   public static void playNotification(String)         descriptor (Ljava/lang/String;)V
+ *   public static void playTrack(String)                descriptor (Ljava/lang/String;)V
+ *   public static void stopTrack()                      descriptor ()V
+ *
  * onFrame never throws into the game: every failure is caught, counted, and after
  * MAX_CONSECUTIVE_ERRORS in a row the helper disables itself for the life of the JVM.
  *
@@ -3347,6 +3357,12 @@ public final class OjbsHelper {
             frameCount++;
             updateFps();
             hudPollClicks(mc);
+            // Sound requests queued by off-thread callers are played here, on the render
+            // thread. A failing sound never counts towards the helper fail-safe.
+            try {
+                soundDrainQueue();
+            } catch (Throwable ignored) {
+            }
 
             // RSHIFT rising edge opens the menu when no screen is open. The held flag stays
             // true until the key is released, so closing the menu with the key still down
@@ -7419,6 +7435,533 @@ public final class OjbsHelper {
             chatPopupEnds[last] = 0L;
             chatPopupCount = last;
         }
+    }
+
+    // ---- Sound playback bridge -----------------------------------------------------------
+    // Reflection over the 1.8.9 audio stack (bpz SoundHandler, bpf PositionedSoundRecord,
+    // bpa PositionedSound, jy ResourceLocation) so a renamed or missing member degrades to
+    // silence instead of breaking the helper. Every entry point catches Throwable, logs at
+    // most once per 10 s and never rethrows into the game.
+    //
+    // Contract with ojbs-core::sound (the Rust side owns all ids and config, the agent pushes
+    // them through these setters; this side only plays):
+    //   setSoundVolume(int)                <- general Lunar sounds volume, 0..100
+    //   setSoundVolumeFor(String, int)     <- SoundOption volume / kill slot volume, 0..100
+    //   playSound(String, float, float)    <- SoundEvent::resource(), SoundOption resource id
+    //   playUiButton()                    <- SoundEvent::UiButton with the 50 ms debounce
+    //   playKillSound()                   <- the KillSoundType slot the Rust tracker picked
+    //   playNotification(String)          <- SoundEvent::Notification / friend message
+    //   playTrack(String) / stopTrack()    <- Playlist::current() / next()
+    // File-backed options (file:/custom: mp3/wav/ogg) need a streaming source and a codec the
+    // vanilla helper does not carry; ojbs-core validates them and the agent passes the
+    // resolved resource id here. Calls from any thread are safe: off-thread requests are
+    // queued (bounded) and drained by onFrame on the render thread.
+
+    /** Highest accepted volume value. */
+    public static final int SOUND_VOLUME_MAX = 100;
+    /** Most per-sound volume overrides kept. */
+    public static final int MAX_SOUND_SETTINGS = 64;
+    /** Button sounds closer together than this are dropped (Lunar's debounce). */
+    public static final long UI_SOUND_DEBOUNCE_MILLIS = 50L;
+
+    private static final int MAX_SOUND_ID_LENGTH = 128;
+    private static final int SOUND_QUEUE_CAPACITY = 16;
+    private static final int SOUND_ACTION_PLAY = 0;
+    private static final int SOUND_ACTION_PLAY_TRACK = 1;
+    private static final int SOUND_ACTION_STOP_TRACK = 2;
+    private static final long SOUND_ERROR_LOG_MILLIS = 10000L;
+    private static final Object SOUND_LOCK = new Object();
+
+    private static final String[] soundSettingIds = new String[MAX_SOUND_SETTINGS];
+    private static final int[] soundSettingVolumes = new int[MAX_SOUND_SETTINGS];
+    private static int soundSettingCount;
+
+    private static final String[] soundQueueIds = new String[SOUND_QUEUE_CAPACITY];
+    private static final float[] soundQueueVolumes = new float[SOUND_QUEUE_CAPACITY];
+    private static final float[] soundQueuePitches = new float[SOUND_QUEUE_CAPACITY];
+    private static final int[] soundQueueActions = new int[SOUND_QUEUE_CAPACITY];
+    private static int soundQueueCount;
+
+    private static volatile int soundVolume = SOUND_VOLUME_MAX;
+    private static volatile String killSoundId = "minecraft:random.orb";
+    private static volatile int killSoundVolume = SOUND_VOLUME_MAX;
+    private static volatile String notificationSoundId = "minecraft:random.orb";
+    private static volatile int notificationSoundVolume = SOUND_VOLUME_MAX;
+
+    // Reflection handles, resolved once on first use.
+    private static Object soundHandler;
+    private static java.lang.reflect.Method soundPlayMethod;
+    private static java.lang.reflect.Method soundStopMethod;
+    private static java.lang.reflect.Method soundIsPlayingMethod;
+    private static java.lang.reflect.Method soundCreateMethod;
+    private static java.lang.reflect.Constructor<?> soundLocationConstructor;
+    private static java.lang.reflect.Field soundVolumeField;
+    private static java.lang.reflect.Field soundPitchField;
+    private static boolean soundResolveAttempted;
+    private static long lastSoundErrorMillis;
+
+    private static Object currentTrack;
+    private static volatile String currentTrackId = "";
+    private static long lastUiSoundMillis;
+
+    /** General volume multiplier for every helper sound, 0..100. */
+    public static void setSoundVolume(int volume) {
+        soundVolume = clampVolume(volume);
+    }
+
+    public static int getSoundVolume() {
+        return soundVolume;
+    }
+
+    /**
+     * Per-sound volume override, 0..100, keyed by resource id. At most
+     * {@link #MAX_SOUND_SETTINGS} ids are kept; adding past the cap drops the oldest.
+     * Unknown ids keep the default {@link #SOUND_VOLUME_MAX}.
+     */
+    public static void setSoundVolumeFor(String id, int volume) {
+        String clean = cleanSoundId(id);
+        if (clean == null) {
+            return;
+        }
+        int value = clampVolume(volume);
+        synchronized (SOUND_LOCK) {
+            for (int i = 0; i < soundSettingCount; i++) {
+                if (clean.equals(soundSettingIds[i])) {
+                    soundSettingVolumes[i] = value;
+                    return;
+                }
+            }
+            if (soundSettingCount >= MAX_SOUND_SETTINGS) {
+                for (int i = 0; i < MAX_SOUND_SETTINGS - 1; i++) {
+                    soundSettingIds[i] = soundSettingIds[i + 1];
+                    soundSettingVolumes[i] = soundSettingVolumes[i + 1];
+                }
+                soundSettingCount = MAX_SOUND_SETTINGS - 1;
+            }
+            soundSettingIds[soundSettingCount] = clean;
+            soundSettingVolumes[soundSettingCount] = value;
+            soundSettingCount++;
+        }
+    }
+
+    public static int getSoundVolumeFor(String id) {
+        String clean = cleanSoundId(id);
+        return clean == null ? SOUND_VOLUME_MAX : soundVolumeFor(clean);
+    }
+
+    /**
+     * Plays one registered sound by resource id. Volume is multiplied by the general
+     * volume and the per-sound override, then clamped by the game; pitch is clamped to
+     * the vanilla 0.5..2.0 range. Never throws.
+     */
+    public static void playSound(String id, float volume, float pitch) {
+        try {
+            String clean = cleanSoundId(id);
+            if (clean == null) {
+                return;
+            }
+            if (isSoundThread()) {
+                soundPlayNow(clean, volume, pitch);
+            } else {
+                enqueueSound(SOUND_ACTION_PLAY, clean, volume, pitch);
+            }
+        } catch (Throwable t) {
+            logSoundError("playSound", t);
+        }
+    }
+
+    /** Button click sound, debounced to one per {@link #UI_SOUND_DEBOUNCE_MILLIS}. */
+    public static void playUiButton() {
+        try {
+            long now = System.currentTimeMillis();
+            synchronized (SOUND_LOCK) {
+                if (now >= lastUiSoundMillis && now - lastUiSoundMillis < UI_SOUND_DEBOUNCE_MILLIS) {
+                    return;
+                }
+                lastUiSoundMillis = now;
+            }
+            playSound("minecraft:ui.button.click", 0.5f, 1.0f);
+        } catch (Throwable t) {
+            logSoundError("playUiButton", t);
+        }
+    }
+
+    /** Plays the configured kill sound at its slot volume. Never throws. */
+    public static void playKillSound() {
+        try {
+            playSound(killSoundId, killSoundVolume / 100.0f, 1.0f);
+        } catch (Throwable t) {
+            logSoundError("playKillSound", t);
+        }
+    }
+
+    /**
+     * Plays a notification sound. A blank or null id falls back to the configured
+     * notification sound. Never throws.
+     */
+    public static void playNotification(String id) {
+        try {
+            String clean = cleanSoundId(id);
+            if (clean == null) {
+                clean = notificationSoundId;
+            }
+            playSound(clean, notificationSoundVolume / 100.0f, 1.0f);
+        } catch (Throwable t) {
+            logSoundError("playNotification", t);
+        }
+    }
+
+    /**
+     * Plays a track (music/stream source) and remembers it so {@link #stopTrack()}
+     * can stop it. A new track replaces the previous one. Never throws.
+     */
+    public static void playTrack(String id) {
+        try {
+            String clean = cleanSoundId(id);
+            if (clean == null) {
+                return;
+            }
+            if (isSoundThread()) {
+                playTrackNow(clean);
+            } else {
+                enqueueSound(SOUND_ACTION_PLAY_TRACK, clean, 1.0f, 1.0f);
+            }
+        } catch (Throwable t) {
+            logSoundError("playTrack", t);
+        }
+    }
+
+    /** Stops the track started by {@link #playTrack(String)}. Never throws. */
+    public static void stopTrack() {
+        try {
+            if (isSoundThread()) {
+                stopTrackNow();
+            } else {
+                enqueueSound(SOUND_ACTION_STOP_TRACK, "", 0.0f, 1.0f);
+            }
+        } catch (Throwable t) {
+            logSoundError("stopTrack", t);
+        }
+    }
+
+    public static String getCurrentTrackId() {
+        return currentTrackId;
+    }
+
+    /** True while the last track is still reported as playing by the sound handler. */
+    public static boolean isTrackPlaying() {
+        try {
+            Object track = currentTrack;
+            if (track == null || !soundResolve() || soundIsPlayingMethod == null) {
+                return false;
+            }
+            return Boolean.TRUE.equals(soundIsPlayingMethod.invoke(soundHandler, track));
+        } catch (Throwable t) {
+            logSoundError("isTrackPlaying", t);
+            return false;
+        }
+    }
+
+    /** Sets the id and volume used by {@link #playKillSound()}. Never throws. */
+    public static void setKillSound(String id, int volume) {
+        String clean = cleanSoundId(id);
+        if (clean != null) {
+            killSoundId = clean;
+        }
+        killSoundVolume = clampVolume(volume);
+    }
+
+    public static String getKillSoundId() {
+        return killSoundId;
+    }
+
+    /** Sets the id and volume used by {@link #playNotification(String)}. Never throws. */
+    public static void setNotificationSound(String id, int volume) {
+        String clean = cleanSoundId(id);
+        if (clean != null) {
+            notificationSoundId = clean;
+        }
+        notificationSoundVolume = clampVolume(volume);
+    }
+
+    /** True once the SoundHandler bridge resolved against the running game. */
+    public static boolean isSoundAvailable() {
+        try {
+            return soundResolve();
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** One-line summary of the sound bridge state; always safe to call. */
+    public static String getSoundDebugLine() {
+        int queued;
+        boolean available;
+        synchronized (SOUND_LOCK) {
+            queued = soundQueueCount;
+            available = soundHandler != null;
+        }
+        String track = currentTrackId;
+        return "sound vol=" + soundVolume
+                + " track=" + (track.isEmpty() ? "-" : track)
+                + " kill=" + killSoundId
+                + " avail=" + available
+                + " queued=" + queued;
+    }
+
+    /** Drains queued sound requests. Runs on the render thread from onFrame. */
+    private static void soundDrainQueue() {
+        int budget = SOUND_QUEUE_CAPACITY;
+        while (budget-- > 0) {
+            int action;
+            String id;
+            float volume;
+            float pitch;
+            synchronized (SOUND_LOCK) {
+                if (soundQueueCount == 0) {
+                    return;
+                }
+                action = soundQueueActions[0];
+                id = soundQueueIds[0];
+                volume = soundQueueVolumes[0];
+                pitch = soundQueuePitches[0];
+                soundQueueDropOldestLocked();
+            }
+            if (action == SOUND_ACTION_PLAY_TRACK) {
+                playTrackNow(id);
+            } else if (action == SOUND_ACTION_STOP_TRACK) {
+                stopTrackNow();
+            } else {
+                soundPlayNow(id, volume, pitch);
+            }
+        }
+    }
+
+    private static void enqueueSound(int action, String id, float volume, float pitch) {
+        synchronized (SOUND_LOCK) {
+            if (soundQueueCount >= SOUND_QUEUE_CAPACITY) {
+                soundQueueDropOldestLocked();
+            }
+            int slot = soundQueueCount++;
+            soundQueueActions[slot] = action;
+            soundQueueIds[slot] = id;
+            soundQueueVolumes[slot] = volume;
+            soundQueuePitches[slot] = pitch;
+        }
+    }
+
+    private static void soundQueueDropOldestLocked() {
+        for (int i = 0; i < soundQueueCount - 1; i++) {
+            soundQueueActions[i] = soundQueueActions[i + 1];
+            soundQueueIds[i] = soundQueueIds[i + 1];
+            soundQueueVolumes[i] = soundQueueVolumes[i + 1];
+            soundQueuePitches[i] = soundQueuePitches[i + 1];
+        }
+        int last = soundQueueCount - 1;
+        soundQueueActions[last] = SOUND_ACTION_PLAY;
+        soundQueueIds[last] = null;
+        soundQueueVolumes[last] = 0.0f;
+        soundQueuePitches[last] = 0.0f;
+        soundQueueCount = last;
+    }
+
+    /** True when the caller is the Minecraft client thread. */
+    private static boolean isSoundThread() {
+        try {
+            ave mc = ave.A();
+            return mc != null && mc.aJ();
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /**
+     * Resolves the SoundHandler bridge once: Minecraft's SoundHandler, its play/stop/
+     * is-playing methods taking an ISound, the PositionedSoundRecord factory, the
+     * ResourceLocation constructor and the positioned-sound volume/pitch fields. All or
+     * nothing: a partial resolve leaves the bridge unavailable rather than half wired.
+     */
+    private static boolean soundResolve() {
+        synchronized (SOUND_LOCK) {
+            if (soundResolveAttempted) {
+                return soundHandler != null && soundPlayMethod != null;
+            }
+            soundResolveAttempted = true;
+            try {
+                ave mc = ave.A();
+                if (mc == null) {
+                    soundResolveAttempted = false;
+                    return false;
+                }
+                Object handler = mc.getClass().getMethod("W").invoke(mc);
+                if (handler == null) {
+                    soundResolveAttempted = false;
+                    return false;
+                }
+                java.lang.reflect.Method play = null;
+                java.lang.reflect.Method stop = null;
+                java.lang.reflect.Method playing = null;
+                Class<?> isound = Class.forName("bpj");
+                java.lang.reflect.Method[] methods = handler.getClass().getMethods();
+                for (int i = 0; i < methods.length; i++) {
+                    java.lang.reflect.Method method = methods[i];
+                    Class<?>[] params = method.getParameterTypes();
+                    if (params.length != 1 || !params[0].equals(isound)) {
+                        continue;
+                    }
+                    if ("a".equals(method.getName()) && method.getReturnType() == void.class) {
+                        play = method;
+                    } else if ("b".equals(method.getName())
+                            && method.getReturnType() == void.class) {
+                        stop = method;
+                    } else if ("c".equals(method.getName())
+                            && method.getReturnType() == boolean.class) {
+                        playing = method;
+                    }
+                }
+                Class<?> locationClass = Class.forName("jy");
+                java.lang.reflect.Constructor<?> locationConstructor =
+                        locationClass.getConstructor(String.class, String.class);
+                Class<?> recordClass = Class.forName("bpf");
+                java.lang.reflect.Method create = recordClass.getMethod("a", locationClass);
+                Class<?> positionedClass = Class.forName("bpa");
+                java.lang.reflect.Field volumeField = positionedClass.getDeclaredField("b");
+                volumeField.setAccessible(true);
+                java.lang.reflect.Field pitchField = positionedClass.getDeclaredField("c");
+                pitchField.setAccessible(true);
+                soundHandler = handler;
+                soundPlayMethod = play;
+                soundStopMethod = stop;
+                soundIsPlayingMethod = playing;
+                soundCreateMethod = create;
+                soundLocationConstructor = locationConstructor;
+                soundVolumeField = volumeField;
+                soundPitchField = pitchField;
+                return soundPlayMethod != null;
+            } catch (Throwable t) {
+                soundHandler = null;
+                logSoundError("resolve", t);
+                return false;
+            }
+        }
+    }
+
+    /** Creates and plays one sound; returns the ISound for later stop, or null. */
+    private static Object soundPlayNow(String id, float volume, float pitch) {
+        if (!soundResolve()) {
+            return null;
+        }
+        try {
+            String domain = "minecraft";
+            String path = id;
+            int colon = id.indexOf(':');
+            if (colon > 0) {
+                domain = id.substring(0, colon);
+                path = id.substring(colon + 1);
+            }
+            if (path.isEmpty()) {
+                return null;
+            }
+            Object location = soundLocationConstructor.newInstance(domain, path);
+            Object sound = soundCreateMethod.invoke(null, location);
+            if (sound == null) {
+                return null;
+            }
+            float master = soundVolume / 100.0f;
+            float perSound = soundVolumeFor(id) / 100.0f;
+            if (soundVolumeField != null) {
+                soundVolumeField.setFloat(sound, clamp01(volume) * master * perSound);
+            }
+            if (soundPitchField != null) {
+                soundPitchField.setFloat(sound, clampPitch(pitch));
+            }
+            soundPlayMethod.invoke(soundHandler, sound);
+            return sound;
+        } catch (Throwable t) {
+            logSoundError("play", t);
+            return null;
+        }
+    }
+
+    private static void playTrackNow(String id) {
+        stopTrackNow();
+        Object sound = soundPlayNow(id, 1.0f, 1.0f);
+        if (sound != null) {
+            currentTrack = sound;
+            currentTrackId = id;
+        }
+    }
+
+    private static void stopTrackNow() {
+        Object track = currentTrack;
+        currentTrack = null;
+        currentTrackId = "";
+        if (track == null || !soundResolve() || soundStopMethod == null) {
+            return;
+        }
+        try {
+            soundStopMethod.invoke(soundHandler, track);
+        } catch (Throwable t) {
+            logSoundError("stopTrack", t);
+        }
+    }
+
+    private static int soundVolumeFor(String id) {
+        synchronized (SOUND_LOCK) {
+            for (int i = 0; i < soundSettingCount; i++) {
+                if (id.equals(soundSettingIds[i])) {
+                    return soundSettingVolumes[i];
+                }
+            }
+        }
+        return SOUND_VOLUME_MAX;
+    }
+
+    private static String cleanSoundId(String id) {
+        if (id == null) {
+            return null;
+        }
+        String clean = id.trim();
+        if (clean.isEmpty() || clean.length() > MAX_SOUND_ID_LENGTH) {
+            return null;
+        }
+        for (int i = 0; i < clean.length(); i++) {
+            char c = clean.charAt(i);
+            if (c <= ' ' || c == 0x7f) {
+                return null;
+            }
+        }
+        return clean;
+    }
+
+    private static int clampVolume(int volume) {
+        if (volume < 0) {
+            return 0;
+        }
+        return volume > SOUND_VOLUME_MAX ? SOUND_VOLUME_MAX : volume;
+    }
+
+    private static float clamp01(float value) {
+        if (!(value >= 0.0f)) {
+            return 0.0f;
+        }
+        return value > 1.0f ? 1.0f : value;
+    }
+
+    private static float clampPitch(float value) {
+        if (!(value >= 0.5f)) {
+            return 0.5f;
+        }
+        return value > 2.0f ? 2.0f : value;
+    }
+
+    private static void logSoundError(String where, Throwable t) {
+        long now = System.currentTimeMillis();
+        if (now >= lastSoundErrorMillis && now - lastSoundErrorMillis < SOUND_ERROR_LOG_MILLIS) {
+            return;
+        }
+        lastSoundErrorMillis = now;
+        System.err.println("[ojbs] sound " + where + " failed: " + t);
     }
 
     // CHAT_SECTION_ANCHOR
