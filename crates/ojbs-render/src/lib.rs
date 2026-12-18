@@ -8,6 +8,7 @@
 mod decode;
 mod error;
 pub mod bobj;
+pub mod display_model;
 pub mod gecko;
 mod image;
 pub mod molang;
