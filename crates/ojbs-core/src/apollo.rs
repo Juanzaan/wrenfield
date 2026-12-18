@@ -48,6 +48,7 @@ pub mod common;
 pub mod configurable;
 pub mod cooldown;
 pub mod cosmetic;
+pub mod event_bus;
 pub mod notification;
 pub mod player;
 pub mod staffmod;
@@ -75,9 +76,12 @@ pub use cooldown::{
     CooldownMessage, CooldownStyle, DisplayCooldown, DISPLAY_COOLDOWN_TYPE, REMOVE_COOLDOWN_TYPE,
     RESET_COOLDOWNS_TYPE,
 };
+pub use event_bus::{
+    ApolloEvent, ApolloEventBus, ApolloEventBusSnapshot, BeamView, BorderView, CooldownView,
+    NotificationView, TeamView,
+};
 pub use cosmetic::{
-    decode_body_options, decode_cloak_options, decode_cosmetic, decode_display_spray,
-    decode_emote, decode_equip_npc_cosmetics, decode_hat_options, decode_pet_options,
+    decode_body_options, decode_cloak_options, decode_cosmetic, decode_display_spray, decode_emote, decode_equip_npc_cosmetics, decode_hat_options, decode_pet_options,
     decode_remove_spray, decode_reset_npc_cosmetics, decode_start_npc_emote,
     decode_stop_npc_emote, decode_unequip_npc_cosmetics, encode_body_options,
     encode_cloak_options, encode_cosmetic, encode_display_spray, encode_emote,
