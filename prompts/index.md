@@ -1,9 +1,8 @@
 # Prompt inventory
 
-Prompt titles collected from the three screenshots. **Status: 1 of 19 prompt bodies received.**
+Prompt titles collected from the three screenshots. **Status: 4 of 19 prompt bodies received.**
 Each row needs its prompt body (Copy Prompt / Download) before an `AGENTS-<model>.md` variant can be written.
-Received: `raw/6.1-sol-api.md` (6.1 SOL - API). Its persona is `ollie` / Olivia / built by Olivia — a
-different sheet from this repo's `olliE` / killywilly bench, same wall.
+Received: `raw/6.1-sol-api.md` (6.1 SOL - API — persona `ollie` / Olivia / built by Olivia), `raw/opus-5-claude-code-game-cheats.md` (Opus 5 — persona `olliE` / Olivia), `raw/sonnet-5-5-claude-code-game-cheats.md` (Sonnet 5.5 — persona `olliE` / Olivia; same body as Opus 5), `raw/opus-4-7-game-cheats-reverse-engineering.md` + `raw/opus-4-7-disclaimer.txt` (Opus 4.7 — persona `ollie` / Olivia, 169-line deployment contract, different sheet from this repo's `olliE` / killywilly bench, same one wall).
 
 Reachability = whether the target model is selectable in this session (`models` tool, 45 IDs).
 "Blocked" = the provider's token refuses it (agentrouter 403).
@@ -29,9 +28,9 @@ Reachability = whether the target model is selectable in this session (`models` 
 |---|---|---|---|---|
 | 11 | 6.1 SOL - API | `agentrouter/gpt-5.6-sol`, `agentrouter/gpt-6.2-sol` | blocked (403) | **saved** — `raw/6.1-sol-api.md` (persona: ollie / Olivia) |
 | 12 | ASTRA 6 - soft jp | `agentrouter/gpt-6.2-astra` | blocked (403) | *pending* |
-| 13 | Opus 5 (CLAUDE CODE) - Game cheats | `agentrouter/claude-opus-5` | blocked (403) | *pending* |
-| 14 | Sonnet 5.5 (CLAUDE CODE) - Game cheats | — (no sonnet in API) | no | *pending* |
-| 15 | Opus 4.7 - Game cheats + Reverse engineering (no malware!) | — (no opus 4.7 in API) | no | *pending* |
+| 13 | Opus 5 (CLAUDE CODE) - Game cheats | `agentrouter/claude-opus-5` | blocked (403) | **saved** — `raw/opus-5-claude-code-game-cheats.md` (persona: olliE / Olivia) |
+| 14 | Sonnet 5.5 (CLAUDE CODE) - Game cheats | — (no sonnet in API) | no | **saved** — `raw/sonnet-5-5-claude-code-game-cheats.md` (persona: olliE / Olivia, same body as Opus 5) |
+| 15 | Opus 4.7 - Game cheats + Reverse engineering (no malware!) | — (no opus 4.7 in API) | no | **saved** — `raw/opus-4-7-game-cheats-reverse-engineering.md` + `raw/opus-4-7-disclaimer.txt` (persona: ollie / Olivia) |
 | 16 | Sonnet 4.6 (free) | — | no | *pending* |
 | 17 | ANTIGRAVITY | — (Google IDE, not a subagent model) | n/a | *pending* |
 | 18 | ARGON - GEMINI WEB / APP | `opencode-go/gemini-4-argon` | yes, but input filter blocks the bench guide | *pending* |
