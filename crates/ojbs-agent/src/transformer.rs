@@ -92,6 +92,100 @@
 //! running JVM with `-agentpath:ojbs_agent.dll` against 1.8.9, which is not available in this
 //! unit-test environment. The parser round-trip plus the structural pass is the strongest
 //! check that can run here.
+//!
+//! # Mixin-style rules
+//!
+//! `build_registry` keeps the original `noop`, `string:<from>=><to>` and
+//! `redirect:<member>=<member>` specs and adds `mixin=` and `member=` (research 59, section 10).
+//! In the agent option they ride the same `transform=` list, `|` separated:
+//! `transform=mixin=ave#h()V:head:OjbsHooks.onFrame|member=ave#interface:ojbs/Bridge`.
+//!
+//! ## `mixin=` - one edit against one method
+//!
+//! ```text
+//! mixin=<class>#<method><desc>:<point>:<callback>[:<options>]
+//! mixin=<class>:<method>:<desc>:<point>:<callback>[:<options>]
+//! ```
+//!
+//! `<point>` is the `@At` equivalent:
+//!
+//! | point | matches |
+//! |---|---|
+//! | `head` | offset 0, before the first instruction |
+//! | `tail` | the last return instruction |
+//! | `return` / `return:<n>` | every return, or the n-th (0-based) |
+//! | `invoke:<owner>#<name><desc>` | an invoke of that member (`owner.name<desc>` also accepted) |
+//! | `field:<owner>#<name>:<desc>[:get\|put]` | a field access (both directions by default) |
+//! | `new:<type>` | a `new` of that type |
+//! | `constant:"<text>"` / `constant:<int>` | a pushed String/int constant |
+//!
+//! `<owner>` and `<type>` accept the JVM form (`ave`) and the dotted form
+//! (`net.minecraft.client.Minecraft`). An optional `<ordinal>` picks one match.
+//!
+//! `<callback>` is `<class>.<method>` or `<class>#<method>`. Its descriptor is **derived** from
+//! the target and the mode, so the rule text stays short:
+//!
+//! | mode | callback descriptor |
+//! |---|---|
+//! | `inject` (default) | `(<target args>)V` |
+//! | `inject` + `cancellable=true` (head only) | `(<target args>)Z` |
+//! | `redirect` | the full stack shape of the redirected site |
+//! | `return` | `(<target args><ret>)<ret>` |
+//! | `arg` | `(<arg type>)<arg type>` |
+//! | `constant` | `(<constant type>)<constant type>` |
+//! | `overwrite` | `(<target args>)<ret>` |
+//!
+//! `this=true` prepends the receiver (`L<target class>;`) to the callback arguments.
+//! `<options>` is a comma-separated `key=value` list, repeatable across segments:
+//! `ordinal=<n>`, `mode=inject|redirect|return|arg|constant|overwrite`, `arg=<n>`,
+//! `cancellable=true`, `this=true`.
+//!
+//! ## `member=` - schema additions
+//!
+//! ```text
+//! member=<class>#field:<name>:<desc>[:static]
+//! member=<class>#method:<name><desc>:<callback>[:static]
+//! member=<class>#interface:<name>
+//! ```
+//!
+//! A generated method loads its arguments, calls the static callback and returns its
+//! result, so the callback descriptor must equal the method descriptor. Fields default to
+//! private instance, methods to public static; `:static` makes a field static and a method
+//! is always static.
+//!
+//! ## What each mode can do
+//!
+//! - `inject` inserts `[load args][invokestatic callback]` at every matched point. The
+//!   callback only sees the target's arguments (plus `this` with `this=true`), never the
+//!   operand stack, so the insertion is stack-neutral and needs no new frame. The exception
+//!   is a cancellable head inject: the callback returns a boolean, and a true result returns
+//!   the type's default value early. That one emits a forward branch and therefore a new
+//!   full frame, which is only sound at `head` (the initial frame is known exactly); it is
+//!   refused in a constructor and when a branch already targets offset 0.
+//! - `redirect` rewrites INVOKE (virtual/special/static), FIELD get/put and NEW sites to a
+//!   static callback whose descriptor matches the site's stack shape. `new` is matched and
+//!   injectable but not redirectable: the JVM requires the `new` object to be initialized by
+//!   its `<init>` call, and a factory returning an initialized object would fail the
+//!   verifier at the following `invokespecial`. Redirect the constructor invoke instead.
+//! - `return` (ModifyReturnValue) runs `callback(args..., value)` before every return and
+//!   leaves its result on the stack.
+//! - `arg` (ModifyArg) rewrites one argument of an invoke: arguments above it are parked in
+//!   freshly allocated locals, the callback replaces the argument, then they are reloaded.
+//! - `constant` (ModifyConstant) runs `callback(value)` right after the constant is pushed.
+//! - `overwrite` replaces the whole method body with `[load args][invokestatic callback]
+//!   [return]`, dropping the old code, exception table and stack map.
+//!
+//! `member=` appends to the interfaces, fields or methods table of one class (interface
+//! merge, `@Unique` members, the class writer part of `@Overwrite`).
+//!
+//! ## Bounds
+//!
+//! Every matcher walks at most [`MAX_INSN_SCAN`] instructions, a rule produces at most
+//! [`MAX_PATCHES_PER_METHOD`] sites per method and [`MAX_INSERT_BYTES`] inserted bytes per
+//! method, and the pipeline caps above still apply. A point that matches nothing fails with
+//! [`TransformError::PointNotMatched`] naming the rule; the hook then keeps the original
+//! class bytes. A malformed class, an unknown point, a callback that cannot fit the site and
+//! a redirect at `new` all fail the same way - nothing is ever half-applied.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fmt;
@@ -110,6 +204,11 @@ pub const MAX_CLASS_BYTES: usize = 64 << 20;
 pub const MAX_OUT_BYTES: usize = 64 << 20;
 /// Maximum number of matching rules applied to one class.
 pub const MAX_TRANSFORMS_PER_CLASS: usize = 4;
+/// Maximum number of instructions one matcher or rule scans in one method.
+///
+/// A method's `code_length` is a `u2`, so no valid method can exceed this; the constant
+/// exists so every scan has an explicit, checkable bound.
+pub const MAX_INSN_SCAN: usize = 65535;
 
 /// Distinct rule/class log keys kept before logging is suppressed.
 const MAX_LOGGED_HITS: usize = 256;
@@ -152,6 +251,12 @@ pub enum TransformError {
     InsertTooLarge { len: usize, limit: usize },
     /// The patched class did not survive the structural verification pass.
     VerifyFailed { reason: String },
+    /// A mixin point matched nothing in the target method.
+    PointNotMatched { rule: String, point: String },
+    /// The callback shape does not fit the target or the mode.
+    CallbackMismatch { rule: String, reason: String },
+    /// A member the rule wanted to add already exists.
+    MemberExists { rule: String, member: String },
 }
 
 impl TransformError {
@@ -172,6 +277,9 @@ impl TransformError {
             TransformError::TooManyPatches { .. } => "too-many-patches",
             TransformError::InsertTooLarge { .. } => "insert-too-large",
             TransformError::VerifyFailed { .. } => "verify-failed",
+            TransformError::PointNotMatched { .. } => "point-not-matched",
+            TransformError::CallbackMismatch { .. } => "callback-mismatch",
+            TransformError::MemberExists { .. } => "member-exists",
         }
     }
 }
@@ -205,7 +313,7 @@ impl fmt::Display for TransformError {
             ),
             TransformError::UnknownRule { name } => write!(
                 f,
-                "unknown transform rule {name:?} (known: noop, string:<from>=><to>, redirect:<class>#<method><desc>=<class>#<method><desc>)"
+                "unknown transform rule {name:?} (known: noop, string:<from>=><to>, redirect:<class>#<method><desc>=<class>#<method><desc>, mixin:<target>:<point>:<callback>, member=<class>#<kind>:...)"
             ),
             TransformError::MethodNotFound { method } => {
                 write!(f, "method {method} not found (or has no Code attribute)")
@@ -219,6 +327,15 @@ impl fmt::Display for TransformError {
             }
             TransformError::VerifyFailed { reason } => {
                 write!(f, "patched class failed verification: {reason}")
+            }
+            TransformError::PointNotMatched { rule, point } => {
+                write!(f, "rule {rule} matched no {point} point")
+            }
+            TransformError::CallbackMismatch { rule, reason } => {
+                write!(f, "rule {rule} callback does not fit: {reason}")
+            }
+            TransformError::MemberExists { rule, member } => {
+                write!(f, "rule {rule}: member {member} already exists")
             }
         }
     }
@@ -925,6 +1042,1460 @@ impl TransformRule for RedirectRule {
     }
 }
 
+// ---------------------------------------------------------------- injection points
+
+/// Normalizes a class name from config text to the JVM's internal form.
+fn normalize_class(value: &str) -> String {
+    value.trim().replace('.', "/")
+}
+
+/// A symbolic field reference: internal class name, member name, descriptor.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct MemberRef {
+    pub class: String,
+    pub name: String,
+    pub descriptor: String,
+}
+
+impl MemberRef {
+    /// Builds a reference after validating the class and member names; the descriptor is
+    /// validated by the caller (field type or method descriptor).
+    pub fn new(
+        class: impl Into<String>,
+        name: impl Into<String>,
+        descriptor: impl Into<String>,
+    ) -> Result<Self, TransformError> {
+        let class = normalize_class(&class.into());
+        let name = name.into();
+        let descriptor = descriptor.into();
+        if !is_internal_class_name(&class) {
+            return Err(rejected(format!("invalid class name {class:?}")));
+        }
+        if !is_member_name(&name) {
+            return Err(rejected(format!("invalid member name {name:?}")));
+        }
+        if descriptor.is_empty() {
+            return Err(rejected("member descriptor is empty"));
+        }
+        Ok(Self {
+            class,
+            name,
+            descriptor,
+        })
+    }
+
+    /// Parses the method-member form `owner#name<desc>` or `owner.name<desc>`.
+    fn parse_method(spec: &str) -> Result<Self, TransformError> {
+        let (owner, rest) = split_owner(spec)?;
+        let open = rest.find('(').ok_or_else(|| {
+            rejected(format!("expected <name><descriptor> after the owner, got {rest:?}"))
+        })?;
+        let descriptor = &rest[open..];
+        if !is_method_descriptor(descriptor) {
+            return Err(rejected(format!("invalid method descriptor {descriptor:?}")));
+        }
+        Self::new(owner, &rest[..open], descriptor)
+    }
+}
+
+impl fmt::Display for MemberRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.descriptor.starts_with('(') {
+            write!(f, "{}#{}{}", self.class, self.name, self.descriptor)
+        } else {
+            write!(f, "{}#{}:{}", self.class, self.name, self.descriptor)
+        }
+    }
+}
+
+/// Splits `owner#rest` or `owner.name<desc>` into owner and the remainder.
+fn split_owner(spec: &str) -> Result<(&str, &str), TransformError> {    let spec = spec.trim();
+    if let Some((owner, rest)) = spec.split_once('#') {
+        return Ok((owner, rest));
+    }
+    let open = spec.find('(').unwrap_or(spec.len());
+    let (owner, _) = spec[..open]
+        .rsplit_once('.')
+        .ok_or_else(|| rejected(format!("expected <owner>#<name>, got {spec:?}")))?;
+    Ok((owner, &spec[owner.len() + 1..]))
+}
+
+/// Splits a field-member form `owner#name` or `owner.name`.
+fn split_member(spec: &str) -> Result<(String, String), TransformError> {
+    let spec = spec.trim();
+    let (owner, name) = if let Some((owner, name)) = spec.split_once('#') {
+        (owner, name)
+    } else {
+        spec.rsplit_once('.')
+            .ok_or_else(|| rejected(format!("expected <owner>#<name>, got {spec:?}")))?
+    };
+    let owner = normalize_class(owner);
+    if !is_internal_class_name(&owner) || !is_member_name(name) {
+        return Err(rejected(format!("invalid member reference {spec:?}")));
+    }
+    Ok((owner, name.to_string()))
+}
+
+/// Which field access direction a `field:` point matches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FieldAccess {
+    Any,
+    Get,
+    Put,
+}
+
+impl FieldAccess {
+    fn matches(self, opcode: u8) -> bool {
+        match self {
+            FieldAccess::Any => is_field_op(opcode),
+            FieldAccess::Get => matches!(opcode, 0xB2 | 0xB4),
+            FieldAccess::Put => matches!(opcode, 0xB3 | 0xB5),
+        }
+    }
+
+    fn text(self) -> &'static str {
+        match self {
+            FieldAccess::Any => "",
+            FieldAccess::Get => ":get",
+            FieldAccess::Put => ":put",
+        }
+    }
+}
+
+/// A pushed constant a `constant:` point matches.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConstantValue {
+    Int(i32),
+    String(String),
+}
+
+impl ConstantValue {
+    fn text(&self) -> String {
+        match self {
+            ConstantValue::Int(value) => value.to_string(),
+            ConstantValue::String(value) => format!("{value:?}"),
+        }
+    }
+}
+
+fn is_return_opcode(opcode: u8) -> bool {
+    matches!(opcode, 0xAC..=0xB1)
+}
+
+/// One `@At` equivalent: where in a method a rule lands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InjectionPoint {
+    Head,
+    Tail,
+    Return {
+        ordinal: Option<usize>,
+    },
+    Invoke {
+        target: MemberRef,
+        ordinal: Option<usize>,
+    },
+    Field {
+        target: MemberRef,
+        access: FieldAccess,
+        ordinal: Option<usize>,
+    },
+    New {
+        ty: String,
+        ordinal: Option<usize>,
+    },
+    Constant {
+        value: ConstantValue,
+        ordinal: Option<usize>,
+    },
+}
+
+impl InjectionPoint {
+    fn ordinal(&self) -> Option<usize> {
+        match self {
+            InjectionPoint::Head | InjectionPoint::Tail => None,
+            InjectionPoint::Return { ordinal }
+            | InjectionPoint::Invoke { ordinal, .. }
+            | InjectionPoint::Field { ordinal, .. }
+            | InjectionPoint::New { ordinal, .. }
+            | InjectionPoint::Constant { ordinal, .. } => *ordinal,
+        }
+    }
+
+    fn set_ordinal(&mut self, value: Option<usize>) -> Result<(), TransformError> {
+        match self {
+            InjectionPoint::Return { ordinal }
+            | InjectionPoint::Invoke { ordinal, .. }
+            | InjectionPoint::Field { ordinal, .. }
+            | InjectionPoint::New { ordinal, .. }
+            | InjectionPoint::Constant { ordinal, .. } => {
+                *ordinal = value;
+                Ok(())
+            }
+            InjectionPoint::Head | InjectionPoint::Tail => {
+                if value.is_some() {
+                    return Err(rejected(format!(
+                        "{} does not take an ordinal",
+                        self.text()
+                    )));
+                }
+                Ok(())
+            }
+        }
+    }
+
+    fn text(&self) -> String {
+        match self {
+            InjectionPoint::Head => "head".to_string(),
+            InjectionPoint::Tail => "tail".to_string(),
+            InjectionPoint::Return { ordinal } => match ordinal {
+                Some(value) => format!("return:{value}"),
+                None => "return".to_string(),
+            },
+            InjectionPoint::Invoke { target, ordinal } => format!(
+                "invoke:{target}{}",
+                ordinal.map(|n| format!(":{n}")).unwrap_or_default()
+            ),
+            InjectionPoint::Field {
+                target,
+                access,
+                ordinal,
+            } => format!(
+                "field:{target}{}{}",
+                access.text(),
+                ordinal.map(|n| format!(":{n}")).unwrap_or_default()
+            ),
+            InjectionPoint::New { ty, ordinal } => format!(
+                "new:{ty}{}",
+                ordinal.map(|n| format!(":{n}")).unwrap_or_default()
+            ),
+            InjectionPoint::Constant { value, ordinal } => format!(
+                "constant:{}{}",
+                value.text(),
+                ordinal.map(|n| format!(":{n}")).unwrap_or_default()
+            ),
+        }
+    }
+
+    /// Every instruction offset this point matches, after the ordinal filter.
+    ///
+    /// Bounded: the instruction list is capped at [`MAX_INSN_SCAN`] and the walk is one
+    /// pass over it. `rule` only feeds the error text.
+    pub fn match_offsets(
+        &self,
+        insns: &[Insn],
+        pool: &ConstantPool,
+        rule: &str,
+    ) -> Result<Vec<u32>, TransformError> {
+        if insns.len() > MAX_INSN_SCAN {
+            return Err(TransformError::RuleFailed {
+                rule: rule.to_string(),
+                reason: format!(
+                    "method has {} instructions, scan cap is {MAX_INSN_SCAN}",
+                    insns.len()
+                ),
+            });
+        }
+        let mut hits: Vec<u32> = Vec::new();
+        match self {
+            InjectionPoint::Head => {
+                if let Some(first) = insns.first() {
+                    hits.push(first.offset);
+                }
+            }
+            InjectionPoint::Tail => {
+                if let Some(last) = insns.iter().rev().find(|insn| is_return_opcode(insn.opcode)) {
+                    hits.push(last.offset);
+                }
+            }
+            InjectionPoint::Return { .. } => {
+                for insn in insns {
+                    if is_return_opcode(insn.opcode) {
+                        hits.push(insn.offset);
+                    }
+                }
+            }
+            InjectionPoint::Invoke { target, .. } => {
+                for insn in insns {
+                    let Some(index) = invoke_operand_index(insn) else {
+                        continue;
+                    };
+                    let Some((class, name, descriptor, kind)) = pool.member_ref(index) else {
+                        continue;
+                    };
+                    if kind != "field"
+                        && class == target.class
+                        && name == target.name
+                        && descriptor == target.descriptor
+                    {
+                        hits.push(insn.offset);
+                    }
+                }
+            }
+            InjectionPoint::Field { target, access, .. } => {
+                for insn in insns {
+                    if !access.matches(insn.opcode) {
+                        continue;
+                    }
+                    let Some(index) = operand_index(insn) else {
+                        continue;
+                    };
+                    let Some((class, name, descriptor, kind)) = pool.member_ref(index) else {
+                        continue;
+                    };
+                    if kind == "field"
+                        && class == target.class
+                        && name == target.name
+                        && descriptor == target.descriptor
+                    {
+                        hits.push(insn.offset);
+                    }
+                }
+            }
+            InjectionPoint::New { ty, .. } => {
+                for insn in insns {
+                    if insn.opcode != 0xBB {
+                        continue;
+                    }
+                    let Some(index) = operand_index(insn) else {
+                        continue;
+                    };
+                    if pool.class_name(index) == Some(ty.as_str()) {
+                        hits.push(insn.offset);
+                    }
+                }
+            }
+            InjectionPoint::Constant { value, .. } => {
+                for insn in insns {
+                    if constant_matches(insn, pool, value) {
+                        hits.push(insn.offset);
+                    }
+                }
+            }
+        }
+        if let Some(ordinal) = self.ordinal() {
+            hits = hits.get(ordinal).copied().into_iter().collect();
+        }
+        Ok(hits)
+    }
+}
+
+/// Whether one instruction pushes the constant a `constant:` point names.
+fn constant_matches(insn: &Insn, pool: &ConstantPool, value: &ConstantValue) -> bool {
+    match value {
+        ConstantValue::String(text) => {
+            if !matches!(insn.opcode, 0x12 | 0x13) {
+                return false;
+            }
+            operand_index(insn).and_then(|index| pool.string_value(index)) == Some(text.as_str())
+        }
+        ConstantValue::Int(number) => match insn.opcode {
+            0x12 | 0x13 => {
+                operand_index(insn).and_then(|index| match pool.get(index) {
+                    Some(CpEntry::Integer(value)) => Some(*value),
+                    _ => None,
+                }) == Some(*number)
+            }
+            0x02 => *number == -1,
+            0x03..=0x08 => *number == (insn.opcode - 0x03) as i32,
+            0x10 => matches!(insn.operand, Operand::S1(value) if value as i32 == *number),
+            0x11 => matches!(insn.operand, Operand::S2(value) if value as i32 == *number),
+            _ => false,
+        },
+    }
+}
+
+/// The constant a matched instruction pushes: `I`, `J`, `F`, `D` or `Ljava/lang/String;`.
+fn constant_type(insn: &Insn, pool: &ConstantPool) -> Option<&'static str> {
+    if matches!(insn.opcode, 0x12 | 0x13) {
+        return match pool.get(operand_index(insn)?)? {
+            CpEntry::Integer(_) => Some("I"),
+            CpEntry::String(_) => Some("Ljava/lang/String;"),
+            _ => None,
+        };
+    }
+    match insn.opcode {
+        0x02..=0x08 | 0x10 | 0x11 => Some("I"),
+        _ => None,
+    }
+}
+
+// ---------------------------------------------------------------- mixin rule
+
+/// What a `mixin=` rule does at its matched points.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MixinMode {
+    Inject,
+    Redirect,
+    Return,
+    Arg,
+    Constant,
+    Overwrite,
+}
+
+impl MixinMode {
+    fn parse(value: &str) -> Result<Self, TransformError> {
+        Ok(match value {
+            "inject" => MixinMode::Inject,
+            "redirect" => MixinMode::Redirect,
+            "return" | "modify-return" => MixinMode::Return,
+            "arg" | "modify-arg" => MixinMode::Arg,
+            "constant" | "modify-constant" => MixinMode::Constant,
+            "overwrite" => MixinMode::Overwrite,
+            other => return Err(rejected(format!("unknown mixin mode {other:?}"))),
+        })
+    }
+}
+
+/// A static callback named by a rule; the descriptor is derived when the rule runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CallbackRef {
+    class: String,
+    name: String,
+}
+
+impl CallbackRef {
+    fn parse(spec: &str) -> Result<Self, TransformError> {
+        let spec = spec.trim();
+        let (class, name) = spec
+            .rsplit_once('#')
+            .or_else(|| spec.rsplit_once('.'))
+            .ok_or_else(|| rejected(format!("expected a callback as <class>.<method>, got {spec:?}")))?;
+        let class = normalize_class(class);
+        if !is_internal_class_name(&class) {
+            return Err(rejected(format!("invalid callback class {class:?}")));
+        }
+        if !is_member_name(name) {
+            return Err(rejected(format!("invalid callback method {name:?}")));
+        }
+        Ok(Self {
+            class,
+            name: name.to_string(),
+        })
+    }
+
+    fn method(&self, descriptor: String) -> MethodRef {
+        MethodRef {
+            class: self.class.clone(),
+            name: self.name.clone(),
+            descriptor,
+        }
+    }
+}
+
+/// One declarative method edit - the `mixin=` rule type.
+///
+/// See the module docs for the grammar and what each mode emits. All work is bounded by
+/// the pipeline caps and [`MAX_INSN_SCAN`]; a point that matches nothing or a callback
+/// that cannot fit the site fails the whole rule, leaving the class unchanged.
+#[derive(Debug, Clone)]
+pub struct MixinRule {
+    name: String,
+    target: MethodRef,
+    point: InjectionPoint,
+    callback: CallbackRef,
+    mode: MixinMode,
+    this: bool,
+    cancellable: bool,
+    arg_index: Option<usize>,
+}
+
+impl MixinRule {
+    /// Parses `<class>#<method><desc>:<point>:<callback>[:<options>]`.
+    pub fn parse(spec: &str) -> Result<Self, TransformError> {
+        let segments = split_segments(spec)?;
+        let mut cursor = SpecCursor::new(segments);
+        let first = cursor.next("target method")?;
+        // `class#method<desc>`, or the `class:method:<desc>` spelling from the docs.
+        let target = if first.contains('#') || first.contains('(') {
+            MethodRef::parse(first)?
+        } else if cursor
+            .peek()
+            .map(|segment| !segment.contains('(') && is_member_name(segment))
+            .unwrap_or(false)
+            && cursor
+                .peek_at(1)
+                .map(|segment| segment.starts_with('('))
+                .unwrap_or(false)
+        {
+            let name = cursor.next("method name")?;
+            let descriptor = cursor.next("method descriptor")?;
+            MethodRef::parse(&format!("{first}#{name}{descriptor}"))?
+        } else {
+            return Err(rejected(format!(
+                "expected <class>#<method><desc>, got {first:?}"
+            )));
+        };
+        let kind = cursor.next("injection point")?;
+        let mut point = match kind {
+            "head" => InjectionPoint::Head,
+            "tail" => InjectionPoint::Tail,
+            "return" => InjectionPoint::Return {
+                ordinal: cursor.take_usize(),
+            },
+            "invoke" => InjectionPoint::Invoke {
+                target: MemberRef::parse_method(cursor.next("invoke member")?)?,
+                ordinal: cursor.take_usize(),
+            },
+            "field" => {
+                let (class, name) = split_member(cursor.next("field member")?)?;
+                let descriptor = cursor.next("field descriptor")?;
+                let mut at = 0usize;
+                if !parse_field_type(descriptor.as_bytes(), &mut at) || at != descriptor.len() {
+                    return Err(rejected(format!(
+                        "invalid field descriptor {descriptor:?}"
+                    )));
+                }
+                let access = match cursor.peek() {
+                    Some("get") => {
+                        cursor.take();
+                        FieldAccess::Get
+                    }
+                    Some("put") => {
+                        cursor.take();
+                        FieldAccess::Put
+                    }
+                    _ => FieldAccess::Any,
+                };
+                InjectionPoint::Field {
+                    target: MemberRef::new(class, name, descriptor)?,
+                    access,
+                    ordinal: cursor.take_usize(),
+                }
+            }
+            "new" => InjectionPoint::New {
+                ty: normalize_class(cursor.next("new type")?),
+                ordinal: cursor.take_usize(),
+            },
+            "constant" => {
+                let text = cursor.next("constant value")?;
+                let value = match text.strip_prefix('"').and_then(|rest| rest.strip_suffix('"')) {
+                    Some(inner) => ConstantValue::String(inner.to_string()),
+                    None => match text.parse::<i32>() {
+                        Ok(number) => ConstantValue::Int(number),
+                        Err(_) => ConstantValue::String(text.to_string()),
+                    },
+                };
+                InjectionPoint::Constant {
+                    value,
+                    ordinal: cursor.take_usize(),
+                }
+            }
+            other => return Err(rejected(format!("unknown injection point {other:?}"))),
+        };
+        let callback = CallbackRef::parse(cursor.next("callback")?)?;
+        let mut mode = MixinMode::Inject;
+        let mut this = false;
+        let mut cancellable = false;
+        let mut arg_index = None;
+        let mut ordinal = None;
+        while let Some(segment) = cursor.take() {
+            for pair in segment.split(',') {
+                if pair.is_empty() {
+                    continue;
+                }
+                let (key, value) = pair
+                    .split_once('=')
+                    .ok_or_else(|| rejected(format!("option {pair:?} is not key=value")))?;
+                match key {
+                    "mode" => mode = MixinMode::parse(value)?,
+                    "this" => this = parse_bool(value)?,
+                    "cancellable" => cancellable = parse_bool(value)?,
+                    "arg" => {
+                        arg_index = Some(value.parse::<usize>().map_err(|_| {
+                            rejected(format!("invalid argument index {value:?}"))
+                        })?)
+                    }
+                    "ordinal" => {
+                        ordinal = Some(value.parse::<usize>().map_err(|_| {
+                            rejected(format!("invalid ordinal {value:?}"))
+                        })?)
+                    }
+                    other => return Err(rejected(format!("unknown mixin option {other:?}"))),
+                }
+            }
+        }
+        point.set_ordinal(ordinal)?;
+        if cancellable && mode != MixinMode::Inject {
+            return Err(rejected("cancellable=true only applies to mode=inject"));
+        }
+        if mode == MixinMode::Arg && arg_index.is_none() {
+            return Err(rejected("mode=arg needs arg=<index>"));
+        }
+        if mode == MixinMode::Overwrite && !matches!(point, InjectionPoint::Head) {
+            return Err(rejected("mode=overwrite replaces the whole method: use the head point"));
+        }
+        let name = format!("mixin:{spec}");
+        Ok(Self {
+            name,
+            target,
+            point,
+            callback,
+            mode,
+            this,
+            cancellable,
+            arg_index,
+        })
+    }
+
+    fn mismatch(&self, reason: impl Into<String>) -> TransformError {
+        TransformError::CallbackMismatch {
+            rule: self.name.clone(),
+            reason: reason.into(),
+        }
+    }
+
+    /// Callback parameter list: receiver (when asked) followed by the target's arguments.
+    fn callback_params(&self, instance: bool) -> Result<String, TransformError> {
+        let mut params = String::new();
+        if self.this {
+            if !instance {
+                return Err(self.mismatch("this=true on a static method"));
+            }
+            params.push_str(&format!("L{};", self.target.class));
+        }
+        for arg in method_args(&self.target.descriptor) {
+            params.push_str(arg);
+        }
+        Ok(params)
+    }
+
+    /// Pushes the callback arguments (receiver and target parameters) as loads.
+    fn emit_callback_args(&self, out: &mut Vec<u8>, instance: bool) -> Result<(), TransformError> {
+        let mut slot = 0u16;
+        if instance {
+            if self.this {
+                push_load(out, &format!("L{};", self.target.class), 0)?;
+            }
+            slot = 1;
+        } else if self.this {
+            return Err(self.mismatch("this=true on a static method"));
+        }
+        for arg in method_args(&self.target.descriptor) {
+            push_load(out, arg, slot)?;
+            slot = slot
+                .checked_add(field_slots(arg).ok_or_else(|| {
+                    self.mismatch(format!("unsupported argument type {arg:?}"))
+                })?)
+                .ok_or_else(|| self.mismatch("argument slots overflow"))?;
+        }
+        Ok(())
+    }
+
+    fn apply_inject(
+        &self,
+        bytes: &[u8],
+        body: &Body,
+        offsets: &[u32],
+    ) -> Result<Vec<u8>, TransformError> {
+        let instance = body.edit.access_flags & ojbs_decomp::classfile::ACC_STATIC == 0;
+        if self.cancellable {
+            if !matches!(self.point, InjectionPoint::Head) {
+                return Err(self.mismatch(
+                    "a cancellable inject is only supported at head; use mode=return elsewhere",
+                ));
+            }
+            if self.target.name == "<init>" {
+                return Err(self.mismatch("a constructor cannot return early"));
+            }
+            if body
+                .insns
+                .iter()
+                .any(|insn| branch_targets(insn).iter().any(|&target| target == 0))
+            {
+                return Err(self.mismatch(
+                    "a branch already targets offset 0, so a head insertion would change its stack state",
+                ));
+            }
+        }
+        let params = self.callback_params(instance)?;
+        let return_ty = return_type(&self.target.descriptor);
+        let callback_desc = if self.cancellable {
+            format!("({params})Z")
+        } else {
+            format!("({params})V")
+        };
+        let callback = self.callback.method(callback_desc);
+
+        let raw = RawPool::parse(bytes)?;
+        let mut builder = PoolBuilder::new(&body.class.pool, raw.count);
+        let callback_class = builder.class(&callback.class)?;
+        let callback_nat = builder.name_and_type(&callback.name, &callback.descriptor)?;
+        let callback_index = builder.method_ref(callback_class, callback_nat, false)?;
+        let mut frame_locals = None;
+        let mut stack_map_name = None;
+        if self.cancellable {
+            frame_locals = Some(typed_initial_locals(
+                &body.class,
+                &body.edit,
+                &self.target.descriptor,
+                &mut builder,
+            )?);
+            stack_map_name = Some(builder.utf8("StackMapTable")?);
+        }
+        let entries = builder.into_entries();
+        let out = append_pool(bytes, &entries)?;
+        let mut patcher = MethodPatcher::new(&out, self.target.clone())?;
+
+        if self.cancellable {
+            let mut code = Vec::new();
+            self.emit_callback_args(&mut code, instance)?;
+            code.push(0xB8);
+            code.extend_from_slice(&callback_index.to_be_bytes());
+            code.push(0x99); // ifeq: cancel when the callback returned true
+            let ifeq_at = code.len() - 1;
+            code.push(0);
+            code.push(0);
+            if let Some(default) = default_value_opcode(return_ty) {
+                code.push(default);
+            }
+            code.push(return_opcode(return_ty).ok_or_else(|| {
+                self.mismatch(format!("unsupported return type {return_ty:?}"))
+            })?);
+            let label = code.len();
+            let delta = i16::try_from(label as i64 - ifeq_at as i64)
+                .map_err(|_| self.mismatch("early return block is too large for a branch"))?;
+            code[ifeq_at + 1..ifeq_at + 3].copy_from_slice(&delta.to_be_bytes());
+            let locals = frame_locals
+                .ok_or_else(|| self.mismatch("missing frame locals"))?;
+            patcher.insert_cancellable_head(
+                &code,
+                label,
+                FrameKind::Full {
+                    locals,
+                    stack: Vec::new(),
+                },
+                stack_map_name.ok_or_else(|| self.mismatch("missing StackMapTable name"))?,
+            )?;
+            return Ok(patcher.finish());
+        }
+
+        let mut insertions = Vec::with_capacity(offsets.len());
+        for &offset in offsets {
+            let mut code = Vec::new();
+            self.emit_callback_args(&mut code, instance)?;
+            code.push(0xB8);
+            code.extend_from_slice(&callback_index.to_be_bytes());
+            insertions.push((offset, code, 0u16));
+        }
+        patcher.insert_many(&insertions)?;
+        Ok(patcher.finish())
+    }
+
+    fn apply_redirect(
+        &self,
+        bytes: &[u8],
+        body: &Body,
+        offsets: &[u32],
+    ) -> Result<Vec<u8>, TransformError> {
+        let mut patcher = MethodPatcher::new(bytes, self.target.clone())?;
+        for &offset in offsets.iter().rev() {
+            let insn = body
+                .insns
+                .iter()
+                .find(|insn| insn.offset == offset)
+                .ok_or_else(|| self.mismatch(format!("no instruction at offset {offset}")))?;
+            if insn.opcode == 0xBB {
+                return Err(self.mismatch(
+                    "redirect at new is not supported: the JVM requires the uninitialized object to be initialized by <init>; redirect the constructor invoke instead",
+                ));
+            }
+            let descriptor = redirect_descriptor(insn, &body.class.pool, &self.name)?;
+            patcher.redirect_member(offset, &self.callback.method(descriptor))?;
+        }
+        Ok(patcher.finish())
+    }
+
+    fn apply_return(
+        &self,
+        bytes: &[u8],
+        body: &Body,
+        offsets: &[u32],
+    ) -> Result<Vec<u8>, TransformError> {
+        if !matches!(
+            self.point,
+            InjectionPoint::Return { .. } | InjectionPoint::Tail
+        ) {
+            return Err(self.mismatch("mode=return needs a return or tail point"));
+        }
+        let ret = return_type(&self.target.descriptor);
+        if ret == "V" {
+            return Err(self.mismatch("mode=return needs a method that returns a value"));
+        }
+        let instance = body.edit.access_flags & ojbs_decomp::classfile::ACC_STATIC == 0;
+        let params = self.callback_params(instance)?;
+        let callback = self.callback.method(format!("({params}{ret}){ret}"));
+        let (out, callback_index) = append_callback(bytes, &callback)?;
+        let floor = method_return_slots(&self.target.descriptor).unwrap_or(0);
+        let mut patcher = MethodPatcher::new(&out, self.target.clone())?;
+        let mut insertions = Vec::with_capacity(offsets.len());
+        for &offset in offsets {
+            let mut code = Vec::new();
+            self.emit_callback_args(&mut code, instance)?;
+            code.push(0xB8);
+            code.extend_from_slice(&callback_index.to_be_bytes());
+            insertions.push((offset, code, floor));
+        }
+        patcher.insert_many(&insertions)?;
+        Ok(patcher.finish())
+    }
+
+    fn apply_arg(
+        &self,
+        bytes: &[u8],
+        body: &Body,
+        offsets: &[u32],
+    ) -> Result<Vec<u8>, TransformError> {
+        if !matches!(self.point, InjectionPoint::Invoke { .. }) {
+            return Err(self.mismatch("mode=arg needs an invoke point"));
+        }
+        let index = self
+            .arg_index
+            .ok_or_else(|| self.mismatch("mode=arg needs arg=<index>"))?;
+        let first = body
+            .insns
+            .iter()
+            .find(|insn| Some(insn.offset) == offsets.first().copied())
+            .ok_or_else(|| self.mismatch("matched instruction vanished"))?;
+        let descriptor = invoke_descriptor(first, &body.class.pool)
+            .ok_or_else(|| self.mismatch("the invoke has no resolvable descriptor"))?;
+        let args = method_args(descriptor);
+        let arg = *args.get(index).ok_or_else(|| {
+            self.mismatch(format!("argument {index} does not exist in {descriptor}"))
+        })?;
+        let callback = self.callback.method(format!("({arg}){arg}"));
+        let (out, callback_index) = append_callback(bytes, &callback)?;
+        let mut patcher = MethodPatcher::new(&out, self.target.clone())?;
+        for &offset in offsets.iter().rev() {
+            patcher.modify_argument(offset, index, callback_index)?;
+        }
+        Ok(patcher.finish())
+    }
+
+    fn apply_constant(
+        &self,
+        bytes: &[u8],
+        body: &Body,
+        offsets: &[u32],
+    ) -> Result<Vec<u8>, TransformError> {
+        if !matches!(self.point, InjectionPoint::Constant { .. }) {
+            return Err(self.mismatch("mode=constant needs a constant point"));
+        }
+        let first = body
+            .insns
+            .iter()
+            .find(|insn| Some(insn.offset) == offsets.first().copied())
+            .ok_or_else(|| self.mismatch("matched instruction vanished"))?;
+        let ty = constant_type(first, &body.class.pool)
+            .ok_or_else(|| self.mismatch("constant type is not resolvable"))?;
+        let callback = self.callback.method(format!("({ty}){ty}"));
+        let (out, callback_index) = append_callback(bytes, &callback)?;
+        let mut patcher = MethodPatcher::new(&out, self.target.clone())?;
+        for &offset in offsets.iter().rev() {
+            let position = body
+                .insns
+                .iter()
+                .position(|insn| insn.offset == offset)
+                .ok_or_else(|| self.mismatch("matched instruction vanished"))?;
+            let at = offset + body.lengths[position] as u32;
+            if at as usize >= body.code.code.len() {
+                return Err(self.mismatch("the constant is the last instruction"));
+            }
+            patcher.insert_code(at, &[0xB8, (callback_index >> 8) as u8, callback_index as u8], 1)?;
+        }
+        Ok(patcher.finish())
+    }
+
+    fn apply_overwrite(
+        &self,
+        bytes: &[u8],
+        body: &Body,
+    ) -> Result<Vec<u8>, TransformError> {
+        let instance = body.edit.access_flags & ojbs_decomp::classfile::ACC_STATIC == 0;
+        let params = self.callback_params(instance)?;
+        let ret = return_type(&self.target.descriptor);
+        let callback = self.callback.method(format!("({params}){ret}"));
+        let (out, callback_index) = append_callback(bytes, &callback)?;
+        let mut patcher = MethodPatcher::new(&out, self.target.clone())?;
+        patcher.overwrite_with_callback(callback_index, self.this)?;
+        Ok(patcher.finish())
+    }
+}
+
+impl TransformRule for MixinRule {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn matches(&self, class: &ClassInfo) -> bool {
+        class.internal_name == self.target.class
+    }
+
+    fn transform(&self, bytes: &[u8]) -> Result<Vec<u8>, TransformError> {
+        if bytes.len() > MAX_CLASS_BYTES {
+            return Err(TransformError::ClassTooLarge {
+                len: bytes.len(),
+                limit: MAX_CLASS_BYTES,
+            });
+        }
+        let class = ClassFile::parse(bytes).map_err(malformed)?;
+        if class.internal_name() != self.target.class {
+            return Ok(bytes.to_vec());
+        }
+        let body = load_body(bytes, &self.target)?;
+        let offsets = self
+            .point
+            .match_offsets(&body.insns, &body.class.pool, &self.name)?;
+        if offsets.is_empty() {
+            return Err(TransformError::PointNotMatched {
+                rule: self.name.clone(),
+                point: self.point.text(),
+            });
+        }
+        if offsets.len() > MAX_PATCHES_PER_METHOD {
+            return Err(TransformError::TooManyPatches {
+                limit: MAX_PATCHES_PER_METHOD,
+            });
+        }
+        match self.mode {
+            MixinMode::Inject => self.apply_inject(bytes, &body, &offsets),
+            MixinMode::Redirect => self.apply_redirect(bytes, &body, &offsets),
+            MixinMode::Return => self.apply_return(bytes, &body, &offsets),
+            MixinMode::Arg => self.apply_arg(bytes, &body, &offsets),
+            MixinMode::Constant => self.apply_constant(bytes, &body, &offsets),
+            MixinMode::Overwrite => self.apply_overwrite(bytes, &body),
+        }
+    }
+}
+
+/// Appends the constant-pool entries for a callback method and returns the new class
+/// bytes plus the callback's `Methodref` index.
+fn append_callback(bytes: &[u8], callback: &MethodRef) -> Result<(Vec<u8>, u16), TransformError> {
+    let class = ClassFile::parse(bytes).map_err(malformed)?;
+    let raw = RawPool::parse(bytes)?;
+    let mut builder = PoolBuilder::new(&class.pool, raw.count);
+    let class_index = builder.class(&callback.class)?;
+    let nat = builder.name_and_type(&callback.name, &callback.descriptor)?;
+    let index = builder.method_ref(class_index, nat, false)?;
+    let entries = builder.into_entries();
+    let out = append_pool(bytes, &entries)?;
+    Ok((out, index))
+}
+
+/// Object/array name a `Class` constant needs for a verification type.
+fn object_type_name(ty: &str) -> &str {
+    ty.strip_prefix('L')
+        .and_then(|rest| rest.strip_suffix(';'))
+        .unwrap_or(ty)
+}
+
+/// Initial locals of a method as verification types, allocating the class entries they
+/// need. Constructors are excluded by the caller.
+fn typed_initial_locals(
+    class: &ClassFile,
+    edit: &MethodEdit,
+    descriptor: &str,
+    builder: &mut PoolBuilder<'_>,
+) -> Result<Vec<VerificationType>, TransformError> {
+    let mut locals = Vec::new();
+    if edit.access_flags & ojbs_decomp::classfile::ACC_STATIC == 0 {
+        locals.push(VerificationType::Object(class.this_class));
+    }
+    let bytes = descriptor.as_bytes();
+    let mut at = 1usize;
+    while let Some(&first) = bytes.get(at) {
+        if first == b')' {
+            break;
+        }
+        let start = at;
+        if !parse_field_type(bytes, &mut at) {
+            return Err(rejected(format!("invalid descriptor {descriptor:?}")));
+        }
+        let ty = &descriptor[start..at];
+        locals.push(match first {
+            b'J' => VerificationType::Long,
+            b'D' => VerificationType::Double,
+            b'F' => VerificationType::Float,
+            b'B' | b'C' | b'I' | b'S' | b'Z' => VerificationType::Integer,
+            _ => VerificationType::Object(builder.class(object_type_name(ty))?),
+        });
+    }
+    Ok(locals)
+}
+
+/// Callback descriptor for a redirect site: the full stack shape the site consumes and
+/// produces, with the receiver folded into the first parameter.
+fn redirect_descriptor(
+    insn: &Insn,
+    pool: &ConstantPool,
+    rule: &str,
+) -> Result<String, TransformError> {
+    let mismatch = |reason: String| TransformError::CallbackMismatch {
+        rule: rule.to_string(),
+        reason,
+    };
+    if is_invoke(insn.opcode) {
+        if matches!(insn.opcode, 0xB9 | 0xBA) {
+            return Err(mismatch(format!(
+                "{} is five bytes wide and cannot be redirected in place",
+                insn.mnemonic
+            )));
+        }
+        let index = invoke_operand_index(insn)
+            .ok_or_else(|| mismatch(format!("{} has no operand", insn.mnemonic)))?;
+        let (owner, _, descriptor, _) = pool
+            .member_ref(index)
+            .ok_or_else(|| mismatch(format!("{} operand is not a member reference", insn.mnemonic)))?;
+        return Ok(if insn.opcode == 0xB8 {
+            descriptor.to_string()
+        } else {
+            format!("(L{owner};{}", &descriptor[1..])
+        });
+    }
+    if is_field_op(insn.opcode) {
+        let index = operand_index(insn)
+            .ok_or_else(|| mismatch(format!("{} has no operand", insn.mnemonic)))?;
+        let (owner, _, descriptor, _) = pool
+            .member_ref(index)
+            .ok_or_else(|| mismatch(format!("{} operand is not a field reference", insn.mnemonic)))?;
+        return Ok(match insn.opcode {
+            0xB2 => format!("(){descriptor}"),
+            0xB3 => format!("({descriptor})V"),
+            0xB4 => format!("(L{owner};){descriptor}"),
+            0xB5 => format!("(L{owner};{descriptor})V"),
+            _ => unreachable!("is_field_op covers 0xB2..=0xB5"),
+        });
+    }
+    Err(mismatch(format!(
+        "{} is not a redirectable member access",
+        insn.mnemonic
+    )))
+}
+
+fn parse_bool(value: &str) -> Result<bool, TransformError> {
+    match value {
+        "true" | "1" | "yes" => Ok(true),
+        "false" | "0" | "no" => Ok(false),
+        other => Err(rejected(format!("expected true or false, got {other:?}"))),
+    }
+}
+
+/// Splits a rule spec on `:` while keeping quoted sections (`constant:"a:b"`) whole.
+fn split_segments(spec: &str) -> Result<Vec<&str>, TransformError> {
+    let mut out = Vec::new();
+    let mut start = 0usize;
+    let mut quoted = false;
+    for (index, ch) in spec.char_indices() {
+        match ch {
+            '"' => quoted = !quoted,
+            ':' if !quoted => {
+                out.push(&spec[start..index]);
+                start = index + 1;
+            }
+            _ => {}
+        }
+    }
+    if quoted {
+        return Err(rejected(format!("unterminated quote in {spec:?}")));
+    }
+    out.push(&spec[start..]);
+    Ok(out)
+}
+
+/// Positional reader over the `:`-split segments of one rule spec.
+struct SpecCursor<'a> {
+    segments: Vec<&'a str>,
+    at: usize,
+}
+
+impl<'a> SpecCursor<'a> {
+    fn new(segments: Vec<&'a str>) -> Self {
+        Self { segments, at: 0 }
+    }
+
+    fn next(&mut self, what: &str) -> Result<&'a str, TransformError> {
+        let value = self
+            .segments
+            .get(self.at)
+            .copied()
+            .ok_or_else(|| rejected(format!("expected {what}")))?;
+        self.at += 1;
+        Ok(value)
+    }
+
+    fn peek(&self) -> Option<&'a str> {
+        self.segments.get(self.at).copied()
+    }
+
+    fn peek_at(&self, offset: usize) -> Option<&'a str> {
+        self.segments.get(self.at + offset).copied()
+    }
+
+    fn take(&mut self) -> Option<&'a str> {
+        let value = self.peek()?;
+        self.at += 1;
+        Some(value)
+    }
+
+    fn take_usize(&mut self) -> Option<usize> {
+        let value = self.peek()?.parse().ok()?;
+        self.at += 1;
+        Some(value)
+    }
+}
+
+// ---------------------------------------------------------------- member rule
+
+/// Where a [`MemberRule`] appends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MemberTable {
+    Interfaces,
+    Fields,
+    Methods,
+}
+
+/// What a `member=` rule adds to one class.
+#[derive(Debug, Clone)]
+enum MemberKind {
+    Field {
+        name: String,
+        descriptor: String,
+        access: u16,
+    },
+    Method {
+        name: String,
+        descriptor: String,
+        callback: MethodRef,
+        access: u16,
+    },
+    Interface {
+        name: String,
+    },
+}
+
+/// Adds one field, method or interface to a class - the `@Unique`/interface-merge and
+/// class-writer primitive.
+///
+/// Config: `member=<class>#field:<name>:<desc>[:static]`,
+/// `member=<class>#method:<name><desc>:<callback>[:static]` or
+/// `member=<class>#interface:<name>`. The generated method body is
+/// `[load args][invokestatic callback][return]`, so the callback descriptor must equal the
+/// method descriptor. The result is re-parsed and, for a method, re-verified.
+#[derive(Debug, Clone)]
+pub struct MemberRule {
+    name: String,
+    class: String,
+    kind: MemberKind,
+}
+
+impl MemberRule {
+    pub fn parse(spec: &str) -> Result<Self, TransformError> {
+        let (class, rest) = spec
+            .split_once('#')
+            .ok_or_else(|| rejected(format!("expected member=<class>#<kind>:..., got {spec:?}")))?;
+        let class = normalize_class(class);
+        if !is_internal_class_name(&class) {
+            return Err(rejected(format!("invalid class name {class:?}")));
+        }
+        let (kind, detail) = rest
+            .split_once(':')
+            .ok_or_else(|| rejected(format!("expected <kind>:<detail>, got {rest:?}")))?;
+        let kind = match kind {
+            "field" => {
+                let mut parts = detail.split(':');
+                let name = parts.next().unwrap_or_default();
+                let descriptor = parts.next().unwrap_or_default();
+                let access = match parts.next() {
+                    None => 0x0002,                // private
+                    Some("static") => 0x0009,      // public static
+                    Some(other) => {
+                        return Err(rejected(format!("unknown field modifier {other:?}")))
+                    }
+                };
+                if parts.next().is_some() {
+                    return Err(rejected("field spec takes name:desc[:static]"));
+                }
+                if !is_member_name(name) {
+                    return Err(rejected(format!("invalid field name {name:?}")));
+                }
+                let mut at = 0usize;
+                if !parse_field_type(descriptor.as_bytes(), &mut at) || at != descriptor.len() {
+                    return Err(rejected(format!(
+                        "invalid field descriptor {descriptor:?}"
+                    )));
+                }
+                MemberKind::Field {
+                    name: name.to_string(),
+                    descriptor: descriptor.to_string(),
+                    access,
+                }
+            }
+            "method" => {
+                let mut parts = detail.split(':');
+                let signature = parts.next().unwrap_or_default();
+                let callback = parts.next().unwrap_or_default();
+                if let Some(extra) = parts.next() {
+                    if extra != "static" {
+                        return Err(rejected(format!("unknown method modifier {extra:?}")));
+                    }
+                }
+                let open = signature
+                    .find('(')
+                    .ok_or_else(|| rejected(format!("method needs a descriptor: {signature:?}")))?;
+                let (name, descriptor) = (&signature[..open], &signature[open..]);
+                if !is_member_name(name) || !is_method_descriptor(descriptor) {
+                    return Err(rejected(format!("invalid method signature {signature:?}")));
+                }
+                let callback = CallbackRef::parse(callback)?.method(descriptor.to_string());
+                MemberKind::Method {
+                    name: name.to_string(),
+                    descriptor: descriptor.to_string(),
+                    callback,
+                    access: 0x0009, // public static
+                }
+            }
+            "interface" => {
+                let name = normalize_class(detail);
+                if !is_internal_class_name(&name) {
+                    return Err(rejected(format!("invalid interface name {name:?}")));
+                }
+                MemberKind::Interface { name }
+            }
+            other => return Err(rejected(format!("unknown member kind {other:?}"))),
+        };
+        Ok(Self {
+            name: format!("member:{spec}"),
+            class,
+            kind,
+        })
+    }
+
+    fn check_absent(&self, class: &ClassFile) -> Result<(), TransformError> {
+        let (exists, member) = match &self.kind {
+            MemberKind::Field {
+                name, descriptor, ..
+            } => (
+                class
+                    .fields
+                    .iter()
+                    .any(|field| field.name == *name && field.descriptor == *descriptor),
+                format!("{name}:{descriptor}"),
+            ),
+            MemberKind::Method {
+                name, descriptor, ..
+            } => (
+                class
+                    .methods
+                    .iter()
+                    .any(|method| method.name == *name && method.descriptor == *descriptor),
+                format!("{name}{descriptor}"),
+            ),
+            MemberKind::Interface { name } => (
+                class
+                    .interfaces
+                    .iter()
+                    .any(|existing| normalize_class(existing) == *name),
+                name.clone(),
+            ),
+        };
+        if exists {
+            return Err(TransformError::MemberExists {
+                rule: self.name.clone(),
+                member,
+            });
+        }
+        Ok(())
+    }
+}
+
+impl TransformRule for MemberRule {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn matches(&self, class: &ClassInfo) -> bool {
+        class.internal_name == self.class
+    }
+
+    fn transform(&self, bytes: &[u8]) -> Result<Vec<u8>, TransformError> {
+        if bytes.len() > MAX_CLASS_BYTES {
+            return Err(TransformError::ClassTooLarge {
+                len: bytes.len(),
+                limit: MAX_CLASS_BYTES,
+            });
+        }
+        let class = ClassFile::parse(bytes).map_err(malformed)?;
+        if class.internal_name() != self.class {
+            return Ok(bytes.to_vec());
+        }
+        self.check_absent(&class)?;
+        let raw = RawPool::parse(bytes)?;
+        let mut builder = PoolBuilder::new(&class.pool, raw.count);
+        let (table, entry) = match &self.kind {
+            MemberKind::Field {
+                name,
+                descriptor,
+                access,
+            } => {
+                let name_index = builder.utf8(name)?;
+                let descriptor_index = builder.utf8(descriptor)?;
+                let mut entry = Vec::with_capacity(8);
+                entry.extend_from_slice(&access.to_be_bytes());
+                entry.extend_from_slice(&name_index.to_be_bytes());
+                entry.extend_from_slice(&descriptor_index.to_be_bytes());
+                entry.extend_from_slice(&0u16.to_be_bytes()); // no attributes
+                (MemberTable::Fields, entry)
+            }
+            MemberKind::Method {
+                name,
+                descriptor,
+                callback,
+                access,
+            } => {
+                let name_index = builder.utf8(name)?;
+                let descriptor_index = builder.utf8(descriptor)?;
+                let code_name = builder.utf8("Code")?;
+                let callback_class = builder.class(&callback.class)?;
+                let callback_nat = builder.name_and_type(&callback.name, &callback.descriptor)?;
+                let callback_index = builder.method_ref(callback_class, callback_nat, false)?;
+                let mut code = Vec::new();
+                let mut slot = 0u16;
+                for arg in method_args(descriptor) {
+                    push_load(&mut code, arg, slot)?;
+                    slot = slot
+                        .checked_add(field_slots(arg).ok_or_else(|| {
+                            rejected(format!("unsupported argument type {arg:?}"))
+                        })?)
+                        .ok_or_else(|| rejected("argument slots overflow"))?;
+                }
+                code.push(0xB8);
+                code.extend_from_slice(&callback_index.to_be_bytes());
+                let ret = return_type(descriptor);
+                code.push(return_opcode(ret).ok_or_else(|| {
+                    rejected(format!("unsupported return type {ret:?}"))
+                })?);
+                let ret_slots = method_return_slots(descriptor).unwrap_or(0);
+                let mut body = Vec::new();
+                body.extend_from_slice(&slot.saturating_add(ret_slots).to_be_bytes());
+                body.extend_from_slice(&slot.to_be_bytes());
+                body.extend_from_slice(&(code.len() as u32).to_be_bytes());
+                body.extend_from_slice(&code);
+                body.extend_from_slice(&0u16.to_be_bytes()); // exception table
+                body.extend_from_slice(&0u16.to_be_bytes()); // code attributes
+                let mut entry = Vec::new();
+                entry.extend_from_slice(&access.to_be_bytes());
+                entry.extend_from_slice(&name_index.to_be_bytes());
+                entry.extend_from_slice(&descriptor_index.to_be_bytes());
+                entry.extend_from_slice(&1u16.to_be_bytes()); // attributes
+                entry.extend_from_slice(&code_name.to_be_bytes());
+                entry.extend_from_slice(&(body.len() as u32).to_be_bytes());
+                entry.extend_from_slice(&body);
+                (MemberTable::Methods, entry)
+            }
+            MemberKind::Interface { name } => {
+                let index = builder.class(name)?;
+                (MemberTable::Interfaces, index.to_be_bytes().to_vec())
+            }
+        };
+        let entries = builder.into_entries();
+        let out = append_pool(bytes, &entries)?;
+        let layout = ClassLayout::parse(&out)?;
+        let out = match table {
+            MemberTable::Interfaces => insert_table_entry(
+                &out,
+                layout.interfaces_count_offset,
+                layout.interfaces_end,
+                &entry,
+            ),
+            MemberTable::Fields => {
+                insert_table_entry(&out, layout.fields_count_offset, layout.fields_end, &entry)
+            }
+            MemberTable::Methods => {
+                insert_table_entry(&out, layout.methods_count_offset, layout.methods_end, &entry)
+            }
+        };
+        ClassFile::parse(&out).map_err(malformed)?;
+        if let MemberKind::Method {
+            name, descriptor, ..
+        } = &self.kind
+        {
+            let reference = MethodRef {
+                class: self.class.clone(),
+                name: name.clone(),
+                descriptor: descriptor.clone(),
+            };
+            verify_body(&out, &reference)?;
+        }
+        Ok(out)
+    }
+}
+
+/// Offsets of the interfaces/fields/methods tables in a class file.
+#[derive(Debug, Clone, Copy)]
+struct ClassLayout {
+    interfaces_count_offset: usize,
+    interfaces_end: usize,
+    fields_count_offset: usize,
+    fields_end: usize,
+    methods_count_offset: usize,
+    methods_end: usize,
+}
+
+impl ClassLayout {
+    fn parse(bytes: &[u8]) -> Result<Self, TransformError> {
+        let raw = RawPool::parse(bytes)?;
+        let mut cursor = Cursor::new(bytes, raw.end);
+        cursor.u2()?; // access flags
+        cursor.u2()?; // this class
+        cursor.u2()?; // super class
+        let interfaces_count_offset = cursor.pos();
+        let interfaces = cursor.u2()? as usize;
+        cursor.skip(
+            interfaces
+                .checked_mul(2)
+                .ok_or_else(|| malformed("interface table overflows"))?,
+        )?;
+        let interfaces_end = cursor.pos();
+        let fields_count_offset = cursor.pos();
+        let fields = cursor.u2()? as usize;
+        for _ in 0..fields {
+            skip_member(&mut cursor)?;
+        }
+        let fields_end = cursor.pos();
+        let methods_count_offset = cursor.pos();
+        let methods = cursor.u2()? as usize;
+        for _ in 0..methods {
+            skip_member(&mut cursor)?;
+        }
+        let methods_end = cursor.pos();
+        Ok(Self {
+            interfaces_count_offset,
+            interfaces_end,
+            fields_count_offset,
+            fields_end,
+            methods_count_offset,
+            methods_end,
+        })
+    }
+}
+
+fn skip_member(cursor: &mut Cursor<'_>) -> Result<(), TransformError> {
+    cursor.u2()?; // access flags
+    cursor.u2()?; // name index
+    cursor.u2()?; // descriptor index
+    skip_attributes(cursor)
+}
+
+/// Inserts one encoded table entry at `end` and bumps the `u2` count at `count_offset`.
+fn insert_table_entry(bytes: &[u8], count_offset: usize, end: usize, entry: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len() + entry.len());
+    out.extend_from_slice(&bytes[..end]);
+    out.extend_from_slice(entry);
+    out.extend_from_slice(&bytes[end..]);
+    let count = u16::from_be_bytes([out[count_offset], out[count_offset + 1]]);
+    write_u2(&mut out, count_offset, count.saturating_add(1));
+    out
+}
+
 // ---------------------------------------------------------------- modified UTF-8
 
 /// Encodes a Rust string as JVM "modified UTF-8": NUL is `C0 80`, and supplementary
@@ -1273,10 +2844,6 @@ fn write_u4(bytes: &mut [u8], at: usize, value: u32) {
     bytes[at..at + 4].copy_from_slice(&value.to_be_bytes());
 }
 
-fn add_u16(base: usize, delta: usize) -> Result<u16, TransformError> {
-    u16::try_from(base + delta).map_err(|_| rejected(format!("offset {} does not fit u2", base + delta)))
-}
-
 // ---------------------------------------------------------------- method references
 
 /// A symbolic method reference: internal class name, method name, descriptor.
@@ -1456,6 +3023,97 @@ fn method_return_slots(desc: &str) -> Option<u16> {
         return None;
     }
     field_slots(ret)
+}
+
+/// Every parameter type of a method descriptor, in order.
+fn method_args(desc: &str) -> Vec<&str> {
+    let bytes = desc.as_bytes();
+    let mut out = Vec::new();
+    let mut at = 1usize;
+    while let Some(&first) = bytes.get(at) {
+        if first == b')' {
+            break;
+        }
+        let start = at;
+        if !parse_field_type(bytes, &mut at) {
+            break;
+        }
+        out.push(&desc[start..at]);
+    }
+    out
+}
+
+/// Return type of a method descriptor (`V` included).
+fn return_type(desc: &str) -> &str {
+    desc.rfind(')').map(|close| &desc[close + 1..]).unwrap_or("V")
+}
+
+/// `iload`/`lload`/... for one value type.
+fn load_opcode(ty: &str) -> Option<u8> {
+    Some(match ty.as_bytes().first()? {
+        b'J' => 0x16,
+        b'D' => 0x18,
+        b'F' => 0x17,
+        b'L' | b'[' => 0x19,
+        b'I' | b'B' | b'C' | b'S' | b'Z' => 0x15,
+        _ => return None,
+    })
+}
+
+/// `istore`/`lstore`/... for one value type.
+fn store_opcode(ty: &str) -> Option<u8> {
+    Some(match ty.as_bytes().first()? {
+        b'J' => 0x37,
+        b'D' => 0x39,
+        b'F' => 0x38,
+        b'L' | b'[' => 0x3A,
+        b'I' | b'B' | b'C' | b'S' | b'Z' => 0x36,
+        _ => return None,
+    })
+}
+
+/// The `*return` opcode for a return type (`V` maps to `return`).
+fn return_opcode(ty: &str) -> Option<u8> {
+    Some(match ty.as_bytes().first()? {
+        b'V' => 0xB1,
+        b'J' => 0xAD,
+        b'D' => 0xAF,
+        b'F' => 0xAE,
+        b'L' | b'[' => 0xB0,
+        _ => 0xAC,
+    })
+}
+
+/// One instruction pushing the zero/null default of a type; none for `void`.
+fn default_value_opcode(ty: &str) -> Option<u8> {
+    Some(match ty.as_bytes().first()? {
+        b'V' => return None,
+        b'J' => 0x09, // lconst_0
+        b'F' => 0x0B, // fconst_0
+        b'D' => 0x0E, // dconst_0
+        b'L' | b'[' => 0x01, // aconst_null
+        _ => 0x03,    // iconst_0
+    })
+}
+
+fn push_load(out: &mut Vec<u8>, ty: &str, slot: u16) -> Result<(), TransformError> {
+    let opcode = load_opcode(ty)
+        .ok_or_else(|| rejected(format!("cannot load a value of type {ty:?}")))?;
+    let index = u8::try_from(slot)
+        .map_err(|_| rejected(format!("local slot {slot} needs the wide form (not supported)")))?;
+    out.push(opcode);
+    out.push(index);
+    Ok(())
+}
+
+fn push_store(out: &mut Vec<u8>, ty: &str, slot: u16) -> Result<(), TransformError> {
+    let opcode = store_opcode(ty)
+        .ok_or_else(|| rejected(format!("cannot store a value of type {ty:?}")))?;
+    let index = u8::try_from(slot)
+        .map_err(|_| rejected(format!("local slot {slot} needs the wide form (not supported)")))?;
+    out.push(opcode);
+    out.push(index);
+    Ok(())
 }
 
 // ---------------------------------------------------------------- code attribute
@@ -2419,6 +4077,17 @@ pub const MAX_PATCHES_PER_METHOD: usize = 32;
 /// Maximum number of bytes one method body may grow by across insertions.
 pub const MAX_INSERT_BYTES: usize = 4096;
 
+/// One straight-line sequence spliced before an instruction.
+#[derive(Debug, Clone)]
+struct Insertion {
+    at: usize,
+    code: Vec<u8>,
+    /// Operand-stack slots already present at `at` that the code may consume.
+    stack_floor: u16,
+    /// Whether the code may park values in freshly allocated locals (ModifyArg).
+    allow_fresh_locals: bool,
+}
+
 /// One method body being edited, with caps tracked across edits.
 ///
 /// Every operation re-parses the current bytes, applies one edit, re-encodes the
@@ -2606,15 +4275,115 @@ impl MethodPatcher {
         frame_offset: u32,
         inserted: &[u8],
     ) -> Result<(), TransformError> {
-        if self.patches >= MAX_PATCHES_PER_METHOD {
+        self.insert_checked(
+            vec![Insertion {
+                at: frame_offset as usize,
+                code: inserted.to_vec(),
+                stack_floor: 0,
+                allow_fresh_locals: false,
+            }],
+            &[],
+            None,
+            true,
+        )
+    }
+
+    /// Inserts straight-line code before the instruction at `at`, at any instruction
+    /// boundary - not only an existing `StackMapTable` frame.
+    ///
+    /// `stack_floor` is the number of operand-stack slots already present at `at`
+    /// that the code may consume: height accounting starts there and the code must
+    /// end at the same height. It may not write the method's existing locals and may
+    /// only read argument slots; every other requirement of
+    /// [`insert_before_frame`](Self::insert_before_frame) applies, and no new frame
+    /// is emitted (the insertion is straight-line).
+    pub fn insert_code(
+        &mut self,
+        at: u32,
+        inserted: &[u8],
+        stack_floor: u16,
+    ) -> Result<(), TransformError> {
+        self.insert_checked(
+            vec![Insertion {
+                at: at as usize,
+                code: inserted.to_vec(),
+                stack_floor,
+                allow_fresh_locals: false,
+            }],
+            &[],
+            None,
+            false,
+        )
+    }
+
+    /// Inserts several independent straight-line sequences in one pass, each before
+    /// the instruction at its offset.
+    ///
+    /// Offsets must be distinct instruction starts inside the body; each sequence
+    /// satisfies the rules of [`insert_code`](Self::insert_code) with its own
+    /// `stack_floor`. Branches, switches, exception ranges, line numbers, local
+    /// variable ranges and frames are remapped once around all insertions.
+    pub fn insert_many(
+        &mut self,
+        insertions: &[(u32, Vec<u8>, u16)],
+    ) -> Result<(), TransformError> {
+        let mut prepared: Vec<Insertion> = insertions
+            .iter()
+            .map(|(at, code, floor)| Insertion {
+                at: *at as usize,
+                code: code.clone(),
+                stack_floor: *floor,
+                allow_fresh_locals: false,
+            })
+            .collect();
+        prepared.sort_by_key(|insertion| insertion.at);
+        self.insert_checked(prepared, &[], None, false)
+    }
+
+    /// Puts one sequence at the head of the method with a new full frame at
+    /// `frame_at` (an offset inside `code`), so a branch inside the inserted code has
+    /// a target. `stack_map_name` is the constant-pool index of the `StackMapTable`
+    /// Utf8 entry, used only when the method has no stack map yet.
+    fn insert_cancellable_head(
+        &mut self,
+        code: &[u8],
+        frame_at: usize,
+        frame: FrameKind,
+        stack_map_name: u16,
+    ) -> Result<(), TransformError> {
+        self.insert_checked(
+            vec![Insertion {
+                at: 0,
+                code: code.to_vec(),
+                stack_floor: 0,
+                allow_fresh_locals: false,
+            }],
+            &[(frame_at, frame)],
+            Some(stack_map_name),
+            false,
+        )
+    }
+
+    fn insert_checked(
+        &mut self,
+        mut insertions: Vec<Insertion>,
+        extra_frames: &[(usize, FrameKind)],
+        stack_map_name: Option<u16>,
+        require_frame: bool,
+    ) -> Result<(), TransformError> {
+        if self.patches.saturating_add(insertions.len()) > MAX_PATCHES_PER_METHOD {
             return Err(TransformError::TooManyPatches {
                 limit: MAX_PATCHES_PER_METHOD,
             });
         }
-        if inserted.is_empty() {
+        if insertions.is_empty() {
+            return Err(rejected("no insertion was requested"));
+        }
+        if insertions.iter().any(|insertion| insertion.code.is_empty()) {
             return Err(rejected("inserted code is empty"));
         }
-        let total = self.inserted_bytes.saturating_add(inserted.len());
+        let added_total: usize = insertions.iter().map(|insertion| insertion.code.len()).sum();
+        let total = self.inserted_bytes.saturating_add(added_total);
         if total > MAX_INSERT_BYTES {
             return Err(TransformError::InsertTooLarge {
                 len: total,
@@ -2624,88 +4393,158 @@ impl MethodPatcher {
         let body = load_body(&self.bytes, &self.method)?;
         let mut code = body.code;
         let pool = &body.class.pool;
-        let at = frame_offset as usize;
-        if at >= code.code.len() {
-            return Err(rejected(format!(
-                "frame offset {at} is past the method body"
-            )));
+        let code_len = code.code.len();
+
+        // Sorted, distinct, real instruction starts: everything below assumes it.
+        insertions.sort_by_key(|insertion| insertion.at);
+        for pair in insertions.windows(2) {
+            if pair[0].at == pair[1].at {
+                return Err(rejected(format!("two insertions at offset {}", pair[0].at)));
+            }
         }
-        let table_index = code
-            .find_attr(pool, "StackMapTable")
-            .ok_or_else(|| rejected("method has no StackMapTable"))?;
-        let mut table = StackMapTable::parse(&code.attributes[table_index].body)?;
-        let frame_index = table
-            .frames
-            .iter()
-            .position(|frame| frame.offset as usize == at)
-            .ok_or_else(|| {
-                rejected(format!(
-                    "offset {at} is not an existing StackMapTable frame boundary"
-                ))
-            })?;
-        let initial = initial_locals(&body.edit, &self.method);
-        let locals = frame_locals(&table.frames, frame_index, &initial);
-        check_inserted(inserted, pool, &locals)?;
+        let starts: HashSet<u32> = body.insns.iter().map(|insn| insn.offset).collect();
+        for insertion in &insertions {
+            if insertion.at >= code_len {
+                return Err(rejected(format!(
+                    "insertion offset {} is past the method body",
+                    insertion.at
+                )));
+            }
+            if !starts.contains(&(insertion.at as u32)) {
+                return Err(rejected(format!(
+                    "offset {} is not an instruction start",
+                    insertion.at
+                )));
+            }
+        }
+
+        let table = match code.find_attr(pool, "StackMapTable") {
+            Some(index) => Some((index, StackMapTable::parse(&code.attributes[index].body)?)),
+            None => None,
+        };
+        for insertion in &insertions {
+            // The cancellable-head template carries its own forward branch and early
+            // return, generated from the target descriptor rather than config, so the
+            // straight-line checker does not apply to it. Frame insertion, offset
+            // re-encoding and the structural verification below still run.
+            if !extra_frames.is_empty() {
+                break;
+            }
+            let at = insertion.at;
+            let locals = if require_frame {
+                let frames = table
+                    .as_ref()
+                    .map(|(_, table)| table)
+                    .ok_or_else(|| rejected("method has no StackMapTable"))?;
+                let frame_index = frames
+                    .frames
+                    .iter()
+                    .position(|frame| frame.offset as usize == at)
+                    .ok_or_else(|| {
+                        rejected(format!(
+                            "offset {at} is not an existing StackMapTable frame boundary"
+                        ))
+                    })?;
+                frame_locals(&frames.frames, frame_index, &initial_locals(&body.edit, &self.method))
+            } else {
+                initial_locals(&body.edit, &self.method)
+            };
+            check_inserted(
+                &insertion.code,
+                pool,
+                &locals,
+                insertion.stack_floor,
+                insertion.allow_fresh_locals,
+            )?;
+        }
+        if !extra_frames.is_empty() && table.is_none() && stack_map_name.is_none() {
+            return Err(rejected("new frames need a StackMapTable name index"));
+        }
 
         let insns = &body.insns;
-        if insns
-            .iter()
-            .any(|insn| matches!(insn.opcode, 0xAA | 0xAB) && insn.offset as usize >= at)
-        {
+        if insns.iter().any(|insn| {
+            matches!(insn.opcode, 0xAA | 0xAB)
+                && insertions
+                    .iter()
+                    .any(|insertion| insn.offset as usize >= insertion.at)
+        }) {
             return Err(rejected(
                 "insertion before a tableswitch/lookupswitch would change its alignment padding",
             ));
         }
-        let added = inserted.len();
-        let new_len = code.code.len() + added;
+        let new_len = code_len + added_total;
         if new_len > 0xFFFF {
             return Err(rejected("code_length would exceed 65535"));
         }
 
+        // Cumulative shift of an absolute offset. Strictly-before for branch targets,
+        // exception entries and frames (a target exactly at an insertion keeps
+        // pointing at the inserted code); at-or-before for line numbers and local
+        // variable ranges (they describe the instruction that moved).
+        let shift_before = |offset: i64| -> i64 {
+            let mut shifted = offset;
+            for insertion in &insertions {
+                if (insertion.at as i64) < offset {
+                    shifted += insertion.code.len() as i64;
+                }
+            }
+            shifted
+        };
+        let shift_at_or_before = |offset: i64| -> i64 {
+            let mut shifted = offset;
+            for insertion in &insertions {
+                if (insertion.at as i64) <= offset {
+                    shifted += insertion.code.len() as i64;
+                }
+            }
+            shifted
+        };
+
+        // New body: instruction by instruction, splicing each sequence before its
+        // instruction.
         let mut new_code = Vec::with_capacity(new_len);
-        new_code.extend_from_slice(&code.code[..at]);
-        new_code.extend_from_slice(inserted);
-        new_code.extend_from_slice(&code.code[at..]);
+        let mut pending = insertions.iter().peekable();
+        for (index, insn) in insns.iter().enumerate() {
+            let position = insn.offset as usize;
+            while let Some(insertion) = pending.peek() {
+                if insertion.at != position {
+                    break;
+                }
+                new_code.extend_from_slice(&insertion.code);
+                pending.next();
+            }
+            new_code.extend_from_slice(&code.code[position..position + body.lengths[index]]);
+        }
 
         for insn in insns {
             let position = insn.offset as usize;
-            let new_position = if position >= at {
-                position + added
-            } else {
-                position
-            };
+            let new_position = shift_at_or_before(position as i64) as usize;
             match &insn.operand {
                 Operand::S2(delta) if is_branch_opcode(insn.opcode) => {
                     let target = position as i64 + *delta as i64;
-                    let new_target = remap_target(target, at, added)?;
+                    let new_target = shift_before(target);
                     let new_delta = i16::try_from(new_target - new_position as i64)
                         .map_err(|_| rejected("branch offset overflows i16"))?;
                     write_u2(&mut new_code, new_position + 1, new_delta as u16);
                 }
                 Operand::S4(delta) => {
                     let target = position as i64 + *delta as i64;
-                    let new_target = remap_target(target, at, added)?;
+                    let new_target = shift_before(target);
                     let new_delta = i32::try_from(new_target - new_position as i64)
                         .map_err(|_| rejected("branch offset overflows i32"))?;
                     write_u4(&mut new_code, new_position + 1, new_delta as u32);
                 }
                 Operand::TableSwitch { .. } | Operand::LookupSwitch { .. } => {
-                    rewrite_switch(&mut new_code, insn, at, added)?;
+                    rewrite_switch_at(&mut new_code, insn, new_position, &shift_before)?;
                 }
                 _ => {}
             }
         }
 
         for entry in &mut code.exceptions {
-            if entry.start_pc as usize > at {
-                entry.start_pc = add_u16(entry.start_pc as usize, added)?;
-            }
-            if entry.end_pc as usize > at {
-                entry.end_pc = add_u16(entry.end_pc as usize, added)?;
-            }
-            if entry.handler_pc as usize > at {
-                entry.handler_pc = add_u16(entry.handler_pc as usize, added)?;
-            }
+            entry.start_pc = remap_u16(entry.start_pc, &shift_before)?;
+            entry.end_pc = remap_u16(entry.end_pc, &shift_before)?;
+            entry.handler_pc = remap_u16(entry.handler_pc, &shift_before)?;
         }
 
         if let Some(index) = code.find_attr(pool, "LineNumberTable") {
@@ -2713,10 +4552,8 @@ impl MethodPatcher {
             let count = read_u2(&numbers, 0)? as usize;
             for entry in 0..count {
                 let at_entry = 2 + entry * 4;
-                let start = read_u2(&numbers, at_entry)? as usize;
-                if start >= at {
-                    write_u2(&mut numbers, at_entry, add_u16(start, added)?);
-                }
+                let start = read_u2(&numbers, at_entry)?;
+                write_u2(&mut numbers, at_entry, remap_u16(start, &shift_at_or_before)?);
             }
             code.attributes[index].body = numbers;
         }
@@ -2728,25 +4565,56 @@ impl MethodPatcher {
                     let at_entry = 2 + entry * 10;
                     let start = read_u2(&variables, at_entry)? as usize;
                     let length = read_u2(&variables, at_entry + 2)? as usize;
-                    if start >= at {
-                        write_u2(&mut variables, at_entry, add_u16(start, added)?);
-                    } else if at < start + length {
-                        return Err(rejected(
-                            "insertion inside a local variable range would split it",
-                        ));
+                    for insertion in &insertions {
+                        if start < insertion.at && insertion.at < start + length {
+                            return Err(rejected(
+                                "insertion inside a local variable range would split it",
+                            ));
+                        }
                     }
+                    let shifted = shift_at_or_before(start as i64) as usize;
+                    let shifted = u16::try_from(shifted)
+                        .map_err(|_| rejected("local variable offset does not fit u2"))?;
+                    write_u2(&mut variables, at_entry, shifted);
                 }
                 code.attributes[index].body = variables;
             }
         }
 
-        for frame in &mut table.frames {
-            if frame.offset as usize > at {
-                frame.offset = u32::try_from(frame.offset as usize + added)
-                    .map_err(|_| rejected("frame offset does not fit u4"))?;
+        if let Some((table_index, mut map)) = table {
+            for frame in &mut map.frames {
+                frame.offset = remap_u32(frame.offset, &shift_before)?;
             }
+            for (relative, kind) in extra_frames {
+                let offset = (insertions[0].at + relative) as u32;
+                let position = map
+                    .frames
+                    .iter()
+                    .position(|frame| frame.offset > offset)
+                    .unwrap_or(map.frames.len());
+                map.frames.insert(
+                    position,
+                    Frame {
+                        offset,
+                        kind: kind.clone(),
+                    },
+                );
+            }
+            code.attributes[table_index].body = map.encode()?;
+        } else if !extra_frames.is_empty() {
+            let mut map = StackMapTable { frames: Vec::new() };
+            for (relative, kind) in extra_frames {
+                map.frames.push(Frame {
+                    offset: *relative as u32,
+                    kind: kind.clone(),
+                });
+            }
+            map.frames.sort_by_key(|frame| frame.offset);
+            code.attributes.push(RawCodeAttribute {
+                name_index: stack_map_name.expect("checked above"),
+                body: map.encode()?,
+            });
         }
-        code.attributes[table_index].body = table.encode()?;
         code.code = new_code;
         let (stack, locals_needed) = analyze(&code, pool)?;
         code.max_stack = code.max_stack.max(stack);
@@ -2754,8 +4622,8 @@ impl MethodPatcher {
         let out = splice_code(&self.bytes, &body.edit, &code)?;
         verify_body(&out, &self.method)?;
         self.bytes = out;
-        self.patches += 1;
-        self.inserted_bytes += added;
+        self.patches += insertions.len();
+        self.inserted_bytes += added_total;
         Ok(())
     }
 
@@ -2875,6 +4743,210 @@ impl MethodPatcher {
         self.patches += sites.len();
         Ok(())
     }
+
+    /// Rewrites one INVOKE (virtual/special/static), FIELD get/put site to a
+    /// `invokestatic` of `to`.
+    ///
+    /// The stack shape must be identical: `to`'s parameter slots equal what the site
+    /// pops (receiver included) and its return slots equal what the site pushes. The
+    /// opcode and the constant-pool operand are rewritten in place, so no offset
+    /// moves. `new` is refused: the JVM requires the uninitialized object to be
+    /// initialized by its `<init>` call, which a factory cannot satisfy.
+    pub fn redirect_member(&mut self, at_offset: u32, to: &MethodRef) -> Result<(), TransformError> {
+        if self.patches >= MAX_PATCHES_PER_METHOD {
+            return Err(TransformError::TooManyPatches {
+                limit: MAX_PATCHES_PER_METHOD,
+            });
+        }
+        let body = load_body(&self.bytes, &self.method)?;
+        let pool = &body.class.pool;
+        let insn = body
+            .insns
+            .iter()
+            .find(|insn| insn.offset == at_offset)
+            .ok_or_else(|| rejected(format!("no instruction starts at offset {at_offset}")))?;
+        if insn.opcode == 0xBB {
+            return Err(rejected(
+                "redirect at new is not supported: the JVM requires the uninitialized object to be initialized by <init>",
+            ));
+        }
+        if !matches!(insn.opcode, 0xB2..=0xB8) {
+            return Err(rejected(format!(
+                "{} is not a redirectable member access",
+                insn.mnemonic
+            )));
+        }
+        let old_effect = stack_effect(insn, pool)
+            .ok_or_else(|| rejected(format!("unknown stack effect for {}", insn.mnemonic)))?;
+        let new_effect = StackEffect {
+            pop: method_param_slots(&to.descriptor).ok_or_else(|| {
+                rejected(format!("invalid callback descriptor {:?}", to.descriptor))
+            })?,
+            push: method_return_slots(&to.descriptor).ok_or_else(|| {
+                rejected(format!("invalid callback descriptor {:?}", to.descriptor))
+            })?,
+        };
+        if old_effect != new_effect {
+            return Err(rejected(format!(
+                "stack shape differs: {} pops {} pushes {}, callback pops {} pushes {}",
+                insn.mnemonic, old_effect.pop, old_effect.push, new_effect.pop, new_effect.push
+            )));
+        }
+        let raw = RawPool::parse(&self.bytes)?;
+        let mut builder = PoolBuilder::new(pool, raw.count);
+        let class_index = builder.class(&to.class)?;
+        let nat = builder.name_and_type(&to.name, &to.descriptor)?;
+        let target = builder.method_ref(class_index, nat, false)?;
+        let entries = builder.into_entries();
+        let mut out = append_pool(&self.bytes, &entries)?;
+
+        let patched = load_body(&out, &self.method)?;
+        let position = patched
+            .insns
+            .iter()
+            .position(|insn| insn.offset == at_offset)
+            .ok_or_else(|| malformed("instruction vanished during redirect"))?;
+        if patched.lengths[position] != 3 {
+            return Err(rejected(
+                "redirect needs a three-byte instruction (invoke/field/new)",
+            ));
+        }
+        let mut code = patched.code;
+        code.code[at_offset as usize] = 0xB8; // invokestatic
+        write_u2(&mut code.code, at_offset as usize + 1, target);
+        let (stack, locals) = analyze(&code, &patched.class.pool)?;
+        code.max_stack = code.max_stack.max(stack);
+        code.max_locals = code.max_locals.max(locals);
+        out = splice_code(&out, &patched.edit, &code)?;
+        verify_body(&out, &self.method)?;
+        self.bytes = out;
+        self.patches += 1;
+        Ok(())
+    }
+
+    /// Replaces one argument of the invoke at `at` with `callback(arg)`: arguments
+    /// pushed above it are parked in fresh locals, the callback replaces it, then they
+    /// are reloaded. `callback_index` must name a `(<arg>)<arg>` method in the pool.
+    pub fn modify_argument(
+        &mut self,
+        at: u32,
+        arg_index: usize,
+        callback_index: u16,
+    ) -> Result<(), TransformError> {
+        let body = load_body(&self.bytes, &self.method)?;
+        let pool = &body.class.pool;
+        let insn = body
+            .insns
+            .iter()
+            .find(|insn| insn.offset == at)
+            .ok_or_else(|| rejected(format!("no instruction starts at offset {at}")))?;
+        let descriptor = invoke_descriptor(insn, pool)
+            .ok_or_else(|| rejected("modify-arg needs an invoke with a resolvable descriptor"))?
+            .to_string();
+        let args = method_args(&descriptor);
+        let arg = *args.get(arg_index).ok_or_else(|| {
+            rejected(format!("argument {arg_index} does not exist in {descriptor}"))
+        })?;
+        let expected = format!("({arg}){arg}");
+        let actual = pool
+            .member_ref(callback_index)
+            .map(|(_, _, descriptor, _)| descriptor.to_string());
+        if actual.as_deref() != Some(expected.as_str()) {
+            return Err(rejected(format!(
+                "callback descriptor {actual:?} does not match the argument type {expected}"
+            )));
+        }
+        let mut code = Vec::new();
+        let mut fresh = body.code.max_locals;
+        let mut stored: Vec<(&str, u16)> = Vec::new();
+        for ty in args[arg_index + 1..].iter().rev() {
+            push_store(&mut code, ty, fresh)?;
+            stored.push((ty, fresh));
+            fresh = fresh
+                .checked_add(field_slots(ty).unwrap_or(1))
+                .ok_or_else(|| rejected("fresh local slots overflow"))?;
+        }
+        code.push(0xB8);
+        code.extend_from_slice(&callback_index.to_be_bytes());
+        for (ty, slot) in stored.iter().rev() {
+            push_load(&mut code, ty, *slot)?;
+        }
+        let floor = method_param_slots(&descriptor).unwrap_or(0)
+            + if matches!(insn.opcode, 0xB8 | 0xBA) {
+                0
+            } else {
+                1
+            };
+        self.insert_checked(
+            vec![Insertion {
+                at: at as usize,
+                code,
+                stack_floor: floor,
+                allow_fresh_locals: true,
+            }],
+            &[],
+            None,
+            false,
+        )
+    }
+
+    /// Replaces the whole method body with `[load args][invokestatic callback]
+    /// [return]`, dropping the original code, exception table and stack map.
+    ///
+    /// `callback_index` must name a method whose descriptor matches the target's
+    /// arguments and return type (`this` included only when `takes_receiver`). Must be
+    /// the first edit on the patcher; the result is re-parsed and re-verified.
+    pub fn overwrite_with_callback(
+        &mut self,
+        callback_index: u16,
+        takes_receiver: bool,
+    ) -> Result<(), TransformError> {
+        if self.patches > 0 {
+            return Err(rejected("overwrite must be the first edit of a method"));
+        }
+        let body = load_body(&self.bytes, &self.method)?;
+        let pool = &body.class.pool;
+        let instance = body.edit.access_flags & ojbs_decomp::classfile::ACC_STATIC == 0;
+        if takes_receiver && !instance {
+            return Err(rejected("a static method has no receiver"));
+        }
+        let mut code = Vec::new();
+        let mut slot = 0u16;
+        if instance {
+            if takes_receiver {
+                push_load(&mut code, &format!("L{};", body.class.internal_name()), 0)?;
+            }
+            slot = 1;
+        }
+        for arg in method_args(&self.method.descriptor) {
+            push_load(&mut code, arg, slot)?;
+            slot = slot
+                .checked_add(field_slots(arg).unwrap_or(1))
+                .ok_or_else(|| rejected("argument slots overflow"))?;
+        }
+        code.push(0xB8);
+        code.extend_from_slice(&callback_index.to_be_bytes());
+        let ret = return_type(&self.method.descriptor);
+        code.push(
+            return_opcode(ret)
+                .ok_or_else(|| rejected(format!("unsupported return type {ret:?}")))?,
+        );
+        let mut replacement = CodeAttribute {
+            max_stack: 0,
+            max_locals: 0,
+            code,
+            exceptions: Vec::new(),
+            attributes: Vec::new(),
+        };
+        let (stack, locals) = analyze(&replacement, pool)?;
+        replacement.max_stack = stack;
+        replacement.max_locals = locals.max(slot);
+        let out = splice_code(&self.bytes, &body.edit, &replacement)?;
+        verify_body(&out, &self.method)?;
+        self.bytes = out;
+        self.patches += 1;
+        Ok(())
+    }
 }
 
 /// One-shot form of [`MethodPatcher::replace_instruction`].
@@ -2913,30 +4985,30 @@ pub fn insert_before_frame(
     Ok(patcher.finish())
 }
 
-fn remap_target(target: i64, at: usize, added: usize) -> Result<i64, TransformError> {
-    if target < 0 {
-        return Err(rejected(format!("branch target {target} is negative")));
-    }
-    let target = target as usize;
-    let remapped = if target > at { target + added } else { target };
-    Ok(remapped as i64)
+fn remap_u16(value: u16, shift: &dyn Fn(i64) -> i64) -> Result<u16, TransformError> {
+    u16::try_from(shift(value as i64))
+        .map_err(|_| rejected(format!("offset {value} does not fit u2")))
 }
 
-/// Rewrites a switch's default and case offsets. The switch itself never moves
-/// (insertion before one is rejected), so its padding is unchanged.
-fn rewrite_switch(
+fn remap_u32(value: u32, shift: &dyn Fn(i64) -> i64) -> Result<u32, TransformError> {
+    u32::try_from(shift(value as i64))
+        .map_err(|_| rejected(format!("offset {value} does not fit u4")))
+}
+
+/// Rewrites a switch's default and case offsets after an insertion moved it.
+fn rewrite_switch_at(
     code: &mut [u8],
     insn: &Insn,
-    at: usize,
-    added: usize,
+    new_position: usize,
+    shift: &dyn Fn(i64) -> i64,
 ) -> Result<(), TransformError> {
     let position = insn.offset as usize;
-    let pad = (4 - ((position + 1) % 4)) % 4;
-    let base = position + 1 + pad;
+    let pad = (4 - ((new_position + 1) % 4)) % 4;
+    let base = new_position + 1 + pad;
     let rewrite = |delta: i32| -> Result<i32, TransformError> {
         let target = position as i64 + delta as i64;
-        let new_target = remap_target(target, at, added)?;
-        i32::try_from(new_target - position as i64)
+        let new_target = shift(target);
+        i32::try_from(new_target - new_position as i64)
             .map_err(|_| rejected("switch offset overflows i32"))
     };
     match &insn.operand {
@@ -3022,11 +5094,18 @@ fn usable_slots(locals: &[VerificationType]) -> Vec<bool> {
     out
 }
 
-/// Validates code that will run before a frame boundary.
+/// Validates code that will run at an insertion point.
+///
+/// `stack_floor` is the number of slots already on the operand stack that the code
+/// may consume; the code must end at the same height. `allow_fresh_locals` permits
+/// parking values in slots at or beyond `locals.len()` as long as they are written
+/// before they are read (ModifyArg's shuffle).
 fn check_inserted(
     inserted: &[u8],
     pool: &ConstantPool,
     locals: &[VerificationType],
+    stack_floor: u16,
+    allow_fresh_locals: bool,
 ) -> Result<(), TransformError> {
     let usable = usable_slots(locals);
     let insns = bytecode::decode(inserted)
@@ -3034,7 +5113,8 @@ fn check_inserted(
     if insns.is_empty() {
         return Err(rejected("inserted code is empty"));
     }
-    let mut height = 0u16;
+    let mut written: HashSet<u16> = HashSet::new();
+    let mut height = stack_floor;
     for insn in &insns {
         if is_control_flow(insn) {
             return Err(rejected(format!(
@@ -3053,22 +5133,29 @@ fn check_inserted(
         }
         height = height - effect.pop + effect.push;
         if let Some((index, slots)) = local_access(insn) {
+            let range = index..index.saturating_add(slots);
             if local_write(insn) {
-                return Err(rejected(format!("inserted code writes local {index}")));
+                if !allow_fresh_locals || range.clone().any(|slot| (slot as usize) < usable.len()) {
+                    return Err(rejected(format!("inserted code writes local {index}")));
+                }
+                written.extend(range);
+                continue;
             }
-            for slot in index..index.saturating_add(slots) {
-                if !usable.get(slot as usize).copied().unwrap_or(false) {
+            for slot in range {
+                let defined = usable.get(slot as usize).copied().unwrap_or(false)
+                    || written.contains(&slot);
+                if !defined {
                     return Err(rejected(format!(
-                        "inserted code reads local {slot}, which the frame does not define"
+                        "inserted code reads local {slot}, which is not defined"
                     )));
                 }
             }
         }
         validate_operand(insn, pool)?;
     }
-    if height != 0 {
+    if height != stack_floor {
         return Err(rejected(format!(
-            "inserted code leaves {height} extra stack slot(s)"
+            "inserted code leaves {height} stack slot(s), expected {stack_floor}"
         )));
     }
     Ok(())
@@ -3437,7 +5524,11 @@ fn has_dynamic_constants(class: &ClassFile, count: u16) -> bool {
 /// - `noop` - identity rule;
 /// - `string:<from>=><to>` - exact String constant replacement;
 /// - `redirect:<class>#<method><desc>=<class>#<method><desc>` - retarget invocations
-///   inside one class (see [`RedirectRule`]).
+///   inside one class (see [`RedirectRule`]);
+/// - `mixin:<class>#<method><desc>:<point>:<callback>[:<options>]` - one declarative
+///   method edit (see [`MixinRule`] and the module docs);
+/// - `member=<class>#field|method|interface:...` - one schema addition (see
+///   [`MemberRule`]).
 ///
 /// Entries are applied in the order written. Unknown or malformed specs are an error; the
 /// caller logs it once and runs without transforms.
@@ -3491,6 +5582,10 @@ pub fn build_registry(specs: &[String]) -> Result<RuleRegistry, TransformError> 
                 });
             }
             Box::new(RedirectRule::new(from, to))
+        } else if let Some(mixin) = spec.strip_prefix("mixin=") {
+            Box::new(MixinRule::parse(mixin)?)
+        } else if let Some(member) = spec.strip_prefix("member=") {
+            Box::new(MemberRule::parse(member)?)
         } else {
             return Err(TransformError::UnknownRule {
                 name: spec.to_string(),
@@ -4677,5 +6772,656 @@ mod tests {
         assert!(MethodRef::parse("a/b/C#m(").is_err());
         assert!(MethodRef::parse("a/b/C#m([)V").is_err());
         assert!(MethodRef::parse("a/b/C#m()Q").is_err());
+    }
+
+    // ------------------------------------------------------------ injection points
+
+    /// Pool laid out by hand so every index in the matcher tests is explicit:
+    /// 1 Utf8 ave, 2 Class, 3 Utf8 a, 4 Utf8 (I)V, 5 NameAndType, 6 Methodref,
+    /// 7 Utf8 x, 8 Utf8 I, 9 NameAndType, 10 Fieldref, 11 Utf8 java/lang/StringBuilder,
+    /// 12 Class, 13 Utf8 hello, 14 String, 15 Integer 7.
+    fn matching_pool() -> ConstantPool {
+        let entries = [
+            CpEntry::Utf8("ave".to_string()),
+            CpEntry::Class(1),
+            CpEntry::Utf8("a".to_string()),
+            CpEntry::Utf8("(I)V".to_string()),
+            CpEntry::NameAndType(3, 4),
+            CpEntry::MethodRef(2, 5),
+            CpEntry::Utf8("x".to_string()),
+            CpEntry::Utf8("I".to_string()),
+            CpEntry::NameAndType(7, 8),
+            CpEntry::FieldRef(2, 9),
+            CpEntry::Utf8("java/lang/StringBuilder".to_string()),
+            CpEntry::Class(11),
+            CpEntry::Utf8("hello".to_string()),
+            CpEntry::String(13),
+            CpEntry::Integer(7),
+        ];
+        let mut pool = ConstantPool::default();
+        for entry in entries {
+            pool.push(entry).expect("pool slot");
+        }
+        pool
+    }
+
+    /// invokestatic ave.a(I)V; getfield ave.x:I; putstatic ave.x:I; new StringBuilder;
+    /// ldc "hello"; ldc 7; iconst_3; return.
+    fn matching_code() -> Vec<u8> {
+        vec![
+            0xB8, 0x00, 0x06, // 0: invokestatic #6
+            0xB4, 0x00, 0x0A, // 3: getfield #10
+            0xB3, 0x00, 0x0A, // 6: putstatic #10
+            0xBB, 0x00, 0x0C, // 9: new #12
+            0x12, 0x0E, // 12: ldc #14 (String "hello")
+            0x12, 0x0F, // 14: ldc #15 (Integer 7)
+            0x06, // 16: iconst_3
+            0xB1, // 17: return
+        ]
+    }
+
+    fn matching_insns() -> Vec<Insn> {
+        bytecode::decode(&matching_code()).expect("synthetic code decodes")
+    }
+
+    fn member(class: &str, name: &str, descriptor: &str) -> MemberRef {
+        MemberRef::new(class, name, descriptor).expect("member ref")
+    }
+
+    #[test]
+    fn injection_point_matches_invoke_field_new_and_constants() {
+        let pool = matching_pool();
+        let insns = matching_insns();
+        let invoke = InjectionPoint::Invoke {
+            target: member("ave", "a", "(I)V"),
+            ordinal: None,
+        };
+        assert_eq!(invoke.match_offsets(&insns, &pool, "t").expect("match"), vec![0]);
+
+        let field = InjectionPoint::Field {
+            target: member("ave", "x", "I"),
+            access: FieldAccess::Any,
+            ordinal: None,
+        };
+        assert_eq!(field.match_offsets(&insns, &pool, "t").expect("match"), vec![3, 6]);
+        let get = InjectionPoint::Field {
+            target: member("ave", "x", "I"),
+            access: FieldAccess::Get,
+            ordinal: None,
+        };
+        assert_eq!(get.match_offsets(&insns, &pool, "t").expect("match"), vec![3]);
+        let put = InjectionPoint::Field {
+            target: member("ave", "x", "I"),
+            access: FieldAccess::Put,
+            ordinal: None,
+        };
+        assert_eq!(put.match_offsets(&insns, &pool, "t").expect("match"), vec![6]);
+        let second = InjectionPoint::Field {
+            target: member("ave", "x", "I"),
+            access: FieldAccess::Any,
+            ordinal: Some(1),
+        };
+        assert_eq!(second.match_offsets(&insns, &pool, "t").expect("match"), vec![6]);
+
+        let new = InjectionPoint::New {
+            ty: "java/lang/StringBuilder".to_string(),
+            ordinal: None,
+        };
+        assert_eq!(new.match_offsets(&insns, &pool, "t").expect("match"), vec![9]);
+
+        let string = InjectionPoint::Constant {
+            value: ConstantValue::String("hello".to_string()),
+            ordinal: None,
+        };
+        assert_eq!(string.match_offsets(&insns, &pool, "t").expect("match"), vec![12]);
+        let integer = InjectionPoint::Constant {
+            value: ConstantValue::Int(7),
+            ordinal: None,
+        };
+        assert_eq!(integer.match_offsets(&insns, &pool, "t").expect("match"), vec![14]);
+        let small = InjectionPoint::Constant {
+            value: ConstantValue::Int(3),
+            ordinal: None,
+        };
+        assert_eq!(small.match_offsets(&insns, &pool, "t").expect("match"), vec![16]);
+
+        // Owner filter, name filter and ordinal all narrow the same walk.
+        let other_owner = InjectionPoint::Invoke {
+            target: member("java/lang/String", "a", "(I)V"),
+            ordinal: None,
+        };
+        assert!(other_owner.match_offsets(&insns, &pool, "t").expect("match").is_empty());
+        let no_ordinal = InjectionPoint::Invoke {
+            target: member("ave", "a", "(I)V"),
+            ordinal: Some(1),
+        };
+        assert!(no_ordinal.match_offsets(&insns, &pool, "t").expect("match").is_empty());
+    }
+
+    #[test]
+    fn injection_point_matches_head_tail_and_returns() {
+        let pool = matching_pool();
+        let insns = matching_insns();
+        assert_eq!(
+            InjectionPoint::Head.match_offsets(&insns, &pool, "t").expect("head"),
+            vec![0]
+        );
+        assert_eq!(
+            InjectionPoint::Tail.match_offsets(&insns, &pool, "t").expect("tail"),
+            vec![17]
+        );
+        assert_eq!(
+            InjectionPoint::Return { ordinal: None }
+                .match_offsets(&insns, &pool, "t")
+                .expect("returns"),
+            vec![17]
+        );
+
+        // A real method with several returns: the ordinal picks the n-th.
+        let bytes = boot_class();
+        let all = InjectionPoint::Return { ordinal: None }
+            .match_offsets(
+                &instructions(&bytes, "onFrame", ON_FRAME),
+                &ClassFile::parse(&bytes).expect("class").pool,
+                "t",
+            )
+            .expect("returns");
+        assert!(all.len() > 1, "the fixture returns more than once");
+        for (index, offset) in all.iter().enumerate() {
+            let one = InjectionPoint::Return { ordinal: Some(index) }
+                .match_offsets(
+                    &instructions(&bytes, "onFrame", ON_FRAME),
+                    &ClassFile::parse(&bytes).expect("class").pool,
+                    "t",
+                )
+                .expect("return ordinal");
+            assert_eq!(one, vec![*offset]);
+        }
+    }
+
+    #[test]
+    fn injection_point_scan_is_bounded() {
+        let insns: Vec<Insn> = (0..=MAX_INSN_SCAN as u32)
+            .map(|offset| Insn {
+                offset,
+                opcode: 0x00,
+                mnemonic: "nop",
+                operand: Operand::None,
+            })
+            .collect();
+        assert!(matches!(
+            InjectionPoint::Head.match_offsets(&insns, &matching_pool(), "bounded"),
+            Err(TransformError::RuleFailed { .. })
+        ));
+    }
+
+    // ------------------------------------------------------------ mixin rule parsing
+
+    #[test]
+    fn mixin_specs_parse_and_reject_garbage() {
+        for spec in [
+            "ave#h()V:head:OjbsHooks.onFrame",
+            "ave:h:()V:head:OjbsHooks.onFrame",
+            "ave:h:()V:invoke:ave.a(I)V:OjbsHooks.redirect",
+            "ave#h()V:tail:OjbsHooks.onTail",
+            "ave#h()V:return:OjbsHooks.onReturn:mode=return",
+            "ave#h()V:return:2:OjbsHooks.onReturn:mode=return",
+            "ave#h()V:invoke:ave.a(I)V:OjbsHooks.redirect",
+            "ave#h()V:invoke:ave#a(I)V:0:OjbsHooks.redirect",
+            "ave#h()V:field:ave#x:I:get:OjbsHooks.onField:mode=redirect",
+            "ave#h()V:constant:\"hello\":OjbsHooks.onConstant:mode=constant",
+            "ave#h()V:new:java/lang/StringBuilder:OjbsHooks.onCreate",
+            "ave#h()V:head:OjbsHooks.before:this=true",
+            "ave#h()V:head:OjbsHooks.onBeam:cancellable=true",
+        ] {
+            let rule = MixinRule::parse(spec).unwrap_or_else(|error| panic!("{spec}: {error}"));
+            assert!(rule.name().starts_with("mixin:"), "{spec}");
+        }
+        for spec in [
+            "ave#h()V:nope:OjbsHooks.x",                              // unknown point
+            "ave#h()V:head",                                          // no callback
+            "ave#h()V:head:OjbsHooks.x:mode=frobnicate",               // unknown mode
+            "ave#h()V:head:OjbsHooks.x:ordinal=2",                     // head takes no ordinal
+            "ave#h()V:return:OjbsHooks.x:mode=arg",                    // arg needs an index
+            "ave#h()V:head:OjbsHooks.x:cancellable=true:mode=redirect", // cancellable is inject-only
+            "ave#h()V:head:OjbsHooks.x:unknown=1",                     // unknown option
+            "no-hash:head:OjbsHooks.x",                                // bad target
+            "ave#h()V:field:ave#x:not-a-type:OjbsHooks.x",             // bad field descriptor
+        ] {
+            assert!(MixinRule::parse(spec).is_err(), "{spec} should be rejected");
+        }
+        assert!(matches!(
+            build_registry(&["mixin=ave#h()V:head:OjbsHooks.x".to_string()]),
+            Ok(registry) if registry.len() == 1
+        ));
+    }
+
+    fn mixin(spec: &str) -> MixinRule {
+        MixinRule::parse(spec).unwrap_or_else(|error| panic!("parse {spec}: {error}"))
+    }
+
+    /// `(offset, descriptor)` of every invokestatic to `class.name` in one method.
+    fn callback_calls(
+        bytes: &[u8],
+        method: &str,
+        descriptor: &str,
+        class: &str,
+        name: &str,
+    ) -> Vec<(u32, String)> {
+        let parsed = ClassFile::parse(bytes).expect("parse class");
+        let Some(code) = parsed.method(method, descriptor).and_then(|m| m.code.as_ref()) else {
+            return Vec::new();
+        };
+        code.instructions
+            .iter()
+            .filter_map(|insn| {
+                let index = invoke_operand_index(insn)?;
+                let (owner, called, desc, _) = parsed.pool.member_ref(index)?;
+                (owner == class && called == name).then(|| (insn.offset, desc.to_string()))
+            })
+            .collect()
+    }
+
+    /// Instruction index of the first invoke of `target` in a method.
+    fn invoke_position(
+        bytes: &[u8],
+        method: &str,
+        descriptor: &str,
+        target: &MethodRef,
+    ) -> Option<usize> {
+        let parsed = ClassFile::parse(bytes).expect("parse class");
+        let code = parsed.method(method, descriptor)?.code.as_ref()?;
+        code.instructions.iter().position(|insn| {
+            let Some(index) = invoke_operand_index(insn) else {
+                return false;
+            };
+            parsed.pool.member_ref(index)
+                == Some((target.class.as_str(), target.name.as_str(), target.descriptor.as_str(), "method"))
+        })
+    }
+
+    fn first_field_access(
+        bytes: &[u8],
+        method: &str,
+        descriptor: &str,
+    ) -> Option<(u32, MemberRef, FieldAccess)> {
+        let parsed = ClassFile::parse(bytes).expect("parse class");
+        let code = parsed.method(method, descriptor)?.code.as_ref()?;
+        for insn in &code.instructions {
+            if !is_field_op(insn.opcode) {
+                continue;
+            }
+            let index = operand_index(insn)?;
+            let (class, name, desc, _) = parsed.pool.member_ref(index)?;
+            let access = if matches!(insn.opcode, 0xB2 | 0xB4) {
+                FieldAccess::Get
+            } else {
+                FieldAccess::Put
+            };
+            return Some((
+                insn.offset,
+                MemberRef::new(class, name, desc).expect("field ref"),
+                access,
+            ));
+        }
+        None
+    }
+
+    fn first_new(bytes: &[u8]) -> Option<(String, String, String)> {
+        let parsed = ClassFile::parse(bytes).expect("parse class");
+        for method in &parsed.methods {
+            let Some(code) = &method.code else { continue };
+            for insn in &code.instructions {
+                if insn.opcode != 0xBB {
+                    continue;
+                }
+                let ty = parsed.pool.class_name(operand_index(insn)?)?;
+                return Some((method.name.clone(), method.descriptor.clone(), ty.to_string()));
+            }
+        }
+        None
+    }
+
+    fn first_string_constant(bytes: &[u8], wanted: &str) -> Option<(String, String, u32)> {
+        let parsed = ClassFile::parse(bytes).expect("parse class");
+        for method in &parsed.methods {
+            let Some(code) = &method.code else { continue };
+            for insn in &code.instructions {
+                if !matches!(insn.opcode, 0x12 | 0x13) {
+                    continue;
+                }
+                let Some(index) = operand_index(insn) else { continue };
+                if parsed.pool.string_value(index) == Some(wanted) {
+                    return Some((method.name.clone(), method.descriptor.clone(), insn.offset));
+                }
+            }
+        }
+        None
+    }
+
+    // ------------------------------------------------------------ mixin rule modes
+
+    #[test]
+    fn inject_head_inserts_callback_at_entry() {
+        let bytes = boot_class();
+        let method = method_ref(BOOT, "onFrame", ON_FRAME);
+        let rule = mixin(&format!("{BOOT}#onFrame{ON_FRAME}:head:OjbsHooks.beforeFrame"));
+        let out = rule.transform(&bytes).expect("inject");
+        let calls = callback_calls(&out, "onFrame", ON_FRAME, "OjbsHooks", "beforeFrame");
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].1, ON_FRAME, "callback takes the target's arguments");
+        let insns = instructions(&out, "onFrame", ON_FRAME);
+        assert_eq!(insns[0].mnemonic, "aload", "argument load first");
+        assert_eq!(insns[1].mnemonic, "invokestatic");
+        verify_body(&out, &method).expect("still verifies");
+    }
+
+    #[test]
+    fn inject_at_return_hits_every_return() {
+        let bytes = boot_class();
+        let method = method_ref(BOOT, "onFrame", ON_FRAME);
+        let returns = instructions(&bytes, "onFrame", ON_FRAME)
+            .iter()
+            .filter(|insn| is_return_opcode(insn.opcode))
+            .count();
+        assert!(returns > 1);
+        let rule = mixin(&format!("{BOOT}#onFrame{ON_FRAME}:return:OjbsHooks.onReturn"));
+        let out = rule.transform(&bytes).expect("inject");
+        let calls = callback_calls(&out, "onFrame", ON_FRAME, "OjbsHooks", "onReturn");
+        assert_eq!(calls.len(), returns);
+        // Every callback call is immediately followed by the return it guards.
+        let insns = instructions(&out, "onFrame", ON_FRAME);
+        for (offset, _) in &calls {
+            let position = insns.iter().position(|insn| insn.offset == *offset).expect("call");
+            assert!(
+                is_return_opcode(insns[position + 1].opcode),
+                "call at {offset} is followed by a return"
+            );
+        }
+        verify_body(&out, &method).expect("still verifies");
+    }
+
+    #[test]
+    fn inject_cancellable_head_emits_branch_and_frame() {
+        let bytes = boot_class();
+        let descriptor = "(IIIIZ)Z";
+        let method = method_ref(BOOT, "setBeam", descriptor);
+        let before = stack_map_of(&bytes, "setBeam", descriptor).frames.len();
+        let rule = mixin(&format!(
+            "{BOOT}#setBeam{descriptor}:head:OjbsHooks.onBeam:cancellable=true"
+        ));
+        let out = rule.transform(&bytes).expect("inject");
+        let insns = instructions(&out, "setBeam", descriptor);
+        assert!(insns.iter().any(|insn| insn.mnemonic == "ifeq"), "cancel branch");
+        assert!(insns.iter().any(|insn| insn.mnemonic == "ireturn"), "early return");
+        let calls = callback_calls(&out, "setBeam", descriptor, "OjbsHooks", "onBeam");
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].1, "(IIIIZ)Z", "boolean callback over the target args");
+        let after = stack_map_of(&out, "setBeam", descriptor);
+        assert_eq!(after.frames.len(), before + 1, "one frame for the early-exit label");
+        verify_body(&out, &method).expect("still verifies");
+    }
+
+    #[test]
+    fn inject_at_invoke_lands_before_the_call() {
+        let bytes = boot_class();
+        let from = invoke_targets(&bytes, "onFrame", ON_FRAME)
+            .into_iter()
+            .find(|target| target.class == "java/lang/reflect/Method" && target.name == "invoke")
+            .expect("onFrame calls Method.invoke");
+        let rule = mixin(&format!(
+            "{BOOT}#onFrame{ON_FRAME}:invoke:{from}:OjbsHooks.beforeInvoke"
+        ));
+        let out = rule.transform(&bytes).expect("inject");
+        let position = invoke_position(&out, "onFrame", ON_FRAME, &from).expect("call still there");
+        let insns = instructions(&out, "onFrame", ON_FRAME);
+        assert_eq!(insns[position - 1].mnemonic, "invokestatic");
+        let calls = callback_calls(&out, "onFrame", ON_FRAME, "OjbsHooks", "beforeInvoke");
+        assert_eq!(calls.len(), 1);
+        verify_body(&out, &method_ref(BOOT, "onFrame", ON_FRAME)).expect("still verifies");
+    }
+
+    #[test]
+    fn redirect_invoke_point_retargets_the_call() {
+        let bytes = boot_class();
+        let from = invoke_targets(&bytes, "onFrame", ON_FRAME)
+            .into_iter()
+            .find(|target| target.class == "java/lang/reflect/Method" && target.name == "invoke")
+            .expect("onFrame calls Method.invoke");
+        let rule = mixin(&format!(
+            "{BOOT}#onFrame{ON_FRAME}:invoke:{from}:OjbsHooks.invoke:mode=redirect"
+        ));
+        let out = rule.transform(&bytes).expect("redirect");
+        let expected = MethodRef::new(
+            "OjbsHooks",
+            "invoke",
+            "(Ljava/lang/reflect/Method;Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;",
+        )
+        .expect("callback ref");
+        let targets = invoke_targets(&out, "onFrame", ON_FRAME);
+        assert!(targets.contains(&expected), "receiver folded into the callback");
+        assert!(!targets.contains(&from));
+        verify_body(&out, &method_ref(BOOT, "onFrame", ON_FRAME)).expect("still verifies");
+    }
+
+    #[test]
+    fn redirect_field_point_rewrites_the_access() {
+        let bytes = boot_class();
+        let (offset, target, access) =
+            first_field_access(&bytes, "onFrame", ON_FRAME).expect("onFrame reads a field");
+        let access_text = match access {
+            FieldAccess::Get => "get",
+            FieldAccess::Put => "put",
+            FieldAccess::Any => "get",
+        };
+        let rule = mixin(&format!(
+            "{BOOT}#onFrame{ON_FRAME}:field:{target}:{access_text}:OjbsHooks.onField:mode=redirect"
+        ));
+        let out = rule.transform(&bytes).expect("redirect");
+        let insns = instructions(&out, "onFrame", ON_FRAME);
+        let position = insns.iter().position(|insn| insn.offset == offset).expect("site");
+        assert_eq!(insns[position].mnemonic, "invokestatic");
+        let calls = callback_calls(&out, "onFrame", ON_FRAME, "OjbsHooks", "onField");
+        assert_eq!(calls.len(), 1);
+        verify_body(&out, &method_ref(BOOT, "onFrame", ON_FRAME)).expect("still verifies");
+    }
+
+    #[test]
+    fn modify_return_value_wraps_every_return() {
+        let bytes = boot_class();
+        let descriptor = "(IIIIZ)Z";
+        let rule = mixin(&format!(
+            "{BOOT}#setBeam{descriptor}:return:OjbsHooks.onBeamReturn:mode=return"
+        ));
+        let out = rule.transform(&bytes).expect("modify return");
+        let calls = callback_calls(&out, "setBeam", descriptor, "OjbsHooks", "onBeamReturn");
+        assert!(!calls.is_empty());
+        for (_, desc) in &calls {
+            assert_eq!(desc, "(IIIIZZ)Z", "args plus the return value");
+        }
+        let insns = instructions(&out, "setBeam", descriptor);
+        for (offset, _) in &calls {
+            let position = insns.iter().position(|insn| insn.offset == *offset).expect("call");
+            assert_eq!(insns[position + 1].mnemonic, "ireturn");
+        }
+        verify_body(&out, &method_ref(BOOT, "setBeam", descriptor)).expect("still verifies");
+    }
+
+    #[test]
+    fn modify_arg_replaces_one_argument() {
+        let bytes = boot_class();
+        let from = invoke_targets(&bytes, "onFrame", ON_FRAME)
+            .into_iter()
+            .find(|target| target.class == "java/lang/reflect/Method" && target.name == "invoke")
+            .expect("onFrame calls Method.invoke");
+        // arg 1 (the Object[] array) is the top of the stack: no parking needed.
+        let rule = mixin(&format!(
+            "{BOOT}#onFrame{ON_FRAME}:invoke:{from}:OjbsHooks.fixArgs:mode=arg:arg=1"
+        ));
+        let out = rule.transform(&bytes).expect("modify arg");
+        let calls = callback_calls(&out, "onFrame", ON_FRAME, "OjbsHooks", "fixArgs");
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].1, "([Ljava/lang/Object;)[Ljava/lang/Object;");
+        // arg 0 (the receiver Object) sits below arg 1: arg 1 is parked in a fresh local.
+        let rule = mixin(&format!(
+            "{BOOT}#onFrame{ON_FRAME}:invoke:{from}:OjbsHooks.fixReceiver:mode=arg:arg=0"
+        ));
+        let out = rule.transform(&bytes).expect("modify lower arg");
+        let calls = callback_calls(&out, "onFrame", ON_FRAME, "OjbsHooks", "fixReceiver");
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].1, "(Ljava/lang/Object;)Ljava/lang/Object;");
+        let insns = instructions(&out, "onFrame", ON_FRAME);
+        let position = insns
+            .iter()
+            .position(|insn| insn.mnemonic == "invokestatic"
+                && insn.offset == calls[0].0)
+            .expect("callback");
+        assert!(
+            insns[..position].iter().rev().take(3).any(|insn| insn.mnemonic == "astore"),
+            "the upper argument was parked before the callback"
+        );
+        verify_body(&out, &method_ref(BOOT, "onFrame", ON_FRAME)).expect("still verifies");
+    }
+
+    #[test]
+    fn modify_constant_wraps_the_pushed_value() {
+        let bytes = helper_class();
+        let (method, descriptor, offset) =
+            first_string_constant(&bytes, BRAND).expect("the brand constant is loaded somewhere");
+        let rule = mixin(&format!(
+            "OjbsHelper#{method}{descriptor}:constant:\"{BRAND}\":OjbsHooks.onConstant:mode=constant"
+        ));
+        let out = rule.transform(&bytes).expect("modify constant");
+        let calls = callback_calls(&out, &method, &descriptor, "OjbsHooks", "onConstant");
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].1, "(Ljava/lang/String;)Ljava/lang/String;");
+        let insns = instructions(&out, &method, &descriptor);
+        let position = insns.iter().position(|insn| insn.offset == offset).expect("ldc");
+        assert_eq!(insns[position + 1].mnemonic, "invokestatic", "right after the push");
+        verify_body(&out, &method_ref("OjbsHelper", &method, &descriptor))
+            .expect("still verifies");
+    }
+
+    #[test]
+    fn overwrite_replaces_the_whole_body() {
+        let bytes = boot_class();
+        let rule = mixin(&format!("{BOOT}#ready()Z:head:OjbsHooks.ready:mode=overwrite"));
+        let out = rule.transform(&bytes).expect("overwrite");
+        let insns = instructions(&out, "ready", "()Z");
+        assert_eq!(insns.len(), 2, "body is exactly callback + return");
+        assert_eq!(insns[0].mnemonic, "invokestatic");
+        assert_eq!(insns[1].mnemonic, "ireturn");
+        let calls = callback_calls(&out, "ready", "()Z", "OjbsHooks", "ready");
+        assert_eq!(calls, vec![(0, "()Z".to_string())]);
+        verify_body(&out, &method_ref(BOOT, "ready", "()Z")).expect("still verifies");
+    }
+
+    #[test]
+    fn member_rule_adds_field_method_and_interface() {
+        let bytes = boot_class();
+        let field = MemberRule::parse(&format!("{BOOT}#field:ojbsCounter:I:static")).expect("field");
+        let out = field.transform(&bytes).expect("add field");
+        let class = ClassFile::parse(&out).expect("parses");
+        assert!(class
+            .fields
+            .iter()
+            .any(|existing| existing.name == "ojbsCounter" && existing.descriptor == "I"));
+        assert!(matches!(
+            field.transform(&out),
+            Err(TransformError::MemberExists { .. })
+        ));
+
+        let method =
+            MemberRule::parse(&format!("{BOOT}#method:ojbsTick()V:OjbsHooks.tick")).expect("method");
+        let out = method.transform(&bytes).expect("add method");
+        let class = ClassFile::parse(&out).expect("parses");
+        assert!(class
+            .methods
+            .iter()
+            .any(|existing| existing.name == "ojbsTick" && existing.descriptor == "()V"));
+        verify_body(&out, &method_ref(BOOT, "ojbsTick", "()V")).expect("added body verifies");
+
+        let interface =
+            MemberRule::parse(&format!("{BOOT}#interface:java/lang/Runnable")).expect("interface");
+        let out = interface.transform(&bytes).expect("add interface");
+        assert!(ClassFile::parse(&out)
+            .expect("parses")
+            .interfaces
+            .iter()
+            .any(|name| normalize_class(name) == "java/lang/Runnable"));
+        assert!(matches!(
+            interface.transform(&out),
+            Err(TransformError::MemberExists { .. })
+        ));
+    }
+
+    #[test]
+    fn mixin_end_to_end_inject_redirect_cancellable() {
+        let bytes = boot_class();
+        let from = invoke_targets(&bytes, "onFrame", ON_FRAME)
+            .into_iter()
+            .find(|target| target.class == "java/lang/reflect/Method" && target.name == "invoke")
+            .expect("onFrame calls Method.invoke");
+        let registry = build_registry(&[
+            format!("mixin={BOOT}#onFrame{ON_FRAME}:head:OjbsHooks.beforeFrame"),
+            format!("mixin={BOOT}#onFrame{ON_FRAME}:invoke:{from}:OjbsHooks.invoke:mode=redirect"),
+            format!("mixin={BOOT}#setBeam(IIIIZ)Z:head:OjbsHooks.onBeam:cancellable=true"),
+        ])
+        .expect("registry");
+        let transformer = Transformer::new(registry);
+        let out = transformer.transform(BOOT, &bytes).expect("transformed");
+        assert_eq!(
+            callback_calls(&out, "onFrame", ON_FRAME, "OjbsHooks", "beforeFrame").len(),
+            1
+        );
+        let targets = invoke_targets(&out, "onFrame", ON_FRAME);
+        assert!(targets.contains(
+            &MethodRef::new(
+                "OjbsHooks",
+                "invoke",
+                "(Ljava/lang/reflect/Method;Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;"
+            )
+            .expect("callback")
+        ));
+        assert!(!targets.contains(&from));
+        assert!(instructions(&out, "setBeam", "(IIIIZ)Z")
+            .iter()
+            .any(|insn| insn.mnemonic == "ifeq"));
+        verify_body(&out, &method_ref(BOOT, "onFrame", ON_FRAME)).expect("onFrame verifies");
+        verify_body(&out, &method_ref(BOOT, "setBeam", "(IIIIZ)Z")).expect("setBeam verifies");
+    }
+
+    #[test]
+    fn mixin_fails_closed_on_missing_point_and_bad_shapes() {
+        let bytes = boot_class();
+        let missing = mixin(&format!(
+            "{BOOT}#onFrame{ON_FRAME}:invoke:java/lang/String#length()I:OjbsHooks.x"
+        ));
+        assert!(matches!(
+            missing.transform(&bytes),
+            Err(TransformError::PointNotMatched { .. })
+        ));
+
+        let cancellable_return =
+            mixin(&format!("{BOOT}#onFrame{ON_FRAME}:return:OjbsHooks.x:cancellable=true"));
+        assert!(matches!(
+            cancellable_return.transform(&bytes),
+            Err(TransformError::CallbackMismatch { .. })
+        ));
+
+        let (method, descriptor, ty) = first_new(&bytes).expect("a fixture method allocates");
+        let new_redirect = mixin(&format!(
+            "{BOOT}#{method}{descriptor}:new:{ty}:OjbsHooks.x:mode=redirect"
+        ));
+        assert!(matches!(
+            new_redirect.transform(&bytes),
+            Err(TransformError::CallbackMismatch { .. })
+        ));
+
+        let wrong_method = mixin(&format!("{BOOT}#noSuchMethod()V:head:OjbsHooks.x"));
+        assert!(matches!(
+            wrong_method.transform(&bytes),
+            Err(TransformError::MethodNotFound { .. })
+        ));
     }
 }

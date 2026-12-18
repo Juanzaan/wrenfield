@@ -1,0 +1,211 @@
+# lunar-v1_8.rules - declarative Lunar 1.8.9 vanilla patch rules for ojbs-agent
+# Target: Minecraft 1.8.9 (major 52), OptiFine U M6-patched class shape where noted.
+# One rule per line. '#' starts a comment. Blank lines ignored.
+# Syntax (see research/74-lunar-patch-rules.md and transformer.rs doc):
+#   mixin=<class>#<method><desc>:<point>:<callback>[:<options>]
+#   mixin=<class>:<method>:<desc>:<point>:<callback>[:<options>]
+#   member=<class>#field:<name>:<desc>[:static]
+#   member=<class>#method:<name><desc>:<callback>[:static]
+#   member=<class>#interface:<name>
+# <class> is the notch name (ave, bfk, ...). <point>: head|tail|return[:n]|invoke:<owner>#<name><desc>|field:<owner>#<name>:<desc>[:get|put]|new:<type>|constant:"<text>"|constant:<int>.
+# <callback>: ojbs.Hooks.<name> (static helper; descriptor derived from mode).
+# options: ordinal=<n>, mode=inject|redirect|return|arg|constant|overwrite, arg=<n>, cancellable=true, this=true.
+# Helpers named below are assumed to exist in ojbs/Hooks (ojbs/agent hook class); entries marked TODO need implementing.
+# Evidence: research/59-lunar-vanilla-patches-re.md (line refs in comments).
+
+# =====================================================================
+# ave - net/minecraft/client/Minecraft  (research/59 sec 6.1)
+# =====================================================================
+# runGameLoop HEAD: frame hook (59 L571)
+mixin=ave#av()V:head:ojbs.Hooks.onFrame:this=true
+# getFramebuffer HEAD cancellable: HUD caching swaps framebuffer (59 L573)
+mixin=ave#b()Lbfw;:head:ojbs.Hooks.onGetFramebuffer:cancellable=true:this=true
+# displayGuiScreen: un-press keys after setIngameNotInFocus (59 L577) - invoke matcher needed
+mixin=ave#a(Laxu;)V:invoke:ave#o()V:ojbs.Hooks.onDisplayGuiScreen:this=true:ordinal=0
+# loadWorld: cancel System.gc (59 L580) - replace_instruction (nop fill) needed; listed as TODO
+# mixin=ave#a(Lbdb;Ljava/lang/String;)V:invoke:java/lang/System#gc()V:ojbs.Hooks.cancelSystemGC:mode=redirect
+# rightClickMouse HEAD (59 L587)
+mixin=ave#ax()V:head:ojbs.Hooks.onClickMouse:this=true
+# clickMouse HEAD (59 L587)
+mixin=ave#aw()V:head:ojbs.Hooks.onClickMouse:this=true
+# sendClickBlockToController HEAD (59 L587)
+mixin=ave#b(Z)V:head:ojbs.Hooks.onSendClickBlock:this=true
+# dispatchKeypresses HEAD (59 L590)
+mixin=ave#Z()V:head:ojbs.Hooks.onDispatchKeypresses:this=true
+# refreshResources HEAD (59 L592)
+mixin=ave#e()V:head:ojbs.Hooks.onRefreshResources:this=true
+# drawSplashScreen HEAD cancellable (59 L593)
+mixin=ave#a(Lbmj;)V:head:ojbs.Hooks.onDrawSplash:cancellable=true:this=true
+# shutdownMinecraftApplet HEAD (59 L594)
+mixin=ave#g()V:head:ojbs.Hooks.onShutdown:this=true
+# getSystemTime HEAD (59 L595)
+mixin=ave#J()J:head:ojbs.Hooks.onGetSystemTime:this=true:mode=return
+# interface merge (59 sec 7.1)
+member=ave#interface:ojbs/MinecraftBridge
+
+# =====================================================================
+# avo - net/minecraft/client/gui/GuiIngame  (research/59 sec 6.6)
+# =====================================================================
+# renderGameOverlay HEAD + RETURN (59 L730)
+mixin=avo#a(F)V:head:ojbs.Hooks.onRenderOverlay:this=true
+mixin=avo#a(F)V:return:ojbs.Hooks.onRenderOverlayReturn:this=true
+# updateTick HEAD (59 L735)
+mixin=avo#c()V:head:ojbs.Hooks.onHudTick:this=true
+# renderPlayerStats HEAD (59 L732)
+mixin=avo#d(Lavr;)V:head:ojbs.Hooks.onRenderPlayerStats:this=true
+# renderTooltip HEAD (59 L732)
+mixin=avo#a(Lavr;F)V:head:ojbs.Hooks.onRenderTooltip:this=true
+# renderScoreboard HEAD (59 L732)
+mixin=avo#a(Lauk;Lavr;)V:head:ojbs.Hooks.onRenderScoreboard:this=true
+member=avo#interface:ojbs/GuiIngameBridge
+
+# =====================================================================
+# axu - net/minecraft/client/gui/GuiScreen  (research/59 sec 6.7)
+# =====================================================================
+# handleMouseInput HEAD (59 L748)
+mixin=axu#k()V:head:ojbs.Hooks.onMouseInput:this=true
+# keyTyped HEAD (59 L748)
+mixin=axu#a(CI)V:head:ojbs.Hooks.onKeyTyped:this=true
+# mouseClicked HEAD
+mixin=axu#a(III)V:head:ojbs.Hooks.onMouseClicked:this=true
+# handleKeyboardInput HEAD
+mixin=axu#l()V:head:ojbs.Hooks.onKeyboardInput:this=true
+# handleInput HEAD
+mixin=axu#p()V:head:ojbs.Hooks.onHandleInput:this=true
+# drawScreen HEAD
+mixin=axu#a(IIF)V:head:ojbs.Hooks.onDrawScreen:this=true
+# setWorldAndResolution HEAD
+mixin=axu#a(Lave;II)V:head:ojbs.Hooks.onSetWorldAndResolution:this=true
+member=axu#interface:ojbs/GuiScreenBridge
+
+# =====================================================================
+# bcy - net/minecraft/client/network/NetHandlerPlayClient  (research/59 sec 6.5)
+# =====================================================================
+# handleTimeUpdate HEAD (packet event) (59 L723)
+mixin=bcy#a(Lhu;)V:head:ojbs.Hooks.onTimeUpdate:this=true
+# handleChat HEAD (59 L718)
+mixin=bcy#a(Lfy;)V:head:ojbs.Hooks.onChat:this=true
+# handleCustomPayload HEAD (59 L718)
+mixin=bcy#a(Lgg;)V:head:ojbs.Hooks.onCustomPayload:this=true
+# handleSetSlot HEAD (59 L720)
+mixin=bcy#a(Lgf;)V:head:ojbs.Hooks.onSetSlot:this=true
+# interface merge (59 sec 7.1)
+member=bcy#interface:ojbs/INetHandlerPlayClientBridge
+
+# =====================================================================
+# bfk - net/minecraft/client/renderer/EntityRenderer  (research/59 sec 6.2)
+# =====================================================================
+# updateCameraAndRender HEAD (59 L628)
+mixin=bfk#a(FJ)V:head:ojbs.Hooks.onUpdateCameraAndRender:this=true
+# renderWorld HEAD (59 L630)
+mixin=bfk#b(FJ)V:head:ojbs.Hooks.onRenderWorld:this=true
+# setupFog HEAD (59 L627)
+mixin=bfk#a(IF)V:head:ojbs.Hooks.onSetupFog:this=true
+# orientCamera HEAD (59 L631)
+mixin=bfk#f(F)V:head:ojbs.Hooks.onOrientCamera:this=true
+# updateFogColor HEAD (59 L634)
+mixin=bfk#i(F)V:head:ojbs.Hooks.onUpdateFogColor:this=true
+# getFOVModifier HEAD + return (59 L635)
+mixin=bfk#a(FZ)F:head:ojbs.Hooks.onGetFOV:this=true:mode=return
+# renderRainSnow HEAD (59 L637)
+mixin=bfk#c(F)V:head:ojbs.Hooks.onRenderRainSnow:this=true
+# hurtCameraEffect HEAD (59 L638)
+mixin=bfk#d(F)V:head:ojbs.Hooks.onHurtCamera:this=true
+# renderWorldPass HEAD (59 L639)
+mixin=bfk#a(IFJ)V:head:ojbs.Hooks.onRenderWorldPass:this=true
+member=bfk#interface:ojbs/EntityRendererBridge
+
+# =====================================================================
+# ek - net/minecraft/network/NetworkManager  (research/59 sec 6.11)
+# =====================================================================
+# channelActive HEAD (59 L794)
+mixin=ek/channelActive(Lio/netty/channel/ChannelHandlerContext;)V:head:ojbs.Hooks.onChannelActive:this=true
+# channelInactive HEAD
+mixin=ek/channelInactive(Lio/netty/channel/ChannelHandlerContext;)V:head:ojbs.Hooks.onChannelInactive:this=true
+# sendPacket HEAD (ek/a (Lff;)V) (59 L794)
+mixin=ek#a(Lff;)V:head:ojbs.Hooks.onSendPacket:this=true
+member=ek#interface:ojbs/NetworkManagerBridge
+
+# =====================================================================
+# bfr - net/minecraft/client/renderer/RenderGlobal  (research/59 sec 6.3)
+# =====================================================================
+# updateChunks HEAD (59 L648)
+mixin=bfr#a(J)V:head:ojbs.Hooks.onUpdateChunks:this=true
+# renderEntities HEAD (59 L651)
+mixin=bfr#a(Lpk;Lbia;F)V:head:ojbs.Hooks.onRenderEntities:this=true
+# renderSky HEAD (59 L653)
+mixin=bfr#a(FI)V:head:ojbs.Hooks.onRenderSky:this=true
+# setupTerrain HEAD (59 L655)
+mixin=bfr#a(Lpk;DLbia;IZ)V:head:ojbs.Hooks.onSetupTerrain:this=true
+member=bfr#interface:ojbs/RenderGlobalBridge
+
+# =====================================================================
+# bjl - net/minecraft/client/renderer/entity/RendererLivingEntity  (research/59 sec 6.4)
+# =====================================================================
+# doRender HEAD (59 L698)
+mixin=bjl#a(Lpr;DDDFF)V:head:ojbs.Hooks.onRenderLiving:this=true
+# canRenderName HEAD (59 L700)
+mixin=bjl#a(Lpr;)Z:head:ojbs.Hooks.onCanRenderName:this=true:mode=return
+# renderLayers HEAD (59 L702)
+mixin=bjl#a(Lpr;FFFFFFF)V:head:ojbs.Hooks.onRenderLayers:this=true
+# setBrightness HEAD (59 L704)
+mixin=bjl#a(Lpr;FZ)Z:head:ojbs.Hooks.onSetBrightness:this=true:mode=return
+member=bjl#interface:ojbs/RendererLivingBridge
+
+# =====================================================================
+# bln - net/minecraft/client/renderer/entity/RenderPlayer  (research/59 sec 6.8)
+# =====================================================================
+# doRender HEAD (59 L754)
+mixin=bln#a(Lbet;DDDFF)V:head:ojbs.Hooks.onRenderPlayer:this=true
+# renderRightArm HEAD (59 L761)
+mixin=bln#b(Lbet;)V:head:ojbs.Hooks.onRenderRightArm:this=true
+# renderLeftArm HEAD (59 L761)
+mixin=bln#c(Lbet;)V:head:ojbs.Hooks.onRenderLeftArm:this=true
+# setModelVisibilities HEAD (59 L758)
+mixin=bln#d(Lbet;)V:head:ojbs.Hooks.onSetModelVisibilities:this=true
+# preRenderCallback HEAD (59 L759)
+mixin=bln#a(Lbet;F)V:head:ojbs.Hooks.onPreRenderPlayer:this=true
+member=bln#interface:ojbs/RenderPlayerBridge
+
+# =====================================================================
+# avn - net/minecraft/client/gui/FontRenderer  (research/59 sec 6.9)
+# =====================================================================
+# renderChar HEAD (59 L768)
+mixin=avn#a(CZ)F:head:ojbs.Hooks.onRenderChar:this=true:mode=return
+# renderStringAtPos HEAD (59 L770)
+mixin=avn#a(Ljava/lang/String;Z)V:head:ojbs.Hooks.onRenderStringAtPos:this=true
+# renderUnicodeChar HEAD (59 L770)
+mixin=avn#b(CZ)F:head:ojbs.Hooks.onRenderUnicodeChar:this=true:mode=return
+member=avn#interface:ojbs/FontRendererBridge
+
+# =====================================================================
+# bjh - net/minecraft/client/renderer/entity/RenderItem  (research/59 #9)
+# =====================================================================
+# doRender HEAD (TODO helper) (59 L115)
+mixin=bjh#a(Lpk;DDDFF)V:head:ojbs.Hooks.onRenderItem:this=true
+member=bjh#interface:ojbs/RenderItemBridge
+
+# =====================================================================
+# adm - net/minecraft/world/World  (research/59 L118)
+# =====================================================================
+member=adm#interface:ojbs/WorldBridge
+
+# =====================================================================
+# amy - net/minecraft/world/chunk/Chunk  (research/59 L119)
+# =====================================================================
+member=amy#interface:ojbs/ChunkBridge
+
+# =====================================================================
+# bda - net/minecraft/client/multiplayer/PlayerControllerMP  (research/59 L121)
+# =====================================================================
+member=bda#interface:ojbs/PlayerControllerBridge
+
+# =====================================================================
+# bew - net/minecraft/client/entity/EntityPlayerSP  (research/59 L117)
+# =====================================================================
+member=bew#interface:ojbs/EntityPlayerSPBridge
+
+# =====================================================================
+# bpx - net/minecraft/client/audio/SoundManager  (research/59 L124)
+# =====================================================================
+member=bpx#interface:ojbs/SoundManagerBridge
