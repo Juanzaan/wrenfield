@@ -24,6 +24,9 @@ use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
 use super::win32::WM_APP_WAKE;
 use super::worker::{unix_secs_now, utc_parts};
+use crate::accounts_flow::{
+    self, AddedAccount, FlowReply, FlowRequest, SignInError, SignInIo, SignInUpdate,
+};
 use crate::refresh::{self, RefreshAction, REFRESH_MARGIN_SECS};
 
 /// Tokens inside this window are flagged "expiring soon" (amber).
@@ -263,14 +266,14 @@ impl RefreshHandle {
 }
 
 #[derive(Clone)]
-struct RefreshWaker {
-    tx: Sender<RefreshEvent>,
+struct UiWaker<T> {
+    tx: Sender<T>,
     hwnd: Option<isize>,
     pending: Arc<AtomicBool>,
 }
 
-impl RefreshWaker {
-    fn send(&self, ev: RefreshEvent) {
+impl<T> UiWaker<T> {
+    fn send(&self, ev: T) {
         let _ = self.tx.send(ev);
         if !self.pending.swap(true, Ordering::AcqRel) {
             if let Some(raw) = self.hwnd {
@@ -286,6 +289,9 @@ impl RefreshWaker {
         }
     }
 }
+
+/// Coalesced wake for the refresh worker.
+type RefreshWaker = UiWaker<RefreshEvent>;
 
 fn real_refresh(refresh_token: &str) -> Result<MinecraftProfile, String> {
     ojbs_accounts::auth::profile_from_refresh_token(refresh_token).map_err(|e| e.to_string())
@@ -388,11 +394,237 @@ pub fn join_bounded(handle: &mut RefreshHandle, timeout: Duration) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Microsoft sign-in worker
+// ---------------------------------------------------------------------------
+
+// TODO(app.rs + win32.rs) — Microsoft sign-in is implemented here but not wired into the
+// drawer yet. Exact wiring still needed:
+// 1. `Action::AddMicrosoftAccount` in the `Action` enum (app.rs:146-193), registered on an
+//    "Add Microsoft account" button in the drawer footer next to `Reload`
+//    (`paint_accounts_drawer`, app.rs:4615). Offline mode is below it; the button returns
+//    `External::StartSignIn { accounts_path, lunar_dir }`.
+// 2. `External::StartSignIn { accounts_path: PathBuf, lunar_dir: PathBuf }` in the
+//    `External` enum (app.rs:215-230), handled in win32.rs beside `External::StartRefresh`:
+//    `accounts::start_sign_in(hwnd, accounts_path, lunar_dir)` -> `app.attach_sign_in(handle)`.
+// 3. `App` fields `sign_in: Option<SignInHandle>` and `sign_in_rows: VecDeque<String>` plus
+//    `attach_sign_in` / `drop_sign_in` / `drain_sign_in` / `handle_sign_in_event`, mirroring
+//    the refresh trio (app.rs:783-854). `WM_APP_WAKE` must clear `sign_in.pending_wake`
+//    before draining (win32.rs:714) and call `drain_sign_in` next to `drain_refresh`.
+// 4. Paint `sign_in_rows` under the refresh lines in `paint_accounts_drawer` and show a
+//    Cancel button mapped to `SignInHandle::cancel` while a sign-in is in flight.
+
+/// Events from the background Microsoft sign-in worker to the UI thread.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SignInEvent {
+    /// The code to show: `user_code` at `verification_uri`, valid until `expires_at`.
+    Code {
+        user_code: String,
+        verification_uri: String,
+        expires_at: u64,
+        interval_secs: u64,
+    },
+    /// One status line for the drawer and launcher log.
+    Progress(String),
+    /// Terminal event; exactly one per run. `ok` drives the notice colour.
+    Done {
+        ok: bool,
+        message: String,
+        local_id: Option<String>,
+    },
+}
+
+/// Handle owned by the UI while a sign-in is in flight. Drop detaches the thread.
+pub struct SignInHandle {
+    pub rx: Receiver<SignInEvent>,
+    pub pending_wake: Arc<AtomicBool>,
+    cancel: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl SignInHandle {
+    pub fn is_finished(&self) -> bool {
+        self.thread.as_ref().map_or(true, |t| t.is_finished())
+    }
+
+    pub fn join(&mut self) {
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+
+    /// Ask the worker to stop. The poll sleep runs in short slices, so it exits promptly
+    /// and reports a cancelled sign-in.
+    pub fn cancel(&self) {
+        self.cancel.store(true, Ordering::Release);
+    }
+}
+
+fn added_account_message(added: &AddedAccount) -> String {
+    let mut message = if added.created {
+        format!("Added {} to Lunar accounts.json", added.display_name)
+    } else {
+        format!("Updated {} in Lunar accounts.json", added.display_name)
+    };
+    if added.activated {
+        message.push_str(" and made it active.");
+    } else {
+        message.push('.');
+    }
+    if !added.running_pids.is_empty() {
+        let pids = added
+            .running_pids
+            .iter()
+            .map(u32::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+        message.push_str(&format!(
+            " Restart Lunar Client to pick it up (running: {pids})."
+        ));
+    }
+    message
+}
+
+fn sign_in_error_message(error: &SignInError) -> String {
+    match error {
+        SignInError::Cancelled => "Sign-in cancelled.".to_string(),
+        SignInError::Expired => {
+            "The sign-in code expired. Start again for a fresh code.".to_string()
+        }
+        SignInError::Denied => "Sign-in was denied for this Microsoft account.".to_string(),
+        SignInError::Network(detail) => format!("Sign-in network error: {detail}"),
+        SignInError::Refresh(detail) => format!("Minecraft profile lookup failed: {detail}"),
+        SignInError::Store(detail) => format!("Could not save the account: {detail}"),
+        other => format!("Sign-in failed: {other}"),
+    }
+}
+
+/// Start one interactive Microsoft sign-in on a background thread. The thread talks to
+/// Microsoft's device-code endpoints, then persists the account through the same Lunar
+/// store the drawer reads and makes it active.
+pub fn start_sign_in(hwnd: HWND, accounts_path: PathBuf, lunar_dir: PathBuf) -> SignInHandle {
+    let (tx, rx) = mpsc::channel();
+    let pending_wake = Arc::new(AtomicBool::new(false));
+    let cancel = Arc::new(AtomicBool::new(false));
+    let hwnd_raw = Some(hwnd.0 as isize);
+    let pending_thread = pending_wake.clone();
+    let cancel_thread = cancel.clone();
+    let cancel_sleep = cancel.clone();
+    let tx_err = tx.clone();
+    let thread = thread::Builder::new()
+        .name("ojbs-account-signin".to_string())
+        .spawn(move || {
+            let mut transport = accounts_flow::ureq_post;
+            let mut refresh_fn = real_refresh;
+            let mut now = unix_secs_now;
+            // Slice the poll wait so Cancel is responsive between polls.
+            let mut sleep = move |total: Duration| {
+                let deadline = Instant::now() + total;
+                loop {
+                    if cancel_sleep.load(Ordering::Acquire) {
+                        return;
+                    }
+                    let left = deadline.saturating_duration_since(Instant::now());
+                    if left.is_zero() {
+                        return;
+                    }
+                    thread::sleep(left.min(Duration::from_millis(100)));
+                }
+            };
+            let cancelled = move || cancel_thread.load(Ordering::Acquire);
+            run_sign_in_job(
+                accounts_path,
+                lunar_dir,
+                &mut transport,
+                &mut refresh_fn,
+                &mut now,
+                &mut sleep,
+                &cancelled,
+                tx,
+                hwnd_raw,
+                pending_thread,
+            );
+        })
+        .ok();
+    if thread.is_none() {
+        let _ = tx_err.send(SignInEvent::Progress(
+            "accounts: could not start sign-in worker thread".to_string(),
+        ));
+    }
+    SignInHandle {
+        rx,
+        pending_wake,
+        cancel,
+        thread,
+    }
+}
+
+/// Worker body (also called synchronously by tests with an injected transport, clock and
+/// sleep). Emits code/progress rows, then exactly one `Done`.
+#[allow(clippy::too_many_arguments)]
+fn run_sign_in_job(
+    accounts_path: PathBuf,
+    lunar_dir: PathBuf,
+    transport: &mut dyn FnMut(&FlowRequest) -> Result<FlowReply, String>,
+    refresh_fn: &mut dyn FnMut(&str) -> Result<MinecraftProfile, String>,
+    now: &mut dyn FnMut() -> u64,
+    sleep: &mut dyn FnMut(Duration),
+    cancelled: &dyn Fn() -> bool,
+    tx: Sender<SignInEvent>,
+    hwnd: Option<isize>,
+    pending_wake: Arc<AtomicBool>,
+) {
+    let waker: UiWaker<SignInEvent> = UiWaker {
+        tx,
+        hwnd,
+        pending: pending_wake,
+    };
+    let mut emit = move |update: SignInUpdate| match update {
+        SignInUpdate::Code {
+            user_code,
+            verification_uri,
+            expires_at,
+            interval_secs,
+        } => waker.send(SignInEvent::Code {
+            user_code,
+            verification_uri,
+            expires_at,
+            interval_secs,
+        }),
+        SignInUpdate::Progress(line) => waker.send(SignInEvent::Progress(line)),
+        SignInUpdate::Finished(result) => {
+            let (ok, message, local_id) = match result {
+                Ok(added) => (true, added_account_message(&added), Some(added.local_id)),
+                Err(error) => (false, sign_in_error_message(&error), None),
+            };
+            waker.send(SignInEvent::Done {
+                ok,
+                message,
+                local_id,
+            });
+        }
+    };
+    accounts_flow::run_sign_in(
+        &accounts_path,
+        &lunar_dir,
+        SignInIo {
+            transport,
+            refresh: refresh_fn,
+            now,
+            sleep,
+            cancelled,
+        },
+        &mut emit,
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
+    use std::collections::VecDeque;
     use std::fs;
-    use std::sync::atomic::AtomicU32;
+    use std::sync::atomic::{AtomicBool, AtomicU32};
 
     static NEXT: AtomicU32 = AtomicU32::new(0);
 
@@ -770,5 +1002,153 @@ mod tests {
             other => panic!("expected Done, got {other:?}"),
         }
         assert_eq!(fs::read(&fail_path).unwrap(), before);
+    }
+
+    // -- Microsoft sign-in worker --------------------------------------------
+
+    const UUID_C: &str = "c125a7904a344c52be4ef104e3ea6d70";
+
+    fn code_reply() -> FlowReply {
+        FlowReply::new(
+            200,
+            r#"{"user_code":"ABCD-EFGH","device_code":"device-secret","verification_uri":"https://microsoft.com/link","expires_in":900,"interval":1}"#,
+        )
+    }
+
+    #[test]
+    fn sign_in_job_emits_code_progress_done_and_saves_account() {
+        let dir = TempDir::new("signin");
+        let lunar = dir.0.join("lunar");
+        let path = write_store(&dir, &accounts_doc(Some(LOCAL_A), FAR_FUTURE, FAR_FUTURE));
+        let (tx, rx) = mpsc::channel();
+        let clock = Cell::new(NOW);
+        let mut now = || clock.get();
+        let mut sleep = |d: Duration| clock.set(clock.get() + d.as_secs());
+        let mut replies = VecDeque::from(vec![
+            Ok(code_reply()),
+            Ok(FlowReply::new(400, r#"{"error":"authorization_pending"}"#)),
+            Ok(FlowReply::new(200, r#"{"refresh_token":"msa-refresh"}"#)),
+        ]);
+        let mut transport = |_: &FlowRequest| replies.pop_front().expect("reply");
+        let mut refresh = |rt: &str| {
+            assert_eq!(rt, "msa-refresh");
+            Ok(profile("Gamma", UUID_C, "opaque-gamma", "rt-gamma"))
+        };
+        let cancelled = || false;
+        run_sign_in_job(
+            path.clone(),
+            lunar,
+            &mut transport,
+            &mut refresh,
+            &mut now,
+            &mut sleep,
+            &cancelled,
+            tx,
+            None,
+            Arc::new(AtomicBool::new(false)),
+        );
+        let events: Vec<SignInEvent> = rx.try_iter().collect();
+        match &events[0] {
+            SignInEvent::Code { user_code, verification_uri, expires_at, .. } => {
+                assert_eq!(user_code, "ABCD-EFGH");
+                assert_eq!(verification_uri, "https://microsoft.com/link");
+                assert_eq!(*expires_at, NOW + 900);
+            }
+            other => panic!("expected Code first, got {other:?}"),
+        }
+        assert!(events
+            .iter()
+            .any(|e| matches!(e, SignInEvent::Progress(line) if line.contains("waiting"))));
+        match events.last().unwrap() {
+            SignInEvent::Done { ok, message, local_id } => {
+                assert!(*ok);
+                assert!(message.contains("Added Gamma"), "{message}");
+                assert!(message.contains("made it active"), "{message}");
+                assert!(local_id.is_some());
+            }
+            other => panic!("expected Done, got {other:?}"),
+        }
+        let store = LunarStore::load(&path).unwrap();
+        assert_eq!(store.accounts().len(), 3);
+        let gamma = store.resolve("Gamma").unwrap();
+        assert_eq!(store.active_local_id().as_deref(), Some(gamma.local_id.as_str()));
+    }
+
+    #[test]
+    fn sign_in_job_maps_expired_denied_and_network_to_error_rows() {
+        let cases: Vec<(&str, Vec<Result<FlowReply, String>>, &str)> = vec![
+            (
+                "expired",
+                vec![Ok(FlowReply::new(400, r#"{"error":"expired_token"}"#))],
+                "expired",
+            ),
+            (
+                "denied",
+                vec![Ok(FlowReply::new(400, r#"{"error":"authorization_declined"}"#))],
+                "denied",
+            ),
+            (
+                "network",
+                vec![
+                    Err("dns failure".to_string()),
+                    Err("dns failure".to_string()),
+                    Err("dns failure".to_string()),
+                ],
+                "network error",
+            ),
+        ];
+        for (tag, follow_ups, needle) in cases {
+            let dir = TempDir::new(tag);
+            let path = dir.0.join("accounts.json");
+            let (tx, rx) = mpsc::channel();
+            let clock = Cell::new(NOW);
+            let mut now = || clock.get();
+            let mut sleep = |d: Duration| clock.set(clock.get() + d.as_secs());
+            let mut replies: VecDeque<Result<FlowReply, String>> = VecDeque::from(follow_ups);
+            replies.push_front(Ok(code_reply()));
+            let mut transport = |_: &FlowRequest| replies.pop_front().expect("reply");
+            let mut refresh = |_: &str| panic!("must not refresh after {tag}");
+            let cancelled = || false;
+            run_sign_in_job(
+                path.clone(),
+                dir.0.clone(),
+                &mut transport,
+                &mut refresh,
+                &mut now,
+                &mut sleep,
+                &cancelled,
+                tx,
+                None,
+                Arc::new(AtomicBool::new(false)),
+            );
+            let events: Vec<SignInEvent> = rx.try_iter().collect();
+            match events.last().unwrap() {
+                SignInEvent::Done { ok, message, local_id } => {
+                    assert!(!*ok, "{tag}");
+                    assert!(
+                        message.to_lowercase().contains(needle),
+                        "{tag}: {message}"
+                    );
+                    assert!(local_id.is_none(), "{tag}");
+                }
+                other => panic!("{tag}: expected Done, got {other:?}"),
+            }
+            assert!(!path.exists(), "{tag}: a failed sign-in writes nothing");
+        }
+    }
+
+    #[test]
+    fn sign_in_handle_cancel_sets_flag() {
+        let (_tx, rx) = mpsc::channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let handle = SignInHandle {
+            rx,
+            pending_wake: Arc::new(AtomicBool::new(false)),
+            cancel: cancel.clone(),
+            thread: None,
+        };
+        assert!(handle.is_finished());
+        handle.cancel();
+        assert!(cancel.load(Ordering::Acquire));
     }
 }
