@@ -1,0 +1,220 @@
+[
+    {
+        "id": "1hour1life",
+        "name": "1Hour 1Life",
+        "website": "http://1hour1life.net",
+        "description": "Spawn as a baby to a random player!",
+        "addresses": [
+            "1hour1life.net"
+        ],
+        "primaryAddress": "play.1hour1life.net",
+        "primaryColor": "#FFFFFF",
+        "secondaryColor": "#D93E3E",
+        "minecraftVersions": [
+            "1.20.6"
+        ],
+        "primaryMinecraftVersion": "1.20.6",
+        "crossplay": true,
+        "primaryRegion": "EU",
+        "regions": [
+            "EU"
+        ],
+        "primaryLanguage": "en",
+        "languages": [
+            "en"
+        ],
+        "gameTypes": [
+            "Roleplay",
+            "Survival",
+            "Open World"
+        ],
+        "socials": {
+            "discord": "https://discord.gg/m98Fj6uWeD"
+        },
+        "primaryGameType": "Roleplay",
+        "inactive": false,
+        "enriched": true,
+        "images": {
+            "logo": "https://servermappings.lunarclientcdn.com/cdn-cgi/image/width=512,height=512,format=auto/assets/1hour1life/2a032c27f3138ae4303d69d8bbceaee50d4b220e.png",
+            "logo-256": "https://servermappings.lunarclientcdn.com/cdn-cgi/image/width=256,height=256,format=auto/assets/1hour1life/2a032c27f3138ae4303d69d8bbceaee50d4b220e.png",
+            "background": "https://servermappings.lunarclientcdn.com/cdn-cgi/image/format=auto/assets/1hour1life/104f79f93a1ca2f2f6c765c3ebec531b9f42cca3.png",
+            "background-720": "https://servermappings.lunarclientcdn.com/cdn-cgi/image/width=1280,height=720,format=auto/assets/1hour1life/104f79f93a1ca2f2f6c765c3ebec531b9f42cca3.png"
+        },
+        "localizedDescriptions": {
+            "de-DE": "Spawne als Baby eines zufälligen Spielers!",
+            "pt-BR": "Nasça como um bebê de um jogador aleatório!"
+        }
+    },
+    {
+        "id": "2b2t",
+        "name": "2b2t",
+        "store": "https://shop.2b2t.org/",
+        "description": "Experience survival gameplay on 2b2t.",
+        "addresses": [
+            "2b2t.org"
+        ],
+        "primaryAddress": "2b2t.org",
+        "primaryColor": "#ceb19e",
+        "secondaryColor": "#000000",
+        "minecraftVersions": [
+            "1.12.2",
+            "1.12",
+            "1.16.5",
+            "1.16",
+            "1.17.1",
+            "1.17",
+            "1.18.1",
+            "1.18.2",
+            "1.18",
+            "1.19",
+            "1.19.2",
+            "1.19.3",
+            "1.19.4"
+        ],
+        "primaryMinecraftVersion": "1.12.2",
+        "primaryRegion": "NA",
+        "regions": [
+            "NA"
+        ],
+        "primaryGameType": "Anarchy",
+        "gameTypes": [
+            "Survival",
+            "Anarchy",
+            "Hardcore",
+            "PvP"
+        ],
+        "inactive": false,
+        "enriched": false,
+        "images": {
+            "logo": "https://servermappings.lunarclientcdn.com/cdn-cgi/image/width=512,height=512,format=auto/assets/2b2t/95ab41a330eaeba11699e12432ce02f2679c872a.png",
+            "logo-64": "https://servermappings.lunarclientcdn.com/cdn-cgi/image/width=64,height=64,format=auto/assets/2b2t/95ab41a330eaeba11699e12432ce02f2679c872a.png"
+        },
+        "localizedDescriptions": {
+            "de-DE": "Erlebe Überlebens-Gameplay auf 2b2t.",
+            "ru-RU": "Испытайте геймплей выживания на 2b2t."
+        }
+    },
+    {
+        "id": "acapsmp",
+        "name": "MongolVibes",
+        "website": "https://www.mnvibes.org",
+        "store": "https://mnvibes.org/#store",
+        "description": "MongolVibes is a chill Minecraft server for Mongolian gamers.",
+        "addresses": [
+            "mnvibes.org",
+            "mnvibes.mn",
+            "mongolvibes.net"
+        ],
+        "primaryAddress": "mnvibes.org",
+        "primaryColor": "#050053",
+        "secondaryColor": "#00f5ff",
+        "minecraftVersions": [
+            "1.21",
+            "1.21.1",
+            "1.21.2",
+            "1.21.3",
+            "1.21.4",
+            "1.21.5",
+            "1.21.6",
+            "1.21.7",
+            "1.21.8",
+            "1.21.9",
+            "1.21.10",
+            "1.21.11"
+        ],
+        "primaryMinecraftVersion": "1.21.8",
+        "crossplay": true,
+        "primaryRegion": "AS",
+        "regions": [
+            "AS",
+            "EU"
+        ],
+        "primaryLanguage": "en",
+        "languages": [
+            "en"
+        ],
+        "gameTypes": [
+            "Survival",
+            "PvP"
+        ],
+        "socials": {
+            "twitter": "mnvibes",
+            "discord": "https://discord.com/invite/XKFtYsN7YF"
+        },
+        "compliance": {
+            "privacyPolicy": "https://www.mnvibes.org/#privacy",
+            "termsOfService": "https://www.mnvibes.org/#terms",
+            "rules": "https://www.mnvibes.org/#rules"
+        },
+        "presentationVideo": "M_AQ9zDow8c",
+        "primaryGameType": "Survival",
+        "inactive": false,
+        "enriched": true,
+        "images": {
+            "logo": "https://servermappings.lunarclientcdn.com/cdn-cgi/image/width=512,height=512,format=auto/assets/acapsmp/cf720a144f82a48bb512e9d002182321233cdaca.png",
+            "background": "https://servermappings.lunarclientcdn.com/cdn-cgi/image/format=auto/assets/acapsmp/ff6e5bda6ab2ed53c8fe3b17d6a155c739468747.png"
+        },
+        "localizedDescriptions": {
+            "de-DE": "MongolVibes ist ein entspannter Minecraft-Server für mongolische Spieler.",
+            "ru-RU": "MongolVibes — это расслабляющий Minecraft сервер для монгольских геймеров."
+        }
+    },
+    {
+        "id": "3ullcraft",
+        "name": "3ullCraft Network",
+        "description": "Spanish-language SurvivalOP Minecraft network for players worldwide.",
+        "addresses": [
+            "3ullcraft.com"
+        ],
+        "primaryAddress": "mc.3ullcraft.com",
+        "minecraftVersions": [
+            "1.16.5",
+            "1.17.1",
+            "1.18.1",
+            "1.18.2",
+            "1.19",
+            "1.19.2",
+            "1.19.3",
+            "1.19.4",
+            "1.20",
+            "1.20.1",
+            "1.20.6",
+            "1.21",
+            "1.21.4",
+            "1.21.11"
+        ],
+        "primaryMinecraftVersion": "1.21.11",
+        "primaryColor": "#77FF19",
+        "secondaryColor": "#FFFFFF",
+        "primaryLanguage": "es-EN",
+        "languages": [
+            "es-EN"
+        ],
+        "regions": [
+            "AF",
+            "AS",
+            "EU",
+            "NA",
+            "OC",
+            "SA"
+        ],
+        "gameTypes": [
+            "Survival",
+            "PvP"
+        ],
+        "primaryGameType": "Survival",
+        "store": "https://3ullcraft.tebex.io/",
+        "socials": {
+            "youtube": "@3ullcraft",
+            "tiktok": "@3ullcraft",
+            "discord": "https://discord.com/invite/VbumAfcDSc"
+        },
+        "crossplay": true,
+        "inactive": false,
+        "enriched": true,
+        "images": {
+            "logo": "https://servermappings.lunarclientcdn.com/cdn-cgi/image/width=512,height=512,format=auto/assets/3ullcraft/bf5dbf9b9e33ae154d831a110526908d9a77c81a.png",
+            "background": "https://servermappings.lunarclientcdn.com/cdn-cgi/image/format=auto/assets/3ullcraft/4ba8010daaf754c3adc1d9b038c9da4da85e50b1.png"
+        }
+    }
+]

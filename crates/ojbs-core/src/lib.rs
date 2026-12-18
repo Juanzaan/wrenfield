@@ -12,6 +12,7 @@ pub mod input;
 pub mod keys;
 pub mod modules;
 pub mod mods_spec;
+pub mod server_mappings;
 pub mod waypoints;
 
 pub use clock::{format_clock, LocalTime};
