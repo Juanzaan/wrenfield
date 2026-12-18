@@ -23,6 +23,11 @@ import java.nio.IntBuffer;
  *   public static int frameCount;                     static field I
  *   public static boolean hudEnabled;                 static field Z
  *
+ * Apollo HUD data (server-pushed via reflection): setCooldown / removeCooldown /
+ * clearCooldowns, setNotification / clearNotifications, setTitle / clearTitle,
+ * setBeam / clearBeams, setBorder / clearBorders, setTeamMembers, plus matching getters.
+ * Every setter is null/blank/range safe and every store is fixed-size (see MAX_* caps).
+ *
  * onFrame never throws into the game: every failure is caught, counted, and after
  * MAX_CONSECUTIVE_ERRORS in a row the helper disables itself for the life of the JVM.
  *
@@ -58,6 +63,81 @@ public final class OjbsHelper {
      * Empty makes the screen show its placeholder. Written by the agent via reflection.
      */
     private static volatile String cosmeticsPanel = "";
+
+    // ---- Apollo HUD data ---------------------------------------------------------------
+    // Server-pushed panels. The agent writes through the static setters (any thread); the
+    // render thread snapshots under APOLLO_LOCK and draws. Every store is a fixed-size
+    // array, so a hostile or buggy server can only ever fill a bounded amount of memory.
+
+    /** Maximum stored cooldown entries. */
+    public static final int MAX_COOLDOWNS = 32;
+    /** Maximum stored notification cards (bounded ring). */
+    public static final int MAX_NOTIFICATIONS = 8;
+    /** Maximum stored beams. */
+    public static final int MAX_BEAMS = 32;
+    /** Maximum stored borders. */
+    public static final int MAX_BORDERS = 32;
+    /** Maximum stored team member names. */
+    public static final int MAX_TEAM_MEMBERS = 32;
+    /** Maximum characters kept from a name or id. */
+    public static final int MAX_NAME_LENGTH = 64;
+    /** Maximum characters kept from free text (title, notification body). */
+    public static final int MAX_TEXT_LENGTH = 256;
+
+    private static final long TICK_MILLIS = 50L;
+    private static final long FADE_OUT_MILLIS = 600L;
+    private static final long DEFAULT_NOTIFICATION_MILLIS = 4000L;
+    private static final long DEFAULT_TITLE_MILLIS = 2000L;
+    private static final float MIN_TITLE_SCALE = 0.5f;
+    private static final float MAX_TITLE_SCALE = 4.0f;
+    private static final Object APOLLO_LOCK = new Object();
+
+    private static final String[] cooldownNames = new String[MAX_COOLDOWNS];
+    private static final long[] cooldownEnds = new long[MAX_COOLDOWNS];
+    private static final long[] cooldownStarts = new long[MAX_COOLDOWNS];
+    private static final int[] cooldownColors = new int[MAX_COOLDOWNS];
+    private static int cooldownCount;
+
+    // Ring: notifHead is the newest slot, (notifHead + 1) % MAX is the oldest.
+    private static final String[] notifTitles = new String[MAX_NOTIFICATIONS];
+    private static final String[] notifDescs = new String[MAX_NOTIFICATIONS];
+    private static final long[] notifEnds = new long[MAX_NOTIFICATIONS];
+    private static int notifHead = -1;
+    private static int notifCount;
+
+    // Title/subtitle: one string, '\n' separates the title from subtitle lines.
+    private static volatile String titleText = "";
+    private static volatile long titleEndMillis;
+    private static volatile float titleScale = 1.0f;
+
+    // Stored for the future world pass; nothing is drawn in-world from these yet.
+    private static final String[] beamIds = new String[MAX_BEAMS];
+    private static final int[] beamX = new int[MAX_BEAMS];
+    private static final int[] beamY = new int[MAX_BEAMS];
+    private static final int[] beamZ = new int[MAX_BEAMS];
+    private static final int[] beamColors = new int[MAX_BEAMS];
+    private static int beamCount;
+
+    private static final String[] borderIds = new String[MAX_BORDERS];
+    private static final int[] borderX = new int[MAX_BORDERS];
+    private static final int[] borderY = new int[MAX_BORDERS];
+    private static final int[] borderZ = new int[MAX_BORDERS];
+    private static final int[] borderColors = new int[MAX_BORDERS];
+    private static int borderCount;
+
+    private static final String[] teamNames = new String[MAX_TEAM_MEMBERS];
+    private static int teamCount;
+
+    // Render-thread scratch (never touched off the render thread). Snapshot arrays keep the
+    // draw pass lock-free after the copy.
+    private static final String[] snapCooldownNames = new String[MAX_COOLDOWNS];
+    private static final long[] snapCooldownEnds = new long[MAX_COOLDOWNS];
+    private static final long[] snapCooldownStarts = new long[MAX_COOLDOWNS];
+    private static final int[] snapCooldownColors = new int[MAX_COOLDOWNS];
+    private static final String[] snapNotifTitles = new String[MAX_NOTIFICATIONS];
+    private static final String[] snapNotifDescs = new String[MAX_NOTIFICATIONS];
+    private static final long[] snapNotifEnds = new long[MAX_NOTIFICATIONS];
+    private static final String[] wrapLines = new String[2];
 
     private static boolean disabled;
     private static int consecutiveErrors;
@@ -117,6 +197,549 @@ public final class OjbsHelper {
 
     public static String getCosmeticsPanel() {
         return cosmeticsPanel;
+    }
+
+    // ---- Apollo HUD data: setters --------------------------------------------------------
+
+    /**
+     * Adds or refreshes one cooldown bar. {@code endMillis} is an absolute
+     * {@link System#currentTimeMillis()} deadline; a deadline at or before now removes an
+     * existing entry of the same name. Blank names are ignored, names are capped at
+     * {@link #MAX_NAME_LENGTH}, and at most {@link #MAX_COOLDOWNS} entries are kept.
+     */
+    public static void setCooldown(String name, long endMillis, int color) {
+        String clean = cleanLine(name, MAX_NAME_LENGTH);
+        if (clean == null) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        synchronized (APOLLO_LOCK) {
+            pruneCooldownsLocked(now);
+            int index = findCooldownLocked(clean);
+            if (endMillis <= now) {
+                if (index >= 0) {
+                    removeCooldownAtLocked(index);
+                }
+                return;
+            }
+            if (index < 0) {
+                if (cooldownCount >= MAX_COOLDOWNS) {
+                    // Full: recycle the entry that would expire first.
+                    index = soonestExpiringCooldownLocked();
+                } else {
+                    index = cooldownCount++;
+                }
+                cooldownStarts[index] = now;
+            }
+            cooldownNames[index] = clean;
+            cooldownEnds[index] = endMillis;
+            cooldownColors[index] = normalizeColor(color);
+        }
+    }
+
+    /** Removes the cooldown with exactly this (trimmed, truncated) name. */
+    public static void removeCooldown(String name) {
+        String clean = cleanLine(name, MAX_NAME_LENGTH);
+        if (clean == null) {
+            return;
+        }
+        synchronized (APOLLO_LOCK) {
+            int index = findCooldownLocked(clean);
+            if (index >= 0) {
+                removeCooldownAtLocked(index);
+            }
+        }
+    }
+
+    public static void clearCooldowns() {
+        synchronized (APOLLO_LOCK) {
+            for (int i = 0; i < MAX_COOLDOWNS; i++) {
+                cooldownNames[i] = null;
+                cooldownEnds[i] = 0L;
+                cooldownStarts[i] = 0L;
+                cooldownColors[i] = 0;
+            }
+            cooldownCount = 0;
+        }
+    }
+
+    public static int getCooldownCount() {
+        synchronized (APOLLO_LOCK) {
+            return cooldownCount;
+        }
+    }
+
+    public static String getCooldownName(int index) {
+        synchronized (APOLLO_LOCK) {
+            return index >= 0 && index < cooldownCount ? cooldownNames[index] : null;
+        }
+    }
+
+    public static long getCooldownEndMillis(int index) {
+        synchronized (APOLLO_LOCK) {
+            return index >= 0 && index < cooldownCount ? cooldownEnds[index] : 0L;
+        }
+    }
+
+    public static int getCooldownColor(int index) {
+        synchronized (APOLLO_LOCK) {
+            return index >= 0 && index < cooldownCount ? cooldownColors[index] : 0;
+        }
+    }
+
+    /**
+     * Countdown text at 20 TPS (one tick = 50 ms), rounded up to one decimal so the label
+     * only changes on a tick boundary and never shows 0.0 while time remains.
+     */
+    public static String formatCooldownSeconds(long remainingMillis) {
+        long ticks = remainingMillis <= 0L ? 0L : (remainingMillis + TICK_MILLIS - 1L) / TICK_MILLIS;
+        long tenths = (ticks + 1L) / 2L;
+        StringBuilder sb = new StringBuilder(8);
+        sb.append(tenths / 10L).append('.').append(tenths % 10L).append('s');
+        return sb.toString();
+    }
+
+    /**
+     * Pushes one notification card (newest first in the stack). A non-positive
+     * {@code endMillis} gets a {@link #DEFAULT_NOTIFICATION_MILLIS} lifetime; a deadline
+     * already in the past is dropped. Title is capped at {@link #MAX_NAME_LENGTH},
+     * description at {@link #MAX_TEXT_LENGTH}, and only {@link #MAX_NOTIFICATIONS} are kept.
+     */
+    public static void setNotification(String title, String description, long endMillis) {
+        String t = cleanLine(title, MAX_NAME_LENGTH);
+        String d = cleanLine(description, MAX_TEXT_LENGTH);
+        if (t == null && d == null) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        long end = endMillis <= 0L ? now + DEFAULT_NOTIFICATION_MILLIS : endMillis;
+        if (end <= now) {
+            return;
+        }
+        synchronized (APOLLO_LOCK) {
+            int slot;
+            if (notifCount < MAX_NOTIFICATIONS) {
+                slot = notifHead < 0 ? 0 : (notifHead + 1) % MAX_NOTIFICATIONS;
+                notifCount++;
+            } else {
+                // Ring is full: the slot after the newest is the oldest card.
+                slot = (notifHead + 1) % MAX_NOTIFICATIONS;
+            }
+            notifHead = slot;
+            notifTitles[slot] = t == null ? "" : t;
+            notifDescs[slot] = d == null ? "" : d;
+            notifEnds[slot] = end;
+        }
+    }
+
+    public static void clearNotifications() {
+        synchronized (APOLLO_LOCK) {
+            for (int i = 0; i < MAX_NOTIFICATIONS; i++) {
+                notifTitles[i] = null;
+                notifDescs[i] = null;
+                notifEnds[i] = 0L;
+            }
+            notifHead = -1;
+            notifCount = 0;
+        }
+    }
+
+    public static int getNotificationCount() {
+        synchronized (APOLLO_LOCK) {
+            return notifCount;
+        }
+    }
+
+    /** Index 0 is the newest notification. */
+    public static String getNotificationTitle(int index) {
+        synchronized (APOLLO_LOCK) {
+            int slot = notifSlot(index);
+            return slot >= 0 ? notifTitles[slot] : null;
+        }
+    }
+
+    /** Index 0 is the newest notification. */
+    public static String getNotificationDescription(int index) {
+        synchronized (APOLLO_LOCK) {
+            int slot = notifSlot(index);
+            return slot >= 0 ? notifDescs[slot] : null;
+        }
+    }
+
+    /** Index 0 is the newest notification. */
+    public static long getNotificationEndMillis(int index) {
+        synchronized (APOLLO_LOCK) {
+            int slot = notifSlot(index);
+            return slot >= 0 ? notifEnds[slot] : 0L;
+        }
+    }
+
+    /**
+     * Sets the centered title/subtitle. The first line draws large, following lines smaller.
+     * Text is capped at {@link #MAX_TEXT_LENGTH}, scale is clamped to
+     * [{@link #MIN_TITLE_SCALE}, {@link #MAX_TITLE_SCALE}] (NaN becomes the minimum), and a
+     * non-positive deadline gets a {@link #DEFAULT_TITLE_MILLIS} lifetime.
+     */
+    public static void setTitle(String text, long endMillis, float scale) {
+        String value = cleanMultiline(text, MAX_TEXT_LENGTH);
+        long now = System.currentTimeMillis();
+        long end = endMillis <= 0L ? now + DEFAULT_TITLE_MILLIS : endMillis;
+        float s = scale;
+        if (!(s >= MIN_TITLE_SCALE)) {
+            s = MIN_TITLE_SCALE;
+        }
+        if (s > MAX_TITLE_SCALE) {
+            s = MAX_TITLE_SCALE;
+        }
+        if (value.isEmpty() || end <= now) {
+            clearTitle();
+            return;
+        }
+        synchronized (APOLLO_LOCK) {
+            titleScale = s;
+            titleEndMillis = end;
+            titleText = value;
+        }
+    }
+
+    public static void clearTitle() {
+        synchronized (APOLLO_LOCK) {
+            titleText = "";
+            titleEndMillis = 0L;
+            titleScale = 1.0f;
+        }
+    }
+
+    public static String getTitleText() {
+        return titleText;
+    }
+
+    public static long getTitleEndMillis() {
+        return titleEndMillis;
+    }
+
+    public static float getTitleScale() {
+        return titleScale;
+    }
+
+    /** Stores/updates one beam by id (bounded at {@link #MAX_BEAMS}); no world drawing yet. */
+    public static void setBeam(String id, int x, int y, int z, int color) {
+        String clean = cleanLine(id, MAX_NAME_LENGTH);
+        if (clean == null) {
+            return;
+        }
+        synchronized (APOLLO_LOCK) {
+            int index = indexOfId(beamIds, beamCount, clean);
+            if (index < 0) {
+                if (beamCount >= MAX_BEAMS) {
+                    index = 0;
+                } else {
+                    index = beamCount++;
+                }
+            }
+            beamIds[index] = clean;
+            beamX[index] = x;
+            beamY[index] = y;
+            beamZ[index] = z;
+            beamColors[index] = normalizeColor(color);
+        }
+    }
+
+    public static void clearBeams() {
+        synchronized (APOLLO_LOCK) {
+            for (int i = 0; i < MAX_BEAMS; i++) {
+                beamIds[i] = null;
+            }
+            beamCount = 0;
+        }
+    }
+
+    public static int getBeamCount() {
+        synchronized (APOLLO_LOCK) {
+            return beamCount;
+        }
+    }
+
+    public static String getBeamId(int index) {
+        synchronized (APOLLO_LOCK) {
+            return index >= 0 && index < beamCount ? beamIds[index] : null;
+        }
+    }
+
+    public static int getBeamX(int index) {
+        synchronized (APOLLO_LOCK) {
+            return index >= 0 && index < beamCount ? beamX[index] : 0;
+        }
+    }
+
+    public static int getBeamY(int index) {
+        synchronized (APOLLO_LOCK) {
+            return index >= 0 && index < beamCount ? beamY[index] : 0;
+        }
+    }
+
+    public static int getBeamZ(int index) {
+        synchronized (APOLLO_LOCK) {
+            return index >= 0 && index < beamCount ? beamZ[index] : 0;
+        }
+    }
+
+    public static int getBeamColor(int index) {
+        synchronized (APOLLO_LOCK) {
+            return index >= 0 && index < beamCount ? beamColors[index] : 0;
+        }
+    }
+
+    /** Stores/updates one border by id (bounded at {@link #MAX_BORDERS}); no world drawing yet. */
+    public static void setBorder(String id, int x, int y, int z, int color) {
+        String clean = cleanLine(id, MAX_NAME_LENGTH);
+        if (clean == null) {
+            return;
+        }
+        synchronized (APOLLO_LOCK) {
+            int index = indexOfId(borderIds, borderCount, clean);
+            if (index < 0) {
+                if (borderCount >= MAX_BORDERS) {
+                    index = 0;
+                } else {
+                    index = borderCount++;
+                }
+            }
+            borderIds[index] = clean;
+            borderX[index] = x;
+            borderY[index] = y;
+            borderZ[index] = z;
+            borderColors[index] = normalizeColor(color);
+        }
+    }
+
+    public static void clearBorders() {
+        synchronized (APOLLO_LOCK) {
+            for (int i = 0; i < MAX_BORDERS; i++) {
+                borderIds[i] = null;
+            }
+            borderCount = 0;
+        }
+    }
+
+    public static int getBorderCount() {
+        synchronized (APOLLO_LOCK) {
+            return borderCount;
+        }
+    }
+
+    public static String getBorderId(int index) {
+        synchronized (APOLLO_LOCK) {
+            return index >= 0 && index < borderCount ? borderIds[index] : null;
+        }
+    }
+
+    public static int getBorderX(int index) {
+        synchronized (APOLLO_LOCK) {
+            return index >= 0 && index < borderCount ? borderX[index] : 0;
+        }
+    }
+
+    public static int getBorderY(int index) {
+        synchronized (APOLLO_LOCK) {
+            return index >= 0 && index < borderCount ? borderY[index] : 0;
+        }
+    }
+
+    public static int getBorderZ(int index) {
+        synchronized (APOLLO_LOCK) {
+            return index >= 0 && index < borderCount ? borderZ[index] : 0;
+        }
+    }
+
+    public static int getBorderColor(int index) {
+        synchronized (APOLLO_LOCK) {
+            return index >= 0 && index < borderCount ? borderColors[index] : 0;
+        }
+    }
+
+    /**
+     * Replaces the team roster: blank/null entries and duplicates are dropped, names are
+     * capped at {@link #MAX_NAME_LENGTH}, and at most {@link #MAX_TEAM_MEMBERS} are kept.
+     * A null array clears the roster.
+     */
+    public static void setTeamMembers(String[] names) {
+        synchronized (APOLLO_LOCK) {
+            int n = 0;
+            if (names != null) {
+                for (int i = 0; i < names.length && n < MAX_TEAM_MEMBERS; i++) {
+                    String clean = cleanLine(names[i], MAX_NAME_LENGTH);
+                    if (clean == null) {
+                        continue;
+                    }
+                    boolean duplicate = false;
+                    for (int j = 0; j < n; j++) {
+                        if (teamNames[j].equals(clean)) {
+                            duplicate = true;
+                            break;
+                        }
+                    }
+                    if (!duplicate) {
+                        teamNames[n++] = clean;
+                    }
+                }
+            }
+            for (int i = n; i < MAX_TEAM_MEMBERS; i++) {
+                teamNames[i] = null;
+            }
+            teamCount = n;
+        }
+    }
+
+    public static int getTeamMemberCount() {
+        synchronized (APOLLO_LOCK) {
+            return teamCount;
+        }
+    }
+
+    public static String getTeamMember(int index) {
+        synchronized (APOLLO_LOCK) {
+            return index >= 0 && index < teamCount ? teamNames[index] : null;
+        }
+    }
+
+    /** Compact one-line summary of every Apollo store; always safe to call. */
+    public static String getApolloDebugLine() {
+        synchronized (APOLLO_LOCK) {
+            return buildApolloDebugLocked();
+        }
+    }
+
+    // ---- Apollo HUD data: internals ------------------------------------------------------
+
+    private static int notifSlot(int index) {
+        if (index < 0 || index >= notifCount) {
+            return -1;
+        }
+        return (notifHead - index + MAX_NOTIFICATIONS * 2) % MAX_NOTIFICATIONS;
+    }
+
+    private static String buildApolloDebugLocked() {
+        StringBuilder sb = new StringBuilder(48);
+        sb.append("apollo b=").append(beamCount)
+                .append(" br=").append(borderCount)
+                .append(" team=").append(teamCount)
+                .append(" cd=").append(cooldownCount)
+                .append(" n=").append(notifCount);
+        return sb.toString();
+    }
+
+    private static String apolloDebugLineOrNull() {
+        synchronized (APOLLO_LOCK) {
+            if (beamCount == 0 && borderCount == 0 && teamCount == 0) {
+                return null;
+            }
+            return buildApolloDebugLocked();
+        }
+    }
+
+    private static int indexOfId(String[] ids, int count, String id) {
+        for (int i = 0; i < count; i++) {
+            if (id.equals(ids[i])) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private static int findCooldownLocked(String name) {
+        for (int i = 0; i < cooldownCount; i++) {
+            if (name.equals(cooldownNames[i])) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private static int soonestExpiringCooldownLocked() {
+        int best = 0;
+        for (int i = 1; i < cooldownCount; i++) {
+            if (cooldownEnds[i] < cooldownEnds[best]) {
+                best = i;
+            }
+        }
+        return best;
+    }
+
+    private static void removeCooldownAtLocked(int index) {
+        for (int i = index; i < cooldownCount - 1; i++) {
+            cooldownNames[i] = cooldownNames[i + 1];
+            cooldownEnds[i] = cooldownEnds[i + 1];
+            cooldownStarts[i] = cooldownStarts[i + 1];
+            cooldownColors[i] = cooldownColors[i + 1];
+        }
+        int last = cooldownCount - 1;
+        cooldownNames[last] = null;
+        cooldownEnds[last] = 0L;
+        cooldownStarts[last] = 0L;
+        cooldownColors[last] = 0;
+        cooldownCount = last;
+    }
+
+    private static void pruneCooldownsLocked(long now) {
+        int write = 0;
+        for (int read = 0; read < cooldownCount; read++) {
+            if (cooldownEnds[read] <= now) {
+                continue;
+            }
+            if (write != read) {
+                cooldownNames[write] = cooldownNames[read];
+                cooldownEnds[write] = cooldownEnds[read];
+                cooldownStarts[write] = cooldownStarts[read];
+                cooldownColors[write] = cooldownColors[read];
+            }
+            write++;
+        }
+        for (int i = write; i < cooldownCount; i++) {
+            cooldownNames[i] = null;
+        }
+        cooldownCount = write;
+    }
+
+    private static String cleanLine(String text, int maxLength) {
+        if (text == null) {
+            return null;
+        }
+        String value = text.replace('\r', ' ').replace('\n', ' ').trim();
+        if (value.isEmpty()) {
+            return null;
+        }
+        return truncate(value, maxLength);
+    }
+
+    private static String cleanMultiline(String text, int maxLength) {
+        if (text == null) {
+            return "";
+        }
+        String value = text.replace("\r\n", "\n").replace('\r', '\n').trim();
+        return truncate(value, maxLength);
+    }
+
+    private static String truncate(String value, int maxLength) {
+        if (value.length() <= maxLength) {
+            return value;
+        }
+        int cut = maxLength;
+        // Never split a surrogate pair in half.
+        if (cut > 0 && Character.isHighSurrogate(value.charAt(cut - 1))) {
+            cut--;
+        }
+        return value.substring(0, cut);
+    }
+
+    private static int normalizeColor(int argb) {
+        if (argb == 0) {
+            return ACCENT;
+        }
+        if ((argb >>> 24) == 0) {
+            return argb | 0xFF000000;
+        }
+        return argb;
     }
 
     /** True once onFrame has tripped its fail-safe and stopped drawing. */
@@ -304,7 +927,7 @@ public final class OjbsHelper {
             GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
             GL11.glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
 
-            drawHudContent(fr);
+            drawHudContent(fr, sw, sh);
         } finally {
             GL11.glMatrixMode(GL11.GL_MODELVIEW);
             GL11.glPopMatrix();
@@ -328,7 +951,8 @@ public final class OjbsHelper {
         }
     }
 
-    private static void drawHudContent(avn fr) {
+    private static void drawHudContent(avn fr, int sw, int sh) {
+        long now = System.currentTimeMillis();
         STATS.setLength(0);
         STATS.append(frameCount).append(" | ").append(fps).append(" fps");
         String stats = STATS.toString();
@@ -367,6 +991,8 @@ public final class OjbsHelper {
         fr.a(brand, (float) tx, (float) ty, ACCENT);
         fr.a(stats, (float) (tx + brandW + gap), (float) ty, TEXT);
 
+        int nextY = y + h;
+
         // Second compact panel under the watermark: Route A cosmetics summary (single line;
         // multi-line input is reduced to its first line defensively).
         String cosmetics = hudCosmetics;
@@ -379,7 +1005,7 @@ public final class OjbsHelper {
                 cosmetics = cosmetics.substring(0, 93) + "...";
             }
             if (cosmetics.length() > 0) {
-                int cy = y + h + 3;
+                int cy = nextY + 3;
                 int cw = bar + pad + fr.a(cosmetics) + pad;
                 int ch = pad + fr.a + pad;
 
@@ -399,8 +1025,298 @@ public final class OjbsHelper {
 
                 GL11.glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
                 fr.a(cosmetics, (float) (x + bar + pad), (float) (cy + pad), TEXT);
+                nextY = cy + ch;
             }
         }
+
+        // Debug line for the store-only Apollo data (beams/borders/team). Rendered only when
+        // something is stored so the normal HUD stays quiet.
+        String debug = apolloDebugLineOrNull();
+        if (debug != null) {
+            fr.a(debug, (float) x, (float) (nextY + 3), 0xFF9AA3B2);
+        }
+
+        // Server-pushed Apollo panels: cooldowns bottom-right, notifications upper-right,
+        // title/subtitle centered near the top.
+        drawCooldowns(fr, sw, sh, now);
+        drawNotifications(fr, sw, sh, now);
+        drawTitle(fr, sw, now);
+    }
+
+    /** Stacked bottom-right cooldown bars: name, 20 TPS countdown, progress fill. */
+    private static void drawCooldowns(avn fr, int sw, int sh, long now) {
+        int count;
+        synchronized (APOLLO_LOCK) {
+            pruneCooldownsLocked(now);
+            count = cooldownCount;
+            for (int i = 0; i < count; i++) {
+                snapCooldownNames[i] = cooldownNames[i];
+                snapCooldownEnds[i] = cooldownEnds[i];
+                snapCooldownStarts[i] = cooldownStarts[i];
+                snapCooldownColors[i] = cooldownColors[i];
+            }
+        }
+        if (count <= 0) {
+            return;
+        }
+        final int inset = 6;
+        final int pad = 4;
+        final int bar = 2;
+        final int gap = 6;
+        final int maxWidth = 180;
+        int width = 0;
+        for (int i = 0; i < count; i++) {
+            int w = bar + pad + fr.a(snapCooldownNames[i]) + gap
+                    + fr.a(formatCooldownSeconds(snapCooldownEnds[i] - now)) + pad;
+            if (w > width) {
+                width = w;
+            }
+        }
+        if (width > maxWidth) {
+            width = maxWidth;
+        }
+        if (width < bar + pad * 2 + gap) {
+            width = bar + pad * 2 + gap;
+        }
+        int rowH = fr.a + 5;
+        int x = sw - inset - width;
+        int y = sh - inset;
+        for (int i = 0; i < count; i++) {
+            y -= rowH + 1;
+            if (y < inset) {
+                break;
+            }
+            long left = snapCooldownEnds[i] - now;
+            if (left <= 0L) {
+                continue;
+            }
+            String seconds = formatCooldownSeconds(left);
+            int textRoom = width - bar - pad * 2 - gap - fr.a(seconds);
+            String label = fitText(fr, snapCooldownNames[i], textRoom);
+            int color = snapCooldownColors[i];
+            fillRect(x, y, width, rowH, 0xC010141A);
+            fillRect(x, y, bar, rowH, color);
+            int textY = y + pad - 1;
+            fr.a(label, (float) (x + bar + pad), (float) textY, TEXT);
+            fr.a(seconds, (float) (x + width - pad - fr.a(seconds)), (float) textY, TEXT);
+            long total = snapCooldownEnds[i] - snapCooldownStarts[i];
+            float frac = total > 0L ? (float) left / (float) total : 1.0f;
+            if (frac < 0.0f) {
+                frac = 0.0f;
+            } else if (frac > 1.0f) {
+                frac = 1.0f;
+            }
+            fillRect(x + bar + pad, y + rowH - 3, (width - bar - pad * 2) * frac, 2,
+                    withAlpha(color, 0.85f));
+        }
+    }
+
+    /** Upper-right notification cards, newest first, fading out before they expire. */
+    private static void drawNotifications(avn fr, int sw, int sh, long now) {
+        int count;
+        synchronized (APOLLO_LOCK) {
+            count = notifCount;
+            for (int i = 0; i < count; i++) {
+                int slot = (notifHead - i + MAX_NOTIFICATIONS * 2) % MAX_NOTIFICATIONS;
+                snapNotifTitles[i] = notifTitles[slot];
+                snapNotifDescs[i] = notifDescs[slot];
+                snapNotifEnds[i] = notifEnds[slot];
+            }
+        }
+        if (count <= 0) {
+            return;
+        }
+        final int inset = 6;
+        final int pad = 4;
+        final int gap = 3;
+        final int width = 150;
+        int y = inset;
+        for (int i = 0; i < count; i++) {
+            long left = snapNotifEnds[i] - now;
+            if (left <= 0L) {
+                continue;
+            }
+            float alpha = left >= FADE_OUT_MILLIS ? 1.0f : (float) left / (float) FADE_OUT_MILLIS;
+            String title = snapNotifTitles[i] == null ? "" : snapNotifTitles[i];
+            String desc = snapNotifDescs[i] == null ? "" : snapNotifDescs[i];
+            int lines = wrapInto(fr, desc, width - pad * 2, wrapLines, wrapLines.length);
+            int cardH = pad + fr.a + (lines > 0 ? 1 + lines * (fr.a + 1) : 0) + pad;
+            if (y + cardH > sh - inset) {
+                break;
+            }
+            int x = sw - inset - width;
+            fillRect(x, y, width, cardH, withAlpha(0xC010141A, alpha));
+            fillRect(x, y, 2, cardH, withAlpha(ACCENT, alpha));
+            fr.a(fitText(fr, title, width - pad * 2), (float) (x + pad), (float) (y + pad),
+                    withAlpha(0xFFFFFFFF, alpha));
+            int textY = y + pad + fr.a + 1;
+            for (int l = 0; l < lines; l++) {
+                fr.a(wrapLines[l], (float) (x + pad), (float) textY,
+                        withAlpha(TEXT, alpha * 0.85f));
+                textY += fr.a + 1;
+            }
+            y += cardH + gap;
+        }
+    }
+
+    /** Centered title (first line) and subtitle (remaining lines) near the top, fading out. */
+    private static void drawTitle(avn fr, int sw, long now) {
+        String text = titleText;
+        long end = titleEndMillis;
+        float scale = titleScale;
+        if (text == null || text.isEmpty()) {
+            return;
+        }
+        long left = end - now;
+        if (left <= 0L) {
+            return;
+        }
+        float alpha = left >= FADE_OUT_MILLIS ? 1.0f : (float) left / (float) FADE_OUT_MILLIS;
+        int y = 24;
+        int lineIndex = 0;
+        int start = 0;
+        int length = text.length();
+        while (start <= length) {
+            int nl = text.indexOf('\n', start);
+            String line = nl < 0 ? text.substring(start) : text.substring(start, nl);
+            if (line.length() > 0) {
+                float s = lineIndex == 0 ? scale : scale * 0.7f;
+                if (s < MIN_TITLE_SCALE) {
+                    s = MIN_TITLE_SCALE;
+                }
+                GL11.glPushMatrix();
+                try {
+                    GL11.glTranslatef(sw / 2.0f, (float) y, 0.0f);
+                    GL11.glScalef(s, s, 1.0f);
+                    int lineWidth = fr.a(line);
+                    fr.a(line, -lineWidth / 2.0f, 0.0f,
+                            withAlpha(lineIndex == 0 ? 0xFFFFFFFF : 0xFFD0D6E0, alpha));
+                } finally {
+                    GL11.glPopMatrix();
+                }
+                y += lineIndex == 0 ? (int) (fr.a * scale) + 4 : (int) (fr.a * s) + 2;
+                lineIndex++;
+            }
+            if (nl < 0) {
+                break;
+            }
+            start = nl + 1;
+        }
+    }
+
+    /** Filled axis-aligned quad; glEnd always runs so a throw cannot leave glBegin open. */
+    private static void fillRect(float x, float y, float w, float h, int argb) {
+        if (w <= 0.0f || h <= 0.0f) {
+            return;
+        }
+        setColor(argb);
+        GL11.glBegin(GL11.GL_QUADS);
+        try {
+            GL11.glVertex2f(x, y);
+            GL11.glVertex2f(x + w, y);
+            GL11.glVertex2f(x + w, y + h);
+            GL11.glVertex2f(x, y + h);
+        } finally {
+            GL11.glEnd();
+        }
+    }
+
+    private static void setColor(int argb) {
+        GL11.glColor4f(((argb >> 16) & 0xFF) / 255.0f,
+                ((argb >> 8) & 0xFF) / 255.0f,
+                (argb & 0xFF) / 255.0f,
+                ((argb >>> 24) & 0xFF) / 255.0f);
+    }
+
+    private static int withAlpha(int argb, float alpha) {
+        float a = alpha;
+        if (!(a >= 0.0f)) {
+            a = 0.0f;
+        } else if (a > 1.0f) {
+            a = 1.0f;
+        }
+        int scaled = (int) (((argb >>> 24) & 0xFF) * a + 0.5f);
+        return (scaled << 24) | (argb & 0x00FFFFFF);
+    }
+
+    /** Shortens {@code text} with a trailing "..." until it fits {@code maxWidth} pixels. */
+    private static String fitText(avn fr, String text, int maxWidth) {
+        if (text == null) {
+            return "";
+        }
+        if (maxWidth <= 0) {
+            return "";
+        }
+        if (fr.a(text) <= maxWidth) {
+            return text;
+        }
+        String ellipsis = "...";
+        int ellipsisW = fr.a(ellipsis);
+        if (ellipsisW >= maxWidth) {
+            return ellipsis;
+        }
+        int lo = 0;
+        int hi = text.length();
+        while (lo < hi) {
+            int mid = (lo + hi + 1) >>> 1;
+            if (fr.a(text.substring(0, mid)) + ellipsisW <= maxWidth) {
+                lo = mid;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        return text.substring(0, lo) + ellipsis;
+    }
+
+    /**
+     * Word-wraps {@code text} into at most {@code maxLines} lines no wider than
+     * {@code maxWidth}; the final line is ellipsized when text remains. Returns the line count.
+     */
+    private static int wrapInto(avn fr, String text, int maxWidth, String[] out, int maxLines) {
+        if (text == null || text.isEmpty() || maxLines <= 0 || maxWidth <= 0) {
+            return 0;
+        }
+        int count = 0;
+        int pos = 0;
+        int length = text.length();
+        while (pos < length && count < maxLines) {
+            while (pos < length && text.charAt(pos) == ' ') {
+                pos++;
+            }
+            if (pos >= length) {
+                break;
+            }
+            int fit = pos;
+            int lastSpace = -1;
+            while (fit < length) {
+                char c = text.charAt(fit);
+                if (c == ' ') {
+                    lastSpace = fit;
+                }
+                if (fr.a(text.substring(pos, fit + 1)) > maxWidth) {
+                    break;
+                }
+                fit++;
+            }
+            int end;
+            if (fit >= length) {
+                end = length;
+            } else if (fit == pos) {
+                end = pos + 1;
+            } else if (lastSpace > pos) {
+                end = lastSpace;
+            } else {
+                end = fit;
+            }
+            String line = text.substring(pos, end).trim();
+            pos = end;
+            boolean more = pos < length;
+            if (more && count == maxLines - 1) {
+                line = fitText(fr, line + "...", maxWidth);
+            }
+            out[count++] = line;
+        }
+        return count;
     }
 
     private static void restoreEnabled(int cap, boolean enabled) {
