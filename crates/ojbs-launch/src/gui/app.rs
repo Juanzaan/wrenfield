@@ -24,9 +24,9 @@ use super::config::{
 use super::integration::{self, UpdateLevel};
 use super::launch_options::{self, ProfileLaunchOptions};
 use super::lunar_assets;
-use super::profiles::{self, ProfileSummary};
+use super::profiles::{self, ProfileStore, ProfileSummary};
 use super::render::{Align, FontRole, Rect, Renderer, RgbaFit, RgbaImage};
-use super::servers::{self, ServerEntry};
+use super::servers::{self, PingState, ServerEntry, ServerStatus};
 use super::theme::{self, Metrics};
 use super::versions;
 use super::worker::{self, LaunchJob, Stage, Stream, WorkerEvent, WorkerHandle};
@@ -90,6 +90,9 @@ pub enum Field {
     ServerPort,
     ServerNote,
     ExtraJvmArgs,
+    ProfileName,
+    ProfileSettingKey,
+    ProfileSettingValue,
 }
 
 impl Field {
@@ -102,6 +105,9 @@ impl Field {
             Field::ServerPort => Field::ServerNote,
             Field::ServerNote => Field::ServerName,
             Field::ExtraJvmArgs => Field::ExtraJvmArgs,
+            Field::ProfileName => Field::ProfileName,
+            Field::ProfileSettingKey => Field::ProfileSettingValue,
+            Field::ProfileSettingValue => Field::ProfileSettingKey,
         }
     }
 
@@ -113,6 +119,9 @@ impl Field {
             Field::ServerPort => 5,
             Field::ServerNote => servers::MAX_NOTE_LEN,
             Field::ExtraJvmArgs => super::config::MAX_EXTRA_JVM_ARGS_CHARS,
+            Field::ProfileName => profiles::MAX_PROFILE_NAME_CHARS,
+            Field::ProfileSettingKey => profiles::MAX_SETTING_KEY_CHARS,
+            Field::ProfileSettingValue => 256,
         }
     }
 }
@@ -146,7 +155,10 @@ impl ServerForm {
 }
 
 /// Every clickable region is registered with one of these during paint.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+///
+/// Not `Copy`: the profile write actions carry owned strings / JSON values. Compare with
+/// `==` and clone when the same action is needed twice.
+#[derive(Debug, Clone, PartialEq)]
 pub enum Action {
     Nav(Screen),
     Play,
@@ -172,8 +184,17 @@ pub enum Action {
     UseProfile(usize),
     OpenProfileFolder(usize),
     ReloadProfiles,
+    CreateProfile,
+    DuplicateProfile(usize),
+    RenameProfile(usize),
+    DeleteProfile(usize),
+    SetProfileIcon(usize, String, String),
+    EditProfileSetting(usize, String, String, serde_json::Value),
+    SelectProfileSettingFile(usize),
     SelectServer(usize),
     JoinServer(usize),
+    PingServer(usize),
+    RefreshServerPings,
     SaveServer,
     NewServer,
     RemoveServer,
@@ -325,7 +346,7 @@ pub enum LaunchState {
     },
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct Hit {
     rect: Rect,
     action: Action,
@@ -383,12 +404,29 @@ pub struct App {
     // -- Profiles tab --
     pub profiles: Vec<ProfileSummary>,
     pub profiles_error: Option<String>,
+    pub profiles_notice: Option<(Tone, String)>,
     pub selected_profile: Option<usize>,
+    /// Writable view of `profile_manager.json`; `None` when it cannot be parsed safely.
+    pub profile_store: Option<ProfileStore>,
+    /// Profile index currently being renamed inline (see `Field::ProfileName`).
+    pub renaming_profile: Option<usize>,
+    pub profile_name_input: String,
+    /// Which of [`profiles::PROFILE_SETTING_FILES`] the inline setting editor targets.
+    pub profile_setting_file: usize,
+    pub profile_setting_key: String,
+    pub profile_setting_value: String,
     // -- Servers tab --
     pub servers: Vec<ServerEntry>,
     pub servers_error: Option<String>,
+    pub servers_notice: Option<(Tone, String)>,
     pub selected_server: Option<usize>,
     pub server_form: ServerForm,
+    /// MOTD/players/latency per saved entry, keyed by address and effective port.
+    pub ping_cache: servers::PingCache,
+    /// In-flight ping threads; drained on the pulse timer.
+    ping_handles: Vec<worker::PingHandle>,
+    /// Injected in tests so no test touches the network.
+    ping_fn: fn(&str, u16, Duration) -> Result<ServerStatus, String>,
     /// Quickplay target from a dispatched `ojbs://play` link (Home play uses it).
     pub quickplay: Option<ServerAddress>,
     /// One-line deep-link banner on Home (tone, text); `None` hides it.
@@ -456,11 +494,22 @@ impl App {
             accounts_scroll_max: 0,
             profiles: Vec::new(),
             profiles_error: None,
+            profiles_notice: None,
             selected_profile: None,
+            profile_store: None,
+            renaming_profile: None,
+            profile_name_input: String::new(),
+            profile_setting_file: 0,
+            profile_setting_key: String::new(),
+            profile_setting_value: String::new(),
             servers: Vec::new(),
             servers_error: None,
+            servers_notice: None,
             selected_server: None,
             server_form: ServerForm::default(),
+            ping_cache: servers::PingCache::default(),
+            ping_handles: Vec::new(),
+            ping_fn: servers::ping_server,
             quickplay: None,
             deeplink_notice: None,
             marker_version: None,
@@ -511,11 +560,15 @@ impl App {
         }
     }
 
-    /// Re-read Lunar's `profile_manager.json` and summarize every profile (read-only).
+    /// Re-read Lunar's `profile_manager.json` and summarize every profile. The read-only
+    /// summaries feed the tab; the `ProfileStore` beside them is what the write actions use
+    /// (it is `None` when the manager file cannot be parsed without risking a rewrite).
     pub fn reload_profiles(&mut self) {
+        self.profiles_notice = None;
         let view = profiles::load_profiles(&self.paths.lunar_dir);
         self.profiles = view.profiles;
         self.profiles_error = view.error;
+        self.profile_store = ProfileStore::open(&self.paths.lunar_dir).ok();
         if self.profiles.is_empty() {
             self.selected_profile = None;
         } else {
@@ -527,6 +580,15 @@ impl App {
                     .or_else(|| self.profiles.iter().position(|p| p.entry.default))
                     .or(Some(0))
             });
+        }
+        if self
+            .renaming_profile
+            .map_or(false, |index| index >= self.profiles.len())
+        {
+            self.renaming_profile = None;
+            if self.focus == Some(Field::ProfileName) {
+                self.focus = None;
+            }
         }
     }
 
@@ -966,6 +1028,151 @@ impl App {
         }
     }
 
+    // -- server ping worker plumbing -----------------------------------------
+
+    /// True while at least one ping thread is running (keeps the pulse timer alive).
+    pub fn ping_is_busy(&self) -> bool {
+        !self.ping_handles.is_empty()
+    }
+
+    /// Start one background ping for a saved server. Already-pinging rows are left alone so
+    /// one row never has two threads writing the same cache key.
+    fn do_ping_server(&mut self, index: usize) {
+        let Some(entry) = self.servers.get(index).cloned() else {
+            return;
+        };
+        if !self.ping_cache.mark_pinging(&entry) {
+            self.set_status(
+                "Servers",
+                format!("{} is already pinging.", entry.address_label()),
+                Tone::Info,
+            );
+            return;
+        }
+        let address = entry.address.trim().to_string();
+        let port = entry.effective_port();
+        let ping = self.ping_fn;
+        self.ping_handles
+            .push(worker::start_ping(index, address, port, ping));
+        self.set_status(
+            "Servers",
+            format!("Pinging {}…", entry.address_label()),
+            Tone::Info,
+        );
+    }
+
+    /// Ping every saved server (one thread per row, already-pinging rows skipped).
+    fn do_refresh_server_pings(&mut self) {
+        let entries: Vec<(usize, ServerEntry)> = self
+            .servers
+            .iter()
+            .cloned()
+            .enumerate()
+            .map(|(index, entry)| (index, entry))
+            .collect();
+        let mut started = 0;
+        for (index, entry) in entries {
+            if !self.ping_cache.mark_pinging(&entry) {
+                continue;
+            }
+            let address = entry.address.trim().to_string();
+            let port = entry.effective_port();
+            let ping = self.ping_fn;
+            self.ping_handles
+                .push(worker::start_ping(index, address, port, ping));
+            started += 1;
+        }
+        if started == 0 {
+            self.set_status("Servers", "Every saved server is already pinging.", Tone::Info);
+        } else {
+            self.set_status(
+                "Servers",
+                format!("Pinging {started} server(s)…"),
+                Tone::Info,
+            );
+        }
+    }
+
+    /// Drain finished ping threads (called from the pulse timer and by tests).
+    pub fn drain_pings(&mut self) {
+        let mut events = Vec::new();
+        let mut i = 0;
+        while i < self.ping_handles.len() {
+            let mut disconnected = false;
+            let mut got_event = false;
+            loop {
+                match self.ping_handles[i].rx.try_recv() {
+                    Ok(event) => {
+                        got_event = true;
+                        events.push(event);
+                    }
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        disconnected = true;
+                        break;
+                    }
+                }
+            }
+            if disconnected {
+                let mut handle = self.ping_handles.remove(i);
+                handle.join();
+                // A thread that died without reporting (panic) must not leave a row
+                // stuck on "pinging..." with its Ping button disabled forever.
+                if !got_event {
+                    let entry = self
+                        .servers
+                        .get(handle.index)
+                        .filter(|entry| {
+                            entry.address.trim().eq_ignore_ascii_case(&handle.address)
+                                && entry.effective_port() == handle.port
+                        })
+                        .cloned();
+                    if let Some(entry) = entry {
+                        self.ping_cache.invalidate(&entry);
+                    }
+                }
+            } else {
+                i += 1;
+            }
+        }
+        for event in events {
+            self.apply_ping_event(event);
+        }
+    }
+
+    /// Store one finished ping on the UI thread. A result for a row that was edited or
+    /// removed in the meantime is dropped (its cache key was invalidated already).
+    pub fn apply_ping_event(&mut self, event: worker::PingEvent) {
+        let entry = self
+            .servers
+            .get(event.index)
+            .filter(|entry| {
+                entry.address.trim().eq_ignore_ascii_case(&event.address)
+                    && entry.effective_port() == event.port
+            })
+            .cloned();
+        let Some(entry) = entry else {
+            return;
+        };
+        let state = self.ping_cache.store(&entry, event.result);
+        if let PingState::Online(status) = &state {
+            self.servers_notice = Some((
+                Tone::Ok,
+                format!(
+                    "{}: online · {} players · {}",
+                    entry.name,
+                    status.players_label(),
+                    status.latency_label()
+                ),
+            ));
+        } else if let PingState::Offline(error) = &state {
+            self.servers_notice = Some((
+                Tone::Error,
+                format!("{}: offline · {error}", entry.name),
+            ));
+        }
+    }
+
     fn close_drawer(&mut self) {
         self.drawer_open = false;
         self.accounts_restart_note = None;
@@ -996,9 +1203,11 @@ impl App {
         )
     }
 
-    /// 33 ms pulse timer runs while the bar is indeterminate (Preparing / Launching).
+    /// 33 ms pulse timer runs while the bar is indeterminate (Preparing / Launching) and
+    /// while ping threads are in flight (their results are drained on the tick).
     pub fn needs_pulse_timer(&self) -> bool {
         matches!(self.launch, LaunchState::Preparing { .. } | LaunchState::Launching { .. })
+            || self.ping_is_busy()
     }
 
     /// 1 s clock timer runs while the game is running / stopping.
@@ -1008,6 +1217,7 @@ impl App {
 
     pub fn on_pulse_tick(&mut self) {
         self.pulse = self.pulse.wrapping_add(1);
+        self.drain_pings();
     }
 
     pub fn launch_state_label(&self) -> &'static str {
@@ -1479,6 +1689,9 @@ impl App {
             Field::ServerPort => &self.server_form.port,
             Field::ServerNote => &self.server_form.note,
             Field::ExtraJvmArgs => &self.config.extra_jvm_args,
+            Field::ProfileName => &self.profile_name_input,
+            Field::ProfileSettingKey => &self.profile_setting_key,
+            Field::ProfileSettingValue => &self.profile_setting_value,
         }
     }
 
@@ -1490,6 +1703,9 @@ impl App {
             Field::ServerPort => &mut self.server_form.port,
             Field::ServerNote => &mut self.server_form.note,
             Field::ExtraJvmArgs => &mut self.config.extra_jvm_args,
+            Field::ProfileName => &mut self.profile_name_input,
+            Field::ProfileSettingKey => &mut self.profile_setting_key,
+            Field::ProfileSettingValue => &mut self.profile_setting_value,
         }
     }
 
@@ -1531,6 +1747,10 @@ impl App {
                     self.pressed = None;
                     return true;
                 }
+                if self.renaming_profile.take().is_some() {
+                    self.focus = None;
+                    return true;
+                }
                 self.focus.take().is_some()
             }
             VK_BACK => {
@@ -1558,6 +1778,8 @@ impl App {
                         | Field::ServerPort
                         | Field::ServerNote => self.perform(Action::SaveServer),
                         Field::ExtraJvmArgs => self.persist_config_quiet(),
+                        Field::ProfileName => self.commit_profile_rename(),
+                        Field::ProfileSettingKey | Field::ProfileSettingValue => {}
                     }
                     true
                 } else {
@@ -1607,7 +1829,7 @@ impl App {
             .iter()
             .rev()
             .find(|h| h.rect.contains(x, y))
-            .map(|h| h.action)
+            .map(|h| h.action.clone())
     }
 
     /// Cursor kind at a client pixel: true when over a clickable region.
@@ -1635,7 +1857,7 @@ impl App {
     pub fn on_mouse_down(&mut self, x: i32, y: i32) -> bool {
         let hit = self.action_at(x, y);
         let changed = hit != self.pressed || hit != self.hover;
-        self.pressed = hit;
+        self.pressed = hit.clone();
         self.hover = hit;
         changed
     }
@@ -1643,7 +1865,7 @@ impl App {
     pub fn on_mouse_up(&mut self, x: i32, y: i32) -> bool {
         let pressed = self.pressed.take();
         let now = self.action_at(x, y);
-        self.hover = now;
+        self.hover = now.clone();
         if let (Some(a), Some(b)) = (pressed, now) {
             if a == b {
                 self.perform(b);
@@ -1674,7 +1896,7 @@ impl App {
 
     /// Run a click action. Public so tests can drive it without a window.
     pub fn perform(&mut self, action: Action) {
-        if !matches!(action, Action::FocusField(_)) {
+        if !matches!(&action, Action::FocusField(_)) {
             let commit_args = self.focus == Some(Field::ExtraJvmArgs);
             self.focus = None;
             if commit_args {
@@ -1779,6 +2001,12 @@ impl App {
             Action::SelectProfile(index) => {
                 if index < self.profiles.len() {
                     self.selected_profile = Some(index);
+                    if self.renaming_profile != Some(index) {
+                        self.renaming_profile = None;
+                        if self.focus == Some(Field::ProfileName) {
+                            self.focus = None;
+                        }
+                    }
                 }
             }
             Action::ReloadProfiles => {
@@ -1796,8 +2024,23 @@ impl App {
             }
             Action::UseProfile(index) => self.do_use_profile(index),
             Action::OpenProfileFolder(index) => self.do_open_profile_folder(index),
+            Action::CreateProfile => self.do_create_profile(),
+            Action::DuplicateProfile(index) => self.do_duplicate_profile(index),
+            Action::RenameProfile(index) => self.do_rename_profile(index),
+            Action::DeleteProfile(index) => self.do_delete_profile(index),
+            Action::SetProfileIcon(index, icon, server) => {
+                self.do_set_profile_icon(index, &icon, &server)
+            }
+            Action::EditProfileSetting(index, file, key, value) => {
+                self.do_edit_profile_setting(index, &file, &key, value)
+            }
+            Action::SelectProfileSettingFile(file) => {
+                self.profile_setting_file = file.min(profiles::PROFILE_SETTING_FILES.len() - 1)
+            }
             // -- servers tab -------------------------------------------------
             Action::SelectServer(index) => self.do_select_server(index),
+            Action::PingServer(index) => self.do_ping_server(index),
+            Action::RefreshServerPings => self.do_refresh_server_pings(),
             Action::NewServer => {
                 self.selected_server = None;
                 self.server_form = ServerForm::default();
@@ -2052,6 +2295,226 @@ impl App {
         }
     }
 
+    fn profile_ok(&mut self, message: String) {
+        self.profiles_notice = Some((Tone::Ok, message.clone()));
+        self.set_status("Profiles", message, Tone::Ok);
+    }
+
+    fn profile_err(&mut self, message: String) {
+        self.profiles_notice = Some((Tone::Error, message.clone()));
+        self.set_status("Profiles", message, Tone::Error);
+    }
+
+    fn profile_store_unavailable(&mut self) {
+        self.profile_err(format!(
+            "No writable profile store at {}.",
+            profiles::profile_manager_path(&self.paths.lunar_dir).display()
+        ));
+    }
+
+    fn do_create_profile(&mut self) {
+        let Some(store) = self.profile_store.as_ref() else {
+            self.profile_store_unavailable();
+            return;
+        };
+        let name = next_profile_name(store);
+        let clone_from = self.selected_profile;
+        let store = self.profile_store.as_mut().unwrap();
+        match store.create(&name, clone_from) {
+            Ok(index) => {
+                self.reload_profiles();
+                if index < self.profiles.len() {
+                    self.selected_profile = Some(index);
+                }
+                self.profile_ok(format!("Created profile \"{name}\"."));
+            }
+            Err(error) => self.profile_err(error),
+        }
+    }
+
+    fn do_duplicate_profile(&mut self, index: usize) {
+        if self.profile_store.is_none() {
+            self.profile_store_unavailable();
+            return;
+        }
+        let result = self.profile_store.as_mut().unwrap().duplicate(index);
+        match result {
+            Ok(new_index) => {
+                self.reload_profiles();
+                if new_index < self.profiles.len() {
+                    self.selected_profile = Some(new_index);
+                }
+                self.profile_ok(format!("Duplicated profile {} as #{}.", index + 1, new_index + 1));
+            }
+            Err(error) => self.profile_err(error),
+        }
+    }
+
+    /// First click starts the inline rename, a second click (or Enter) commits it.
+    fn do_rename_profile(&mut self, index: usize) {
+        if self.renaming_profile == Some(index) {
+            self.commit_profile_rename();
+            return;
+        }
+        let Some(store) = self.profile_store.as_ref() else {
+            self.profile_store_unavailable();
+            return;
+        };
+        if store.is_protected(index) {
+            self.profile_err(format!(
+                "The built-in {} profile cannot be renamed.",
+                profiles::DEFAULT_PROFILE_NAME
+            ));
+            return;
+        }
+        let Some(summary) = self.profiles.get(index) else {
+            return;
+        };
+        self.profile_name_input = summary.entry.display_name.clone();
+        self.renaming_profile = Some(index);
+        self.selected_profile = Some(index);
+        self.focus = Some(Field::ProfileName);
+        self.set_status(
+            "Profiles",
+            format!(
+                "Renaming \"{}\" — Enter to save, Esc to cancel.",
+                summary.entry.display_name
+            ),
+            Tone::Info,
+        );
+    }
+
+    fn commit_profile_rename(&mut self) {
+        let Some(index) = self.renaming_profile else {
+            return;
+        };
+        if self.profile_store.is_none() {
+            self.profile_store_unavailable();
+            return;
+        }
+        let old_name = self.profiles.get(index).map(|p| p.entry.name.clone());
+        let name = self.profile_name_input.clone();
+        let result = self.profile_store.as_mut().unwrap().rename(index, &name);
+        match result {
+            Ok(()) => {
+                self.renaming_profile = None;
+                self.focus = None;
+                self.reload_profiles();
+                let actual = self
+                    .profiles
+                    .get(index)
+                    .map(|p| p.entry.name.clone())
+                    .unwrap_or(name);
+                if let Some(old) = old_name.filter(|old| *old != actual) {
+                    let mut config_changed = false;
+                    if self.config.profile_name.trim() == old {
+                        self.config.profile_name = actual.clone();
+                        config_changed = true;
+                    }
+                    if let Some(options) = self.config.profile_overrides.remove(&old) {
+                        self.config.profile_overrides.insert(actual.clone(), options);
+                        config_changed = true;
+                    }
+                    if config_changed {
+                        let _ = self.config.save(&self.paths.own);
+                    }
+                }
+                self.profile_ok(format!("Renamed profile to \"{actual}\"."));
+            }
+            Err(error) => self.profile_err(error),
+        }
+    }
+
+    fn do_delete_profile(&mut self, index: usize) {
+        let Some(name) = self.profiles.get(index).map(|p| p.entry.name.clone()) else {
+            return;
+        };
+        if self.profile_store.is_none() {
+            self.profile_store_unavailable();
+            return;
+        }
+        let result = self.profile_store.as_mut().unwrap().delete(index);
+        match result {
+            Ok(backup) => {
+                self.selected_profile = None;
+                self.reload_profiles();
+                let mut config_changed = self.config.profile_overrides.remove(&name).is_some();
+                if self.config.profile_name.trim() == name {
+                    let next = self
+                        .profiles
+                        .iter()
+                        .find(|p| p.entry.active)
+                        .or_else(|| self.profiles.iter().find(|p| p.entry.default))
+                        .or_else(|| self.profiles.first())
+                        .map(|p| p.entry.name.clone());
+                    if let Some(next) = next {
+                        self.config.profile_name = next;
+                        config_changed = true;
+                    }
+                }
+                if config_changed {
+                    let _ = self.config.save(&self.paths.own);
+                }
+                let message = match backup {
+                    Some(path) => format!(
+                        "Deleted \"{name}\"; its folder is kept at {}.",
+                        path.display()
+                    ),
+                    None => format!("Deleted \"{name}\"."),
+                };
+                self.profile_ok(message);
+            }
+            Err(error) => self.profile_err(error),
+        }
+    }
+
+    fn do_set_profile_icon(&mut self, index: usize, icon: &str, server: &str) {
+        if self.profile_store.is_none() {
+            self.profile_store_unavailable();
+            return;
+        }
+        let result = self.profile_store.as_mut().unwrap().set_meta(index, icon, server);
+        match result {
+            Ok(()) => {
+                self.reload_profiles();
+                self.profile_ok(format!(
+                    "Profile icon set to \"{}\".",
+                    if icon.is_empty() { "(none)" } else { icon }
+                ));
+            }
+            Err(error) => self.profile_err(error),
+        }
+    }
+
+    fn do_edit_profile_setting(
+        &mut self,
+        index: usize,
+        file: &str,
+        key: &str,
+        value: serde_json::Value,
+    ) {
+        if key.trim().is_empty() {
+            self.profile_err("Setting key is required.".to_string());
+            return;
+        }
+        if self.profile_store.is_none() {
+            self.profile_store_unavailable();
+            return;
+        }
+        let result = self
+            .profile_store
+            .as_ref()
+            .unwrap()
+            .set_setting(index, file, key, value.clone());
+        match result {
+            Ok(()) => {
+                self.reload_profiles();
+                self.profile_ok(format!("Set {file} · {key} = {value}."));
+            }
+            Err(error) => self.profile_err(error),
+        }
+    }
+
     fn do_select_server(&mut self, index: usize) {
         let Some(entry) = self.servers.get(index).cloned() else {
             return;
@@ -2070,6 +2533,10 @@ impl App {
                 return;
             }
         };
+        let previous = self
+            .selected_server
+            .and_then(|index| self.servers.get(index))
+            .cloned();
         let index = servers::upsert_server(&mut self.servers, self.selected_server, entry);
         let path = self.servers_path();
         match servers::save_servers(&path, &self.servers) {
@@ -2077,6 +2544,12 @@ impl App {
                 self.servers_error = None;
                 self.selected_server = Some(index);
                 let saved = self.servers[index].clone();
+                // A saved address/port may point somewhere else now: never show a stale ping.
+                if let Some(previous) = previous {
+                    self.ping_cache.invalidate(&previous);
+                }
+                self.ping_cache.invalidate(&saved);
+                self.servers_notice = None;
                 self.server_form = ServerForm::from_entry(&saved);
                 self.focus = None;
                 self.set_status(
@@ -2115,6 +2588,8 @@ impl App {
         match servers::save_servers(&path, &self.servers) {
             Ok(()) => {
                 self.servers_error = None;
+                self.ping_cache.invalidate(&removed);
+                self.servers_notice = None;
                 self.selected_server = None;
                 self.server_form = ServerForm::default();
                 self.focus = None;
@@ -2329,9 +2804,9 @@ impl App {
         self.hits.push(Hit { rect, action });
     }
 
-    fn button_state(&self, action: Action) -> (bool, bool) {
-        let hovered = self.hover == Some(action);
-        let pressed = hovered && self.pressed == Some(action);
+    fn button_state(&self, action: &Action) -> (bool, bool) {
+        let hovered = self.hover.as_ref() == Some(action);
+        let pressed = hovered && self.pressed.as_ref() == Some(action);
         (hovered, pressed)
     }
 
@@ -2345,7 +2820,7 @@ impl App {
         action: Action,
     ) {
         let m = r.metrics();
-        let (hovered, pressed) = self.button_state(action);
+        let (hovered, pressed) = self.button_state(&action);
         let radius = m.px(theme::RADIUS_BUTTON);
         match kind {
             ButtonKind::Primary => {
@@ -2470,7 +2945,7 @@ impl App {
             chip_w,
             chip_h,
         );
-        let (hovered, pressed) = self.button_state(Action::AccountChip);
+        let (hovered, pressed) = self.button_state(&Action::AccountChip);
         let chip_bg = r.interactive_fill(
             theme::RAISED,
             theme::HOVER,
@@ -2583,7 +3058,7 @@ impl App {
         let m = r.metrics();
         let action = Action::Nav(screen);
         let active = self.screen == screen;
-        let (hovered, pressed) = self.button_state(action);
+        let (hovered, pressed) = self.button_state(&action);
         let radius = m.px(theme::RADIUS_BUTTON);
         if active {
             r.fill_round_rect(row, radius, theme::ACCENT_SOFT);
@@ -2705,7 +3180,7 @@ impl App {
         action: Action,
     ) {
         let m = r.metrics();
-        let (hovered, pressed) = self.button_state(action);
+        let (hovered, pressed) = self.button_state(&action);
         let (bg, fg) = if active {
             let bg = r.interactive_fill(
                 theme::ACCENT,
@@ -3689,7 +4164,7 @@ impl App {
             let row = Rect::new(menu.x + m.px(4), iy, menu.w - m.px(8), item_h);
             let current = *version == self.config.version_id;
             let action = Action::SelectVersion(i);
-            let (hovered, pressed) = self.button_state(action);
+            let (hovered, pressed) = self.button_state(&action);
             let is_installed = installed.iter().any(|v| v == version);
             if current || hovered || pressed {
                 let bg = if pressed {
@@ -3772,7 +4247,7 @@ impl App {
         );
         ly += eyebrow_h + m.px(4);
         r.text(
-            "profile_manager.json (read-only)",
+            "profile_manager.json · create, duplicate, rename, delete",
             Rect::new(lx, ly, lw, m.px(16)),
             FontRole::Caption,
             theme::TEXT_MUTED,
@@ -3818,7 +4293,7 @@ impl App {
             let row = Rect::new(rows_area.x, ry, rows_area.w, row_h - m.px(4));
             let selected = self.selected_profile == Some(i);
             let action = Action::SelectProfile(i);
-            let (hovered, pressed) = self.button_state(action);
+            let (hovered, pressed) = self.button_state(&action);
             if selected || hovered || pressed {
                 let bg = if selected {
                     theme::RAISED
@@ -3905,18 +4380,34 @@ impl App {
             FontRole::BodySemibold,
             Action::ReloadProfiles,
         );
+        let new_rect = Rect::new(reload_rect.right() + m.px(8), footer_y, m.px(84), btn_h);
+        self.button(
+            r,
+            new_rect,
+            "+ New",
+            ButtonKind::Primary,
+            FontRole::BodySemibold,
+            Action::CreateProfile,
+        );
         r.text(
-            "Reads Lunar files only — never writes them.",
+            "Writes go through ProfileStore: atomic save, .ojbs.bak kept.",
             Rect::new(lx, footer_y + btn_h + m.px(6), lw, m.px(14)),
             FontRole::Caption,
             theme::TEXT_MUTED,
             Align::Left,
         );
+        let (hint, hint_tone) = match &self.profiles_notice {
+            Some((tone, message)) => (message.clone(), tone_color(*tone)),
+            None => (
+                "Use in launcher sets launcher.json profileName.".to_string(),
+                theme::TEXT_MUTED,
+            ),
+        };
         r.text(
-            "Use in launcher sets launcher.json profileName.",
+            &hint,
             Rect::new(lx, footer_y + btn_h + m.px(20), lw, m.px(14)),
             FontRole::Caption,
-            theme::TEXT_MUTED,
+            hint_tone,
             Align::Left,
         );
 
@@ -3999,6 +4490,73 @@ impl App {
             Action::OpenProfileFolder(index),
         );
         dy += btn_h + m.px(8);
+
+        // Profile management row: the built-in Default profile keeps Rename/Delete disabled.
+        let protected = self
+            .profile_store
+            .as_ref()
+            .map_or(false, |store| store.is_protected(index));
+        let can_delete = !protected && self.profiles.len() > 1;
+        let manage_h = m.px(30);
+        let dup_rect = Rect::new(dx, dy, m.px(92), manage_h);
+        self.button(
+            r,
+            dup_rect,
+            "Duplicate",
+            ButtonKind::Secondary,
+            FontRole::CaptionSemibold,
+            Action::DuplicateProfile(index),
+        );
+        let rename_label = if self.renaming_profile == Some(index) {
+            "Save name"
+        } else {
+            "Rename"
+        };
+        let rename_rect = Rect::new(dup_rect.right() + m.px(8), dy, m.px(92), manage_h);
+        if protected {
+            self.paint_disabled_button(r, rename_rect, rename_label, FontRole::CaptionSemibold);
+        } else {
+            self.button(
+                r,
+                rename_rect,
+                rename_label,
+                if self.renaming_profile == Some(index) {
+                    ButtonKind::Primary
+                } else {
+                    ButtonKind::Secondary
+                },
+                FontRole::CaptionSemibold,
+                Action::RenameProfile(index),
+            );
+        }
+        let delete_rect = Rect::new(rename_rect.right() + m.px(8), dy, m.px(84), manage_h);
+        if can_delete {
+            self.button(
+                r,
+                delete_rect,
+                "Delete",
+                ButtonKind::Secondary,
+                FontRole::CaptionSemibold,
+                Action::DeleteProfile(index),
+            );
+        } else {
+            self.paint_disabled_button(r, delete_rect, "Delete", FontRole::CaptionSemibold);
+        }
+        dy += manage_h + m.px(8);
+        if self.renaming_profile == Some(index) {
+            let input_w = dw.min(m.px(360));
+            let bottom = self.paint_labeled_input(
+                r,
+                dx,
+                dy,
+                input_w,
+                "Profile name (Enter saves, Esc cancels)",
+                Field::ProfileName,
+                entry.display_name.as_str(),
+            );
+            dy = bottom + m.px(8);
+        }
+
         let icon = if entry.icon_name.is_empty() {
             "(none)"
         } else {
@@ -4034,6 +4592,36 @@ impl App {
             Align::Left,
         );
         dy += m.px(24);
+
+        // Icon picker: keeps the profile's bound server, only swaps the icon slug.
+        r.text(
+            "Icon",
+            Rect::new(dx, dy, m.px(36), m.px(24)),
+            FontRole::Caption,
+            theme::TEXT_MUTED,
+            Align::Left,
+        );
+        let mut ix = dx + m.px(36);
+        for (label, slug) in [
+            ("none", ""),
+            ("sword", "crossed-swords"),
+            ("apple", "apple"),
+            ("gem", "diamond"),
+            ("heart", "heart"),
+        ] {
+            let w = r.text_width(label, FontRole::CaptionSemibold) + m.px(16);
+            let rect = Rect::new(ix, dy, w, m.px(24));
+            let active = entry.icon_name == slug;
+            self.chip_button(
+                r,
+                rect,
+                label,
+                active,
+                Action::SetProfileIcon(index, slug.to_string(), entry.server.clone()),
+            );
+            ix += w + m.px(6);
+        }
+        dy += m.px(30);
 
         // Per-profile launch override: on = the profile's stored options win over global.
         let override_options = self.selected_profile_override().cloned();
@@ -4134,6 +4722,82 @@ impl App {
             Align::Left,
         );
         dy += m.px(22);
+
+        // Inline setting editor for the four files ProfileStore accepts. Hidden when the
+        // card is too short rather than drawn over the footer.
+        let editor_h = m.px(18) + m.px(28) + m.px(50) + m.px(8);
+        if dy + editor_h <= detail.bottom() - pad {
+            r.text(
+                "EDIT PROFILE FILE",
+                Rect::new(dx, dy, dw, m.px(16)),
+                FontRole::CaptionSemibold,
+                theme::ACCENT,
+                Align::Left,
+            );
+            dy += m.px(18);
+            let mut fx = dx;
+            let file_index = self
+                .profile_setting_file
+                .min(profiles::PROFILE_SETTING_FILES.len() - 1);
+            for (i, file) in profiles::PROFILE_SETTING_FILES.iter().enumerate() {
+                let label = file.trim_end_matches(".json");
+                let w = r.text_width(label, FontRole::CaptionSemibold) + m.px(16);
+                let rect = Rect::new(fx, dy, w, m.px(24));
+                self.chip_button(
+                    r,
+                    rect,
+                    label,
+                    file_index == i,
+                    Action::SelectProfileSettingFile(i),
+                );
+                fx += w + m.px(6);
+            }
+            dy += m.px(28);
+            let value_w = m.px(120);
+            let key_w = ((dw - value_w - m.px(8) - m.px(92) - m.px(16)) / 2).max(m.px(80));
+            let key_bottom = self.paint_labeled_input(
+                r,
+                dx,
+                dy,
+                key_w,
+                "Key",
+                Field::ProfileSettingKey,
+                "e.g. FPS.enabled",
+            );
+            let value_bottom = self.paint_labeled_input(
+                r,
+                dx + key_w + m.px(8),
+                dy,
+                value_w,
+                "JSON value",
+                Field::ProfileSettingValue,
+                "true",
+            );
+            let value_text = self.profile_setting_value.clone();
+            let value = serde_json::from_str(&value_text)
+                .unwrap_or(serde_json::Value::String(value_text));
+            let set_rect = Rect::new(
+                dx + key_w + value_w + m.px(16),
+                dy + m.px(18),
+                dw - key_w - value_w - m.px(16),
+                m.px(30),
+            );
+            self.button(
+                r,
+                set_rect,
+                "Set value",
+                ButtonKind::Primary,
+                FontRole::CaptionSemibold,
+                Action::EditProfileSetting(
+                    index,
+                    profiles::PROFILE_SETTING_FILES[file_index].to_string(),
+                    self.profile_setting_key.clone(),
+                    value,
+                ),
+            );
+            dy = key_bottom.max(value_bottom) + m.px(8);
+        }
+
         if dy + m.px(18) <= detail.bottom() - pad + m.px(4) {
             r.text(
                 "Metadata for now: Lunar's mods/controls stay untouched and are not consumed by the Rust client yet.",
@@ -4190,16 +4854,20 @@ impl App {
         let saved_clip = r.push_clip(rows_area);
         let row_h = m.px(56);
         let can_play = self.can_play();
-        let entries: Vec<(usize, String, String, String)> = self
+        let entries: Vec<(usize, String, String, String, String, COLORREF, bool)> = self
             .servers
             .iter()
             .enumerate()
             .map(|(i, s)| {
+                let state = self.ping_cache.state(s);
                 (
                     i,
                     s.name.clone(),
                     s.address_label(),
                     s.note.clone().unwrap_or_default(),
+                    state.label(),
+                    ping_tone(&state),
+                    state.is_pinging(),
                 )
             })
             .collect();
@@ -4212,14 +4880,14 @@ impl App {
                 theme::TEXT_MUTED,
             );
         }
-        for (i, name, address, note) in entries {
+        for (i, name, address, note, ping_label, ping_tone, pinging) in entries {
             if ry + row_h > rows_area.bottom() + m.px(4) {
                 break;
             }
             let row = Rect::new(rows_area.x, ry, rows_area.w, row_h - m.px(6));
             let selected = self.selected_server == Some(i);
             let row_action = Action::SelectServer(i);
-            let (hovered, pressed) = self.button_state(row_action);
+            let (hovered, pressed) = self.button_state(&row_action);
             if selected || hovered || pressed {
                 let bg = if selected {
                     theme::RAISED
@@ -4237,10 +4905,12 @@ impl App {
                 jw,
                 m.px(28),
             );
-            let text_w = (join_rect.x - m.px(10) - (row.x + m.px(12))).max(0);
+            let pw = m.px(52);
+            let ping_rect = Rect::new(join_rect.x - m.px(8) - pw, join_rect.y, pw, m.px(28));
+            let text_w = (ping_rect.x - m.px(10) - (row.x + m.px(12))).max(0);
             r.text(
                 &name,
-                Rect::new(row.x + m.px(12), row.y + m.px(7), text_w, m.px(20)),
+                Rect::new(row.x + m.px(12), row.y + m.px(5), text_w, m.px(18)),
                 FontRole::BodySemibold,
                 theme::TEXT,
                 Align::Left,
@@ -4252,12 +4922,31 @@ impl App {
             };
             r.text(
                 &sub,
-                Rect::new(row.x + m.px(12), row.y + m.px(27), text_w, m.px(16)),
+                Rect::new(row.x + m.px(12), row.y + m.px(22), text_w, m.px(14)),
                 FontRole::Caption,
                 theme::TEXT_DIM,
                 Align::Left,
             );
+            r.text(
+                &ping_label,
+                Rect::new(row.x + m.px(12), row.y + m.px(35), text_w, m.px(14)),
+                FontRole::Caption,
+                ping_tone,
+                Align::Left,
+            );
             self.register(row, row_action);
+            if pinging {
+                self.paint_disabled_button(r, ping_rect, "…", FontRole::CaptionSemibold);
+            } else {
+                self.button(
+                    r,
+                    ping_rect,
+                    "Ping",
+                    ButtonKind::Secondary,
+                    FontRole::CaptionSemibold,
+                    Action::PingServer(i),
+                );
+            }
             if can_play {
                 self.button(
                     r,
@@ -4274,7 +4963,7 @@ impl App {
         }
         r.pop_clip(saved_clip);
 
-        let new_rect = Rect::new(lx, footer_y, m.px(84), btn_h);
+        let new_rect = Rect::new(lx, footer_y, m.px(76), btn_h);
         self.button(
             r,
             new_rect,
@@ -4283,7 +4972,7 @@ impl App {
             FontRole::BodySemibold,
             Action::NewServer,
         );
-        let rm_rect = Rect::new(new_rect.right() + m.px(8), footer_y, m.px(92), btn_h);
+        let rm_rect = Rect::new(new_rect.right() + m.px(8), footer_y, m.px(84), btn_h);
         if self.selected_server.is_some() {
             self.button(
                 r,
@@ -4296,6 +4985,15 @@ impl App {
         } else {
             self.paint_disabled_button(r, rm_rect, "Remove", FontRole::BodySemibold);
         }
+        let ping_all_rect = Rect::new(rm_rect.right() + m.px(8), footer_y, m.px(84), btn_h);
+        self.button(
+            r,
+            ping_all_rect,
+            "Ping all",
+            ButtonKind::Secondary,
+            FontRole::BodySemibold,
+            Action::RefreshServerPings,
+        );
         let path_text = format!("Stored in {}", self.servers_path().display());
         r.text(
             &path_text,
@@ -4304,11 +5002,18 @@ impl App {
             theme::TEXT_MUTED,
             Align::Left,
         );
+        let (hint, hint_tone) = match &self.servers_notice {
+            Some((tone, message)) => (message.clone(), tone_color(*tone)),
+            None => (
+                "Click a row to edit; Join launches with --server/--port.".to_string(),
+                theme::TEXT_MUTED,
+            ),
+        };
         r.text(
-            "Click a row to edit; Join launches with --server/--port.",
+            &hint,
             Rect::new(lx, footer_y + btn_h + m.px(24), lw, m.px(16)),
             FontRole::Caption,
-            theme::TEXT_MUTED,
+            hint_tone,
             Align::Left,
         );
 
@@ -5421,7 +6126,7 @@ impl App {
     ) {
         let m = r.metrics();
         let (hovered, pressed) = if enabled {
-            self.button_state(action)
+            self.button_state(&action)
         } else {
             (false, false)
         };
@@ -5467,6 +6172,35 @@ pub fn step_clamped(current: u32, delta: i32, min: u32, max: u32, step: u32) -> 
 /// Clamp a list scroll offset to `0..=len - visible` (0 when everything fits).
 pub fn clamp_scroll(offset: usize, len: usize, visible: usize) -> usize {
     offset.min(len.saturating_sub(visible))
+}
+
+/// First free "New Profile [N]" name in the store (the store still validates the result).
+fn next_profile_name(store: &ProfileStore) -> String {
+    for n in 1..=profiles::MAX_PROFILES {
+        let candidate = if n == 1 {
+            "New Profile".to_string()
+        } else {
+            format!("New Profile {n}")
+        };
+        if !store
+            .entries()
+            .iter()
+            .any(|entry| entry.name.eq_ignore_ascii_case(&candidate))
+        {
+            return candidate;
+        }
+    }
+    "New Profile".to_string()
+}
+
+/// Row caption colour for a server's ping state.
+fn ping_tone(state: &PingState) -> COLORREF {
+    match state {
+        PingState::Idle => theme::TEXT_MUTED,
+        PingState::Pinging => theme::ACCENT,
+        PingState::Online(_) => theme::SUCCESS,
+        PingState::Offline(_) => theme::DANGER,
+    }
 }
 
 fn tone_color(tone: Tone) -> COLORREF {
@@ -6819,6 +7553,80 @@ mod tests {
     }
 
     #[test]
+    fn profile_write_actions_dispatch_through_the_store() {
+        let root = TempRoot::new("profile-writes");
+        let paths = test_paths(&root.0);
+        let game = profiles::game_settings_dir(&paths.lunar_dir);
+        std::fs::create_dir_all(game.join("Default")).unwrap();
+        std::fs::create_dir_all(game.join("Arena PvP")).unwrap();
+        let manager = game.join("profile_manager.json");
+        std::fs::write(
+            &manager,
+            serde_json::to_vec(&serde_json::json!([
+                {"name": "Default", "displayName": "Default", "default": true, "active": true},
+                {"name": "Arena PvP", "displayName": "Arena PvP", "iconName": "crossed-swords"}
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+        let mut app = App::new(GuiConfig::load(&paths.own, &paths.lunar_settings), paths.clone());
+        assert!(app.profile_store.is_some());
+        assert_eq!(app.profiles.len(), 2);
+
+        app.perform(Action::CreateProfile);
+        assert_eq!(app.profiles.len(), 3, "{}", app.status);
+        assert_eq!(app.selected_profile, Some(2));
+        assert_eq!(app.profiles_notice.as_ref().unwrap().0, Tone::Ok);
+
+        app.perform(Action::DuplicateProfile(1));
+        assert_eq!(app.profiles.len(), 4);
+        assert!(app.profiles[2].entry.name.contains("Arena PvP"));
+
+        // Rename starts inline editing; the second dispatch (or Enter) commits.
+        app.perform(Action::RenameProfile(1));
+        assert_eq!(app.renaming_profile, Some(1));
+        assert_eq!(app.focus, Some(Field::ProfileName));
+        app.profile_name_input = "Arena Renamed".to_string();
+        app.perform(Action::RenameProfile(1));
+        assert!(app.profiles.iter().any(|p| p.entry.name == "Arena Renamed"));
+        assert_eq!(app.renaming_profile, None);
+
+        // Icon + one setting edit go through set_meta / set_setting.
+        let server = app.profiles[1].entry.server.clone();
+        app.perform(Action::SetProfileIcon(1, "apple".into(), server));
+        assert_eq!(app.profiles[1].entry.icon_name, "apple");
+        app.perform(Action::EditProfileSetting(
+            1,
+            "general.json".into(),
+            "nametag".into(),
+            serde_json::json!(true),
+        ));
+        let general =
+            std::fs::read_to_string(game.join("Arena Renamed").join("general.json")).unwrap();
+        assert!(general.contains("\"nametag\": true"), "{general}");
+
+        // Default is protected from rename and delete.
+        app.perform(Action::DeleteProfile(0));
+        assert_eq!(app.profiles.len(), 4);
+        assert_eq!(app.profiles_notice.as_ref().unwrap().0, Tone::Error);
+        app.perform(Action::RenameProfile(0));
+        assert_eq!(app.renaming_profile, None);
+        assert_eq!(app.profiles_notice.as_ref().unwrap().0, Tone::Error);
+
+        // Delete moves the folder into .ojbs-backups.
+        app.perform(Action::DeleteProfile(1));
+        assert_eq!(app.profiles.len(), 3);
+        let backups = game.join(profiles::BACKUP_DIR);
+        assert!(backups.is_dir());
+        assert!(std::fs::read_dir(&backups).unwrap().count() >= 1);
+
+        // Unknown indices are no-ops, not panics.
+        app.perform(Action::DuplicateProfile(99));
+        app.perform(Action::DeleteProfile(99));
+        app.perform(Action::SetProfileIcon(99, "x".into(), String::new()));
+    }
+
+    #[test]
     fn servers_tab_crud_persists_and_join_passes_quickplay_args() {
         let root = TempRoot::new("servers");
         let paths = test_paths(&root.0);
@@ -7004,6 +7812,119 @@ mod tests {
         app.paint(&mut r, 1120, 720);
         assert!(app.on_mouse_wheel(120));
         assert_eq!(app.accounts_scroll, app.accounts_scroll_max - 1);
+    }
+
+    fn fake_ping(host: &str, port: u16, _timeout: Duration) -> Result<ServerStatus, String> {
+        Ok(ServerStatus {
+            version_name: "1.8.9".to_string(),
+            protocol: servers::PROTOCOL_1_8_9,
+            players_online: 3,
+            players_max: 20,
+            motd: format!("{host}:{port}"),
+            latency_ms: 7,
+            ..Default::default()
+        })
+    }
+
+    fn wait_for_pings(app: &mut App) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while app.ping_is_busy() {
+            assert!(Instant::now() < deadline, "ping thread did not finish");
+            app.drain_pings();
+            thread::sleep(Duration::from_millis(2));
+        }
+        app.drain_pings();
+    }
+
+    #[test]
+    fn ping_actions_cache_results_and_invalidate_on_save_and_remove() {
+        let (_root, _paths, mut app) = fresh_app("ping-actions");
+        app.ping_fn = fake_ping;
+        app.perform(Action::Nav(Screen::Servers));
+        let first = app.servers[0].clone();
+        assert_eq!(app.ping_cache.state(&first), PingState::Idle);
+
+        app.perform(Action::PingServer(0));
+        assert!(app.ping_cache.state(&first).is_pinging());
+        assert!(app.needs_pulse_timer(), "an in-flight ping keeps the timer alive");
+        // One ping per row: a second click does not spawn a second thread.
+        app.perform(Action::PingServer(0));
+        assert_eq!(app.ping_handles.len(), 1);
+        wait_for_pings(&mut app);
+        assert!(matches!(
+            app.ping_cache.state(&first),
+            PingState::Online(status) if status.players_online == 3
+        ));
+
+        // Ping all covers every saved row.
+        app.perform(Action::RefreshServerPings);
+        assert_eq!(app.ping_handles.len(), app.servers.len());
+        wait_for_pings(&mut app);
+        assert!(app.servers.iter().all(|entry| matches!(
+            app.ping_cache.state(entry),
+            PingState::Online(_)
+        )));
+
+        // Saving a row drops its cached result.
+        app.perform(Action::SelectServer(0));
+        app.server_form.address = "changed.example.net".to_string();
+        app.perform(Action::SaveServer);
+        assert_eq!(app.ping_cache.state(&first), PingState::Idle);
+
+        // Removing a row drops its cached result too.
+        let second = app.servers[1].clone();
+        app.perform(Action::PingServer(1));
+        wait_for_pings(&mut app);
+        assert!(matches!(app.ping_cache.state(&second), PingState::Online(_)));
+        app.perform(Action::SelectServer(1));
+        app.perform(Action::RemoveServer);
+        assert_eq!(app.ping_cache.state(&second), PingState::Idle);
+    }
+
+    #[test]
+    fn paint_registers_profile_and_server_management_actions() {
+        let root = TempRoot::new("paint-actions");
+        let paths = test_paths(&root.0);
+        let game = profiles::game_settings_dir(&paths.lunar_dir);
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::write(
+            game.join("profile_manager.json"),
+            serde_json::to_vec(&serde_json::json!([
+                {"name": "Default", "displayName": "Default", "default": true, "active": true},
+                {"name": "Arena PvP", "displayName": "Arena PvP", "iconName": "crossed-swords"}
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+        let mut app = App::new(GuiConfig::load(&paths.own, &paths.lunar_settings), paths.clone());
+        let Ok(mut r) = Renderer::new(1120, 720, 96) else {
+            return;
+        };
+        fn has(app: &App, f: impl Fn(&Action) -> bool) -> bool {
+            app.hits.iter().any(|hit| f(&hit.action))
+        }
+
+        app.screen = Screen::Profiles;
+        app.selected_profile = Some(1);
+        app.paint(&mut r, 1120, 720);
+        assert!(has(&app, |a| matches!(a, Action::CreateProfile)));
+        assert!(has(&app, |a| matches!(a, Action::DuplicateProfile(1))));
+        assert!(has(&app, |a| matches!(a, Action::RenameProfile(1))));
+        assert!(has(&app, |a| matches!(a, Action::DeleteProfile(1))));
+        assert!(has(&app, |a| matches!(a, Action::SetProfileIcon(1, _, _))));
+        assert!(has(&app, |a| matches!(a, Action::SelectProfileSettingFile(_))));
+        assert!(has(&app, |a| matches!(a, Action::EditProfileSetting(1, _, _, _))));
+
+        // Default keeps Rename/Delete off the hit table.
+        app.selected_profile = Some(0);
+        app.paint(&mut r, 1120, 720);
+        assert!(!has(&app, |a| matches!(a, Action::RenameProfile(0))));
+        assert!(!has(&app, |a| matches!(a, Action::DeleteProfile(0))));
+
+        app.screen = Screen::Servers;
+        app.paint(&mut r, 1120, 720);
+        assert!(has(&app, |a| matches!(a, Action::PingServer(0))));
+        assert!(has(&app, |a| matches!(a, Action::RefreshServerPings)));
     }
 
     #[test]

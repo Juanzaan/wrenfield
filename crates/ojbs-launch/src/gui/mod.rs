@@ -3,10 +3,11 @@
 //! Day 4 slice: dark chrome, navigation rail (Home / Profiles / Servers / Logs / Settings),
 //! Home hero + status strip with live launch progress/elapsed clock and installed-version
 //! dropdown, right-side Accounts drawer (Lunar accounts, active switch, explicit token refresh,
-//! offline mode), Profiles tab (read-only Lunar profile summaries, sets our `profileName`),
-//! Servers tab (`%APPDATA%\ojbs\servers.json`, quickplay join via `--server/--port`), Logs tab
-//! with live launcher/game lines and filters, failure card with clipboard report, Settings card
-//! bound to `%APPDATA%\ojbs\launcher.json`.
+//! offline mode), Profiles tab (Lunar profile summaries plus writable create / duplicate /
+//! rename / delete / icon / setting edits through `ProfileStore`, and our own `profileName`),
+//! Servers tab (`%APPDATA%\ojbs\servers.json`, quickplay join via `--server/--port`, background
+//! 1.8.9 status pings cached per entry), Logs tab with live launcher/game lines and filters,
+//! failure card with clipboard report, Settings card bound to `%APPDATA%\ojbs\launcher.json`.
 //!
 //! Module map:
 //! - [`theme`]    palette + DIP metrics / DPI scale
@@ -15,8 +16,8 @@
 //! - [`config`]   `GuiConfig` persistence and read-only Lunar defaults
 //! - [`worker`]   launch worker: account resolution, `build_plan`, JVM spawn, log streaming/tee
 //! - [`accounts`] Accounts drawer view models, Lunar switch, background token refresh worker
-//! - [`profiles`] read-only Lunar profile manager parsing and per-profile summaries
-//! - [`servers`]  `servers.json` model, validation and quickplay args
+//! - [`profiles`] Lunar profile parsing/summaries and the atomic `ProfileStore` write layer
+//! - [`servers`]  `servers.json` model, validation, quickplay args and the 1.8.9 status ping
 //! - [`versions`] installed Minecraft version scanning under `.minecraft\versions`
 //! - [`app`]      `App` state, launch state machine, hit regions, painting for every screen
 //! - [`single_instance`] named mutex + pipe forwarder: a second `ojbs://` launch reuses the

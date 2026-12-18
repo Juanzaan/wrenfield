@@ -35,6 +35,7 @@ use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
 use super::config::{ConfigPaths, GuiConfig, JavaConfig};
 use super::launch_options::{resolve_launch_options, version_game_dir};
+use super::servers::{self, ServerStatus};
 use super::win32::WM_APP_WAKE;
 use crate::accounts_flow;
 use crate::launch::{build_plan, Account, LaunchPlan, LaunchRequest};
@@ -988,6 +989,102 @@ pub fn spawn_piped(plan: &LaunchPlan) -> Result<Child, String> {
         command.creation_flags(flags);
     }
     command.spawn().map_err(|e| e.to_string())
+}
+
+// ---------------------------------------------------------------------------
+// Server ping worker
+// ---------------------------------------------------------------------------
+
+/// One finished server ping, tagged with the row it was started from.
+#[derive(Debug, Clone)]
+pub struct PingEvent {
+    pub index: usize,
+    /// Address the ping ran against (trimmed), so a row edited meanwhile can be ignored.
+    pub address: String,
+    pub port: u16,
+    pub result: Result<ServerStatus, String>,
+}
+
+/// Handle for one background server ping. The UI drains `rx` on its pulse timer and joins
+/// the thread once the channel disconnects.
+pub struct PingHandle {
+    pub rx: Receiver<PingEvent>,
+    /// Row this ping was started from (kept so a dead channel can reset its cache slot).
+    pub index: usize,
+    pub address: String,
+    pub port: u16,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl PingHandle {
+    pub fn is_finished(&self) -> bool {
+        self.thread.as_ref().map_or(true, JoinHandle::is_finished)
+    }
+
+    pub fn join(&mut self) {
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// Run one 1.8.9 status ping off the UI thread. `ping` is injected so tests stay offline;
+/// the launcher passes [`servers::ping_server`] and the cache stores the event on the UI
+/// thread.
+pub fn start_ping<F>(index: usize, address: String, port: u16, ping: F) -> PingHandle
+where
+    F: FnOnce(&str, u16, Duration) -> Result<ServerStatus, String> + Send + 'static,
+{
+    let (tx, rx) = mpsc::channel();
+    let handle_address = address.clone();
+    let thread = thread::spawn(move || {
+        let result = ping(&address, port, servers::PING_TIMEOUT);
+        let _ = tx.send(PingEvent {
+            index,
+            address,
+            port,
+            result,
+        });
+    });
+    PingHandle {
+        rx,
+        index,
+        address: handle_address,
+        port,
+        thread: Some(thread),
+    }
+}
+
+#[cfg(test)]
+mod ping_worker_tests {
+    use super::*;
+
+    #[test]
+    fn start_ping_runs_off_thread_and_reports_the_result() {
+        let mut handle = start_ping(3, "mc.example.net".to_string(), 25566, |host, port, timeout| {
+            assert_eq!(host, "mc.example.net");
+            assert_eq!(port, 25566);
+            assert_eq!(timeout, servers::PING_TIMEOUT);
+            Ok(ServerStatus {
+                version_name: "1.8.9".to_string(),
+                protocol: 47,
+                players_online: 2,
+                players_max: 8,
+                motd: "hi".to_string(),
+                latency_ms: 12,
+                ..Default::default()
+            })
+        });
+        let event = handle
+            .rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("ping event");
+        assert_eq!(event.index, 3);
+        assert_eq!(event.address, "mc.example.net");
+        assert_eq!(event.port, 25566);
+        assert_eq!(event.result.unwrap().players_online, 2);
+        handle.join();
+    }
 }
 
 #[cfg(test)]
