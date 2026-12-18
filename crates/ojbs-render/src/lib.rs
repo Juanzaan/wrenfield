@@ -7,6 +7,7 @@
 
 mod decode;
 mod error;
+pub mod bobj;
 pub mod gecko;
 mod image;
 pub mod molang;

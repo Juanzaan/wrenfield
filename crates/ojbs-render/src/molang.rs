@@ -236,13 +236,6 @@ impl<'a> Parser<'a> {
         matches!(self.peek(), Some(Token::Op(found)) if *found == op)
     }
 
-    fn expect_op(&mut self, op: &str) -> Result<(), MolangError> {
-        match self.next() {
-            Some(Token::Op(found)) if *found == op => Ok(()),
-            other => Err(MolangError::Syntax(format!("expected {op}, found {other:?}"))),
-        }
-    }
-
     fn enter(&mut self) -> Result<(), MolangError> {
         self.depth += 1;
         if self.depth > MAX_PARSE_DEPTH {

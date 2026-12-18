@@ -6,7 +6,7 @@
 //! bounded and fail-closed: oversized files, absurd index values and malformed lines return
 //! a typed error instead of panicking.
 
-use std::collections::BTreeMap;
+
 /// Maximum OBJ source size in bytes (real Lunar hat/bodywear models are tens of KiB).
 pub const MAX_OBJ_BYTES: usize = 16 * 1024 * 1024;
 /// Maximum vertices, texture coordinates, normals or triangles in one model.
