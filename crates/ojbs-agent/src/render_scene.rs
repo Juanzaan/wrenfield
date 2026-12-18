@@ -39,10 +39,11 @@ pub const MAX_SCENE_MODEL_QUADS: usize = 8192;
 pub const MAX_MODEL_CACHE_ENTRIES: usize = 32;
 /// Maximum animation frames uploaded per texture (first N frames of an mcmeta strip).
 pub const MAX_UPLOAD_FRAMES: usize = 64;
-/// Per-texture RGBA budget (16 MiB = 4 Mpx). Larger assets are skipped, never truncated.
-pub const MAX_TEXTURE_PIXEL_BYTES: usize = 16 * 1024 * 1024;
-/// Total decoded RGBA budget kept by the worker's cache.
-pub const MAX_CACHE_BYTES: usize = 64 * 1024 * 1024;
+/// Per-texture RGBA budget (40 MiB). Largest local Lunar cloak strip is 704x13600
+/// (25 frames) = 36.5 MiB RGBA; larger assets are skipped, never truncated.
+pub const MAX_TEXTURE_PIXEL_BYTES: usize = 40 * 1024 * 1024;
+/// Total decoded RGBA budget kept by the worker's cache (holds ~7 max-size cloaks).
+pub const MAX_CACHE_BYTES: usize = 256 * 1024 * 1024;
 /// Maximum number of cache entries (decoded + negative entries).
 pub const MAX_CACHE_ENTRIES: usize = 64;
 /// Ceiling applied to a texture's `.mcmeta` frametime (ticks).
@@ -1336,6 +1337,36 @@ mod tests {
         let arm_y = extent(&scene.models[1], 1);
         assert!((arm_y / head_y - 1.0).abs() < 1e-5, "y scale applies to both");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn local_lunar_flame_hands_and_nightskies_load_when_present() {
+        let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))
+        else {
+            return;
+        };
+        let lunar_root = PathBuf::from(home).join(".lunarclient");
+        let cos = lunar_root.join("jit/assets/lunar-jit/cosmetics");
+        let gek = cos.join("models/gek/suits/flame_hands/textures/flame_hands_purple.gek.json");
+        let cloak = cos.join("cloaks/nightskies-green.webp");
+        if !gek.is_file() || !cloak.is_file() {
+            return;
+        }
+        let mut models = ModelCache::default();
+        let model = models
+            .load(&gek, Some(&lunar_root))
+            .expect("flame_hands_purple loads");
+        assert!(
+            model
+                .descriptor
+                .model
+                .ends_with("flame_hands/flame_hands.geo.json"),
+            "{}",
+            model.descriptor.model
+        );
+        let mut cache = TextureCache::default();
+        let tex = cache.load(&cloak).expect("nightskies-green decodes");
+        assert_eq!((tex.width, tex.height, tex.frames), (704, 544, 12));
     }
 
     #[test]

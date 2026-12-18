@@ -1134,6 +1134,33 @@ fn parse_animation_chain(value: Option<&Value>) -> Vec<ChainEntry> {
     chain
 }
 
+/// Resolve the `model` field: a plain resource path, or Lunar's variant map
+/// (`{"...geo.json": "!q.is_slim_model", ...}`) evaluated as a classic player
+/// (`is_slim_model = 0`); the first true entry wins, otherwise the first key.
+fn parse_model_field(value: Option<&Value>) -> String {
+    match value {
+        Some(Value::String(name)) => name.clone(),
+        Some(Value::Object(variants)) => {
+            let mut ctx = MolangContext::new();
+            ctx.set_query("is_slim_model", 0.0);
+            let mut fallback = String::new();
+            for (resource, condition) in variants {
+                if fallback.is_empty() {
+                    fallback = resource.clone();
+                }
+                if molang::eval_value(condition, &mut ctx)
+                    .map(|v| v != 0.0)
+                    .unwrap_or(false)
+                {
+                    return resource.clone();
+                }
+            }
+            fallback
+        }
+        _ => String::new(),
+    }
+}
+
 /// Parse a `.gek.json` descriptor.
 pub fn parse_gek(json: &str) -> Result<GekDescriptor, GeckoError> {
     let root: Value = serde_json::from_str(json).map_err(|e| GeckoError::Json(e.to_string()))?;
@@ -1262,7 +1289,7 @@ pub fn parse_gek(json: &str) -> Result<GekDescriptor, GeckoError> {
     Ok(GekDescriptor {
         kind: text("type"),
         attached_bone: text("attached_bone"),
-        model: text("model"),
+        model: parse_model_field(root.get("model")),
         texture: text("texture"),
         animation,
         default_anim: text("default_anim"),
@@ -2248,6 +2275,23 @@ mod tests {
         assert_eq!(selected.primary().unwrap().transition_ticks, 6);
         assert_eq!(selected.primary().unwrap().transition_easing, "easeOutSine");
         assert_eq!(selected.primary().unwrap().speed, 2.0);
+    }
+
+    #[test]
+    fn gek_model_variant_map_resolves_classic_path() {
+        let gek = parse_gek(
+            r#"{"model": {
+                "lunar:cosmetics/models/gek/suits/flame_hands/flame_hands.geo.json": "!q.is_slim_model",
+                "lunar:cosmetics/models/gek/suits/flame_hands/flame_hands_slim.geo.json": "q.is_slim_model"
+            }}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            gek.model,
+            "lunar:cosmetics/models/gek/suits/flame_hands/flame_hands.geo.json"
+        );
+        let plain = parse_gek(r#"{"model": "lunar:x.geo.json"}"#).unwrap();
+        assert_eq!(plain.model, "lunar:x.geo.json");
     }
 
     #[test]
