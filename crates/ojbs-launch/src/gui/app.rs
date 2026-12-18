@@ -4752,7 +4752,7 @@ impl App {
         let reg_hint_x = reg.right() + m.px(8);
         if updates.right() - pad > reg_hint_x + m.px(40) {
             r.text(
-                "writes HKCU only",
+                "HKCU only · links open here",
                 Rect::new(reg_hint_x, uy, updates.right() - pad - reg_hint_x, btn_h),
                 FontRole::Caption,
                 theme::TEXT_MUTED,

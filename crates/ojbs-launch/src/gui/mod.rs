@@ -19,6 +19,8 @@
 //! - [`servers`]  `servers.json` model, validation and quickplay args
 //! - [`versions`] installed Minecraft version scanning under `.minecraft\versions`
 //! - [`app`]      `App` state, launch state machine, hit regions, painting for every screen
+//! - [`single_instance`] named mutex + pipe forwarder: a second `ojbs://` launch reuses the
+//!   running window instead of opening a second launcher
 
 pub mod accounts;
 pub mod app;
@@ -29,6 +31,7 @@ pub mod lunar_assets;
 pub mod profiles;
 pub mod render;
 pub mod servers;
+pub mod single_instance;
 pub mod theme;
 pub mod versions;
 pub mod win32;

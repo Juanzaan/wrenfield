@@ -28,7 +28,8 @@ pub enum UpdateLevel {
 /// First argument that looks like an `ojbs://` link (case-insensitive scheme).
 ///
 /// The exe path is `args[0]`, so callers pass `std::env::args()` unchanged; flags and file
-/// paths are skipped, the first link wins (single-instance forwarding is out of scope).
+/// paths are skipped, the first link wins. Also reused for forwarded command lines
+/// ([`super::single_instance::forwarded_link`]), so both paths resolve links identically.
 pub fn find_deeplink_arg<I, S>(args: I) -> Option<String>
 where
     I: IntoIterator<Item = S>,

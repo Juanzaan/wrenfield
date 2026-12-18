@@ -60,6 +60,7 @@ use super::app::{AfterLaunch, App, CursorStyle, External};
 use super::config::{ConfigPaths, GuiConfig, WINDOW_MAX_H, WINDOW_MAX_W, WINDOW_MIN_H, WINDOW_MIN_W};
 use super::integration;
 use super::render::Renderer;
+use super::single_instance;
 use super::theme::{self, Metrics};
 use super::worker;
 
@@ -69,6 +70,10 @@ pub const WM_APP_WAKE: u32 = WM_APP + 1;
 /// `WM_APP + 2`: `Shell_NotifyIconW` callback; the mouse event sits in the low word of
 /// `lparam` (notification version 0, no `NIM_SETVERSION`).
 const WM_APP_TRAY: u32 = WM_APP + 2;
+
+/// `WM_APP + 3`: a forwarded `ojbs://` link was queued by the single-instance pipe
+/// listener; the UI drains it with [`single_instance::take_pending_links`].
+pub const WM_APP_FORWARD: u32 = WM_APP + 3;
 const TRAY_UID: u32 = 1;
 const TRAY_MENU_TOGGLE: u32 = 1;
 const TRAY_MENU_EXIT: u32 = 2;
@@ -97,6 +102,8 @@ struct GuiState {
     tracking_leave: bool,
     pulse_timer: bool,
     clock_timer: bool,
+    /// Mutex + pipe listener when this process is the primary launcher instance.
+    instance: Option<single_instance::InstanceGuard>,
 }
 
 unsafe fn state() -> Option<&'static mut GuiState> {
@@ -552,6 +559,11 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             if wparam.0 != 0 {
                 remove_tray_icon(hwnd);
                 if let Some(st) = state() {
+                    // Stop accepting links first: a forwarder during teardown must fall
+                    // back to its own window instead of vanishing into a dying process.
+                    if let Some(instance) = st.instance.as_mut() {
+                        instance.stop_listening();
+                    }
                     st.app.cancel_for_shutdown();
                     st.app.wait_worker(Duration::from_millis(2500));
                 }
@@ -563,7 +575,10 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             remove_tray_icon(hwnd);
             if let Some(st) = state() {
                 // Window is going away (close, selftest, or WM_CLOSE path): never leave a
-                // worker or game child behind.
+                // worker, game child, or accepting pipe behind.
+                if let Some(instance) = st.instance.as_mut() {
+                    instance.stop_listening();
+                }
                 st.app.cancel_for_shutdown();
                 st.app.wait_worker(Duration::from_millis(2500));
             }
@@ -707,6 +722,20 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             }
             LRESULT(0)
         }
+        WM_APP_FORWARD => {
+            if let Some(st) = state() {
+                let links = single_instance::take_pending_links();
+                if !links.is_empty() {
+                    // Same code path as our own argv: prefill quickplay/profile, banner.
+                    for link in links {
+                        st.app.apply_deeplink_arg(&link);
+                    }
+                    restore_window(hwnd);
+                    let _ = InvalidateRect(hwnd, None, false);
+                }
+            }
+            LRESULT(0)
+        }
         WM_APP_TRAY => {
             match (lparam.0 & 0xFFFF) as u32 {
                 WM_LBUTTONUP | WM_LBUTTONDBLCLK => restore_window(hwnd),
@@ -738,12 +767,22 @@ pub fn run() -> Result<(), String> {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
 
+    // One launcher per user: a second `ojbs://` process forwards its argv to this one and
+    // exits 0. Never blocks startup: a stale/failed mutex or pipe degrades to a new window.
+    let argv: Vec<String> = std::env::args().collect();
+    let own_link = integration::find_deeplink_arg(argv.iter().cloned());
+    let (instance_mode, mut instance) =
+        single_instance::start(&argv, own_link.is_some());
+    if instance_mode == single_instance::InstanceMode::Forwarded {
+        return Ok(());
+    }
+
     let paths = ConfigPaths::discover();
     let config = GuiConfig::load(&paths.own, &paths.lunar_settings);
     let mut app = App::new(config, paths);
     // `ojbs-launch-gui.exe ojbs://...` (the registered protocol handler): pre-fill the
     // screens and show the resolved intent. Invalid links land in the banner, never panic.
-    if let Some(link) = integration::find_deeplink_arg(std::env::args()) {
+    if let Some(link) = own_link {
         app.apply_deeplink_arg(&link);
     }
     let window_w = app.config.window.width;
@@ -816,6 +855,12 @@ pub fn run() -> Result<(), String> {
         ((rc.right - rc.left).max(1), (rc.bottom - rc.top).max(1))
     };
 
+    // Primary instance only: accept forwarded links. A listener failure just disables
+    // forwarding; the launcher itself keeps working.
+    if let Some(guard) = instance.as_mut() {
+        let _ = guard.listen(hwnd);
+    }
+
     let mut state = Box::new(GuiState {
         app,
         renderer: None,
@@ -825,6 +870,7 @@ pub fn run() -> Result<(), String> {
         tracking_leave: false,
         pulse_timer: false,
         clock_timer: false,
+        instance,
     });
     let state_ptr: *mut GuiState = &mut *state;
     STATE.store(state_ptr, Ordering::Relaxed);
