@@ -1,0 +1,416 @@
+{
+  "source": "Lunar-Client-Reversal 2.22.35-2637",
+  "totalEmotes": 182,
+  "propsFiles": [
+    "lunar:emotes/models/props-2.bobj",
+    "lunar:emotes/models/props-3.bobj",
+    "lunar:emotes/models/props-4.bobj",
+    "lunar:emotes/models/props-5.bobj",
+    "lunar:emotes/models/props-6.bobj",
+    "lunar:emotes/models/props-7.bobj",
+    "lunar:emotes/models/props-8.bobj",
+    "lunar:emotes/models/props-9.bobj",
+    "lunar:emotes/models/props-10.bobj",
+    "lunar:emotes/models/props-11.bobj",
+    "lunar:emotes/models/props-12.bobj",
+    "lunar:emotes/models/props-13.bobj"
+  ],
+  "actionsFiles": [
+    "lunar:emotes/models/actions.bobj",
+    "lunar:emotes/models/actions-1.bobj",
+    "lunar:emotes/models/actions-2.bobj",
+    "lunar:emotes/models/actions-3.bobj",
+    "lunar:emotes/models/actions-4.bobj",
+    "lunar:emotes/models/actions-5.bobj",
+    "lunar:emotes/models/actions-6.bobj",
+    "lunar:emotes/models/actions-7.bobj",
+    "lunar:emotes/models/actions-8.bobj"
+  ],
+  "meshCount": 54,
+  "meshes": {
+    "bubble_bottle": {
+      "visible": false,
+      "normals": true,
+      "texture": "lunar:emotes/textures/bubbles.webp"
+    },
+    "bubble_cap": {
+      "visible": false,
+      "normals": true,
+      "texture": "lunar:emotes/textures/bubbles.webp"
+    },
+    "rocket": {
+      "visible": false,
+      "normals": true,
+      "texture": "lunar:emotes/textures/rocket.webp"
+    },
+    "rocket_support": {
+      "visible": false,
+      "normals": true,
+      "texture": "lunar:emotes/textures/rocket.webp"
+    },
+    "pandora_box_lid": {
+      "visible": false,
+      "normals": true,
+      "texture": "lunar:emotes/textures/pandora_box.webp"
+    },
+    "coffin_lid": {
+      "visible": false,
+      "normals": true,
+      "texture": "lunar:emotes/textures/coffin.webp"
+    },
+    "coffin": {
+      "visible": false,
+      "normals": true,
+      "texture": "lunar:emotes/textures/coffin.webp"
+    },
+    "pandora_box": {
+      "visible": false,
+      "normals": true,
+      "texture": "lunar:emotes/textures/pandora_box.webp"
+    },
+    "cauldron_stirrer": {
+      "visible": false,
+      "normals": true,
+      "texture": "lunar:emotes/textures/cauldron.webp"
+    },
+    "cauldron": {
+      "visible": false,
+      "normals": true,
+      "texture": "lunar:emotes/textures/cauldron.webp"
+    },
+    "candy_box": {
+      "visible": false,
+      "normals": true,
+      "texture": "lunar:emotes/textures/candy_box.webp"
+    },
+    "broom": {
+      "visible": false,
+      "normals": true,
+      "texture": "lunar:emotes/textures/broom.webp"
+    },
+    "christmas_bell": {
+      "visible": false,
+      "normals": true,
+      "texture": "lunar:emotes/textures/christmas_bell.webp"
+    },
+    "christmas_cup": {
+      "visible": false,
+      "normals": true,
+      "texture": "lunar:emotes/textures/christmas_cup.webp"
+    },
+    "christmas_dog": {
+      "visible": false,
+      "normals": true,
+      "texture": "minecraft:textures/entity/wolf/wolf.png"
+    },
+    "christmas_ice": {
+      "visible": false,
+      "normals": true,
+      "texture": "minecraft:textures/blocks/ice_packed.png"
+    },
+    "christmas_ice_skates": {
+      "visible": false,
+      "normals": true,
+      "texture": "lunar:emotes/textures/christmas_ice_skates.webp"
+    },
+    "christmas_present": {
+      "visible": false,
+      "normals": true,
+      "texture": "lunar:emotes/textures/christmas_present.webp"
+    },
+    "christmas_reindeer": {
+      "visible": false,
+      "normals": true,
+      "texture": "lunar:emotes/textures/christmas_reindeer.webp"
+    },
+    "christmas_sled": {
+      "visible": false,
+      "normals": true,
+      "texture": "lunar:emotes/textures/christmas_sled.webp"
+    },
+    "christmas_snow": {
+      "visible": false,
+      "normals": true,
+      "texture": "minecraft:textures/blocks/snow.png"
+    },
+    "christmas_snowballs": {
+      "visible": false,
+      "normals": true,
+      "texture": "minecraft:textures/blocks/snow.png"
+    },
+    "christmas_snowman": {
+      "visible": false,
+      "normals": true,
+      "texture": "lunar:emotes/textures/christmas_snowman.webp"
+    },
+    "christmas_tree": {
+      "visible": false,
+      "normals": true,
+      "texture": "lunar:emotes/textures/christmas_tree.webp"
+    },
+    "bench_press": {
+      "visible": false,
+      "normals": true,
+      "texture": "lunar:emotes/textures/bench_press.webp"
+    },
+    "dumbbells": {
+      "visible": false,
+      "normals": true,
+      "texture": "lunar:emotes/textures/dumbbell.webp"
+    },
+    "oak_boat": {
+      "visible": false,
+      "normals": true,
+      "texture": "lunar:emotes/textures/oak_boat.webp"
+    },
+    "pull_up_bar": {
+      "visible": false,
+      "normals": true,
+      "texture": "lunar:emotes/textures/pull_up_bar.webp"
+    },
+    "wand": {
+      "visible": false,
+      "normals": true,
+      "texture": "lunar:emotes/textures/wand.webp"
+    },
+    "pumpkin_head": {
+      "visible": false,
+      "normals": true,
+      "texture": "lunar:emotes/textures/pumpkin.webp"
+    },
+    "tipping_hat": {
+      "visible": false,
+      "normals": true,
+      "texture": "lunar:emotes/textures/hat.webp"
+    },
+    "money_pile": {
+      "visible": false,
+      "normals": true,
+      "texture": "lunar:emotes/textures/dollar.webp"
+    },
+    "vacuum_tube": {
+      "visible": false,
+      "normals": true,
+      "texture": "lunar:emotes/textures/vacuum_tube.webp"
+    },
+    "coin_heads": {
+      "visible": false,
+      "normals": true,
+      "texture": "lunar:emotes/textures/heads.webp"
+    },
+    "coin_tails": {
+      "visible": false,
+      "normals": true,
+      "texture": "lunar:emotes/textures/tails.webp"
+    },
+    "tone_coin": {
+      "visible": false,
+      "normals": true,
+      "texture": "lunar:emotes/textures/tone_coin.webp"
+    },
+    "instruments_trombone": {
+      "visible": false,
+      "normals": true,
+      "texture": "lunar:emotes/textures/trombone.webp"
+    },
+    "instruments_drums": {
+      "visible": false,
+      "normals": true,
+      "texture": "lunar:emotes/textures/drumset.webp"
+    },
+    "instruments_keys": {
+      "visible": false,
+      "normals": true,
+      "texture": "lunar:emotes/textures/keys.webp"
+    },
+    "instruments_saxophone": {
+      "visible": false,
+      "normals": true,
+      "texture": "lunar:emotes/textures/sax.webp"
+    },
+    "instruments_guitar": {
+      "visible": false,
+      "normals": true,
+      "texture": "lunar:emotes/textures/guitar.webp"
+    },
+    "mm_diamond_sword": {
+      "visible": false,
+      "normals": true,
+      "texture": "lunar:emotes/textures/mm_feelin_alive_2.webp"
+    },
+    "mm_dragon": {
+      "visible": false,
+      "normals": true,
+      "texture": "lunar:emotes/textures/mm_feelin_alive_2.webp"
+    },
+    "mm_end_portal": {
+      "visible": false,
+      "normals": true,
+      "texture": "lunar:emotes/textures/mm_feelin_alive_2.webp"
+    },
+    "mm_fire_breath": {
+      "visible": false,
+      "normals": true,
+      "texture": "lunar:emotes/textures/mm_lava_chicken.webp"
+    },
+    "mm_guitar": {
+      "visible": false,
+      "normals": true,
+      "texture": "lunar:emotes/textures/mm_feelin_alive_1.webp"
+    },
+    "mm_island": {
+      "visible": false,
+      "normals": true,
+      "texture": "lunar:emotes/textures/mm_feelin_alive_1.webp"
+    },
+    "mm_mic": {
+      "visible": false,
+      "normals": true,
+      "texture": "lunar:emotes/textures/mm_feelin_alive_1.webp"
+    },
+    "prop_67_6": {
+      "visible": false,
+      "normals": true,
+      "texture": "lunar:emotes/textures/6.webp"
+    },
+    "prop_67_7": {
+      "visible": false,
+      "normals": true,
+      "texture": "lunar:emotes/textures/7.webp"
+    },
+    "rps_rock": {
+      "visible": false,
+      "normals": true,
+      "texture": "lunar:emotes/textures/stone.webp"
+    },
+    "rps_paper": {
+      "visible": false,
+      "normals": true,
+      "texture": "lunar:emotes/textures/paper.webp"
+    },
+    "rps_scissors": {
+      "visible": false,
+      "normals": true,
+      "texture": "lunar:emotes/textures/shears.webp"
+    },
+    "soccer_ball": {
+      "visible": false,
+      "normals": true,
+      "texture": "lunar:emotes/textures/soccer_ball.webp"
+    }
+  },
+  "meshUsageTop": {
+    "candy_box": 2,
+    "christmas_present": 2,
+    "soccer_ball": 2,
+    "popcorn": 1,
+    "bubble_bottle": 1,
+    "bubble_cap": 1,
+    "rocket": 1,
+    "rocket_support": 1,
+    "cauldron": 1,
+    "cauldron_stirrer": 1,
+    "pandora_box": 1,
+    "pandora_box_lid": 1,
+    "coffin": 1,
+    "coffin_lid": 1,
+    "broom": 1,
+    "christmas_dog": 1,
+    "christmas_cup": 1,
+    "christmas_ice_skates": 1,
+    "christmas_snow": 1,
+    "christmas_ice": 1
+  },
+  "emotesWithMeshes": 39,
+  "emotesWithMorph": 40,
+  "emotesWithStopOnMove": 24,
+  "authors": {
+    "McHorse": 179,
+    "LostHer": 1,
+    "Acacia": 2
+  },
+  "looping": {
+    "true": 88,
+    "false": 94
+  },
+  "idRange": [
+    7,
+    640
+  ],
+  "durationRange": [
+    11,
+    1195
+  ],
+  "sampleEmotes": [
+    {
+      "id": 7,
+      "name": "fresh",
+      "duration": 101,
+      "looping": true,
+      "author": "McHorse"
+    },
+    {
+      "id": 8,
+      "name": "hype",
+      "duration": 68,
+      "looping": true,
+      "author": "McHorse"
+    },
+    {
+      "id": 9,
+      "name": "squat_kick",
+      "duration": 232,
+      "looping": true,
+      "author": "McHorse"
+    },
+    {
+      "id": 10,
+      "name": "l_dance",
+      "duration": 16,
+      "looping": true,
+      "author": "McHorse"
+    },
+    {
+      "id": 11,
+      "name": "tidy",
+      "duration": 104,
+      "looping": true,
+      "author": "McHorse"
+    },
+    {
+      "id": 12,
+      "name": "free_flow",
+      "duration": 158,
+      "looping": true,
+      "author": "McHorse"
+    },
+    {
+      "id": 13,
+      "name": "shimmer",
+      "duration": 156,
+      "looping": true,
+      "author": "McHorse"
+    },
+    {
+      "id": 14,
+      "name": "get_funky",
+      "duration": 172,
+      "looping": true,
+      "author": "McHorse"
+    },
+    {
+      "id": 15,
+      "name": "gun_lean",
+      "duration": 144,
+      "looping": true,
+      "author": "McHorse"
+    },
+    {
+      "id": 16,
+      "name": "gangnam_style",
+      "duration": 18,
+      "looping": true,
+      "author": "McHorse"
+    }
+  ]
+}
