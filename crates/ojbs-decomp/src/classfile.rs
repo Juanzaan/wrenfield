@@ -111,7 +111,38 @@ pub enum CpEntry {
     Package(u16),
 }
 
-#[derive(Debug, Clone, Default)]
+impl PartialEq for CpEntry {
+    /// `Float`/`Double` compare by bit pattern: a NaN constant is equal to itself, which
+    /// is what a class-file model wants (the JVM pool holds bits, not arithmetic values).
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (CpEntry::Utf8(a), CpEntry::Utf8(b)) => a == b,
+            (CpEntry::Integer(a), CpEntry::Integer(b)) => a == b,
+            (CpEntry::Float(a), CpEntry::Float(b)) => a.to_bits() == b.to_bits(),
+            (CpEntry::Long(a), CpEntry::Long(b)) => a == b,
+            (CpEntry::Double(a), CpEntry::Double(b)) => a.to_bits() == b.to_bits(),
+            (CpEntry::Class(a), CpEntry::Class(b)) => a == b,
+            (CpEntry::String(a), CpEntry::String(b)) => a == b,
+            (CpEntry::FieldRef(a1, a2), CpEntry::FieldRef(b1, b2)) => a1 == b1 && a2 == b2,
+            (CpEntry::MethodRef(a1, a2), CpEntry::MethodRef(b1, b2)) => a1 == b1 && a2 == b2,
+            (CpEntry::InterfaceMethodRef(a1, a2), CpEntry::InterfaceMethodRef(b1, b2)) => {
+                a1 == b1 && a2 == b2
+            }
+            (CpEntry::NameAndType(a1, a2), CpEntry::NameAndType(b1, b2)) => a1 == b1 && a2 == b2,
+            (CpEntry::MethodHandle(a1, a2), CpEntry::MethodHandle(b1, b2)) => a1 == b1 && a2 == b2,
+            (CpEntry::MethodType(a), CpEntry::MethodType(b)) => a == b,
+            (CpEntry::Dynamic(a1, a2), CpEntry::Dynamic(b1, b2)) => a1 == b1 && a2 == b2,
+            (CpEntry::InvokeDynamic(a1, a2), CpEntry::InvokeDynamic(b1, b2)) => {
+                a1 == b1 && a2 == b2
+            }
+            (CpEntry::Module(a), CpEntry::Module(b)) => a == b,
+            (CpEntry::Package(a), CpEntry::Package(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct ConstantPool {
     entries: Vec<Option<CpEntry>>,
 }
@@ -119,6 +150,61 @@ pub struct ConstantPool {
 impl ConstantPool {
     pub fn get(&self, index: u16) -> Option<&CpEntry> {
         self.entries.get(index as usize).and_then(Option::as_ref)
+    }
+
+    /// Number of slots in the pool, including index 0 and the second slot of every
+    /// `Long`/`Double`. This is the value `constant_pool_count` carries.
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Every slot, in index order. Index 0 and the trailing slot of a `Long`/`Double`
+    /// are `None`.
+    pub fn slots(&self) -> &[Option<CpEntry>] {
+        &self.entries
+    }
+
+    /// Mutable slot view for a transformer that needs to add or replace entries.
+    /// Appending is the safe operation: existing indices keep their meaning.
+    pub fn slots_mut(&mut self) -> &mut Vec<Option<CpEntry>> {
+        &mut self.entries
+    }
+
+    /// Appends an entry and returns its index, reserving the second slot for
+    /// `Long`/`Double`. Returns `None` when the pool is full.
+    pub fn push(&mut self, entry: CpEntry) -> Option<u16> {
+        if self.entries.is_empty() {
+            self.entries.push(None);
+        }
+        let index = u16::try_from(self.entries.len()).ok()?;
+        let wide = matches!(entry, CpEntry::Long(_) | CpEntry::Double(_));
+        if wide && self.entries.len() + 2 > u16::MAX as usize {
+            return None;
+        }
+        if !wide && self.entries.len() + 1 > u16::MAX as usize {
+            return None;
+        }
+        self.entries.push(Some(entry));
+        if wide {
+            self.entries.push(None);
+        }
+        Some(index)
+    }
+
+    /// Index of an existing `Utf8` entry with this text, or a freshly appended one.
+    pub fn utf8_index(&mut self, text: &str) -> Option<u16> {
+        for (index, slot) in self.entries.iter().enumerate() {
+            if let Some(CpEntry::Utf8(existing)) = slot {
+                if existing == text {
+                    return u16::try_from(index).ok();
+                }
+            }
+        }
+        self.push(CpEntry::Utf8(text.to_string()))
     }
 
     pub fn utf8(&self, index: u16) -> Option<&str> {
@@ -216,13 +302,27 @@ impl ConstantPool {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub enum Constant {
     Int(i32),
     Long(i64),
     Float(f32),
     Double(f64),
     String(String),
+}
+
+impl PartialEq for Constant {
+    /// `Float`/`Double` compare by bits so a NaN constant equals itself.
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Constant::Int(a), Constant::Int(b)) => a == b,
+            (Constant::Long(a), Constant::Long(b)) => a == b,
+            (Constant::Float(a), Constant::Float(b)) => a.to_bits() == b.to_bits(),
+            (Constant::Double(a), Constant::Double(b)) => a.to_bits() == b.to_bits(),
+            (Constant::String(a), Constant::String(b)) => a == b,
+            _ => false,
+        }
+    }
 }
 
 impl fmt::Display for Constant {
@@ -237,16 +337,32 @@ impl fmt::Display for Constant {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Field {
     pub access: u16,
     pub name: String,
     pub descriptor: String,
     pub constant: Option<Constant>,
     pub signature: Option<String>,
+    /// Raw `name_index` the field was parsed from, kept for byte-exact re-emission.
+    pub name_index: u16,
+    /// Raw `descriptor_index`.
+    pub descriptor_index: u16,
+    /// Every attribute of the field, in file order, body bytes untouched.
+    pub attributes: Vec<RawAttribute>,
 }
 
-#[derive(Debug, Clone)]
+/// One attribute exactly as it sits in the file: the pool index of its name and the
+/// body bytes. Known attributes are also decoded into the model; this is the copy a
+/// byte-exact emitter writes back, and the only copy of attributes the model does
+/// not decode.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RawAttribute {
+    pub name_index: u16,
+    pub body: Vec<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct ExceptionEntry {
     pub start_pc: u16,
     pub end_pc: u16,
@@ -255,7 +371,7 @@ pub struct ExceptionEntry {
     pub catch_type: Option<String>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Code {
     pub max_stack: u16,
     pub max_locals: u16,
@@ -264,7 +380,7 @@ pub struct Code {
     pub line_numbers: Vec<(u16, u16)>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Method {
     pub access: u16,
     pub name: String,
@@ -273,15 +389,21 @@ pub struct Method {
     pub exceptions: Vec<String>,
     pub signature: Option<String>,
     pub annotation_default: bool,
+    /// Raw `name_index`, kept for byte-exact re-emission.
+    pub name_index: u16,
+    /// Raw `descriptor_index`.
+    pub descriptor_index: u16,
+    /// Every attribute of the method, in file order, body bytes untouched.
+    pub attributes: Vec<RawAttribute>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct BootstrapMethod {
     pub method_ref: u16,
     pub arguments: Vec<u16>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct InnerClass {
     pub inner: String,
     pub outer: Option<String>,
@@ -289,7 +411,7 @@ pub struct InnerClass {
     pub access: u16,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ClassFile {
     pub minor: u16,
     pub major: u16,
@@ -304,6 +426,14 @@ pub struct ClassFile {
     pub signature: Option<String>,
     pub bootstrap_methods: Vec<BootstrapMethod>,
     pub inner_classes: Vec<InnerClass>,
+    /// Raw `this_class` constant-pool index.
+    pub this_class: u16,
+    /// Raw `super_class` index (`0` for `java/lang/Object`).
+    pub super_class: u16,
+    /// Raw interface indices, parallel to `interfaces`.
+    pub interface_indices: Vec<u16>,
+    /// Every class-level attribute, in file order, body bytes untouched.
+    pub attributes: Vec<RawAttribute>,
 }
 
 impl ClassFile {
@@ -395,12 +525,14 @@ impl ClassFile {
             ));
         }
         let mut interfaces = Vec::with_capacity(interface_count);
+        let mut interface_indices = Vec::with_capacity(interface_count);
         for _ in 0..interface_count {
             let at = reader.offset();
             let index = reader.u16()?;
             let class = pool.class_name(index).ok_or_else(|| {
                 ClassError::new(at, format!("interface index {index} is not a Class entry"))
             })?;
+            interface_indices.push(index);
             interfaces.push(dot_name(class));
         }
 
@@ -469,9 +601,20 @@ impl ClassFile {
             signature: None,
             bootstrap_methods: Vec::new(),
             inner_classes: Vec::new(),
+            this_class,
+            super_class,
+            interface_indices,
+            attributes: Vec::new(),
         };
 
-        for attribute in read_attributes(&mut reader)? {
+        let raw_attributes = read_attributes(&mut reader)?;
+        for attribute in &raw_attributes {
+            class.attributes.push(RawAttribute {
+                name_index: attribute.name_index,
+                body: attribute.body.to_vec(),
+            });
+        }
+        for attribute in raw_attributes {
             let attribute_name = attribute.name(&class.pool)?.to_string();
             match attribute_name.as_str() {
                 "SourceFile" => {
@@ -542,6 +685,14 @@ impl ClassFile {
         self.methods
             .iter()
             .find(|m| m.name == name && m.descriptor == descriptor)
+    }
+
+    pub fn constant_pool(&self) -> &ConstantPool {
+        &self.pool
+    }
+
+    pub fn constant_pool_mut(&mut self) -> &mut ConstantPool {
+        &mut self.pool
     }
 
     /// Instruction total across every method body.
@@ -793,14 +944,14 @@ fn validate_constant_pool(entries: &[Option<CpEntry>], offsets: &[usize]) -> Cla
 
 // ---------------------------------------------------------------- attributes
 
-struct RawAttribute<'a> {
+struct RawAttributeView<'a> {
     name_index: u16,
     name_at: usize,
     body: &'a [u8],
     body_at: usize,
 }
 
-impl<'a> RawAttribute<'a> {
+impl<'a> RawAttributeView<'a> {
     fn name<'pool>(&self, pool: &'pool ConstantPool) -> ClassResult<&'pool str> {
         pool.utf8(self.name_index).ok_or_else(|| {
             ClassError::new(
@@ -813,7 +964,7 @@ impl<'a> RawAttribute<'a> {
 
 /// Reads an attribute table, rejecting a count that cannot fit in the bytes left
 /// before reading any of it.
-fn read_attributes<'a>(reader: &mut Reader<'a>) -> ClassResult<Vec<RawAttribute<'a>>> {
+fn read_attributes<'a>(reader: &mut Reader<'a>) -> ClassResult<Vec<RawAttributeView<'a>>> {
     let count_at = reader.offset();
     let count = reader.u16()? as usize;
     // name index + length, at minimum.
@@ -836,7 +987,7 @@ fn read_attributes<'a>(reader: &mut Reader<'a>) -> ClassResult<Vec<RawAttribute<
         let length = reader.length_u32()?;
         let body_at = reader.offset();
         let body = reader.bytes(length)?;
-        out.push(RawAttribute {
+        out.push(RawAttributeView {
             name_index,
             name_at,
             body,
@@ -876,6 +1027,9 @@ fn parse_field(reader: &mut Reader<'_>, pool: &ConstantPool) -> ClassResult<Fiel
         descriptor,
         constant: None,
         signature: None,
+        name_index,
+        descriptor_index,
+        attributes: Vec::new(),
     };
     for attribute in read_attributes(reader)? {
         match attribute.name(pool)? {
@@ -888,6 +1042,10 @@ fn parse_field(reader: &mut Reader<'_>, pool: &ConstantPool) -> ClassResult<Fiel
             }
             _ => {}
         }
+        field.attributes.push(RawAttribute {
+            name_index: attribute.name_index,
+            body: attribute.body.to_vec(),
+        });
     }
     Ok(field)
 }
@@ -924,6 +1082,9 @@ fn parse_method(reader: &mut Reader<'_>, pool: &ConstantPool) -> ClassResult<Met
         exceptions: Vec::new(),
         signature: None,
         annotation_default: false,
+        name_index,
+        descriptor_index,
+        attributes: Vec::new(),
     };
     for attribute in read_attributes(reader)? {
         match attribute.name(pool)? {
@@ -938,6 +1099,10 @@ fn parse_method(reader: &mut Reader<'_>, pool: &ConstantPool) -> ClassResult<Met
             "AnnotationDefault" => method.annotation_default = true,
             _ => {}
         }
+        method.attributes.push(RawAttribute {
+            name_index: attribute.name_index,
+            body: attribute.body.to_vec(),
+        });
     }
     Ok(method)
 }
