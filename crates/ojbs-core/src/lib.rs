@@ -10,6 +10,7 @@ pub mod cosmetics;
 pub mod game_state;
 pub mod input;
 pub mod keys;
+pub mod lunar_import;
 pub mod modules;
 pub mod mods_spec;
 pub mod server_mappings;
