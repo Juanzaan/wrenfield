@@ -5,6 +5,12 @@
 //! decompiler cares about (`Signature`, `Exceptions`, `BootstrapMethods`,
 //! `InnerClasses`, `SourceFile`). Constant-pool indices are resolved to names during
 //! the parse so later stages never touch the pool.
+//!
+//! The parser treats its input as hostile: every read is bounds checked, lengths are
+//! validated against the bytes that remain before anything is allocated, constant-pool
+//! references are validated against the tag they are supposed to point at, and the
+//! whole file is capped by [`MAX_CLASS_BYTES`]. Failures are [`ClassError`]s carrying
+//! the absolute byte offset: `class file offset N: reason`.
 
 use std::fmt;
 
@@ -25,6 +31,64 @@ pub const ACC_ABSTRACT: u16 = 0x0400;
 pub const ACC_SYNTHETIC: u16 = 0x1000;
 pub const ACC_ANNOTATION: u16 = 0x2000;
 pub const ACC_ENUM: u16 = 0x4000;
+
+// ---------------------------------------------------------------- limits
+
+/// Largest class file the parser will touch. Real classes are kilobytes; anything
+/// past this is a generator or a bomb, not a class.
+pub const MAX_CLASS_BYTES: usize = 64 << 20;
+/// `constant_pool_count` is a u16, so the JVM's own ceiling is 65535 slots.
+pub const MAX_CONSTANT_POOL_ENTRIES: usize = u16::MAX as usize;
+/// Interfaces are indexed by a u16 count in the format.
+pub const MAX_INTERFACES: usize = u16::MAX as usize;
+/// Fields are indexed by a u16 count in the format.
+pub const MAX_FIELDS: usize = u16::MAX as usize;
+/// Methods are indexed by a u16 count in the format.
+pub const MAX_METHODS: usize = u16::MAX as usize;
+/// Nested attribute recursion limit (`Code` inside `Code` inside ...).
+pub const MAX_ATTRIBUTE_DEPTH: u8 = 8;
+/// Oldest class-file major version (JDK 1.1).
+pub const MIN_MAJOR_VERSION: u16 = 45;
+/// Newest class-file major version (Java 21).
+pub const MAX_MAJOR_VERSION: u16 = 65;
+
+// ---------------------------------------------------------------- errors
+
+/// A class-file parse failure with the absolute byte offset where it was detected.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClassError {
+    pub offset: usize,
+    pub reason: String,
+}
+
+impl ClassError {
+    pub fn new(offset: usize, reason: impl Into<String>) -> Self {
+        Self {
+            offset,
+            reason: reason.into(),
+        }
+    }
+}
+
+impl fmt::Display for ClassError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "class file offset {}: {}", self.offset, self.reason)
+    }
+}
+
+impl std::error::Error for ClassError {}
+
+impl From<ClassError> for Error {
+    fn from(error: ClassError) -> Self {
+        Error::Class {
+            class: String::new(),
+            message: error.to_string(),
+        }
+    }
+}
+
+/// Result alias for the parser internals.
+pub type ClassResult<T> = std::result::Result<T, ClassError>;
 
 #[derive(Debug, Clone)]
 pub enum CpEntry {
@@ -244,49 +308,148 @@ pub struct ClassFile {
 
 impl ClassFile {
     pub fn parse(bytes: &[u8]) -> Result<Self> {
+        Self::parse_inner(bytes).map_err(Error::from)
+    }
+
+    fn parse_inner(bytes: &[u8]) -> ClassResult<Self> {
+        if bytes.len() > MAX_CLASS_BYTES {
+            return Err(ClassError::new(
+                0,
+                format!(
+                    "class file is {} bytes, limit is {MAX_CLASS_BYTES}",
+                    bytes.len()
+                ),
+            ));
+        }
         let mut reader = Reader::new(bytes);
         let magic = reader.u32()?;
         if magic != 0xCAFE_BABE {
-            return Err(Error::Class {
-                class: "<unknown>".into(),
-                message: format!("bad magic {magic:08x}"),
-            });
+            return Err(ClassError::new(
+                0,
+                format!("bad magic {magic:#010x}, expected 0xCAFEBABE"),
+            ));
         }
         let minor = reader.u16()?;
         let major = reader.u16()?;
+        if !(MIN_MAJOR_VERSION..=MAX_MAJOR_VERSION).contains(&major) {
+            return Err(ClassError::new(
+                4,
+                format!(
+                    "unsupported class file version {major}.{minor} (supported major {MIN_MAJOR_VERSION}..={MAX_MAJOR_VERSION})"
+                ),
+            ));
+        }
+        // JDK 1.1 used small minor versions; every later release uses 0, or 0xFFFF
+        // for a preview build.
+        if major >= 46 && minor != 0 && minor != 0xFFFF {
+            return Err(ClassError::new(
+                4,
+                format!("unsupported class file minor version {minor} for major {major}"),
+            ));
+        }
         let pool = parse_constant_pool(&mut reader)?;
 
         let access = reader.u16()?;
+        let this_at = reader.offset();
         let this_class = reader.u16()?;
+        let super_at = reader.offset();
         let super_class = reader.u16()?;
         let name = pool
             .class_name(this_class)
             .map(dot_name)
-            .unwrap_or_else(|| "<missing this_class>".to_string());
+            .ok_or_else(|| {
+                ClassError::new(
+                    this_at,
+                    format!("this_class index {this_class} is not a Class entry"),
+                )
+            })?;
         let super_name = if super_class == 0 {
             None
         } else {
-            pool.class_name(super_class).map(dot_name)
+            Some(pool.class_name(super_class).map(dot_name).ok_or_else(|| {
+                ClassError::new(
+                    super_at,
+                    format!("super_class index {super_class} is not a Class entry"),
+                )
+            })?)
         };
 
+        let interfaces_at = reader.offset();
         let interface_count = reader.u16()? as usize;
+        if interface_count > MAX_INTERFACES {
+            return Err(ClassError::new(
+                interfaces_at,
+                format!("interface count {interface_count} exceeds limit {MAX_INTERFACES}"),
+            ));
+        }
+        if interface_count
+            .checked_mul(2)
+            .map_or(true, |need| need > reader.remaining())
+        {
+            return Err(ClassError::new(
+                interfaces_at,
+                format!(
+                    "interface count {interface_count} cannot fit in {} remaining bytes",
+                    reader.remaining()
+                ),
+            ));
+        }
         let mut interfaces = Vec::with_capacity(interface_count);
         for _ in 0..interface_count {
+            let at = reader.offset();
             let index = reader.u16()?;
-            interfaces.push(
-                pool.class_name(index)
-                    .map(dot_name)
-                    .unwrap_or_else(|| "<missing>".to_string()),
-            );
+            let class = pool.class_name(index).ok_or_else(|| {
+                ClassError::new(at, format!("interface index {index} is not a Class entry"))
+            })?;
+            interfaces.push(dot_name(class));
         }
 
+        let fields_at = reader.offset();
         let field_count = reader.u16()? as usize;
+        if field_count > MAX_FIELDS {
+            return Err(ClassError::new(
+                fields_at,
+                format!("field count {field_count} exceeds limit {MAX_FIELDS}"),
+            ));
+        }
+        // access + name + descriptor + attribute count
+        if field_count
+            .checked_mul(8)
+            .map_or(true, |need| need > reader.remaining())
+        {
+            return Err(ClassError::new(
+                fields_at,
+                format!(
+                    "field count {field_count} cannot fit in {} remaining bytes",
+                    reader.remaining()
+                ),
+            ));
+        }
         let mut fields = Vec::with_capacity(field_count);
         for _ in 0..field_count {
             fields.push(parse_field(&mut reader, &pool)?);
         }
 
+        let methods_at = reader.offset();
         let method_count = reader.u16()? as usize;
+        if method_count > MAX_METHODS {
+            return Err(ClassError::new(
+                methods_at,
+                format!("method count {method_count} exceeds limit {MAX_METHODS}"),
+            ));
+        }
+        if method_count
+            .checked_mul(8)
+            .map_or(true, |need| need > reader.remaining())
+        {
+            return Err(ClassError::new(
+                methods_at,
+                format!(
+                    "method count {method_count} cannot fit in {} remaining bytes",
+                    reader.remaining()
+                ),
+            ));
+        }
         let mut methods = Vec::with_capacity(method_count);
         for _ in 0..method_count {
             methods.push(parse_method(&mut reader, &pool)?);
@@ -308,28 +471,34 @@ impl ClassFile {
             inner_classes: Vec::new(),
         };
 
-        let attribute_count = reader.u16()? as usize;
-        for _ in 0..attribute_count {
-            let attr_name = class.pool.utf8(reader.u16()?).unwrap_or("").to_string();
-            let length = reader.u32()? as usize;
-            let body = reader.bytes(length)?;
-            match attr_name.as_str() {
+        for attribute in read_attributes(&mut reader)? {
+            let attribute_name = attribute.name(&class.pool)?.to_string();
+            match attribute_name.as_str() {
                 "SourceFile" => {
-                    let mut r = Reader::new(body);
-                    if let Ok(index) = r.u16() {
-                        class.source_file = class.pool.utf8(index).map(str::to_string);
-                    }
+                    class.source_file =
+                        parse_utf8_attribute(attribute.body, attribute.body_at, &class.pool, "SourceFile")?;
                 }
                 "Signature" => {
-                    let mut r = Reader::new(body);
-                    if let Ok(index) = r.u16() {
-                        class.signature = class.pool.utf8(index).map(str::to_string);
-                    }
+                    class.signature =
+                        parse_utf8_attribute(attribute.body, attribute.body_at, &class.pool, "Signature")?;
                 }
-                "BootstrapMethods" => class.bootstrap_methods = parse_bootstrap_methods(body)?,
-                "InnerClasses" => class.inner_classes = parse_inner_classes(body, &class.pool)?,
+                "BootstrapMethods" => {
+                    class.bootstrap_methods =
+                        parse_bootstrap_methods(attribute.body, attribute.body_at, &class.pool)?;
+                }
+                "InnerClasses" => {
+                    class.inner_classes =
+                        parse_inner_classes(attribute.body, attribute.body_at, &class.pool)?;
+                }
                 _ => {}
             }
+        }
+
+        if reader.remaining() != 0 {
+            return Err(ClassError::new(
+                reader.offset(),
+                format!("{} trailing bytes after class structure", reader.remaining()),
+            ));
         }
         Ok(class)
     }
@@ -385,17 +554,47 @@ impl ClassFile {
     }
 }
 
-fn parse_constant_pool(reader: &mut Reader<'_>) -> Result<ConstantPool> {
+// ---------------------------------------------------------------- constant pool
+
+fn parse_constant_pool(reader: &mut Reader<'_>) -> ClassResult<ConstantPool> {
+    let count_at = reader.offset();
     let count = reader.u16()? as usize;
+    if count == 0 {
+        return Err(ClassError::new(count_at, "constant pool count is zero"));
+    }
+    if count > MAX_CONSTANT_POOL_ENTRIES {
+        return Err(ClassError::new(
+            count_at,
+            format!("constant pool count {count} exceeds limit {MAX_CONSTANT_POOL_ENTRIES}"),
+        ));
+    }
+    // Every slot needs at least its one-byte tag, so a count that cannot fit in the
+    // bytes that remain is rejected before a vector is sized from it.
+    if count - 1 > reader.remaining() {
+        return Err(ClassError::new(
+            count_at,
+            format!(
+                "constant pool count {count} cannot fit in {} remaining bytes",
+                reader.remaining()
+            ),
+        ));
+    }
+
     let mut entries: Vec<Option<CpEntry>> = Vec::with_capacity(count);
+    let mut offsets: Vec<usize> = Vec::with_capacity(count);
     entries.push(None); // index 0 is unused
+    offsets.push(count_at);
+
     let mut index = 1usize;
     while index < count {
+        let at = reader.offset();
         let tag = reader.u8()?;
         let entry = match tag {
             1 => {
                 let length = reader.u16()? as usize;
-                CpEntry::Utf8(decode_modified_utf8(reader.bytes(length)?))
+                let text_at = reader.offset();
+                let text = reader.bytes(length)?;
+                CpEntry::Utf8(decode_modified_utf8_at(text, text_at)?)
             }
             3 => CpEntry::Integer(reader.u32()? as i32),
             4 => CpEntry::Float(f32::from_bits(reader.u32()?)),
@@ -414,27 +613,263 @@ fn parse_constant_pool(reader: &mut Reader<'_>) -> Result<ConstantPool> {
             19 => CpEntry::Module(reader.u16()?),
             20 => CpEntry::Package(reader.u16()?),
             other => {
-                return Err(Error::Class {
-                    class: "<constant pool>".into(),
-                    message: format!("unknown constant pool tag {other} at index {index}"),
-                })
+                return Err(ClassError::new(
+                    at,
+                    format!("unknown constant pool tag {other} at index {index}"),
+                ))
             }
         };
         let wide = matches!(entry, CpEntry::Long(_) | CpEntry::Double(_));
         entries.push(Some(entry));
+        offsets.push(at);
         index += 1;
         if wide {
+            // A Long/Double occupies two slots; the second must still be inside the
+            // pool (valid indices are 1..=count-1).
+            if index >= count {
+                return Err(ClassError::new(
+                    at,
+                    format!(
+                        "Long/Double entry at index {} has no second constant pool slot",
+                        index - 1
+                    ),
+                ));
+            }
             entries.push(None);
+            offsets.push(at);
             index += 1;
         }
     }
+    if entries.len() != count {
+        return Err(ClassError::new(
+            count_at,
+            format!(
+                "constant pool declared {count} slots but parsed {}",
+                entries.len()
+            ),
+        ));
+    }
+    validate_constant_pool(&entries, &offsets)?;
     Ok(ConstantPool { entries })
 }
 
-fn parse_field(reader: &mut Reader<'_>, pool: &ConstantPool) -> Result<Field> {
+fn cp_tag_name(entry: &CpEntry) -> &'static str {
+    match entry {
+        CpEntry::Utf8(_) => "Utf8",
+        CpEntry::Integer(_) => "Integer",
+        CpEntry::Float(_) => "Float",
+        CpEntry::Long(_) => "Long",
+        CpEntry::Double(_) => "Double",
+        CpEntry::Class(_) => "Class",
+        CpEntry::String(_) => "String",
+        CpEntry::FieldRef(..) => "Fieldref",
+        CpEntry::MethodRef(..) => "Methodref",
+        CpEntry::InterfaceMethodRef(..) => "InterfaceMethodref",
+        CpEntry::NameAndType(..) => "NameAndType",
+        CpEntry::MethodHandle(..) => "MethodHandle",
+        CpEntry::MethodType(..) => "MethodType",
+        CpEntry::Dynamic(..) => "Dynamic",
+        CpEntry::InvokeDynamic(..) => "InvokeDynamic",
+        CpEntry::Module(..) => "Module",
+        CpEntry::Package(..) => "Package",
+    }
+}
+
+fn expect_entry(
+    entries: &[Option<CpEntry>],
+    index: u16,
+    at: usize,
+    what: &str,
+    expected: &str,
+    accepts: impl Fn(&CpEntry) -> bool,
+) -> ClassResult<()> {
+    if index == 0 {
+        return Err(ClassError::new(
+            at,
+            format!("{what} references constant pool index 0"),
+        ));
+    }
+    match entries.get(index as usize) {
+        None | Some(None) => Err(ClassError::new(
+            at,
+            format!("{what} references missing constant pool index {index}"),
+        )),
+        Some(Some(entry)) if accepts(entry) => Ok(()),
+        Some(Some(entry)) => Err(ClassError::new(
+            at,
+            format!(
+                "{what} references constant pool index {index} of type {}, expected {expected}",
+                cp_tag_name(entry)
+            ),
+        )),
+    }
+}
+
+/// Tag-specific validation of every cross-reference in the pool. Runs once after
+/// the pool is read, because references may point forward.
+fn validate_constant_pool(entries: &[Option<CpEntry>], offsets: &[usize]) -> ClassResult<()> {
+    let at = |index: usize| offsets.get(index).copied().unwrap_or(0);
+    for (index, slot) in entries.iter().enumerate().skip(1) {
+        let Some(entry) = slot else { continue };
+        let here = at(index);
+        match entry {
+            CpEntry::Class(target)
+            | CpEntry::String(target)
+            | CpEntry::MethodType(target)
+            | CpEntry::Module(target)
+            | CpEntry::Package(target) => expect_entry(
+                entries,
+                *target,
+                here,
+                "constant pool entry",
+                "Utf8",
+                |entry| matches!(entry, CpEntry::Utf8(_)),
+            )?,
+            CpEntry::FieldRef(class, nat)
+            | CpEntry::MethodRef(class, nat)
+            | CpEntry::InterfaceMethodRef(class, nat) => {
+                expect_entry(entries, *class, here, "member reference", "Class", |entry| {
+                    matches!(entry, CpEntry::Class(_))
+                })?;
+                expect_entry(
+                    entries,
+                    *nat,
+                    here,
+                    "member reference",
+                    "NameAndType",
+                    |entry| matches!(entry, CpEntry::NameAndType(..)),
+                )?;
+            }
+            CpEntry::NameAndType(name, descriptor) => {
+                expect_entry(entries, *name, here, "NameAndType", "Utf8", |entry| {
+                    matches!(entry, CpEntry::Utf8(_))
+                })?;
+                expect_entry(entries, *descriptor, here, "NameAndType", "Utf8", |entry| {
+                    matches!(entry, CpEntry::Utf8(_))
+                })?;
+            }
+            CpEntry::MethodHandle(kind, target) => {
+                let kind = *kind;
+                let expected = match kind {
+                    1..=4 => "Fieldref",
+                    5 | 8 => "Methodref",
+                    6 | 7 => "Methodref or InterfaceMethodref",
+                    9 => "InterfaceMethodref",
+                    _ => {
+                        return Err(ClassError::new(
+                            here,
+                            format!("MethodHandle has invalid reference kind {kind}"),
+                        ))
+                    }
+                };
+                expect_entry(entries, *target, here, "MethodHandle", expected, |entry| {
+                    match kind {
+                        1..=4 => matches!(entry, CpEntry::FieldRef(..)),
+                        5 | 8 => matches!(entry, CpEntry::MethodRef(..)),
+                        6 | 7 => {
+                            matches!(entry, CpEntry::MethodRef(..) | CpEntry::InterfaceMethodRef(..))
+                        }
+                        _ => matches!(entry, CpEntry::InterfaceMethodRef(..)),
+                    }
+                })?;
+            }
+            CpEntry::Dynamic(_, nat) | CpEntry::InvokeDynamic(_, nat) => expect_entry(
+                entries,
+                *nat,
+                here,
+                "dynamic constant",
+                "NameAndType",
+                |entry| matches!(entry, CpEntry::NameAndType(..)),
+            )?,
+            CpEntry::Utf8(_)
+            | CpEntry::Integer(_)
+            | CpEntry::Float(_)
+            | CpEntry::Long(_)
+            | CpEntry::Double(_) => {}
+        }
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------- attributes
+
+struct RawAttribute<'a> {
+    name_index: u16,
+    name_at: usize,
+    body: &'a [u8],
+    body_at: usize,
+}
+
+impl<'a> RawAttribute<'a> {
+    fn name<'pool>(&self, pool: &'pool ConstantPool) -> ClassResult<&'pool str> {
+        pool.utf8(self.name_index).ok_or_else(|| {
+            ClassError::new(
+                self.name_at,
+                format!("attribute name index {} is not a Utf8 entry", self.name_index),
+            )
+        })
+    }
+}
+
+/// Reads an attribute table, rejecting a count that cannot fit in the bytes left
+/// before reading any of it.
+fn read_attributes<'a>(reader: &mut Reader<'a>) -> ClassResult<Vec<RawAttribute<'a>>> {
+    let count_at = reader.offset();
+    let count = reader.u16()? as usize;
+    // name index + length, at minimum.
+    let needed = count
+        .checked_mul(6)
+        .ok_or_else(|| ClassError::new(count_at, "attribute count overflows"))?;
+    if needed > reader.remaining() {
+        return Err(ClassError::new(
+            count_at,
+            format!(
+                "attribute count {count} needs at least {needed} bytes, {} remain",
+                reader.remaining()
+            ),
+        ));
+    }
+    let mut out = Vec::with_capacity(count);
+    for _ in 0..count {
+        let name_at = reader.offset();
+        let name_index = reader.u16()?;
+        let length = reader.length_u32()?;
+        let body_at = reader.offset();
+        let body = reader.bytes(length)?;
+        out.push(RawAttribute {
+            name_index,
+            name_at,
+            body,
+            body_at,
+        });
+    }
+    Ok(out)
+}
+
+fn parse_field(reader: &mut Reader<'_>, pool: &ConstantPool) -> ClassResult<Field> {
     let access = reader.u16()?;
-    let name = pool.utf8(reader.u16()?).unwrap_or("").to_string();
-    let descriptor = pool.utf8(reader.u16()?).unwrap_or("").to_string();
+    let name_at = reader.offset();
+    let name_index = reader.u16()?;
+    let name = pool
+        .utf8(name_index)
+        .ok_or_else(|| {
+            ClassError::new(
+                name_at,
+                format!("field name index {name_index} is not a Utf8 entry"),
+            )
+        })?
+        .to_string();
+    let descriptor_at = reader.offset();
+    let descriptor_index = reader.u16()?;
+    let descriptor = pool
+        .utf8(descriptor_index)
+        .ok_or_else(|| {
+            ClassError::new(
+                descriptor_at,
+                format!("field descriptor index {descriptor_index} is not a Utf8 entry"),
+            )
+        })?
+        .to_string();
     let mut field = Field {
         access,
         name,
@@ -442,32 +877,14 @@ fn parse_field(reader: &mut Reader<'_>, pool: &ConstantPool) -> Result<Field> {
         constant: None,
         signature: None,
     };
-    let attribute_count = reader.u16()? as usize;
-    for _ in 0..attribute_count {
-        let attr_name = pool.utf8(reader.u16()?).unwrap_or("").to_string();
-        let length = reader.u32()? as usize;
-        let body = reader.bytes(length)?;
-        match attr_name.as_str() {
+    for attribute in read_attributes(reader)? {
+        match attribute.name(pool)? {
             "ConstantValue" => {
-                let mut r = Reader::new(body);
-                if let Ok(index) = r.u16() {
-                    field.constant = match pool.get(index) {
-                        Some(CpEntry::Integer(v)) => Some(Constant::Int(*v)),
-                        Some(CpEntry::Long(v)) => Some(Constant::Long(*v)),
-                        Some(CpEntry::Float(v)) => Some(Constant::Float(*v)),
-                        Some(CpEntry::Double(v)) => Some(Constant::Double(*v)),
-                        Some(CpEntry::String(s)) => {
-                            pool.utf8(*s).map(|v| Constant::String(v.to_string()))
-                        }
-                        _ => None,
-                    };
-                }
+                field.constant = parse_constant_value(attribute.body, attribute.body_at, pool)?
             }
             "Signature" => {
-                let mut r = Reader::new(body);
-                if let Ok(index) = r.u16() {
-                    field.signature = pool.utf8(index).map(str::to_string);
-                }
+                field.signature =
+                    parse_utf8_attribute(attribute.body, attribute.body_at, pool, "Signature")?
             }
             _ => {}
         }
@@ -475,10 +892,30 @@ fn parse_field(reader: &mut Reader<'_>, pool: &ConstantPool) -> Result<Field> {
     Ok(field)
 }
 
-fn parse_method(reader: &mut Reader<'_>, pool: &ConstantPool) -> Result<Method> {
+fn parse_method(reader: &mut Reader<'_>, pool: &ConstantPool) -> ClassResult<Method> {
     let access = reader.u16()?;
-    let name = pool.utf8(reader.u16()?).unwrap_or("").to_string();
-    let descriptor = pool.utf8(reader.u16()?).unwrap_or("").to_string();
+    let name_at = reader.offset();
+    let name_index = reader.u16()?;
+    let name = pool
+        .utf8(name_index)
+        .ok_or_else(|| {
+            ClassError::new(
+                name_at,
+                format!("method name index {name_index} is not a Utf8 entry"),
+            )
+        })?
+        .to_string();
+    let descriptor_at = reader.offset();
+    let descriptor_index = reader.u16()?;
+    let descriptor = pool
+        .utf8(descriptor_index)
+        .ok_or_else(|| {
+            ClassError::new(
+                descriptor_at,
+                format!("method descriptor index {descriptor_index} is not a Utf8 entry"),
+            )
+        })?
+        .to_string();
     let mut method = Method {
         access,
         name,
@@ -488,28 +925,15 @@ fn parse_method(reader: &mut Reader<'_>, pool: &ConstantPool) -> Result<Method> 
         signature: None,
         annotation_default: false,
     };
-    let attribute_count = reader.u16()? as usize;
-    for _ in 0..attribute_count {
-        let attr_name = pool.utf8(reader.u16()?).unwrap_or("").to_string();
-        let length = reader.u32()? as usize;
-        let body = reader.bytes(length)?;
-        match attr_name.as_str() {
-            "Code" => method.code = Some(parse_code(body, pool)?),
+    for attribute in read_attributes(reader)? {
+        match attribute.name(pool)? {
+            "Code" => method.code = Some(parse_code(attribute.body, attribute.body_at, pool, 0)?),
             "Exceptions" => {
-                let mut r = Reader::new(body);
-                let count = r.u16()? as usize;
-                for _ in 0..count {
-                    let index = r.u16()?;
-                    if let Some(class) = pool.class_name(index) {
-                        method.exceptions.push(dot_name(class));
-                    }
-                }
+                method.exceptions = parse_exceptions(attribute.body, attribute.body_at, pool)?
             }
             "Signature" => {
-                let mut r = Reader::new(body);
-                if let Ok(index) = r.u16() {
-                    method.signature = pool.utf8(index).map(str::to_string);
-                }
+                method.signature =
+                    parse_utf8_attribute(attribute.body, attribute.body_at, pool, "Signature")?
             }
             "AnnotationDefault" => method.annotation_default = true,
             _ => {}
@@ -518,51 +942,170 @@ fn parse_method(reader: &mut Reader<'_>, pool: &ConstantPool) -> Result<Method> 
     Ok(method)
 }
 
-fn parse_code(body: &[u8], pool: &ConstantPool) -> Result<Code> {
-    let mut reader = Reader::new(body);
+fn parse_constant_value(
+    body: &[u8],
+    base: usize,
+    pool: &ConstantPool,
+) -> ClassResult<Option<Constant>> {
+    let mut reader = Reader::at(body, base);
+    let at = reader.offset();
+    let index = reader
+        .u16()
+        .map_err(|_| ClassError::new(at, "ConstantValue attribute is shorter than 2 bytes"))?;
+    match pool.get(index) {
+        Some(CpEntry::Integer(v)) => Ok(Some(Constant::Int(*v))),
+        Some(CpEntry::Long(v)) => Ok(Some(Constant::Long(*v))),
+        Some(CpEntry::Float(v)) => Ok(Some(Constant::Float(*v))),
+        Some(CpEntry::Double(v)) => Ok(Some(Constant::Double(*v))),
+        Some(CpEntry::String(text)) => match pool.utf8(*text) {
+            Some(value) => Ok(Some(Constant::String(value.to_string()))),
+            None => Err(ClassError::new(
+                at,
+                format!("ConstantValue string index {text} is not a Utf8 entry"),
+            )),
+        },
+        Some(entry) => Err(ClassError::new(
+            at,
+            format!(
+                "ConstantValue index {index} has unusable tag {}",
+                cp_tag_name(entry)
+            ),
+        )),
+        None => Err(ClassError::new(
+            at,
+            format!("ConstantValue index {index} is out of range"),
+        )),
+    }
+}
+
+fn parse_utf8_attribute(
+    body: &[u8],
+    base: usize,
+    pool: &ConstantPool,
+    what: &str,
+) -> ClassResult<Option<String>> {
+    let mut reader = Reader::at(body, base);
+    let at = reader.offset();
+    let index = reader
+        .u16()
+        .map_err(|_| ClassError::new(at, format!("{what} attribute is shorter than 2 bytes")))?;
+    match pool.utf8(index) {
+        Some(value) => Ok(Some(value.to_string())),
+        None => Err(ClassError::new(
+            at,
+            format!("{what} index {index} is not a Utf8 entry"),
+        )),
+    }
+}
+
+fn parse_exceptions(body: &[u8], base: usize, pool: &ConstantPool) -> ClassResult<Vec<String>> {
+    let mut reader = Reader::at(body, base);
+    let count_at = reader.offset();
+    let count = reader.u16()? as usize;
+    if count
+        .checked_mul(2)
+        .map_or(true, |need| need > reader.remaining())
+    {
+        return Err(ClassError::new(
+            count_at,
+            format!(
+                "exception count {count} cannot fit in {} remaining bytes",
+                reader.remaining()
+            ),
+        ));
+    }
+    let mut out = Vec::with_capacity(count);
+    for _ in 0..count {
+        let at = reader.offset();
+        let index = reader.u16()?;
+        let class = pool.class_name(index).ok_or_else(|| {
+            ClassError::new(at, format!("exception index {index} is not a Class entry"))
+        })?;
+        out.push(dot_name(class));
+    }
+    Ok(out)
+}
+
+fn check_depth(depth: u8, offset: usize) -> ClassResult<()> {
+    if depth > MAX_ATTRIBUTE_DEPTH {
+        return Err(ClassError::new(
+            offset,
+            format!("attribute nesting deeper than {MAX_ATTRIBUTE_DEPTH} levels"),
+        ));
+    }
+    Ok(())
+}
+
+fn parse_code(body: &[u8], base: usize, pool: &ConstantPool, depth: u8) -> ClassResult<Code> {
+    check_depth(depth, base)?;
+    let mut reader = Reader::at(body, base);
     let max_stack = reader.u16()?;
     let max_locals = reader.u16()?;
-    let code_length = reader.u32()? as usize;
+    let length_at = reader.offset();
+    let code_length = reader.length_u32()?;
+    if code_length == 0 || code_length > 0xFFFF {
+        return Err(ClassError::new(
+            length_at,
+            format!("code_length {code_length} outside 1..=65535"),
+        ));
+    }
+    let code_at = reader.offset();
     let raw = reader.bytes(code_length)?;
-    let instructions = bytecode::decode(raw)?;
+    let instructions = bytecode::decode(raw)
+        .map_err(|error| ClassError::new(code_at, format!("invalid bytecode: {error}")))?;
 
+    let exceptions_at = reader.offset();
     let exception_count = reader.u16()? as usize;
+    if exception_count
+        .checked_mul(8)
+        .map_or(true, |need| need > reader.remaining())
+    {
+        return Err(ClassError::new(
+            exceptions_at,
+            format!(
+                "exception table count {exception_count} cannot fit in {} remaining bytes",
+                reader.remaining()
+            ),
+        ));
+    }
     let mut exceptions = Vec::with_capacity(exception_count);
     for _ in 0..exception_count {
         let start_pc = reader.u16()?;
         let end_pc = reader.u16()?;
         let handler_pc = reader.u16()?;
+        let catch_at = reader.offset();
         let catch_type = reader.u16()?;
+        let catch_name = if catch_type == 0 {
+            None
+        } else {
+            Some(dot_name(pool.class_name(catch_type).ok_or_else(|| {
+                ClassError::new(
+                    catch_at,
+                    format!("exception catch_type index {catch_type} is not a Class entry"),
+                )
+            })?))
+        };
         exceptions.push(ExceptionEntry {
             start_pc,
             end_pc,
             handler_pc,
-            catch_type: if catch_type == 0 {
-                None
-            } else {
-                pool.class_name(catch_type).map(dot_name)
-            },
+            catch_type: catch_name,
         });
     }
 
     let mut line_numbers = Vec::new();
-    let attribute_count = reader.u16()? as usize;
-    for _ in 0..attribute_count {
-        let _name_index = reader.u16()?;
-        let length = reader.u32()? as usize;
-        let attribute = reader.bytes(length)?;
-        // LineNumberTable is the only nested attribute worth keeping: it is what makes
-        // the disassembly line up with the original source.
-        if attribute.len() >= 2 {
-            let mut r = Reader::new(attribute);
-            let count = r.u16()? as usize;
-            if count * 4 + 2 == attribute.len() {
-                for _ in 0..count {
-                    let start_pc = r.u16()?;
-                    let line = r.u16()?;
-                    line_numbers.push((start_pc, line));
-                }
+    for attribute in read_attributes(&mut reader)? {
+        match attribute.name(pool)? {
+            "LineNumberTable" => {
+                parse_line_numbers(attribute.body, attribute.body_at, &mut line_numbers)?
             }
+            other => parse_nested_attribute(
+                other,
+                attribute.body,
+                attribute.body_at,
+                pool,
+                depth.saturating_add(1),
+            )?,
         }
     }
 
@@ -575,16 +1118,103 @@ fn parse_code(body: &[u8], pool: &ConstantPool) -> Result<Code> {
     })
 }
 
-fn parse_bootstrap_methods(body: &[u8]) -> Result<Vec<BootstrapMethod>> {
-    let mut reader = Reader::new(body);
+/// Dispatches attributes that can legally appear nested inside another attribute.
+/// Only `Code` recurses; the depth guard stops a hostile file from nesting it until
+/// the stack dies.
+fn parse_nested_attribute(
+    name: &str,
+    body: &[u8],
+    base: usize,
+    pool: &ConstantPool,
+    depth: u8,
+) -> ClassResult<()> {
+    if name == "Code" {
+        parse_code(body, base, pool, depth)?;
+    }
+    Ok(())
+}
+
+fn parse_line_numbers(body: &[u8], base: usize, out: &mut Vec<(u16, u16)>) -> ClassResult<()> {
+    let mut reader = Reader::at(body, base);
+    let at = reader.offset();
     let count = reader.u16()? as usize;
+    let needed = count
+        .checked_mul(4)
+        .and_then(|n| n.checked_add(2))
+        .ok_or_else(|| ClassError::new(at, "LineNumberTable size overflows"))?;
+    if needed > body.len() {
+        return Err(ClassError::new(
+            at,
+            format!(
+                "LineNumberTable declares {count} entries ({needed} bytes) but attribute is {} bytes",
+                body.len()
+            ),
+        ));
+    }
+    for _ in 0..count {
+        let start_pc = reader.u16()?;
+        let line = reader.u16()?;
+        out.push((start_pc, line));
+    }
+    Ok(())
+}
+
+fn parse_bootstrap_methods(
+    body: &[u8],
+    base: usize,
+    pool: &ConstantPool,
+) -> ClassResult<Vec<BootstrapMethod>> {
+    let mut reader = Reader::at(body, base);
+    let count_at = reader.offset();
+    let count = reader.u16()? as usize;
+    // method_ref + argument count per entry
+    if count
+        .checked_mul(4)
+        .map_or(true, |need| need > reader.remaining())
+    {
+        return Err(ClassError::new(
+            count_at,
+            format!(
+                "bootstrap method count {count} cannot fit in {} remaining bytes",
+                reader.remaining()
+            ),
+        ));
+    }
     let mut methods = Vec::with_capacity(count);
     for _ in 0..count {
+        let method_at = reader.offset();
         let method_ref = reader.u16()?;
+        if !matches!(pool.get(method_ref), Some(CpEntry::MethodHandle(..))) {
+            return Err(ClassError::new(
+                method_at,
+                format!("bootstrap method_ref {method_ref} is not a MethodHandle"),
+            ));
+        }
+        let arguments_at = reader.offset();
         let argument_count = reader.u16()? as usize;
+        if argument_count
+            .checked_mul(2)
+            .map_or(true, |need| need > reader.remaining())
+        {
+            return Err(ClassError::new(
+                arguments_at,
+                format!(
+                    "bootstrap argument count {argument_count} cannot fit in {} remaining bytes",
+                    reader.remaining()
+                ),
+            ));
+        }
         let mut arguments = Vec::with_capacity(argument_count);
         for _ in 0..argument_count {
-            arguments.push(reader.u16()?);
+            let at = reader.offset();
+            let index = reader.u16()?;
+            if pool.get(index).is_none() {
+                return Err(ClassError::new(
+                    at,
+                    format!("bootstrap argument index {index} is out of range"),
+                ));
+            }
+            arguments.push(index);
         }
         methods.push(BootstrapMethod {
             method_ref,
@@ -594,19 +1224,70 @@ fn parse_bootstrap_methods(body: &[u8]) -> Result<Vec<BootstrapMethod>> {
     Ok(methods)
 }
 
-fn parse_inner_classes(body: &[u8], pool: &ConstantPool) -> Result<Vec<InnerClass>> {
-    let mut reader = Reader::new(body);
+fn parse_inner_classes(
+    body: &[u8],
+    base: usize,
+    pool: &ConstantPool,
+) -> ClassResult<Vec<InnerClass>> {
+    let mut reader = Reader::at(body, base);
+    let count_at = reader.offset();
     let count = reader.u16()? as usize;
+    // inner, outer, inner_name, access
+    if count
+        .checked_mul(8)
+        .map_or(true, |need| need > reader.remaining())
+    {
+        return Err(ClassError::new(
+            count_at,
+            format!(
+                "inner class count {count} cannot fit in {} remaining bytes",
+                reader.remaining()
+            ),
+        ));
+    }
     let mut classes = Vec::with_capacity(count);
     for _ in 0..count {
+        let inner_at = reader.offset();
         let inner = reader.u16()?;
+        let outer_at = reader.offset();
         let outer = reader.u16()?;
+        let name_at = reader.offset();
         let inner_name = reader.u16()?;
         let access = reader.u16()?;
+        let inner = pool.class_name(inner).map(dot_name).ok_or_else(|| {
+            ClassError::new(
+                inner_at,
+                format!("InnerClasses inner index {inner} is not a Class entry"),
+            )
+        })?;
+        let outer = if outer == 0 {
+            None
+        } else {
+            Some(pool.class_name(outer).map(dot_name).ok_or_else(|| {
+                ClassError::new(
+                    outer_at,
+                    format!("InnerClasses outer index {outer} is not a Class entry"),
+                )
+            })?)
+        };
+        let inner_name = if inner_name == 0 {
+            None
+        } else {
+            Some(
+                pool.utf8(inner_name)
+                    .ok_or_else(|| {
+                        ClassError::new(
+                            name_at,
+                            format!("InnerClasses inner_name index {inner_name} is not a Utf8 entry"),
+                        )
+                    })?
+                    .to_string(),
+            )
+        };
         classes.push(InnerClass {
-            inner: pool.class_name(inner).map(dot_name).unwrap_or_default(),
-            outer: pool.class_name(outer).map(dot_name),
-            inner_name: pool.utf8(inner_name).map(str::to_string),
+            inner,
+            outer,
+            inner_name,
             access,
         });
     }
@@ -618,112 +1299,213 @@ fn dot_name(value: &str) -> String {
     value.replace('/', ".")
 }
 
-/// JVM "modified UTF-8": NUL is encoded as `C0 80` and supplementary characters as
-/// surrogate pairs. Decoded lossily — invalid sequences become U+FFFD rather than
-/// failing a whole class.
-pub fn decode_modified_utf8(bytes: &[u8]) -> String {
+// ---------------------------------------------------------------- modified UTF-8
+
+/// Decodes JVM "modified UTF-8": NUL is `C0 80` and supplementary characters are
+/// surrogate pairs (there are no four-byte sequences). Invalid sequences are a typed
+/// error instead of a replacement character, so a hostile name cannot silently
+/// become a different name.
+pub fn decode_modified_utf8(bytes: &[u8]) -> Result<String> {
+    decode_modified_utf8_at(bytes, 0).map_err(Error::from)
+}
+
+fn decode_modified_utf8_at(bytes: &[u8], base: usize) -> ClassResult<String> {
     let mut units: Vec<u16> = Vec::with_capacity(bytes.len());
-    let mut index = 0;
+    let mut unit_offsets: Vec<usize> = Vec::with_capacity(bytes.len());
+    let mut index = 0usize;
     while index < bytes.len() {
+        let start = index;
         let b = bytes[index];
-        if b & 0x80 == 0 {
-            units.push(b as u16);
+        let unit = if b & 0x80 == 0 {
             index += 1;
-        } else if b & 0xE0 == 0xC0 && index + 1 < bytes.len() {
-            let b2 = bytes[index + 1];
-            units.push((((b & 0x1F) as u16) << 6) | (b2 & 0x3F) as u16);
+            b as u16
+        } else if b & 0xE0 == 0xC0 {
+            let b2 = *bytes
+                .get(index + 1)
+                .ok_or_else(|| utf8_error(base, start, "truncated two-byte sequence"))?;
+            if b2 & 0xC0 != 0x80 {
+                return Err(utf8_error(
+                    base,
+                    start,
+                    format!("invalid continuation byte {b2:#04x}"),
+                ));
+            }
             index += 2;
-        } else if b & 0xF0 == 0xE0 && index + 2 < bytes.len() {
-            let b2 = bytes[index + 1];
-            let b3 = bytes[index + 2];
-            units.push(
-                (((b & 0x0F) as u16) << 12)
-                    | (((b2 & 0x3F) as u16) << 6)
-                    | (b3 & 0x3F) as u16,
-            );
+            let value = (((b & 0x1F) as u16) << 6) | (b2 & 0x3F) as u16;
+            // C0 80 is the one legal overlong form: it spells NUL.
+            if value != 0 && value < 0x80 {
+                return Err(utf8_error(base, start, "overlong two-byte sequence"));
+            }
+            value
+        } else if b & 0xF0 == 0xE0 {
+            let b2 = *bytes
+                .get(index + 1)
+                .ok_or_else(|| utf8_error(base, start, "truncated three-byte sequence"))?;
+            let b3 = *bytes
+                .get(index + 2)
+                .ok_or_else(|| utf8_error(base, start, "truncated three-byte sequence"))?;
+            if b2 & 0xC0 != 0x80 || b3 & 0xC0 != 0x80 {
+                return Err(utf8_error(
+                    base,
+                    start,
+                    "invalid continuation byte in three-byte sequence",
+                ));
+            }
             index += 3;
+            let value = (((b & 0x0F) as u16) << 12)
+                | (((b2 & 0x3F) as u16) << 6)
+                | (b3 & 0x3F) as u16;
+            if value < 0x800 {
+                return Err(utf8_error(base, start, "overlong three-byte sequence"));
+            }
+            value
         } else {
-            units.push(0xFFFD);
+            return Err(utf8_error(
+                base,
+                start,
+                format!("invalid leading byte {b:#04x}"),
+            ));
+        };
+        units.push(unit);
+        unit_offsets.push(start);
+    }
+    // Surrogate pairs are how supplementary characters are encoded; a lone
+    // surrogate is not text and is rejected instead of replaced.
+    let mut index = 0usize;
+    while index < units.len() {
+        let unit = units[index];
+        if (0xD800..=0xDBFF).contains(&unit) {
+            if !matches!(units.get(index + 1), Some(0xDC00..=0xDFFF)) {
+                return Err(utf8_error(
+                    base,
+                    unit_offsets[index],
+                    "unpaired high surrogate",
+                ));
+            }
+            index += 2;
+        } else if (0xDC00..=0xDFFF).contains(&unit) {
+            return Err(utf8_error(
+                base,
+                unit_offsets[index],
+                "unpaired low surrogate",
+            ));
+        } else {
             index += 1;
         }
     }
-    String::from_utf16_lossy(&units)
+    Ok(String::from_utf16_lossy(&units))
 }
 
-/// Bounds-checked big-endian reader. Every method returns an error instead of panicking,
-/// so a truncated or hostile class cannot take the process down.
+fn utf8_error(base: usize, offset: usize, reason: impl Into<String>) -> ClassError {
+    ClassError::new(
+        base.saturating_add(offset),
+        format!("modified UTF-8: {}", reason.into()),
+    )
+}
+
+// ---------------------------------------------------------------- reader
+
+/// Bounds-checked big-endian reader. Every method returns a typed error with the
+/// absolute class-file offset instead of panicking, so a truncated or hostile class
+/// cannot take the process down.
 pub struct Reader<'a> {
     bytes: &'a [u8],
     position: usize,
+    base: usize,
 }
 
 impl<'a> Reader<'a> {
     pub fn new(bytes: &'a [u8]) -> Self {
-        Self { bytes, position: 0 }
+        Self {
+            bytes,
+            position: 0,
+            base: 0,
+        }
+    }
+
+    /// Reader over an attribute body that begins at `base` in the class file.
+    pub fn at(bytes: &'a [u8], base: usize) -> Self {
+        Self {
+            bytes,
+            position: 0,
+            base,
+        }
     }
 
     pub fn position(&self) -> usize {
         self.position
     }
 
+    /// Absolute offset in the enclosing class file.
+    pub fn offset(&self) -> usize {
+        self.base.saturating_add(self.position)
+    }
+
     pub fn remaining(&self) -> usize {
         self.bytes.len().saturating_sub(self.position)
     }
 
-    fn take(&mut self, count: usize) -> Result<&'a [u8]> {
-        let end = self.position.checked_add(count).ok_or_else(|| Error::Class {
-            class: "<class>".into(),
-            message: "offset overflow".into(),
+    /// Reads a u32 length and converts it to `usize` without truncation.
+    pub fn length_u32(&mut self) -> ClassResult<usize> {
+        let at = self.offset();
+        let value = self.u32()?;
+        usize::try_from(value)
+            .map_err(|_| ClassError::new(at, format!("length {value} does not fit in usize")))
+    }
+
+    fn take(&mut self, count: usize) -> ClassResult<&'a [u8]> {
+        let start = self.offset();
+        let end = self.position.checked_add(count).ok_or_else(|| {
+            ClassError::new(start, format!("offset overflow reading {count} bytes"))
         })?;
         if end > self.bytes.len() {
-            return Err(Error::Class {
-                class: "<class>".into(),
-                message: format!(
-                    "truncated: wanted {count} bytes at {}, have {}",
-                    self.position,
+            return Err(ClassError::new(
+                start,
+                format!(
+                    "truncated: wanted {count} bytes, {} available",
                     self.remaining()
                 ),
-            });
+            ));
         }
         let slice = &self.bytes[self.position..end];
         self.position = end;
         Ok(slice)
     }
 
-    pub fn bytes(&mut self, count: usize) -> Result<&'a [u8]> {
+    pub fn bytes(&mut self, count: usize) -> ClassResult<&'a [u8]> {
         self.take(count)
     }
 
-    pub fn u8(&mut self) -> Result<u8> {
+    pub fn u8(&mut self) -> ClassResult<u8> {
         Ok(self.take(1)?[0])
     }
 
-    pub fn u16(&mut self) -> Result<u16> {
+    pub fn u16(&mut self) -> ClassResult<u16> {
         let b = self.take(2)?;
         Ok(u16::from_be_bytes([b[0], b[1]]))
     }
 
-    pub fn u32(&mut self) -> Result<u32> {
+    pub fn u32(&mut self) -> ClassResult<u32> {
         let b = self.take(4)?;
         Ok(u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
     }
 
-    pub fn u64(&mut self) -> Result<u64> {
+    pub fn u64(&mut self) -> ClassResult<u64> {
         let b = self.take(8)?;
         Ok(u64::from_be_bytes([
             b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7],
         ]))
     }
 
-    pub fn s1(&mut self) -> Result<i8> {
+    pub fn s1(&mut self) -> ClassResult<i8> {
         Ok(self.u8()? as i8)
     }
 
-    pub fn s2(&mut self) -> Result<i16> {
+    pub fn s2(&mut self) -> ClassResult<i16> {
         Ok(self.u16()? as i16)
     }
 
-    pub fn s4(&mut self) -> Result<i32> {
+    pub fn s4(&mut self) -> ClassResult<i32> {
         Ok(self.u32()? as i32)
     }
 }
@@ -763,6 +1545,102 @@ mod tests {
         out
     }
 
+    /// A class with one field, one method carrying `Code` + `LineNumberTable`, and a
+    /// class-level `SourceFile` attribute.
+    fn sample_class() -> Vec<u8> {
+        fn utf8(out: &mut Vec<u8>, text: &str) {
+            out.push(1);
+            out.extend_from_slice(&(text.len() as u16).to_be_bytes());
+            out.extend_from_slice(text.as_bytes());
+        }
+        let mut out = Vec::new();
+        out.extend_from_slice(&0xCAFE_BABEu32.to_be_bytes());
+        out.extend_from_slice(&0u16.to_be_bytes());
+        out.extend_from_slice(&52u16.to_be_bytes());
+        out.extend_from_slice(&13u16.to_be_bytes()); // pool count
+        utf8(&mut out, "T"); // #1
+        out.extend_from_slice(&[7]);
+        out.extend_from_slice(&1u16.to_be_bytes()); // #2 Class #1
+        utf8(&mut out, "java/lang/Object"); // #3
+        out.extend_from_slice(&[7]);
+        out.extend_from_slice(&3u16.to_be_bytes()); // #4 Class #3
+        utf8(&mut out, "f"); // #5
+        utf8(&mut out, "I"); // #6
+        utf8(&mut out, "m"); // #7
+        utf8(&mut out, "()V"); // #8
+        utf8(&mut out, "Code"); // #9
+        utf8(&mut out, "SourceFile"); // #10
+        utf8(&mut out, "T.java"); // #11
+        utf8(&mut out, "LineNumberTable"); // #12
+        out.extend_from_slice(&ACC_PUBLIC.to_be_bytes());
+        out.extend_from_slice(&2u16.to_be_bytes());
+        out.extend_from_slice(&4u16.to_be_bytes());
+        out.extend_from_slice(&0u16.to_be_bytes()); // interfaces
+        out.extend_from_slice(&1u16.to_be_bytes()); // fields
+        out.extend_from_slice(&ACC_PRIVATE.to_be_bytes());
+        out.extend_from_slice(&5u16.to_be_bytes());
+        out.extend_from_slice(&6u16.to_be_bytes());
+        out.extend_from_slice(&0u16.to_be_bytes()); // field attributes
+        out.extend_from_slice(&1u16.to_be_bytes()); // methods
+        out.extend_from_slice(&ACC_PUBLIC.to_be_bytes());
+        out.extend_from_slice(&7u16.to_be_bytes());
+        out.extend_from_slice(&8u16.to_be_bytes());
+        out.extend_from_slice(&1u16.to_be_bytes()); // method attributes
+        let mut code = Vec::new();
+        code.extend_from_slice(&1u16.to_be_bytes()); // max_stack
+        code.extend_from_slice(&1u16.to_be_bytes()); // max_locals
+        code.extend_from_slice(&1u32.to_be_bytes()); // code_length
+        code.push(0xB1); // return
+        code.extend_from_slice(&0u16.to_be_bytes()); // exception table
+        code.extend_from_slice(&1u16.to_be_bytes()); // code attributes
+        code.extend_from_slice(&12u16.to_be_bytes()); // LineNumberTable
+        code.extend_from_slice(&6u32.to_be_bytes());
+        code.extend_from_slice(&1u16.to_be_bytes()); // count
+        code.extend_from_slice(&0u16.to_be_bytes()); // start_pc
+        code.extend_from_slice(&7u16.to_be_bytes()); // line
+        out.extend_from_slice(&9u16.to_be_bytes()); // "Code"
+        out.extend_from_slice(&(code.len() as u32).to_be_bytes());
+        out.extend_from_slice(&code);
+        out.extend_from_slice(&1u16.to_be_bytes()); // class attributes
+        out.extend_from_slice(&10u16.to_be_bytes()); // SourceFile
+        out.extend_from_slice(&2u32.to_be_bytes());
+        out.extend_from_slice(&11u16.to_be_bytes());
+        out
+    }
+
+    /// A class whose pool is supplied verbatim; `this_class` is #1.
+    fn class_with_pool(pool_count: u16, pool: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(&0xCAFE_BABEu32.to_be_bytes());
+        out.extend_from_slice(&0u16.to_be_bytes());
+        out.extend_from_slice(&52u16.to_be_bytes());
+        out.extend_from_slice(&pool_count.to_be_bytes());
+        out.extend_from_slice(pool);
+        out.extend_from_slice(&ACC_PUBLIC.to_be_bytes());
+        out.extend_from_slice(&1u16.to_be_bytes()); // this_class
+        out.extend_from_slice(&0u16.to_be_bytes()); // super_class
+        out.extend_from_slice(&0u16.to_be_bytes()); // interfaces
+        out.extend_from_slice(&0u16.to_be_bytes()); // fields
+        out.extend_from_slice(&0u16.to_be_bytes()); // methods
+        out.extend_from_slice(&0u16.to_be_bytes()); // attributes
+        out
+    }
+
+    fn pool_with(names: &[&str]) -> ConstantPool {
+        let mut entries: Vec<Option<CpEntry>> = vec![None];
+        for name in names {
+            entries.push(Some(CpEntry::Utf8((*name).to_string())));
+        }
+        ConstantPool { entries }
+    }
+
+    fn parse_error(bytes: &[u8]) -> String {
+        match ClassFile::parse(bytes) {
+            Err(Error::Class { message, .. }) => message,
+            other => panic!("expected a class error, got {other:?}"),
+        }
+    }
+
     #[test]
     fn parses_minimal_class() {
         let class = ClassFile::parse(&minimal_class()).unwrap();
@@ -774,21 +1652,212 @@ mod tests {
     }
 
     #[test]
-    fn rejects_bad_magic_and_truncation() {
-        let mut bad = minimal_class();
-        bad[0] = 0;
-        assert!(ClassFile::parse(&bad).is_err());
-        let truncated = &minimal_class()[..20];
-        assert!(ClassFile::parse(truncated).is_err());
+    fn parses_sample_class() {
+        let class = ClassFile::parse(&sample_class()).unwrap();
+        assert_eq!(class.name, "T");
+        assert_eq!(class.fields.len(), 1);
+        assert_eq!(class.fields[0].name, "f");
+        assert_eq!(class.fields[0].descriptor, "I");
+        assert_eq!(class.methods.len(), 1);
+        let code = class.methods[0].code.as_ref().unwrap();
+        assert_eq!(code.instructions.len(), 1);
+        assert_eq!(code.line_numbers, vec![(0, 7)]);
+        assert_eq!(class.source_file.as_deref(), Some("T.java"));
     }
 
     #[test]
-    fn decodes_modified_utf8() {
-        assert_eq!(decode_modified_utf8(b"hello"), "hello");
-        // C0 80 is NUL in modified UTF-8.
-        assert_eq!(decode_modified_utf8(&[0xC0, 0x80]), "\0");
+    fn rejects_empty_file_and_magic_only() {
+        assert!(ClassFile::parse(&[]).is_err());
+        assert!(ClassFile::parse(&0xCAFE_BABEu32.to_be_bytes()).is_err());
+    }
+
+    #[test]
+    fn rejects_bad_magic_at_offset_zero() {
+        let mut bad = minimal_class();
+        bad[0] = 0;
+        let message = parse_error(&bad);
+        assert!(message.starts_with("class file offset 0:"), "{message}");
+    }
+
+    #[test]
+    fn rejects_bad_version() {
+        for major in [0u16, 44, 66, 0xFFFF] {
+            let mut bad = minimal_class();
+            bad[6..8].copy_from_slice(&major.to_be_bytes());
+            let message = parse_error(&bad);
+            assert!(message.contains("version"), "{message}");
+        }
+        // A preview build (minor 0xFFFF) stays legal.
+        let mut preview = minimal_class();
+        preview[4..6].copy_from_slice(&0xFFFFu16.to_be_bytes());
+        assert!(ClassFile::parse(&preview).is_ok());
+    }
+
+    #[test]
+    fn rejects_absurd_constant_pool_count() {
+        let mut bad = minimal_class();
+        bad[8..10].copy_from_slice(&0xFFFFu16.to_be_bytes());
+        assert!(ClassFile::parse(&bad).is_err());
+        bad[8..10].copy_from_slice(&0u16.to_be_bytes());
+        assert!(ClassFile::parse(&bad).is_err());
+    }
+
+    #[test]
+    fn rejects_every_truncated_prefix() {
+        for base in [minimal_class(), sample_class()] {
+            for length in 0..base.len() {
+                assert!(
+                    ClassFile::parse(&base[..length]).is_err(),
+                    "accepted a {length}/{} byte prefix",
+                    base.len()
+                );
+            }
+            assert!(ClassFile::parse(&base).is_ok());
+        }
+    }
+
+    #[test]
+    fn rejects_oversized_attribute_length() {
+        let mut bad = sample_class();
+        let n = bad.len();
+        // tail is [name u16][length u32][body u16]
+        bad[n - 6..n - 2].copy_from_slice(&0xFFFF_FFFFu32.to_be_bytes());
+        let message = parse_error(&bad);
+        assert!(message.contains("truncated"), "{message}");
+    }
+
+    #[test]
+    fn rejects_attribute_count_that_cannot_fit() {
+        let mut bad = minimal_class();
+        let n = bad.len();
+        bad[n - 2..].copy_from_slice(&0xFFFFu16.to_be_bytes());
+        assert!(ClassFile::parse(&bad).is_err());
+    }
+
+    #[test]
+    fn rejects_attribute_name_that_is_not_utf8() {
+        let mut bad = sample_class();
+        let n = bad.len();
+        bad[n - 8..n - 6].copy_from_slice(&0u16.to_be_bytes());
+        assert!(ClassFile::parse(&bad).is_err());
+    }
+
+    #[test]
+    fn rejects_tag_mismatched_pool_reference() {
+        let mut pool = Vec::new();
+        pool.extend_from_slice(&[7, 0, 2]); // #1 Class -> #2
+        pool.extend_from_slice(&[3, 0, 0, 0, 7]); // #2 Integer
+        let message = parse_error(&class_with_pool(3, &pool));
+        assert!(message.contains("expected Utf8"), "{message}");
+    }
+
+    #[test]
+    fn rejects_wide_entry_without_second_slot() {
+        let mut pool = Vec::new();
+        pool.push(5); // #1 Long
+        pool.extend_from_slice(&0u64.to_be_bytes());
+        assert!(ClassFile::parse(&class_with_pool(2, &pool)).is_err());
+    }
+
+    #[test]
+    fn rejects_missing_pool_index() {
+        let mut pool = Vec::new();
+        pool.extend_from_slice(&[7, 0, 9]); // #1 Class -> #9
+        let message = parse_error(&class_with_pool(2, &pool));
+        assert!(message.contains("missing constant pool index 9"), "{message}");
+    }
+
+    #[test]
+    fn rejects_class_larger_than_cap() {
+        let oversized = vec![0u8; MAX_CLASS_BYTES + 1];
+        let message = parse_error(&oversized);
+        assert!(message.contains("limit"), "{message}");
+    }
+
+    #[test]
+    fn rejects_trailing_bytes() {
+        let mut bytes = minimal_class();
+        bytes.push(0);
+        let message = parse_error(&bytes);
+        assert!(message.contains("trailing"), "{message}");
+    }
+
+    #[test]
+    fn rejects_code_length_outside_jvm_limit() {
+        let pool = pool_with(&[]);
+        let mut body = Vec::new();
+        body.extend_from_slice(&1u16.to_be_bytes());
+        body.extend_from_slice(&1u16.to_be_bytes());
+        body.extend_from_slice(&0u32.to_be_bytes()); // code_length 0
+        body.extend_from_slice(&0u16.to_be_bytes());
+        body.extend_from_slice(&0u16.to_be_bytes());
+        assert!(parse_code(&body, 0, &pool, 0).is_err());
+        body[4..8].copy_from_slice(&65_536u32.to_be_bytes());
+        assert!(parse_code(&body, 0, &pool, 0).is_err());
+    }
+
+    fn code_body(inner: Option<&[u8]>) -> Vec<u8> {
+        let mut body = Vec::new();
+        body.extend_from_slice(&1u16.to_be_bytes()); // max_stack
+        body.extend_from_slice(&1u16.to_be_bytes()); // max_locals
+        body.extend_from_slice(&1u32.to_be_bytes()); // code_length
+        body.push(0xB1); // return
+        body.extend_from_slice(&0u16.to_be_bytes()); // exception table
+        match inner {
+            None => body.extend_from_slice(&0u16.to_be_bytes()),
+            Some(attribute) => {
+                body.extend_from_slice(&1u16.to_be_bytes());
+                body.extend_from_slice(&1u16.to_be_bytes()); // "Code"
+                body.extend_from_slice(&(attribute.len() as u32).to_be_bytes());
+                body.extend_from_slice(attribute);
+            }
+        }
+        body
+    }
+
+    #[test]
+    fn rejects_deeply_nested_attributes() {
+        let pool = pool_with(&["Code"]);
+        let mut body = code_body(None);
+        for _ in 0..=MAX_ATTRIBUTE_DEPTH {
+            body = code_body(Some(&body));
+        }
+        let error = parse_code(&body, 0, &pool, 0).unwrap_err();
+        assert!(error.to_string().contains("nesting"), "{error}");
+    }
+
+    #[test]
+    fn modified_utf8_edge_cases() {
+        assert_eq!(decode_modified_utf8(b"hello").unwrap(), "hello");
+        // NUL is C0 80; a raw 0 byte is also accepted because DataInput.readUTF does.
+        assert_eq!(decode_modified_utf8(&[0xC0, 0x80]).unwrap(), "\0");
+        assert_eq!(decode_modified_utf8(&[0x00]).unwrap(), "\0");
         // Surrogate pair for U+1F600.
-        assert_eq!(decode_modified_utf8(&[0xED, 0xA0, 0xBD, 0xED, 0xB8, 0x80]), "😀");
+        assert_eq!(
+            decode_modified_utf8(&[0xED, 0xA0, 0xBD, 0xED, 0xB8, 0x80]).unwrap(),
+            "😀"
+        );
+        for bad in [
+            &[0xED, 0xA0, 0xBD][..],        // unpaired high surrogate
+            &[0xED, 0xB8, 0x80][..],        // unpaired low surrogate
+            &[0xC1, 0x81][..],             // overlong 'A'
+            &[0xC0, 0x41][..],             // invalid continuation
+            &[0xE0, 0x80][..],             // truncated three-byte sequence
+            &[0xE0, 0x80, 0x80][..],       // overlong three-byte sequence
+            &[0xF0, 0x9F, 0x98, 0x80][..], // four-byte sequences do not exist here
+            &[0x80][..],                  // continuation byte as a leading byte
+        ] {
+            assert!(decode_modified_utf8(bad).is_err(), "accepted {bad:02x?}");
+        }
+    }
+
+    #[test]
+    fn errors_carry_class_file_offsets() {
+        let mut bad = minimal_class();
+        bad[0] = 0;
+        assert!(parse_error(&bad).starts_with("class file offset 0:"));
+        let message = parse_error(&minimal_class()[..20]);
+        assert!(message.starts_with("class file offset 20:"), "{message}");
     }
 
     #[test]
@@ -801,5 +1870,159 @@ mod tests {
         assert_eq!(class.internal_name(), "T");
         assert_eq!(class.package(), "");
         assert_eq!(class.simple_name(), "T");
+    }
+
+    // ------------------------------------------------------------ fuzz corpus
+
+    /// Deterministic xorshift64: no external crate, same stream everywhere.
+    struct XorShift(u64);
+
+    impl XorShift {
+        fn new(seed: u64) -> Self {
+            Self(if seed == 0 { 0x9E37_79B9_7F4A_7C15 } else { seed })
+        }
+
+        fn next(&mut self) -> u64 {
+            let mut x = self.0;
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            self.0 = x;
+            x
+        }
+
+        fn below(&mut self, bound: usize) -> usize {
+            if bound == 0 {
+                0
+            } else {
+                (self.next() % bound as u64) as usize
+            }
+        }
+    }
+
+    fn collect_classes(dir: &std::path::Path, out: &mut Vec<Vec<u8>>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        let mut paths: Vec<std::path::PathBuf> =
+            entries.flatten().map(|entry| entry.path()).collect();
+        paths.sort();
+        for path in paths {
+            if path.is_dir() {
+                collect_classes(&path, out);
+            } else if path.extension().and_then(|ext| ext.to_str()) == Some("class") {
+                if let Ok(bytes) = std::fs::read(&path) {
+                    if bytes.len() <= 1 << 20 {
+                        out.push(bytes);
+                    }
+                }
+            }
+        }
+    }
+
+    fn corpus() -> Vec<Vec<u8>> {
+        let mut corpus = vec![minimal_class(), sample_class()];
+        // Real classes from the helper build, read-only. The local 1.8.9 jar is not
+        // part of this checkout, so it contributes nothing here.
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("java")
+            .join("ojbs-helper")
+            .join("out");
+        collect_classes(&root, &mut corpus);
+        corpus
+    }
+
+    fn mutate(rng: &mut XorShift, data: &mut Vec<u8>, others: &[Vec<u8>]) {
+        match rng.below(8) {
+            0 if !data.is_empty() => {
+                let at = rng.below(data.len());
+                data[at] ^= 1 << rng.below(8);
+            }
+            1 if !data.is_empty() => {
+                let at = rng.below(data.len());
+                data[at] = rng.next() as u8;
+            }
+            2 => {
+                let at = rng.below(data.len() + 1);
+                data.truncate(at);
+            }
+            3 => {
+                let at = rng.below(data.len() + 1);
+                let count = rng.below(8) + 1;
+                for _ in 0..count {
+                    let at = at.min(data.len());
+                    data.insert(at, rng.next() as u8);
+                }
+            }
+            4 if data.len() >= 2 => {
+                let at = rng.below(data.len() - 1);
+                let value = [0u16, 1, 0x7FFF, 0xFFFF, 0xFFFE][rng.below(5)];
+                data[at..at + 2].copy_from_slice(&value.to_be_bytes());
+            }
+            5 if data.len() >= 4 => {
+                let at = rng.below(data.len() - 3);
+                let value = [0u32, 1, 0x7FFF_FFFF, 0xFFFF_FFFF, 0xFFFF][rng.below(5)];
+                data[at..at + 4].copy_from_slice(&value.to_be_bytes());
+            }
+            6 if !others.is_empty() => {
+                let other = &others[rng.below(others.len())];
+                if !other.is_empty() {
+                    let from = rng.below(other.len());
+                    let count = rng.below(16) + 1;
+                    let end = (from + count).min(other.len());
+                    let at = rng.below(data.len() + 1);
+                    data.splice(at..at, other[from..end].iter().copied());
+                }
+            }
+            _ if !data.is_empty() => {
+                let at = rng.below(data.len());
+                let count = rng.below(16) + 1;
+                let end = (at + count).min(data.len());
+                for byte in &mut data[at..end] {
+                    *byte = 0;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn fuzz_two_thousand_mutations_never_panic() {
+        let corpus = corpus();
+        assert!(corpus.len() >= 2);
+        let mut rng = XorShift::new(0x0DDB_1EA5_5EED_2026);
+        let mut ok = 0usize;
+        let mut err = 0usize;
+        for iteration in 0..2_000 {
+            let base = &corpus[iteration % corpus.len()];
+            let mut data = base.clone();
+            for _ in 0..=rng.below(3) {
+                mutate(&mut rng, &mut data, &corpus);
+            }
+            let outcome = std::panic::catch_unwind(|| ClassFile::parse(&data));
+            match outcome {
+                Ok(Ok(_)) => ok += 1,
+                Ok(Err(error)) => {
+                    err += 1;
+                    assert!(!error.to_string().is_empty());
+                }
+                Err(_) => panic!(
+                    "parser panicked on iteration {iteration} ({} bytes, seed 0x0DDB1EA55EED2026)",
+                    data.len()
+                ),
+            }
+        }
+        // Both paths must be exercised; a fuzz run that only ever errors is not
+        // exploring the parser.
+        assert!(ok > 0 && err > 0, "ok={ok} err={err}");
+    }
+
+    #[test]
+    fn parses_real_corpus() {
+        for bytes in corpus() {
+            ClassFile::parse(&bytes).unwrap();
+        }
     }
 }

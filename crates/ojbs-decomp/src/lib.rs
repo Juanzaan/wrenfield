@@ -29,7 +29,14 @@ impl std::fmt::Display for Error {
         match self {
             Error::Io(e) => write!(f, "{e}"),
             Error::Zip(m) => write!(f, "zip: {m}"),
-            Error::Class { class, message } => write!(f, "{class}: {message}"),
+            Error::Class { class, message } => {
+                if class.is_empty() {
+                    // Class-file parse errors already carry "class file offset N: ...".
+                    write!(f, "{message}")
+                } else {
+                    write!(f, "{class}: {message}")
+                }
+            }
         }
     }
 }

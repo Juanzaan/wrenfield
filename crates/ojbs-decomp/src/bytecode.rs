@@ -150,6 +150,13 @@ pub fn decode(code: &[u8]) -> Result<Vec<Insn>> {
                 if count > 65_536 {
                     return Err(bytecode_error(start, "tableswitch too large"));
                 }
+                // Refuse to size the vector from a count the stream cannot back.
+                if count
+                    .checked_mul(4)
+                    .map_or(true, |need| need > code.len().saturating_sub(offset))
+                {
+                    return Err(bytecode_error(start, "tableswitch targets truncated"));
+                }
                 let mut targets = Vec::with_capacity(count);
                 for _ in 0..count {
                     targets.push(read_s4(code, &mut offset)?);
@@ -168,8 +175,15 @@ pub fn decode(code: &[u8]) -> Result<Vec<Insn>> {
                 if pairs < 0 || pairs > 65_536 {
                     return Err(bytecode_error(start, "lookupswitch npairs out of range"));
                 }
-                let mut entries = Vec::with_capacity(pairs as usize);
-                for _ in 0..pairs {
+                let pair_count = pairs as usize;
+                if pair_count
+                    .checked_mul(8)
+                    .map_or(true, |need| need > code.len().saturating_sub(offset))
+                {
+                    return Err(bytecode_error(start, "lookupswitch pairs truncated"));
+                }
+                let mut entries = Vec::with_capacity(pair_count);
+                for _ in 0..pair_count {
                     let key = read_s4(code, &mut offset)?;
                     let target = read_s4(code, &mut offset)?;
                     entries.push((key, target));
@@ -184,6 +198,13 @@ pub fn decode(code: &[u8]) -> Result<Vec<Insn>> {
                     bytecode_error(start, "wide at end of code")
                 })?;
                 offset += 1;
+                // Only iload..aload, istore..astore, ret and iinc may be widened.
+                if !matches!(inner, 0x15..=0x19 | 0x36..=0x3A | 0xA9 | 0x84) {
+                    return Err(bytecode_error(
+                        start,
+                        &format!("wide with illegal opcode {inner:#04x}"),
+                    ));
+                }
                 let index = read_u2(code, &mut offset)?;
                 let constant = if inner == 0x84 {
                     Some(read_s2(code, &mut offset)?)
@@ -235,8 +256,10 @@ pub fn decode(code: &[u8]) -> Result<Vec<Insn>> {
                 _ => return Err(bytecode_error(start, "unhandled opcode length")),
             },
         };
+        let insn_offset = u32::try_from(start)
+            .map_err(|_| bytecode_error(start, "code offset exceeds u32"))?;
         out.push(Insn {
-            offset: start as u32,
+            offset: insn_offset,
             opcode,
             mnemonic: mnemonic(opcode),
             operand,
@@ -370,5 +393,28 @@ mod tests {
         assert!(decode(&[0x10]).is_err());
         assert!(decode(&[0xFF]).is_err());
         assert!(decode(&[0xAA, 0, 0]).is_err());
+    }
+
+    #[test]
+    fn rejects_hostile_switch_sizes_without_allocating() {
+        // tableswitch claiming 65536 targets in a 16-byte stream
+        let mut code = vec![0xAA, 0, 0, 0];
+        code.extend_from_slice(&0i32.to_be_bytes()); // default
+        code.extend_from_slice(&0i32.to_be_bytes()); // low
+        code.extend_from_slice(&65_535i32.to_be_bytes()); // high -> 65536 targets
+        assert!(decode(&code).is_err());
+        // lookupswitch claiming 65536 pairs in a 12-byte stream
+        let mut code = vec![0xAB, 0, 0, 0];
+        code.extend_from_slice(&0i32.to_be_bytes()); // default
+        code.extend_from_slice(&65_536i32.to_be_bytes()); // npairs
+        assert!(decode(&code).is_err());
+    }
+
+    #[test]
+    fn rejects_wide_with_illegal_opcode() {
+        // wide return is not a legal widening
+        assert!(decode(&[0xC4, 0xB1, 0, 0]).is_err());
+        // wide iinc stays legal
+        assert!(decode(&[0xC4, 0x84, 0, 1, 0, 2]).is_ok());
     }
 }
