@@ -10,6 +10,7 @@ pub mod catalog;
 pub mod clips;
 pub mod emotes;
 pub mod sprays;
+pub mod wardrobe;
 
 pub use catalog::{
     ascii_bounded, catalog_stats, format_query_table, load_catalog_file, query_catalog,
