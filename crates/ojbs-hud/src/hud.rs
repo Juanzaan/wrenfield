@@ -29,15 +29,19 @@ pub const MAX_PLACEHOLDER_PANELS: usize = 32;
 
 /// Effective render scale of one module: the global HUD scale times the element's
 /// `scale` option, bounded so a corrupt config cannot ask for a zero or absurd size.
-fn module_scale(cfg: &Config, id: &str) -> f32 {
-    cfg.module(id)
-        .and_then(|m| m.option_f32("scale"))
-        .unwrap_or(1.0)
-        .clamp(0.25, 5.0)
+///
+/// This is the `s` of Lunar's draw path (`fffhzjqphggrtu#getScale`): every element
+/// dimension and the anchor origin are evaluated in `s`-scaled canvas space.
+pub fn element_scale(hud_scale: f32, m: &ModuleConfig) -> f32 {
+    let element = m.option_f32("scale").unwrap_or(1.0).clamp(0.25, 5.0);
+    (hud_scale.clamp(0.5, 4.0) * element).clamp(0.05, 20.0)
 }
 
-fn scaled(cfg: &Config, id: &str, s: f32) -> f32 {
-    (s * module_scale(cfg, id)).clamp(0.05, 20.0)
+/// Effective scale of `id` under the current config, or 1.0 when the module is missing.
+pub fn effective_scale(cfg: &Config, id: &str) -> f32 {
+    cfg.module(id)
+        .map(|m| element_scale(cfg.hud.scale, m))
+        .unwrap_or(1.0)
 }
 
 /// Fixed draw order (back to front).
@@ -70,7 +74,7 @@ pub fn render_with(
     editor: bool,
 ) -> Vec<ElementRect> {
     canvas.clear();
-    let s = cfg.hud.scale.clamp(0.5, 4.0);
+    let base = cfg.hud.scale;
     let mut placeholders = 0usize;
     // panelIndex orders the stack (Lunar `fxusgpcgbaixqy`); ties and unset modules keep
     // registry order, so a config without the option draws exactly as before. The loop is
@@ -80,10 +84,13 @@ pub fn render_with(
         let Some(def) = find(id) else {
             continue;
         };
-        if cfg.module(id).map(|m| !m.enabled).unwrap_or(true) {
+        let Some(m) = cfg.module(id) else {
+            continue;
+        };
+        if !m.enabled {
             continue;
         }
-        let s = scaled(cfg, id, s);
+        let s = element_scale(base, m);
         if draw_module(
             canvas,
             cfg,
@@ -116,7 +123,10 @@ pub fn render_with(
             let Some(def) = find(id) else {
                 continue;
             };
-            if draw_placeholder(canvas, cfg, def, scaled(cfg, id, s)) {
+            let Some(m) = cfg.module(id) else {
+                continue;
+            };
+            if draw_placeholder(canvas, cfg, def, element_scale(base, m)) {
                 placeholders += 1;
             }
         }
@@ -198,22 +208,19 @@ fn draw_placeholder(canvas: &mut Canvas, cfg: &Config, def: &ModuleDef, s: f32) 
         .max(canvas.line_height(tag_px));
     let w = (pad_x * 2.0 + name_w + gap + tag_w).min(cw);
     let h = (line_h + pad_y * 2.0).min(ch);
-    let (x, y) = resolve_position(m, w, h, cw, ch);
+    let (x, y) = resolve_position(m, w, h, cw, ch, s);
     // Pin inside the canvas like the list panel: a huge scale never pushes it off-screen.
     let x = x.clamp(0.0, (cw - w).max(0.0));
     let y = y.clamp(0.0, (ch - h).max(0.0));
     canvas.note_bounds(def.id, x, y, w, h);
-    if m.option_bool("background").unwrap_or(true) {
-        canvas.fill_rounded_rect(x, y, w, h, 5.0 * s, theme.panel);
-        canvas.stroke_rounded_rect(x, y, w, h, 5.0 * s, 1.0, theme.border);
-    }
-    let shadow = m.option_bool("textShadow").unwrap_or(false);
-    let cy = y + h * 0.5;
-    draw_optional_shadow(canvas, x + pad_x, cy, &name, name_px, theme.text, shadow, s);
+    draw_panel(canvas, theme, m, x, y, w, h, s);
+    let shadow = m.option_bool("textShadow").unwrap_or(true);
+    let top = crate::canvas::lunar_text_top(y, h, line_h);
+    draw_optional_shadow(canvas, x + pad_x, top, &name, name_px, theme.text, shadow, s);
     draw_optional_shadow(
         canvas,
         x + pad_x + name_w + gap,
-        cy,
+        top,
         tag,
         tag_px,
         theme.text_dim,
@@ -234,8 +241,6 @@ fn enabled_module<'a>(cfg: &'a Config, id: &str) -> Option<&'a ModuleConfig> {
 
 /// Lunar's screen-edge padding, in GUI pixels (`pvwphlfjzuztll`: `PAD = 2.0`).
 pub const PAD: f32 = 2.0;
-/// Gap between the hotbar centre and each bottom-centre anchor (`BOTTOM_CENTER_REACH`).
-pub const BOTTOM_CENTER_REACH: f32 = 30.0;
 /// Module option holding the Lunar anchor id when it is not one of the five anchors
 /// the core [`Anchor`] enum can name.
 pub const LUNAR_ANCHOR_OPTION: &str = "lunarAnchor";
@@ -323,19 +328,17 @@ impl LunarAnchor {
     }
 
     /// True when the anchor edge is on the right, so a positive `dx` points inward
-    /// (left). The bottom-centre pair faces the hotbar: left anchor faces right.
+    /// (left). Matches `OjbsHelper#hudIsRightFamily` exactly: the bottom-centre pair is
+    /// not in the right family, so a positive `dx` moves right on both of them.
     pub fn faces_right(self) -> bool {
         matches!(
             self,
-            LunarAnchor::TopRight
-                | LunarAnchor::MiddleRight
-                | LunarAnchor::BottomRight
-                | LunarAnchor::BottomCenterLeft
+            LunarAnchor::TopRight | LunarAnchor::MiddleRight | LunarAnchor::BottomRight
         )
     }
 
     /// True when the anchor edge is at the bottom, so a positive `dy` points inward
-    /// (up).
+    /// (up). Matches `OjbsHelper#hudIsBottomFamily` (`anchor >= BOTTOM_LEFT`).
     pub fn is_bottom(self) -> bool {
         matches!(
             self,
@@ -344,6 +347,23 @@ impl LunarAnchor {
                 | LunarAnchor::BottomCenterRight
                 | LunarAnchor::BottomRight
         )
+    }
+
+    /// The core [`HudAnchor`] with the same position and id.
+    pub fn hud_anchor(self) -> ojbs_core::hud_model::HudAnchor {
+        use ojbs_core::hud_model::HudAnchor;
+        match self {
+            LunarAnchor::TopLeft => HudAnchor::TopLeft,
+            LunarAnchor::TopCenter => HudAnchor::TopCenter,
+            LunarAnchor::TopRight => HudAnchor::TopRight,
+            LunarAnchor::MiddleLeft => HudAnchor::MiddleLeft,
+            LunarAnchor::MiddleCenter => HudAnchor::MiddleCenter,
+            LunarAnchor::MiddleRight => HudAnchor::MiddleRight,
+            LunarAnchor::BottomLeft => HudAnchor::BottomLeft,
+            LunarAnchor::BottomCenterLeft => HudAnchor::BottomCenterLeft,
+            LunarAnchor::BottomCenterRight => HudAnchor::BottomCenterRight,
+            LunarAnchor::BottomRight => HudAnchor::BottomRight,
+        }
     }
 }
 
@@ -378,41 +398,113 @@ pub fn set_lunar_anchor(m: &mut ModuleConfig, a: LunarAnchor) {
 /// `x: LEFT -> PAD | CENTER -> W/2 - w/2 | RIGHT -> W - w - PAD
 ///    BOTTOM_CENTER_L -> W/2 - w + REACH | BOTTOM_CENTER_R -> W/2 - REACH`
 /// `y: TOP -> PAD | MIDDLE -> H/2 - h/2 | BOTTOM -> H - h - PAD`
+///
+/// This is the unscaled-space origin: pass the screen and element size divided by the
+/// render scale, exactly like Lunar's `anchorOriginX(anchor, screenW / scale, width)`.
 pub fn anchor_origin(a: LunarAnchor, w: f32, h: f32, cw: f32, ch: f32) -> (f32, f32) {
-    let x = match a {
+    // One formula for renderer, editor and core model: the shared Lunar geometry.
+    ojbs_core::hud_model::resolve(a.hud_anchor(), 0.0, 0.0, w, h, cw, ch, PAD)
+}
+
+/// `edgeRateX` (`pvwphlfjzuztll#edgeRateX`): how far the box grows from its x anchor.
+fn edge_rate_x(a: LunarAnchor, extent: f32) -> f32 {
+    match a {
         LunarAnchor::TopLeft | LunarAnchor::MiddleLeft | LunarAnchor::BottomLeft => PAD,
-        LunarAnchor::TopCenter | LunarAnchor::MiddleCenter => (cw - w) * 0.5,
+        LunarAnchor::TopCenter | LunarAnchor::MiddleCenter => -extent * 0.5,
         LunarAnchor::TopRight | LunarAnchor::MiddleRight | LunarAnchor::BottomRight => {
-            cw - w - PAD
+            -extent - PAD
         }
-        LunarAnchor::BottomCenterLeft => cw * 0.5 - w + BOTTOM_CENTER_REACH,
-        LunarAnchor::BottomCenterRight => cw * 0.5 - BOTTOM_CENTER_REACH,
-    };
-    let y = match a {
+        LunarAnchor::BottomCenterLeft => {
+            ojbs_core::hud_model::BOTTOM_CENTER_REACH - extent
+        }
+        LunarAnchor::BottomCenterRight => -ojbs_core::hud_model::BOTTOM_CENTER_REACH,
+    }
+}
+
+/// `edgeRateY` (`pvwphlfjzuztll#edgeRateY`): how far the box grows from its y anchor.
+fn edge_rate_y(a: LunarAnchor, extent: f32) -> f32 {
+    match a {
         LunarAnchor::TopLeft | LunarAnchor::TopCenter | LunarAnchor::TopRight => PAD,
         LunarAnchor::MiddleLeft | LunarAnchor::MiddleCenter | LunarAnchor::MiddleRight => {
-            (ch - h) * 0.5
+            -extent * 0.5
         }
         LunarAnchor::BottomLeft
         | LunarAnchor::BottomCenterLeft
         | LunarAnchor::BottomCenterRight
-        | LunarAnchor::BottomRight => ch - h - PAD,
-    };
-    (x, y)
+        | LunarAnchor::BottomRight => -extent - PAD,
+    }
+}
+
+fn positive_scale(scale: f32) -> f32 {
+    if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    }
+}
+
+/// Lunar's scale pivot (`pvwphlfjzuztll#scalePivotX/Y`): `origin - edgeRate * scale`.
+///
+/// `x`/`y` are the drawn top-left, `w`/`h` the drawn (already scaled) extent. The pivot
+/// is the screen point the anchor refers to; it must not move when the element scale
+/// changes, which is what keeps an element pinned to its anchor edge while it grows.
+pub fn anchor_pivot(a: LunarAnchor, x: f32, y: f32, w: f32, h: f32, scale: f32) -> (f32, f32) {
+    let s = positive_scale(scale);
+    let (wu, hu) = (w / s, h / s);
+    (x - edge_rate_x(a, wu) * s, y - edge_rate_y(a, hu) * s)
+}
+
+/// Inverse of [`anchor_pivot`]: the top-left that keeps the anchor pivot at `pivot`
+/// for a `w` x `h` element drawn at `scale`. Used when the editor changes an
+/// element's scale, so it grows away from the anchor instead of sliding off it.
+pub fn position_for_pivot(
+    a: LunarAnchor,
+    pivot: (f32, f32),
+    w: f32,
+    h: f32,
+    scale: f32,
+) -> (f32, f32) {
+    let s = positive_scale(scale);
+    let (wu, hu) = (w / s, h / s);
+    (
+        pivot.0 + edge_rate_x(a, wu) * s,
+        pivot.1 + edge_rate_y(a, hu) * s,
+    )
 }
 
 /// Resolves a module's top-left corner from its Lunar anchor plus the stored inward
 /// offsets (`dx`/`dy` are positive toward the screen on every anchor).
-pub fn resolve_lunar_position(m: &ModuleConfig, w: f32, h: f32, cw: f32, ch: f32) -> (f32, f32) {
+///
+/// `w`/`h` are the drawn (already scaled) element size. The anchor origin is evaluated
+/// in `canvas / scale` space and the offsets are applied at `1/scale`, exactly like
+/// Lunar's `anchorOriginX(anchor, screenW / scale, width) + x / scale` inside the
+/// `scale(s, s, 1)` matrix: the offset therefore lands unchanged in canvas pixels while
+/// the anchor edge stays pinned as the scale changes.
+pub fn resolve_lunar_position(
+    m: &ModuleConfig,
+    w: f32,
+    h: f32,
+    cw: f32,
+    ch: f32,
+    scale: f32,
+) -> (f32, f32) {
+    let s = positive_scale(scale);
     let a = lunar_anchor(m);
-    let (ox, oy) = anchor_origin(a, w, h, cw, ch);
+    let (ox, oy) = anchor_origin(a, w / s, h / s, cw / s, ch / s);
     let sx = if a.faces_right() { -1.0 } else { 1.0 };
     let sy = if a.is_bottom() { -1.0 } else { 1.0 };
-    (ox + sx * m.dx as f32, oy + sy * m.dy as f32)
+    (ox * s + sx * m.dx as f32, oy * s + sy * m.dy as f32)
 }
 
-pub(crate) fn resolve_position(m: &ModuleConfig, w: f32, h: f32, cw: f32, ch: f32) -> (f32, f32) {
-    resolve_lunar_position(m, w, h, cw, ch)
+pub(crate) fn resolve_position(
+    m: &ModuleConfig,
+    w: f32,
+    h: f32,
+    cw: f32,
+    ch: f32,
+    scale: f32,
+) -> (f32, f32) {
+    resolve_lunar_position(m, w, h, cw, ch, scale)
 }
 
 /// Panel stacking order from the options map (`panelIndex`, 0 = unset).
@@ -456,10 +548,44 @@ fn place(
     h: f32,
     cw: f32,
     ch: f32,
+    scale: f32,
 ) -> (f32, f32) {
-    let (x, y) = resolve_position(m, w, h, cw, ch);
+    let (x, y) = resolve_position(m, w, h, cw, ch, scale);
     canvas.note_bounds(id, x, y, w, h);
     (x, y)
+}
+
+/// Lunar's HUD corner radius (`HUD_CORNER_RADIUS = 4`), in canvas pixels. The
+/// `roundedCorners` option (default on, matching the helper) squares the corners when off.
+fn corner_radius(m: &ModuleConfig, s: f32) -> f32 {
+    if m.option_bool("roundedCorners").unwrap_or(true) {
+        4.0 * s
+    } else {
+        0.0
+    }
+}
+
+/// Shared panel chrome: the `background` fill plus the optional `border`, both at
+/// Lunar's radius. Every HUD panel goes through here so radius, fill and border cannot
+/// drift apart between elements.
+fn draw_panel(
+    canvas: &mut Canvas,
+    theme: &Theme,
+    m: &ModuleConfig,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    s: f32,
+) {
+    if !m.option_bool("background").unwrap_or(true) {
+        return;
+    }
+    let r = corner_radius(m, s);
+    canvas.fill_rounded_rect(x, y, w, h, r, theme.panel);
+    if m.option_bool("border").unwrap_or(false) {
+        canvas.stroke_rounded_rect(x, y, w, h, r, 1.0, theme.border);
+    }
 }
 
 fn draw_watermark(canvas: &mut Canvas, cfg: &Config, s: f32) {
@@ -478,10 +604,10 @@ fn draw_watermark(canvas: &mut Canvas, cfg: &Config, s: f32) {
     let w = pad * 2.0 + 3.0 * s + brand_w + sub_w;
     let cw = canvas.width() as f32;
     let ch = canvas.height() as f32;
-    let (x, y) = place(canvas, "watermark", m, w, h, cw, ch);
+    let (x, y) = place(canvas, "watermark", m, w, h, cw, ch, s);
+    let shadow = m.option_bool("textShadow").unwrap_or(true);
 
-    canvas.fill_rounded_rect(x, y, w, h, 7.0 * s, theme.panel);
-    canvas.stroke_rounded_rect(x, y, w, h, 7.0 * s, 1.0, theme.border);
+    draw_panel(canvas, theme, m, x, y, w, h, s);
     canvas.fill_rounded_rect(
         x + 4.0 * s,
         y + 6.0 * s,
@@ -491,10 +617,11 @@ fn draw_watermark(canvas: &mut Canvas, cfg: &Config, s: f32) {
         theme.accent,
     );
 
-    let cy = y + h * 0.5;
+    let line_h = canvas.line_height(brand_px).max(canvas.line_height(sub_px));
+    let top = crate::canvas::lunar_text_top(y, h, line_h);
     let mut cx = x + pad + 3.0 * s;
-    cx += canvas.draw_text_vcenter(cx, cy, text, brand_px, theme.text);
-    canvas.draw_text_vcenter(cx, cy + 0.5 * s, sub_text, sub_px, theme.text_dim);
+    cx += draw_optional_shadow(canvas, cx, top, text, brand_px, theme.text, shadow, s);
+    draw_optional_shadow(canvas, cx, top, sub_text, sub_px, theme.text_dim, shadow, s);
 }
 
 fn draw_clock(canvas: &mut Canvas, cfg: &Config, s: f32, local: LocalTime) {
@@ -510,11 +637,18 @@ fn draw_clock(canvas: &mut Canvas, cfg: &Config, s: f32, local: LocalTime) {
     let w = canvas.text_width(&text, px) + pad_x * 2.0;
     let cw = canvas.width() as f32;
     let ch = canvas.height() as f32;
-    let (x, y) = place(canvas, "clock", m, w, h, cw, ch);
+    let (x, y) = place(canvas, "clock", m, w, h, cw, ch, s);
+    let shadow = m.option_bool("textShadow").unwrap_or(true);
 
-    canvas.fill_rounded_rect(x, y, w, h, 6.0 * s, theme.panel);
-    canvas.stroke_rounded_rect(x, y, w, h, 6.0 * s, 1.0, theme.border);
-    canvas.draw_text_vcenter_centered(x + w * 0.5, y + h * 0.5, &text, px, theme.text);
+    draw_panel(canvas, theme, m, x, y, w, h, s);
+    let top = crate::canvas::lunar_text_top(y, h, canvas.line_height(px));
+    let tx = x + w * 0.5 - canvas.text_width(&text, px) * 0.5;
+    draw_optional_shadow(canvas, tx, top, &text, px, theme.text, shadow, s);
+}
+
+/// Lunar's CPS line: `0 | 0 CPS`.
+pub fn format_cps(left: usize, right: usize) -> String {
+    format!("{left} | {right} CPS")
 }
 
 fn draw_cps(
@@ -530,37 +664,32 @@ fn draw_cps(
     let theme = &cfg.hud.theme;
     let (left, right) = input.cps_values(now);
 
-    let label_px = 10.5 * s;
-    let value_px = 13.0 * s;
+    let px = 13.0 * s;
     let pad = 9.0 * s;
-    let gap = 7.0 * s;
     let h = 24.0 * s;
 
-    let label = "CPS";
-    let left_text = format!("L {left:>2}");
-    let right_text = format!("R {right:>2}");
-    let content_w = canvas.text_width(label, label_px)
-        + gap
-        + canvas.text_width(&left_text, value_px)
-        + gap
-        + canvas.text_width(&right_text, value_px);
+    // Lunar's line: `0 | 0 CPS` (the old panel said `L 0 R 0`).
+    let left_text = left.to_string();
+    let sep = " | ";
+    let right_text = right.to_string();
+    let suffix = " CPS";
+    let content_w = canvas.text_width(&format_cps(left, right), px);
     let w = pad * 2.0 + content_w;
     let cw = canvas.width() as f32;
     let ch = canvas.height() as f32;
-    let (x, y) = place(canvas, "cps", m, w, h, cw, ch);
+    let (x, y) = place(canvas, "cps", m, w, h, cw, ch, s);
+    let shadow = m.option_bool("textShadow").unwrap_or(true);
 
-    canvas.fill_rounded_rect(x, y, w, h, 6.0 * s, theme.panel);
-    canvas.stroke_rounded_rect(x, y, w, h, 6.0 * s, 1.0, theme.border);
+    draw_panel(canvas, theme, m, x, y, w, h, s);
 
-    let cy = y + h * 0.5;
+    let top = crate::canvas::lunar_text_top(y, h, canvas.line_height(px));
     let mut cx = x + pad;
-    cx += canvas.draw_text_vcenter(cx, cy, label, label_px, theme.text_dim);
-    cx += gap;
     let left_color = if left > 0 { theme.accent } else { theme.text };
-    cx += canvas.draw_text_vcenter(cx, cy, &left_text, value_px, left_color);
-    cx += gap;
+    cx += draw_optional_shadow(canvas, cx, top, &left_text, px, left_color, shadow, s);
+    cx += draw_optional_shadow(canvas, cx, top, sep, px, theme.text_dim, shadow, s);
     let right_color = if right > 0 { theme.accent } else { theme.text };
-    canvas.draw_text_vcenter(cx, cy, &right_text, value_px, right_color);
+    cx += draw_optional_shadow(canvas, cx, top, &right_text, px, right_color, shadow, s);
+    draw_optional_shadow(canvas, cx, top, suffix, px, theme.text, shadow, s);
 }
 
 fn draw_keystrokes(
@@ -576,34 +705,39 @@ fn draw_keystrokes(
     let theme = &cfg.hud.theme;
     let (left_cps, right_cps) = input.cps_values(now);
 
-    let b = 24.0 * s;
-    let gap = 4.0 * s;
-    let radius = 5.0 * s;
+    // Lunar's key solver (research/56 §2): 18 px boxes, 1 px gaps, W over the A/S/D
+    // column, SPACE under it, mouse pair below SPACE.
+    let b = 18.0 * s;
+    let gap = 1.0 * s;
+    let radius = corner_radius(m, s);
     let grid_w = b * 3.0 + gap * 2.0;
-    let space_h = 20.0 * s;
-    let total_h = b * 3.0 + space_h + gap * 3.0;
+    let total_h = b * 4.0 + gap * 3.0;
     let cw = canvas.width() as f32;
     let ch = canvas.height() as f32;
-    let (x, y) = place(canvas, "keystrokes", m, grid_w, total_h, cw, ch);
+    let (x, y) = place(canvas, "keystrokes", m, grid_w, total_h, cw, ch, s);
 
     let col = |i: f32| x + i * (b + gap);
     let row = |i: f32| y + i * (b + gap);
 
-    // Row 0: W
+    // Row 0: W above the middle column.
     draw_key(
         canvas, theme, col(1.0), row(0.0), b, b, radius, input.key_held(VK_W), "W", None, b,
     );
-    // Row 1: A S D
+    // Row 1: A S D.
     draw_key(canvas, theme, col(0.0), row(1.0), b, b, radius, input.key_held(VK_A), "A", None, b);
     draw_key(canvas, theme, col(1.0), row(1.0), b, b, radius, input.key_held(VK_S), "S", None, b);
     draw_key(canvas, theme, col(2.0), row(1.0), b, b, radius, input.key_held(VK_D), "D", None, b);
-    // Row 2: LMB / RMB with live CPS
+    // Row 2: SPACE spans the whole width under A/S/D.
+    draw_key(
+        canvas, theme, x, row(2.0), grid_w, b, radius, input.key_held(VK_SPACE), "SPACE", None, b,
+    );
+    // Row 3: LMB / RMB with live CPS.
     let half_w = (grid_w - gap) * 0.5;
     draw_key(
         canvas,
         theme,
         x,
-        row(2.0),
+        row(3.0),
         half_w,
         b,
         radius,
@@ -616,7 +750,7 @@ fn draw_keystrokes(
         canvas,
         theme,
         x + half_w + gap,
-        row(2.0),
+        row(3.0),
         half_w,
         b,
         radius,
@@ -625,37 +759,35 @@ fn draw_keystrokes(
         Some(&format!("{right_cps} cps")),
         b,
     );
-    // Row 3: space bar
-    draw_key(
-        canvas,
-        theme,
-        x,
-        row(3.0),
-        grid_w,
-        space_h,
-        radius,
-        input.key_held(VK_SPACE),
-        "SPACE",
-        None,
-        b,
-    );
 }
 
 /// Compass facing for a Minecraft yaw (0 = south/+Z, 90 = west/-X, +/-180 = north, -90 = east).
+///
+/// Sectors are 90 degrees wide with the boundary halfway between two cardinals. An exact
+/// boundary stays on the lower sector, so 45 degrees reads S, never W.
 pub fn compass_direction(yaw: f32) -> &'static str {
-    let sector = ((yaw / 90.0).round() as i32).rem_euclid(4);
-    ["S", "W", "N", "E"][sector as usize]
+    let turns = yaw / 90.0;
+    let sector = if turns.fract().abs() == 0.5 {
+        turns.floor()
+    } else {
+        turns.round()
+    };
+    ["S", "W", "N", "E"][sector.rem_euclid(4.0) as usize]
 }
 
-/// `XYZ 123, 64, -987` using floor for the block the player stands in.
+/// Lunar's coordinate line: two decimals per axis, the chunk the player stands in and
+/// the compass facing. With `labels` the segments are prefixed (`X:`, `Y:`, `Z:`,
+/// `C:`); without, just the values. The biome segment needs a biome in the snapshot,
+/// which [`GameState`] does not carry yet.
 pub fn format_xyz(state: &GameState, labels: bool) -> String {
-    let x = state.x.floor() as i64;
-    let y = state.y.floor() as i64;
-    let z = state.z.floor() as i64;
+    let (x, y, z) = (state.x, state.y, state.z);
+    let chunk_x = (x.floor() as i64).div_euclid(16);
+    let chunk_z = (z.floor() as i64).div_euclid(16);
+    let facing = compass_direction(state.yaw);
     if labels {
-        format!("XYZ {x}, {y}, {z}")
+        format!("X: {x:.2}, Y: {y:.2}, Z: {z:.2}, C: {chunk_x}, {chunk_z}  {facing}")
     } else {
-        format!("{x}, {y}, {z}")
+        format!("{x:.2}, {y:.2}, {z:.2}  {facing}")
     }
 }
 
@@ -674,12 +806,12 @@ fn draw_status_panel(
     let w = canvas.text_width(text, px) + pad_x * 2.0;
     let cw = canvas.width() as f32;
     let ch = canvas.height() as f32;
-    let (x, y) = place(canvas, id, m, w, h, cw, ch);
-    if m.option_bool("background").unwrap_or(true) {
-        canvas.fill_rounded_rect(x, y, w, h, 6.0 * s, theme.panel);
-        canvas.stroke_rounded_rect(x, y, w, h, 6.0 * s, 1.0, theme.border);
-    }
-    canvas.draw_text_vcenter_centered(x + w * 0.5, y + h * 0.5, text, px, theme.text);
+    let (x, y) = place(canvas, id, m, w, h, cw, ch, s);
+    draw_panel(canvas, theme, m, x, y, w, h, s);
+    let shadow = m.option_bool("textShadow").unwrap_or(true);
+    let top = crate::canvas::lunar_text_top(y, h, canvas.line_height(px));
+    let tx = x + w * 0.5 - canvas.text_width(text, px) * 0.5;
+    draw_optional_shadow(canvas, tx, top, text, px, theme.text, shadow, s);
 }
 
 fn draw_coordinates(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, s: f32) {
@@ -706,6 +838,11 @@ fn draw_direction(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, 
     draw_status_panel(canvas, &cfg.hud.theme, "direction", m, &text, s);
 }
 
+/// Lunar's FPS line: `60 FPS` (the number first).
+pub fn format_fps(fps: i32) -> String {
+    format!("{fps} FPS")
+}
+
 fn draw_fps(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, s: f32) {
     let Some(m) = enabled_module(cfg, "fps") else {
         return;
@@ -713,7 +850,7 @@ fn draw_fps(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, s: f32
     let Some(state) = state else {
         return;
     };
-    let text = format!("FPS {}", state.fps);
+    let text = format_fps(state.fps);
     draw_status_panel(canvas, &cfg.hud.theme, "fps", m, &text, s);
 }
 
@@ -776,6 +913,11 @@ fn draw_potion_counter(canvas: &mut Canvas, cfg: &Config, state: Option<&GameSta
     draw_status_panel(canvas, &cfg.hud.theme, "potion-counter", m, &text, s);
 }
 
+/// `Day N` for the real world day, including day 0 at world start.
+pub fn format_day(day: i32) -> String {
+    format!("Day {day}")
+}
+
 fn draw_day_counter(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, s: f32) {
     let Some(m) = enabled_module(cfg, "day-counter") else {
         return;
@@ -783,7 +925,7 @@ fn draw_day_counter(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>
     let Some(state) = state.filter(|st| st.in_game) else {
         return;
     };
-    let text = format!("Day {}", state.day.max(1));
+    let text = format_day(state.day);
     draw_status_panel(canvas, &cfg.hud.theme, "day-counter", m, &text, s);
 }
 
@@ -858,14 +1000,13 @@ fn draw_potion_effects(canvas: &mut Canvas, cfg: &Config, state: Option<&GameSta
         .fold(0.0f32, f32::max);
     let w = content_w + pad_x * 2.0;
     let h = labels.len() as f32 * row_h + pad_y * 2.0;
-    let (x, y) = place(canvas, "potion-effects", m, w, h, cw, ch);
-    if m.option_bool("background").unwrap_or(true) {
-        canvas.fill_rounded_rect(x, y, w, h, 6.0 * s, theme.panel);
-        canvas.stroke_rounded_rect(x, y, w, h, 6.0 * s, 1.0, theme.border);
-    }
+    let (x, y) = place(canvas, "potion-effects", m, w, h, cw, ch, s);
+    draw_panel(canvas, theme, m, x, y, w, h, s);
+    let shadow = m.option_bool("textShadow").unwrap_or(true);
+    let line_h = canvas.line_height(px);
     for (i, label) in labels.iter().enumerate() {
-        let cy = y + pad_y + row_h * (i as f32 + 0.5);
-        canvas.draw_text_vcenter(x + pad_x, cy, label, px, theme.text);
+        let top = crate::canvas::lunar_multiline_top(y, h, line_h, labels.len(), i);
+        draw_optional_shadow(canvas, x + pad_x, top, label, px, theme.text, shadow, s);
     }
 }
 
@@ -968,22 +1109,23 @@ fn fit_text(canvas: &Canvas, text: &str, px: f32, max_w: f32) -> String {
     out
 }
 
-/// Draws `text` centered on `cy`; when `shadow` is set, a dark offset copy goes underneath.
+/// Draws `text` with the top of its line box at `top_y`; when `shadow` is set, a dark
+/// one-scaled-pixel offset copy goes underneath. Returns the advance width.
 #[allow(clippy::too_many_arguments)]
 fn draw_optional_shadow(
     canvas: &mut Canvas,
     x: f32,
-    cy: f32,
+    top_y: f32,
     text: &str,
     px: f32,
     color: [u8; 4],
     shadow: bool,
     s: f32,
-) {
+) -> f32 {
     if shadow {
-        canvas.draw_text_vcenter(x + s, cy + s, text, px, [0, 0, 0, 160]);
+        canvas.draw_text(x + s, top_y + s, text, px, [0, 0, 0, 160]);
     }
-    canvas.draw_text_vcenter(x, cy, text, px, color);
+    canvas.draw_text(x, top_y, text, px, color)
 }
 
 /// Draws a multi-line panel (title + rows) at the module's anchor. The panel is pinned inside
@@ -1035,24 +1177,25 @@ fn draw_list_panel(
     let w = (widest + pad_x * 2.0).min(cw);
     let lines = rows.len() + usize::from(!title.is_empty());
     let h = lines as f32 * row_h + pad_y * 2.0;
-    let (x, y) = resolve_position(m, w, h, cw, ch);
+    let (x, y) = resolve_position(m, w, h, cw, ch, s);
     // Pin inside the canvas: oversized panels hug the top-left instead of running off it.
     let x = x.clamp(0.0, (cw - w).max(0.0));
     let y = y.clamp(0.0, (ch - h).max(0.0));
     canvas.note_bounds(id, x, y, w, h);
-    if m.option_bool("background").unwrap_or(true) {
-        canvas.fill_rounded_rect(x, y, w, h, 6.0 * s, theme.panel);
-        canvas.stroke_rounded_rect(x, y, w, h, 6.0 * s, 1.0, theme.border);
-    }
-    let shadow = m.option_bool("textShadow").unwrap_or(false);
-    let mut cy = y + pad_y + row_h * 0.5;
+    draw_panel(canvas, theme, m, x, y, w, h, s);
+    let shadow = m.option_bool("textShadow").unwrap_or(true);
+    let line_h = canvas.line_height(px);
+    let lines = rows.len() + usize::from(!title.is_empty());
+    let mut index = 0usize;
     if !title.is_empty() {
-        draw_optional_shadow(canvas, x + pad_x, cy, &title, px, theme.accent, shadow, s);
-        cy += row_h;
+        let top = crate::canvas::lunar_multiline_top(y, h, line_h, lines, index);
+        draw_optional_shadow(canvas, x + pad_x, top, &title, px, theme.accent, shadow, s);
+        index += 1;
     }
     for row in &rows {
-        draw_optional_shadow(canvas, x + pad_x, cy, row, px, theme.text, shadow, s);
-        cy += row_h;
+        let top = crate::canvas::lunar_multiline_top(y, h, line_h, lines, index);
+        draw_optional_shadow(canvas, x + pad_x, top, row, px, theme.text, shadow, s);
+        index += 1;
     }
 }
 
@@ -1139,13 +1282,11 @@ fn draw_progress_bar(
     let h = label_h + bar_h + pad_y * 2.0 + 3.0 * s;
     let cw = canvas.width() as f32;
     let ch = canvas.height() as f32;
-    let (x, y) = place(canvas, id, m, w, h, cw, ch);
-    if m.option_bool("background").unwrap_or(true) {
-        canvas.fill_rounded_rect(x, y, w, h, 6.0 * s, theme.panel);
-        canvas.stroke_rounded_rect(x, y, w, h, 6.0 * s, 1.0, theme.border);
-    }
+    let (x, y) = place(canvas, id, m, w, h, cw, ch, s);
+    draw_panel(canvas, theme, m, x, y, w, h, s);
     let label = fit_text(canvas, label, px, (w - pad_x * 2.0).max(0.0));
-    canvas.draw_text(x + pad_x, y + pad_y, &label, px, theme.text);
+    let shadow = m.option_bool("textShadow").unwrap_or(true);
+    draw_optional_shadow(canvas, x + pad_x, y + pad_y, &label, px, theme.text, shadow, s);
     let track_y = y + pad_y + label_h + 3.0 * s;
     let track_w = w - pad_x * 2.0;
     canvas.fill_rounded_rect(x + pad_x, track_y, track_w, bar_h, bar_h * 0.5, theme.border);
@@ -1359,37 +1500,159 @@ mod tests {
         for (anchor, big, small) in cases {
             let m = lunar_module(anchor, 0, 0);
             assert_eq!(
-                resolve_lunar_position(&m, w, h, 1920.0, 1080.0),
+                resolve_lunar_position(&m, w, h, 1920.0, 1080.0, 1.0),
                 big,
                 "{anchor:?} at 1920x1080"
             );
             assert_eq!(
-                resolve_lunar_position(&m, w, h, 854.0, 480.0),
+                resolve_lunar_position(&m, w, h, 854.0, 480.0, 1.0),
                 small,
                 "{anchor:?} at 854x480"
             );
         }
         // PAD is the documented 2 px and the bottom-centre pair reaches 30 px.
         assert_eq!(PAD, 2.0);
-        assert_eq!(BOTTOM_CENTER_REACH, 30.0);
+        assert_eq!(ojbs_core::hud_model::BOTTOM_CENTER_REACH, 30.0);
         let m = lunar_module(LunarAnchor::TopLeft, 0, 0);
-        assert_eq!(resolve_lunar_position(&m, w, h, 1920.0, 1080.0), (PAD, PAD));
+        assert_eq!(resolve_lunar_position(&m, w, h, 1920.0, 1080.0, 1.0), (PAD, PAD));
     }
 
     #[test]
     fn offsets_stay_inward_on_every_anchor() {
-        // Positive dx/dy must pull toward the screen centre, matching the five-anchor
-        // convention old configs were laid out with.
+        // The sign convention is OjbsHelper#hudInwardX/Y exactly: positive dx points
+        // left only for the right family, positive dy points up for the bottom family.
         let (w, h) = (100.0f32, 30.0f32);
         for anchor in LunarAnchor::ALL {
             let base = lunar_module(anchor, 0, 0);
             let moved = lunar_module(anchor, 10, 20);
-            let (bx, by) = resolve_lunar_position(&base, w, h, 1920.0, 1080.0);
-            let (mx, my) = resolve_lunar_position(&moved, w, h, 1920.0, 1080.0);
+            let (bx, by) = resolve_lunar_position(&base, w, h, 1920.0, 1080.0, 1.0);
+            let (mx, my) = resolve_lunar_position(&moved, w, h, 1920.0, 1080.0, 1.0);
             let want_x = if anchor.faces_right() { bx - 10.0 } else { bx + 10.0 };
             let want_y = if anchor.is_bottom() { by - 20.0 } else { by + 20.0 };
             assert_eq!((mx, my), (want_x, want_y), "{anchor:?}");
         }
+    }
+
+    #[test]
+    fn anchors_match_the_helper_enum_order_and_families() {
+        // OjbsHelper.HUD_ANCHOR_* declaration order (the Java editor's ANCHOR_IDS).
+        let ids: Vec<&str> = LunarAnchor::ALL.iter().map(|a| a.id()).collect();
+        assert_eq!(
+            ids,
+            [
+                "topLeft",
+                "topCenter",
+                "topRight",
+                "middleLeft",
+                "middleCenter",
+                "middleRight",
+                "bottomLeft",
+                "bottomCenterLeft",
+                "bottomCenterRight",
+                "bottomRight",
+            ]
+        );
+        // OjbsHelper#hudIsRightFamily and #hudIsBottomFamily.
+        for a in LunarAnchor::ALL {
+            let right = matches!(
+                a,
+                LunarAnchor::TopRight | LunarAnchor::MiddleRight | LunarAnchor::BottomRight
+            );
+            let bottom = matches!(
+                a,
+                LunarAnchor::BottomLeft
+                    | LunarAnchor::BottomCenterLeft
+                    | LunarAnchor::BottomCenterRight
+                    | LunarAnchor::BottomRight
+            );
+            assert_eq!(a.faces_right(), right, "{a:?} right family");
+            assert_eq!(a.is_bottom(), bottom, "{a:?} bottom family");
+        }
+        // Both bottom-centre anchors move right with a positive dx, like hudInwardX.
+        for a in [
+            LunarAnchor::BottomCenterLeft,
+            LunarAnchor::BottomCenterRight,
+        ] {
+            let base = lunar_module(a, 0, 0);
+            let moved = lunar_module(a, 10, 0);
+            let x0 = resolve_lunar_position(&base, 100.0, 30.0, 1920.0, 1080.0, 1.0).0;
+            let x1 = resolve_lunar_position(&moved, 100.0, 30.0, 1920.0, 1080.0, 1.0).0;
+            assert_eq!(x1, x0 + 10.0, "{a:?}");
+        }
+    }
+
+    #[test]
+    fn anchor_origins_agree_with_the_core_hud_model() {
+        use ojbs_core::hud_model;
+        let (w, h) = (100.0f32, 30.0f32);
+        for a in LunarAnchor::ALL {
+            for (cw, ch) in [(1920.0, 1080.0), (854.0, 480.0)] {
+                let local = anchor_origin(a, w, h, cw, ch);
+                let core = hud_model::resolve(
+                    a.hud_anchor(),
+                    0.0,
+                    0.0,
+                    w,
+                    h,
+                    cw,
+                    ch,
+                    hud_model::PAD_DEFAULT,
+                );
+                assert_eq!(local, core, "{a:?} at {cw}x{ch}");
+            }
+        }
+    }
+
+    #[test]
+    fn scaled_resolution_pins_the_anchor_and_keeps_offsets() {
+        // Drift regression (D5): pivot = position - edgeRate * scale must not move when
+        // the element scale changes, and dx/dy must land unchanged on the canvas.
+        let (w, h) = (100.0f32, 30.0f32);
+        for a in LunarAnchor::ALL {
+            for (cw, ch) in [(1920.0, 1080.0), (854.0, 480.0)] {
+                let pivot_at = |s: f32| {
+                    let m = lunar_module(a, 13, 7);
+                    let (x, y) = resolve_lunar_position(&m, w * s, h * s, cw, ch, s);
+                    let local = anchor_pivot(a, x, y, w * s, h * s, s);
+                    // The local pivot is the core model's, given the unscaled extent.
+                    let core =
+                        ojbs_core::hud_model::scale_pivot(a.hud_anchor(), x, y, w, h, s);
+                    assert_eq!(core, local, "{a:?} core pivot at {cw}x{ch} scale {s}");
+                    local
+                };
+                let want = pivot_at(1.0);
+                for s in [0.5, 0.75, 1.5, 2.0, 3.75] {
+                    let got = pivot_at(s);
+                    assert!(
+                        (got.0 - want.0).abs() < 1e-3 && (got.1 - want.1).abs() < 1e-3,
+                        "{a:?} at {cw}x{ch} scale {s}: {got:?} != {want:?}"
+                    );
+                }
+
+                let zero = lunar_module(a, 0, 0);
+                let moved = lunar_module(a, 13, 7);
+                for s in [1.0f32, 2.0] {
+                    let p0 = resolve_lunar_position(&zero, w * s, h * s, cw, ch, s);
+                    let p1 = resolve_lunar_position(&moved, w * s, h * s, cw, ch, s);
+                    let wx = if a.faces_right() { -13.0 } else { 13.0 };
+                    let wy = if a.is_bottom() { -7.0 } else { 7.0 };
+                    assert_eq!((p1.0 - p0.0, p1.1 - p0.1), (wx, wy), "{a:?} s {s}");
+                }
+            }
+        }
+
+        // The documented scale-2 positions: the 30 px bottom-centre reach and the 2 px
+        // screen pad both scale with the element, exactly like the helper's matrix.
+        let m = lunar_module(LunarAnchor::BottomCenterLeft, 0, 0);
+        assert_eq!(
+            resolve_lunar_position(&m, 200.0, 60.0, 1920.0, 1080.0, 2.0),
+            (1920.0 * 0.5 - 200.0 + 60.0, 1080.0 - 60.0 - 4.0)
+        );
+        let m = lunar_module(LunarAnchor::TopRight, 0, 0);
+        assert_eq!(
+            resolve_lunar_position(&m, 200.0, 60.0, 1920.0, 1080.0, 2.0),
+            (1920.0 - 200.0 - 4.0, 4.0)
+        );
     }
 
     #[test]
@@ -1428,7 +1691,7 @@ mod tests {
         assert_eq!(lunar_anchor(cfg.module("clock").unwrap()), LunarAnchor::TopLeft);
         assert_eq!(panel_index(cfg.module("fps").unwrap()), 0);
         assert_eq!(
-            resolve_position(cfg.module("fps").unwrap(), 100.0, 30.0, 1920.0, 1080.0),
+            resolve_position(cfg.module("fps").unwrap(), 100.0, 30.0, 1920.0, 1080.0, 1.0),
             (1818.0 - 14.0, 2.0 + 14.0)
         );
         assert_eq!(cfg.hud.scale, 1.25);
@@ -1587,15 +1850,162 @@ mod tests {
         assert_eq!(compass_direction(-90.0), "E");
         assert_eq!(compass_direction(44.0), "S");
         assert_eq!(compass_direction(46.0), "W");
+        // Exact sector boundaries stay on the lower sector (D38: 45 used to read W).
+        assert_eq!(compass_direction(45.0), "S");
+        assert_eq!(compass_direction(135.0), "W");
+        assert_eq!(compass_direction(-135.0), "N");
+        assert_eq!(compass_direction(225.0), "N");
+        assert_eq!(compass_direction(315.0), "E");
+        assert_eq!(compass_direction(-45.0), "E");
+        assert_eq!(compass_direction(f32::NAN), "S");
         let state = GameState {
             in_game: true,
             x: 123.9,
             y: 64.0,
             z: -987.2,
+            yaw: 90.0,
             ..Default::default()
         };
-        assert_eq!(format_xyz(&state, true), "XYZ 123, 64, -988");
-        assert_eq!(format_xyz(&state, false), "123, 64, -988");
+        assert_eq!(
+            format_xyz(&state, true),
+            "X: 123.90, Y: 64.00, Z: -987.20, C: 7, -62  W"
+        );
+        assert_eq!(format_xyz(&state, false), "123.90, 64.00, -987.20  W");
+        // Chunks use floor, not truncation, for negative coordinates.
+        let edge = GameState {
+            in_game: true,
+            x: -0.5,
+            z: -16.5,
+            ..Default::default()
+        };
+        assert_eq!(
+            format_xyz(&edge, true),
+            "X: -0.50, Y: 0.00, Z: -16.50, C: -1, -2  S"
+        );
+    }
+
+    #[test]
+    fn lunar_text_formats_for_fps_cps_and_day() {
+        assert_eq!(format_fps(60), "60 FPS");
+        assert_eq!(format_fps(0), "0 FPS");
+        assert_eq!(format_cps(0, 0), "0 | 0 CPS");
+        assert_eq!(format_cps(7, 3), "7 | 3 CPS");
+        assert_eq!(format_day(0), "Day 0", "day 0 is a real day at world start");
+        assert_eq!(format_day(42), "Day 42");
+        assert_eq!(format_day(-1), "Day -1");
+    }
+
+    #[test]
+    fn panel_chrome_reads_rounded_and_border_options() {
+        let mut cfg = Config::new();
+        for def in ojbs_core::REGISTRY {
+            cfg.modules.get_mut(def.id).unwrap().enabled = def.id == "coordinates";
+        }
+        let state = GameState {
+            in_game: true,
+            ..Default::default()
+        };
+        fn paint(canvas: &mut Canvas, cfg: &Config, state: &GameState) -> Vec<u32> {
+            let mut input = InputState::new();
+            render(
+                canvas,
+                cfg,
+                &mut input,
+                Instant::now(),
+                LocalTime::new(0, 0, 0),
+                Some(state),
+                0,
+            );
+            canvas.pixels().to_vec()
+        }
+        let mut canvas = test_canvas();
+        // Defaults: radius 4 and no border, the helper's boolean defaults.
+        let defaults = paint(&mut canvas, &cfg, &state);
+        assert_eq!(
+            corner_radius(cfg.module("coordinates").unwrap(), 1.0),
+            4.0
+        );
+        cfg.modules
+            .get_mut("coordinates")
+            .unwrap()
+            .options
+            .insert("roundedCorners".into(), Value::from(false));
+        assert_eq!(
+            corner_radius(cfg.module("coordinates").unwrap(), 1.0),
+            0.0
+        );
+        let square = paint(&mut canvas, &cfg, &state);
+        let lit = |px: &[u32]| px.iter().filter(|&&p| p != 0).count();
+        assert!(
+            lit(&square) > lit(&defaults),
+            "square corners cover more pixels ({} -> {})",
+            lit(&defaults),
+            lit(&square)
+        );
+
+        cfg.modules
+            .get_mut("coordinates")
+            .unwrap()
+            .options
+            .insert("roundedCorners".into(), Value::from(true));
+        cfg.modules
+            .get_mut("coordinates")
+            .unwrap()
+            .options
+            .insert("border".into(), Value::from(true));
+        let bordered = paint(&mut canvas, &cfg, &state);
+        let changed = bordered
+            .iter()
+            .zip(&defaults)
+            .filter(|(a, b)| a != b)
+            .count();
+        assert!(changed > 0, "border=true repaints the outline ({changed} pixels)");
+    }
+
+    #[test]
+    fn text_shadow_defaults_on_and_reaches_status_panels() {
+        let mut cfg = Config::new();
+        for def in ojbs_core::REGISTRY {
+            cfg.modules.get_mut(def.id).unwrap().enabled = def.id == "coordinates";
+        }
+        let state = GameState {
+            in_game: true,
+            ..Default::default()
+        };
+        fn paint(canvas: &mut Canvas, cfg: &Config, state: &GameState) -> Vec<u32> {
+            let mut input = InputState::new();
+            render(
+                canvas,
+                cfg,
+                &mut input,
+                Instant::now(),
+                LocalTime::new(0, 0, 0),
+                Some(state),
+                0,
+            );
+            canvas.pixels().to_vec()
+        }
+        let mut canvas = test_canvas();
+        let default = paint(&mut canvas, &cfg, &state);
+        cfg.modules
+            .get_mut("coordinates")
+            .unwrap()
+            .options
+            .insert("textShadow".into(), Value::from(false));
+        let off = paint(&mut canvas, &cfg, &state);
+        let lum = |p: u32| ((p >> 16) & 0xff) + ((p >> 8) & 0xff) + (p & 0xff);
+        let darker = default
+            .iter()
+            .zip(&off)
+            .filter(|(a, b)| lum(**a) < lum(**b))
+            .count();
+        assert!(darker > 0, "textShadow defaults to on ({darker} darker pixels)");
+        cfg.modules
+            .get_mut("coordinates")
+            .unwrap()
+            .options
+            .insert("textShadow".into(), Value::from(true));
+        assert_eq!(paint(&mut canvas, &cfg, &state), default, "explicit true is the default");
     }
 
     #[test]

@@ -273,6 +273,20 @@ impl Canvas {
     }
 }
 
+/// Top of a single text line at Lunar's HUD baseline inside a panel of height `h`
+/// starting at `y`: `y + h/1.88 - lineH/2 + 0.5` (`fffhzjqphggrtu#medjksdegoufvr`).
+/// The `1.88` divisor is deliberate; it is not `2`.
+pub fn lunar_text_top(y: f32, h: f32, line_h: f32) -> f32 {
+    y + h / 1.88 - line_h * 0.5 + 0.5
+}
+
+/// Top of row `index` of `count` at Lunar's multi-line baseline:
+/// `y + (h/2 - (n*lineH + n)/2 + 1) + index * (lineH + 1)`.
+pub fn lunar_multiline_top(y: f32, h: f32, line_h: f32, count: usize, index: usize) -> f32 {
+    let n = count as f32;
+    y + (h * 0.5 - (n * line_h + n) * 0.5 + 1.0) + index as f32 * (line_h + 1.0)
+}
+
 /// Coverage (0..1) of a rounded rectangle at pixel center (px, py), using a signed
 /// distance with a one-pixel antialias band.
 fn rrect_coverage(px: f32, py: f32, x: f32, y: f32, w: f32, h: f32, radius: f32) -> f32 {
@@ -380,6 +394,17 @@ mod tests {
         c.stroke_rounded_rect(f32::MAX, 0.0, f32::MAX, 10.0, 4.0, 2.0, [255; 4]);
         c.stroke_rounded_rect(f32::MIN, 0.0, 10.0, 10.0, 4.0, 2.0, [255; 4]);
         c.draw_text(f32::MAX, f32::MAX, "Ag", 20.0, [255; 4]);
+    }
+
+    #[test]
+    fn lunar_baseline_uses_the_188_divisor() {
+        // Single line: 1.88, never 2.
+        assert_eq!(lunar_text_top(10.0, 18.8, 10.0), 10.0 + 10.0 - 5.0 + 0.5);
+        assert_eq!(lunar_text_top(0.0, 0.0, 8.0), -4.0 + 0.5);
+        // Multi-line rows step by lineH + 1 and the block is centred on the panel.
+        let top = lunar_multiline_top(20.0, 100.0, 10.0, 3, 0);
+        assert_eq!(top, 20.0 + (50.0 - 16.5 + 1.0));
+        assert_eq!(lunar_multiline_top(20.0, 100.0, 10.0, 3, 2), top + 2.0 * 11.0);
     }
 
     #[test]

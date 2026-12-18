@@ -9,19 +9,24 @@ use ojbs_core::{Config, ModuleConfig, Theme};
 
 use crate::canvas::{Canvas, ElementRect};
 use crate::hud::{
-    anchor_origin, lunar_anchor, next_lunar_anchor, panel_index, resolve_position, set_lunar_anchor,
-    set_panel_index, PAD,
+    anchor_origin, anchor_pivot, element_scale, effective_scale, lunar_anchor, next_lunar_anchor,
+    panel_index, position_for_pivot, resolve_position, set_lunar_anchor, set_panel_index, PAD,
 };
 
 /// Absolute per-element scale limits, regardless of what the config block asks for.
 pub const MIN_SCALE: f32 = 0.25;
 pub const MAX_SCALE: f32 = 5.0;
-/// How many config snapshots the undo stack keeps.
-pub const UNDO_DEPTH: usize = 32;
+/// How many config snapshots the undo stack keeps (Lunar's 50 grouped steps).
+pub const UNDO_DEPTH: usize = 50;
 /// Width of the right-side options panel.
 pub const PANEL_WIDTH: f32 = 272.0;
 /// Delay between the last edit and the atomic save.
 pub const SAVE_DEBOUNCE: Duration = Duration::from_millis(250);
+/// Lunar's 5x5 aqua scale grip (`HUD_SCALE_HANDLE`, `0xFF7FFFD4`).
+pub const SCALE_HANDLE: f32 = 5.0;
+pub const SCALE_HANDLE_COLOR: [u8; 4] = [0x7F, 0xFF, 0xD4, 0xFF];
+/// Dead zone before a scale drag counts as movement, in canvas pixels.
+const SCALE_DEAD_ZONE: f32 = 0.5;
 
 /// Offsets are user data, but a runaway value would overflow the anchor math.
 const POSITION_LIMIT: i32 = 1_000_000;
@@ -189,10 +194,27 @@ pub fn marquee_selection(bounds: &[ElementRect], x0: f32, y0: f32, x1: f32, y1: 
 }
 
 /// Inverse of [`resolve_position`]: writes the anchor offsets that put a `w`x`h` module at
-/// (`x`, `y`) under the module's effective Lunar anchor. Used by clamping and drag commits.
-pub fn set_position(m: &mut ModuleConfig, x: f32, y: f32, w: f32, h: f32, cw: f32, ch: f32) {
+/// (`x`, `y`) under the module's effective Lunar anchor and render `scale`. Used by
+/// clamping and drag commits.
+#[allow(clippy::too_many_arguments)]
+pub fn set_position(
+    m: &mut ModuleConfig,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    cw: f32,
+    ch: f32,
+    scale: f32,
+) {
+    let s = if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    };
     let a = lunar_anchor(m);
-    let (ox, oy) = anchor_origin(a, w, h, cw, ch);
+    let (ox, oy) = anchor_origin(a, w / s, h / s, cw / s, ch / s);
+    let (ox, oy) = (ox * s, oy * s);
     // Offsets are stored inward from the anchor edge, so the inverse flips sign for
     // right-facing and bottom anchors.
     let dx = if a.faces_right() { ox - x } else { x - ox };
@@ -201,17 +223,24 @@ pub fn set_position(m: &mut ModuleConfig, x: f32, y: f32, w: f32, h: f32, cw: f3
     m.dy = (dy.round() as i32).clamp(-POSITION_LIMIT, POSITION_LIMIT);
 }
 
-/// Pulls a module's box fully inside the canvas with Lunar's 2 px edge padding.
-/// Returns whether anything moved.
-pub fn clamp_module(m: &mut ModuleConfig, w: f32, h: f32, cw: f32, ch: f32) -> bool {
-    let (x, y) = resolve_position(m, w, h, cw, ch);
+/// Pulls a module's box fully inside the canvas with Lunar's 2 px edge padding, under
+/// the module's render `scale`. Returns whether anything moved.
+pub fn clamp_module(
+    m: &mut ModuleConfig,
+    w: f32,
+    h: f32,
+    cw: f32,
+    ch: f32,
+    scale: f32,
+) -> bool {
+    let (x, y) = resolve_position(m, w, h, cw, ch, scale);
     // `.max(PAD)` keeps the range valid when the box is wider than the canvas.
     let nx = x.clamp(PAD, (cw - w - PAD).max(PAD));
     let ny = y.clamp(PAD, (ch - h - PAD).max(PAD));
     if (nx - x).abs() < 0.5 && (ny - y).abs() < 0.5 {
         return false;
     }
-    set_position(m, nx, ny, w, h, cw, ch);
+    set_position(m, nx, ny, w, h, cw, ch, scale);
     true
 }
 
@@ -234,6 +263,23 @@ pub fn module_scale(m: &ModuleConfig) -> f32 {
 fn set_scale(m: &mut ModuleConfig, value: f32, range: (f32, f32)) {
     let v = (value.clamp(range.0, range.1) * 100.0).round() / 100.0;
     m.options.insert("scale".into(), serde_json::Value::from(v as f64));
+}
+
+/// Lunar's 5x5 scale grip at the bottom-right of a box.
+fn scale_handle_rect(b: &ElementRect) -> (f32, f32, f32, f32) {
+    (
+        b.x + b.w - SCALE_HANDLE,
+        b.y + b.h - SCALE_HANDLE,
+        SCALE_HANDLE,
+        SCALE_HANDLE,
+    )
+}
+
+/// Distance from a point to the anchor pivot, floored so a ratio never divides by zero.
+fn grip_distance(x: f32, y: f32, pivot: (f32, f32)) -> f32 {
+    ((x - pivot.0).powi(2) + (y - pivot.1).powi(2))
+        .sqrt()
+        .max(0.001)
 }
 
 fn set_bool_option(m: &mut ModuleConfig, key: &str, value: bool) {
@@ -268,6 +314,22 @@ struct MarqueeDrag {
     additive: bool,
 }
 
+/// One 5x5 scale grip drag. The anchor pivot stays fixed while the element grows.
+#[derive(Debug)]
+struct ScaleDrag {
+    id: &'static str,
+    pivot: (f32, f32),
+    /// Element scale option and drawn extent when the drag started.
+    start_option: f32,
+    start_scale: f32,
+    w: f32,
+    h: f32,
+    /// Distance from the grip to the pivot at press time.
+    start_dist: f32,
+    moved: bool,
+    before: Config,
+}
+
 #[derive(Debug)]
 struct PanelRow {
     action: Option<PanelAction>,
@@ -286,6 +348,7 @@ pub struct Editor {
     bounds: Vec<ElementRect>,
     drag: Option<MoveDrag>,
     marquee: Option<MarqueeDrag>,
+    scale_drag: Option<ScaleDrag>,
     snap_preview: Option<ElementRect>,
     panel_hits: Vec<(PanelAction, (f32, f32, f32, f32))>,
     undo: UndoStack,
@@ -326,6 +389,7 @@ impl Editor {
         self.active = want;
         self.drag = None;
         self.marquee = None;
+        self.scale_drag = None;
         self.snap_preview = None;
         self.clamped_at = None;
         if !want {
@@ -349,6 +413,7 @@ impl Editor {
         let boxes: Vec<ElementRect> = self.bounds.to_vec();
         let before = cfg.clone();
         let mut moved = false;
+        let hud_scale = cfg.hud.scale;
         for def in ojbs_core::REGISTRY {
             let Some(m) = cfg.modules.get_mut(def.id) else {
                 continue;
@@ -363,7 +428,8 @@ impl Editor {
                 .find(|b| b.id == def.id)
                 .map(|b| (b.w, b.h))
                 .unwrap_or((140.0, 24.0));
-            moved |= clamp_module(m, bw, bh, cw, ch);
+            let scale = element_scale(hud_scale, m);
+            moved |= clamp_module(m, bw, bh, cw, ch, scale);
         }
         if moved {
             self.undo.record(before);
@@ -388,6 +454,33 @@ impl Editor {
         }
         if x >= self.panel_x() {
             return;
+        }
+        // The scale grip owns its 5x5 square (plus the editor's handle padding).
+        if let Some(b) = self
+            .primary()
+            .and_then(|id| self.bounds.iter().find(|b| b.id == id))
+            .copied()
+        {
+            let (hx, hy, hw, hh) = scale_handle_rect(&b);
+            let pad = cfg.hud.editor.handle_padding.max(0.0);
+            if x >= hx - pad && x <= hx + hw + pad && y >= hy - pad && y <= hy + hh + pad {
+                if let Some(m) = cfg.module(b.id) {
+                    let s0 = element_scale(cfg.hud.scale, m);
+                    let pivot = anchor_pivot(lunar_anchor(m), b.x, b.y, b.w, b.h, s0);
+                    self.scale_drag = Some(ScaleDrag {
+                        id: b.id,
+                        pivot,
+                        start_option: module_scale(m),
+                        start_scale: s0,
+                        w: b.w,
+                        h: b.h,
+                        start_dist: grip_distance(x, y, pivot),
+                        moved: false,
+                        before: cfg.clone(),
+                    });
+                }
+                return;
+            }
         }
         match hit_test(&self.bounds, x, y, cfg.hud.editor.handle_padding) {
             Some(idx) => {
@@ -414,7 +507,14 @@ impl Editor {
                             .find(|b| b.id == def.id)
                             .map(|b| (b.w, b.h))
                             .unwrap_or((140.0, 24.0));
-                        let (x, y) = resolve_position(m, w, h, self.canvas_w, self.canvas_h);
+                        let (x, y) = resolve_position(
+                            m,
+                            w,
+                            h,
+                            self.canvas_w,
+                            self.canvas_h,
+                            effective_scale(cfg, sid),
+                        );
                         Some((def.id, x, y, w, h))
                     })
                     .collect();
@@ -449,6 +549,26 @@ impl Editor {
         }
         self.hover = hit_test(&self.bounds, x, y, cfg.hud.editor.handle_padding)
             .map(|i| self.bounds[i].id.to_string());
+        if let Some(mut sd) = self.scale_drag.take() {
+            let dist = grip_distance(x, y, sd.pivot);
+            if (dist - sd.start_dist).abs() > SCALE_DEAD_ZONE {
+                sd.moved = true;
+            }
+            if sd.moved {
+                let range = scale_range(cfg.hud.editor.scale_min, cfg.hud.editor.scale_max);
+                let hud_scale = cfg.hud.scale;
+                if let Some(m) = cfg.modules.get_mut(sd.id) {
+                    let ratio = dist / sd.start_dist;
+                    set_scale(m, sd.start_option * ratio, range);
+                    let s1 = element_scale(hud_scale, m);
+                    let (w1, h1) = (sd.w / sd.start_scale * s1, sd.h / sd.start_scale * s1);
+                    let (x1, y1) = position_for_pivot(lunar_anchor(m), sd.pivot, w1, h1, s1);
+                    set_position(m, x1, y1, w1, h1, self.canvas_w, self.canvas_h, s1);
+                }
+            }
+            self.scale_drag = Some(sd);
+            return;
+        }
         if let Some(marquee) = self.marquee.as_mut() {
             marquee.cur_x = x;
             marquee.cur_y = y;
@@ -494,8 +614,10 @@ impl Editor {
                 h: ph,
             });
         }
+        let hud_scale = cfg.hud.scale;
         for (id, ox, oy, w, h) in &drag.origins {
             if let Some(m) = cfg.modules.get_mut(*id) {
+                let scale = element_scale(hud_scale, m);
                 set_position(
                     m,
                     ox + rdx + corr_x,
@@ -504,6 +626,7 @@ impl Editor {
                     *h,
                     self.canvas_w,
                     self.canvas_h,
+                    scale,
                 );
             }
         }
@@ -512,6 +635,13 @@ impl Editor {
 
     pub fn mouse_up(&mut self) {
         if !self.active {
+            return;
+        }
+        if let Some(sd) = self.scale_drag.take() {
+            if sd.moved {
+                self.undo.record(sd.before);
+                self.mark_dirty();
+            }
             return;
         }
         if let Some(marquee) = self.marquee.take() {
@@ -555,6 +685,7 @@ impl Editor {
                 self.active = false;
                 self.drag = None;
                 self.marquee = None;
+                self.scale_drag = None;
                 self.snap_preview = None;
                 self.clamped_at = None;
                 return false;
@@ -686,7 +817,7 @@ impl Editor {
                 minus: None,
                 plus: None,
                 label: "textShadow".into(),
-                value: on_off(m.option_bool("textShadow").unwrap_or(false)),
+                value: on_off(m.option_bool("textShadow").unwrap_or(true)),
             },
             PanelRow {
                 action: Some(PanelAction::ToggleBackground),
@@ -744,6 +875,7 @@ impl Editor {
         }
         let range = scale_range(cfg.hud.editor.scale_min, cfg.hud.editor.scale_max);
         let step = cfg.hud.editor.scale_step.max(0.001);
+        let hud_scale = cfg.hud.scale;
         // One click flips every selected module: enable all unless they all are enabled.
         let enable_target = ids
             .iter()
@@ -757,12 +889,12 @@ impl Editor {
             match action {
                 PanelAction::ToggleEnabled => m.enabled = enable_target,
                 PanelAction::ScaleDown => {
-                    set_scale(m, module_scale(m) - step * 5.0, range);
+                    self.rescale_about_pivot(id, m, -step * 5.0, range, hud_scale);
                 }
                 PanelAction::ScaleUp => {
-                    set_scale(m, module_scale(m) + step * 5.0, range);
+                    self.rescale_about_pivot(id, m, step * 5.0, range, hud_scale);
                 }
-                PanelAction::ToggleShadow => toggle_bool_option(m, "textShadow", false),
+                PanelAction::ToggleShadow => toggle_bool_option(m, "textShadow", true),
                 PanelAction::ToggleBackground => toggle_bool_option(m, "background", true),
                 PanelAction::CycleAnchor => set_lunar_anchor(m, next_lunar_anchor(lunar_anchor(m))),
                 PanelAction::PanelIndexDown => {
@@ -781,6 +913,34 @@ impl Editor {
         }
         self.undo.record(before);
         self.dirty = true;
+    }
+
+    /// Changes one element's scale while keeping its anchor pivot where it is on
+    /// screen, so the element grows away from the anchor edge instead of sliding off it
+    /// (Lunar `scalePivot = origin - edgeRate * scale`).
+    fn rescale_about_pivot(
+        &self,
+        id: &str,
+        m: &mut ModuleConfig,
+        delta: f32,
+        range: (f32, f32),
+        hud_scale: f32,
+    ) {
+        let (w, h) = self
+            .bounds
+            .iter()
+            .find(|b| b.id == id)
+            .map(|b| (b.w, b.h))
+            .unwrap_or((140.0, 24.0));
+        let a = lunar_anchor(m);
+        let s0 = element_scale(hud_scale, m);
+        let (x0, y0) = resolve_position(m, w, h, self.canvas_w, self.canvas_h, s0);
+        let pivot = anchor_pivot(a, x0, y0, w, h, s0);
+        set_scale(m, module_scale(m) + delta, range);
+        let s1 = element_scale(hud_scale, m);
+        let (w1, h1) = (w / s0 * s1, h / s0 * s1);
+        let (x1, y1) = position_for_pivot(a, pivot, w1, h1, s1);
+        set_position(m, x1, y1, w1, h1, self.canvas_w, self.canvas_h, s1);
     }
 
     // ------------------------------------------------------------------
@@ -865,6 +1025,14 @@ impl Editor {
             let (cx, cy) = p.center();
             canvas.fill_rounded_rect(cx - 0.5, p.y, 1.0, p.h, 0.0, [theme.accent[0], theme.accent[1], theme.accent[2], 110]);
             canvas.fill_rounded_rect(p.x, cy - 0.5, p.w, 1.0, 0.0, [theme.accent[0], theme.accent[1], theme.accent[2], 110]);
+        }
+        // Lunar's 5x5 aqua scale grip on the primary selection.
+        if let Some(b) = self
+            .primary()
+            .and_then(|id| self.bounds.iter().find(|b| b.id == id))
+        {
+            let (hx, hy, hw, hh) = scale_handle_rect(b);
+            canvas.fill_rounded_rect(hx, hy, hw, hh, 0.0, SCALE_HANDLE_COLOR);
         }
     }
 
@@ -1098,15 +1266,117 @@ mod tests {
     #[test]
     fn set_position_inverts_resolve_for_every_anchor() {
         for anchor in LunarAnchor::ALL {
-            let mut m = ModuleConfig::from_def(ojbs_core::find("fps").unwrap());
-            set_lunar_anchor(&mut m, anchor);
-            set_position(&mut m, 123.0, 45.0, 80.0, 24.0, 1280.0, 720.0);
-            assert_eq!(
-                resolve_position(&m, 80.0, 24.0, 1280.0, 720.0),
-                (123.0, 45.0),
-                "{anchor:?}"
-            );
+            for scale in [0.5f32, 1.0, 1.75, 2.0, 4.0] {
+                let mut m = ModuleConfig::from_def(ojbs_core::find("fps").unwrap());
+                set_lunar_anchor(&mut m, anchor);
+                let (w, h) = (80.0 * scale, 24.0 * scale);
+                set_position(&mut m, 123.0, 45.0, w, h, 1280.0, 720.0, scale);
+                let (x, y) = resolve_position(&m, w, h, 1280.0, 720.0, scale);
+                assert!(
+                    (x - 123.0).abs() <= 0.5 && (y - 45.0).abs() <= 0.5,
+                    "{anchor:?} at scale {scale}: ({x}, {y}) != (123, 45)"
+                );
+            }
         }
+    }
+
+    #[test]
+    fn undo_depth_is_lunar_fifty() {
+        assert_eq!(UNDO_DEPTH, 50);
+        let mut stack = UndoStack::default();
+        for _ in 0..UNDO_DEPTH {
+            stack.record(Config::new());
+        }
+        assert_eq!(stack.depth(), 50);
+        stack.record(Config::new());
+        assert_eq!(stack.depth(), 50, "the oldest snapshot is dropped at 50");
+    }
+
+    #[test]
+    fn scale_grip_drag_scales_about_the_pivot_and_records_one_undo() {
+        let mut cfg = Config::new();
+        set_lunar_anchor(cfg.modules.get_mut("fps").unwrap(), LunarAnchor::TopLeft);
+        let mut ed = open();
+        // Put the real resolved fps box on the canvas so the grip sits where it is drawn.
+        let (bx, by) = resolve_position(cfg.module("fps").unwrap(), 80.0, 24.0, 1280.0, 720.0, 1.0);
+        ed.bounds = vec![rect("fps", bx, by, 80.0, 24.0), rect("cps", 300.0, 100.0, 80.0, 24.0)];
+        ed.mouse_down(&mut cfg, bx + 20.0, by + 10.0, Modifiers::default());
+        ed.mouse_up();
+        let b = ed.bounds[0];
+        let (hx, hy, hw, hh) = scale_handle_rect(&b);
+        let (gx, gy) = (hx + hw * 0.5, hy + hh * 0.5);
+        let s0 = effective_scale(&cfg, "fps");
+        let pivot = anchor_pivot(LunarAnchor::TopLeft, b.x, b.y, b.w, b.h, s0);
+
+        // Below the dead zone: no scale change, no undo step.
+        ed.mouse_down(&mut cfg, gx, gy, Modifiers::default());
+        ed.mouse_move(&mut cfg, gx + 0.2, gy + 0.2);
+        ed.mouse_up();
+        assert_eq!(module_scale(cfg.module("fps").unwrap()), 1.0);
+        assert_eq!(ed.undo.depth(), 0);
+
+        // Dragging away from the pivot grows the scale and keeps the pivot fixed.
+        ed.mouse_down(&mut cfg, gx, gy, Modifiers::default());
+        ed.mouse_move(&mut cfg, gx + 10.0, gy + 10.0);
+        ed.mouse_up();
+        let s1 = effective_scale(&cfg, "fps");
+        assert!(s1 > s0, "scale grew from {s0} to {s1}");
+        assert_eq!(ed.undo.depth(), 1, "one grip drag is one undo step");
+        let (w1, h1) = (b.w / s0 * s1, b.h / s0 * s1);
+        let (x1, y1) = resolve_position(cfg.module("fps").unwrap(), w1, h1, 1280.0, 720.0, s1);
+        let p1 = anchor_pivot(LunarAnchor::TopLeft, x1, y1, w1, h1, s1);
+        assert!(
+            (p1.0 - pivot.0).abs() <= 0.5 && (p1.1 - pivot.1).abs() <= 0.5,
+            "pivot {pivot:?} moved to {p1:?}"
+        );
+    }
+
+
+    #[test]
+    fn panel_scale_keeps_the_anchor_pivot_fixed() {
+        let mut cfg = Config::new();
+        let mut ed = open();
+        ed.mouse_down(&mut cfg, 120.0, 110.0, Modifiers::default());
+        ed.mouse_up();
+        let (w, h) = (80.0, 24.0);
+        let s0 = effective_scale(&cfg, "fps");
+        let (x0, y0) = resolve_position(cfg.module("fps").unwrap(), w, h, 1280.0, 720.0, s0);
+        let p0 = anchor_pivot(LunarAnchor::TopRight, x0, y0, w, h, s0);
+        ed.apply_action(&mut cfg, PanelAction::ScaleUp);
+        let s1 = effective_scale(&cfg, "fps");
+        assert!(s1 > s0, "scale grew");
+        let (w1, h1) = (w / s0 * s1, h / s0 * s1);
+        let (x1, y1) = resolve_position(cfg.module("fps").unwrap(), w1, h1, 1280.0, 720.0, s1);
+        let p1 = anchor_pivot(LunarAnchor::TopRight, x1, y1, w1, h1, s1);
+        assert!(
+            (p1.0 - p0.0).abs() <= 0.5 && (p1.1 - p0.1).abs() <= 0.5,
+            "pivot {p0:?} moved to {p1:?}"
+        );
+    }
+
+    #[test]
+    fn clamp_all_is_one_undo_step_for_the_whole_gesture() {
+        let mut cfg = Config::new();
+        cfg.hud.scale = 2.0;
+        cfg.modules.get_mut("fps").unwrap().dx = 5000;
+        cfg.modules.get_mut("cps").unwrap().dx = 5000;
+        let fps_before = cfg.module("fps").unwrap().clone();
+        let cps_before = cfg.module("cps").unwrap().clone();
+        let mut ed = Editor::default();
+        ed.bounds = vec![rect("fps", 0.0, 0.0, 80.0, 24.0), rect("cps", 0.0, 0.0, 80.0, 24.0)];
+        ed.set_canvas_size(1280.0, 720.0);
+        ed.set_active(true);
+        assert!(ed.clamp_all(&mut cfg, 1280.0, 720.0));
+        assert_eq!(ed.undo.depth(), 1, "one clamp gesture is one snapshot");
+        // Both modules were pulled back inside the canvas at their render scale.
+        for id in ["fps", "cps"] {
+            let s = effective_scale(&cfg, id);
+            let (x, _) = resolve_position(cfg.module(id).unwrap(), 80.0, 24.0, 1280.0, 720.0, s);
+            assert!((PAD..=1280.0 - 80.0 - PAD).contains(&x), "{id} at {x}");
+        }
+        ed.key(&mut cfg, EditorKey::Undo);
+        assert_eq!(cfg.module("fps").unwrap().dx, fps_before.dx);
+        assert_eq!(cfg.module("cps").unwrap().dx, cps_before.dx);
     }
 
     #[test]
@@ -1115,18 +1385,18 @@ mod tests {
         set_lunar_anchor(&mut m, LunarAnchor::TopLeft);
         m.dx = 5000;
         m.dy = -400;
-        assert!(clamp_module(&mut m, 80.0, 24.0, 1280.0, 720.0));
-        let (x, y) = resolve_position(&m, 80.0, 24.0, 1280.0, 720.0);
+        assert!(clamp_module(&mut m, 80.0, 24.0, 1280.0, 720.0, 1.0));
+        let (x, y) = resolve_position(&m, 80.0, 24.0, 1280.0, 720.0, 1.0);
         assert_eq!((x, y), (1280.0 - 80.0 - PAD, PAD));
-        assert!(!clamp_module(&mut m, 80.0, 24.0, 1280.0, 720.0), "second clamp is a no-op");
+        assert!(!clamp_module(&mut m, 80.0, 24.0, 1280.0, 720.0, 1.0), "second clamp is a no-op");
 
         // A box bigger than the canvas pins at the padding edge.
         let mut huge = ModuleConfig::from_def(ojbs_core::find("fps").unwrap());
         set_lunar_anchor(&mut huge, LunarAnchor::BottomRight);
         huge.dx = 50;
         huge.dy = 50;
-        assert!(clamp_module(&mut huge, 2000.0, 1000.0, 1280.0, 720.0));
-        let (x, y) = resolve_position(&huge, 2000.0, 1000.0, 1280.0, 720.0);
+        assert!(clamp_module(&mut huge, 2000.0, 1000.0, 1280.0, 720.0, 1.0));
+        let (x, y) = resolve_position(&huge, 2000.0, 1000.0, 1280.0, 720.0, 1.0);
         assert_eq!((x, y), (PAD, PAD));
     }
 
@@ -1226,10 +1496,10 @@ mod tests {
         let cps_after = cfg.module("cps").unwrap();
         // Anchors point inward, so raw dx deltas have opposite signs on left/right anchors;
         // the invariant is that both boxes moved by the same screen-space delta.
-        let (fb_x, fb_y) = resolve_position(&fps, 80.0, 24.0, 1280.0, 720.0);
-        let (fa_x, fa_y) = resolve_position(fps_after, 80.0, 24.0, 1280.0, 720.0);
-        let (cb_x, cb_y) = resolve_position(&cps, 80.0, 24.0, 1280.0, 720.0);
-        let (ca_x, ca_y) = resolve_position(cps_after, 80.0, 24.0, 1280.0, 720.0);
+        let (fb_x, fb_y) = resolve_position(&fps, 80.0, 24.0, 1280.0, 720.0, 1.0);
+        let (fa_x, fa_y) = resolve_position(fps_after, 80.0, 24.0, 1280.0, 720.0, 1.0);
+        let (cb_x, cb_y) = resolve_position(&cps, 80.0, 24.0, 1280.0, 720.0, 1.0);
+        let (ca_x, ca_y) = resolve_position(cps_after, 80.0, 24.0, 1280.0, 720.0, 1.0);
         assert_eq!(fa_x - fb_x, ca_x - cb_x, "group drag shares the x delta");
         assert_eq!(fa_y - fb_y, ca_y - cb_y, "group drag shares the y delta");
         assert_ne!(fps_after.dx, fps.dx);
@@ -1257,7 +1527,7 @@ mod tests {
         ed.mouse_move(&mut cfg, 125.0, 110.0);
         let moved = cfg.module("fps").unwrap();
         assert_ne!(moved.dx, before.dx);
-        let (x, _) = resolve_position(moved, 80.0, 24.0, 1280.0, 720.0);
+        let (x, _) = resolve_position(moved, 80.0, 24.0, 1280.0, 720.0, 1.0);
         assert_eq!(x % 8.0, 0.0, "the dragged box lands on the grid");
         assert!(ed.snap_preview.is_some(), "snap preview is drawn while dragging");
         ed.mouse_up();
@@ -1272,11 +1542,11 @@ mod tests {
         cfg.hud.editor.snap_threshold = 1.0;
         let mut ed = open();
         let m = cfg.module("fps").unwrap().clone();
-        let (x0, _) = resolve_position(&m, 80.0, 24.0, 1280.0, 720.0);
+        let (x0, _) = resolve_position(&m, 80.0, 24.0, 1280.0, 720.0, 1.0);
         ed.mouse_down(&mut cfg, 120.0, 110.0, Modifiers::default());
         // 3 px of travel puts the box 3 px from the nearest grid line, over the 1 px limit.
         ed.mouse_move(&mut cfg, 123.0, 110.0);
-        let (x1, _) = resolve_position(cfg.module("fps").unwrap(), 80.0, 24.0, 1280.0, 720.0);
+        let (x1, _) = resolve_position(cfg.module("fps").unwrap(), 80.0, 24.0, 1280.0, 720.0, 1.0);
         assert_eq!(x1, x0 + 3.0, "no snap when the pull exceeds the threshold");
         ed.mouse_up();
     }
@@ -1406,9 +1676,9 @@ mod tests {
         let (_, max) = scale_range(cfg.hud.editor.scale_min, cfg.hud.editor.scale_max);
         assert!(module_scale(cfg.module("fps").unwrap()) <= max);
         ed.apply_action(&mut cfg, PanelAction::ToggleShadow);
-        assert_eq!(cfg.module("fps").unwrap().option_bool("textShadow"), Some(true));
-        ed.apply_action(&mut cfg, PanelAction::ToggleShadow);
         assert_eq!(cfg.module("fps").unwrap().option_bool("textShadow"), Some(false));
+        ed.apply_action(&mut cfg, PanelAction::ToggleShadow);
+        assert_eq!(cfg.module("fps").unwrap().option_bool("textShadow"), Some(true));
     }
 
     #[test]
