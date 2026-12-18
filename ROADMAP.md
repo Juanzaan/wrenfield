@@ -112,8 +112,10 @@ Evidence and hook maps live in `ARCHITECT-CHECK.md`; house norms are in `AGENTS.
       In-world renderer phase 1 done and harness-verified: background worker builds a bounded
       `RenderScene` (decoded `cloak`/`dragon_wings` WebP textures + player attachments, animation
       frame cap) and the render thread pushes it to `OjbsWorld`, which draws textured cloak/wing
-      quads for self/nearby players in a saved/restored GL pass at `ave.h()`. Remaining: GeckoLib
-      `.geo/.anim` + Molang, OBJ, other slots, own emote/spray system.
+      quads for self/nearby players in a saved/restored GL pass at `ave.h()`. Molang evaluator +
+      GeckoLib `.geo/.anim/.gek` posing (bone hierarchy, box/face UV unwrap) landed in
+      `ojbs-render` (see `research/10-gecko-molang.md`). Remaining: upload GeckoLib quads to the
+      in-world pass, OBJ/BOBJ, other slots, own emote/spray system.
 - [ ] Config system shared between launcher/HUD/agent (per-profile, atomic save, BOM tolerant —
       `ojbs-core` already has the base).
 - [ ] Module registry expansion in `ojbs-core` so HUD/agent modules are declared once and
