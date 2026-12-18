@@ -1,0 +1,22 @@
+[package]
+name = "ojbs-apollo-mock"
+version.workspace = true
+edition.workspace = true
+description = "Apollo mock server (G-09): speaks the lunar:apollo / apollo:json plugin channels over framed Minecraft plugin-message packets so the codecs, JSON path and REGISTER logic can be tested without a live server"
+
+[lib]
+name = "ojbs_apollo_mock"
+path = "src/lib.rs"
+
+[[bin]]
+name = "ojbs-apollo-mock"
+path = "src/main.rs"
+
+[dependencies]
+ojbs-core = { path = "../ojbs-core" }
+ojbs-proto = { path = "../ojbs-proto" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.58", features = ["Win32_Foundation", "Win32_System_Console"] }

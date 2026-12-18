@@ -10,6 +10,7 @@ members = [
     "crates/ojbs-cosmetics",
     "crates/ojbs-render",
     "crates/ojbs-proto",
+    "crates/ojbs-apollo-mock",
 ]
 exclude = [
     "vendor/image-webp",

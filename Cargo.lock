@@ -380,6 +380,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "ojbs-apollo-mock"
+version = "0.1.0"
+dependencies = [
+ "ojbs-core",
+ "ojbs-proto",
+ "serde",
+ "serde_json",
+ "windows",
+]
+
+[[package]]
 name = "ojbs-core"
 version = "0.1.0"
 dependencies = [
