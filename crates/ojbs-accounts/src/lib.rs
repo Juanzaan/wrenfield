@@ -20,5 +20,6 @@ pub mod cookie;
 pub mod jwt;
 pub mod lunar;
 pub mod redact;
+pub mod skins;
 pub mod store;
 pub mod token;
