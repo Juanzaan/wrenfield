@@ -17,6 +17,10 @@ import org.lwjgl.input.Mouse;
  * keybind capture, option widgets), plus an 18 px footer with key hints. Every metric is an
  * integer in GUI-scaled units.
  *
+ * Visual language mirrors Lunar Client's mod menu (rounded glass panel, header tab strip with
+ * an active underline, ~105 px sidebar, badge/toggle/option rows) built only from avp quads and
+ * avn text; the palette is sampled from Lunar's GUI textures and documented in the colour block.
+ *
  * Menu model: the helper cannot read the Rust registry, so {@link OjbsHelper} carries the
  * pushed mod table, per-mod option specs and the pending edit ring that Rust drains. This
  * screen parses snapshots once per revision and only writes edits back through
@@ -50,29 +54,46 @@ public class OjbsScreen extends axu {
     private static final int TAB_SETTINGS = 4;
 
     // ---- colours (ARGB) ------------------------------------------------------------------
-    private static final int ACCENT = 0xFF4E96FF;
+    // Palette sampled from Lunar's local GUI textures (read-only install):
+    //   r_rect-120x60.png, dark card:   fill #99000000  edge #AA404040  outline #D01D1D1D
+    //   r_rect-120x60.png, light card:  fill #61FFFFFF  edge #AAFCFCFC  outline #D9575757
+    //   r_rect-120x120.png panel glass: #99000000 / #66000000 under #2EFFFFFF / #26FFFFFF
+    //   widgets-188x120.png accents:    #DB5788D2  #DB779DD9  #DB516B94  #FFA83A46  #5B959595
+    //   checkbox-32x16.png track:       #55535353
+    //   ModMenuWidget:                 fill #401E1E1E  outline #601E1E1E  header #36000000
+    // Composited for the flat 1.8.9 renderer (no menu-blur shader), then lifted where the
+    // source alpha is too low to read as a 1 px line at GUI scale 1.
+    private static final int SHADOW = 0x70000000;
+    private static final int BACKDROP = 0xC0101014;
+    private static final int PANEL_BG = 0xF00D0F15;
+    private static final int PANEL_HEADER = 0xF0131620;
+    private static final int PANEL_BORDER = 0xFF2A2E38;
+    private static final int PANEL_EDGE = 0x26FFFFFF;
+    private static final int PANEL_DIVIDER = 0xFF1E222B;
+    private static final int ACCENT = 0xFF5788D2;
+    private static final int ACCENT_LIGHT = 0xFF779DD9;
+    private static final int ACCENT_DARK = 0xFF516B94;
     private static final int TEXT = 0xFFE8EAED;
-    private static final int TEXT_DIM = 0xFF9AA3B2;
+    private static final int TEXT_DIM = 0xFFA8B4C4;
     private static final int TEXT_DISABLED = 0xFF606870;
-    private static final int BACKDROP = 0xC0101010;
-    private static final int PANEL_BG = 0xF012141A;
-    private static final int PANEL_BORDER = 0xFF262C38;
-    private static final int TAB_BG = 0xFF1A1E27;
-    private static final int TAB_BG_SELECTED = 0xFF263041;
-    private static final int FIELD_BG = 0xFF0D0F14;
-    private static final int ROW_HOVER = 0x14FFFFFF;
-    private static final int ROW_SELECTED = 0x224E96FF;
-    private static final int TRACK_OFF = 0xFF3A3F4A;
-    private static final int CHIP_BG = 0xFF1A1E27;
-    private static final int CHIP_BG_ON = 0xFF263041;
-    private static final int WARN = 0xFFFF5A5A;
-    private static final int OK = 0xFF54C08A;
     private static final int WHITE = 0xFFFFFFFF;
+    private static final int ROW_BG = 0x14FFFFFF;
+    private static final int ROW_HOVER = 0x1FFFFFFF;
+    private static final int ROW_SELECTED = 0x2E5788D2;
+    private static final int FIELD_BG = 0x99000000;
+    private static final int TAB_BG = 0x0FFFFFFF;
+    private static final int TAB_BG_SELECTED = 0x26FFFFFF;
+    private static final int CHIP_BG = 0x14FFFFFF;
+    private static final int CHIP_BG_ON = 0x2E5788D2;
+    private static final int TRACK_OFF = 0xFF3A3F4A;
+    private static final int TRACK_ON = 0xFF5788D2;
     private static final int KNOB_COLOR = 0xFFF5F7FA;
+    private static final int WARN = 0xFFE86A6A;
+    private static final int OK = 0xFF3DDC84;
 
     private static final int[] BADGE_COLORS = {
-        0xFF4E96FF, 0xFF54C08A, 0xFFE0A458, 0xFFCF6BDD,
-        0xFF66C7D9, 0xFFE86A6A, 0xFF9AA3B2
+        0xFF5788D2, 0xFF779DD9, 0xFF3DDC84, 0xFFA83A46,
+        0xFF5B9595, 0xFFE0A458, 0xFFCF6BDD
     };
 
     // ---- metrics (GUI-scaled units) -------------------------------------------------------
@@ -93,6 +114,12 @@ public class OjbsScreen extends axu {
     private static final int MAX_ERRORS = 5;
     private static final int MAX_QUERY_WORDS = 8;
     private static final int APOLLO_SECTIONS = 6;
+
+    // Corner radii, following Lunar's ModMenuWidget radii (4 / 3.25 / 5).
+    private static final int RADIUS_PANEL = 5;
+    private static final int RADIUS_CARD = 4;
+    private static final int RADIUS_ROW = 3;
+    private static final int RADIUS_CHIP = 2;
 
     // ---- LWJGL key codes as literals ------------------------------------------------------
     // Literals keep the class usable against harness stubs that only define a few KEY_*
@@ -411,20 +438,24 @@ public class OjbsScreen extends axu {
     }
 
     private void drawPanel() {
-        avp.a(panelX, panelY, panelX + panelW, panelY + panelH, PANEL_BG);
-        avp.a(panelX, panelY, panelX + panelW, panelY + 1, ACCENT);
-        avp.a(panelX, panelY + panelH - 1, panelX + panelW, panelY + panelH, PANEL_BORDER);
-        avp.a(panelX, panelY, panelX + 1, panelY + panelH, PANEL_BORDER);
-        avp.a(panelX + panelW - 1, panelY, panelX + panelW, panelY + panelH, PANEL_BORDER);
-        avp.a(panelX, panelY + headerH, panelX + panelW, panelY + headerH + 1, PANEL_BORDER);
-        avp.a(panelX, footerY, panelX + panelW, footerY + 1, PANEL_BORDER);
+        // Drop shadow, then the 1 px outline, then the glass fill inset by one.
+        for (int i = 3; i >= 1; i--) {
+            roundRect(panelX - i, panelY - i + 1, panelW + i * 2, panelH + i * 2,
+                    RADIUS_PANEL + i, i == 1 ? SHADOW : (i == 2 ? 0x38000000 : 0x24000000));
+        }
+        roundRect(panelX, panelY, panelW, panelH, RADIUS_PANEL, PANEL_BORDER);
+        roundRect(panelX + 1, panelY + 1, panelW - 2, panelH - 2, RADIUS_PANEL - 1, PANEL_BG);
+        roundRectTop(panelX + 1, panelY + 1, panelW - 2, headerH, RADIUS_PANEL - 1, PANEL_HEADER);
+        fill(panelX + RADIUS_PANEL, panelY + 1, panelW - RADIUS_PANEL * 2, 1, PANEL_EDGE);
+        fill(panelX + 1, panelY + headerH, panelW - 2, 1, PANEL_DIVIDER);
+        fill(panelX + 1, footerY, panelW - 2, 1, PANEL_DIVIDER);
     }
 
     private void drawHeader() {
         int fh = this.q.a;
         int ty = panelY + (headerH - fh) / 2;
         this.q.a("ojbs", panelX + 10, ty, ACCENT);
-        int profileX = panelX + 10 + this.q.a("ojbs") + 5;
+        int profileX = panelX + 10 + this.q.a("ojbs") + 6;
         int profileRight = Math.min(tabStartX - 4, closeX - 4);
         if (profileRight > profileX + 4) {
             String profile = fit(OjbsHelper.getProfileName(), profileRight - profileX);
@@ -435,10 +466,11 @@ public class OjbsScreen extends axu {
         if (versionX > tabStartX + tabTotalWidth()) {
             this.q.a(version, versionX, ty, TEXT_DISABLED);
         }
-        avp.a(closeX, closeY, closeX + closeW, closeY + closeH,
+        // Close: rounded button with a pixel X, mirroring Lunar's exit icon at (w-24, +8).
+        roundRect(closeX, closeY, closeW, closeH, RADIUS_ROW,
                 hoverClose ? TAB_BG_SELECTED : TAB_BG);
-        String close = "x";
-        this.q.a(close, closeX + (closeW - this.q.a(close)) / 2, closeY + 2, hoverClose ? TEXT : TEXT_DIM);
+        drawCross(closeX + (closeW - 6) / 2, closeY + (closeH - 6) / 2, 6,
+                hoverClose ? WHITE : TEXT_DIM);
         drawTabs();
     }
 
@@ -449,21 +481,26 @@ public class OjbsScreen extends axu {
                 continue;
             }
             boolean selected = i == selectedTab;
-            avp.a(tabX[i], tabY, tabX[i] + tabW[i], tabY + tabH, selected ? TAB_BG_SELECTED : TAB_BG);
+            boolean hover = i == hoverTab;
+            if (selected || hover) {
+                roundRect(tabX[i], tabY - 2, tabW[i], tabH + 2, RADIUS_ROW,
+                        selected ? TAB_BG_SELECTED : TAB_BG);
+            }
             if (selected) {
-                avp.a(tabX[i], tabY + tabH - 1, tabX[i] + tabW[i], tabY + tabH, ACCENT);
-            } else if (i == hoverTab) {
-                avp.a(tabX[i], tabY + tabH - 1, tabX[i] + tabW[i], tabY + tabH, PANEL_BORDER);
+                // Active underline, Lunar's EditableLabelWidget active state.
+                roundRect(tabX[i] + 4, tabY + tabH - 2, Math.max(1, tabW[i] - 8), 2, 1, ACCENT);
             }
             String label = fit(TABS[i], tabW[i] - 6);
             this.q.a(label, tabX[i] + (tabW[i] - this.q.a(label)) / 2,
-                    tabY + (tabH - fh) / 2 + 1, selected ? WHITE : TEXT_DIM);
+                    tabY + (tabH - fh) / 2 + 1,
+                    selected ? WHITE : (hover ? TEXT : TEXT_DIM));
         }
     }
 
     private void drawBody() {
-        avp.a(railX, railY, railX + railW, railY + railH, 0x30000000);
-        avp.a(railX + railW, railY, railX + railW + 1, railY + railH, PANEL_BORDER);
+        // Lunar's left rail is its own rounded card column; content sits on the panel.
+        roundRect(railX + 1, railY + 2, railW - 2, Math.max(0, railH - 4), RADIUS_CARD, ROW_BG);
+        fill(railX + railW, railY + 2, 1, Math.max(0, railH - 4), PANEL_DIVIDER);
         switch (selectedTab) {
             case TAB_HUD:
             case TAB_MODS:
@@ -568,10 +605,7 @@ public class OjbsScreen extends axu {
         if (w <= 0 || h <= 0) {
             return;
         }
-        avp.a(x, y, x + w, y + 1, ACCENT);
-        avp.a(x, y + h - 1, x + w, y + h, ACCENT);
-        avp.a(x, y, x + 1, y + h, ACCENT);
-        avp.a(x + w - 1, y, x + w, y + h, ACCENT);
+        roundedOutline(x, y, w, h, RADIUS_ROW, ACCENT);
     }
 
     // ======================================================================================
@@ -582,25 +616,27 @@ public class OjbsScreen extends axu {
         int fh = this.q.a;
         boolean searchFocus = focusArea == AREA_SEARCH;
         if (searchY + searchH <= railY + railH) {
-            avp.a(searchX, searchY, searchX + searchW, searchY + searchH, FIELD_BG);
-            avp.a(searchX, searchY, searchX + searchW, searchY + 1, searchFocus ? ACCENT : PANEL_BORDER);
-            avp.a(searchX, searchY + searchH - 1, searchX + searchW, searchY + searchH,
+            roundRect(searchX, searchY, searchW, searchH, RADIUS_CHIP, FIELD_BG);
+            roundedOutline(searchX, searchY, searchW, searchH, RADIUS_CHIP,
                     searchFocus ? ACCENT : PANEL_BORDER);
+            drawMagnifier(searchX + 4, searchY + (searchH - 7) / 2,
+                    searchFocus ? ACCENT_LIGHT : TEXT_DIM);
             String shown;
             if (searchQuery.length() == 0) {
-                shown = "Search...";
+                shown = "search...";
             } else {
                 shown = searchQuery + ((tick / 10) % 2 == 0 ? "_" : "");
             }
-            this.q.a(fit(shown, searchW - 8), searchX + 4, searchY + (searchH - fh) / 2 + 1,
+            this.q.a(fit(shown, searchW - 16), searchX + 13, searchY + (searchH - fh) / 2 + 1,
                     searchQuery.length() == 0 ? TEXT_DISABLED : TEXT);
         }
 
         drawChips();
 
         if (sortY + sortH <= railY + railH) {
-            String sort = "sort: " + SORT_LABELS[sortMode];
-            this.q.a(fit(sort, sortW), sortX, sortY, TEXT_DIM);
+            drawSortGlyph(sortX, sortY + 2, TEXT_DIM);
+            String sort = SORT_LABELS[sortMode].toLowerCase(java.util.Locale.ROOT);
+            this.q.a(fit(sort, sortW - 10), sortX + 10, sortY, TEXT_DIM);
         }
 
         drawModRows();
@@ -612,11 +648,12 @@ public class OjbsScreen extends axu {
                 continue;
             }
             boolean on = isChipOn(i);
-            avp.a(chipX[i], chipY[i], chipX[i] + chipW[i], chipY[i] + CHIP_H, on ? CHIP_BG_ON : CHIP_BG);
+            boolean hover = i == hoverChip;
+            roundRect(chipX[i], chipY[i], chipW[i], CHIP_H, RADIUS_CHIP,
+                    on ? CHIP_BG_ON : (hover ? ROW_HOVER : CHIP_BG));
             if (on) {
-                avp.a(chipX[i], chipY[i] + CHIP_H - 1, chipX[i] + chipW[i], chipY[i] + CHIP_H, ACCENT);
-            } else if (i == hoverChip) {
-                avp.a(chipX[i], chipY[i], chipX[i] + chipW[i], chipY[i] + 1, PANEL_BORDER);
+                roundedOutline(chipX[i], chipY[i], chipW[i], CHIP_H, RADIUS_CHIP, ACCENT_DARK);
+                fill(chipX[i] + 3, chipY[i] + CHIP_H - 2, Math.max(1, chipW[i] - 6), 1, ACCENT);
             }
             this.q.a(fit(chipLabel(i), chipW[i] - 8), chipX[i] + 4, chipY[i] + 2,
                     on ? WHITE : TEXT_DIM);
@@ -629,7 +666,7 @@ public class OjbsScreen extends axu {
         }
         if (visibleCount == 0) {
             String empty = searchQuery.length() > 0 ? "No matches" : "No mods";
-            this.q.a(fit(empty, rowW), rowX, listTop + 2, TEXT_DISABLED);
+            this.q.a(fit(empty, rowW), rowX + 2, listTop + 4, TEXT_DISABLED);
             return;
         }
         for (int r = 0; r < listVisibleRows; r++) {
@@ -639,7 +676,7 @@ public class OjbsScreen extends axu {
             }
             drawModRow(visible[vi], rowY[visible[vi]]);
         }
-        drawScrollbar(railX + railW - 3, listTop, 3, listBottom - listTop,
+        drawScrollbar(railX + railW - 4, listTop, 3, listBottom - listTop,
                 visibleCount, listVisibleRows, listScroll);
     }
 
@@ -651,19 +688,13 @@ public class OjbsScreen extends axu {
         int fh = this.q.a;
         boolean selected = index == selectedMod;
         boolean hover = index == hoverMod;
-        if (hover) {
-            avp.a(rowX, y, rowX + rowW, y + h, ROW_HOVER);
-        }
-        if (selected) {
-            avp.a(rowX, y, rowX + rowW, y + h, ROW_SELECTED);
-            avp.a(rowX, y, rowX + 2, y + h, ACCENT);
-        }
+        drawRowChrome(y, h, selected, hover);
         int textY = y + (h - fh) / 2 + 1;
 
         int nameX = rowX + 4;
         if (OjbsHelper.settingShowBadges) {
             int by = y + (h - 8) / 2;
-            avp.a(rowX + 3, by, rowX + 11, by + 8, badgeColor(modIds[index]));
+            roundRect(rowX + 3, by, 8, 8, 2, badgeColor(modIds[index]));
             String letter = modNames[index].length() > 0
                     ? modNames[index].substring(0, 1).toUpperCase(java.util.Locale.ROOT) : "?";
             this.q.a(letter, rowX + 3 + (8 - this.q.a(letter)) / 2, by, 0xFF10141A);
@@ -687,7 +718,7 @@ public class OjbsScreen extends axu {
             int kw = this.q.a(kb) + 4;
             if (right - kw > nameX + 8) {
                 int ky = y + (h - 9) / 2;
-                avp.a(right - kw, ky, right, ky + 9, TAB_BG);
+                roundRect(right - kw, ky, kw, 9, RADIUS_CHIP, 0x26FFFFFF);
                 this.q.a(kb, right - kw + 2, ky + 1, TEXT_DIM);
                 rowKeyX[index] = right - kw;
                 rowKeyW[index] = kw;
@@ -703,15 +734,28 @@ public class OjbsScreen extends axu {
         this.q.a(name, nameX, textY, modEnabled[index] ? TEXT : TEXT_DISABLED);
     }
 
+    /** Row chrome: hover fill, selected fill and the 2 px accent bar at the left edge. */
+    private void drawRowChrome(int y, int h, boolean selected, boolean hover) {
+        if (h <= 0) {
+            return;
+        }
+        if (hover || selected) {
+            roundRect(rowX, y, rowW, h, RADIUS_ROW, selected ? ROW_SELECTED : ROW_HOVER);
+        }
+        if (selected) {
+            roundRect(rowX, y, 2, h, 1, ACCENT);
+        }
+    }
+
     private void drawScrollbar(int x, int y, int w, int h, int content, int view, int offset) {
         if (content <= view || h <= 0 || view <= 0) {
             return;
         }
-        avp.a(x, y, x + w, y + h, 0x40000000);
+        roundRect(x, y, w, h, w / 2, 0x40000000);
         int thumbH = Math.max(8, h * view / content);
         int max = content - view;
         int thumbY = max <= 0 ? y : y + (h - thumbH) * offset / max;
-        avp.a(x, thumbY, x + w, thumbY + thumbH, TEXT_DISABLED);
+        roundRect(x, thumbY, w, thumbH, w / 2, TEXT_DISABLED);
     }
 
     // ======================================================================================
@@ -731,15 +775,15 @@ public class OjbsScreen extends axu {
             this.q.a(fit(modNames[selectedMod], Math.max(1, w)), x + 2, y + 2, TEXT);
             return;
         }
-        avp.a(x, y, x + w, y + 20, TAB_BG);
-        backX = x + 2;
+        roundRect(x, y, w, 20, RADIUS_CARD, TAB_BG);
+        backX = x + 3;
         backY = y + 6;
         backW = 8;
         backH = 8;
         this.q.a("<", backX, backY, TEXT_DIM);
         int nameX = x + 14;
         if (OjbsHelper.settingShowBadges) {
-            avp.a(nameX, y + 5, nameX + 10, y + 15, badgeColor(modIds[selectedMod]));
+            roundRect(nameX, y + 5, 10, 10, 2, badgeColor(modIds[selectedMod]));
             String letter = modNames[selectedMod].length() > 0
                     ? modNames[selectedMod].substring(0, 1).toUpperCase(java.util.Locale.ROOT) : "?";
             this.q.a(letter, nameX + (10 - this.q.a(letter)) / 2, y + 6, 0xFF10141A);
@@ -769,12 +813,9 @@ public class OjbsScreen extends axu {
         keybindX = x + w - keybindW - 2;
         keybindY = y;
         if (keybindW >= 8) {
-            avp.a(keybindX, keybindY, keybindX + keybindW, keybindY + keybindH, FIELD_BG);
+            roundRect(keybindX, keybindY, keybindW, keybindH, RADIUS_CHIP, FIELD_BG);
             int border = capturingKey ? ACCENT : (conflictName.length() > 0 ? WARN : PANEL_BORDER);
-            avp.a(keybindX, keybindY, keybindX + keybindW, keybindY + 1, border);
-            avp.a(keybindX, keybindY + keybindH - 1, keybindX + keybindW, keybindY + keybindH, border);
-            avp.a(keybindX, keybindY, keybindX + 1, keybindY + keybindH, border);
-            avp.a(keybindX + keybindW - 1, keybindY, keybindX + keybindW, keybindY + keybindH, border);
+            roundedOutline(keybindX, keybindY, keybindW, keybindH, RADIUS_CHIP, border);
             this.q.a(fit(kb, keybindW - 6), keybindX + 3, keybindY + 2, capturingKey ? ACCENT : TEXT);
         }
         if (conflictName.length() > 0) {
@@ -801,7 +842,10 @@ public class OjbsScreen extends axu {
             }
             boolean focused = focusArea == AREA_DETAIL && i == optCursor;
             if (i == hoverOption || focused) {
-                avp.a(x, y, x + w, y + OPTION_ROW_H - 1, focused ? ROW_SELECTED : ROW_HOVER);
+                roundRect(x, y, w, OPTION_ROW_H - 1, RADIUS_ROW, focused ? ROW_SELECTED : ROW_HOVER);
+                if (focused) {
+                    roundRect(x, y, 2, OPTION_ROW_H - 1, 1, ACCENT);
+                }
             }
             int labelW = Math.min(160, w * 55 / 100);
             this.q.a(fit(optLabel[i], labelW), x + 6, y + (OPTION_ROW_H - fh) / 2, TEXT);
@@ -809,18 +853,23 @@ public class OjbsScreen extends axu {
             if (optType[i] == TYPE_BOOLEAN) {
                 boolean on = "true".equals(optValue[i]);
                 String state = on ? "ON" : "OFF";
-                this.q.a(state, optWidgetX[i] - 4 - this.q.a(state), midY, TEXT_DIM);
+                this.q.a(state, optWidgetX[i] - 4 - this.q.a(state), midY,
+                        on ? OK : TEXT_DIM);
                 drawToggle(optWidgetX[i], y + (OPTION_ROW_H - TOGGLE_H) / 2, on);
             } else if (optType[i] == TYPE_ENUM) {
-                avp.a(optWidgetX[i], y + 6, optWidgetX[i] + optWidgetW[i], y + OPTION_ROW_H - 6, CHIP_BG);
-                avp.a(optWidgetX[i], y + OPTION_ROW_H - 7, optWidgetX[i] + optWidgetW[i],
-                        y + OPTION_ROW_H - 6, ACCENT);
+                roundRect(optWidgetX[i], y + 6, optWidgetW[i], OPTION_ROW_H - 12,
+                        RADIUS_CHIP, CHIP_BG);
+                roundedOutline(optWidgetX[i], y + 6, optWidgetW[i], OPTION_ROW_H - 12,
+                        RADIUS_CHIP, ACCENT_DARK);
                 this.q.a(fit(optValue[i], optWidgetW[i] - 6), optWidgetX[i] + 3, midY, TEXT);
             } else {
                 int ty = y + OPTION_ROW_H / 2;
-                avp.a(optWidgetX[i], ty, optWidgetX[i] + optTrackW[i], ty + 2, TRACK_OFF);
-                int knob = optWidgetX[i] + valueToTrack(i, optTrackW[i]);
-                avp.a(knob - 2, ty - 3, knob + 2, ty + 5, ACCENT);
+                int filled = valueToTrack(i, optTrackW[i]);
+                roundRect(optWidgetX[i], ty - 1, optTrackW[i], 3, 1, TRACK_OFF);
+                if (filled > 0) {
+                    roundRect(optWidgetX[i], ty - 1, filled, 3, 1, ACCENT);
+                }
+                roundRect(optWidgetX[i] + filled - 2, ty - 4, 4, 8, 2, KNOB_COLOR);
                 String value = formatOptionValue(i);
                 this.q.a(value, optWidgetX[i] + optTrackW[i] + 6, midY, TEXT);
             }
@@ -836,9 +885,9 @@ public class OjbsScreen extends axu {
         int y = railY + PAD;
         this.q.a("Sections", railX + PAD, y, TEXT_DIM);
         y += 14;
-        avp.a(railX + PAD, y, railX + railW - PAD, y + 14, TAB_BG_SELECTED);
-        avp.a(railX + PAD, y, railX + PAD + 2, y + 14, ACCENT);
-        this.q.a("Appearance", railX + PAD + 5, y + 3, TEXT);
+        roundRect(railX + PAD, y, railW - PAD * 2, 14, RADIUS_ROW, TAB_BG_SELECTED);
+        roundRect(railX + PAD, y, 2, 14, 1, ACCENT);
+        this.q.a("Appearance", railX + PAD + 6, y + 3, TEXT);
         y += 18;
         this.q.a(fit("pushed by Rust", railW - PAD * 2), railX + PAD, y, TEXT_DISABLED);
     }
@@ -882,10 +931,10 @@ public class OjbsScreen extends axu {
             int ry = apolloRowY(i);
             boolean selected = i == apolloSection;
             if (selected) {
-                avp.a(railX + PAD, ry, railX + railW - PAD, ry + 14, TAB_BG_SELECTED);
-                avp.a(railX + PAD, ry, railX + PAD + 2, ry + 14, ACCENT);
+                roundRect(railX + PAD, ry, railW - PAD * 2, 14, RADIUS_ROW, TAB_BG_SELECTED);
+                roundRect(railX + PAD, ry, 2, 14, 1, ACCENT);
             }
-            this.q.a(fit(labels[i], railW - PAD * 2 - 20), railX + PAD + 5, ry + 3,
+            this.q.a(fit(labels[i], railW - PAD * 2 - 20), railX + PAD + 6, ry + 3,
                     selected ? TEXT : TEXT_DIM);
             String count = String.valueOf(apolloCount(i));
             this.q.a(count, railX + railW - PAD - 4 - this.q.a(count), ry + 3, TEXT_DISABLED);
@@ -933,9 +982,10 @@ public class OjbsScreen extends axu {
         int y = contentY;
         int w = contentW;
         int fh = this.q.a;
-        this.q.a(fit(OjbsHelper.getApolloDebugLine(), w), x, y, ACCENT);
+        roundRect(x, y - 2, w, fh + 4, RADIUS_CHIP, 0x1A5788D2);
+        this.q.a(fit(OjbsHelper.getApolloDebugLine(), w - 6), x + 3, y, ACCENT_LIGHT);
         y += fh + 4;
-        avp.a(x, y, x + w, y + 1, PANEL_BORDER);
+        fill(x, y, w, 1, PANEL_DIVIDER);
         y += 6;
         if (apolloSection == 0) {
             for (int i = 1; i < APOLLO_SECTIONS; i++) {
@@ -987,10 +1037,10 @@ public class OjbsScreen extends axu {
             int ry = settingRailRowY(i);
             boolean selected = i == settingCursor;
             if (selected) {
-                avp.a(railX + PAD, ry, railX + railW - PAD, ry + 14, TAB_BG_SELECTED);
-                avp.a(railX + PAD, ry, railX + PAD + 2, ry + 14, ACCENT);
+                roundRect(railX + PAD, ry, railW - PAD * 2, 14, RADIUS_ROW, TAB_BG_SELECTED);
+                roundRect(railX + PAD, ry, 2, 14, 1, ACCENT);
             }
-            this.q.a(fit(OjbsHelper.getSettingLabel(i), railW - PAD * 2 - 6), railX + PAD + 5,
+            this.q.a(fit(OjbsHelper.getSettingLabel(i), railW - PAD * 2 - 6), railX + PAD + 6,
                     ry + 3, selected ? TEXT : TEXT_DIM);
         }
     }
@@ -1003,12 +1053,16 @@ public class OjbsScreen extends axu {
         int x = contentX;
         int y = contentY;
         int w = contentW;
-        this.q.a("Menu", x, y, ACCENT);
-        avp.a(x, y + this.q.a + 4, x + w, y + this.q.a + 5, PANEL_BORDER);
+        roundRect(x, y - 2, Math.min(w, this.q.a("Menu") + 12), this.q.a + 4, RADIUS_CHIP, 0x1A5788D2);
+        this.q.a("Menu", x + 4, y, ACCENT_LIGHT);
+        fill(x, y + this.q.a + 4, w, 1, PANEL_DIVIDER);
         for (int i = 0; i < OjbsHelper.SETTING_COUNT; i++) {
             int ry = settingRowY(i);
             if (i == hoverSetting) {
-                avp.a(x, ry, x + w, ry + 26, ROW_HOVER);
+                roundRect(x, ry, w, 26, RADIUS_ROW, ROW_HOVER);
+            }
+            if (i == settingCursor) {
+                roundedOutline(x, ry, w, 26, RADIUS_ROW, 0x2E5788D2);
             }
             this.q.a(fit(OjbsHelper.getSettingLabel(i), w - 60), x + 6, ry + 5, TEXT);
             this.q.a(fit(OjbsHelper.getSettingHint(i), w - 20), x + 6, ry + 15, TEXT_DIM);
@@ -1027,9 +1081,123 @@ public class OjbsScreen extends axu {
     // ======================================================================================
 
     private void drawToggle(int x, int y, boolean on) {
-        avp.a(x, y, x + TOGGLE_W, y + TOGGLE_H, on ? ACCENT : TRACK_OFF);
+        roundRect(x, y, TOGGLE_W, TOGGLE_H, TOGGLE_H / 2, on ? TRACK_ON : TRACK_OFF);
         int knobX = on ? x + TOGGLE_W - KNOB - 1 : x + 1;
-        avp.a(knobX, y + 1, knobX + KNOB, y + 1 + KNOB, KNOB_COLOR);
+        roundRect(knobX, y + 1, KNOB, KNOB, KNOB / 2, KNOB_COLOR);
+    }
+
+    // ======================================================================================
+    // Draw primitives: rounded panels from plain avp rects (no new GL state)
+    // ======================================================================================
+
+    /** Draws one clamped rect; never emits an empty or off-screen quad. */
+    private void fill(int x, int y, int w, int h, int argb) {
+        if (w <= 0 || h <= 0) {
+            return;
+        }
+        int x1 = Math.max(0, x);
+        int y1 = Math.max(0, y);
+        int x2 = Math.min(this.l, x + w);
+        int y2 = Math.min(this.m, y + h);
+        if (x2 <= x1 || y2 <= y1) {
+            return;
+        }
+        avp.a(x1, y1, x2, y2, argb);
+    }
+
+    /**
+     * Rounded rect built from a centre cross plus per-row corner insets. The inset is the
+     * integer circle approximation {@code (d*d + d) / (2r)} with {@code d = r - dy}, which
+     * gives the familiar pixel stair for r = 2..5 without any float maths.
+     */
+    private void roundRect(int x, int y, int w, int h, int radius, int argb) {
+        if (w <= 0 || h <= 0) {
+            return;
+        }
+        int r = Math.min(radius, Math.min(w / 2, h / 2));
+        if (r <= 0) {
+            fill(x, y, w, h, argb);
+            return;
+        }
+        fill(x + r, y, w - r * 2, h, argb);
+        fill(x, y + r, r, h - r * 2, argb);
+        fill(x + w - r, y + r, r, h - r * 2, argb);
+        for (int dy = 0; dy < r; dy++) {
+            int inset = cornerInset(r, dy);
+            fill(x + inset, y + dy, w - inset * 2, 1, argb);
+            fill(x + inset, y + h - 1 - dy, w - inset * 2, 1, argb);
+        }
+    }
+
+    /** Rounded on the top corners only; used for the header wash inside the panel. */
+    private void roundRectTop(int x, int y, int w, int h, int radius, int argb) {
+        if (w <= 0 || h <= 0) {
+            return;
+        }
+        int r = Math.min(radius, Math.min(w / 2, h));
+        if (r <= 0) {
+            fill(x, y, w, h, argb);
+            return;
+        }
+        fill(x, y + r, w, h - r, argb);
+        for (int dy = 0; dy < r; dy++) {
+            int inset = cornerInset(r, dy);
+            fill(x + inset, y + dy, w - inset * 2, 1, argb);
+        }
+    }
+
+    /** 1 px rounded outline; the middle rows draw only their side pixels. */
+    private void roundedOutline(int x, int y, int w, int h, int radius, int argb) {
+        if (w <= 0 || h <= 0) {
+            return;
+        }
+        int r = Math.min(radius, Math.min(w / 2, h / 2));
+        if (r <= 0) {
+            fill(x, y, w, 1, argb);
+            fill(x, y + h - 1, w, 1, argb);
+            fill(x, y + 1, 1, h - 2, argb);
+            fill(x + w - 1, y + 1, 1, h - 2, argb);
+            return;
+        }
+        for (int dy = 0; dy < h; dy++) {
+            if (dy < r) {
+                int inset = cornerInset(r, dy);
+                fill(x + inset, y + dy, w - inset * 2, 1, argb);
+            } else if (dy >= h - r) {
+                int inset = cornerInset(r, h - 1 - dy);
+                fill(x + inset, y + dy, w - inset * 2, 1, argb);
+            } else {
+                fill(x, y + dy, 1, 1, argb);
+                fill(x + w - 1, y + dy, 1, 1, argb);
+            }
+        }
+    }
+
+    private static int cornerInset(int radius, int dy) {
+        int d = radius - dy;
+        return (d * d + d) / (2 * radius);
+    }
+
+    private void drawCross(int x, int y, int size, int argb) {
+        for (int i = 0; i < size; i++) {
+            fill(x + i, y + i, 1, 1, argb);
+            fill(x + size - 1 - i, y + i, 1, 1, argb);
+        }
+    }
+
+    private void drawMagnifier(int x, int y, int argb) {
+        fill(x + 1, y, 3, 1, argb);
+        fill(x, y + 1, 1, 2, argb);
+        fill(x + 4, y + 1, 1, 2, argb);
+        fill(x + 1, y + 3, 3, 1, argb);
+        fill(x + 4, y + 4, 1, 1, argb);
+        fill(x + 5, y + 5, 1, 1, argb);
+    }
+
+    private void drawSortGlyph(int x, int y, int argb) {
+        fill(x, y, 7, 1, argb);
+        fill(x + 1, y + 2, 5, 1, argb);
+        fill(x + 2, y + 4, 3, 1, argb);
     }
 
     private int badgeColor(String id) {
@@ -1078,7 +1246,8 @@ public class OjbsScreen extends axu {
         int railMin = Math.min(RAIL_W, Math.max(40, panelW / 2));
         railW = Math.min(railMin, panelW / 3 + 10);
         if (selectedTab == TAB_MODS || selectedTab == TAB_HUD) {
-            railW = clampInt(panelW * 3 / 10, Math.min(120, panelW / 2), 168);
+            // Lunar's sidebar is 105 wide at the 492 reference; clamped on small screens.
+            railW = clampInt(panelW * 21 / 100, Math.min(90, panelW / 2), RAIL_W);
         }
         railW = Math.max(1, Math.min(railW, panelW - 20));
         railX = panelX;
@@ -1123,8 +1292,8 @@ public class OjbsScreen extends axu {
             tx += tabW[i] + 8;
         }
 
-        closeW = 12;
-        closeH = 12;
+        closeW = 14;
+        closeH = 14;
         closeX = panelX + panelW - 8 - closeW;
         closeY = panelY + (headerH - closeH) / 2;
     }
