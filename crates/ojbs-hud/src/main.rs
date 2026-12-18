@@ -1,6 +1,7 @@
 mod canvas;
 mod editor;
 mod hud;
+mod lunar;
 mod platform;
 
 use std::path::PathBuf;
@@ -24,6 +25,9 @@ OPTIONS:
                             (overrides the process/class/title rule; handy for testing)
     --editor                Start with the HUD layout editor open (same as F8)
     --check                 Scan visible windows, print the match and module states, then exit
+    --import-lunar [root]    Import HUD layout from a Lunar install and exit
+                            (root defaults to %USERPROFILE%\\.lunarclient)
+    --dry-run               With --import-lunar: print the changes, write nothing
     --version               Print version
     -h, --help              Print this help
 
@@ -46,13 +50,20 @@ struct Args {
     window_title: Option<String>,
     editor: bool,
     check: bool,
+    import_lunar: bool,
+    lunar_root: Option<PathBuf>,
+    dry_run: bool,
     help: bool,
     version: bool,
 }
 
 fn parse_args() -> Result<Args, String> {
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    parse_args_from(argv.into_iter())
+}
+
+fn parse_args_from<I: Iterator<Item = String> + Clone>(mut it: I) -> Result<Args, String> {
     let mut args = Args::default();
-    let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "--config" => {
@@ -67,6 +78,17 @@ fn parse_args() -> Result<Args, String> {
                 let v = it.next().ok_or_else(|| "--window-title needs text".to_string())?;
                 args.window_title = Some(v);
             }
+            "--import-lunar" => {
+                args.import_lunar = true;
+                // The root is optional: only consume the next token when it is a value.
+                if let Some(next) = it.clone().next() {
+                    if !next.starts_with("--") {
+                        it.next();
+                        args.lunar_root = Some(PathBuf::from(next));
+                    }
+                }
+            }
+            "--dry-run" => args.dry_run = true,
             "--check" => args.check = true,
             "--editor" => args.editor = true,
             "--version" | "-V" => args.version = true,
@@ -164,6 +186,49 @@ fn main() -> ExitCode {
         }
     };
 
+    if args.import_lunar {
+        let root = args
+            .lunar_root
+            .clone()
+            .map(lunar::resolve_lunar_root)
+            .unwrap_or_else(lunar::default_lunar_root);
+        return match lunar::import_lunar(&cfg_path, &root, REGISTRY, args.dry_run) {
+            Ok(outcome) => {
+                println!("lunar import: {}", root.display());
+                println!(
+                    "  applied {}  kept {}  skipped {}",
+                    outcome.merge.applied,
+                    outcome.merge.kept,
+                    outcome.merge.skipped.len()
+                );
+                if !outcome.skipped_lunar.is_empty() {
+                    println!("  unmapped lunar modules: {}", outcome.skipped_lunar.join(", "));
+                }
+                for warning in &outcome.warnings {
+                    println!("  warning: {warning}");
+                }
+                for change in &outcome.changes {
+                    println!("  {change}");
+                }
+                if args.dry_run {
+                    println!("  dry run: nothing written");
+                } else if outcome.wrote {
+                    if let Some(backup) = &outcome.backup {
+                        println!("  backup: {}", backup.display());
+                    }
+                    println!("  wrote {}", cfg_path.display());
+                } else {
+                    println!("  no changes: config not written");
+                }
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("ojbs-hud: lunar import failed: {e}; config left untouched");
+                ExitCode::from(1)
+            }
+        };
+    }
+
     let title_override = args.window_title.clone().or_else(|| {
         let s = cfg.general.window_title_override.trim().to_string();
         if s.is_empty() {
@@ -231,8 +296,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn modules_report_lists_every_registry_module_once() {
-        let cfg = Config::new();
+    fn modules_report_lists_every_registry_module_once() {        let cfg = Config::new();
         let report = modules_report(&cfg);
         let lines: Vec<&str> = report.lines().skip(1).collect();
         assert_eq!(lines.len(), REGISTRY.len());
@@ -251,5 +315,28 @@ mod tests {
         // Default hotkeys still resolve to their virtual-key codes.
         assert!(report.contains("[F6"));
         assert!(report.contains("[F7"));
+    }
+
+    fn parse(list: &[&str]) -> Result<Args, String> {
+        parse_args_from(list.iter().map(|s| s.to_string()))
+    }
+
+    #[test]
+    fn import_lunar_takes_an_optional_root() {
+        let args = parse(&["--import-lunar"]).unwrap();
+        assert!(args.import_lunar);
+        assert!(args.lunar_root.is_none());
+
+        let args = parse(&["--import-lunar", r"C:\lunar"]).unwrap();
+        assert_eq!(args.lunar_root, Some(PathBuf::from(r"C:\lunar")));
+
+        // A following flag is not consumed as the root.
+        let args = parse(&["--import-lunar", "--dry-run"]).unwrap();
+        assert!(args.import_lunar && args.dry_run);
+        assert!(args.lunar_root.is_none());
+
+        let args = parse(&["--config", "c.json", "--import-lunar", "--dry-run"]).unwrap();
+        assert_eq!(args.config, Some(PathBuf::from("c.json")));
+        assert!(args.import_lunar && args.dry_run);
     }
 }
