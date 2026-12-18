@@ -1,8 +1,12 @@
 import org.lwjgl.BufferUtils;
 import org.lwjgl.input.Keyboard;
 import org.lwjgl.input.Mouse;
+import org.lwjgl.opengl.ARBSync;
+import org.lwjgl.opengl.Display;
 import org.lwjgl.opengl.EXTFramebufferObject;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GLContext;
+import org.lwjgl.opengl.GLSync;
 
 import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
@@ -4971,6 +4975,655 @@ public final class OjbsHelper {
         }
     }
 
+    // ---- Low-latency mode ---------------------------------------------------------------
+    // Game-side half of the launcher contract in crates/ojbs-launch/src/launch.rs (design:
+    // research/80-input-latency-frame-gen.md section 4). One -Dojbs.* property per knob,
+    // read once, then applied on the render thread with the GL context current:
+    //
+    //   timerResolution      1 ms winmm timer (through the agent bridge)
+    //   vsync                swap interval 0/1 (Display.setVSyncEnabled)
+    //   exclusiveFullscreen  Display.setFullscreen(true), restored on shutdown
+    //   rawInput             RegisterRawInputDevices (through the agent bridge)
+    //   prerenderedFrames    <= 1 arms a one-frame-in-flight ARB_sync fence
+    //   fpsCap               sleep-then-yield limiter with a nanos deadline
+    //
+    // Every feature is independent and fail-safe: a Throwable counts against that feature
+    // only, and after MAX_CONSECUTIVE_ERRORS it stays off for the session. Nothing here
+    // throws into the game, and nothing here touches the HUD FBO cache or its 20 Hz redraw
+    // floor - the limiter paces frame starts, the HUD throttle stays on its own clock.
+    //
+    // Java 8 cannot call winmm/user32 on its own, so the two Win32 calls go through the
+    // agent's JNI bridge on ojbs.ingame.Boot, resolved reflectively: this class still
+    // builds and runs when the bridge is absent, and a missing method is one logged line.
+
+    /** `-Dojbs.lowLatency=on|off`: master switch for everything below. */
+    public static final String PROP_LOW_LATENCY = "ojbs.lowLatency";
+    /** `-Dojbs.fpsCap=<n>`: frame cap; 0 disables the limiter. */
+    public static final String PROP_FPS_CAP = "ojbs.fpsCap";
+    /** `-Dojbs.vsync=on|off`: swap interval 1/0. */
+    public static final String PROP_VSYNC = "ojbs.vsync";
+    /** `-Dojbs.prerenderedFrames=<n>`: at most 1 arms the GL fence. */
+    public static final String PROP_PRERENDERED_FRAMES = "ojbs.prerenderedFrames";
+    /** `-Dojbs.exclusiveFullscreen=on|off`: true fullscreen instead of a window. */
+    public static final String PROP_EXCLUSIVE_FULLSCREEN = "ojbs.exclusiveFullscreen";
+    /** `-Dojbs.timerResolution=on|off`: 1 ms scheduler timer. */
+    public static final String PROP_TIMER_RESOLUTION = "ojbs.timerResolution";
+    /** `-Dojbs.rawInput=on|off`: raw mouse input registration. */
+    public static final String PROP_RAW_INPUT = "ojbs.rawInput";
+
+    /** Same ceiling as the launcher's FPS_CAP_MAX. */
+    private static final int LL_FPS_CAP_MAX = 1000;
+    /** Requested scheduler timer period, milliseconds. */
+    private static final int LL_TIMER_MILLIS = 1;
+    /** Longest busy-yield budget after the sleep, nanoseconds. */
+    private static final long LL_SPIN_NANOS = 1000000L;
+    /** Fence wait bounds: never hang the render thread on a slow GPU. */
+    private static final long LL_FENCE_TIMEOUT_MIN = 1000000L;
+    private static final long LL_FENCE_TIMEOUT_MAX = 8000000L;
+    private static final long LL_NANOS_PER_MILLI = 1000000L;
+    private static final long LL_NANOS_PER_SECOND = 1000000000L;
+    /** Classes the agent may register its JNI bridge on, in priority order. */
+    private static final String[] LL_NATIVE_CLASSES = {"ojbs.ingame.Boot", "ojbs.Hooks"};
+
+    // Property-derived settings (read once, then immutable).
+    private static boolean llPropertiesRead;
+    private static boolean llEnabled;
+    private static int llFpsCap;
+    private static boolean llVsync;
+    private static int llPreRenderedFrames = 1;
+    private static boolean llExclusiveFullscreen;
+    private static boolean llTimerResolution;
+    private static boolean llRawInput;
+
+    // Per-feature fail-safe state: one broken knob never disables another.
+    private static final int LL_F_TIMER = 0;
+    private static final int LL_F_VSYNC = 1;
+    private static final int LL_F_FULLSCREEN = 2;
+    private static final int LL_F_RAW = 3;
+    private static final int LL_F_FENCE = 4;
+    private static final int LL_F_LIMITER = 5;
+    private static final int LL_FEATURE_COUNT = 6;
+    private static final String[] LL_FEATURE_NAMES = {
+        "timer", "vsync", "fullscreen", "raw-input", "fence", "limiter"
+    };
+    private static final int[] llFeatureFailures = new int[LL_FEATURE_COUNT];
+    private static final boolean[] llFeatureOff = new boolean[LL_FEATURE_COUNT];
+    private static final boolean[] llFeatureLogged = new boolean[LL_FEATURE_COUNT];
+    private static Throwable llLastError;
+
+    private static boolean llInitialized;
+    private static boolean llShutdown;
+
+    // Timer: timeBeginPeriod(1)/timeEndPeriod(1) through the bridge.
+    private static java.lang.reflect.Method llTimerToggle;
+    private static java.lang.reflect.Method llTimerBegin;
+    private static java.lang.reflect.Method llTimerEnd;
+    private static boolean llTimerResolved;
+    private static boolean llTimerActive;
+
+    // Swap interval / fullscreen through LWJGL 2.9.4's Display.
+    private static boolean llVsyncApplied;
+    private static boolean llFullscreenApplied;
+    private static boolean llFullscreenChanged;
+
+    // Raw input: hwnd comes from LWJGL's WindowsDisplay, the calls from the bridge.
+    private static java.lang.reflect.Method llRawRegister;
+    private static java.lang.reflect.Method llRawDx;
+    private static java.lang.reflect.Method llRawDy;
+    private static boolean llRawResolved;
+    private static boolean llRawRegistered;
+
+    // Frame limiter: one nanos deadline, advanced by the frame period.
+    private static long llLimiterDeadline;
+    private static boolean llLimiterPrimed;
+
+    // Queue depth 1: at most one fence in flight, waited before the next swap.
+    private static GLSync llPendingFence;
+    private static boolean llFenceCapabilityChecked;
+    private static boolean llFenceSupported;
+    private static int llFenceTimeouts;
+    private static boolean llFrameOpen;
+
+    private static void llFail(int feature, Throwable t) {
+        if (t != null) {
+            llLastError = t;
+        }
+        int failures = ++llFeatureFailures[feature];
+        if (failures >= MAX_CONSECUTIVE_ERRORS) {
+            llFeatureOff[feature] = true;
+        }
+        if (!llFeatureLogged[feature]) {
+            llFeatureLogged[feature] = true;
+            System.err.println("[ojbs-latency] " + LL_FEATURE_NAMES[feature]
+                    + " unavailable (off after " + MAX_CONSECUTIVE_ERRORS + " failures): "
+                    + llLastError);
+        }
+    }
+
+    private static boolean llBoolProperty(String key, boolean fallback) {
+        try {
+            String value = System.getProperty(key);
+            if (value == null) {
+                return fallback;
+            }
+            value = value.trim().toLowerCase(java.util.Locale.ROOT);
+            if ("on".equals(value) || "true".equals(value) || "1".equals(value)) {
+                return true;
+            }
+            if ("off".equals(value) || "false".equals(value) || "0".equals(value)) {
+                return false;
+            }
+            return fallback;
+        } catch (Throwable t) {
+            return fallback;
+        }
+    }
+
+    private static int llIntProperty(String key, int fallback, int min, int max) {
+        try {
+            String value = System.getProperty(key);
+            if (value == null) {
+                return fallback;
+            }
+            int parsed = Integer.parseInt(value.trim());
+            return Math.max(min, Math.min(max, parsed));
+        } catch (Throwable t) {
+            return fallback;
+        }
+    }
+
+    /**
+     * Reads the seven properties exactly once. Defaults mirror the launcher profile
+     * (LowLatencySettings::default): vsync off, one pre-rendered frame, timer and raw
+     * input on, exclusive fullscreen off, no cap. Pure property reads, safe off the
+     * render thread and before the game window exists.
+     */
+    private static void llReadProperties() {
+        if (llPropertiesRead) {
+            return;
+        }
+        llPropertiesRead = true;
+        llEnabled = llBoolProperty(PROP_LOW_LATENCY, false);
+        llFpsCap = llIntProperty(PROP_FPS_CAP, 0, 0, LL_FPS_CAP_MAX);
+        llVsync = llBoolProperty(PROP_VSYNC, false);
+        llPreRenderedFrames = llIntProperty(PROP_PRERENDERED_FRAMES, 1, 1, 8);
+        llExclusiveFullscreen = llBoolProperty(PROP_EXCLUSIVE_FULLSCREEN, false);
+        llTimerResolution = llBoolProperty(PROP_TIMER_RESOLUTION, true);
+        llRawInput = llBoolProperty(PROP_RAW_INPUT, true);
+    }
+
+    /** First matching static method on the bridge classes, or null. Never throws. */
+    private static java.lang.reflect.Method llFindNative(String name, Class<?>... signature) {
+        for (int i = 0; i < LL_NATIVE_CLASSES.length; i++) {
+            try {
+                Class<?> owner = Class.forName(LL_NATIVE_CLASSES[i], false,
+                        OjbsHelper.class.getClassLoader());
+                return owner.getMethod(name, signature);
+            } catch (Throwable ignored) {
+                // Try the next candidate: the bridge may live on either class.
+            }
+        }
+        return null;
+    }
+
+    private static boolean llInvoke(java.lang.reflect.Method method, Object... args) {
+        if (method == null) {
+            llLastError = new NoSuchMethodException("agent JNI bridge method missing");
+            return false;
+        }
+        try {
+            method.invoke(null, args);
+            return true;
+        } catch (Throwable t) {
+            llLastError = t;
+            return false;
+        }
+    }
+
+    /**
+     * Timer resolution. Tries `timerResolution(boolean)` first, then
+     * `timeBeginPeriod(int)` + `timeEndPeriod(int)` on the bridge; with no bridge the
+     * limiter keeps its sleep-then-yield shape on the default tick.
+     */
+    private static void llApplyTimer() {
+        if (!llTimerResolution || llFeatureOff[LL_F_TIMER] || llTimerActive) {
+            return;
+        }
+        if (!llTimerResolved) {
+            llTimerResolved = true;
+            llTimerToggle = llFindNative("timerResolution", boolean.class);
+            if (llTimerToggle == null) {
+                llTimerBegin = llFindNative("timeBeginPeriod", int.class);
+                llTimerEnd = llFindNative("timeEndPeriod", int.class);
+            }
+        }
+        boolean ok = llTimerToggle != null
+                ? llInvoke(llTimerToggle, Boolean.TRUE)
+                : llInvoke(llTimerBegin, Integer.valueOf(LL_TIMER_MILLIS));
+        if (ok) {
+            llTimerActive = true;
+            llFeatureFailures[LL_F_TIMER] = 0;
+        } else {
+            llFail(LL_F_TIMER, llLastError);
+        }
+    }
+
+    private static void llReleaseTimer() {
+        if (!llTimerActive) {
+            return;
+        }
+        llTimerActive = false;
+        if (llTimerToggle != null) {
+            llInvoke(llTimerToggle, Boolean.FALSE);
+        } else {
+            llInvoke(llTimerEnd, Integer.valueOf(LL_TIMER_MILLIS));
+        }
+    }
+
+    /** Swap interval 0/1; LWJGL routes this to wglSwapIntervalEXT on Windows. */
+    private static void llApplyVsync() {
+        if (llFeatureOff[LL_F_VSYNC] || llVsyncApplied) {
+            return;
+        }
+        try {
+            Display.setVSyncEnabled(llVsync);
+            llVsyncApplied = true;
+        } catch (Throwable t) {
+            llFail(LL_F_VSYNC, t);
+        }
+    }
+
+    /** Exclusive fullscreen, only when the property asks and the window is not full already. */
+    private static void llApplyFullscreen() {
+        if (!llExclusiveFullscreen || llFeatureOff[LL_F_FULLSCREEN] || llFullscreenApplied) {
+            return;
+        }
+        try {
+            if (!Display.isFullscreen()) {
+                Display.setFullscreen(true);
+                llFullscreenChanged = true;
+            }
+            llFullscreenApplied = true;
+        } catch (Throwable t) {
+            llFail(LL_F_FULLSCREEN, t);
+        }
+    }
+
+    /** Raw input registration for the game window (the bridge owns the message window). */
+    private static void llApplyRawInput() {
+        if (!llRawInput || llFeatureOff[LL_F_RAW] || llRawRegistered) {
+            return;
+        }
+        if (!llRawResolved) {
+            llRawResolved = true;
+            llRawRegister = llFindNative("registerRawInput", long.class, boolean.class);
+            llRawDx = llFindNative("rawDX");
+            llRawDy = llFindNative("rawDY");
+        }
+        if (llInvoke(llRawRegister, Long.valueOf(llGameWindowHandle()), Boolean.TRUE)) {
+            llRawRegistered = true;
+        } else {
+            llFail(LL_F_RAW, llLastError);
+        }
+    }
+
+    /** HWND of the LWJGL window via WindowsDisplay.hwnd, or 0 when it cannot be read. */
+    private static long llGameWindowHandle() {
+        try {
+            Class<?> windowsDisplay = Class.forName("org.lwjgl.opengl.WindowsDisplay", false,
+                    OjbsHelper.class.getClassLoader());
+            java.lang.reflect.Field current = windowsDisplay.getDeclaredField("current_display");
+            current.setAccessible(true);
+            Object display = current.get(null);
+            if (display == null) {
+                return 0L;
+            }
+            java.lang.reflect.Field hwnd = windowsDisplay.getDeclaredField("hwnd");
+            hwnd.setAccessible(true);
+            return hwnd.getLong(display);
+        } catch (Throwable ignored) {
+            return 0L;
+        }
+    }
+
+    /**
+     * Raw mouse delta for the agent's `Mouse.getDX()I` redirect; falls back to the legacy
+     * LWJGL delta when the bridge is absent so the redirect stays behaviour-preserving.
+     */
+    public static int getRawDX() {
+        int dx = llRawDelta(llRawDx);
+        if (dx != Integer.MIN_VALUE) {
+            return dx;
+        }
+        try {
+            return Mouse.getDX();
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+
+    /** Raw mouse delta for the agent's `Mouse.getDY()I` redirect. See {@link #getRawDX()}. */
+    public static int getRawDY() {
+        int dy = llRawDelta(llRawDy);
+        if (dy != Integer.MIN_VALUE) {
+            return dy;
+        }
+        try {
+            return Mouse.getDY();
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+
+    private static int llRawDelta(java.lang.reflect.Method method) {
+        if (method == null || llFeatureOff[LL_F_RAW]) {
+            return Integer.MIN_VALUE;
+        }
+        try {
+            Object value = method.invoke(null);
+            return ((Number) value).intValue();
+        } catch (Throwable t) {
+            llFail(LL_F_RAW, t);
+            return Integer.MIN_VALUE;
+        }
+    }
+
+    private static boolean llFenceWanted() {
+        return llEnabled && llPreRenderedFrames <= 1;
+    }
+
+    private static long llFenceTimeoutNanos() {
+        if (llFpsCap > 0) {
+            long period = LL_NANOS_PER_SECOND / llFpsCap;
+            return Math.max(LL_FENCE_TIMEOUT_MIN, Math.min(LL_FENCE_TIMEOUT_MAX, period));
+        }
+        return LL_FENCE_TIMEOUT_MAX;
+    }
+
+    private static boolean llFenceSupported() {
+        if (!llFenceCapabilityChecked) {
+            llFenceCapabilityChecked = true;
+            try {
+                llFenceSupported = GLContext.getCapabilities() != null
+                        && GLContext.getCapabilities().GL_ARB_sync;
+            } catch (Throwable t) {
+                llFenceSupported = false;
+                llFail(LL_F_FENCE, t);
+            }
+        }
+        return llFenceSupported;
+    }
+
+    private static void llDropFence() {
+        GLSync fence = llPendingFence;
+        llPendingFence = null;
+        if (fence == null) {
+            return;
+        }
+        try {
+            ARBSync.glDeleteSync(fence);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** Wait for the previous frame's fence: the CPU is never more than one frame ahead. */
+    private static void llFenceBegin() {
+        if (!llFenceWanted() || llFeatureOff[LL_F_FENCE]) {
+            llDropFence();
+            return;
+        }
+        GLSync fence = llPendingFence;
+        llPendingFence = null;
+        if (fence == null) {
+            return;
+        }
+        int result = ARBSync.GL_WAIT_FAILED;
+        try {
+            result = ARBSync.glClientWaitSync(fence, ARBSync.GL_SYNC_FLUSH_COMMANDS_BIT,
+                    llFenceTimeoutNanos());
+        } catch (Throwable t) {
+            llFail(LL_F_FENCE, t);
+        } finally {
+            try {
+                ARBSync.glDeleteSync(fence);
+            } catch (Throwable ignored) {
+            }
+        }
+        if (result == ARBSync.GL_TIMEOUT_EXPIRED || result == ARBSync.GL_WAIT_FAILED) {
+            if (++llFenceTimeouts >= MAX_CONSECUTIVE_ERRORS) {
+                llFeatureOff[LL_F_FENCE] = true;
+                if (!llFeatureLogged[LL_F_FENCE]) {
+                    llFeatureLogged[LL_F_FENCE] = true;
+                    System.err.println("[ojbs-latency] fence timed out "
+                            + llFenceTimeouts + " times; disabled for the session");
+                }
+            }
+        } else {
+            llFenceTimeouts = 0;
+        }
+    }
+
+    /** Insert this frame's fence just before the swap. */
+    private static void llFenceEnd() {
+        if (!llFenceWanted() || llFeatureOff[LL_F_FENCE] || !llFenceSupported()) {
+            return;
+        }
+        try {
+            if (llPendingFence != null) {
+                ARBSync.glDeleteSync(llPendingFence);
+                llPendingFence = null;
+            }
+            llPendingFence = ARBSync.glFenceSync(ARBSync.GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+        } catch (Throwable t) {
+            llFail(LL_F_FENCE, t);
+        }
+    }
+
+    /**
+     * Frame limiter: deadline from System.nanoTime, sleep until the spin budget, then
+     * yield until the deadline. A stall resets the deadline instead of building a debt of
+     * fast frames afterwards.
+     */
+    private static void llLimitFrame() {
+        int cap = llFpsCap;
+        if (cap <= 0 || llFeatureOff[LL_F_LIMITER]) {
+            return;
+        }
+        long now = System.nanoTime();
+        long period = LL_NANOS_PER_SECOND / cap;
+        if (!llLimiterPrimed) {
+            llLimiterPrimed = true;
+            llLimiterDeadline = now;
+            return;
+        }
+        llLimiterDeadline += period;
+        if (llLimiterDeadline < now) {
+            llLimiterDeadline = now;
+        }
+        long remaining = llLimiterDeadline - now;
+        if (remaining <= 0L) {
+            return;
+        }
+        long spin = Math.min(LL_SPIN_NANOS, remaining / 2L);
+        long sleep = remaining - spin;
+        if (sleep > 0L) {
+            try {
+                Thread.sleep(sleep / LL_NANOS_PER_MILLI, (int) (sleep % LL_NANOS_PER_MILLI));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                llFail(LL_F_LIMITER, e);
+                return;
+            } catch (Throwable t) {
+                llFail(LL_F_LIMITER, t);
+                return;
+            }
+        }
+        while (System.nanoTime() < llLimiterDeadline) {
+            Thread.yield();
+        }
+    }
+
+    private static void llEnsureInit() {
+        llReadProperties();
+        if (llInitialized) {
+            return;
+        }
+        llInitialized = true;
+        if (!llEnabled) {
+            System.err.println(getLowLatencyDebug());
+            return;
+        }
+        try {
+            Runtime.getRuntime().addShutdownHook(new Thread(() -> lowLatencyShutdown(),
+                    "ojbs-latency-shutdown"));
+        } catch (Throwable ignored) {
+        }
+        llApplyTimer();
+        llApplyVsync();
+        llApplyFullscreen();
+        llApplyRawInput();
+        System.err.println(getLowLatencyDebug());
+    }
+
+    /** Frame-path prologue: one-time setup, then fence wait and frame pacing. */
+    private static void lowLatencyFrameBegin() {
+        llEnsureInit();
+        if (llShutdown || !llEnabled) {
+            return;
+        }
+        llFrameOpen = true;
+        try {
+            llApplyTimer();
+            llApplyVsync();
+            llApplyFullscreen();
+            llApplyRawInput();
+            llFenceBegin();
+            llLimitFrame();
+        } catch (Throwable t) {
+            // Last-resort guard: a latency feature must never trip the HUD fail-safe.
+            llFail(LL_F_LIMITER, t);
+        }
+    }
+
+    /** Frame-path epilogue: arm this frame's fence. Idempotent per frame. */
+    private static void lowLatencyFrameEnd() {
+        if (!llFrameOpen) {
+            return;
+        }
+        llFrameOpen = false;
+        try {
+            llFenceEnd();
+        } catch (Throwable t) {
+            llFail(LL_F_FENCE, t);
+        }
+    }
+
+    /** Releases the timer period, the fullscreen switch and the fence. Idempotent. */
+    public static void lowLatencyShutdown() {
+        llShutdown = true;
+        try {
+            if (llRawRegistered) {
+                llInvoke(llRawRegister, Long.valueOf(llGameWindowHandle()), Boolean.FALSE);
+                llRawRegistered = false;
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            llReleaseTimer();
+        } catch (Throwable ignored) {
+        }
+        if (llFullscreenChanged) {
+            llFullscreenChanged = false;
+            try {
+                if (Display.isCreated()) {
+                    Display.setFullscreen(false);
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        try {
+            llDropFence();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** True when `-Dojbs.lowLatency=on` was read. */
+    public static boolean isLowLatencyEnabled() {
+        llReadProperties();
+        return llEnabled;
+    }
+
+    /** Configured frame cap; 0 means the limiter is off. */
+    public static int getFpsCap() {
+        llReadProperties();
+        return llFpsCap;
+    }
+
+    /** Configured swap interval state: true = interval 1, false = interval 0. */
+    public static boolean isVsyncOn() {
+        llReadProperties();
+        return llVsync;
+    }
+
+    /** Configured pre-render guidance; 1 arms the one-frame-in-flight fence. */
+    public static int getPrerenderedFrames() {
+        llReadProperties();
+        return llPreRenderedFrames;
+    }
+
+    /** True when the profile asked for exclusive fullscreen. */
+    public static boolean isExclusiveFullscreenOn() {
+        llReadProperties();
+        return llExclusiveFullscreen;
+    }
+
+    /** True when the profile asked for 1 ms timer resolution. */
+    public static boolean isTimerResolutionOn() {
+        llReadProperties();
+        return llTimerResolution;
+    }
+
+    /** True when the profile asked for raw mouse input. */
+    public static boolean isRawInputOn() {
+        llReadProperties();
+        return llRawInput;
+    }
+
+    /** True once timeBeginPeriod(1) actually went through. */
+    public static boolean isTimerResolutionActive() {
+        return llTimerActive;
+    }
+
+    /** True once raw input was actually registered. */
+    public static boolean isRawInputRegistered() {
+        return llRawRegistered;
+    }
+
+    /** True once the ARB_sync fence was found usable. */
+    public static boolean isFenceActive() {
+        return llFenceSupported && !llFeatureOff[LL_F_FENCE];
+    }
+
+    /** One-line state for logs and the agent's debug overlay. Never throws. */
+    public static String getLowLatencyDebug() {
+        llReadProperties();
+        StringBuilder out = new StringBuilder(160);
+        out.append("[ojbs-latency] ");
+        out.append(llEnabled ? "on" : "off");
+        out.append(" cap=").append(llFpsCap > 0 ? Integer.toString(llFpsCap) : "off");
+        out.append(" vsync=").append(llVsync ? "on" : "off");
+        out.append(" preRender=").append(llPreRenderedFrames);
+        out.append(" exclusive=").append(llExclusiveFullscreen ? "on" : "off");
+        out.append(" timer=").append(!llTimerResolution ? "off"
+                : (llTimerActive ? "on" : (llEnabled ? "pending" : "off")));
+        out.append(" raw=").append(!llRawInput ? "off"
+                : (llRawRegistered ? "on" : (llEnabled ? "pending" : "off")));
+        out.append(" fence=").append(!llFenceWanted() ? "off"
+                : (llFenceCapabilityChecked ? (llFenceSupported ? "on" : "off") : "auto"));
+        out.append(" limiter=").append(llEnabled && llFpsCap > 0 ? "on" : "off");
+        return out.toString();
+    }
+
     /**
      * Per-frame entry point. Must be invoked on the Minecraft render thread with the GL
      * context current (ave.h()V entry). Safe to call with null or a non-ave object.
@@ -4992,6 +5645,7 @@ public final class OjbsHelper {
             }
             ave mc = (ave) minecraftObj;
 
+            lowLatencyFrameBegin();
             frameCount++;
             updateFps();
             hudPollClicks(mc);
@@ -5039,8 +5693,10 @@ public final class OjbsHelper {
                 } catch (Throwable ignored) {
                 }
             }
+            lowLatencyFrameEnd();
             consecutiveErrors = 0;
         } catch (Throwable t) {
+            lowLatencyFrameEnd();
             consecutiveErrors++;
             if (!errorLogged) {
                 errorLogged = true;
@@ -5050,6 +5706,7 @@ public final class OjbsHelper {
             }
             if (consecutiveErrors >= MAX_CONSECUTIVE_ERRORS) {
                 disabled = true;
+                lowLatencyShutdown();
                 if (!disabledLogged) {
                     disabledLogged = true;
                     System.err.println("[ojbs] onFrame disabled after " + consecutiveErrors
