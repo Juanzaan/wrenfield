@@ -57,7 +57,7 @@ impl RgbaImage {
             .ok()?
             .checked_mul(stride)?
             .checked_add(usize::try_from(x).ok()?.checked_mul(4)?)?;
-        let px = self.pixels.get(offset..offset + 4)?;
+        let px = self.pixels.get(offset..offset.checked_add(4)?)?;
         Some([px[0], px[1], px[2], px[3]])
     }
 }

@@ -259,6 +259,46 @@ enum Expr {
     Seq(Vec<Expr>),
 }
 
+impl Drop for Expr {
+    fn drop(&mut self) {
+        // Operator chains have no length cap, so a left-deep tree can be millions
+        // of nodes deep. Recursive box destruction would overflow the stack;
+        // dismantle the tree iteratively instead.
+        let mut pending: Vec<Expr> = Vec::new();
+        take_children(self, &mut pending);
+        while let Some(mut expr) = pending.pop() {
+            take_children(&mut expr, &mut pending);
+            // `expr` now holds only placeholder children, so this drop is shallow.
+        }
+    }
+}
+
+/// Move `expr`'s children into `pending`, leaving cheap placeholders behind so
+/// dropping `expr` itself cannot recurse.
+fn take_children(expr: &mut Expr, pending: &mut Vec<Expr>) {
+    let placeholder = || Expr::Number(0.0);
+    match expr {
+        Expr::Number(_) | Expr::Ident(_) => {}
+        Expr::Unary(_, inner) => pending.push(std::mem::replace(inner.as_mut(), placeholder())),
+        Expr::Binary(_, left, right) => {
+            pending.push(std::mem::replace(left.as_mut(), placeholder()));
+            pending.push(std::mem::replace(right.as_mut(), placeholder()));
+        }
+        Expr::Ternary(condition, then, otherwise) => {
+            pending.push(std::mem::replace(condition.as_mut(), placeholder()));
+            pending.push(std::mem::replace(then.as_mut(), placeholder()));
+            pending.push(std::mem::replace(otherwise.as_mut(), placeholder()));
+        }
+        Expr::Coalesce(left, right) => {
+            pending.push(std::mem::replace(left.as_mut(), placeholder()));
+            pending.push(std::mem::replace(right.as_mut(), placeholder()));
+        }
+        Expr::Assign(_, value) => pending.push(std::mem::replace(value.as_mut(), placeholder())),
+        Expr::Call(_, args) => pending.append(args),
+        Expr::Seq(statements) => pending.append(statements),
+    }
+}
+
 struct Parser<'a> {
     tokens: &'a [Token],
     at: usize,
@@ -1292,6 +1332,16 @@ mod tests {
         assert_eq!(eval_expression("1 +", &mut c).unwrap_err(), MolangError::Syntax("unexpected token None".into()));
         assert_eq!(eval_expression("$", &mut c).unwrap_err(), MolangError::BadChar(0, '$'));
         assert_eq!(eval_or_zero("1 / 0", &mut c), 0.0);
+    }
+
+    #[test]
+    fn long_operator_chain_drops_without_recursing() {
+        // No expression-length cap: 250k operators build a 250k-deep left-leaning
+        // AST. Evaluation walks it iteratively and so must destruction, or the
+        // drop overflows the stack.
+        let mut c = ctx();
+        let src = "1+".repeat(250_000) + "1";
+        assert_eq!(eval_expression(&src, &mut c).unwrap(), 250_001.0);
     }
 
     #[test]

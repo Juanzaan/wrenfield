@@ -698,6 +698,9 @@ fn face_size(face: &str, size: [f32; 3]) -> [f32; 3] {
 }
 
 /// Ensures every parent exists and the parent graph is acyclic.
+///
+/// Iterative with a resolved/unresolved colouring so each bone is walked once:
+/// bone chains have no length cap, so a per-bone walk would be quadratic.
 fn validate_hierarchy(model: &GeoModel) -> Result<(), GeckoError> {
     let index: BTreeMap<&str, usize> = model
         .bones
@@ -705,28 +708,40 @@ fn validate_hierarchy(model: &GeoModel) -> Result<(), GeckoError> {
         .enumerate()
         .map(|(i, bone)| (bone.name.as_str(), i))
         .collect();
-    for (i, bone) in model.bones.iter().enumerate() {
-        let mut seen = vec![false; model.bones.len()];
-        let mut current = i;
-        seen[current] = true;
+    // 0 = unvisited, 1 = on the current walk, 2 = resolved up to a root.
+    let mut state = vec![0u8; model.bones.len()];
+    let mut path: Vec<usize> = Vec::new();
+    for start in 0..model.bones.len() {
+        if state[start] == 2 {
+            continue;
+        }
+        path.clear();
+        let mut current = start;
         loop {
+            if state[current] == 2 {
+                break;
+            }
+            if state[current] == 1 {
+                return Err(GeckoError::Hierarchy(format!(
+                    "cycle through bone {:?}",
+                    model.bones[start].name
+                )));
+            }
+            state[current] = 1;
+            path.push(current);
             let Some(parent) = &model.bones[current].parent else {
                 break;
             };
             let Some(&next) = index.get(parent.as_str()) else {
                 return Err(GeckoError::Hierarchy(format!(
                     "bone {:?} has missing parent {parent:?}",
-                    bone.name
+                    model.bones[start].name
                 )));
             };
-            if seen[next] {
-                return Err(GeckoError::Hierarchy(format!(
-                    "cycle through bone {:?}",
-                    bone.name
-                )));
-            }
-            seen[next] = true;
             current = next;
+        }
+        for bone in &path {
+            state[*bone] = 2;
         }
     }
     Ok(())
@@ -901,7 +916,9 @@ fn longest_keyframe(bones: &BTreeMap<String, BoneChannels>) -> f32 {
         {
             for axis in stack {
                 if let Some(frame) = axis.frames.last() {
-                    end = end.max(frame.time + frame.length);
+                    // A frame's segment *ends* at its own time; `length` spans
+                    // backwards to the previous frame.
+                    end = end.max(frame.time);
                 }
             }
         }
@@ -1634,40 +1651,64 @@ pub fn evaluate_pose_layers(
         if let Some(m) = globals[i] {
             return Ok(m);
         }
-        let bone = &model.bones[i];
-        let parent = match &bone.parent {
-            Some(name) => {
-                let &pi = index
-                    .get(name.as_str())
-                    .ok_or_else(|| GeckoError::Hierarchy(format!("missing parent {name:?}")))?;
-                global_for(pi, model, index, globals, layers, layer_times, ctx)?
+        // Walk up to the first resolved ancestor (or the root) iteratively: bone
+        // chains have no length cap, so recursion here would overflow the stack.
+        let mut chain: Vec<usize> = Vec::new();
+        let mut current = i;
+        let mut global = IDENTITY;
+        loop {
+            if let Some(m) = globals[current] {
+                global = m;
+                break;
             }
-            None => IDENTITY,
-        };
+            chain.push(current);
+            let Some(parent) = &model.bones[current].parent else {
+                break;
+            };
+            let &next = index.get(parent.as_str()).ok_or_else(|| {
+                GeckoError::Hierarchy(format!("missing parent {parent:?}"))
+            })?;
+            if chain.len() > model.bones.len() {
+                // A cycle in a hand-built model: fail closed instead of looping.
+                return Err(GeckoError::Hierarchy(format!(
+                    "cycle through bone {:?}",
+                    model.bones[i].name
+                )));
+            }
+            current = next;
+        }
 
-        // Channel order is SCALE, ROTATION, TRANSLATION (research/38 §4.2): Molang
-        // assignments made by one channel are visible to the next.
-        let scale = blend_channel(bone, ChannelKind::Scale, layers, layer_times, ctx)?
-            .unwrap_or([1.0; 3]);
-        let rotation_degrees =
-            blend_channel(bone, ChannelKind::Rotation, layers, layer_times, ctx)?
-                .unwrap_or(bone.rotation);
-        let position = blend_channel(bone, ChannelKind::Position, layers, layer_times, ctx)?
-            .unwrap_or([0.0; 3]);
+        // Resolve top-down so Molang channel side effects run parent first,
+        // exactly like the recursive walk did.
+        for &bone_index in chain.iter().rev() {
+            let bone = &model.bones[bone_index];
+            // Channel order is SCALE, ROTATION, TRANSLATION (research/38 §4.2): Molang
+            // assignments made by one channel are visible to the next.
+            let scale = blend_channel(bone, ChannelKind::Scale, layers, layer_times, ctx)?
+                .unwrap_or([1.0; 3]);
+            let rotation_degrees =
+                blend_channel(bone, ChannelKind::Rotation, layers, layer_times, ctx)?
+                    .unwrap_or(bone.rotation);
+            let position = blend_channel(bone, ChannelKind::Position, layers, layer_times, ctx)?
+                .unwrap_or([0.0; 3]);
 
-        let pivot = lunar_pivot(bone.pivot);
-        let local = mul(
-            &mul(
+            let pivot = lunar_pivot(bone.pivot);
+            let local = mul(
                 &mul(
-                    &mul(&translate(pivot[0], pivot[1], pivot[2]), &translate(position[0], position[1], position[2])),
-                    &scale_matrix(scale[0], scale[1], scale[2]),
+                    &mul(
+                        &mul(
+                            &translate(pivot[0], pivot[1], pivot[2]),
+                            &translate(position[0], position[1], position[2]),
+                        ),
+                        &scale_matrix(scale[0], scale[1], scale[2]),
+                    ),
+                    &rotate_z_y_x(lunar_rotation(rotation_degrees)),
                 ),
-                &rotate_z_y_x(lunar_rotation(rotation_degrees)),
-            ),
-            &translate(-pivot[0], -pivot[1], -pivot[2]),
-        );
-        let global = mul(&parent, &local);
-        globals[i] = Some(global);
+                &translate(-pivot[0], -pivot[1], -pivot[2]),
+            );
+            global = mul(&global, &local);
+            globals[bone_index] = Some(global);
+        }
         Ok(global)
     }
 
@@ -1946,6 +1987,25 @@ mod tests {
     }
 
     #[test]
+    fn deep_bone_chain_parses_and_poses_without_recursing() {
+        // Bone counts have no roof: a 100k-long parent chain must not recurse
+        // (validation is per-bone coloured, posing walks the chain iteratively).
+        let count = 100_000;
+        let mut bones = String::from(r#"{"name":"b0"}"#);
+        for i in 1..count {
+            bones.push_str(&format!(r#",{{"name":"b{i}","parent":"b{}"}}"#, i - 1));
+        }
+        let json = format!(
+            r#"{{"minecraft:geometry":[{{"description":{{}},"bones":[{bones}]}}]}}"#
+        );
+        let model = parse_geo(&json).unwrap();
+        assert_eq!(model.bones.len(), count);
+        let mut ctx = MolangContext::new();
+        let posed = evaluate_pose(&model, None, 0.0, &mut ctx).unwrap();
+        assert!(posed.cubes.is_empty());
+    }
+
+    #[test]
     fn parses_animations_and_loop_semantics() {
         let file = parse_anim(ANIM).unwrap();
         assert_eq!(file.animations.len(), 4);
@@ -2048,6 +2108,18 @@ mod tests {
         assert_eq!(axis.sample(0.0, &mut ctx).unwrap(), Some(0.0));
         assert!((axis.sample(0.5, &mut ctx).unwrap().unwrap() - 45.0).abs() < 1e-4);
         assert_eq!(axis.sample(1.0, &mut ctx).unwrap(), Some(90.0));
+    }
+
+    #[test]
+    fn derived_animation_length_is_the_last_keyframe_time() {
+        let anim = parse_anim(
+            r#"{"animations": {"a": {"bones": {"b": {"rotation":
+                {"0.0": [0, 0, 0], "1.0": [0, 90, 0]}}}}}}"#,
+        )
+        .unwrap();
+        // No animation_length in the file: the last keyframe is at 1.0, so the
+        // animation is 1 second long, not 2.
+        assert_eq!(anim.animations["a"].animation_length, 1.0);
     }
 
     #[test]

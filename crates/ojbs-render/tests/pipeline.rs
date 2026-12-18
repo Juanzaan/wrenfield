@@ -172,6 +172,18 @@ fn decode_opaque_rgb_expands_to_rgba() {
 }
 
 #[test]
+fn pixel_rejects_offsets_that_would_overflow_the_range() {
+    // width * 4 * y + x * 4 lands exactly 4 bytes below usize::MAX: the range
+    // end must be checked, not computed blindly.
+    let img = RgbaImage {
+        width: u32::MAX,
+        height: (1 << 30) + 1,
+        pixels: Vec::new(),
+    };
+    assert_eq!(img.pixel((1 << 30) - 1, 1 << 30), None);
+}
+
+#[test]
 fn parse_mcmeta_matches_real_lunar_shapes() {
     // Exact shapes observed on disk (single-line and pretty-printed variants).
     let a = parse_mcmeta(r#"{ "animation": {"frametime": 3, "width": 176, "height": 136 } }"#)

@@ -59,7 +59,13 @@ pub fn decode_webp_bytes(bytes: &[u8]) -> Result<RgbaImage, DecodeError> {
         )));
     }
 
-    let mut buf = vec![0u8; buffer_size];
+    let mut buf = Vec::new();
+    buf.try_reserve_exact(buffer_size).map_err(|_| {
+        DecodeError::Decode(format!(
+            "cannot allocate {buffer_size} bytes for {width}x{height}"
+        ))
+    })?;
+    buf.resize(buffer_size, 0);
     decoder
         .read_image(&mut buf)
         .map_err(|e| DecodeError::Decode(e.to_string()))?;
@@ -67,7 +73,12 @@ pub fn decode_webp_bytes(bytes: &[u8]) -> Result<RgbaImage, DecodeError> {
     let rgba = if has_alpha {
         buf
     } else {
-        let mut rgba = Vec::with_capacity(expected);
+        let mut rgba = Vec::new();
+        rgba.try_reserve_exact(expected).map_err(|_| {
+            DecodeError::Decode(format!(
+                "cannot allocate {expected} bytes to expand {width}x{height} to RGBA"
+            ))
+        })?;
         for px in buf.chunks_exact(3) {
             rgba.extend_from_slice(px);
             rgba.push(255);
