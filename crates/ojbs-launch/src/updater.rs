@@ -1,9 +1,9 @@
-//! Offline-safe updater core: manifest model, install planning, verified file apply.
+//! Updater core: manifest model, HTTPS fetch, install planning, verified file apply.
 //!
-//! The network half is deliberately absent: [`UpdateManifest`] is loaded from a local JSON
-//! file (`update --check <manifest.json>`) and [`apply_update`] copies from a local source
-//! directory (`--apply <source-dir>`). A future HTTP fetch only has to produce the manifest
-//! and stage the files; planning and application stay the same.
+//! [`UpdateManifest`] comes from a local JSON file (`update --check <manifest.json>`) or from
+//! an HTTPS URL ([`fetch_manifest`], `update --check-url <https url>`); [`apply_update`] copies
+//! from a local source directory (`--apply <source-dir>`). Planning and application are the
+//! same whichever way the manifest arrived.
 //!
 //! Verification is SHA-256 (implemented below, no external crate) plus the declared size.
 //! Manifest paths are treated as hostile: absolute paths, drive prefixes and any `..`
@@ -12,7 +12,9 @@
 use std::cmp::Ordering;
 use std::fs;
 use std::io;
+use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
@@ -80,6 +82,16 @@ pub struct UpdateReport {
     pub bytes: u64,
 }
 
+/// What [`fetch_and_apply`] decided and did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UpdateOutcome {
+    pub up_to_date: bool,
+    pub blocked_by_min: bool,
+    pub downloads: Vec<UpdateFile>,
+    /// Files copied by the apply step (0 when no source directory was given).
+    pub applied: usize,
+}
+
 /// Why an update could not be planned/applied.
 #[derive(Debug)]
 pub enum UpdateError {
@@ -98,6 +110,16 @@ pub enum UpdateError {
         expected: String,
         actual: String,
     },
+    /// Manifest URL was not HTTPS.
+    InsecureUrl(String),
+    /// The fetch failed: transport error or non-2xx status.
+    Http { url: String, detail: String },
+    /// The fetch did not complete within the timeout.
+    Timeout { url: String, timeout_secs: u64 },
+    /// The response body exceeded [`MAX_MANIFEST_BYTES`].
+    ResponseTooLarge { url: String, limit: usize },
+    /// The response was not a valid manifest.
+    Manifest(String),
 }
 
 impl std::fmt::Display for UpdateError {
@@ -112,6 +134,15 @@ impl std::fmt::Display for UpdateError {
             UpdateError::HashMismatch { path, expected, actual } => {
                 write!(f, "{path}: sha256 mismatch (expected {expected}, got {actual})")
             }
+            UpdateError::InsecureUrl(url) => write!(f, "update url must be https: {url}"),
+            UpdateError::Http { url, detail } => write!(f, "fetch {url}: {detail}"),
+            UpdateError::Timeout { url, timeout_secs } => {
+                write!(f, "fetch {url}: timed out after {timeout_secs}s")
+            }
+            UpdateError::ResponseTooLarge { url, limit } => {
+                write!(f, "fetch {url}: response exceeds {limit} bytes")
+            }
+            UpdateError::Manifest(detail) => write!(f, "update manifest: {detail}"),
         }
     }
 }
@@ -211,6 +242,176 @@ pub fn apply_update(
         report.applied.push(file.path.clone());
     }
     Ok(report)
+}
+
+// ---------------------------------------------------------------------------------------------
+// HTTPS fetch.
+// ---------------------------------------------------------------------------------------------
+
+/// Response cap for a fetched manifest: 1 MiB is far above any real release manifest.
+pub const MAX_MANIFEST_BYTES: usize = 1024 * 1024;
+
+/// Timeout the CLI uses when fetching a manifest over HTTPS.
+pub const DEFAULT_MANIFEST_TIMEOUT: Duration = Duration::from_secs(30);
+
+const USER_AGENT: &str = "ojbs-launch/0.1 (Rust; Minecraft 1.8.9)";
+
+/// Reject anything that is not an absolute HTTPS URL.
+///
+/// The manifest decides what gets downloaded and written, so it is never fetched over
+/// plaintext HTTP (or a non-network scheme).
+pub fn validate_https(url: &str) -> Result<(), UpdateError> {
+    let trimmed = url.trim();
+    let scheme_len = "https://".len();
+    if !trimmed.to_ascii_lowercase().starts_with("https://") || trimmed.len() <= scheme_len {
+        return Err(UpdateError::InsecureUrl(url.to_string()));
+    }
+    Ok(())
+}
+
+/// Fetch and parse a manifest over HTTPS, with a timeout and a 1 MiB response cap.
+pub fn fetch_manifest(url: &str, timeout: Duration) -> Result<UpdateManifest, UpdateError> {
+    validate_https(url)?;
+    let response = ureq::get(url)
+        .timeout(timeout)
+        .set("User-Agent", USER_AGENT)
+        .call()
+        .map_err(|error| classify_http_error(url, timeout, error))?;
+    // A redirect may leave HTTPS even though the first hop was secure.
+    validate_https(response.get_url())?;
+    if let Some(declared) = response
+        .header("Content-Length")
+        .and_then(|raw| raw.trim().parse::<u64>().ok())
+    {
+        if declared > MAX_MANIFEST_BYTES as u64 {
+            return Err(UpdateError::ResponseTooLarge {
+                url: url.to_string(),
+                limit: MAX_MANIFEST_BYTES,
+            });
+        }
+    }
+    let bytes = read_capped(response.into_reader(), url, MAX_MANIFEST_BYTES)?;
+    parse_manifest(url, &bytes)
+}
+
+/// [`fetch_manifest`] with the transport injected, for tests and alternate HTTP stacks.
+///
+/// `transport` receives the URL and returns the raw response body, or an error string. The
+/// URL is still required to be HTTPS and the body is still capped and parsed.
+pub fn fetch_manifest_with(
+    transport: impl Fn(&str) -> Result<Vec<u8>, String>,
+    url: &str,
+) -> Result<UpdateManifest, UpdateError> {
+    validate_https(url)?;
+    let bytes = transport(url).map_err(|detail| UpdateError::Http {
+        url: url.to_string(),
+        detail,
+    })?;
+    if bytes.len() > MAX_MANIFEST_BYTES {
+        return Err(UpdateError::ResponseTooLarge {
+            url: url.to_string(),
+            limit: MAX_MANIFEST_BYTES,
+        });
+    }
+    parse_manifest(url, &bytes)
+}
+
+/// Fetch a manifest, plan it against the install marker in `dir`, and apply from `source_dir`.
+///
+/// Applying does not persist the marker: the caller owns that (the CLI writes it after a
+/// successful apply, which keeps `fetch_and_apply` free of hidden state changes).
+pub fn fetch_and_apply(
+    url: &str,
+    dir: &Path,
+    source_dir: Option<&Path>,
+) -> Result<UpdateOutcome, UpdateError> {
+    let manifest = fetch_manifest(url, DEFAULT_MANIFEST_TIMEOUT)?;
+    let marker = InstallationMarker::load(&dir.join(crate::packaging::MARKER_FILE))?
+        .unwrap_or_else(InstallationMarker::empty);
+    plan_outcome(&marker, &manifest, dir, source_dir)
+}
+
+/// Plan against `installed`, then apply the planned files from `source_dir` when given.
+///
+/// A blocked or up-to-date plan never applies; it is reported as-is.
+pub fn plan_outcome(
+    installed: &InstallationMarker,
+    manifest: &UpdateManifest,
+    dir: &Path,
+    source_dir: Option<&Path>,
+) -> Result<UpdateOutcome, UpdateError> {
+    let plan = plan_update(installed, manifest, dir);
+    let applied = match source_dir {
+        Some(source) if !plan.up_to_date && !plan.blocked_by_min => {
+            apply_update(&plan, source, dir)?.applied.len()
+        }
+        _ => 0,
+    };
+    Ok(UpdateOutcome {
+        up_to_date: plan.up_to_date,
+        blocked_by_min: plan.blocked_by_min,
+        downloads: plan.downloads,
+        applied,
+    })
+}
+
+fn parse_manifest(url: &str, bytes: &[u8]) -> Result<UpdateManifest, UpdateError> {
+    let text = std::str::from_utf8(bytes)
+        .map_err(|e| UpdateError::Manifest(format!("{url}: not utf-8: {e}")))?;
+    UpdateManifest::parse(text).map_err(|e| UpdateError::Manifest(format!("{url}: {e}")))
+}
+
+/// Read at most `limit` bytes; one byte past the limit is enough to know it is too big.
+fn read_capped(reader: impl Read, url: &str, limit: usize) -> Result<Vec<u8>, UpdateError> {
+    let mut reader = reader.take(limit as u64 + 1);
+    let mut bytes = Vec::new();
+    reader.read_to_end(&mut bytes).map_err(|e| UpdateError::Http {
+        url: url.to_string(),
+        detail: e.to_string(),
+    })?;
+    if bytes.len() > limit {
+        return Err(UpdateError::ResponseTooLarge {
+            url: url.to_string(),
+            limit,
+        });
+    }
+    Ok(bytes)
+}
+
+fn classify_http_error(url: &str, timeout: Duration, error: ureq::Error) -> UpdateError {
+    if is_timeout(&error) {
+        return UpdateError::Timeout {
+            url: url.to_string(),
+            timeout_secs: timeout.as_secs(),
+        };
+    }
+    UpdateError::Http {
+        url: url.to_string(),
+        detail: error.to_string(),
+    }
+}
+
+/// ureq 2 has no timeout error kind: a timeout arrives as an I/O error whose source is
+/// `io::ErrorKind::TimedOut` (connect, read or overall deadline). Walk the source chain.
+fn is_timeout(error: &ureq::Error) -> bool {
+    let ureq::Error::Transport(transport) = error else {
+        return false;
+    };
+    if transport.kind() != ureq::ErrorKind::Io {
+        return false;
+    }
+    let mut source: Option<&(dyn std::error::Error + 'static)> =
+        std::error::Error::source(transport);
+    while let Some(current) = source {
+        if let Some(io) = current.downcast_ref::<io::Error>() {
+            return matches!(
+                io.kind(),
+                io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+            );
+        }
+        source = current.source();
+    }
+    false
 }
 
 /// Validate a manifest path and turn it into a relative `PathBuf`.
@@ -658,5 +859,184 @@ mod tests {
         ] {
             assert!(safe_relative(bad).is_err(), "{bad:?} should be rejected");
         }
+    }
+
+    const GOOD_MANIFEST: &str = r#"{
+        "version": "0.2.0",
+        "min_version": "0.1.0",
+        "files": [{ "path": "bin/a.exe", "sha256": "aa", "size": 3 }]
+    }"#;
+
+    #[test]
+    fn fetch_rejects_non_https_urls_before_the_transport_runs() {
+        for bad in [
+            "http://example.com/update.json",
+            "file:///update.json",
+            "ftp://example.com/update.json",
+            "example.com/update.json",
+            "https://",
+            "",
+        ] {
+            let err = fetch_manifest_with(
+                |_| panic!("transport must not run for {bad:?}"),
+                bad,
+            )
+            .unwrap_err();
+            assert!(matches!(err, UpdateError::InsecureUrl(_)), "{bad:?}: got {err:?}");
+        }
+        assert!(validate_https("https://example.com/update.json").is_ok());
+        assert!(validate_https("HTTPS://example.com/update.json").is_ok());
+    }
+
+    #[test]
+    fn fetch_parses_a_manifest_through_the_transport() {
+        let manifest = fetch_manifest_with(
+            |url| {
+                assert_eq!(url, "https://example.com/update.json");
+                Ok(GOOD_MANIFEST.as_bytes().to_vec())
+            },
+            "https://example.com/update.json",
+        )
+        .unwrap();
+        assert_eq!(manifest.version, "0.2.0");
+        assert_eq!(manifest.min_version, "0.1.0");
+        assert_eq!(manifest.files.len(), 1);
+        assert_eq!(manifest.files[0].path, "bin/a.exe");
+        assert_eq!(manifest.files[0].sha256, "aa");
+        assert_eq!(manifest.files[0].size, 3);
+    }
+
+    #[test]
+    fn fetch_caps_the_response_size() {
+        let err = fetch_manifest_with(
+            |_| Ok(vec![b'x'; MAX_MANIFEST_BYTES + 1]),
+            "https://example.com/update.json",
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err, UpdateError::ResponseTooLarge { limit, .. } if limit == MAX_MANIFEST_BYTES),
+            "got {err:?}"
+        );
+
+        // Exactly at the cap is still read (it just fails to parse here).
+        let err = fetch_manifest_with(
+            |_| Ok(vec![b' '; MAX_MANIFEST_BYTES]),
+            "https://example.com/update.json",
+        )
+        .unwrap_err();
+        assert!(matches!(err, UpdateError::Manifest(_)), "got {err:?}");
+    }
+
+    #[test]
+    fn fetch_rejects_malformed_json_and_non_utf8() {
+        let err = fetch_manifest_with(
+            |_| Ok(b"not json".to_vec()),
+            "https://example.com/update.json",
+        )
+        .unwrap_err();
+        assert!(matches!(err, UpdateError::Manifest(_)), "got {err:?}");
+
+        let err = fetch_manifest_with(
+            |_| Ok(vec![0xff, 0xfe, 0x00]),
+            "https://example.com/update.json",
+        )
+        .unwrap_err();
+        assert!(matches!(err, UpdateError::Manifest(_)), "got {err:?}");
+
+        // Well-formed JSON, wrong shape.
+        let err = fetch_manifest_with(
+            |_| Ok(br#"{"files": 3}"#.to_vec()),
+            "https://example.com/update.json",
+        )
+        .unwrap_err();
+        assert!(matches!(err, UpdateError::Manifest(_)), "got {err:?}");
+    }
+
+    #[test]
+    fn transport_failures_map_to_http_errors() {
+        let err = fetch_manifest_with(
+            |url| Err(format!("connect to {url}: refused")),
+            "https://example.com/update.json",
+        )
+        .unwrap_err();
+        match err {
+            UpdateError::Http { url, detail } => {
+                assert_eq!(url, "https://example.com/update.json");
+                assert!(detail.contains("refused"), "{detail}");
+            }
+            other => panic!("expected http error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn timeout_errors_map_to_timeout() {
+        let timed_out: ureq::Error =
+            io::Error::new(io::ErrorKind::TimedOut, "read timed out").into();
+        match classify_http_error(
+            "https://example.com/update.json",
+            Duration::from_secs(5),
+            timed_out,
+        ) {
+            UpdateError::Timeout { url, timeout_secs } => {
+                assert_eq!(url, "https://example.com/update.json");
+                assert_eq!(timeout_secs, 5);
+            }
+            other => panic!("expected timeout, got {other:?}"),
+        }
+
+        let refused: ureq::Error =
+            io::Error::new(io::ErrorKind::ConnectionRefused, "refused").into();
+        assert!(matches!(
+            classify_http_error("https://example.com/u.json", Duration::from_secs(5), refused),
+            UpdateError::Http { .. }
+        ));
+    }
+
+    #[test]
+    fn outcome_plans_and_applies() {
+        let install = TempDir::new("outcome-install");
+        let source = TempDir::new("outcome-source");
+        fs::write(source.path().join("a.bin"), b"new").unwrap();
+        let manifest = UpdateManifest {
+            version: "0.2.0".to_string(),
+            min_version: "0.1.0".to_string(),
+            files: vec![file("a.bin", b"new")],
+        };
+
+        let up_to_date = plan_outcome(&marker("0.2.0"), &manifest, install.path(), None).unwrap();
+        assert!(up_to_date.up_to_date);
+        assert!(!up_to_date.blocked_by_min);
+        assert!(up_to_date.downloads.is_empty());
+        assert_eq!(up_to_date.applied, 0);
+
+        let blocked =
+            plan_outcome(&marker("0.0.9"), &manifest, install.path(), Some(source.path())).unwrap();
+        assert!(!blocked.up_to_date);
+        assert!(blocked.blocked_by_min);
+        assert!(blocked.downloads.is_empty());
+        assert_eq!(blocked.applied, 0, "a blocked plan must not apply");
+        assert!(!install.path().join("a.bin").exists());
+
+        let planned = plan_outcome(&marker("0.1.0"), &manifest, install.path(), None).unwrap();
+        assert!(!planned.up_to_date);
+        assert_eq!(planned.downloads.len(), 1);
+        assert_eq!(planned.applied, 0, "no source dir means plan only");
+        assert!(!install.path().join("a.bin").exists());
+
+        let applied =
+            plan_outcome(&marker("0.1.0"), &manifest, install.path(), Some(source.path())).unwrap();
+        assert_eq!(applied.downloads.len(), 1);
+        assert_eq!(applied.applied, 1);
+        assert_eq!(fs::read(install.path().join("a.bin")).unwrap(), b"new");
+
+        let after = plan_outcome(&marker("0.1.0"), &manifest, install.path(), None).unwrap();
+        assert!(after.downloads.is_empty(), "the applied file now matches");
+    }
+
+    #[test]
+    fn fetch_and_apply_rejects_insecure_urls_before_touching_disk() {
+        let dir = TempDir::new("fetch-apply-insecure");
+        let err = fetch_and_apply("http://example.com/update.json", dir.path(), None).unwrap_err();
+        assert!(matches!(err, UpdateError::InsecureUrl(_)), "got {err:?}");
     }
 }

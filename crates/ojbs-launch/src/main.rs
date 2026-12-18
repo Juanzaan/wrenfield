@@ -4,7 +4,7 @@
 //! ojbs-launch plan   [flags]   resolve, download missing files, print the command
 //! ojbs-launch launch [flags]   resolve and start the game, wait for exit
 //! ojbs-launch install --dir <path>          lay out/reinstall the launcher tree
-//! ojbs-launch update --check <manifest.json> [--apply <source-dir>]
+//! ojbs-launch update (--check <manifest.json> | --check-url <https url>) [--apply <source-dir>]
 //! ojbs-launch deeplink <ojbs://...>         parse and print the launch intent
 //! ```
 //!
@@ -53,6 +53,7 @@ struct Cli {
     dir: Option<PathBuf>,
     from: Option<PathBuf>,
     check: Option<PathBuf>,
+    check_url: Option<String>,
     apply: Option<PathBuf>,
     json: bool,
     positional: Option<String>,
@@ -106,6 +107,7 @@ fn parse_cli() -> Result<Cli, String> {
         dir: None,
         from: None,
         check: None,
+        check_url: None,
         apply: None,
         json: false,
         positional: None,
@@ -148,6 +150,7 @@ fn parse_cli() -> Result<Cli, String> {
             "--dir" => cli.dir = Some(PathBuf::from(value("--dir")?)),
             "--from" => cli.from = Some(PathBuf::from(value("--from")?)),
             "--check" => cli.check = Some(PathBuf::from(value("--check")?)),
+            "--check-url" => cli.check_url = Some(value("--check-url")?),
             "--apply" => cli.apply = Some(PathBuf::from(value("--apply")?)),
             "--json" => cli.json = true,
             "-h" | "--help" | "help" => {
@@ -227,7 +230,7 @@ fn usage() -> &'static str {
        ojbs-launch plan   [flags]\n\
        ojbs-launch launch [flags]\n\
        ojbs-launch install --dir <path> [--from <payload-root>] [--json]\n\
-       ojbs-launch update --check <manifest.json> [--apply <source-dir>] [--dir <path>] [--json]\n\
+       ojbs-launch update (--check <manifest.json> | --check-url <https url>) [--apply <source-dir>] [--dir <path>] [--json]\n\
        ojbs-launch deeplink <ojbs://...> [--dir <path>] [--json]\n\
      \n\
      FLAGS:\n\
@@ -257,6 +260,7 @@ fn usage() -> &'static str {
        --dir <path>            install root for install/update/deeplink (default %APPDATA%\\ojbs)\n\
        --from <dir>            payload root for install (default: the ojbs-launch exe folder)\n\
        --check <manifest.json> update manifest to compare against\n\
+       --check-url <https url> fetch the update manifest over HTTPS instead of --check\n\
        --apply <source-dir>    copy verified update files from this staged directory\n\
        --json                  machine-readable JSON output for install/update/deeplink\n"
 }
@@ -332,12 +336,25 @@ fn cmd_update(cli: &Cli) -> Result<(), String> {
     use ojbs_launch::packaging::{self, InstallationMarker};
     use ojbs_launch::updater;
 
-    let manifest_path = cli
-        .check
-        .clone()
-        .ok_or_else(|| "update needs --check <manifest.json>".to_string())?;
-    let manifest = updater::UpdateManifest::load(&manifest_path)
-        .map_err(|e| format!("manifest: {e}"))?;
+    if cli.check.is_some() && cli.check_url.is_some() {
+        return Err("--check and --check-url are mutually exclusive".to_string());
+    }
+    let (manifest, manifest_label) = match (&cli.check, &cli.check_url) {
+        (Some(path), None) => (
+            updater::UpdateManifest::load(path).map_err(|e| format!("manifest: {e}"))?,
+            path.display().to_string(),
+        ),
+        (None, Some(url)) => (
+            updater::fetch_manifest(url, updater::DEFAULT_MANIFEST_TIMEOUT)
+                .map_err(|e| format!("manifest: {e}"))?,
+            url.clone(),
+        ),
+        _ => {
+            return Err(
+                "update needs --check <manifest.json> or --check-url <https url>".to_string(),
+            )
+        }
+    };
     let root = install_root(cli);
     let marker_path = root.join(packaging::MARKER_FILE);
     let marker = InstallationMarker::load(&marker_path)
@@ -370,7 +387,7 @@ fn cmd_update(cli: &Cli) -> Result<(), String> {
 
     if cli.json {
         return print_json(&serde_json::json!({
-            "manifest": manifest_path.display().to_string(),
+            "manifest": manifest_label,
             "installDir": root.display().to_string(),
             "installedVersion": marker.version,
             "version": manifest.version,
@@ -389,7 +406,7 @@ fn cmd_update(cli: &Cli) -> Result<(), String> {
         }));
     }
 
-    println!("manifest    {}", manifest_path.display());
+    println!("manifest    {manifest_label}");
     println!("installed   {}", marker.version);
     println!("version     {}", manifest.version);
     println!("min-version {}", manifest.min_version);
