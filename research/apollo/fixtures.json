@@ -1,0 +1,204 @@
+{
+ "generated_from": "official BSR protos (lunarclient/apollo main == apollo-protos 0.2.10 descriptors)",
+ "fixtures": [
+  {
+   "name": "lunarclient.apollo.waypoint.v1.DisplayWaypointMessage",
+   "type_url": "type.googleapis.com/lunarclient.apollo.waypoint.v1.DisplayWaypointMessage",
+   "body_hex": "0a0552616c6c7912100a05776f726c6410f00118800120a7051a0b0880aafdffffffffffff0120013001380145000020404a1908011801250000c03f2d0000403f3500008040380140014801",
+   "any_hex": "0a49747970652e676f6f676c65617069732e636f6d2f6c756e6172636c69656e742e61706f6c6c6f2e776179706f696e742e76312e446973706c6179576179706f696e744d657373616765124c0a0552616c6c7912100a05776f726c6410f00118800120a7051a0b0880aafdffffffffffff0120013001380145000020404a1908011801250000c03f2d0000403f3500008040380140014801",
+   "proto_json_snake_case": {
+    "name": "Rally",
+    "location": {
+     "world": "world",
+     "x": 120,
+     "y": 64,
+     "z": -340
+    },
+    "color": {
+     "color": -43776
+    },
+    "prevent_removal": true,
+    "show_beam": true,
+    "highlight_block": true,
+    "highlight_block_line_width": 2.5,
+    "style": {
+     "show_text": true,
+     "show_icons": true,
+     "text_icon_scale": 1.5,
+     "label_scale": 0.75,
+     "box_padding": 4.0,
+     "box_borders": true,
+     "text_shadow": true,
+     "show_distance": true
+    }
+   },
+   "note": "Values from crates/ojbs-core/src/apollo.rs tests; cross-check vs JAVA_DISPLAY",
+   "matches_expected_any_hex": true
+  },
+  {
+   "name": "lunarclient.apollo.beam.v1.DisplayBeaconBeamMessage",
+   "type_url": "type.googleapis.com/lunarclient.apollo.beam.v1.DisplayBeaconBeamMessage",
+   "body_hex": "0a0c737061776e2d626561636f6e120b08ffff83f8ffffffffff011a090a05776f726c641878",
+   "any_hex": "0a47747970652e676f6f676c65617069732e636f6d2f6c756e6172636c69656e742e61706f6c6c6f2e6265616d2e76312e446973706c6179426561636f6e4265616d4d65737361676512260a0c737061776e2d626561636f6e120b08ffff83f8ffffffffff011a090a05776f726c641878",
+   "proto_json_snake_case": {
+    "id": "spawn-beacon",
+    "color": {
+     "color": -16711681
+    },
+    "location": {
+     "world": "world",
+     "y": 60
+    }
+   },
+   "note": "Values from BeamJsonExample / BeamProtoExample; Color.CYAN getRGB = 0xFF00FFFF (-16711681)"
+  },
+  {
+   "name": "lunarclient.apollo.border.v1.DisplayBorderMessage",
+   "type_url": "type.googleapis.com/lunarclient.apollo.border.v1.DisplayBorderMessage",
+   "body_hex": "0a107076702d7461676765642d737061776e1205776f726c6418012001320b088080fcffffffffffff013a240900000000000049c01100000000000049c019000000000000494021000000000000494040e807",
+   "any_hex": "0a45747970652e676f6f676c65617069732e636f6d2f6c756e6172636c69656e742e61706f6c6c6f2e626f726465722e76312e446973706c6179426f726465724d65737361676512530a107076702d7461676765642d737061776e1205776f726c6418012001320b088080fcffffffffffff013a240900000000000049c01100000000000049c019000000000000494021000000000000494040e807",
+   "proto_json_snake_case": {
+    "id": "pvp-tagged-spawn",
+    "world": "world",
+    "cancel_entry": true,
+    "cancel_exit": true,
+    "color": {
+     "color": -65536
+    },
+    "bounds": {
+     "min_x": -50.0,
+     "min_z": -50.0,
+     "max_x": 50.0,
+     "max_z": 50.0
+    },
+    "duration_ticks": 1000
+   },
+   "note": "Values from BorderJsonExample / BorderProtoExample; Color.RED getRGB = 0xFFFF0000 (-65536)"
+  },
+  {
+   "name": "lunarclient.apollo.cooldown.v1.DisplayCooldownMessage",
+   "type_url": "type.googleapis.com/lunarclient.apollo.cooldown.v1.DisplayCooldownMessage",
+   "body_hex": "0a13656e646572706561726c2d636f6f6c646f776e1202080f1a0f0a0d120b454e4445525f504541524c",
+   "any_hex": "0a49747970652e676f6f676c65617069732e636f6d2f6c756e6172636c69656e742e61706f6c6c6f2e636f6f6c646f776e2e76312e446973706c6179436f6f6c646f776e4d657373616765122a0a13656e646572706561726c2d636f6f6c646f776e1202080f1a0f0a0d120b454e4445525f504541524c",
+   "proto_json_snake_case": {
+    "name": "enderpearl-cooldown",
+    "duration": "15s",
+    "icon": {
+     "item_stack": {
+      "item_name": "ENDER_PEARL"
+     }
+    }
+   },
+   "note": "Values from CooldownJsonExample (displayCooldownItemExample)"
+  },
+  {
+   "name": "lunarclient.apollo.notification.v1.DisplayNotificationMessage",
+   "type_url": "type.googleapis.com/lunarclient.apollo.notification.v1.DisplayNotificationMessage",
+   "body_hex": "1a1f74657874757265732f6974656d732f6170706c655f676f6c64656e2e706e67220208052a2b7b22636f6c6f72223a22677265656e222c2274657874223a2255484320416e6e6f756e63656d656e74227d32a4017b22636f6c6f72223a22726564222c2274657874223a225548432073746172747320696e2035206d696e757465732e2e2e222c226578747261223a5b7b2274657874223a225c6e227d2c7b22636f6c6f72223a227768697465222c2274657874223a2247657420726561647921227d2c7b2274657874223a225c6e227d2c7b22636f6c6f72223a22676f6c64222c2274657874223a22476f6f64206c75636b21227d5d7d",
+   "any_hex": "0a51747970652e676f6f676c65617069732e636f6d2f6c756e6172636c69656e742e61706f6c6c6f2e6e6f74696669636174696f6e2e76312e446973706c61794e6f74696669636174696f6e4d65737361676512f9011a1f74657874757265732f6974656d732f6170706c655f676f6c64656e2e706e67220208052a2b7b22636f6c6f72223a22677265656e222c2274657874223a2255484320416e6e6f756e63656d656e74227d32a4017b22636f6c6f72223a22726564222c2274657874223a225548432073746172747320696e2035206d696e757465732e2e2e222c226578747261223a5b7b2274657874223a225c6e227d2c7b22636f6c6f72223a227768697465222c2274657874223a2247657420726561647921227d2c7b2274657874223a225c6e227d2c7b22636f6c6f72223a22676f6c64222c2274657874223a22476f6f64206c75636b21227d5d7d",
+   "proto_json_snake_case": {
+    "resource_location": "textures/items/apple_golden.png",
+    "display_time": "5s",
+    "title_adventure_json_lines": "{\"color\":\"green\",\"text\":\"UHC Announcement\"}",
+    "description_adventure_json_lines": "{\"color\":\"red\",\"text\":\"UHC starts in 5 minutes...\",\"extra\":[{\"text\":\"\\n\"},{\"color\":\"white\",\"text\":\"Get ready!\"},{\"text\":\"\\n\"},{\"color\":\"gold\",\"text\":\"Good luck!\"}]}"
+   },
+   "note": "Values from NotificationJsonExample (displayNotificationExample); adventure JSON from GsonComponentSerializer shape, ASSUMED exact serialization"
+  },
+  {
+   "name": "lunarclient.apollo.title.v1.DisplayTitleMessage",
+   "type_url": "type.googleapis.com/lunarclient.apollo.title.v1.DisplayTitleMessage",
+   "body_hex": "08011d0000803f220808011080cab5ee012a051080e59a7732061080c6868f013a357b22636f6c6f72223a22677265656e222c2274657874223a2248656c6c6f2c20706c6179657221222c22626f6c64223a747275657d",
+   "any_hex": "0a43747970652e676f6f676c65617069732e636f6d2f6c756e6172636c69656e742e61706f6c6c6f2e7469746c652e76312e446973706c61795469746c654d657373616765125708011d0000803f220808011080cab5ee012a051080e59a7732061080c6868f013a357b22636f6c6f72223a22677265656e222c2274657874223a2248656c6c6f2c20706c6179657221222c22626f6c64223a747275657d",
+   "proto_json_snake_case": {
+    "title_type": "TITLE_TYPE_TITLE",
+    "scale": 1.0,
+    "fade_in_time": "1.500s",
+    "display_time": "0.250s",
+    "fade_out_time": "0.300s",
+    "adventure_json_message": "{\"color\":\"green\",\"text\":\"Hello, player!\",\"bold\":true}"
+   },
+   "note": "Values from TitleJsonExample (displayTitleExample); TITLE_TYPE_TITLE = 1; JSON example uses numeric title_type and duration strings"
+  },
+  {
+   "name": "lunarclient.apollo.team.v1.UpdateTeamMembersMessage",
+   "type_url": "type.googleapis.com/lunarclient.apollo.team.v1.UpdateTeamMembersMessage",
+   "body_hex": "0a5e0a09097b48971ad82776f11a220a05776f726c64110000000000001640190000000000405a40210000000000000ac0220b08ffffffffffffffffff012a207b22636f6c6f72223a227768697465222c2274657874223a225374657665227d",
+   "any_hex": "0a47747970652e676f6f676c65617069732e636f6d2f6c756e6172636c69656e742e61706f6c6c6f2e7465616d2e76312e5570646174655465616d4d656d626572734d65737361676512600a5e0a09097b48971ad82776f11a220a05776f726c64110000000000001640190000000000405a40210000000000000ac0220b08ffffffffffffffffff012a207b22636f6c6f72223a227768697465222c2274657874223a225374657665227d",
+   "proto_json_snake_case": {
+    "members": [
+     {
+      "player_uuid": {
+       "high64": "17399138019505031291"
+      },
+      "location": {
+       "world": "world",
+       "x": 5.5,
+       "y": 105.0,
+       "z": -3.25
+      },
+      "marker_color": {
+       "color": -1
+      },
+      "adventure_json_player_name": "{\"color\":\"white\",\"text\":\"Steve\"}"
+     }
+    ]
+   },
+   "note": "Values from TeamJsonExample (createTeamMember/refresh); uuid high64=0xf17627d81a97487b low64=0; Location doubles"
+  },
+  {
+   "name": "lunarclient.apollo.configurable.v1.OverrideConfigurableSettingsMessage",
+   "type_url": "type.googleapis.com/lunarclient.apollo.configurable.v1.OverrideConfigurableSettingsMessage",
+   "body_hex": "0a0812046265616d18010a2d12057469746c65180122220a1c636c6561722d7469746c652d6f6e2d7365727665722d737769746368120220000ab201120b7365727665725f72756c65180122170a11616e74692d706f7274616c2d74726170731202200122390a14636f6d70657469746976652d636f6d6d616e64731221321f0a091a072f7365727665720a0a1a082f736572766572730a061a042f68756222160a10636f6d70657469746976652d67616d651202200022170a0a6272696768746e6573731209110000000000004940221c0a0f6d61782d636861742d6c656e6774681209110000000000007040",
+   "any_hex": "0a5a747970652e676f6f676c65617069732e636f6d2f6c756e6172636c69656e742e61706f6c6c6f2e636f6e666967757261626c652e76312e4f76657272696465436f6e666967757261626c6553657474696e67734d65737361676512ee010a0812046265616d18010a2d12057469746c65180122220a1c636c6561722d7469746c652d6f6e2d7365727665722d737769746368120220000ab201120b7365727665725f72756c65180122170a11616e74692d706f7274616c2d74726170731202200122390a14636f6d70657469746976652d636f6d6d616e64731221321f0a091a072f7365727665720a0a1a082f736572766572730a061a042f68756222160a10636f6d70657469746976652d67616d651202200022170a0a6272696768746e6573731209110000000000004940221c0a0f6d61782d636861742d6c656e6774681209110000000000007040",
+   "proto_json_snake_case": {
+    "configurable_settings": [
+     {
+      "apollo_module": "beam",
+      "enable": true
+     },
+     {
+      "apollo_module": "title",
+      "enable": true,
+      "properties": {
+       "clear-title-on-server-switch": false
+      }
+     },
+     {
+      "apollo_module": "server_rule",
+      "enable": true,
+      "properties": {
+       "max-chat-length": 256.0,
+       "brightness": 50.0,
+       "competitive-game": false,
+       "competitive-commands": [
+        "/server",
+        "/servers",
+        "/hub"
+       ],
+       "anti-portal-traps": true
+      }
+     }
+    ]
+   },
+   "note": "Values from JsonPacketUtil.APOLLO_MODULES / CONFIG_MODULE_PROPERTIES (example defaults); google.protobuf.Value fields"
+  },
+  {
+   "name": "lunarclient.apollo.cosmetic.v1.DisplaySprayMessage",
+   "type_url": "type.googleapis.com/lunarclient.apollo.cosmetic.v1.DisplaySprayMessage",
+   "body_hex": "0801120e0a05776f726c641014188001202818022a02083c",
+   "any_hex": "0a46747970652e676f6f676c65617069732e636f6d2f6c756e6172636c69656e742e61706f6c6c6f2e636f736d657469632e76312e446973706c617953707261794d65737361676512180801120e0a05776f726c641014188001202818022a02083c",
+   "proto_json_snake_case": {
+    "spray_id": 1,
+    "location": {
+     "world": "world",
+     "x": 10,
+     "y": 64,
+     "z": 20
+    },
+    "facing": "DIRECTION_UP",
+    "duration": "60s"
+   },
+   "note": "Shape from CosmeticJsonExample.displaySprayExample + private-modules/cosmetic docs (facing \"UP\" -> DIRECTION_UP=2); spray_id chosen as 1 (docs example passes runtime value)"
+  }
+ ]
+}

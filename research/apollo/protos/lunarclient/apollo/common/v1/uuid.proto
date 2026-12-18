@@ -1,0 +1,28 @@
+syntax = "proto3";
+
+package lunarclient.apollo.common.v1;
+
+// A wrapper around a UUID, primarily used to uniquely identify a Minecraft player.
+// This encoding should be used *in all cases*, and is favored over a String encoding
+// (such as uuid.toString()), sending as bytes, or any other way to encode a UUID.
+//
+// In Java, this can be created via:
+//
+// Uuid.newBuilder()
+//    .setHigh64(uuid.getMostSignificantBits())
+//    .setLow64(uuid.getLeastSignificantBits())
+//    .build();
+//
+// where "uuid" is a java.util.UUID
+//
+// and this message can be converted back to a java.util.UUID via:
+//
+// new UUID(uuid.getHigh64(), uuid.getLow64());
+//
+message Uuid {
+  // Upper 64 bits of this UUID.
+  fixed64 high64 = 1;
+
+  // Lower 64 bits of this UUID.
+  fixed64 low64 = 2;
+}

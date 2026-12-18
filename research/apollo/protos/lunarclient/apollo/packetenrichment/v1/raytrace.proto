@@ -1,0 +1,48 @@
+syntax = "proto3";
+
+package lunarclient.apollo.packetenrichment.v1;
+
+import "lunarclient/apollo/common/v1/entityid.proto";
+import "lunarclient/apollo/common/v1/location.proto";
+
+message RayTraceResult {
+  oneof hit {
+    BlockHit block = 1;
+    EntityHit entity = 2;
+    Miss miss = 3;
+  }
+}
+
+message BlockHit {
+  lunarclient.apollo.common.v1.Location hit_location = 1;
+  lunarclient.apollo.common.v1.BlockLocation block_location = 2;
+  Direction direction = 3;
+}
+
+message EntityHit {
+  lunarclient.apollo.common.v1.Location hit_location = 1;
+  lunarclient.apollo.common.v1.EntityId entity_id = 2;
+}
+
+message Miss {
+
+}
+
+// Direction, matches Mojang's Direction, well not really.
+// The number is 1 higher for each enum cause due to UNSPECIFIED
+enum Direction {
+  // Never use this
+  DIRECTION_UNSPECIFIED = 0;
+  // DOWN
+  DIRECTION_DOWN = 1;
+  // UP
+  DIRECTION_UP = 2;
+  // NORTH
+  DIRECTION_NORTH = 3;
+  // SOUTH
+  DIRECTION_SOUTH = 4;
+  // WEST
+  DIRECTION_WEST = 5;
+  // EAST
+  DIRECTION_EAST = 6;
+}

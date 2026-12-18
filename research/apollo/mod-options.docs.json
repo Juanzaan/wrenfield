@@ -1,0 +1,7057 @@
+{
+ "2ditems": {
+  "title": "2D Items",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   }
+  ]
+ },
+ "3dskins": {
+  "title": "3D Skins",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "render-distance-lod",
+    "type": "Integer",
+    "default": "14"
+   },
+   {
+    "key": "show-others",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "enable-hat",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "enable-jacket",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "enable-left-sleeve",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "enable-right-sleeve",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "enable-left-pants",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "enable-right-pants",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "base-voxel-size",
+    "type": "Float",
+    "default": "1.15F"
+   },
+   {
+    "key": "body-voxel-width-size",
+    "type": "Float",
+    "default": "1.05F"
+   },
+   {
+    "key": "head-voxel-size",
+    "type": "Float",
+    "default": "1.18F"
+   },
+   {
+    "key": "first-person-voxel-size",
+    "type": "Float",
+    "default": "1.1F"
+   },
+   {
+    "key": "enable-skulls",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "enable-skulls-items",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "skull-voxel-size",
+    "type": "Float",
+    "default": "1.1F"
+   }
+  ]
+ },
+ "actionbar": {
+  "title": "Action Bar",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "scale",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "lock-to-vanilla-position",
+    "type": "Boolean",
+    "default": "false"
+   }
+  ]
+ },
+ "armorstatus": {
+  "title": "Armor Status",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "move-armor-individually",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "vanilla-mode",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hotbar-anchor",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "rounded-corners",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "hide-empty-slots",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "item-name",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "item-count",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "show-while-typing",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "text-shadow",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "background",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "background-color",
+    "type": "String",
+    "default": "#6F000000"
+   },
+   {
+    "key": "border",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "border-thickness",
+    "type": "Float",
+    "default": "0.5F"
+   },
+   {
+    "key": "border-color",
+    "type": "String",
+    "default": "#9F000000"
+   },
+   {
+    "key": "scale",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "damage-overlay",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "low-durability-indicator",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "low-durability-threshold",
+    "type": "Integer",
+    "default": "10"
+   },
+   {
+    "key": "item-damage",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "armor-damage",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "max-damage",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hide-unbreakable-durability",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "name-text-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   },
+   {
+    "key": "highest-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   },
+   {
+    "key": "high-color",
+    "type": "String",
+    "default": "#FF55FF55"
+   },
+   {
+    "key": "medium-color",
+    "type": "String",
+    "default": "#FFFFFF55"
+   },
+   {
+    "key": "medium-low-color",
+    "type": "String",
+    "default": "#FFFFAA00"
+   },
+   {
+    "key": "low-color",
+    "type": "String",
+    "default": "#FFFF5555"
+   },
+   {
+    "key": "lowest-color",
+    "type": "String",
+    "default": "#FFAA0000"
+   },
+   {
+    "key": "static-damage-colors",
+    "type": "Boolean",
+    "default": "false"
+   }
+  ]
+ },
+ "attackindicator": {
+  "title": "Attack Indicator",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "horizontal",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "scale",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "lock-to-vanilla-position",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "show-in-hud-editor",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "always-show",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "render-icon",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "background",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "background-color",
+    "type": "String",
+    "default": "#6F000000"
+   },
+   {
+    "key": "border",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "border-thickness",
+    "type": "Float",
+    "default": "0.5F"
+   },
+   {
+    "key": "border-color",
+    "type": "String",
+    "default": "#9F000000"
+   },
+   {
+    "key": "vanilla-blending",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "dynamic-color",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "color-low",
+    "type": "String",
+    "default": "#FFFF0000"
+   },
+   {
+    "key": "color-high",
+    "type": "String",
+    "default": "#FF00FF00"
+   },
+   {
+    "key": "color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   },
+   {
+    "key": "swords",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "axes",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "pickaxes",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "shovel",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "non-weapons",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "sleep",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "block-breaking",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "ender-pearl",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "chorus-fruit",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "bows",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "shields",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "consumables",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "storage",
+    "type": "Boolean",
+    "default": "false"
+   }
+  ]
+ },
+ "audiosubtitles": {
+  "title": "Audio Subtitles",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "scale",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "text-shadow",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "background",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "border",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "border-thickness",
+    "type": "Float",
+    "default": "0.5F"
+   },
+   {
+    "key": "border-color",
+    "type": "String",
+    "default": "#9F000000"
+   },
+   {
+    "key": "background-color",
+    "type": "String",
+    "default": "#CC000000"
+   },
+   {
+    "key": "lock-to-vanilla-position",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "text-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   }
+  ]
+ },
+ "autotextactions": {
+  "title": "Auto Text Actions",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   }
+  ]
+ },
+ "autotexthotkey": {
+  "title": "Auto Text Hot Key",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "notify-on-blocked-input",
+    "type": "Boolean",
+    "default": "true"
+   }
+  ]
+ },
+ "blockoutline": {
+  "title": "Block Outline",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "block-outline",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "block-outline-width",
+    "type": "Float",
+    "default": "2.0F"
+   },
+   {
+    "key": "block-outline-color",
+    "type": "String",
+    "default": "#66000000"
+   },
+   {
+    "key": "block-outline-color-end",
+    "type": "String",
+    "default": "#66000000"
+   },
+   {
+    "key": "block-outline-interpolate-alpha",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "block-outline-accurate",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "block-outline-traversal",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "block-outline-traversal-speed",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "block-overlay",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "block-overlay-color",
+    "type": "String",
+    "default": "#1A000000"
+   },
+   {
+    "key": "block-overlay-color-end",
+    "type": "String",
+    "default": "#1A000000"
+   },
+   {
+    "key": "block-overlay-interpolate-alpha",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "block-overlay-accurate",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "block-overlay-traversal",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "block-overlay-traversal-speed",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "block-outline-side",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "block-outline-show-hidden-foliage",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "block-outline-multi-block",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "show-in-spectator",
+    "type": "Boolean",
+    "default": "false"
+   }
+  ]
+ },
+ "bossbar": {
+  "title": "Boss Bar",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "scale",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "render-bar",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "render-boss-text",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "custom-boss-bar",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "bar-color",
+    "type": "String",
+    "default": "#FFF249F2"
+   },
+   {
+    "key": "lock-to-vanilla-position",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "use-minecraft-g-u-i-scale",
+    "type": "Boolean",
+    "default": "true"
+   }
+  ]
+ },
+ "chat": {
+  "title": "Chat",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "unlimited-chat",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "modern-chat-length-hypixel",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "long-chat-singleplayer",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "stack-messages",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "stack-messages-time-based",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "time-based-stack-messages-timeframe",
+    "type": "Integer",
+    "default": "10"
+   },
+   {
+    "key": "chat-stack-ignore-blank",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "chat-stack-ignore-break",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "chat-height",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "chat-shadow",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "disable-chat",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "no-close-my-chat",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "chat-ping-exact-match",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "chat-heads",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "chat-heads-fetch-unknown",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "chat-emoji",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "chat-emoji-unicode-only",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "chat-emoji-convert-shortcodes",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "copy-chat",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "copy-chat-right-click",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "hover-image-preview",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "min-image-size",
+    "type": "Double",
+    "default": "0.0D"
+   },
+   {
+    "key": "max-image-size",
+    "type": "Double",
+    "default": "30.0D"
+   },
+   {
+    "key": "fullscreen-image",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "smooth-chat",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "smooth-chat-speed",
+    "type": "Integer",
+    "default": "3"
+   },
+   {
+    "key": "chat-name-bold",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "chat-name-italic",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "chat-name-underline",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "chat-name-strikethrough",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "chat-name-obfuscated",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "chat-background-opacity",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "input-field-opacity",
+    "type": "Float",
+    "default": "5.0F"
+   },
+   {
+    "key": "stop-profane-messages",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "chat-timestamps",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "timestamp-italics",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "timestamp-bold",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "twelve-hour-clock",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "show-am-pm",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "show-seconds",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "show-brackets",
+    "type": "Boolean",
+    "default": "true"
+   }
+  ]
+ },
+ "chunkborders": {
+  "title": "Chunk Borders",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "grid",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "grid-size",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "grid-line-thickness",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "grid-color",
+    "type": "String",
+    "default": "#FFFFFF00"
+   },
+   {
+    "key": "inner-corners",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "inner-corner-thickness",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "inner-chunk-corner-color",
+    "type": "String",
+    "default": "#FF0000FF"
+   },
+   {
+    "key": "outer-corners",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "outer-corner-thickness",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "outer-chunk-corner-color",
+    "type": "String",
+    "default": "#FFFF0000"
+   }
+  ]
+ },
+ "clock": {
+  "title": "Clock",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "scale",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "military-time",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "show-am-pm",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "text-shadow",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "brackets",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "bracket-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   },
+   {
+    "key": "background",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "static-background-width",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "static-background-height",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "background-width",
+    "type": "Integer",
+    "default": "56"
+   },
+   {
+    "key": "background-height",
+    "type": "Integer",
+    "default": "18"
+   },
+   {
+    "key": "border",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "border-thickness",
+    "type": "Float",
+    "default": "0.5F"
+   },
+   {
+    "key": "border-color",
+    "type": "String",
+    "default": "#9F000000"
+   },
+   {
+    "key": "background-color",
+    "type": "String",
+    "default": "#6F000000"
+   },
+   {
+    "key": "text-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   }
+  ]
+ },
+ "colorsaturation": {
+  "title": "Color Saturation",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "color-saturation-hue",
+    "type": "Float",
+    "default": "0.0F"
+   },
+   {
+    "key": "color-saturation-saturation",
+    "type": "Float",
+    "default": "5.0F"
+   },
+   {
+    "key": "color-saturation-brightness",
+    "type": "Float",
+    "default": "5.0F"
+   },
+   {
+    "key": "color-saturation-contrast",
+    "type": "Float",
+    "default": "5.0F"
+   },
+   {
+    "key": "grayscale",
+    "type": "Boolean",
+    "default": "false"
+   }
+  ]
+ },
+ "combo": {
+  "title": "Combo Counter",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "scale",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "text-shadow",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "brackets",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "bracket-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   },
+   {
+    "key": "background",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "static-background-width",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "static-background-height",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "background-width",
+    "type": "Integer",
+    "default": "56"
+   },
+   {
+    "key": "background-height",
+    "type": "Integer",
+    "default": "18"
+   },
+   {
+    "key": "border",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "border-thickness",
+    "type": "Float",
+    "default": "0.5F"
+   },
+   {
+    "key": "border-color",
+    "type": "String",
+    "default": "#9F000000"
+   },
+   {
+    "key": "background-color",
+    "type": "String",
+    "default": "#6F000000"
+   },
+   {
+    "key": "text-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   }
+  ]
+ },
+ "cooldowns": {
+  "title": "Cooldowns",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "scale",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "cooldown-circle-start-color",
+    "type": "String",
+    "default": "#99595959"
+   },
+   {
+    "key": "cooldown-circle-end-color",
+    "type": "String",
+    "default": "#FFE5E5E5"
+   },
+   {
+    "key": "cooldown-edge-color",
+    "type": "String",
+    "default": "#FF404040"
+   },
+   {
+    "key": "text-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   }
+  ]
+ },
+ "coordinates": {
+  "title": "Coordinates",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "scale",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "text-shadow",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "show-while-typing",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "background",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "border",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "border-thickness",
+    "type": "Float",
+    "default": "0.5F"
+   },
+   {
+    "key": "decimal-coordinates",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "decimal-places",
+    "type": "Integer",
+    "default": "2"
+   },
+   {
+    "key": "move-children-individually",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "background-color",
+    "type": "String",
+    "default": "#6F000000"
+   },
+   {
+    "key": "border-color",
+    "type": "String",
+    "default": "#9F000000"
+   }
+  ]
+ },
+ "cps": {
+  "title": "CPS",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "scale",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "right-click",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "line-color",
+    "type": "String",
+    "default": "#FF202020"
+   },
+   {
+    "key": "show-c-p-s-text",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "reverse-text",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "ignore-cancelled-clicks",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "text-shadow",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "brackets",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "bracket-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   },
+   {
+    "key": "background",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "static-background-width",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "static-background-height",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "background-width",
+    "type": "Integer",
+    "default": "56"
+   },
+   {
+    "key": "background-height",
+    "type": "Integer",
+    "default": "18"
+   },
+   {
+    "key": "border",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "border-thickness",
+    "type": "Float",
+    "default": "0.5F"
+   },
+   {
+    "key": "border-color",
+    "type": "String",
+    "default": "#9F000000"
+   },
+   {
+    "key": "background-color",
+    "type": "String",
+    "default": "#6F000000"
+   },
+   {
+    "key": "text-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   }
+  ]
+ },
+ "crosshair": {
+  "title": "Crosshair",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "show-in-f5",
+    "type": "Boolean",
+    "default": "true"
+   }
+  ]
+ },
+ "damagetint": {
+  "title": "Damage Tint",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "vignette-color",
+    "type": "String",
+    "default": "#FFFF0000"
+   },
+   {
+    "key": "vignette-intensity",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "show-vignette-below",
+    "type": "Integer",
+    "default": "100"
+   }
+  ]
+ },
+ "daycounter": {
+  "title": "Day Counter",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "scale",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "use-world-type",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "text-shadow",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "brackets",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "bracket-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   },
+   {
+    "key": "background",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "static-background-width",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "static-background-height",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "background-width",
+    "type": "Integer",
+    "default": "56"
+   },
+   {
+    "key": "background-height",
+    "type": "Integer",
+    "default": "18"
+   },
+   {
+    "key": "border",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "border-thickness",
+    "type": "Float",
+    "default": "0.5F"
+   },
+   {
+    "key": "border-color",
+    "type": "String",
+    "default": "#9F000000"
+   },
+   {
+    "key": "background-color",
+    "type": "String",
+    "default": "#6F000000"
+   },
+   {
+    "key": "text-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   }
+  ]
+ },
+ "directionhud": {
+  "title": "Direction HUD",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "scale",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "width",
+    "type": "Float",
+    "default": "280.0F"
+   },
+   {
+    "key": "text-shadow",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "bold-directions",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "background",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "border",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "border-thickness",
+    "type": "Float",
+    "default": "0.5F"
+   },
+   {
+    "key": "show-with-tab",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "show-marker",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "show-marker-value",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "show-waypoints",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "show-teammates",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "show-external-markers",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "background-color",
+    "type": "String",
+    "default": "#6F000000"
+   },
+   {
+    "key": "border-color",
+    "type": "String",
+    "default": "#9F000000"
+   },
+   {
+    "key": "marker-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   },
+   {
+    "key": "direction-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   }
+  ]
+ },
+ "f3display": {
+  "title": "F3 Display",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "enter-animation-duration",
+    "type": "Double",
+    "default": "0.25D"
+   },
+   {
+    "key": "exit-animation-duration",
+    "type": "Double",
+    "default": "0.05D"
+   },
+   {
+    "key": "only-movers-in-f3",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "text-shadow",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "background",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "background-color",
+    "type": "String",
+    "default": "#55000000"
+   },
+   {
+    "key": "label-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   },
+   {
+    "key": "value-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   }
+  ]
+ },
+ "fog": {
+  "title": "Fog Customizer",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "water-fog-density",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "render-distance-fog-density",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "atmospheric-fog-density",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "dimension-fog-density",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "render-distance-fog-color-toggle",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "render-distance-fog-color",
+    "type": "String",
+    "default": "#C0D8FF"
+   },
+   {
+    "key": "atmospheric-fog-color-toggle",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "atmospheric-fog-color",
+    "type": "String",
+    "default": "#C0D0FF"
+   },
+   {
+    "key": "dimension-fog-color-toggle",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "dimension-fog-color",
+    "type": "String",
+    "default": "#C0D0FF"
+   }
+  ]
+ },
+ "fov": {
+  "title": "FOV Changer",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "static-f-o-v",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "default-fov",
+    "type": "Integer",
+    "default": "70"
+   },
+   {
+    "key": "smooth-fov",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "dynamic-bow",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "aiming-modifier",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "aiming-min",
+    "type": "Float",
+    "default": "-10.0F"
+   },
+   {
+    "key": "aiming-max",
+    "type": "Float",
+    "default": "10.0F"
+   },
+   {
+    "key": "dynamic-effects",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "speed-f-o-v",
+    "type": "Integer",
+    "default": "70"
+   },
+   {
+    "key": "speed-two-f-o-v",
+    "type": "Integer",
+    "default": "70"
+   },
+   {
+    "key": "slowness-f-o-v",
+    "type": "Integer",
+    "default": "70"
+   },
+   {
+    "key": "movement-modifier",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "movement-min",
+    "type": "Float",
+    "default": "-10.0F"
+   },
+   {
+    "key": "movement-max",
+    "type": "Float",
+    "default": "10.0F"
+   },
+   {
+    "key": "dynamic-sprint",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "sprinting-f-o-v",
+    "type": "Integer",
+    "default": "70"
+   },
+   {
+    "key": "sprint-modifier",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "sprint-min",
+    "type": "Float",
+    "default": "-10.0F"
+   },
+   {
+    "key": "sprint-max",
+    "type": "Float",
+    "default": "10.0F"
+   },
+   {
+    "key": "dynamic-flying",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "flying-fov",
+    "type": "Integer",
+    "default": "70"
+   },
+   {
+    "key": "flying-modifier",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "flying-min",
+    "type": "Float",
+    "default": "-10.0F"
+   },
+   {
+    "key": "flying-max",
+    "type": "Float",
+    "default": "10.0F"
+   }
+  ]
+ },
+ "fps": {
+  "title": "FPS",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "scale",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "reverse-order",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "text-shadow",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "brackets",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "bracket-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   },
+   {
+    "key": "background",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "static-background-width",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "static-background-height",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "background-width",
+    "type": "Integer",
+    "default": "56"
+   },
+   {
+    "key": "background-height",
+    "type": "Integer",
+    "default": "18"
+   },
+   {
+    "key": "border",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "border-thickness",
+    "type": "Float",
+    "default": "0.5F"
+   },
+   {
+    "key": "border-color",
+    "type": "String",
+    "default": "#9F000000"
+   },
+   {
+    "key": "background-color",
+    "type": "String",
+    "default": "#6F000000"
+   },
+   {
+    "key": "text-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   }
+  ]
+ },
+ "freelook": {
+  "title": "Freelook",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "invert-pitch",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "invert-yaw",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "toggle-key-freelook",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "smooth-camera",
+    "type": "Boolean",
+    "default": "true"
+   }
+  ]
+ },
+ "glintcolorizer": {
+  "title": "Glint Colorizer",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "show-glint",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "use-lunar-equation",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "override-item-glint",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "item-glint-lunar-color",
+    "type": "String",
+    "default": "#CC6419FF"
+   },
+   {
+    "key": "item-glint-vanilla-color",
+    "type": "String",
+    "default": "#FF8040CC"
+   },
+   {
+    "key": "override-armor-glint",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "armor-glint-lunar",
+    "type": "String",
+    "default": "#CC6419FF"
+   },
+   {
+    "key": "armor-glint-vanilla",
+    "type": "String",
+    "default": "#FF8040CC"
+   },
+   {
+    "key": "glint-color",
+    "type": "String",
+    "default": "#FF8040CC"
+   }
+  ]
+ },
+ "guiscale": {
+  "title": "GUI Scale",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hotbar-scale",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "inventory-scale",
+    "type": "Integer",
+    "default": "0"
+   }
+  ]
+ },
+ "heightlimit": {
+  "title": "Height Limit",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "scale",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "render-range",
+    "type": "Integer",
+    "default": "4"
+   },
+   {
+    "key": "height-limit-overlay",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "text-shadow",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "background",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "border",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "border-thickness",
+    "type": "Float",
+    "default": "0.5F"
+   },
+   {
+    "key": "auto-align",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "auto-color-distance",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "title-color",
+    "type": "String",
+    "default": "#FFFFFF55"
+   },
+   {
+    "key": "text-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   },
+   {
+    "key": "number-color",
+    "type": "String",
+    "default": "#FF55FF55"
+   },
+   {
+    "key": "background-color",
+    "type": "String",
+    "default": "#6F000000"
+   },
+   {
+    "key": "border-color",
+    "type": "String",
+    "default": "#9F000000"
+   }
+  ]
+ },
+ "hitbox": {
+  "title": "Hitbox",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "max-distance-toggle",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "max-distance",
+    "type": "Integer",
+    "default": "64"
+   },
+   {
+    "key": "hitbox-player-show",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "hitbox-player-line-width",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "hitbox-player-line-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   },
+   {
+    "key": "hitbox-player-show-hittable-color",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hitbox-player-hittable-color",
+    "type": "String",
+    "default": "#FF00FF00"
+   },
+   {
+    "key": "hitbox-player-only-show-hittable",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hitbox-player-show-damaged-color",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hitbox-player-damaged-color",
+    "type": "String",
+    "default": "#FFFF0000"
+   },
+   {
+    "key": "hitbox-player-look-vector",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hitbox-item-show",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "hitbox-item-line-width",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "hitbox-item-line-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   },
+   {
+    "key": "hitbox-item-show-hittable-color",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hitbox-item-hittable-color",
+    "type": "String",
+    "default": "#FF00FF00"
+   },
+   {
+    "key": "hitbox-item-only-show-hittable",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hitbox-item-show-damaged-color",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hitbox-item-damaged-color",
+    "type": "String",
+    "default": "#FFFF0000"
+   },
+   {
+    "key": "hitbox-item-look-vector",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hitbox-exp-orb-show",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "hitbox-exp-orb-line-width",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "hitbox-exp-orb-line-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   },
+   {
+    "key": "hitbox-exp-orb-show-hittable-color",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hitbox-exp-orb-hittable-color",
+    "type": "String",
+    "default": "#FF00FF00"
+   },
+   {
+    "key": "hitbox-exp-orb-only-show-hittable",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hitbox-exp-orb-show-damaged-color",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hitbox-exp-orb-damaged-color",
+    "type": "String",
+    "default": "#FFFF0000"
+   },
+   {
+    "key": "hitbox-exp-orb-look-vector",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hitbox-item-frame-show",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "hitbox-item-frame-line-width",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "hitbox-item-frame-line-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   },
+   {
+    "key": "hitbox-item-frame-show-hittable-color",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hitbox-item-frame-hittable-color",
+    "type": "String",
+    "default": "#FF00FF00"
+   },
+   {
+    "key": "hitbox-item-frame-only-show-hittable",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hitbox-item-frame-show-damaged-color",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hitbox-item-frame-damaged-color",
+    "type": "String",
+    "default": "#FFFF0000"
+   },
+   {
+    "key": "hitbox-item-frame-look-vector",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hitbox-firework-show",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "hitbox-firework-line-width",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "hitbox-firework-line-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   },
+   {
+    "key": "hitbox-firework-show-hittable-color",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hitbox-firework-hittable-color",
+    "type": "String",
+    "default": "#FF00FF00"
+   },
+   {
+    "key": "hitbox-firework-only-show-hittable",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hitbox-firework-show-damaged-color",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hitbox-firework-damaged-color",
+    "type": "String",
+    "default": "#FFFF0000"
+   },
+   {
+    "key": "hitbox-firework-look-vector",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hitbox-wither-skull-show",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "hitbox-wither-skull-line-width",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "hitbox-wither-skull-line-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   },
+   {
+    "key": "hitbox-wither-skull-show-hittable-color",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hitbox-wither-skull-hittable-color",
+    "type": "String",
+    "default": "#FF00FF00"
+   },
+   {
+    "key": "hitbox-wither-skull-only-show-hittable",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hitbox-wither-skull-show-damaged-color",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hitbox-wither-skull-damaged-color",
+    "type": "String",
+    "default": "#FFFF0000"
+   },
+   {
+    "key": "hitbox-wither-skull-look-vector",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hitbox-snowball-show",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "hitbox-snowball-line-width",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "hitbox-snowball-line-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   },
+   {
+    "key": "hitbox-snowball-show-hittable-color",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hitbox-snowball-hittable-color",
+    "type": "String",
+    "default": "#FF00FF00"
+   },
+   {
+    "key": "hitbox-snowball-only-show-hittable",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hitbox-snowball-show-damaged-color",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hitbox-snowball-damaged-color",
+    "type": "String",
+    "default": "#FFFF0000"
+   },
+   {
+    "key": "hitbox-snowball-look-vector",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hitbox-fireball-show",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "hitbox-fireball-line-width",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "hitbox-fireball-line-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   },
+   {
+    "key": "hitbox-fireball-show-hittable-color",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hitbox-fireball-hittable-color",
+    "type": "String",
+    "default": "#FF00FF00"
+   },
+   {
+    "key": "hitbox-fireball-only-show-hittable",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hitbox-fireball-show-damaged-color",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hitbox-fireball-damaged-color",
+    "type": "String",
+    "default": "#FFFF0000"
+   },
+   {
+    "key": "hitbox-fireball-look-vector",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hitbox-arrow-show",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "hitbox-arrow-line-width",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "hitbox-arrow-line-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   },
+   {
+    "key": "hitbox-arrow-show-hittable-color",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hitbox-arrow-hittable-color",
+    "type": "String",
+    "default": "#FF00FF00"
+   },
+   {
+    "key": "hitbox-arrow-only-show-hittable",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hitbox-arrow-show-damaged-color",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hitbox-arrow-damaged-color",
+    "type": "String",
+    "default": "#FFFF0000"
+   },
+   {
+    "key": "hitbox-arrow-look-vector",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hitbox-projectile-show",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "hitbox-projectile-line-width",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "hitbox-projectile-line-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   },
+   {
+    "key": "hitbox-projectile-show-hittable-color",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hitbox-projectile-hittable-color",
+    "type": "String",
+    "default": "#FF00FF00"
+   },
+   {
+    "key": "hitbox-projectile-only-show-hittable",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hitbox-projectile-show-damaged-color",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hitbox-projectile-damaged-color",
+    "type": "String",
+    "default": "#FFFF0000"
+   },
+   {
+    "key": "hitbox-projectile-look-vector",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hitbox-monster-show",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "hitbox-monster-line-width",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "hitbox-monster-line-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   },
+   {
+    "key": "hitbox-monster-show-hittable-color",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hitbox-monster-hittable-color",
+    "type": "String",
+    "default": "#FF00FF00"
+   },
+   {
+    "key": "hitbox-monster-only-show-hittable",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hitbox-monster-show-damaged-color",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hitbox-monster-damaged-color",
+    "type": "String",
+    "default": "#FFFF0000"
+   },
+   {
+    "key": "hitbox-monster-look-vector",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hitbox-passive-show",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "hitbox-passive-line-width",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "hitbox-passive-line-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   },
+   {
+    "key": "hitbox-passive-show-hittable-color",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hitbox-passive-hittable-color",
+    "type": "String",
+    "default": "#FF00FF00"
+   },
+   {
+    "key": "hitbox-passive-only-show-hittable",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hitbox-passive-show-damaged-color",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hitbox-passive-damaged-color",
+    "type": "String",
+    "default": "#FFFF0000"
+   },
+   {
+    "key": "hitbox-passive-look-vector",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hitbox-other-show",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "hitbox-other-line-width",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "hitbox-other-line-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   },
+   {
+    "key": "hitbox-other-show-hittable-color",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hitbox-other-hittable-color",
+    "type": "String",
+    "default": "#FF00FF00"
+   },
+   {
+    "key": "hitbox-other-only-show-hittable",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hitbox-other-show-damaged-color",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hitbox-other-damaged-color",
+    "type": "String",
+    "default": "#FFFF0000"
+   },
+   {
+    "key": "hitbox-other-look-vector",
+    "type": "Boolean",
+    "default": "false"
+   }
+  ]
+ },
+ "hitcolor": {
+  "title": "Hit Color",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hit-armor-color",
+    "type": "String",
+    "default": "#66990000"
+   },
+   {
+    "key": "should-color-armor",
+    "type": "Boolean",
+    "default": "true"
+   }
+  ]
+ },
+ "horsestats": {
+  "title": "Horse Stats",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "text-color",
+    "type": "String",
+    "default": "#FF404040"
+   },
+   {
+    "key": "speed-color",
+    "type": "String",
+    "default": "#FF2D68CF"
+   },
+   {
+    "key": "jump-color",
+    "type": "String",
+    "default": "#FF12AF0D"
+   },
+   {
+    "key": "health-color",
+    "type": "String",
+    "default": "#FFCF2D2D"
+   }
+  ]
+ },
+ "hurtcam": {
+  "title": "Hurt Cam",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "disable-hurt-cam",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hurt-shaking-intensity",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "old-camera-tilt",
+    "type": "Boolean",
+    "default": "false"
+   }
+  ]
+ },
+ "hypixelbedwars": {
+  "title": "Hypixel Bedwars",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "colored-beds",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "enable-practice-color",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "bw-hardcore-hearts",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "bw-hide-food-bar",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "bw-hide-armor-bar",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "custom-trap-alert",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "mute-alert-sound",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "alert-primary-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   },
+   {
+    "key": "alert-sub-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   }
+  ]
+ },
+ "hypixelmod": {
+  "title": "Hypixel Mods",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "remove-guild-on-tab",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "remove-guild-motd",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "short-channel-names",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "auto-friend",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "auto-tip",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "auto-g-g",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "anti-g-g",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "auto-who",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "level-head",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hypixel-autocomplete",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "level-color",
+    "type": "String",
+    "default": "#FFFFFF55"
+   },
+   {
+    "key": "level-head-number-color",
+    "type": "String",
+    "default": "#FF55FFFF"
+   },
+   {
+    "key": "level-above",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "use-bedwars-levels-format",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "hide-private-messages",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hide-team-chat",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hide-party-chat",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hide-guild-chat",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hide-shout",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hide-spectator-chat",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "remove-lobby-statuses",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hide-join-messages",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hide-leave-messages",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hide-soul-well-announcements",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hide-mystery-box-announcements",
+    "type": "Boolean",
+    "default": "false"
+   }
+  ]
+ },
+ "hypixelstats": {
+  "title": "Hypixel Stats",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   }
+  ]
+ },
+ "inventorymod": {
+  "title": "Inventory",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "dont-reset-cursor",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "reset-cursor-timeout",
+    "type": "Float",
+    "default": "0.3F"
+   },
+   {
+    "key": "cursor-reset-chest-screens-only",
+    "type": "Boolean",
+    "default": "true"
+   }
+  ]
+ },
+ "itemcounter": {
+  "title": "Item Counter",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "scale",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "child-scale",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "item-counter-grouped",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "background",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "border",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "background-color",
+    "type": "String",
+    "default": "#6F000000"
+   },
+   {
+    "key": "border-color",
+    "type": "String",
+    "default": "#6F000000"
+   },
+   {
+    "key": "border-thickness",
+    "type": "Float",
+    "default": "0.5F"
+   }
+  ]
+ },
+ "itemcustomizer": {
+  "title": "Item Customizer",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   }
+  ]
+ },
+ "itemphysics": {
+  "title": "Item Physics",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "rotation-speed",
+    "type": "Float",
+    "default": "0.5F"
+   }
+  ]
+ },
+ "itemtracker": {
+  "title": "Item Tracker",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "scale",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "text-shadow",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "skyblock-only",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "popup-duration-sec",
+    "type": "Float",
+    "default": "5.0F"
+   }
+  ]
+ },
+ "keystrokes": {
+  "title": "Key Strokes",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "scale",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "key-strokes-clicks",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "left-c-p-s",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "right-c-p-s",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "use-arrows",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "key-strokes-movement",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "key-strokes-spacebar",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "text-shadow",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "border",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "inner-border",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "animate",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "duration",
+    "type": "Float",
+    "default": "0.5F"
+   },
+   {
+    "key": "animate-color",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "animation-start-color",
+    "type": "String",
+    "default": "#C0FFFFFF"
+   },
+   {
+    "key": "animation-center-color",
+    "type": "String",
+    "default": "#6FFFFFFF"
+   },
+   {
+    "key": "animation-end-color",
+    "type": "String",
+    "default": "#6FFFFFFF"
+   },
+   {
+    "key": "border-thickness",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "box-size",
+    "type": "Float",
+    "default": "18.0F"
+   },
+   {
+    "key": "border-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   },
+   {
+    "key": "text-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   },
+   {
+    "key": "text-pressed-color",
+    "type": "String",
+    "default": "#FF000000"
+   },
+   {
+    "key": "background-color",
+    "type": "String",
+    "default": "#6F000000"
+   },
+   {
+    "key": "background-pressed-color",
+    "type": "String",
+    "default": "#6FFFFFFF"
+   },
+   {
+    "key": "key-fade-delay",
+    "type": "Long",
+    "default": "75L"
+   },
+   {
+    "key": "spacebar-thickness",
+    "type": "Float",
+    "default": "1.0F"
+   }
+  ]
+ },
+ "killsounds": {
+  "title": "Kill Sounds",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   }
+  ]
+ },
+ "knockbacktrainer": {
+  "title": "Knockback Trainer",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "target-ticks",
+    "type": "Integer",
+    "default": "0"
+   },
+   {
+    "key": "window-ticks",
+    "type": "Integer",
+    "default": "5"
+   }
+  ]
+ },
+ "lighting": {
+  "title": "Lighting",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "full-bright",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "brightness-boost",
+    "type": "Float",
+    "default": "1.0F"
+   }
+  ]
+ },
+ "lightoverlay": {
+  "title": "Light Overlay",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "render-range-limit",
+    "type": "Integer",
+    "default": "2"
+   },
+   {
+    "key": "fast-updates",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "culling",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "include-sky-light",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "hide-unspawnable-light",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "custom-light-threshold",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "threshold",
+    "type": "Integer",
+    "default": "15"
+   },
+   {
+    "key": "show-light-value",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "cross-thickness",
+    "type": "Float",
+    "default": "2.0F"
+   },
+   {
+    "key": "text-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   },
+   {
+    "key": "bright-color",
+    "type": "String",
+    "default": "#FF00FF00"
+   },
+   {
+    "key": "dark-color",
+    "type": "String",
+    "default": "#FFFF0000"
+   },
+   {
+    "key": "light-overlay-dynamic-color",
+    "type": "Boolean",
+    "default": "false"
+   }
+  ]
+ },
+ "locatorbar": {
+  "title": "Locator Bar",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hide-locator-bar",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "detached",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "scale",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "use-player-heads",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "player-head-scale",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "player-head-highlight",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "limit-head-range",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "player-head-display-range",
+    "type": "Integer",
+    "default": "100"
+   },
+   {
+    "key": "show-player-name",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "player-name-scale",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "only-show-name-when-looking-near",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "limit-name-range",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "player-name-display-range",
+    "type": "Integer",
+    "default": "100"
+   },
+   {
+    "key": "colored-player-name",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "hide-overlapping-names",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "cut-long-names",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "show-direction",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "use-coordinate-directions",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "show-bar-icons",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "use-xp-bar",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "text-shadow",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "locator-bar-peek",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "only-show-while-peeking",
+    "type": "Boolean",
+    "default": "false"
+   }
+  ]
+ },
+ "markers": {
+  "title": "Markers",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "ding-volume-self",
+    "type": "Float",
+    "default": "0.5F"
+   },
+   {
+    "key": "ding-volume-others",
+    "type": "Float",
+    "default": "0.5F"
+   },
+   {
+    "key": "middle-click-remove",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "chat-notify",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "lunar-notify",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "team-members",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "scoreboard-teams",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "apollo-teams",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "color-teams",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hypixel-party",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "lunar-friends",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "scale",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "visible-duration",
+    "type": "Integer",
+    "default": "20"
+   },
+   {
+    "key": "animate-marker",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "compact-mode",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "text-shadow",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "background",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "background-color",
+    "type": "String",
+    "default": "#40000000"
+   },
+   {
+    "key": "marker-color",
+    "type": "String",
+    "default": "#BEAEE1FC"
+   },
+   {
+    "key": "danger-marker-color",
+    "type": "String",
+    "default": "#BEFF4200"
+   },
+   {
+    "key": "info-marker-color",
+    "type": "String",
+    "default": "#FF349EEB"
+   },
+   {
+    "key": "interest-marker-color",
+    "type": "String",
+    "default": "#FFFFAA00"
+   }
+  ]
+ },
+ "memory": {
+  "title": "Memory Usage",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "scale",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "color-based-on-usage",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "low-mem-color",
+    "type": "String",
+    "default": "#FFFF0000"
+   },
+   {
+    "key": "med-mem-color",
+    "type": "String",
+    "default": "#FFFFFF00"
+   },
+   {
+    "key": "high-mem-color",
+    "type": "String",
+    "default": "#FF00FF00"
+   },
+   {
+    "key": "text-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   },
+   {
+    "key": "text-shadow",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "brackets",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "bracket-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   },
+   {
+    "key": "background",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "static-background-width",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "static-background-height",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "background-width",
+    "type": "Integer",
+    "default": "56"
+   },
+   {
+    "key": "background-height",
+    "type": "Integer",
+    "default": "18"
+   },
+   {
+    "key": "border",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "border-thickness",
+    "type": "Float",
+    "default": "0.5F"
+   },
+   {
+    "key": "border-color",
+    "type": "String",
+    "default": "#9F000000"
+   },
+   {
+    "key": "background-color",
+    "type": "String",
+    "default": "#6F000000"
+   }
+  ]
+ },
+ "menublur": {
+  "title": "Menu Blur",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "blur-strength",
+    "type": "Integer",
+    "default": "4"
+   },
+   {
+    "key": "blur-lunar-toggle",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "blur-lunar-background",
+    "type": "String",
+    "default": "#0"
+   },
+   {
+    "key": "blur-inventory-toggle",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "blur-inventory-background",
+    "type": "String",
+    "default": "#6F000000"
+   },
+   {
+    "key": "blur-pause-toggle",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "blur-pause-background",
+    "type": "String",
+    "default": "#6F000000"
+   }
+  ]
+ },
+ "minimap": {
+  "title": "Minimap",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "scale",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "minimap-save-as-picture-file",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "map-width",
+    "type": "Integer",
+    "default": "8"
+   },
+   {
+    "key": "map-height",
+    "type": "Integer",
+    "default": "8"
+   },
+   {
+    "key": "map-zoom",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "rotate-with-player",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "fit-text-to-width",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "border",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "border-color",
+    "type": "String",
+    "default": "#9F000000"
+   },
+   {
+    "key": "border-thickness",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "compass",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "compass-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   },
+   {
+    "key": "compass-shadow",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "player-marker-color",
+    "type": "String",
+    "default": "#FF0000FF"
+   },
+   {
+    "key": "player-marker-size",
+    "type": "Float",
+    "default": "5.0F"
+   },
+   {
+    "key": "entity-marker-opacity",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "entity-marker-size",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "entity-marker-shadow",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "show-coordinates",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "show-biome",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "preset-biome-color",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "show-clock",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "show-am-pm",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "military-time",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "show-distant-waypoints",
+    "type": "Boolean",
+    "default": "true"
+   }
+  ]
+ },
+ "mobsize": {
+  "title": "Mob Size",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "player-size-skyblock-only",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "player-size",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "other-player-size",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "change-npc-size",
+    "type": "Boolean",
+    "default": "false"
+   }
+  ]
+ },
+ "momentum": {
+  "title": "Momentum",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "scale",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "use-ground-speed",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "use-average-velocity",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "averaging-period",
+    "type": "Integer",
+    "default": "8"
+   },
+   {
+    "key": "text-shadow",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "brackets",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "bracket-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   },
+   {
+    "key": "background",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "static-background-width",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "static-background-height",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "background-width",
+    "type": "Integer",
+    "default": "56"
+   },
+   {
+    "key": "background-height",
+    "type": "Integer",
+    "default": "18"
+   },
+   {
+    "key": "border",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "border-thickness",
+    "type": "Float",
+    "default": "0.5F"
+   },
+   {
+    "key": "border-color",
+    "type": "String",
+    "default": "#9F000000"
+   },
+   {
+    "key": "background-color",
+    "type": "String",
+    "default": "#6F000000"
+   },
+   {
+    "key": "text-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   }
+  ]
+ },
+ "motionblur": {
+  "title": "Motion Blur",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "value",
+    "type": "Integer",
+    "default": "5"
+   }
+  ]
+ },
+ "mumblelink": {
+  "title": "Mumble Link",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   }
+  ]
+ },
+ "nametag": {
+  "title": "Nametags",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "nametag-shadow",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "nametag",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "toggle-nametags",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "hide-nametags-in-f1",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "nametag-background-opacity",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "hide-nametag-f5-passengers",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "replace-own-nametag-color",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "own-nametag-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   }
+  ]
+ },
+ "nickhider": {
+  "title": "Nick Hider",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hide-name",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "hide-real-name",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "hide-others-names",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "custom-suffix",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hide-lobby-i-d",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hide-own-skin",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "use-real-skin",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "hide-others-skin",
+    "type": "Boolean",
+    "default": "false"
+   }
+  ]
+ },
+ "onesevenvisuals": {
+  "title": "1.7 Visuals",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "use-item-while-digging",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "always-swing",
+    "type": "Boolean",
+    "default": "true"
+   }
+  ]
+ },
+ "overlaymod": {
+  "title": "Overlay",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "minimal-view-bobbing",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "no-map-bobbing",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "fire-height",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "fire-block-height",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "shield-height",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "pumpkin-overlay",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "spyglass-overlay",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "frost-overlay",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "fishing-bobber-overlay",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "hide-foliage",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "entity-shadow",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "ground-arrows",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "stuck-arrows",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "hide-skulls",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "clear-glass",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "clear-glass-transparency",
+    "type": "Float",
+    "default": "0.0F"
+   },
+   {
+    "key": "clear-colored-glass",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "clear-glass-outline",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "clear-glass-outline-thickness",
+    "type": "Integer",
+    "default": "1"
+   },
+   {
+    "key": "clear-glass-outline-transparency",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "ore-outlines",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "smart-outline-colors",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "shiny-ore-outlines",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "ore-outline-thickness",
+    "type": "Integer",
+    "default": "1"
+   },
+   {
+    "key": "diamond-ore-outline",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "gold-ore-outline",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "iron-ore-outline",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "lapis-ore-outline",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "redstone-ore-outline",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "emerald-ore-outline",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "coal-ore-outline",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "nether-quartz-ore-outline",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "barrier-outlines",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "barrier-outline-thickness",
+    "type": "Integer",
+    "default": "1"
+   },
+   {
+    "key": "barrier-outline-color",
+    "type": "String",
+    "default": "#BFFF0000"
+   },
+   {
+    "key": "colored-string",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "bold-string",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "string-color",
+    "type": "String",
+    "default": "#FFFF0000"
+   },
+   {
+    "key": "override-xp-orb-color",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "xp-orb-color",
+    "type": "String",
+    "default": "#8080FF20"
+   },
+   {
+    "key": "xp-hotbar-text-color",
+    "type": "String",
+    "default": "#FF80FF20"
+   },
+   {
+    "key": "custom-fishing-line",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "fishing-line-thickness",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "fishing-line-color",
+    "type": "String",
+    "default": "#FF000000"
+   },
+   {
+    "key": "custom-gui-colors",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "container-tint",
+    "type": "String",
+    "default": "#FF4B4B4B"
+   },
+   {
+    "key": "hotbar-tint",
+    "type": "String",
+    "default": "#FF4B4B4B"
+   },
+   {
+    "key": "menu-tint",
+    "type": "String",
+    "default": "#FF4B4B4B"
+   },
+   {
+    "key": "gui-text-color",
+    "type": "String",
+    "default": "#FFD7D7D7"
+   },
+   {
+    "key": "menu-text-color",
+    "type": "String",
+    "default": "#FFD7D7D7"
+   },
+   {
+    "key": "headless-horses",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "headless-l-lamas",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "headless-camels",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "disable-death-animation",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "disable-damage-overlay",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "disable-fire-overlay",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hide-helmet",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hide-chest",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hide-leggings",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hide-boots",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "self-only",
+    "type": "Boolean",
+    "default": "true"
+   }
+  ]
+ },
+ "packdisplay": {
+  "title": "Pack Display",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "scale",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "pack-icon",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "pack-description",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "pack-extension",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "move-title-down",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "ignore-server-pack",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "text-shadow",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "brackets",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "bracket-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   },
+   {
+    "key": "background",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "background-height",
+    "type": "Integer",
+    "default": "24"
+   },
+   {
+    "key": "border",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "border-thickness",
+    "type": "Float",
+    "default": "0.5F"
+   },
+   {
+    "key": "border-color",
+    "type": "String",
+    "default": "#9F000000"
+   },
+   {
+    "key": "background-color",
+    "type": "String",
+    "default": "#6F000000"
+   },
+   {
+    "key": "text-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   },
+   {
+    "key": "description-replacement-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   },
+   {
+    "key": "keep-bold",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "keep-italic",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "keep-underline",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "keep-strikethrough",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "keep-obfuscated",
+    "type": "Boolean",
+    "default": "true"
+   }
+  ]
+ },
+ "packorganizer": {
+  "title": "Pack Organizer",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "show-incompatible",
+    "type": "Boolean",
+    "default": "true"
+   }
+  ]
+ },
+ "particlechanger": {
+  "title": "Particle Changer",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "always-enchant-strikes",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hide-first-person-particles",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hide-block-break-particles",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hide-all-particles",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "scale",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "particle-multiplier",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "hide-particle",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "overlay-color",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   }
+  ]
+ },
+ "ping": {
+  "title": "Ping",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "update-interval-sec",
+    "type": "Integer",
+    "default": "5"
+   },
+   {
+    "key": "average-samples",
+    "type": "Integer",
+    "default": "3"
+   },
+   {
+    "key": "ping-spike-detection",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "medium-spike-threshold",
+    "type": "Integer",
+    "default": "20"
+   },
+   {
+    "key": "medium-spike-color",
+    "type": "String",
+    "default": "#FFFF9100"
+   },
+   {
+    "key": "large-spike-threshold",
+    "type": "Integer",
+    "default": "50"
+   },
+   {
+    "key": "large-spike-color",
+    "type": "String",
+    "default": "#FFFF0000"
+   },
+   {
+    "key": "ping-show-ms",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "show-ping-prefix",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "ping-prefix-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   },
+   {
+    "key": "dynamic-ping-color",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "ping-number-color",
+    "type": "String",
+    "default": "#FFFFFF55"
+   },
+   {
+    "key": "low-ping-number-color",
+    "type": "String",
+    "default": "#FF55FF55"
+   },
+   {
+    "key": "medium-ping-number-color",
+    "type": "String",
+    "default": "#FFFFFF55"
+   },
+   {
+    "key": "high-ping-number-color",
+    "type": "String",
+    "default": "#FFFF5555"
+   },
+   {
+    "key": "extreme-ping-number-color",
+    "type": "String",
+    "default": "#FFAA0000"
+   }
+  ]
+ },
+ "playtime": {
+  "title": "Playtime",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "scale",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "text-shadow",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "brackets",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "bracket-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   },
+   {
+    "key": "background",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "static-background-width",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "static-background-height",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "background-width",
+    "type": "Integer",
+    "default": "80"
+   },
+   {
+    "key": "background-height",
+    "type": "Integer",
+    "default": "18"
+   },
+   {
+    "key": "border",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "border-thickness",
+    "type": "Float",
+    "default": "0.5F"
+   },
+   {
+    "key": "border-color",
+    "type": "String",
+    "default": "#9F000000"
+   },
+   {
+    "key": "background-color",
+    "type": "String",
+    "default": "#6F000000"
+   },
+   {
+    "key": "text-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   }
+  ]
+ },
+ "potioncounter": {
+  "title": "Potion Counter",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "scale",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "text-shadow",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "brackets",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "bracket-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   },
+   {
+    "key": "background",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "static-background-width",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "static-background-height",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "background-width",
+    "type": "Integer",
+    "default": "56"
+   },
+   {
+    "key": "background-height",
+    "type": "Integer",
+    "default": "18"
+   },
+   {
+    "key": "border",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "border-thickness",
+    "type": "Float",
+    "default": "0.5F"
+   },
+   {
+    "key": "border-color",
+    "type": "String",
+    "default": "#9F000000"
+   },
+   {
+    "key": "background-color",
+    "type": "String",
+    "default": "#6F000000"
+   },
+   {
+    "key": "text-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   }
+  ]
+ },
+ "potioneffects": {
+  "title": "Potion Effects",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "hide-ambient-duration",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "vanilla-group-effects",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "vanilla-mode-horizontal",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "vanilla-mode-tiles-per-line",
+    "type": "Integer",
+    "default": "10"
+   },
+   {
+    "key": "vanilla-spacing",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "minimal-mode-horizontal",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "minimal-mode-tiles-per-line",
+    "type": "Integer",
+    "default": "4"
+   },
+   {
+    "key": "effect-name",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "effect-duration",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "effect-amplifier",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "formatted-durations",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "uppercase-potion-names",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "reversed-text",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "show-while-typing",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "potion-blink",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "potion-blink-icon",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "blink-duration",
+    "type": "Integer",
+    "default": "10"
+   },
+   {
+    "key": "vanilla-blink-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   },
+   {
+    "key": "show-in-inventory",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "hide-modern-icons",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "hide-potion-status",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "effect-bars",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "effect-bar-vanilla-hud",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "effect-bar-inventory",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "effect-bar-lunar-hud",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "effect-bar-hide-ambient",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "effect-bar-gradient",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "effect-bar-custom-color",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "effect-bar-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   },
+   {
+    "key": "background",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "background-color",
+    "type": "String",
+    "default": "#6F000000"
+   },
+   {
+    "key": "border",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "border-thickness",
+    "type": "Float",
+    "default": "0.5F"
+   },
+   {
+    "key": "border-color",
+    "type": "String",
+    "default": "#9F000000"
+   },
+   {
+    "key": "text-shadow",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "color-name-based-on-effect",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "color-info-based-on-effect",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "show-effect-background",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "text-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   },
+   {
+    "key": "info-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   },
+   {
+    "key": "vanilla-icon-scale",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "vanilla-text-scale",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "scale",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "lock-to-vanilla-position",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "use-minecraft-g-u-i-scale",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "exclude-perm",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "exclude-absorption",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "exclude-blindness",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "exclude-fire-res",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "exclude-haste",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "exclude-health-boost",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "exclude-hunger",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "exclude-instant-damage",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "exclude-instant-health",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "exclude-invis",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "exclude-jump-boost",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "exclude-mining-fatigue",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "exclude-nausea",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "exclude-night-vision",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "exclude-poison",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "exclude-regen",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "exclude-resistance",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "exclude-saturation",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "exclude-slowness",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "exclude-speed",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "exclude-strength",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "exclude-water-breathing",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "exclude-weakness",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "exclude-wither",
+    "type": "Boolean",
+    "default": "false"
+   }
+  ]
+ },
+ "pvpinfo": {
+  "title": "PvP Info",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "reset-on-world-change",
+    "type": "Boolean",
+    "default": "false"
+   }
+  ]
+ },
+ "quickplay": {
+  "title": "Hypixel Quickplay",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   }
+  ]
+ },
+ "radio": {
+  "title": "Radio",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "scale",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "volume",
+    "type": "Integer",
+    "default": "50"
+   },
+   {
+    "key": "mute-radio",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "show-cover-art",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "show-progress",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "song-scroll-animation",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "show-when-nothing-playing",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "bold-arist-name",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "bold-song-name",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "show-duration",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "show-play-button",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "background",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "static-background-width",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "static-background-height",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "background-width",
+    "type": "Integer",
+    "default": "140"
+   },
+   {
+    "key": "background-height",
+    "type": "Integer",
+    "default": "24"
+   },
+   {
+    "key": "border",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "border-thickness",
+    "type": "Float",
+    "default": "0.5F"
+   },
+   {
+    "key": "border-color",
+    "type": "String",
+    "default": "#9F000000"
+   },
+   {
+    "key": "background-color",
+    "type": "String",
+    "default": "#6F000000"
+   },
+   {
+    "key": "song-name-text-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   },
+   {
+    "key": "artist-name-text-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   },
+   {
+    "key": "radio-progress-bar-color",
+    "type": "String",
+    "default": "#FF4F94FC"
+   }
+  ]
+ },
+ "reachdisplay": {
+  "title": "Reach Display",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "scale",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "reverse-order",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hide-zero",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "highlight-attackable-players",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "highlight-color",
+    "type": "String",
+    "default": "#4D00FF00"
+   },
+   {
+    "key": "text-shadow",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "brackets",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "bracket-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   },
+   {
+    "key": "background",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "static-background-width",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "static-background-height",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "background-width",
+    "type": "Integer",
+    "default": "65"
+   },
+   {
+    "key": "background-height",
+    "type": "Integer",
+    "default": "18"
+   },
+   {
+    "key": "border",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "border-thickness",
+    "type": "Float",
+    "default": "0.5F"
+   },
+   {
+    "key": "border-color",
+    "type": "String",
+    "default": "#9F000000"
+   },
+   {
+    "key": "background-color",
+    "type": "String",
+    "default": "#6F000000"
+   },
+   {
+    "key": "text-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   }
+  ]
+ },
+ "replaymod": {
+  "title": "ReplayMod",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "indicator",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "auto-post-process",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "show-server-ip",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "auto-sync",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "timeline-length",
+    "type": "Integer",
+    "default": "1800"
+   },
+   {
+    "key": "ask-for-open-eye",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "skip-post-render-gui",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "skip-post-screenshot-gui",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "path-preview",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "lunar-u-i",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "notifications",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "record-singleplayer",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "record-server",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "auto-start-recording",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "rename-dialog",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "show-chat",
+    "type": "Boolean",
+    "default": "true"
+   }
+  ]
+ },
+ "rewind": {
+  "title": "Rewind",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "true"
+   }
+  ]
+ },
+ "saturation": {
+  "title": "Saturation",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "show-saturation-overlay",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "show-held-item-hunger",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "show-held-item-saturation",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "show-appleskin-tooltip",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "use-inverse-color",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "saturation-color",
+    "type": "String",
+    "default": "#FFFFC600"
+   }
+  ]
+ },
+ "scoreboard": {
+  "title": "Scoreboard",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "scale",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "numbers",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hide-scoreboard",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "text-shadow",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "border-thickness",
+    "type": "Float",
+    "default": "0.5F"
+   },
+   {
+    "key": "border",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "lock-to-vanilla-position",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "display-toggle-message",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "background-color",
+    "type": "String",
+    "default": "#50000000"
+   },
+   {
+    "key": "header-color",
+    "type": "String",
+    "default": "#50000000"
+   },
+   {
+    "key": "border-color",
+    "type": "String",
+    "default": "#9F000000"
+   }
+  ]
+ },
+ "screenshot": {
+  "title": "Screenshot Uploader",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "copy-automatically",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "upload-option",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "tweet-option",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "copy-option",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "delete-option",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "world-details",
+    "type": "Boolean",
+    "default": "true"
+   }
+  ]
+ },
+ "scrollabletooltips": {
+  "title": "Scrollable Tooltips",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "start-at-top",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "vertical-keybind",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "tooltip-scale",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "tooltip-free-scroll",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "line-shift-mode",
+    "type": "Boolean",
+    "default": "false"
+   }
+  ]
+ },
+ "serveraddress": {
+  "title": "Server Address",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "scale",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "server-icon",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "text-shadow",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "brackets",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "bracket-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   },
+   {
+    "key": "background",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "static-background-width",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "static-background-height",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "background-width",
+    "type": "Integer",
+    "default": "56"
+   },
+   {
+    "key": "background-height",
+    "type": "Integer",
+    "default": "18"
+   },
+   {
+    "key": "border",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "border-thickness",
+    "type": "Float",
+    "default": "0.5F"
+   },
+   {
+    "key": "border-color",
+    "type": "String",
+    "default": "#9F000000"
+   },
+   {
+    "key": "background-color",
+    "type": "String",
+    "default": "#6F000000"
+   },
+   {
+    "key": "text-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   }
+  ]
+ },
+ "shields": {
+  "title": "Shields",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "enable-shield-colors",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "shield-active-color",
+    "type": "String",
+    "default": "#FF00FF00"
+   },
+   {
+    "key": "shield-inactive-color",
+    "type": "String",
+    "default": "#FFFF0000"
+   },
+   {
+    "key": "animate-color-transition",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "shield-inactive-sound",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "shield-use-sound",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "ignore5-ticks",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "better-blocking",
+    "type": "Boolean",
+    "default": "true"
+   }
+  ]
+ },
+ "shinypots": {
+  "title": "Shiny Pots",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "colored-potions",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "render-glint-behind-potion",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "render-entire-slot",
+    "type": "Boolean",
+    "default": "false"
+   }
+  ]
+ },
+ "shulkerpreview": {
+  "title": "Shulker Preview",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "always-preview",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "colored-shulker-preview",
+    "type": "Boolean",
+    "default": "true"
+   }
+  ]
+ },
+ "skyblock": {
+  "title": "Hypixel Skyblock",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "skyblock-alert-scale",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "middle-click-armor-fix",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "skyblock-autocomplete-warps",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "skyblock-hide-hearts",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "skyblock-hide-absorb",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "only-movers-on-skyblock",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "skyblock-subject-color",
+    "type": "String",
+    "default": "#FFFFAA00"
+   },
+   {
+    "key": "skyblock-separator-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   },
+   {
+    "key": "skyblock-value-color",
+    "type": "String",
+    "default": "#FFAAAAAA"
+   },
+   {
+    "key": "fix-lava-bobber",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "skyblock-use-tick-timers",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "skyblock-line-thickness",
+    "type": "Float",
+    "default": "4.0F"
+   }
+  ]
+ },
+ "snaplook": {
+  "title": "Snaplook",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "smooth-camera",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "snaplook-toggle-mode",
+    "type": "Boolean",
+    "default": "false"
+   }
+  ]
+ },
+ "soundchanger": {
+  "title": "Better Sounds",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   }
+  ]
+ },
+ "stopwatch": {
+  "title": "Stopwatch",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   }
+  ]
+ },
+ "tab": {
+  "title": "Tab Editor",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "toggle-key-tab",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "disable-header",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "display-player-head",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "disable-footer",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hide-n-p-c",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "show-lunar-icons-on-right",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "header-color",
+    "type": "String",
+    "default": "#80000000"
+   },
+   {
+    "key": "footer-color",
+    "type": "String",
+    "default": "#80000000"
+   },
+   {
+    "key": "background-color",
+    "type": "String",
+    "default": "#80000000"
+   },
+   {
+    "key": "ping-row",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "rows-color",
+    "type": "String",
+    "default": "#20000000"
+   },
+   {
+    "key": "highlight-own-name",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "name-color",
+    "type": "String",
+    "default": "#FFFF0000"
+   },
+   {
+    "key": "name-shadow",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "move-self-to-top",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hide-ping",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "hide-ping-if-over500",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "display-ping-as-number",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "ping-number-shadow",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "dynamic-ping-color",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "low-ping-number-color",
+    "type": "String",
+    "default": "#FF55FF55"
+   },
+   {
+    "key": "medium-ping-number-color",
+    "type": "String",
+    "default": "#FFFFFF55"
+   },
+   {
+    "key": "high-ping-number-color",
+    "type": "String",
+    "default": "#FFFF5555"
+   },
+   {
+    "key": "extreme-ping-number-color",
+    "type": "String",
+    "default": "#FFAA0000"
+   },
+   {
+    "key": "ping-number-color",
+    "type": "String",
+    "default": "#FFFFFF55"
+   }
+  ]
+ },
+ "teamview": {
+  "title": "Team View",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "apollo-teams",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "teamview-hypixel",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "hypixel-team-color",
+    "type": "String",
+    "default": "#FF2BFF41"
+   },
+   {
+    "key": "hypixel-party-color",
+    "type": "String",
+    "default": "#FFF6C634"
+   }
+  ]
+ },
+ "tiertagger": {
+  "title": "Tier Tagger",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "switch-order",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "combine-separate-nametags",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "color-h-t1",
+    "type": "String",
+    "default": "#FFFFCF4A"
+   },
+   {
+    "key": "color-m-t1",
+    "type": "String",
+    "default": "#FFEAC14F"
+   },
+   {
+    "key": "color-l-t1",
+    "type": "String",
+    "default": "#FFD5B355"
+   },
+   {
+    "key": "color-h-t2",
+    "type": "String",
+    "default": "#FFA4B3C7"
+   },
+   {
+    "key": "color-m-t2",
+    "type": "String",
+    "default": "#FF96A0AE"
+   },
+   {
+    "key": "color-l-t2",
+    "type": "String",
+    "default": "#FF888D95"
+   },
+   {
+    "key": "color-h-t3",
+    "type": "String",
+    "default": "#FFDD8849"
+   },
+   {
+    "key": "color-m-t3",
+    "type": "String",
+    "default": "#FFC8783C"
+   },
+   {
+    "key": "color-l-t3",
+    "type": "String",
+    "default": "#FFB36830"
+   },
+   {
+    "key": "color-h-t4",
+    "type": "String",
+    "default": "#FF655B79"
+   },
+   {
+    "key": "color-m-t4",
+    "type": "String",
+    "default": "#FF655B79"
+   },
+   {
+    "key": "color-l-t4",
+    "type": "String",
+    "default": "#FF655B79"
+   },
+   {
+    "key": "color-h-t5",
+    "type": "String",
+    "default": "#FF655B79"
+   },
+   {
+    "key": "color-m-t5",
+    "type": "String",
+    "default": "#FF655B79"
+   },
+   {
+    "key": "color-l-t5",
+    "type": "String",
+    "default": "#FF655B79"
+   }
+  ]
+ },
+ "timechanger": {
+  "title": "Time Changer",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "time-changer-time",
+    "type": "Integer",
+    "default": "12000"
+   },
+   {
+    "key": "horizon-y-level",
+    "type": "Integer",
+    "default": "63"
+   },
+   {
+    "key": "use-real-time",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "time-passage",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "speed",
+    "type": "Integer",
+    "default": "1"
+   }
+  ]
+ },
+ "titles": {
+  "title": "Titles",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "scale",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "show-in-hud-editor",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "title-color",
+    "type": "String",
+    "default": "#FFFF5555"
+   },
+   {
+    "key": "subtitle-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   },
+   {
+    "key": "keep-title-centered",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "show-title",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "show-subtitle",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "lock-to-vanilla-position",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "use-minecraft-g-u-i-scale",
+    "type": "Boolean",
+    "default": "true"
+   }
+  ]
+ },
+ "tntcountdown": {
+  "title": "TNT Countdown",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "adjust-fuse-time",
+    "type": "Integer",
+    "default": "0"
+   },
+   {
+    "key": "background",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "text-shadow",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "static-countdown-color",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "color",
+    "type": "String",
+    "default": "#FF00FF00"
+   },
+   {
+    "key": "prefix-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   }
+  ]
+ },
+ "togglesneak": {
+  "title": "Toggle Sneak/Sprint",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "toggle-sprint",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "always-sprint",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "sprint-keybind-override",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "toggle-sneak",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "sneak-keybind-override",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "toggle-sneak-container",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "double-tap",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "fly-boost",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "fly-boost-amount",
+    "type": "Integer",
+    "default": "4"
+   },
+   {
+    "key": "restrict-fly-boost",
+    "type": "Boolean",
+    "default": "true"
+   }
+  ]
+ },
+ "totemcounter": {
+  "title": "Totem Counter",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "show-for-self",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "show-tab-list",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "flip",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "count-color",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "show-nametag",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "show-prefix",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "separate-nametag",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "render-first",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "prefix-color",
+    "type": "String",
+    "default": "#FFFFFF55"
+   }
+  ]
+ },
+ "viewangles": {
+  "title": "View Angles",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "scale",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "decimal-places",
+    "type": "Integer",
+    "default": "2"
+   },
+   {
+    "key": "show-yaw",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "show-pitch",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "optimal-pitch-indicator",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "ascend-target",
+    "type": "Float",
+    "default": "-40.0F"
+   },
+   {
+    "key": "descend-target",
+    "type": "Float",
+    "default": "40.0F"
+   },
+   {
+    "key": "show-speed",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "show-altitude",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "show-in-first-person",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "show-in-third-person",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "show-while-elytra-flying-only",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "reverse-order",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "text-shadow",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "brackets",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "bracket-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   },
+   {
+    "key": "background",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "static-background-width",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "static-background-height",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "background-width",
+    "type": "Integer",
+    "default": "80"
+   },
+   {
+    "key": "background-height",
+    "type": "Integer",
+    "default": "30"
+   },
+   {
+    "key": "border",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "border-thickness",
+    "type": "Float",
+    "default": "0.5F"
+   },
+   {
+    "key": "border-color",
+    "type": "String",
+    "default": "#9F000000"
+   },
+   {
+    "key": "background-color",
+    "type": "String",
+    "default": "#6F000000"
+   },
+   {
+    "key": "label-color",
+    "type": "String",
+    "default": "#FFFFAA00"
+   },
+   {
+    "key": "value-color",
+    "type": "String",
+    "default": "#FFAAAAAA"
+   },
+   {
+    "key": "text-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   }
+  ]
+ },
+ "waila": {
+  "title": "WAILA",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "scale",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "always-show",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "show-entities",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "show-cosmetics",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "show-sprays",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "show-companions",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "text-shadow",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "background",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "border",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "border-thickness",
+    "type": "Float",
+    "default": "0.5F"
+   },
+   {
+    "key": "show-block-coords",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "block-coords-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   },
+   {
+    "key": "show-correct-tool",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "correct-tool-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   },
+   {
+    "key": "show-break-time",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "break-time-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   },
+   {
+    "key": "show-light-level",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "light-level-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   },
+   {
+    "key": "text-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   },
+   {
+    "key": "background-color",
+    "type": "String",
+    "default": "#80000000"
+   },
+   {
+    "key": "border-color",
+    "type": "String",
+    "default": "#9F000000"
+   },
+   {
+    "key": "vertical-spacing",
+    "type": "Integer",
+    "default": "3"
+   },
+   {
+    "key": "horizontal-spacing",
+    "type": "Integer",
+    "default": "3"
+   }
+  ]
+ },
+ "waypoints": {
+  "title": "Waypoints",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "add-waypoints-from-chat",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "confirm-delete",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "death-waypoint",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "limit-death-waypoints",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "max-death-waypoints",
+    "type": "Integer",
+    "default": "3"
+   },
+   {
+    "key": "waypoint-beams",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "box-border",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "text-shadow",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "box-padding",
+    "type": "Float",
+    "default": "4.0F"
+   },
+   {
+    "key": "show-icons",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "label-scale",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "icon-scale",
+    "type": "Float",
+    "default": "1.5F"
+   },
+   {
+    "key": "highlight-waypoint-block",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "highlight-waypoint-block-line-width",
+    "type": "Float",
+    "default": "4.0F"
+   },
+   {
+    "key": "waypoint-show-distance",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "only-show-when-looking-near",
+    "type": "Boolean",
+    "default": "false"
+   }
+  ]
+ },
+ "weatherchanger": {
+  "title": "Weather Changer",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "rain-strength",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "rain-color",
+    "type": "String",
+    "default": "#FFFFFFFF"
+   },
+   {
+    "key": "thunder-storm",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "play-thunder-sound",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "lightning-freq",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "lightning-radius-x-z",
+    "type": "Float",
+    "default": "128.0F"
+   },
+   {
+    "key": "lightning-offset-y",
+    "type": "Float",
+    "default": "0.0F"
+   }
+  ]
+ },
+ "worldeditcui": {
+  "title": "WorldEdit CUI",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "position-one-color",
+    "type": "String",
+    "default": "#FF0000FF"
+   },
+   {
+    "key": "position-two-color",
+    "type": "String",
+    "default": "#FFFF0000"
+   },
+   {
+    "key": "outline-color",
+    "type": "String",
+    "default": "#FF00FF00"
+   }
+  ]
+ },
+ "zoom": {
+  "title": "Zoom",
+  "options": [
+   {
+    "key": "enabled",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "toggle-key-zoom",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "smooth-camera",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "smooth-zoom",
+    "type": "Boolean",
+    "default": "true"
+   },
+   {
+    "key": "variable-zoom",
+    "type": "Boolean",
+    "default": "false"
+   },
+   {
+    "key": "zoom-scroll-speed",
+    "type": "Float",
+    "default": "1.0F"
+   },
+   {
+    "key": "zoom-divisor",
+    "type": "Integer",
+    "default": "4"
+   },
+   {
+    "key": "camera-sensitivity",
+    "type": "Float",
+    "default": "1.0F"
+   }
+  ]
+ }
+}

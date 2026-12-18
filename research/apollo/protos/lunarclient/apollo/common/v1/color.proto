@@ -1,0 +1,13 @@
+syntax = "proto3";
+
+package lunarclient.apollo.common.v1;
+
+// A RGB color.
+//
+// We use this instead of the ProtoBuf Color class to avoid the sheer
+// size of the additional types included with the Google WKT package.
+message Color {
+  // The color, encoded as a RGB Integer. For example, 0xFFAABB represents
+  // R = 0xFF, G = 0xAA, and B = 0xBB.
+  int32 color = 1;
+}

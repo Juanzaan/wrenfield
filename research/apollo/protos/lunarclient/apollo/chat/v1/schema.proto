@@ -1,0 +1,156 @@
+syntax = "proto3";
+
+package lunarclient.apollo.chat.v1;
+
+import "google/protobuf/duration.proto";
+import "lunarclient/apollo/button/v1/button.proto";
+import "lunarclient/apollo/common/v1/color.proto";
+import "lunarclient/apollo/common/v1/pattern.proto";
+
+// Replaces a displayed message with the same message_id.
+// Chat tab messages share these ids, and -1 must not be used, because the client uses it internally.
+message DisplayLiveChatMessageMessage {
+  int32 message_id = 1;
+  string adventure_json_lines = 2;
+  // Adds the message straight to the chat tab with this id, without matching it against the tabs' patterns.
+  // The message then never shows in the "All" tab.
+  // When the tab doesn't exist or the player turned chat tabs off, the message shows in the "All" tab instead.
+  string tab_id = 3;
+}
+
+message RemoveLiveChatMessageMessage {
+  int32 message_id = 1;
+}
+
+message ChatButton {
+  lunarclient.apollo.button.v1.Button button = 1;
+}
+
+message DisplayChatButtonsMessage {
+  repeated ChatButton chat_buttons = 1;
+}
+
+message RemoveChatButtonMessage {
+  string id = 1;
+}
+
+message ResetChatButtonsMessage {
+  // nothing
+}
+
+message UpdateChatButtonMessage {
+  string id = 1;
+  lunarclient.apollo.button.v1.ButtonUpdate update = 2;
+}
+
+// The client keeps at most 16 server tabs, and ignores the tabs after that.
+message ChatTab {
+  // "all" is reserved for the "All" tab, so the client ignores a tab with that id.
+  string id = 1;
+  // The client ignores the scale, because the tabs have the height of a chat line.
+  // It keeps the first 32 visible characters of the text, and formatting codes don't count.
+  lunarclient.apollo.button.v1.ButtonContent display_name = 2;
+  // Matched against the plain text of each chat message without formatting codes.
+  // A message that one of them matches goes into the tab, and also stays in the "All" tab unless hide_from_all is set.
+  // The client uses at most 16 patterns of at most 256 characters, and ignores empty ones.
+  repeated lunarclient.apollo.common.v1.TextPattern patterns = 3;
+  // Put in front of every message that the player sends while the tab is open, empty to send them unchanged.
+  // For example, with "/tc ", typing "hi" in the tab sends "/tc hi".
+  // It only changes what the player sends, the patterns decide which messages go into the tab.
+  // A prefix that starts with "/" is a command, so the client puts a space after it when it doesn't end with one.
+  // Other prefixes like "!" are put right in front of the message.
+  string input_prefix = 4;
+  // Shows the tab's messages only in the tab, not in the "All" tab.
+  bool hide_from_all = 5;
+  lunarclient.apollo.button.v1.ButtonTooltip tooltip = 6;
+  // Without it, the tab has the background of the chat input field.
+  lunarclient.apollo.common.v1.Color background_color = 7;
+}
+
+// Changes the display name or the tooltip of a displayed tab.
+// Sending the tab again changes it too, but that scrolls the player's chat back down.
+message UpdateChatTabMessage {
+  string id = 1;
+  lunarclient.apollo.button.v1.ButtonUpdate update = 2;
+}
+
+message DisplayChatTabsMessage {
+  repeated ChatTab chat_tabs = 1;
+}
+
+message RemoveChatTabMessage {
+  string id = 1;
+}
+
+message ResetChatTabsMessage {
+  // nothing
+}
+
+message ChatPopupOption {
+  string id = 1;
+  // The client keeps the first 64 visible characters, and formatting codes don't count.
+  string label_adventure_json_lines = 2;
+
+  // Runs when the player picks the option.
+  // The client asks the player before it runs a command or opens a URL, like it does for buttons,
+  // and only sends STATUS_PICKED once the command runs or the URL opens.
+  oneof on_click {
+    string run_command = 3;
+    string open_url = 4;
+    lunarclient.apollo.button.v1.ButtonClientAction client_action = 5;
+    lunarclient.apollo.button.v1.SelectChatTabAction select_chat_tab = 6;
+  }
+}
+
+message ChatPopup {
+  // Use a new id for every request, because a response to an earlier popup with the same id is taken as a response
+  // to the newer one.
+  string id = 1;
+  // The client keeps the first 128 visible characters of the title and 512 of the description,
+  // and formatting codes don't count.
+  string title_adventure_json_lines = 2;
+  string description_adventure_json_lines = 3;
+  // Usually the time until the request that the popup asks about expires.
+  // Without it, the popup stays until the player closes it or the server removes it.
+  google.protobuf.Duration display_time = 4;
+  // At most 3, the client draws them as buttons in this order.
+  repeated ChatPopupOption options = 5;
+}
+
+// Replaces a displayed popup with the same id.
+message DisplayChatPopupMessage {
+  ChatPopup chat_popup = 1;
+}
+
+message RemoveChatPopupMessage {
+  string id = 1;
+}
+
+message ResetChatPopupsMessage {
+  // nothing
+}
+
+// Sent by the client when a popup closes, except when the server removes it.
+// Nothing is sent for the popups that are still displayed when the player disconnects.
+message ChatPopupResponseMessage {
+  enum Status {
+    STATUS_UNSPECIFIED = 0;
+    // The player picked the option with the option_id.
+    // A run_command or open_url option is only picked once its command runs or its URL opens, after the player
+    // confirms it, while a client_action or select_chat_tab option is picked right away, even when it has nothing to do.
+    // Sending a run_command from chat also picks it, in every popup with an option that has that command.
+    STATUS_PICKED = 1;
+    // The player closed the popup without picking an option, or picked an option whose action didn't happen,
+    // because they cancelled its prompt or its URL couldn't open.
+    STATUS_DISMISSED = 2;
+    // The display_time ran out.
+    STATUS_EXPIRED = 3;
+    // The client threw the popup away without showing it, because it had too many popups, its own ones included.
+    STATUS_DROPPED = 4;
+  }
+
+  string popup_id = 1;
+  // Empty unless the status is STATUS_PICKED.
+  string option_id = 2;
+  Status status = 3;
+}

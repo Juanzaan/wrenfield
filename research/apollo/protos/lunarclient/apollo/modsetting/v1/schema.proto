@@ -1,0 +1,64 @@
+syntax = "proto3";
+
+package lunarclient.apollo.modsetting.v1;
+
+import "google/protobuf/struct.proto";
+
+message InstalledModsRequest {
+  bytes request_id = 1;
+}
+
+message InstalledModsResponse {
+  bytes request_id = 1;
+  int32 page = 2;
+  int32 total_pages = 3;
+  repeated ModGroup mod_groups = 4;
+}
+
+message ModStatusRequest {
+  bytes request_id = 1;
+}
+
+message ModStatusResponse {
+  bytes request_id = 1;
+  int32 page = 2;
+  int32 total_pages = 3;
+  repeated ModOptionStatus mod_options = 4;
+}
+
+message ModOptionStatus {
+  // Option key (ex: `waypoints.enabled`), same as ConfigurableSettings properties
+  string key = 1;
+
+  // Current value of the option
+  google.protobuf.Value value = 2;
+}
+
+message ModGroup {
+  Type type = 1;
+  repeated Mod mods = 2;
+
+  enum Type {
+    TYPE_UNSPECIFIED = 0;
+
+    // Internal (shipped in Lunar) Fabric-based mod
+    TYPE_FABRIC_INTERNAL = 1;
+
+    // External (loaded from mods folder) Fabric-based mod
+    TYPE_FABRIC_EXTERNAL = 2;
+
+    // Internal (shipped in Lunar) Forge-based mod
+    TYPE_FORGE_INTERNAL = 3;
+
+    // External (loaded from mods folder) Forge-based mod
+    TYPE_FORGE_EXTERNAL = 4;
+  }
+}
+
+message Mod {
+  // ID (ex: `sodium`) of this mod. Exact meaning varies based on the loader
+  string id = 1;
+
+  // Version (ex: `1.2.21`) of this mod.
+  string version = 2;
+}

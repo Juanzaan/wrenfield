@@ -1,0 +1,8351 @@
+[
+ {
+  "file": "lunarclient/apollo/beam/v1/schema.proto",
+  "package": "lunarclient.apollo.beam.v1",
+  "full_name": "lunarclient.apollo.beam.v1.DisplayBeaconBeamMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "id",
+    "json_name": "id",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "color",
+    "json_name": "color",
+    "number": 2,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Color",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "location",
+    "json_name": "location",
+    "number": 3,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.BlockLocation",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/beam/v1/schema.proto",
+  "package": "lunarclient.apollo.beam.v1",
+  "full_name": "lunarclient.apollo.beam.v1.RemoveBeaconBeamMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "id",
+    "json_name": "id",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/beam/v1/schema.proto",
+  "package": "lunarclient.apollo.beam.v1",
+  "full_name": "lunarclient.apollo.beam.v1.ResetBeaconBeamsMessage",
+  "kind": "message",
+  "fields": [],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/border/v1/schema.proto",
+  "package": "lunarclient.apollo.border.v1",
+  "full_name": "lunarclient.apollo.border.v1.DisplayBorderMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "id",
+    "json_name": "id",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "world",
+    "json_name": "world",
+    "number": 2,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "cancel_entry",
+    "json_name": "cancelEntry",
+    "number": 3,
+    "label": "optional",
+    "type": "bool",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "cancel_exit",
+    "json_name": "cancelExit",
+    "number": 4,
+    "label": "optional",
+    "type": "bool",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "can_shrink_or_expand",
+    "json_name": "canShrinkOrExpand",
+    "number": 5,
+    "label": "optional",
+    "type": "bool",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "color",
+    "json_name": "color",
+    "number": 6,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Color",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "bounds",
+    "json_name": "bounds",
+    "number": 7,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Cuboid2D",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "duration_ticks",
+    "json_name": "durationTicks",
+    "number": 8,
+    "label": "optional",
+    "type": "int32",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/border/v1/schema.proto",
+  "package": "lunarclient.apollo.border.v1",
+  "full_name": "lunarclient.apollo.border.v1.RemoveBorderMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "id",
+    "json_name": "id",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/border/v1/schema.proto",
+  "package": "lunarclient.apollo.border.v1",
+  "full_name": "lunarclient.apollo.border.v1.ResetBordersMessage",
+  "kind": "message",
+  "fields": [],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/button/v1/button.proto",
+  "package": "lunarclient.apollo.button.v1",
+  "full_name": "lunarclient.apollo.button.v1.ButtonShape",
+  "kind": "enum",
+  "values": [
+   {
+    "name": "BUTTON_SHAPE_UNSPECIFIED",
+    "number": 0
+   },
+   {
+    "name": "BUTTON_SHAPE_ROUNDED_SQUARE",
+    "number": 1
+   },
+   {
+    "name": "BUTTON_SHAPE_CIRCLE",
+    "number": 2
+   }
+  ]
+ },
+ {
+  "file": "lunarclient/apollo/button/v1/button.proto",
+  "package": "lunarclient.apollo.button.v1",
+  "full_name": "lunarclient.apollo.button.v1.ButtonClientAction",
+  "kind": "enum",
+  "values": [
+   {
+    "name": "BUTTON_CLIENT_ACTION_UNSPECIFIED",
+    "number": 0
+   },
+   {
+    "name": "BUTTON_CLIENT_ACTION_OPEN_MINIMAP_VIEW",
+    "number": 1
+   },
+   {
+    "name": "BUTTON_CLIENT_ACTION_OPEN_WAYPOINTS_MENU",
+    "number": 2
+   }
+  ]
+ },
+ {
+  "file": "lunarclient/apollo/button/v1/button.proto",
+  "package": "lunarclient.apollo.button.v1",
+  "full_name": "lunarclient.apollo.button.v1.SelectChatTabAction",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "tab_id",
+    "json_name": "tabId",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "open_chat",
+    "json_name": "openChat",
+    "number": 2,
+    "label": "optional",
+    "type": "bool",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/button/v1/button.proto",
+  "package": "lunarclient.apollo.button.v1",
+  "full_name": "lunarclient.apollo.button.v1.ButtonSize",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "width",
+    "json_name": "width",
+    "number": 1,
+    "label": "optional",
+    "type": "float",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "height",
+    "json_name": "height",
+    "number": 2,
+    "label": "optional",
+    "type": "float",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/button/v1/button.proto",
+  "package": "lunarclient.apollo.button.v1",
+  "full_name": "lunarclient.apollo.button.v1.ButtonContentPart",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "adventure_json_text",
+    "json_name": "adventureJsonText",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": "part",
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "icon",
+    "json_name": "icon",
+    "number": 2,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Icon",
+    "oneof": "part",
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": [
+   "part"
+  ]
+ },
+ {
+  "file": "lunarclient/apollo/button/v1/button.proto",
+  "package": "lunarclient.apollo.button.v1",
+  "full_name": "lunarclient.apollo.button.v1.ButtonTooltip",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "adventure_json_lines",
+    "json_name": "adventureJsonLines",
+    "number": 1,
+    "label": "repeated",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/button/v1/button.proto",
+  "package": "lunarclient.apollo.button.v1",
+  "full_name": "lunarclient.apollo.button.v1.ButtonContent",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "parts",
+    "json_name": "parts",
+    "number": 1,
+    "label": "repeated",
+    "type": "message",
+    "type_name": "lunarclient.apollo.button.v1.ButtonContentPart",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "scale",
+    "json_name": "scale",
+    "number": 2,
+    "label": "optional",
+    "type": "float",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/button/v1/button.proto",
+  "package": "lunarclient.apollo.button.v1",
+  "full_name": "lunarclient.apollo.button.v1.Button",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "id",
+    "json_name": "id",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "position",
+    "json_name": "position",
+    "number": 2,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.hud.v1.HudPosition",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "size",
+    "json_name": "size",
+    "number": 3,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.button.v1.ButtonSize",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "shape",
+    "json_name": "shape",
+    "number": 4,
+    "label": "optional",
+    "type": "enum",
+    "type_name": "lunarclient.apollo.button.v1.ButtonShape",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "background_color",
+    "json_name": "backgroundColor",
+    "number": 5,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Color",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "border_color",
+    "json_name": "borderColor",
+    "number": 6,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Color",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "content",
+    "json_name": "content",
+    "number": 7,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.button.v1.ButtonContent",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "tooltip",
+    "json_name": "tooltip",
+    "number": 8,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.button.v1.ButtonTooltip",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "run_command",
+    "json_name": "runCommand",
+    "number": 9,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": "on_click",
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "open_url",
+    "json_name": "openUrl",
+    "number": 10,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": "on_click",
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "client_action",
+    "json_name": "clientAction",
+    "number": 11,
+    "label": "optional",
+    "type": "enum",
+    "type_name": "lunarclient.apollo.button.v1.ButtonClientAction",
+    "oneof": "on_click",
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "select_chat_tab",
+    "json_name": "selectChatTab",
+    "number": 14,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.button.v1.SelectChatTabAction",
+    "oneof": "on_click",
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "hovered_background_color",
+    "json_name": "hoveredBackgroundColor",
+    "number": 12,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Color",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "hovered_border_color",
+    "json_name": "hoveredBorderColor",
+    "number": 13,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Color",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": [
+   "on_click"
+  ]
+ },
+ {
+  "file": "lunarclient/apollo/button/v1/button.proto",
+  "package": "lunarclient.apollo.button.v1",
+  "full_name": "lunarclient.apollo.button.v1.ButtonUpdate",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "content",
+    "json_name": "content",
+    "number": 1,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.button.v1.ButtonContent",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "tooltip",
+    "json_name": "tooltip",
+    "number": 2,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.button.v1.ButtonTooltip",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/chat/v1/schema.proto",
+  "package": "lunarclient.apollo.chat.v1",
+  "full_name": "lunarclient.apollo.chat.v1.DisplayLiveChatMessageMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "message_id",
+    "json_name": "messageId",
+    "number": 1,
+    "label": "optional",
+    "type": "int32",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "adventure_json_lines",
+    "json_name": "adventureJsonLines",
+    "number": 2,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "tab_id",
+    "json_name": "tabId",
+    "number": 3,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/chat/v1/schema.proto",
+  "package": "lunarclient.apollo.chat.v1",
+  "full_name": "lunarclient.apollo.chat.v1.RemoveLiveChatMessageMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "message_id",
+    "json_name": "messageId",
+    "number": 1,
+    "label": "optional",
+    "type": "int32",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/chat/v1/schema.proto",
+  "package": "lunarclient.apollo.chat.v1",
+  "full_name": "lunarclient.apollo.chat.v1.ChatButton",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "button",
+    "json_name": "button",
+    "number": 1,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.button.v1.Button",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/chat/v1/schema.proto",
+  "package": "lunarclient.apollo.chat.v1",
+  "full_name": "lunarclient.apollo.chat.v1.DisplayChatButtonsMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "chat_buttons",
+    "json_name": "chatButtons",
+    "number": 1,
+    "label": "repeated",
+    "type": "message",
+    "type_name": "lunarclient.apollo.chat.v1.ChatButton",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/chat/v1/schema.proto",
+  "package": "lunarclient.apollo.chat.v1",
+  "full_name": "lunarclient.apollo.chat.v1.RemoveChatButtonMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "id",
+    "json_name": "id",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/chat/v1/schema.proto",
+  "package": "lunarclient.apollo.chat.v1",
+  "full_name": "lunarclient.apollo.chat.v1.ResetChatButtonsMessage",
+  "kind": "message",
+  "fields": [],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/chat/v1/schema.proto",
+  "package": "lunarclient.apollo.chat.v1",
+  "full_name": "lunarclient.apollo.chat.v1.UpdateChatButtonMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "id",
+    "json_name": "id",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "update",
+    "json_name": "update",
+    "number": 2,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.button.v1.ButtonUpdate",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/chat/v1/schema.proto",
+  "package": "lunarclient.apollo.chat.v1",
+  "full_name": "lunarclient.apollo.chat.v1.ChatTab",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "id",
+    "json_name": "id",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "display_name",
+    "json_name": "displayName",
+    "number": 2,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.button.v1.ButtonContent",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "patterns",
+    "json_name": "patterns",
+    "number": 3,
+    "label": "repeated",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.TextPattern",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "input_prefix",
+    "json_name": "inputPrefix",
+    "number": 4,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "hide_from_all",
+    "json_name": "hideFromAll",
+    "number": 5,
+    "label": "optional",
+    "type": "bool",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "tooltip",
+    "json_name": "tooltip",
+    "number": 6,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.button.v1.ButtonTooltip",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "background_color",
+    "json_name": "backgroundColor",
+    "number": 7,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Color",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/chat/v1/schema.proto",
+  "package": "lunarclient.apollo.chat.v1",
+  "full_name": "lunarclient.apollo.chat.v1.UpdateChatTabMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "id",
+    "json_name": "id",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "update",
+    "json_name": "update",
+    "number": 2,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.button.v1.ButtonUpdate",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/chat/v1/schema.proto",
+  "package": "lunarclient.apollo.chat.v1",
+  "full_name": "lunarclient.apollo.chat.v1.DisplayChatTabsMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "chat_tabs",
+    "json_name": "chatTabs",
+    "number": 1,
+    "label": "repeated",
+    "type": "message",
+    "type_name": "lunarclient.apollo.chat.v1.ChatTab",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/chat/v1/schema.proto",
+  "package": "lunarclient.apollo.chat.v1",
+  "full_name": "lunarclient.apollo.chat.v1.RemoveChatTabMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "id",
+    "json_name": "id",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/chat/v1/schema.proto",
+  "package": "lunarclient.apollo.chat.v1",
+  "full_name": "lunarclient.apollo.chat.v1.ResetChatTabsMessage",
+  "kind": "message",
+  "fields": [],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/chat/v1/schema.proto",
+  "package": "lunarclient.apollo.chat.v1",
+  "full_name": "lunarclient.apollo.chat.v1.ChatPopupOption",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "id",
+    "json_name": "id",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "label_adventure_json_lines",
+    "json_name": "labelAdventureJsonLines",
+    "number": 2,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "run_command",
+    "json_name": "runCommand",
+    "number": 3,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": "on_click",
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "open_url",
+    "json_name": "openUrl",
+    "number": 4,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": "on_click",
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "client_action",
+    "json_name": "clientAction",
+    "number": 5,
+    "label": "optional",
+    "type": "enum",
+    "type_name": "lunarclient.apollo.button.v1.ButtonClientAction",
+    "oneof": "on_click",
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "select_chat_tab",
+    "json_name": "selectChatTab",
+    "number": 6,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.button.v1.SelectChatTabAction",
+    "oneof": "on_click",
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": [
+   "on_click"
+  ]
+ },
+ {
+  "file": "lunarclient/apollo/chat/v1/schema.proto",
+  "package": "lunarclient.apollo.chat.v1",
+  "full_name": "lunarclient.apollo.chat.v1.ChatPopup",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "id",
+    "json_name": "id",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "title_adventure_json_lines",
+    "json_name": "titleAdventureJsonLines",
+    "number": 2,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "description_adventure_json_lines",
+    "json_name": "descriptionAdventureJsonLines",
+    "number": 3,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "display_time",
+    "json_name": "displayTime",
+    "number": 4,
+    "label": "optional",
+    "type": "message",
+    "type_name": "google.protobuf.Duration",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "options",
+    "json_name": "options",
+    "number": 5,
+    "label": "repeated",
+    "type": "message",
+    "type_name": "lunarclient.apollo.chat.v1.ChatPopupOption",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/chat/v1/schema.proto",
+  "package": "lunarclient.apollo.chat.v1",
+  "full_name": "lunarclient.apollo.chat.v1.DisplayChatPopupMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "chat_popup",
+    "json_name": "chatPopup",
+    "number": 1,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.chat.v1.ChatPopup",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/chat/v1/schema.proto",
+  "package": "lunarclient.apollo.chat.v1",
+  "full_name": "lunarclient.apollo.chat.v1.RemoveChatPopupMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "id",
+    "json_name": "id",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/chat/v1/schema.proto",
+  "package": "lunarclient.apollo.chat.v1",
+  "full_name": "lunarclient.apollo.chat.v1.ResetChatPopupsMessage",
+  "kind": "message",
+  "fields": [],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/chat/v1/schema.proto",
+  "package": "lunarclient.apollo.chat.v1",
+  "full_name": "lunarclient.apollo.chat.v1.ChatPopupResponseMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "popup_id",
+    "json_name": "popupId",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "option_id",
+    "json_name": "optionId",
+    "number": 2,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "status",
+    "json_name": "status",
+    "number": 3,
+    "label": "optional",
+    "type": "enum",
+    "type_name": "lunarclient.apollo.chat.v1.ChatPopupResponseMessage.Status",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/chat/v1/schema.proto",
+  "package": "lunarclient.apollo.chat.v1",
+  "full_name": "lunarclient.apollo.chat.v1.ChatPopupResponseMessage.Status",
+  "kind": "enum",
+  "values": [
+   {
+    "name": "STATUS_UNSPECIFIED",
+    "number": 0
+   },
+   {
+    "name": "STATUS_PICKED",
+    "number": 1
+   },
+   {
+    "name": "STATUS_DISMISSED",
+    "number": 2
+   },
+   {
+    "name": "STATUS_EXPIRED",
+    "number": 3
+   },
+   {
+    "name": "STATUS_DROPPED",
+    "number": 4
+   }
+  ]
+ },
+ {
+  "file": "lunarclient/apollo/coloredfire/v1/schema.proto",
+  "package": "lunarclient.apollo.coloredfire.v1",
+  "full_name": "lunarclient.apollo.coloredfire.v1.OverrideColoredFireMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "player_uuid",
+    "json_name": "playerUuid",
+    "number": 1,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Uuid",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "color",
+    "json_name": "color",
+    "number": 2,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Color",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/coloredfire/v1/schema.proto",
+  "package": "lunarclient.apollo.coloredfire.v1",
+  "full_name": "lunarclient.apollo.coloredfire.v1.ResetColoredFireMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "player_uuid",
+    "json_name": "playerUuid",
+    "number": 1,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Uuid",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/coloredfire/v1/schema.proto",
+  "package": "lunarclient.apollo.coloredfire.v1",
+  "full_name": "lunarclient.apollo.coloredfire.v1.ResetColoredFiresMessage",
+  "kind": "message",
+  "fields": [],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/common/v1/color.proto",
+  "package": "lunarclient.apollo.common.v1",
+  "full_name": "lunarclient.apollo.common.v1.Color",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "color",
+    "json_name": "color",
+    "number": 1,
+    "label": "optional",
+    "type": "int32",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/common/v1/component.proto",
+  "package": "lunarclient.apollo.common.v1",
+  "full_name": "lunarclient.apollo.common.v1.Component",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "content",
+    "json_name": "content",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "color",
+    "json_name": "color",
+    "number": 2,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Color",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "decorators",
+    "json_name": "decorators",
+    "number": 3,
+    "label": "repeated",
+    "type": "enum",
+    "type_name": "lunarclient.apollo.common.v1.Component.TextDecorator",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "children",
+    "json_name": "children",
+    "number": 4,
+    "label": "repeated",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Component",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/common/v1/component.proto",
+  "package": "lunarclient.apollo.common.v1",
+  "full_name": "lunarclient.apollo.common.v1.Component.TextDecorator",
+  "kind": "enum",
+  "values": [
+   {
+    "name": "TEXT_DECORATOR_UNSPECIFIED",
+    "number": 0
+   },
+   {
+    "name": "TEXT_DECORATOR_OBFUSCATED",
+    "number": 1
+   },
+   {
+    "name": "TEXT_DECORATOR_BOLD",
+    "number": 2
+   },
+   {
+    "name": "TEXT_DECORATOR_STRIKETHROUGH",
+    "number": 3
+   },
+   {
+    "name": "TEXT_DECORATOR_UNDERLINED",
+    "number": 4
+   },
+   {
+    "name": "TEXT_DECORATOR_ITALIC",
+    "number": 5
+   }
+  ]
+ },
+ {
+  "file": "lunarclient/apollo/common/v1/cuboid.proto",
+  "package": "lunarclient.apollo.common.v1",
+  "full_name": "lunarclient.apollo.common.v1.Cuboid2D",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "min_x",
+    "json_name": "minX",
+    "number": 1,
+    "label": "optional",
+    "type": "double",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "min_z",
+    "json_name": "minZ",
+    "number": 2,
+    "label": "optional",
+    "type": "double",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "max_x",
+    "json_name": "maxX",
+    "number": 3,
+    "label": "optional",
+    "type": "double",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "max_z",
+    "json_name": "maxZ",
+    "number": 4,
+    "label": "optional",
+    "type": "double",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/common/v1/cuboid.proto",
+  "package": "lunarclient.apollo.common.v1",
+  "full_name": "lunarclient.apollo.common.v1.Cuboid3D",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "min_x",
+    "json_name": "minX",
+    "number": 1,
+    "label": "optional",
+    "type": "double",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "min_y",
+    "json_name": "minY",
+    "number": 2,
+    "label": "optional",
+    "type": "double",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "min_z",
+    "json_name": "minZ",
+    "number": 3,
+    "label": "optional",
+    "type": "double",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "max_x",
+    "json_name": "maxX",
+    "number": 4,
+    "label": "optional",
+    "type": "double",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "max_y",
+    "json_name": "maxY",
+    "number": 5,
+    "label": "optional",
+    "type": "double",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "max_z",
+    "json_name": "maxZ",
+    "number": 6,
+    "label": "optional",
+    "type": "double",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/common/v1/entityid.proto",
+  "package": "lunarclient.apollo.common.v1",
+  "full_name": "lunarclient.apollo.common.v1.EntityId",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "entity_id",
+    "json_name": "entityId",
+    "number": 1,
+    "label": "optional",
+    "type": "int32",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "entity_uuid",
+    "json_name": "entityUuid",
+    "number": 2,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Uuid",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/common/v1/icon.proto",
+  "package": "lunarclient.apollo.common.v1",
+  "full_name": "lunarclient.apollo.common.v1.ItemStackIcon",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "item_id",
+    "json_name": "itemId",
+    "number": 1,
+    "label": "optional",
+    "type": "int32",
+    "type_name": null,
+    "oneof": "item",
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "item_name",
+    "json_name": "itemName",
+    "number": 2,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": "item",
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "custom_model_data",
+    "json_name": "customModelData",
+    "number": 3,
+    "label": "optional",
+    "type": "int32",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "profile",
+    "json_name": "profile",
+    "number": 4,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Profile",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "custom_model_data_object",
+    "json_name": "customModelDataObject",
+    "number": 5,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.CustomModelData",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "potion",
+    "json_name": "potion",
+    "number": 6,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": [
+   "item"
+  ]
+ },
+ {
+  "file": "lunarclient/apollo/common/v1/icon.proto",
+  "package": "lunarclient.apollo.common.v1",
+  "full_name": "lunarclient.apollo.common.v1.SimpleResourceLocationIcon",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "resource_location",
+    "json_name": "resourceLocation",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "size",
+    "json_name": "size",
+    "number": 2,
+    "label": "optional",
+    "type": "int32",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/common/v1/icon.proto",
+  "package": "lunarclient.apollo.common.v1",
+  "full_name": "lunarclient.apollo.common.v1.AdvancedResourceLocationIcon",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "resource_location",
+    "json_name": "resourceLocation",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "width",
+    "json_name": "width",
+    "number": 2,
+    "label": "optional",
+    "type": "float",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "height",
+    "json_name": "height",
+    "number": 3,
+    "label": "optional",
+    "type": "float",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "min_u",
+    "json_name": "minU",
+    "number": 4,
+    "label": "optional",
+    "type": "float",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "max_u",
+    "json_name": "maxU",
+    "number": 5,
+    "label": "optional",
+    "type": "float",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "min_v",
+    "json_name": "minV",
+    "number": 6,
+    "label": "optional",
+    "type": "float",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "max_v",
+    "json_name": "maxV",
+    "number": 7,
+    "label": "optional",
+    "type": "float",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/common/v1/icon.proto",
+  "package": "lunarclient.apollo.common.v1",
+  "full_name": "lunarclient.apollo.common.v1.ResourceLocationIcon",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "resource_location",
+    "json_name": "resourceLocation",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/common/v1/icon.proto",
+  "package": "lunarclient.apollo.common.v1",
+  "full_name": "lunarclient.apollo.common.v1.Icon",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "item_stack",
+    "json_name": "itemStack",
+    "number": 1,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.ItemStackIcon",
+    "oneof": "contents",
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "simple_resource_location",
+    "json_name": "simpleResourceLocation",
+    "number": 2,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.SimpleResourceLocationIcon",
+    "oneof": "contents",
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "advanced_resource_location",
+    "json_name": "advancedResourceLocation",
+    "number": 3,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.AdvancedResourceLocationIcon",
+    "oneof": "contents",
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "resource_location",
+    "json_name": "resourceLocation",
+    "number": 4,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.ResourceLocationIcon",
+    "oneof": "contents",
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": [
+   "contents"
+  ]
+ },
+ {
+  "file": "lunarclient/apollo/common/v1/item.proto",
+  "package": "lunarclient.apollo.common.v1",
+  "full_name": "lunarclient.apollo.common.v1.CustomModelData",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "floats",
+    "json_name": "floats",
+    "number": 1,
+    "label": "repeated",
+    "type": "float",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "flags",
+    "json_name": "flags",
+    "number": 2,
+    "label": "repeated",
+    "type": "bool",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "strings",
+    "json_name": "strings",
+    "number": 3,
+    "label": "repeated",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "colors",
+    "json_name": "colors",
+    "number": 4,
+    "label": "repeated",
+    "type": "int32",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/common/v1/location.proto",
+  "package": "lunarclient.apollo.common.v1",
+  "full_name": "lunarclient.apollo.common.v1.BlockLocation",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "world",
+    "json_name": "world",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "x",
+    "json_name": "x",
+    "number": 2,
+    "label": "optional",
+    "type": "sint32",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "y",
+    "json_name": "y",
+    "number": 3,
+    "label": "optional",
+    "type": "sint32",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "z",
+    "json_name": "z",
+    "number": 4,
+    "label": "optional",
+    "type": "sint32",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/common/v1/location.proto",
+  "package": "lunarclient.apollo.common.v1",
+  "full_name": "lunarclient.apollo.common.v1.PlayerLocation",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "location",
+    "json_name": "location",
+    "number": 1,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Location",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "yaw",
+    "json_name": "yaw",
+    "number": 2,
+    "label": "optional",
+    "type": "float",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "pitch",
+    "json_name": "pitch",
+    "number": 3,
+    "label": "optional",
+    "type": "float",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/common/v1/location.proto",
+  "package": "lunarclient.apollo.common.v1",
+  "full_name": "lunarclient.apollo.common.v1.Location",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "world",
+    "json_name": "world",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "x",
+    "json_name": "x",
+    "number": 2,
+    "label": "optional",
+    "type": "double",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "y",
+    "json_name": "y",
+    "number": 3,
+    "label": "optional",
+    "type": "double",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "z",
+    "json_name": "z",
+    "number": 4,
+    "label": "optional",
+    "type": "double",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/common/v1/pattern.proto",
+  "package": "lunarclient.apollo.common.v1",
+  "full_name": "lunarclient.apollo.common.v1.TextPattern",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "regex",
+    "json_name": "regex",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": "pattern",
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "contains",
+    "json_name": "contains",
+    "number": 2,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": "pattern",
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "starts_with",
+    "json_name": "startsWith",
+    "number": 3,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": "pattern",
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "case_sensitive",
+    "json_name": "caseSensitive",
+    "number": 4,
+    "label": "optional",
+    "type": "bool",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": [
+   "pattern"
+  ]
+ },
+ {
+  "file": "lunarclient/apollo/common/v1/profile.proto",
+  "package": "lunarclient.apollo.common.v1",
+  "full_name": "lunarclient.apollo.common.v1.Profile",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "id",
+    "json_name": "id",
+    "number": 1,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Uuid",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "texture",
+    "json_name": "texture",
+    "number": 2,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "signature",
+    "json_name": "signature",
+    "number": 3,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/common/v1/sound.proto",
+  "package": "lunarclient.apollo.common.v1",
+  "full_name": "lunarclient.apollo.common.v1.SimpleResourceLocationSound",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "resource_location",
+    "json_name": "resourceLocation",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/common/v1/sound.proto",
+  "package": "lunarclient.apollo.common.v1",
+  "full_name": "lunarclient.apollo.common.v1.Sound",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "simple_resource_location",
+    "json_name": "simpleResourceLocation",
+    "number": 1,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.SimpleResourceLocationSound",
+    "oneof": "contents",
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": [
+   "contents"
+  ]
+ },
+ {
+  "file": "lunarclient/apollo/common/v1/uuid.proto",
+  "package": "lunarclient.apollo.common.v1",
+  "full_name": "lunarclient.apollo.common.v1.Uuid",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "high64",
+    "json_name": "high64",
+    "number": 1,
+    "label": "optional",
+    "type": "fixed64",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "low64",
+    "json_name": "low64",
+    "number": 2,
+    "label": "optional",
+    "type": "fixed64",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/common/v1/version.proto",
+  "package": "lunarclient.apollo.common.v1",
+  "full_name": "lunarclient.apollo.common.v1.MinecraftVersion",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "enum",
+    "json_name": "enum",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/common/v1/version.proto",
+  "package": "lunarclient.apollo.common.v1",
+  "full_name": "lunarclient.apollo.common.v1.LunarClientVersion",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "git_branch",
+    "json_name": "gitBranch",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "git_commit",
+    "json_name": "gitCommit",
+    "number": 2,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "semver",
+    "json_name": "semver",
+    "number": 3,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/configurable/v1/schema.proto",
+  "package": "lunarclient.apollo.configurable.v1",
+  "full_name": "lunarclient.apollo.configurable.v1.ConfigurableSettings",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "lunar_client_mod",
+    "json_name": "lunarClientMod",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": "target",
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "apollo_module",
+    "json_name": "apolloModule",
+    "number": 2,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": "target",
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "enable",
+    "json_name": "enable",
+    "number": 3,
+    "label": "optional",
+    "type": "bool",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "properties",
+    "json_name": "properties",
+    "number": 4,
+    "label": "repeated",
+    "type": "message",
+    "type_name": "lunarclient.apollo.configurable.v1.ConfigurableSettings.PropertiesEntry",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": [
+   "target"
+  ]
+ },
+ {
+  "file": "lunarclient/apollo/configurable/v1/schema.proto",
+  "package": "lunarclient.apollo.configurable.v1",
+  "full_name": "lunarclient.apollo.configurable.v1.ConfigurableSettings.PropertiesEntry",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "key",
+    "json_name": "key",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "value",
+    "json_name": "value",
+    "number": 2,
+    "label": "optional",
+    "type": "message",
+    "type_name": "google.protobuf.Value",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": true,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/configurable/v1/schema.proto",
+  "package": "lunarclient.apollo.configurable.v1",
+  "full_name": "lunarclient.apollo.configurable.v1.OverrideConfigurableSettingsMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "configurable_settings",
+    "json_name": "configurableSettings",
+    "number": 1,
+    "label": "repeated",
+    "type": "message",
+    "type_name": "lunarclient.apollo.configurable.v1.ConfigurableSettings",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/cooldown/v1/schema.proto",
+  "package": "lunarclient.apollo.cooldown.v1",
+  "full_name": "lunarclient.apollo.cooldown.v1.DisplayCooldownMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "name",
+    "json_name": "name",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "duration",
+    "json_name": "duration",
+    "number": 2,
+    "label": "optional",
+    "type": "message",
+    "type_name": "google.protobuf.Duration",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "icon",
+    "json_name": "icon",
+    "number": 3,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Icon",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "style",
+    "json_name": "style",
+    "number": 4,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.cooldown.v1.CooldownStyle",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/cooldown/v1/schema.proto",
+  "package": "lunarclient.apollo.cooldown.v1",
+  "full_name": "lunarclient.apollo.cooldown.v1.RemoveCooldownMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "name",
+    "json_name": "name",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/cooldown/v1/schema.proto",
+  "package": "lunarclient.apollo.cooldown.v1",
+  "full_name": "lunarclient.apollo.cooldown.v1.ResetCooldownsMessage",
+  "kind": "message",
+  "fields": [],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/cooldown/v1/schema.proto",
+  "package": "lunarclient.apollo.cooldown.v1",
+  "full_name": "lunarclient.apollo.cooldown.v1.CooldownStyle",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "circle_start_color",
+    "json_name": "circleStartColor",
+    "number": 1,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Color",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "circle_end_color",
+    "json_name": "circleEndColor",
+    "number": 2,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Color",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "circle_edge_color",
+    "json_name": "circleEdgeColor",
+    "number": 3,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Color",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "text_color",
+    "json_name": "textColor",
+    "number": 4,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Color",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/cosmetic/v1/schema.proto",
+  "package": "lunarclient.apollo.cosmetic.v1",
+  "full_name": "lunarclient.apollo.cosmetic.v1.EquipNpcCosmeticsMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "npc_uuid",
+    "json_name": "npcUuid",
+    "number": 1,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Uuid",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "cosmetics",
+    "json_name": "cosmetics",
+    "number": 2,
+    "label": "repeated",
+    "type": "message",
+    "type_name": "lunarclient.apollo.cosmetic.v1.Cosmetic",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "copy_local_cosmetics",
+    "json_name": "copyLocalCosmetics",
+    "number": 3,
+    "label": "optional",
+    "type": "bool",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/cosmetic/v1/schema.proto",
+  "package": "lunarclient.apollo.cosmetic.v1",
+  "full_name": "lunarclient.apollo.cosmetic.v1.UnequipNpcCosmeticsMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "npc_uuid",
+    "json_name": "npcUuid",
+    "number": 1,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Uuid",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "cosmetic_ids",
+    "json_name": "cosmeticIds",
+    "number": 2,
+    "label": "repeated",
+    "type": "int32",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/cosmetic/v1/schema.proto",
+  "package": "lunarclient.apollo.cosmetic.v1",
+  "full_name": "lunarclient.apollo.cosmetic.v1.ResetNpcCosmeticsMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "npc_uuid",
+    "json_name": "npcUuid",
+    "number": 1,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Uuid",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/cosmetic/v1/schema.proto",
+  "package": "lunarclient.apollo.cosmetic.v1",
+  "full_name": "lunarclient.apollo.cosmetic.v1.Cosmetic",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "id",
+    "json_name": "id",
+    "number": 1,
+    "label": "optional",
+    "type": "int32",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "hat_options",
+    "json_name": "hatOptions",
+    "number": 2,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.cosmetic.v1.HatOptions",
+    "oneof": "options",
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "cloak_options",
+    "json_name": "cloakOptions",
+    "number": 3,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.cosmetic.v1.CloakOptions",
+    "oneof": "options",
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "pet_options",
+    "json_name": "petOptions",
+    "number": 4,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.cosmetic.v1.PetOptions",
+    "oneof": "options",
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "body_options",
+    "json_name": "bodyOptions",
+    "number": 5,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.cosmetic.v1.BodyOptions",
+    "oneof": "options",
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": [
+   "options"
+  ]
+ },
+ {
+  "file": "lunarclient/apollo/cosmetic/v1/schema.proto",
+  "package": "lunarclient.apollo.cosmetic.v1",
+  "full_name": "lunarclient.apollo.cosmetic.v1.HatOptions",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "show_over_helmet",
+    "json_name": "showOverHelmet",
+    "number": 1,
+    "label": "optional",
+    "type": "bool",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "show_over_skin_layer",
+    "json_name": "showOverSkinLayer",
+    "number": 2,
+    "label": "optional",
+    "type": "bool",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "height_offset",
+    "json_name": "heightOffset",
+    "number": 3,
+    "label": "optional",
+    "type": "float",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/cosmetic/v1/schema.proto",
+  "package": "lunarclient.apollo.cosmetic.v1",
+  "full_name": "lunarclient.apollo.cosmetic.v1.CloakOptions",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "use_cloth_physics",
+    "json_name": "useClothPhysics",
+    "number": 1,
+    "label": "optional",
+    "type": "bool",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/cosmetic/v1/schema.proto",
+  "package": "lunarclient.apollo.cosmetic.v1",
+  "full_name": "lunarclient.apollo.cosmetic.v1.PetOptions",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "flip_shoulder",
+    "json_name": "flipShoulder",
+    "number": 1,
+    "label": "optional",
+    "type": "bool",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/cosmetic/v1/schema.proto",
+  "package": "lunarclient.apollo.cosmetic.v1",
+  "full_name": "lunarclient.apollo.cosmetic.v1.BodyOptions",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "show_over_chestplate",
+    "json_name": "showOverChestplate",
+    "number": 1,
+    "label": "optional",
+    "type": "bool",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "show_over_leggings",
+    "json_name": "showOverLeggings",
+    "number": 2,
+    "label": "optional",
+    "type": "bool",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "show_over_boots",
+    "json_name": "showOverBoots",
+    "number": 3,
+    "label": "optional",
+    "type": "bool",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/cosmetic/v1/schema.proto",
+  "package": "lunarclient.apollo.cosmetic.v1",
+  "full_name": "lunarclient.apollo.cosmetic.v1.StartNpcEmoteMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "npc_uuid",
+    "json_name": "npcUuid",
+    "number": 1,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Uuid",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "emote",
+    "json_name": "emote",
+    "number": 2,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.cosmetic.v1.Emote",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/cosmetic/v1/schema.proto",
+  "package": "lunarclient.apollo.cosmetic.v1",
+  "full_name": "lunarclient.apollo.cosmetic.v1.StopNpcEmoteMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "npc_uuid",
+    "json_name": "npcUuid",
+    "number": 1,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Uuid",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/cosmetic/v1/schema.proto",
+  "package": "lunarclient.apollo.cosmetic.v1",
+  "full_name": "lunarclient.apollo.cosmetic.v1.ResetNpcEmotesMessage",
+  "kind": "message",
+  "fields": [],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/cosmetic/v1/schema.proto",
+  "package": "lunarclient.apollo.cosmetic.v1",
+  "full_name": "lunarclient.apollo.cosmetic.v1.Emote",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "id",
+    "json_name": "id",
+    "number": 1,
+    "label": "optional",
+    "type": "int32",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "metadata",
+    "json_name": "metadata",
+    "number": 2,
+    "label": "optional",
+    "type": "int32",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/cosmetic/v1/schema.proto",
+  "package": "lunarclient.apollo.cosmetic.v1",
+  "full_name": "lunarclient.apollo.cosmetic.v1.DisplaySprayMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "spray_id",
+    "json_name": "sprayId",
+    "number": 1,
+    "label": "optional",
+    "type": "int32",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "location",
+    "json_name": "location",
+    "number": 2,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.BlockLocation",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "facing",
+    "json_name": "facing",
+    "number": 3,
+    "label": "optional",
+    "type": "enum",
+    "type_name": "lunarclient.apollo.packetenrichment.v1.Direction",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "rotation",
+    "json_name": "rotation",
+    "number": 4,
+    "label": "optional",
+    "type": "float",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "duration",
+    "json_name": "duration",
+    "number": 5,
+    "label": "optional",
+    "type": "message",
+    "type_name": "google.protobuf.Duration",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/cosmetic/v1/schema.proto",
+  "package": "lunarclient.apollo.cosmetic.v1",
+  "full_name": "lunarclient.apollo.cosmetic.v1.RemoveSprayMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "spray_id",
+    "json_name": "sprayId",
+    "number": 1,
+    "label": "optional",
+    "type": "int32",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "location",
+    "json_name": "location",
+    "number": 2,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.BlockLocation",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/cosmetic/v1/schema.proto",
+  "package": "lunarclient.apollo.cosmetic.v1",
+  "full_name": "lunarclient.apollo.cosmetic.v1.ResetSpraysMessage",
+  "kind": "message",
+  "fields": [],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/entity/v1/schema.proto",
+  "package": "lunarclient.apollo.entity.v1",
+  "full_name": "lunarclient.apollo.entity.v1.OverrideRainbowSheepMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "entity_ids",
+    "json_name": "entityIds",
+    "number": 1,
+    "label": "repeated",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.EntityId",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/entity/v1/schema.proto",
+  "package": "lunarclient.apollo.entity.v1",
+  "full_name": "lunarclient.apollo.entity.v1.ResetRainbowSheepMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "entity_ids",
+    "json_name": "entityIds",
+    "number": 1,
+    "label": "repeated",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.EntityId",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/entity/v1/schema.proto",
+  "package": "lunarclient.apollo.entity.v1",
+  "full_name": "lunarclient.apollo.entity.v1.FlipEntityMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "entity_ids",
+    "json_name": "entityIds",
+    "number": 1,
+    "label": "repeated",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.EntityId",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/entity/v1/schema.proto",
+  "package": "lunarclient.apollo.entity.v1",
+  "full_name": "lunarclient.apollo.entity.v1.ResetFlipedEntityMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "entity_ids",
+    "json_name": "entityIds",
+    "number": 1,
+    "label": "repeated",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.EntityId",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/evnt/v1/character.proto",
+  "package": "lunarclient.apollo.evnt.v1",
+  "full_name": "lunarclient.apollo.evnt.v1.CharacterType",
+  "kind": "enum",
+  "values": [
+   {
+    "name": "CHARACTER_TYPE_UNSPECIFIED",
+    "number": 0
+   },
+   {
+    "name": "CHARACTER_TYPE_ANGEL",
+    "number": 1
+   },
+   {
+    "name": "CHARACTER_TYPE_AXEL",
+    "number": 2
+   },
+   {
+    "name": "CHARACTER_TYPE_BANJAX",
+    "number": 3
+   },
+   {
+    "name": "CHARACTER_TYPE_DAEDRA",
+    "number": 4
+   },
+   {
+    "name": "CHARACTER_TYPE_FROSKA",
+    "number": 5
+   },
+   {
+    "name": "CHARACTER_TYPE_GRANNY",
+    "number": 6
+   },
+   {
+    "name": "CHARACTER_TYPE_GREAT_MAGE",
+    "number": 7
+   },
+   {
+    "name": "CHARACTER_TYPE_IGNUS",
+    "number": 8
+   },
+   {
+    "name": "CHARACTER_TYPE_TULABOT",
+    "number": 9
+   },
+   {
+    "name": "CHARACTER_TYPE_SIR_BLOCK",
+    "number": 10
+   },
+   {
+    "name": "CHARACTER_TYPE_HARMONY",
+    "number": 11
+   }
+  ]
+ },
+ {
+  "file": "lunarclient/apollo/evnt/v1/character.proto",
+  "package": "lunarclient.apollo.evnt.v1",
+  "full_name": "lunarclient.apollo.evnt.v1.CharacterAbilityMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "character_type",
+    "json_name": "characterType",
+    "number": 1,
+    "label": "optional",
+    "type": "enum",
+    "type_name": "lunarclient.apollo.evnt.v1.CharacterType",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "abilities_adventure",
+    "json_name": "abilitiesAdventure",
+    "number": 2,
+    "label": "repeated",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/evnt/v1/character.proto",
+  "package": "lunarclient.apollo.evnt.v1",
+  "full_name": "lunarclient.apollo.evnt.v1.OverrideCharacterCosmeticMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "player_uuid",
+    "json_name": "playerUuid",
+    "number": 1,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Uuid",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "character_type",
+    "json_name": "characterType",
+    "number": 2,
+    "label": "optional",
+    "type": "enum",
+    "type_name": "lunarclient.apollo.evnt.v1.CharacterType",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "suit_name",
+    "json_name": "suitName",
+    "number": 3,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/evnt/v1/character.proto",
+  "package": "lunarclient.apollo.evnt.v1",
+  "full_name": "lunarclient.apollo.evnt.v1.OverrideCharacterAbilityMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "abilities",
+    "json_name": "abilities",
+    "number": 1,
+    "label": "repeated",
+    "type": "message",
+    "type_name": "lunarclient.apollo.evnt.v1.CharacterAbilityMessage",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/evnt/v1/character.proto",
+  "package": "lunarclient.apollo.evnt.v1",
+  "full_name": "lunarclient.apollo.evnt.v1.OverrideCharacterMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "character_type",
+    "json_name": "characterType",
+    "number": 1,
+    "label": "optional",
+    "type": "enum",
+    "type_name": "lunarclient.apollo.evnt.v1.CharacterType",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "player_uuid",
+    "json_name": "playerUuid",
+    "number": 2,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Uuid",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "color",
+    "json_name": "color",
+    "number": 3,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Color",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "equipped",
+    "json_name": "equipped",
+    "number": 4,
+    "label": "optional",
+    "type": "bool",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "suit_name",
+    "json_name": "suitName",
+    "number": 5,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/evnt/v1/cosmetics.proto",
+  "package": "lunarclient.apollo.evnt.v1",
+  "full_name": "lunarclient.apollo.evnt.v1.OverrideCosmeticResourcesMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "player_uuid",
+    "json_name": "playerUuid",
+    "number": 1,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Uuid",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "character_type",
+    "json_name": "characterType",
+    "number": 2,
+    "label": "optional",
+    "type": "enum",
+    "type_name": "lunarclient.apollo.evnt.v1.CharacterType",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "model_path",
+    "json_name": "modelPath",
+    "number": 3,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "animation_path",
+    "json_name": "animationPath",
+    "number": 4,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "texture_path",
+    "json_name": "texturePath",
+    "number": 5,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/evnt/v1/cosmetics.proto",
+  "package": "lunarclient.apollo.evnt.v1",
+  "full_name": "lunarclient.apollo.evnt.v1.UpdateCosmeticsMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "model_locations",
+    "json_name": "modelLocations",
+    "number": 1,
+    "label": "repeated",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "animation_locations",
+    "json_name": "animationLocations",
+    "number": 2,
+    "label": "repeated",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/evnt/v1/cosmetics.proto",
+  "package": "lunarclient.apollo.evnt.v1",
+  "full_name": "lunarclient.apollo.evnt.v1.OverrideCharacterSuitResourcesMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "character_type",
+    "json_name": "characterType",
+    "number": 1,
+    "label": "optional",
+    "type": "enum",
+    "type_name": "lunarclient.apollo.evnt.v1.CharacterType",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "suit_names",
+    "json_name": "suitNames",
+    "number": 2,
+    "label": "repeated",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/evnt/v1/event.proto",
+  "package": "lunarclient.apollo.evnt.v1",
+  "full_name": "lunarclient.apollo.evnt.v1.EventPlayerStatusMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "player_uuid",
+    "json_name": "playerUuid",
+    "number": 1,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Uuid",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "health",
+    "json_name": "health",
+    "number": 2,
+    "label": "optional",
+    "type": "float",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "ultimate_percentage",
+    "json_name": "ultimatePercentage",
+    "number": 3,
+    "label": "optional",
+    "type": "float",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "respawn_at",
+    "json_name": "respawnAt",
+    "number": 4,
+    "label": "optional",
+    "type": "int64",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/evnt/v1/event.proto",
+  "package": "lunarclient.apollo.evnt.v1",
+  "full_name": "lunarclient.apollo.evnt.v1.EventStatusOverviewMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "team_one_status",
+    "json_name": "teamOneStatus",
+    "number": 1,
+    "label": "repeated",
+    "type": "message",
+    "type_name": "lunarclient.apollo.evnt.v1.EventPlayerStatusMessage",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "team_two_status",
+    "json_name": "teamTwoStatus",
+    "number": 2,
+    "label": "repeated",
+    "type": "message",
+    "type_name": "lunarclient.apollo.evnt.v1.EventPlayerStatusMessage",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/evnt/v1/event.proto",
+  "package": "lunarclient.apollo.evnt.v1",
+  "full_name": "lunarclient.apollo.evnt.v1.EventTeamStatusMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "top_wither_health",
+    "json_name": "topWitherHealth",
+    "number": 1,
+    "label": "optional",
+    "type": "float",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "top_crystal_health",
+    "json_name": "topCrystalHealth",
+    "number": 2,
+    "label": "optional",
+    "type": "float",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "middle_wither_health",
+    "json_name": "middleWitherHealth",
+    "number": 3,
+    "label": "optional",
+    "type": "float",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "middle_crystal_health",
+    "json_name": "middleCrystalHealth",
+    "number": 4,
+    "label": "optional",
+    "type": "float",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "bottom_wither_health",
+    "json_name": "bottomWitherHealth",
+    "number": 5,
+    "label": "optional",
+    "type": "float",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "bottom_crystal_health",
+    "json_name": "bottomCrystalHealth",
+    "number": 6,
+    "label": "optional",
+    "type": "float",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "dragon_health",
+    "json_name": "dragonHealth",
+    "number": 7,
+    "label": "optional",
+    "type": "float",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/evnt/v1/event.proto",
+  "package": "lunarclient.apollo.evnt.v1",
+  "full_name": "lunarclient.apollo.evnt.v1.EventGameOverviewMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "team_one_status",
+    "json_name": "teamOneStatus",
+    "number": 1,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.evnt.v1.EventTeamStatusMessage",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "team_two_status",
+    "json_name": "teamTwoStatus",
+    "number": 2,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.evnt.v1.EventTeamStatusMessage",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "tier_three_health",
+    "json_name": "tierThreeHealth",
+    "number": 3,
+    "label": "optional",
+    "type": "float",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "game_start_time",
+    "json_name": "gameStartTime",
+    "number": 4,
+    "label": "optional",
+    "type": "int64",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "wither_shields",
+    "json_name": "witherShields",
+    "number": 5,
+    "label": "optional",
+    "type": "bool",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "lock_game_time",
+    "json_name": "lockGameTime",
+    "number": 6,
+    "label": "optional",
+    "type": "bool",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "mid_respawn_time",
+    "json_name": "midRespawnTime",
+    "number": 7,
+    "label": "optional",
+    "type": "int64",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/evnt/v1/event.proto",
+  "package": "lunarclient.apollo.evnt.v1",
+  "full_name": "lunarclient.apollo.evnt.v1.EventPlayerMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "player_uuid",
+    "json_name": "playerUuid",
+    "number": 1,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Uuid",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "player_name_adventure",
+    "json_name": "playerNameAdventure",
+    "number": 2,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "character_type",
+    "json_name": "characterType",
+    "number": 3,
+    "label": "optional",
+    "type": "enum",
+    "type_name": "lunarclient.apollo.evnt.v1.CharacterType",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "team_one",
+    "json_name": "teamOne",
+    "number": 4,
+    "label": "optional",
+    "type": "bool",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/evnt/v1/event.proto",
+  "package": "lunarclient.apollo.evnt.v1",
+  "full_name": "lunarclient.apollo.evnt.v1.EventOverviewMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "players",
+    "json_name": "players",
+    "number": 1,
+    "label": "repeated",
+    "type": "message",
+    "type_name": "lunarclient.apollo.evnt.v1.EventPlayerMessage",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/evnt/v1/gui.proto",
+  "package": "lunarclient.apollo.evnt.v1",
+  "full_name": "lunarclient.apollo.evnt.v1.GuiType",
+  "kind": "enum",
+  "values": [
+   {
+    "name": "GUI_TYPE_UNSPECIFIED",
+    "number": 0
+   },
+   {
+    "name": "GUI_TYPE_SUIT",
+    "number": 1
+   },
+   {
+    "name": "GUI_TYPE_CHARACTER_SELECTION",
+    "number": 2
+   },
+   {
+    "name": "GUI_TYPE_OBSERVER_UI",
+    "number": 3
+   },
+   {
+    "name": "GUI_TYPE_WELCOME_UI",
+    "number": 4
+   },
+   {
+    "name": "GUI_TYPE_ESC",
+    "number": 5
+   },
+   {
+    "name": "GUI_TYPE_PLAYER_INVENTORY",
+    "number": 6
+   }
+  ]
+ },
+ {
+  "file": "lunarclient/apollo/evnt/v1/gui.proto",
+  "package": "lunarclient.apollo.evnt.v1",
+  "full_name": "lunarclient.apollo.evnt.v1.OpenGuiMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "gui_type",
+    "json_name": "guiType",
+    "number": 1,
+    "label": "optional",
+    "type": "enum",
+    "type_name": "lunarclient.apollo.evnt.v1.GuiType",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/evnt/v1/gui.proto",
+  "package": "lunarclient.apollo.evnt.v1",
+  "full_name": "lunarclient.apollo.evnt.v1.CloseGuiMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "gui_type",
+    "json_name": "guiType",
+    "number": 1,
+    "label": "optional",
+    "type": "enum",
+    "type_name": "lunarclient.apollo.evnt.v1.GuiType",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/evnt/v1/hearttexture.proto",
+  "package": "lunarclient.apollo.evnt.v1",
+  "full_name": "lunarclient.apollo.evnt.v1.OverrideHeartTextureMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "location_x",
+    "json_name": "locationX",
+    "number": 1,
+    "label": "optional",
+    "type": "int32",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "hardcore",
+    "json_name": "hardcore",
+    "number": 2,
+    "label": "optional",
+    "type": "bool",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/evnt/v1/hearttexture.proto",
+  "package": "lunarclient.apollo.evnt.v1",
+  "full_name": "lunarclient.apollo.evnt.v1.ResetHeartTextureMessage",
+  "kind": "message",
+  "fields": [],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/glow/v1/schema.proto",
+  "package": "lunarclient.apollo.glow.v1",
+  "full_name": "lunarclient.apollo.glow.v1.OverrideGlowEffectMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "player_uuid",
+    "json_name": "playerUuid",
+    "number": 1,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Uuid",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "color",
+    "json_name": "color",
+    "number": 2,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Color",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/glow/v1/schema.proto",
+  "package": "lunarclient.apollo.glow.v1",
+  "full_name": "lunarclient.apollo.glow.v1.ResetGlowEffectMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "player_uuid",
+    "json_name": "playerUuid",
+    "number": 1,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Uuid",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/glow/v1/schema.proto",
+  "package": "lunarclient.apollo.glow.v1",
+  "full_name": "lunarclient.apollo.glow.v1.ResetGlowEffectsMessage",
+  "kind": "message",
+  "fields": [],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/heightlimit/v1/schema.proto",
+  "package": "lunarclient.apollo.heightlimit.v1",
+  "full_name": "lunarclient.apollo.heightlimit.v1.OverrideHeightLimitMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "world",
+    "json_name": "world",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "limit",
+    "json_name": "limit",
+    "number": 2,
+    "label": "optional",
+    "type": "int32",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "display_name_adventure_json_lines",
+    "json_name": "displayNameAdventureJsonLines",
+    "number": 3,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/heightlimit/v1/schema.proto",
+  "package": "lunarclient.apollo.heightlimit.v1",
+  "full_name": "lunarclient.apollo.heightlimit.v1.RemoveHeightLimitMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "world",
+    "json_name": "world",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/heightlimit/v1/schema.proto",
+  "package": "lunarclient.apollo.heightlimit.v1",
+  "full_name": "lunarclient.apollo.heightlimit.v1.ResetHeightLimitsMessage",
+  "kind": "message",
+  "fields": [],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/hologram/v1/schema.proto",
+  "package": "lunarclient.apollo.hologram.v1",
+  "full_name": "lunarclient.apollo.hologram.v1.DisplayHologramMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "id",
+    "json_name": "id",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "location",
+    "json_name": "location",
+    "number": 2,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Location",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "lines",
+    "json_name": "lines",
+    "number": 3,
+    "label": "repeated",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Component",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "show_through_walls",
+    "json_name": "showThroughWalls",
+    "number": 4,
+    "label": "optional",
+    "type": "bool",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "show_shadow",
+    "json_name": "showShadow",
+    "number": 5,
+    "label": "optional",
+    "type": "bool",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "show_background",
+    "json_name": "showBackground",
+    "number": 6,
+    "label": "optional",
+    "type": "bool",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "adventure_json_lines",
+    "json_name": "adventureJsonLines",
+    "number": 7,
+    "label": "repeated",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/hologram/v1/schema.proto",
+  "package": "lunarclient.apollo.hologram.v1",
+  "full_name": "lunarclient.apollo.hologram.v1.RemoveHologramMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "id",
+    "json_name": "id",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/hologram/v1/schema.proto",
+  "package": "lunarclient.apollo.hologram.v1",
+  "full_name": "lunarclient.apollo.hologram.v1.ResetHologramsMessage",
+  "kind": "message",
+  "fields": [],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/hud/v1/position.proto",
+  "package": "lunarclient.apollo.hud.v1",
+  "full_name": "lunarclient.apollo.hud.v1.HudPosition",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "x",
+    "json_name": "x",
+    "number": 1,
+    "label": "optional",
+    "type": "float",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "y",
+    "json_name": "y",
+    "number": 2,
+    "label": "optional",
+    "type": "float",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/inventory/v1/schema.proto",
+  "package": "lunarclient.apollo.inventory.v1",
+  "full_name": "lunarclient.apollo.inventory.v1.InventoryButtonBox",
+  "kind": "enum",
+  "values": [
+   {
+    "name": "INVENTORY_BUTTON_BOX_UNSPECIFIED",
+    "number": 0
+   },
+   {
+    "name": "INVENTORY_BUTTON_BOX_LEFT",
+    "number": 1
+   },
+   {
+    "name": "INVENTORY_BUTTON_BOX_RIGHT",
+    "number": 2
+   }
+  ]
+ },
+ {
+  "file": "lunarclient/apollo/inventory/v1/schema.proto",
+  "package": "lunarclient.apollo.inventory.v1",
+  "full_name": "lunarclient.apollo.inventory.v1.InventoryType",
+  "kind": "enum",
+  "values": [
+   {
+    "name": "INVENTORY_TYPE_UNSPECIFIED",
+    "number": 0
+   },
+   {
+    "name": "INVENTORY_TYPE_PLAYER",
+    "number": 1
+   }
+  ]
+ },
+ {
+  "file": "lunarclient/apollo/inventory/v1/schema.proto",
+  "package": "lunarclient.apollo.inventory.v1",
+  "full_name": "lunarclient.apollo.inventory.v1.InventoryButton",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "button",
+    "json_name": "button",
+    "number": 1,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.button.v1.Button",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "inventory_type",
+    "json_name": "inventoryType",
+    "number": 2,
+    "label": "optional",
+    "type": "enum",
+    "type_name": "lunarclient.apollo.inventory.v1.InventoryType",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "box",
+    "json_name": "box",
+    "number": 3,
+    "label": "optional",
+    "type": "enum",
+    "type_name": "lunarclient.apollo.inventory.v1.InventoryButtonBox",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/inventory/v1/schema.proto",
+  "package": "lunarclient.apollo.inventory.v1",
+  "full_name": "lunarclient.apollo.inventory.v1.DisplayInventoryButtonsMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "inventory_buttons",
+    "json_name": "inventoryButtons",
+    "number": 1,
+    "label": "repeated",
+    "type": "message",
+    "type_name": "lunarclient.apollo.inventory.v1.InventoryButton",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/inventory/v1/schema.proto",
+  "package": "lunarclient.apollo.inventory.v1",
+  "full_name": "lunarclient.apollo.inventory.v1.RemoveInventoryButtonMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "id",
+    "json_name": "id",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/inventory/v1/schema.proto",
+  "package": "lunarclient.apollo.inventory.v1",
+  "full_name": "lunarclient.apollo.inventory.v1.ResetInventoryButtonsMessage",
+  "kind": "message",
+  "fields": [],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/inventory/v1/schema.proto",
+  "package": "lunarclient.apollo.inventory.v1",
+  "full_name": "lunarclient.apollo.inventory.v1.UpdateInventoryButtonMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "id",
+    "json_name": "id",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "update",
+    "json_name": "update",
+    "number": 2,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.button.v1.ButtonUpdate",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/limb/v1/schema.proto",
+  "package": "lunarclient.apollo.limb.v1",
+  "full_name": "lunarclient.apollo.limb.v1.ArmorPiece",
+  "kind": "enum",
+  "values": [
+   {
+    "name": "ARMOR_PIECE_UNSPECIFIED",
+    "number": 0
+   },
+   {
+    "name": "ARMOR_PIECE_HELMET",
+    "number": 1
+   },
+   {
+    "name": "ARMOR_PIECE_CHESTPLATE",
+    "number": 2
+   },
+   {
+    "name": "ARMOR_PIECE_LEGGINGS",
+    "number": 3
+   },
+   {
+    "name": "ARMOR_PIECE_BOOTS",
+    "number": 4
+   }
+  ]
+ },
+ {
+  "file": "lunarclient/apollo/limb/v1/schema.proto",
+  "package": "lunarclient.apollo.limb.v1",
+  "full_name": "lunarclient.apollo.limb.v1.BodyPart",
+  "kind": "enum",
+  "values": [
+   {
+    "name": "BODY_PART_UNSPECIFIED",
+    "number": 0
+   },
+   {
+    "name": "BODY_PART_HEAD",
+    "number": 1
+   },
+   {
+    "name": "BODY_PART_TORSO",
+    "number": 2
+   },
+   {
+    "name": "BODY_PART_LEFT_ARM",
+    "number": 3
+   },
+   {
+    "name": "BODY_PART_RIGHT_ARM",
+    "number": 4
+   },
+   {
+    "name": "BODY_PART_LEFT_LEG",
+    "number": 5
+   },
+   {
+    "name": "BODY_PART_RIGHT_LEG",
+    "number": 6
+   }
+  ]
+ },
+ {
+  "file": "lunarclient/apollo/limb/v1/schema.proto",
+  "package": "lunarclient.apollo.limb.v1",
+  "full_name": "lunarclient.apollo.limb.v1.HideArmorPiecesMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "player_uuid",
+    "json_name": "playerUuid",
+    "number": 1,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Uuid",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "armor_pieces",
+    "json_name": "armorPieces",
+    "number": 2,
+    "label": "repeated",
+    "type": "enum",
+    "type_name": "lunarclient.apollo.limb.v1.ArmorPiece",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/limb/v1/schema.proto",
+  "package": "lunarclient.apollo.limb.v1",
+  "full_name": "lunarclient.apollo.limb.v1.ResetArmorPiecesMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "player_uuid",
+    "json_name": "playerUuid",
+    "number": 1,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Uuid",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "armor_pieces",
+    "json_name": "armorPieces",
+    "number": 2,
+    "label": "repeated",
+    "type": "enum",
+    "type_name": "lunarclient.apollo.limb.v1.ArmorPiece",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/limb/v1/schema.proto",
+  "package": "lunarclient.apollo.limb.v1",
+  "full_name": "lunarclient.apollo.limb.v1.HideBodyPartMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "player_uuid",
+    "json_name": "playerUuid",
+    "number": 1,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Uuid",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "body_parts",
+    "json_name": "bodyParts",
+    "number": 2,
+    "label": "repeated",
+    "type": "enum",
+    "type_name": "lunarclient.apollo.limb.v1.BodyPart",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/limb/v1/schema.proto",
+  "package": "lunarclient.apollo.limb.v1",
+  "full_name": "lunarclient.apollo.limb.v1.ResetBodyPartMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "player_uuid",
+    "json_name": "playerUuid",
+    "number": 1,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Uuid",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "body_parts",
+    "json_name": "bodyParts",
+    "number": 2,
+    "label": "repeated",
+    "type": "enum",
+    "type_name": "lunarclient.apollo.limb.v1.BodyPart",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/marker/v1/schema.proto",
+  "package": "lunarclient.apollo.marker.v1",
+  "full_name": "lunarclient.apollo.marker.v1.MarkerDisplayCondition",
+  "kind": "enum",
+  "values": [
+   {
+    "name": "MARKER_DISPLAY_CONDITION_UNSPECIFIED",
+    "number": 0
+   },
+   {
+    "name": "MARKER_DISPLAY_CONDITION_NEVER",
+    "number": 1
+   },
+   {
+    "name": "MARKER_DISPLAY_CONDITION_HOVER",
+    "number": 2
+   },
+   {
+    "name": "MARKER_DISPLAY_CONDITION_ALWAYS",
+    "number": 3
+   }
+  ]
+ },
+ {
+  "file": "lunarclient/apollo/marker/v1/schema.proto",
+  "package": "lunarclient.apollo.marker.v1",
+  "full_name": "lunarclient.apollo.marker.v1.MarkerOwnerDisplay",
+  "kind": "enum",
+  "values": [
+   {
+    "name": "MARKER_OWNER_DISPLAY_UNSPECIFIED",
+    "number": 0
+   },
+   {
+    "name": "MARKER_OWNER_DISPLAY_HEAD",
+    "number": 1
+   },
+   {
+    "name": "MARKER_OWNER_DISPLAY_NAME",
+    "number": 2
+   }
+  ]
+ },
+ {
+  "file": "lunarclient/apollo/marker/v1/schema.proto",
+  "package": "lunarclient.apollo.marker.v1",
+  "full_name": "lunarclient.apollo.marker.v1.MarkerDescriptionDisplay",
+  "kind": "enum",
+  "values": [
+   {
+    "name": "MARKER_DESCRIPTION_DISPLAY_UNSPECIFIED",
+    "number": 0
+   },
+   {
+    "name": "MARKER_DESCRIPTION_DISPLAY_ICON",
+    "number": 1
+   },
+   {
+    "name": "MARKER_DESCRIPTION_DISPLAY_TEXT",
+    "number": 2
+   }
+  ]
+ },
+ {
+  "file": "lunarclient/apollo/marker/v1/schema.proto",
+  "package": "lunarclient.apollo.marker.v1",
+  "full_name": "lunarclient.apollo.marker.v1.DisplayMarkerMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "id",
+    "json_name": "id",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "location",
+    "json_name": "location",
+    "number": 2,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Location",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "owner_id",
+    "json_name": "ownerId",
+    "number": 3,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Uuid",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "owner_name",
+    "json_name": "ownerName",
+    "number": 4,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "flag",
+    "json_name": "flag",
+    "number": 5,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.marker.v1.MarkerFlag",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "target",
+    "json_name": "target",
+    "number": 6,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.marker.v1.MarkerTarget",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "duration",
+    "json_name": "duration",
+    "number": 7,
+    "label": "optional",
+    "type": "message",
+    "type_name": "google.protobuf.Duration",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "in_game_notification",
+    "json_name": "inGameNotification",
+    "number": 8,
+    "label": "optional",
+    "type": "bool",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "chat_notify",
+    "json_name": "chatNotify",
+    "number": 9,
+    "label": "optional",
+    "type": "bool",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "middle_click_remove",
+    "json_name": "middleClickRemove",
+    "number": 10,
+    "label": "optional",
+    "type": "bool",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "style",
+    "json_name": "style",
+    "number": 11,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.marker.v1.MarkerStyle",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/marker/v1/schema.proto",
+  "package": "lunarclient.apollo.marker.v1",
+  "full_name": "lunarclient.apollo.marker.v1.RemoveMarkerMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "id",
+    "json_name": "id",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/marker/v1/schema.proto",
+  "package": "lunarclient.apollo.marker.v1",
+  "full_name": "lunarclient.apollo.marker.v1.ResetMarkersMessage",
+  "kind": "message",
+  "fields": [],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/marker/v1/schema.proto",
+  "package": "lunarclient.apollo.marker.v1",
+  "full_name": "lunarclient.apollo.marker.v1.MarkerFlag",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "normal",
+    "json_name": "normal",
+    "number": 1,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.marker.v1.NormalMarker",
+    "oneof": "flag",
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "danger",
+    "json_name": "danger",
+    "number": 2,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.marker.v1.DangerMarker",
+    "oneof": "flag",
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "info",
+    "json_name": "info",
+    "number": 3,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.marker.v1.InfoMarker",
+    "oneof": "flag",
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "interest",
+    "json_name": "interest",
+    "number": 4,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.marker.v1.InterestMarker",
+    "oneof": "flag",
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": [
+   "flag"
+  ]
+ },
+ {
+  "file": "lunarclient/apollo/marker/v1/schema.proto",
+  "package": "lunarclient.apollo.marker.v1",
+  "full_name": "lunarclient.apollo.marker.v1.NormalMarker",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "color",
+    "json_name": "color",
+    "number": 1,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Color",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/marker/v1/schema.proto",
+  "package": "lunarclient.apollo.marker.v1",
+  "full_name": "lunarclient.apollo.marker.v1.DangerMarker",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "color",
+    "json_name": "color",
+    "number": 1,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Color",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/marker/v1/schema.proto",
+  "package": "lunarclient.apollo.marker.v1",
+  "full_name": "lunarclient.apollo.marker.v1.InfoMarker",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "color",
+    "json_name": "color",
+    "number": 1,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Color",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/marker/v1/schema.proto",
+  "package": "lunarclient.apollo.marker.v1",
+  "full_name": "lunarclient.apollo.marker.v1.InterestMarker",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "color",
+    "json_name": "color",
+    "number": 1,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Color",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/marker/v1/schema.proto",
+  "package": "lunarclient.apollo.marker.v1",
+  "full_name": "lunarclient.apollo.marker.v1.MarkerTarget",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "item",
+    "json_name": "item",
+    "number": 1,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.marker.v1.ItemTarget",
+    "oneof": "target",
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "block",
+    "json_name": "block",
+    "number": 2,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.marker.v1.BlockTarget",
+    "oneof": "target",
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "entity",
+    "json_name": "entity",
+    "number": 3,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.marker.v1.EntityTarget",
+    "oneof": "target",
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "player",
+    "json_name": "player",
+    "number": 4,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.marker.v1.PlayerTarget",
+    "oneof": "target",
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": [
+   "target"
+  ]
+ },
+ {
+  "file": "lunarclient/apollo/marker/v1/schema.proto",
+  "package": "lunarclient.apollo.marker.v1",
+  "full_name": "lunarclient.apollo.marker.v1.ItemTarget",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "item_stack",
+    "json_name": "itemStack",
+    "number": 1,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.ItemStackIcon",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/marker/v1/schema.proto",
+  "package": "lunarclient.apollo.marker.v1",
+  "full_name": "lunarclient.apollo.marker.v1.BlockTarget",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "item_stack",
+    "json_name": "itemStack",
+    "number": 1,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.ItemStackIcon",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/marker/v1/schema.proto",
+  "package": "lunarclient.apollo.marker.v1",
+  "full_name": "lunarclient.apollo.marker.v1.EntityTarget",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "entity_type",
+    "json_name": "entityType",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/marker/v1/schema.proto",
+  "package": "lunarclient.apollo.marker.v1",
+  "full_name": "lunarclient.apollo.marker.v1.PlayerTarget",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "uuid",
+    "json_name": "uuid",
+    "number": 1,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Uuid",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "name",
+    "json_name": "name",
+    "number": 2,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/marker/v1/schema.proto",
+  "package": "lunarclient.apollo.marker.v1",
+  "full_name": "lunarclient.apollo.marker.v1.MarkerStyle",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "scale",
+    "json_name": "scale",
+    "number": 1,
+    "label": "optional",
+    "type": "float",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "animate_marker_on_hover",
+    "json_name": "animateMarkerOnHover",
+    "number": 2,
+    "label": "optional",
+    "type": "bool",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "compact_mode",
+    "json_name": "compactMode",
+    "number": 3,
+    "label": "optional",
+    "type": "bool",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "text_shadow",
+    "json_name": "textShadow",
+    "number": 4,
+    "label": "optional",
+    "type": "bool",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "owner_suffix",
+    "json_name": "ownerSuffix",
+    "number": 5,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "owner_display",
+    "json_name": "ownerDisplay",
+    "number": 6,
+    "label": "optional",
+    "type": "enum",
+    "type_name": "lunarclient.apollo.marker.v1.MarkerOwnerDisplay",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "show_owner",
+    "json_name": "showOwner",
+    "number": 7,
+    "label": "optional",
+    "type": "enum",
+    "type_name": "lunarclient.apollo.marker.v1.MarkerDisplayCondition",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "show_coordinates",
+    "json_name": "showCoordinates",
+    "number": 8,
+    "label": "optional",
+    "type": "enum",
+    "type_name": "lunarclient.apollo.marker.v1.MarkerDisplayCondition",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "show_distance",
+    "json_name": "showDistance",
+    "number": 9,
+    "label": "optional",
+    "type": "enum",
+    "type_name": "lunarclient.apollo.marker.v1.MarkerDisplayCondition",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "show_description",
+    "json_name": "showDescription",
+    "number": 10,
+    "label": "optional",
+    "type": "enum",
+    "type_name": "lunarclient.apollo.marker.v1.MarkerDisplayCondition",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "description_display",
+    "json_name": "descriptionDisplay",
+    "number": 11,
+    "label": "optional",
+    "type": "enum",
+    "type_name": "lunarclient.apollo.marker.v1.MarkerDescriptionDisplay",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/modsetting/v1/schema.proto",
+  "package": "lunarclient.apollo.modsetting.v1",
+  "full_name": "lunarclient.apollo.modsetting.v1.InstalledModsRequest",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "request_id",
+    "json_name": "requestId",
+    "number": 1,
+    "label": "optional",
+    "type": "bytes",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/modsetting/v1/schema.proto",
+  "package": "lunarclient.apollo.modsetting.v1",
+  "full_name": "lunarclient.apollo.modsetting.v1.InstalledModsResponse",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "request_id",
+    "json_name": "requestId",
+    "number": 1,
+    "label": "optional",
+    "type": "bytes",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "page",
+    "json_name": "page",
+    "number": 2,
+    "label": "optional",
+    "type": "int32",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "total_pages",
+    "json_name": "totalPages",
+    "number": 3,
+    "label": "optional",
+    "type": "int32",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "mod_groups",
+    "json_name": "modGroups",
+    "number": 4,
+    "label": "repeated",
+    "type": "message",
+    "type_name": "lunarclient.apollo.modsetting.v1.ModGroup",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/modsetting/v1/schema.proto",
+  "package": "lunarclient.apollo.modsetting.v1",
+  "full_name": "lunarclient.apollo.modsetting.v1.ModStatusRequest",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "request_id",
+    "json_name": "requestId",
+    "number": 1,
+    "label": "optional",
+    "type": "bytes",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/modsetting/v1/schema.proto",
+  "package": "lunarclient.apollo.modsetting.v1",
+  "full_name": "lunarclient.apollo.modsetting.v1.ModStatusResponse",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "request_id",
+    "json_name": "requestId",
+    "number": 1,
+    "label": "optional",
+    "type": "bytes",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "page",
+    "json_name": "page",
+    "number": 2,
+    "label": "optional",
+    "type": "int32",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "total_pages",
+    "json_name": "totalPages",
+    "number": 3,
+    "label": "optional",
+    "type": "int32",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "mod_options",
+    "json_name": "modOptions",
+    "number": 4,
+    "label": "repeated",
+    "type": "message",
+    "type_name": "lunarclient.apollo.modsetting.v1.ModOptionStatus",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/modsetting/v1/schema.proto",
+  "package": "lunarclient.apollo.modsetting.v1",
+  "full_name": "lunarclient.apollo.modsetting.v1.ModOptionStatus",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "key",
+    "json_name": "key",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "value",
+    "json_name": "value",
+    "number": 2,
+    "label": "optional",
+    "type": "message",
+    "type_name": "google.protobuf.Value",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/modsetting/v1/schema.proto",
+  "package": "lunarclient.apollo.modsetting.v1",
+  "full_name": "lunarclient.apollo.modsetting.v1.ModGroup",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "type",
+    "json_name": "type",
+    "number": 1,
+    "label": "optional",
+    "type": "enum",
+    "type_name": "lunarclient.apollo.modsetting.v1.ModGroup.Type",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "mods",
+    "json_name": "mods",
+    "number": 2,
+    "label": "repeated",
+    "type": "message",
+    "type_name": "lunarclient.apollo.modsetting.v1.Mod",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/modsetting/v1/schema.proto",
+  "package": "lunarclient.apollo.modsetting.v1",
+  "full_name": "lunarclient.apollo.modsetting.v1.ModGroup.Type",
+  "kind": "enum",
+  "values": [
+   {
+    "name": "TYPE_UNSPECIFIED",
+    "number": 0
+   },
+   {
+    "name": "TYPE_FABRIC_INTERNAL",
+    "number": 1
+   },
+   {
+    "name": "TYPE_FABRIC_EXTERNAL",
+    "number": 2
+   },
+   {
+    "name": "TYPE_FORGE_INTERNAL",
+    "number": 3
+   },
+   {
+    "name": "TYPE_FORGE_EXTERNAL",
+    "number": 4
+   }
+  ]
+ },
+ {
+  "file": "lunarclient/apollo/modsetting/v1/schema.proto",
+  "package": "lunarclient.apollo.modsetting.v1",
+  "full_name": "lunarclient.apollo.modsetting.v1.Mod",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "id",
+    "json_name": "id",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "version",
+    "json_name": "version",
+    "number": 2,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/nametag/v1/schema.proto",
+  "package": "lunarclient.apollo.nametag.v1",
+  "full_name": "lunarclient.apollo.nametag.v1.NametagVisibilityOverride",
+  "kind": "enum",
+  "values": [
+   {
+    "name": "NAMETAG_VISIBILITY_OVERRIDE_UNSPECIFIED",
+    "number": 0
+   },
+   {
+    "name": "NAMETAG_VISIBILITY_OVERRIDE_NONE",
+    "number": 1
+   },
+   {
+    "name": "NAMETAG_VISIBILITY_OVERRIDE_SHOWN",
+    "number": 2
+   },
+   {
+    "name": "NAMETAG_VISIBILITY_OVERRIDE_HIDDEN",
+    "number": 3
+   }
+  ]
+ },
+ {
+  "file": "lunarclient/apollo/nametag/v1/schema.proto",
+  "package": "lunarclient.apollo.nametag.v1",
+  "full_name": "lunarclient.apollo.nametag.v1.OverrideNametagMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "player_uuid",
+    "json_name": "playerUuid",
+    "number": 1,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Uuid",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "lines",
+    "json_name": "lines",
+    "number": 2,
+    "label": "repeated",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Component",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "adventure_json_lines",
+    "json_name": "adventureJsonLines",
+    "number": 3,
+    "label": "repeated",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "visibility_override",
+    "json_name": "visibilityOverride",
+    "number": 4,
+    "label": "optional",
+    "type": "enum",
+    "type_name": "lunarclient.apollo.nametag.v1.NametagVisibilityOverride",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/nametag/v1/schema.proto",
+  "package": "lunarclient.apollo.nametag.v1",
+  "full_name": "lunarclient.apollo.nametag.v1.ResetNametagMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "player_uuid",
+    "json_name": "playerUuid",
+    "number": 1,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Uuid",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/nametag/v1/schema.proto",
+  "package": "lunarclient.apollo.nametag.v1",
+  "full_name": "lunarclient.apollo.nametag.v1.ResetNametagsMessage",
+  "kind": "message",
+  "fields": [],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/nickhider/v1/schema.proto",
+  "package": "lunarclient.apollo.nickhider.v1",
+  "full_name": "lunarclient.apollo.nickhider.v1.OverrideNickHiderMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "nick",
+    "json_name": "nick",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/nickhider/v1/schema.proto",
+  "package": "lunarclient.apollo.nickhider.v1",
+  "full_name": "lunarclient.apollo.nickhider.v1.ResetNickHiderMessage",
+  "kind": "message",
+  "fields": [],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/notification/v1/schema.proto",
+  "package": "lunarclient.apollo.notification.v1",
+  "full_name": "lunarclient.apollo.notification.v1.DisplayNotificationMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "title",
+    "json_name": "title",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "description",
+    "json_name": "description",
+    "number": 2,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "resource_location",
+    "json_name": "resourceLocation",
+    "number": 3,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "display_time",
+    "json_name": "displayTime",
+    "number": 4,
+    "label": "optional",
+    "type": "message",
+    "type_name": "google.protobuf.Duration",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "title_adventure_json_lines",
+    "json_name": "titleAdventureJsonLines",
+    "number": 5,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "description_adventure_json_lines",
+    "json_name": "descriptionAdventureJsonLines",
+    "number": 6,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "icon",
+    "json_name": "icon",
+    "number": 7,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Icon",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/notification/v1/schema.proto",
+  "package": "lunarclient.apollo.notification.v1",
+  "full_name": "lunarclient.apollo.notification.v1.ResetNotificationsMessage",
+  "kind": "message",
+  "fields": [],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/packetenrichment/v1/chat.proto",
+  "package": "lunarclient.apollo.packetenrichment.v1",
+  "full_name": "lunarclient.apollo.packetenrichment.v1.PlayerChatOpenMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "player_info",
+    "json_name": "playerInfo",
+    "number": 1,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.packetenrichment.v1.PlayerInfo",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "packet_info",
+    "json_name": "packetInfo",
+    "number": 2,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.packetenrichment.v1.PacketInfo",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/packetenrichment/v1/chat.proto",
+  "package": "lunarclient.apollo.packetenrichment.v1",
+  "full_name": "lunarclient.apollo.packetenrichment.v1.PlayerChatCloseMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "player_info",
+    "json_name": "playerInfo",
+    "number": 1,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.packetenrichment.v1.PlayerInfo",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "packet_info",
+    "json_name": "packetInfo",
+    "number": 2,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.packetenrichment.v1.PacketInfo",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/packetenrichment/v1/inventory.proto",
+  "package": "lunarclient.apollo.packetenrichment.v1",
+  "full_name": "lunarclient.apollo.packetenrichment.v1.PlayerInventoryOpenMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "player_info",
+    "json_name": "playerInfo",
+    "number": 1,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.packetenrichment.v1.PlayerInfo",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "packet_info",
+    "json_name": "packetInfo",
+    "number": 2,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.packetenrichment.v1.PacketInfo",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/packetenrichment/v1/inventory.proto",
+  "package": "lunarclient.apollo.packetenrichment.v1",
+  "full_name": "lunarclient.apollo.packetenrichment.v1.PlayerInventoryCloseMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "player_info",
+    "json_name": "playerInfo",
+    "number": 1,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.packetenrichment.v1.PlayerInfo",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "packet_info",
+    "json_name": "packetInfo",
+    "number": 2,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.packetenrichment.v1.PacketInfo",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/packetenrichment/v1/melee.proto",
+  "package": "lunarclient.apollo.packetenrichment.v1",
+  "full_name": "lunarclient.apollo.packetenrichment.v1.PlayerAttackMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "packet_info",
+    "json_name": "packetInfo",
+    "number": 1,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.packetenrichment.v1.PacketInfo",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "target_info",
+    "json_name": "targetInfo",
+    "number": 2,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.packetenrichment.v1.PlayerInfo",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "attacker_info",
+    "json_name": "attackerInfo",
+    "number": 3,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.packetenrichment.v1.PlayerInfo",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "distance",
+    "json_name": "distance",
+    "number": 4,
+    "label": "optional",
+    "type": "double",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/packetenrichment/v1/packet.proto",
+  "package": "lunarclient.apollo.packetenrichment.v1",
+  "full_name": "lunarclient.apollo.packetenrichment.v1.PacketInfo",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "instantiation_time",
+    "json_name": "instantiationTime",
+    "number": 1,
+    "label": "optional",
+    "type": "message",
+    "type_name": "google.protobuf.Timestamp",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/packetenrichment/v1/player.proto",
+  "package": "lunarclient.apollo.packetenrichment.v1",
+  "full_name": "lunarclient.apollo.packetenrichment.v1.PlayerInfo",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "player_uuid",
+    "json_name": "playerUuid",
+    "number": 1,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Uuid",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "location",
+    "json_name": "location",
+    "number": 2,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.PlayerLocation",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "sneaking",
+    "json_name": "sneaking",
+    "number": 3,
+    "label": "optional",
+    "type": "bool",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "sprinting",
+    "json_name": "sprinting",
+    "number": 4,
+    "label": "optional",
+    "type": "bool",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "jumping",
+    "json_name": "jumping",
+    "number": 5,
+    "label": "optional",
+    "type": "bool",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "forward_speed",
+    "json_name": "forwardSpeed",
+    "number": 6,
+    "label": "optional",
+    "type": "float",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "strafe_speed",
+    "json_name": "strafeSpeed",
+    "number": 7,
+    "label": "optional",
+    "type": "float",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/packetenrichment/v1/raytrace.proto",
+  "package": "lunarclient.apollo.packetenrichment.v1",
+  "full_name": "lunarclient.apollo.packetenrichment.v1.Direction",
+  "kind": "enum",
+  "values": [
+   {
+    "name": "DIRECTION_UNSPECIFIED",
+    "number": 0
+   },
+   {
+    "name": "DIRECTION_DOWN",
+    "number": 1
+   },
+   {
+    "name": "DIRECTION_UP",
+    "number": 2
+   },
+   {
+    "name": "DIRECTION_NORTH",
+    "number": 3
+   },
+   {
+    "name": "DIRECTION_SOUTH",
+    "number": 4
+   },
+   {
+    "name": "DIRECTION_WEST",
+    "number": 5
+   },
+   {
+    "name": "DIRECTION_EAST",
+    "number": 6
+   }
+  ]
+ },
+ {
+  "file": "lunarclient/apollo/packetenrichment/v1/raytrace.proto",
+  "package": "lunarclient.apollo.packetenrichment.v1",
+  "full_name": "lunarclient.apollo.packetenrichment.v1.RayTraceResult",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "block",
+    "json_name": "block",
+    "number": 1,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.packetenrichment.v1.BlockHit",
+    "oneof": "hit",
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "entity",
+    "json_name": "entity",
+    "number": 2,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.packetenrichment.v1.EntityHit",
+    "oneof": "hit",
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "miss",
+    "json_name": "miss",
+    "number": 3,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.packetenrichment.v1.Miss",
+    "oneof": "hit",
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": [
+   "hit"
+  ]
+ },
+ {
+  "file": "lunarclient/apollo/packetenrichment/v1/raytrace.proto",
+  "package": "lunarclient.apollo.packetenrichment.v1",
+  "full_name": "lunarclient.apollo.packetenrichment.v1.BlockHit",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "hit_location",
+    "json_name": "hitLocation",
+    "number": 1,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Location",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "block_location",
+    "json_name": "blockLocation",
+    "number": 2,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.BlockLocation",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "direction",
+    "json_name": "direction",
+    "number": 3,
+    "label": "optional",
+    "type": "enum",
+    "type_name": "lunarclient.apollo.packetenrichment.v1.Direction",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/packetenrichment/v1/raytrace.proto",
+  "package": "lunarclient.apollo.packetenrichment.v1",
+  "full_name": "lunarclient.apollo.packetenrichment.v1.EntityHit",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "hit_location",
+    "json_name": "hitLocation",
+    "number": 1,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Location",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "entity_id",
+    "json_name": "entityId",
+    "number": 2,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.EntityId",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/packetenrichment/v1/raytrace.proto",
+  "package": "lunarclient.apollo.packetenrichment.v1",
+  "full_name": "lunarclient.apollo.packetenrichment.v1.Miss",
+  "kind": "message",
+  "fields": [],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/packetenrichment/v1/world.proto",
+  "package": "lunarclient.apollo.packetenrichment.v1",
+  "full_name": "lunarclient.apollo.packetenrichment.v1.PlayerUseItemMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "packet_info",
+    "json_name": "packetInfo",
+    "number": 1,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.packetenrichment.v1.PacketInfo",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "player_info",
+    "json_name": "playerInfo",
+    "number": 2,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.packetenrichment.v1.PlayerInfo",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "main_hand",
+    "json_name": "mainHand",
+    "number": 3,
+    "label": "optional",
+    "type": "bool",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/packetenrichment/v1/world.proto",
+  "package": "lunarclient.apollo.packetenrichment.v1",
+  "full_name": "lunarclient.apollo.packetenrichment.v1.PlayerUseItemBucketMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "packet_info",
+    "json_name": "packetInfo",
+    "number": 1,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.packetenrichment.v1.PacketInfo",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "player_info",
+    "json_name": "playerInfo",
+    "number": 2,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.packetenrichment.v1.PlayerInfo",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "ray_trace_result",
+    "json_name": "rayTraceResult",
+    "number": 3,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.packetenrichment.v1.RayTraceResult",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/paynow/v1/schema.proto",
+  "package": "lunarclient.apollo.paynow.v1",
+  "full_name": "lunarclient.apollo.paynow.v1.OpenPayNowEmbeddedCheckoutMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "checkout_token",
+    "json_name": "checkoutToken",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/pingmarker/v1/schema.proto",
+  "package": "lunarclient.apollo.pingmarker.v1",
+  "full_name": "lunarclient.apollo.pingmarker.v1.SetPingMarkerTypeMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "id",
+    "json_name": "id",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "icon",
+    "json_name": "icon",
+    "number": 2,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Icon",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/pingmarker/v1/schema.proto",
+  "package": "lunarclient.apollo.pingmarker.v1",
+  "full_name": "lunarclient.apollo.pingmarker.v1.SetPingMarkerTypesMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "types",
+    "json_name": "types",
+    "number": 1,
+    "label": "repeated",
+    "type": "message",
+    "type_name": "lunarclient.apollo.pingmarker.v1.SetPingMarkerTypeMessage",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/pingmarker/v1/schema.proto",
+  "package": "lunarclient.apollo.pingmarker.v1",
+  "full_name": "lunarclient.apollo.pingmarker.v1.RemovePingMarkerTypeMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "id",
+    "json_name": "id",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/pingmarker/v1/schema.proto",
+  "package": "lunarclient.apollo.pingmarker.v1",
+  "full_name": "lunarclient.apollo.pingmarker.v1.ResetPingMarkerTypesMessage",
+  "kind": "message",
+  "fields": [],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/pingmarker/v1/schema.proto",
+  "package": "lunarclient.apollo.pingmarker.v1",
+  "full_name": "lunarclient.apollo.pingmarker.v1.RequestPlayerPingMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "id",
+    "json_name": "id",
+    "number": 1,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Uuid",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "type",
+    "json_name": "type",
+    "number": 2,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "source_location",
+    "json_name": "sourceLocation",
+    "number": 3,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Location",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "target_location",
+    "json_name": "targetLocation",
+    "number": 4,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Location",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/pingmarker/v1/schema.proto",
+  "package": "lunarclient.apollo.pingmarker.v1",
+  "full_name": "lunarclient.apollo.pingmarker.v1.DisplayPlayerPingMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "id",
+    "json_name": "id",
+    "number": 1,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Uuid",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "type",
+    "json_name": "type",
+    "number": 2,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "location",
+    "json_name": "location",
+    "number": 3,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Location",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "color",
+    "json_name": "color",
+    "number": 4,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Color",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "icon",
+    "json_name": "icon",
+    "number": 5,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Icon",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "sound",
+    "json_name": "sound",
+    "number": 6,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Sound",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "duration",
+    "json_name": "duration",
+    "number": 7,
+    "label": "optional",
+    "type": "message",
+    "type_name": "google.protobuf.Duration",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "focus",
+    "json_name": "focus",
+    "number": 8,
+    "label": "optional",
+    "type": "bool",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/pingmarker/v1/schema.proto",
+  "package": "lunarclient.apollo.pingmarker.v1",
+  "full_name": "lunarclient.apollo.pingmarker.v1.RemovePlayerPingMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "id",
+    "json_name": "id",
+    "number": 1,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Uuid",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/pingmarker/v1/schema.proto",
+  "package": "lunarclient.apollo.pingmarker.v1",
+  "full_name": "lunarclient.apollo.pingmarker.v1.ResetPlayerPingMessage",
+  "kind": "message",
+  "fields": [],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/player/v1/handshake.proto",
+  "package": "lunarclient.apollo.player.v1",
+  "full_name": "lunarclient.apollo.player.v1.EmbeddedCheckoutSupport",
+  "kind": "enum",
+  "values": [
+   {
+    "name": "EMBEDDED_CHECKOUT_SUPPORT_UNSPECIFIED",
+    "number": 0
+   },
+   {
+    "name": "EMBEDDED_CHECKOUT_SUPPORT_OVERLAY",
+    "number": 1
+   },
+   {
+    "name": "EMBEDDED_CHECKOUT_SUPPORT_WINDOW",
+    "number": 2
+   }
+  ]
+ },
+ {
+  "file": "lunarclient/apollo/player/v1/handshake.proto",
+  "package": "lunarclient.apollo.player.v1",
+  "full_name": "lunarclient.apollo.player.v1.ModMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "id",
+    "json_name": "id",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "name",
+    "json_name": "name",
+    "number": 2,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "version",
+    "json_name": "version",
+    "number": 3,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "type",
+    "json_name": "type",
+    "number": 4,
+    "label": "optional",
+    "type": "enum",
+    "type_name": "lunarclient.apollo.player.v1.ModMessage.Type",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/player/v1/handshake.proto",
+  "package": "lunarclient.apollo.player.v1",
+  "full_name": "lunarclient.apollo.player.v1.ModMessage.Type",
+  "kind": "enum",
+  "values": [
+   {
+    "name": "TYPE_UNSPECIFIED",
+    "number": 0
+   },
+   {
+    "name": "TYPE_FABRIC_INTERNAL",
+    "number": 1
+   },
+   {
+    "name": "TYPE_FABRIC_EXTERNAL",
+    "number": 2
+   },
+   {
+    "name": "TYPE_FORGE_INTERNAL",
+    "number": 3
+   },
+   {
+    "name": "TYPE_FORGE_EXTERNAL",
+    "number": 4
+   }
+  ]
+ },
+ {
+  "file": "lunarclient/apollo/player/v1/handshake.proto",
+  "package": "lunarclient.apollo.player.v1",
+  "full_name": "lunarclient.apollo.player.v1.PlayerHandshakeMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "minecraft_version",
+    "json_name": "minecraftVersion",
+    "number": 1,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.MinecraftVersion",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "lunar_client_version",
+    "json_name": "lunarClientVersion",
+    "number": 2,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.LunarClientVersion",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "installed_mods",
+    "json_name": "installedMods",
+    "number": 3,
+    "label": "repeated",
+    "type": "message",
+    "type_name": "lunarclient.apollo.player.v1.ModMessage",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "embedded_checkout_support",
+    "json_name": "embeddedCheckoutSupport",
+    "number": 4,
+    "label": "optional",
+    "type": "enum",
+    "type_name": "lunarclient.apollo.player.v1.EmbeddedCheckoutSupport",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "mod_status",
+    "json_name": "modStatus",
+    "number": 5,
+    "label": "repeated",
+    "type": "message",
+    "type_name": "lunarclient.apollo.player.v1.PlayerHandshakeMessage.ModStatusEntry",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/player/v1/handshake.proto",
+  "package": "lunarclient.apollo.player.v1",
+  "full_name": "lunarclient.apollo.player.v1.PlayerHandshakeMessage.ModStatusEntry",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "key",
+    "json_name": "key",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "value",
+    "json_name": "value",
+    "number": 2,
+    "label": "optional",
+    "type": "message",
+    "type_name": "google.protobuf.Value",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": true,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/player/v1/world.proto",
+  "package": "lunarclient.apollo.player.v1",
+  "full_name": "lunarclient.apollo.player.v1.UpdatePlayerWorldMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "world",
+    "json_name": "world",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/richpresence/v1/schema.proto",
+  "package": "lunarclient.apollo.richpresence.v1",
+  "full_name": "lunarclient.apollo.richpresence.v1.OverrideServerRichPresenceMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "game_name",
+    "json_name": "gameName",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "game_variant_name",
+    "json_name": "gameVariantName",
+    "number": 2,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "game_state",
+    "json_name": "gameState",
+    "number": 3,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "player_state",
+    "json_name": "playerState",
+    "number": 4,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "map_name",
+    "json_name": "mapName",
+    "number": 5,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "sub_server",
+    "json_name": "subServer",
+    "number": 6,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "team_current_size",
+    "json_name": "teamCurrentSize",
+    "number": 7,
+    "label": "optional",
+    "type": "int32",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "team_max_size",
+    "json_name": "teamMaxSize",
+    "number": 8,
+    "label": "optional",
+    "type": "int32",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/richpresence/v1/schema.proto",
+  "package": "lunarclient.apollo.richpresence.v1",
+  "full_name": "lunarclient.apollo.richpresence.v1.ResetServerRichPresenceMessage",
+  "kind": "message",
+  "fields": [],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/serverlink/v1/serverlink.proto",
+  "package": "lunarclient.apollo.serverlink.v1",
+  "full_name": "lunarclient.apollo.serverlink.v1.OverrideServerLinkResourceMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "icon",
+    "json_name": "icon",
+    "number": 1,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.ResourceLocationIcon",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/serverlink/v1/serverlink.proto",
+  "package": "lunarclient.apollo.serverlink.v1",
+  "full_name": "lunarclient.apollo.serverlink.v1.ResetServerLinkResourceMessage",
+  "kind": "message",
+  "fields": [],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/serverlink/v1/serverlink.proto",
+  "package": "lunarclient.apollo.serverlink.v1",
+  "full_name": "lunarclient.apollo.serverlink.v1.AddServerLinkMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "server_links",
+    "json_name": "serverLinks",
+    "number": 1,
+    "label": "repeated",
+    "type": "message",
+    "type_name": "lunarclient.apollo.serverlink.v1.ServerLink",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/serverlink/v1/serverlink.proto",
+  "package": "lunarclient.apollo.serverlink.v1",
+  "full_name": "lunarclient.apollo.serverlink.v1.RemoveServerLinkMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "server_link_ids",
+    "json_name": "serverLinkIds",
+    "number": 1,
+    "label": "repeated",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/serverlink/v1/serverlink.proto",
+  "package": "lunarclient.apollo.serverlink.v1",
+  "full_name": "lunarclient.apollo.serverlink.v1.ResetServerLinksMessage",
+  "kind": "message",
+  "fields": [],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/serverlink/v1/serverlink.proto",
+  "package": "lunarclient.apollo.serverlink.v1",
+  "full_name": "lunarclient.apollo.serverlink.v1.ServerLink",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "id",
+    "json_name": "id",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "display_name_adventure_json_lines",
+    "json_name": "displayNameAdventureJsonLines",
+    "number": 2,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "url",
+    "json_name": "url",
+    "number": 3,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/staffmod/v1/schema.proto",
+  "package": "lunarclient.apollo.staffmod.v1",
+  "full_name": "lunarclient.apollo.staffmod.v1.StaffMod",
+  "kind": "enum",
+  "values": [
+   {
+    "name": "STAFF_MOD_UNSPECIFIED",
+    "number": 0
+   },
+   {
+    "name": "STAFF_MOD_XRAY",
+    "number": 1
+   },
+   {
+    "name": "STAFF_MOD_BHOP",
+    "number": 2
+   },
+   {
+    "name": "STAFF_MOD_NAMETAGS",
+    "number": 3
+   }
+  ]
+ },
+ {
+  "file": "lunarclient/apollo/staffmod/v1/schema.proto",
+  "package": "lunarclient.apollo.staffmod.v1",
+  "full_name": "lunarclient.apollo.staffmod.v1.EnableStaffModsMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "staff_mods",
+    "json_name": "staffMods",
+    "number": 1,
+    "label": "repeated",
+    "type": "enum",
+    "type_name": "lunarclient.apollo.staffmod.v1.StaffMod",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "enabled_by_default",
+    "json_name": "enabledByDefault",
+    "number": 2,
+    "label": "optional",
+    "type": "bool",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/staffmod/v1/schema.proto",
+  "package": "lunarclient.apollo.staffmod.v1",
+  "full_name": "lunarclient.apollo.staffmod.v1.DisableStaffModsMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "staff_mods",
+    "json_name": "staffMods",
+    "number": 1,
+    "label": "repeated",
+    "type": "enum",
+    "type_name": "lunarclient.apollo.staffmod.v1.StaffMod",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/stopwatch/v1/schema.proto",
+  "package": "lunarclient.apollo.stopwatch.v1",
+  "full_name": "lunarclient.apollo.stopwatch.v1.AddStopwatchMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "id",
+    "json_name": "id",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "name",
+    "json_name": "name",
+    "number": 2,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "reset_on_start",
+    "json_name": "resetOnStart",
+    "number": 3,
+    "label": "optional",
+    "type": "bool",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "prevent_modification",
+    "json_name": "preventModification",
+    "number": 4,
+    "label": "optional",
+    "type": "bool",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "hide_when_stopped",
+    "json_name": "hideWhenStopped",
+    "number": 5,
+    "label": "optional",
+    "type": "bool",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "display_format",
+    "json_name": "displayFormat",
+    "number": 6,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "text_color",
+    "json_name": "textColor",
+    "number": 7,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Color",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "hud_position",
+    "json_name": "hudPosition",
+    "number": 8,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.hud.v1.HudPosition",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/stopwatch/v1/schema.proto",
+  "package": "lunarclient.apollo.stopwatch.v1",
+  "full_name": "lunarclient.apollo.stopwatch.v1.RemoveStopwatchMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "id",
+    "json_name": "id",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/stopwatch/v1/schema.proto",
+  "package": "lunarclient.apollo.stopwatch.v1",
+  "full_name": "lunarclient.apollo.stopwatch.v1.StartStopwatchMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "id",
+    "json_name": "id",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/stopwatch/v1/schema.proto",
+  "package": "lunarclient.apollo.stopwatch.v1",
+  "full_name": "lunarclient.apollo.stopwatch.v1.StopStopwatchMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "id",
+    "json_name": "id",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/stopwatch/v1/schema.proto",
+  "package": "lunarclient.apollo.stopwatch.v1",
+  "full_name": "lunarclient.apollo.stopwatch.v1.ResetStopwatchMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "id",
+    "json_name": "id",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/stopwatch/v1/schema.proto",
+  "package": "lunarclient.apollo.stopwatch.v1",
+  "full_name": "lunarclient.apollo.stopwatch.v1.ResetStopwatchesMessage",
+  "kind": "message",
+  "fields": [],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/stopwatch/v1/schema.proto",
+  "package": "lunarclient.apollo.stopwatch.v1",
+  "full_name": "lunarclient.apollo.stopwatch.v1.AddTimerMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "id",
+    "json_name": "id",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "name",
+    "json_name": "name",
+    "number": 2,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "duration",
+    "json_name": "duration",
+    "number": 3,
+    "label": "optional",
+    "type": "message",
+    "type_name": "google.protobuf.Duration",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "loop",
+    "json_name": "loop",
+    "number": 4,
+    "label": "optional",
+    "type": "bool",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "prevent_modification",
+    "json_name": "preventModification",
+    "number": 5,
+    "label": "optional",
+    "type": "bool",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "in_game_notification",
+    "json_name": "inGameNotification",
+    "number": 6,
+    "label": "optional",
+    "type": "bool",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "hide_when_stopped",
+    "json_name": "hideWhenStopped",
+    "number": 7,
+    "label": "optional",
+    "type": "bool",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "display_format",
+    "json_name": "displayFormat",
+    "number": 8,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "title_text_adventure_json_lines",
+    "json_name": "titleTextAdventureJsonLines",
+    "number": 9,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "text_color",
+    "json_name": "textColor",
+    "number": 10,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Color",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "hud_position",
+    "json_name": "hudPosition",
+    "number": 11,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.hud.v1.HudPosition",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/stopwatch/v1/schema.proto",
+  "package": "lunarclient.apollo.stopwatch.v1",
+  "full_name": "lunarclient.apollo.stopwatch.v1.RemoveTimerMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "id",
+    "json_name": "id",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/stopwatch/v1/schema.proto",
+  "package": "lunarclient.apollo.stopwatch.v1",
+  "full_name": "lunarclient.apollo.stopwatch.v1.StartTimerMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "id",
+    "json_name": "id",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/stopwatch/v1/schema.proto",
+  "package": "lunarclient.apollo.stopwatch.v1",
+  "full_name": "lunarclient.apollo.stopwatch.v1.StopTimerMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "id",
+    "json_name": "id",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/stopwatch/v1/schema.proto",
+  "package": "lunarclient.apollo.stopwatch.v1",
+  "full_name": "lunarclient.apollo.stopwatch.v1.ResetTimerMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "id",
+    "json_name": "id",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/stopwatch/v1/schema.proto",
+  "package": "lunarclient.apollo.stopwatch.v1",
+  "full_name": "lunarclient.apollo.stopwatch.v1.ResetTimersMessage",
+  "kind": "message",
+  "fields": [],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/team/v1/schema.proto",
+  "package": "lunarclient.apollo.team.v1",
+  "full_name": "lunarclient.apollo.team.v1.TeamMember",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "player_uuid",
+    "json_name": "playerUuid",
+    "number": 1,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Uuid",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "player_display_name",
+    "json_name": "playerDisplayName",
+    "number": 2,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Component",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "location",
+    "json_name": "location",
+    "number": 3,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Location",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "marker_color",
+    "json_name": "markerColor",
+    "number": 4,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Color",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "adventure_json_player_name",
+    "json_name": "adventureJsonPlayerName",
+    "number": 5,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/team/v1/schema.proto",
+  "package": "lunarclient.apollo.team.v1",
+  "full_name": "lunarclient.apollo.team.v1.UpdateTeamMembersMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "members",
+    "json_name": "members",
+    "number": 1,
+    "label": "repeated",
+    "type": "message",
+    "type_name": "lunarclient.apollo.team.v1.TeamMember",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/team/v1/schema.proto",
+  "package": "lunarclient.apollo.team.v1",
+  "full_name": "lunarclient.apollo.team.v1.ResetTeamMembersMessage",
+  "kind": "message",
+  "fields": [],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/tebex/v1/schema.proto",
+  "package": "lunarclient.apollo.tebex.v1",
+  "full_name": "lunarclient.apollo.tebex.v1.OpenTebexEmbeddedCheckoutMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "basket_ident",
+    "json_name": "basketIdent",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "locale",
+    "json_name": "locale",
+    "number": 2,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/title/v1/schema.proto",
+  "package": "lunarclient.apollo.title.v1",
+  "full_name": "lunarclient.apollo.title.v1.TitleType",
+  "kind": "enum",
+  "values": [
+   {
+    "name": "TITLE_TYPE_UNSPECIFIED",
+    "number": 0
+   },
+   {
+    "name": "TITLE_TYPE_TITLE",
+    "number": 1
+   },
+   {
+    "name": "TITLE_TYPE_SUBTITLE",
+    "number": 2
+   }
+  ]
+ },
+ {
+  "file": "lunarclient/apollo/title/v1/schema.proto",
+  "package": "lunarclient.apollo.title.v1",
+  "full_name": "lunarclient.apollo.title.v1.DisplayTitleMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "title_type",
+    "json_name": "titleType",
+    "number": 1,
+    "label": "optional",
+    "type": "enum",
+    "type_name": "lunarclient.apollo.title.v1.TitleType",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "message",
+    "json_name": "message",
+    "number": 2,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Component",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "scale",
+    "json_name": "scale",
+    "number": 3,
+    "label": "optional",
+    "type": "float",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "fade_in_time",
+    "json_name": "fadeInTime",
+    "number": 4,
+    "label": "optional",
+    "type": "message",
+    "type_name": "google.protobuf.Duration",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "display_time",
+    "json_name": "displayTime",
+    "number": 5,
+    "label": "optional",
+    "type": "message",
+    "type_name": "google.protobuf.Duration",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "fade_out_time",
+    "json_name": "fadeOutTime",
+    "number": 6,
+    "label": "optional",
+    "type": "message",
+    "type_name": "google.protobuf.Duration",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "adventure_json_message",
+    "json_name": "adventureJsonMessage",
+    "number": 7,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "interpolation_scale",
+    "json_name": "interpolationScale",
+    "number": 8,
+    "label": "optional",
+    "type": "float",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "interpolation_rate",
+    "json_name": "interpolationRate",
+    "number": 9,
+    "label": "optional",
+    "type": "float",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/title/v1/schema.proto",
+  "package": "lunarclient.apollo.title.v1",
+  "full_name": "lunarclient.apollo.title.v1.ResetTitlesMessage",
+  "kind": "message",
+  "fields": [],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/tntcountdown/v1/schema.proto",
+  "package": "lunarclient.apollo.tntcountdown.v1",
+  "full_name": "lunarclient.apollo.tntcountdown.v1.SetTntCountdownMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "entity_id",
+    "json_name": "entityId",
+    "number": 1,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.EntityId",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "duration_ticks",
+    "json_name": "durationTicks",
+    "number": 2,
+    "label": "optional",
+    "type": "int32",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/totemcounter/v1/schema.proto",
+  "package": "lunarclient.apollo.totemcounter.v1",
+  "full_name": "lunarclient.apollo.totemcounter.v1.TotemCounter",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "player_uuid",
+    "json_name": "playerUuid",
+    "number": 1,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Uuid",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "pops",
+    "json_name": "pops",
+    "number": 2,
+    "label": "optional",
+    "type": "int32",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/totemcounter/v1/schema.proto",
+  "package": "lunarclient.apollo.totemcounter.v1",
+  "full_name": "lunarclient.apollo.totemcounter.v1.OverrideTotemCountersMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "totem_counters",
+    "json_name": "totemCounters",
+    "number": 1,
+    "label": "repeated",
+    "type": "message",
+    "type_name": "lunarclient.apollo.totemcounter.v1.TotemCounter",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/totemcounter/v1/schema.proto",
+  "package": "lunarclient.apollo.totemcounter.v1",
+  "full_name": "lunarclient.apollo.totemcounter.v1.ResetTotemCounterMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "player_uuids",
+    "json_name": "playerUuids",
+    "number": 1,
+    "label": "repeated",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Uuid",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/totemcounter/v1/schema.proto",
+  "package": "lunarclient.apollo.totemcounter.v1",
+  "full_name": "lunarclient.apollo.totemcounter.v1.ResetTotemCountersMessage",
+  "kind": "message",
+  "fields": [],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/transfer/v1/schema.proto",
+  "package": "lunarclient.apollo.transfer.v1",
+  "full_name": "lunarclient.apollo.transfer.v1.PingData",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "server_ip",
+    "json_name": "serverIp",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "status",
+    "json_name": "status",
+    "number": 2,
+    "label": "optional",
+    "type": "enum",
+    "type_name": "lunarclient.apollo.transfer.v1.PingData.Status",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "ping",
+    "json_name": "ping",
+    "number": 3,
+    "label": "optional",
+    "type": "int32",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/transfer/v1/schema.proto",
+  "package": "lunarclient.apollo.transfer.v1",
+  "full_name": "lunarclient.apollo.transfer.v1.PingData.Status",
+  "kind": "enum",
+  "values": [
+   {
+    "name": "STATUS_UNSPECIFIED",
+    "number": 0
+   },
+   {
+    "name": "STATUS_SUCCESS",
+    "number": 1
+   },
+   {
+    "name": "STATUS_TIMED_OUT",
+    "number": 2
+   }
+  ]
+ },
+ {
+  "file": "lunarclient/apollo/transfer/v1/schema.proto",
+  "package": "lunarclient.apollo.transfer.v1",
+  "full_name": "lunarclient.apollo.transfer.v1.PingRequest",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "request_id",
+    "json_name": "requestId",
+    "number": 1,
+    "label": "optional",
+    "type": "bytes",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "server_ips",
+    "json_name": "serverIps",
+    "number": 2,
+    "label": "repeated",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/transfer/v1/schema.proto",
+  "package": "lunarclient.apollo.transfer.v1",
+  "full_name": "lunarclient.apollo.transfer.v1.PingResponse",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "request_id",
+    "json_name": "requestId",
+    "number": 1,
+    "label": "optional",
+    "type": "bytes",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "ping_data",
+    "json_name": "pingData",
+    "number": 2,
+    "label": "repeated",
+    "type": "message",
+    "type_name": "lunarclient.apollo.transfer.v1.PingData",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/transfer/v1/schema.proto",
+  "package": "lunarclient.apollo.transfer.v1",
+  "full_name": "lunarclient.apollo.transfer.v1.TransferRequest",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "request_id",
+    "json_name": "requestId",
+    "number": 1,
+    "label": "optional",
+    "type": "bytes",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "server_ip",
+    "json_name": "serverIp",
+    "number": 2,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/transfer/v1/schema.proto",
+  "package": "lunarclient.apollo.transfer.v1",
+  "full_name": "lunarclient.apollo.transfer.v1.TransferResponse",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "request_id",
+    "json_name": "requestId",
+    "number": 1,
+    "label": "optional",
+    "type": "bytes",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "status",
+    "json_name": "status",
+    "number": 2,
+    "label": "optional",
+    "type": "enum",
+    "type_name": "lunarclient.apollo.transfer.v1.TransferResponse.Status",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/transfer/v1/schema.proto",
+  "package": "lunarclient.apollo.transfer.v1",
+  "full_name": "lunarclient.apollo.transfer.v1.TransferResponse.Status",
+  "kind": "enum",
+  "values": [
+   {
+    "name": "STATUS_UNSPECIFIED",
+    "number": 0
+   },
+   {
+    "name": "STATUS_ACCEPTED",
+    "number": 1
+   },
+   {
+    "name": "STATUS_REJECTED",
+    "number": 2
+   }
+  ]
+ },
+ {
+  "file": "lunarclient/apollo/vignette/v1/schema.proto",
+  "package": "lunarclient.apollo.vignette.v1",
+  "full_name": "lunarclient.apollo.vignette.v1.DisplayVignetteMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "resource_location",
+    "json_name": "resourceLocation",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "opacity",
+    "json_name": "opacity",
+    "number": 2,
+    "label": "optional",
+    "type": "float",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/vignette/v1/schema.proto",
+  "package": "lunarclient.apollo.vignette.v1",
+  "full_name": "lunarclient.apollo.vignette.v1.ResetVignetteMessage",
+  "kind": "message",
+  "fields": [],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/waypoint/v1/schema.proto",
+  "package": "lunarclient.apollo.waypoint.v1",
+  "full_name": "lunarclient.apollo.waypoint.v1.DisplayWaypointMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "name",
+    "json_name": "name",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "location",
+    "json_name": "location",
+    "number": 2,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.BlockLocation",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "color",
+    "json_name": "color",
+    "number": 3,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.common.v1.Color",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "prevent_removal",
+    "json_name": "preventRemoval",
+    "number": 4,
+    "label": "optional",
+    "type": "bool",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "hidden",
+    "json_name": "hidden",
+    "number": 5,
+    "label": "optional",
+    "type": "bool",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "show_beam",
+    "json_name": "showBeam",
+    "number": 6,
+    "label": "optional",
+    "type": "bool",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "highlight_block",
+    "json_name": "highlightBlock",
+    "number": 7,
+    "label": "optional",
+    "type": "bool",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "highlight_block_line_width",
+    "json_name": "highlightBlockLineWidth",
+    "number": 8,
+    "label": "optional",
+    "type": "float",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "style",
+    "json_name": "style",
+    "number": 9,
+    "label": "optional",
+    "type": "message",
+    "type_name": "lunarclient.apollo.waypoint.v1.WaypointTextStyle",
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/waypoint/v1/schema.proto",
+  "package": "lunarclient.apollo.waypoint.v1",
+  "full_name": "lunarclient.apollo.waypoint.v1.ShowWaypointMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "name",
+    "json_name": "name",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/waypoint/v1/schema.proto",
+  "package": "lunarclient.apollo.waypoint.v1",
+  "full_name": "lunarclient.apollo.waypoint.v1.HideWaypointMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "name",
+    "json_name": "name",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/waypoint/v1/schema.proto",
+  "package": "lunarclient.apollo.waypoint.v1",
+  "full_name": "lunarclient.apollo.waypoint.v1.RemoveWaypointMessage",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "name",
+    "json_name": "name",
+    "number": 1,
+    "label": "optional",
+    "type": "string",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/waypoint/v1/schema.proto",
+  "package": "lunarclient.apollo.waypoint.v1",
+  "full_name": "lunarclient.apollo.waypoint.v1.ResetWaypointsMessage",
+  "kind": "message",
+  "fields": [],
+  "map_entry": false,
+  "oneofs": []
+ },
+ {
+  "file": "lunarclient/apollo/waypoint/v1/schema.proto",
+  "package": "lunarclient.apollo.waypoint.v1",
+  "full_name": "lunarclient.apollo.waypoint.v1.WaypointTextStyle",
+  "kind": "message",
+  "fields": [
+   {
+    "name": "show_text",
+    "json_name": "showText",
+    "number": 1,
+    "label": "optional",
+    "type": "bool",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "only_show_text_when_looking_near",
+    "json_name": "onlyShowTextWhenLookingNear",
+    "number": 2,
+    "label": "optional",
+    "type": "bool",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "show_icons",
+    "json_name": "showIcons",
+    "number": 3,
+    "label": "optional",
+    "type": "bool",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "text_icon_scale",
+    "json_name": "textIconScale",
+    "number": 4,
+    "label": "optional",
+    "type": "float",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "label_scale",
+    "json_name": "labelScale",
+    "number": 5,
+    "label": "optional",
+    "type": "float",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "box_padding",
+    "json_name": "boxPadding",
+    "number": 6,
+    "label": "optional",
+    "type": "float",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "box_borders",
+    "json_name": "boxBorders",
+    "number": 7,
+    "label": "optional",
+    "type": "bool",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "text_shadow",
+    "json_name": "textShadow",
+    "number": 8,
+    "label": "optional",
+    "type": "bool",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   },
+   {
+    "name": "show_distance",
+    "json_name": "showDistance",
+    "number": 9,
+    "label": "optional",
+    "type": "bool",
+    "type_name": null,
+    "oneof": null,
+    "proto3_optional": false,
+    "packed": null
+   }
+  ],
+  "map_entry": false,
+  "oneofs": []
+ }
+]

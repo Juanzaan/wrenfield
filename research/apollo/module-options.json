@@ -1,0 +1,610 @@
+[
+ {
+  "class": "AutoTextHotkeyModule",
+  "id": "auto_text_hotkey",
+  "name": "Auto Text Hotkey",
+  "client_notify": true,
+  "options": [
+   {
+    "const": "BLOCK_TEXT_INPUTS",
+    "key": "block-text-inputs",
+    "type": "Boolean.class",
+    "default": "false",
+    "notify_client": true
+   },
+   {
+    "const": "BLOCKED_TEXT_INPUTS",
+    "key": "blocked-text-inputs",
+    "type": null,
+    "default": "new ArrayList<>(Arrays.asList(\"/sellall\", \"/msg\", \"/pay\"",
+    "notify_client": true
+   },
+   {
+    "const": "BLOCK_CHAT_MESSAGE_TEXT_INPUTS",
+    "key": "block-chat-message-text-inputs",
+    "type": "Boolean.class",
+    "default": "false",
+    "notify_client": true
+   }
+  ]
+ },
+ {
+  "class": "BeamModule",
+  "id": "beam",
+  "name": "Beam",
+  "client_notify": false,
+  "options": []
+ },
+ {
+  "class": "BorderModule",
+  "id": "border",
+  "name": "Border",
+  "client_notify": false,
+  "options": []
+ },
+ {
+  "class": "ChatModule",
+  "id": "chat",
+  "name": "Chat",
+  "client_notify": true,
+  "options": [
+   {
+    "const": "BROADCAST_LIVE_BUTTONS",
+    "key": "buttons.live-broadcast",
+    "type": "Boolean.class",
+    "default": "false",
+    "notify_client": false
+   },
+   {
+    "const": "SEND_DEFAULT_BUTTONS",
+    "key": "buttons.send-defaults",
+    "type": "Boolean.class",
+    "default": "false",
+    "notify_client": false
+   },
+   {
+    "const": "DEFAULT_BUTTONS",
+    "key": "buttons.defaults",
+    "type": null,
+    "default": "ChatModule.createDefaultButtons(",
+    "notify_client": false
+   }
+  ]
+ },
+ {
+  "class": "ColoredFireModule",
+  "id": "colored_fire",
+  "name": "Colored Fire",
+  "client_notify": true,
+  "options": [
+   {
+    "const": "PERSIST_COLORS_ON_UNLOAD",
+    "key": "persist-colors-on-unload",
+    "type": "Boolean.class",
+    "default": "false",
+    "notify_client": true
+   }
+  ]
+ },
+ {
+  "class": "CombatModule",
+  "id": "combat",
+  "name": "Combat",
+  "client_notify": true,
+  "options": [
+   {
+    "const": "DISABLE_MISS_PENALTY",
+    "key": "disable-miss-penalty",
+    "type": "Boolean.class",
+    "default": "false",
+    "notify_client": true
+   },
+   {
+    "const": "DISABLE_BLOCK_MISS_PENALTY",
+    "key": "disable-block-miss-penalty",
+    "type": "Boolean.class",
+    "default": "false",
+    "notify_client": true
+   },
+   {
+    "const": "ALLOW_DIG_AND_USE",
+    "key": "allow-dig-and-use",
+    "type": "Boolean.class",
+    "default": "false",
+    "notify_client": true
+   }
+  ]
+ },
+ {
+  "class": "CooldownModule",
+  "id": "cooldown",
+  "name": "Cooldown",
+  "client_notify": false,
+  "options": []
+ },
+ {
+  "class": "CosmeticModule",
+  "id": "cosmetic",
+  "name": "Cosmetic",
+  "client_notify": false,
+  "options": []
+ },
+ {
+  "class": "EntityModule",
+  "id": "entity",
+  "name": "Entity",
+  "client_notify": false,
+  "options": []
+ },
+ {
+  "class": "GlintModule",
+  "id": "glint",
+  "name": "Glint",
+  "client_notify": true,
+  "options": []
+ },
+ {
+  "class": "GlowModule",
+  "id": "glow",
+  "name": "Glow",
+  "client_notify": true,
+  "options": []
+ },
+ {
+  "class": "HeightLimitModule",
+  "id": "height_limit",
+  "name": "Height Limit",
+  "client_notify": false,
+  "options": [
+   {
+    "const": "DEFAULT_HEIGHT_LIMITS",
+    "key": "default-height-limits",
+    "type": null,
+    "default": "new ArrayList<>(Collections.singletonList(HeightLimitModule.OVERWORLD_HEIGHT_LIMIT",
+    "notify_client": false
+   }
+  ]
+ },
+ {
+  "class": "HologramModule",
+  "id": "hologram",
+  "name": "Hologram",
+  "client_notify": false,
+  "options": []
+ },
+ {
+  "class": "InventoryModule",
+  "id": "inventory",
+  "name": "Inventory",
+  "client_notify": true,
+  "options": [
+   {
+    "const": "BROADCAST_LIVE_BUTTONS",
+    "key": "buttons.live-broadcast",
+    "type": "Boolean.class",
+    "default": "false",
+    "notify_client": false
+   },
+   {
+    "const": "SEND_DEFAULT_BUTTONS",
+    "key": "buttons.send-defaults",
+    "type": "Boolean.class",
+    "default": "false",
+    "notify_client": false
+   },
+   {
+    "const": "DEFAULT_BUTTONS",
+    "key": "buttons.defaults",
+    "type": null,
+    "default": "InventoryModule.createDefaultButtons(",
+    "notify_client": false
+   }
+  ]
+ },
+ {
+  "class": "LimbModule",
+  "id": "limb",
+  "name": "Limb",
+  "client_notify": false,
+  "options": []
+ },
+ {
+  "class": "MarkerModule",
+  "id": "marker",
+  "name": "Marker",
+  "client_notify": false,
+  "options": []
+ },
+ {
+  "class": "ModSettingModule",
+  "id": "mod_setting",
+  "name": "Mod Setting",
+  "client_notify": true,
+  "options": []
+ },
+ {
+  "class": "NametagModule",
+  "id": "nametag",
+  "name": "Nametag",
+  "client_notify": false,
+  "options": []
+ },
+ {
+  "class": "NickHiderModule",
+  "id": "nick_hider",
+  "name": "NickHider",
+  "client_notify": false,
+  "options": []
+ },
+ {
+  "class": "NotificationModule",
+  "id": "notification",
+  "name": "Notification",
+  "client_notify": false,
+  "options": []
+ },
+ {
+  "class": "PacketEnrichmentModule",
+  "id": "packet_enrichment",
+  "name": "PacketEnrichment",
+  "client_notify": false,
+  "options": [
+   {
+    "const": "PLAYER_ATTACK_PACKET",
+    "key": "player-attack.send-packet",
+    "type": "Boolean.class",
+    "default": "false",
+    "notify_client": true
+   },
+   {
+    "const": "PLAYER_ATTACK_EVENT",
+    "key": "player-attack.fire-apollo-event",
+    "type": "Boolean.class",
+    "default": "false",
+    "notify_client": false
+   },
+   {
+    "const": "PLAYER_CHAT_OPEN_PACKET",
+    "key": "player-chat-open.send-packet",
+    "type": "Boolean.class",
+    "default": "false",
+    "notify_client": true
+   },
+   {
+    "const": "PLAYER_CHAT_OPEN_EVENT",
+    "key": "player-chat-open.fire-apollo-event",
+    "type": "Boolean.class",
+    "default": "false",
+    "notify_client": false
+   },
+   {
+    "const": "PLAYER_CHAT_CLOSE_PACKET",
+    "key": "player-chat-close.send-packet",
+    "type": "Boolean.class",
+    "default": "false",
+    "notify_client": true
+   },
+   {
+    "const": "PLAYER_CHAT_CLOSE_EVENT",
+    "key": "player-chat-close.fire-apollo-event",
+    "type": "Boolean.class",
+    "default": "false",
+    "notify_client": false
+   },
+   {
+    "const": "PLAYER_INVENTORY_OPEN_PACKET",
+    "key": "player-inventory-open.send-packet",
+    "type": "Boolean.class",
+    "default": "false",
+    "notify_client": true
+   },
+   {
+    "const": "PLAYER_INVENTORY_OPEN_EVENT",
+    "key": "player-inventory-open.fire-apollo-event",
+    "type": "Boolean.class",
+    "default": "false",
+    "notify_client": false
+   },
+   {
+    "const": "PLAYER_INVENTORY_CLOSE_PACKET",
+    "key": "player-inventory-close.send-packet",
+    "type": "Boolean.class",
+    "default": "false",
+    "notify_client": true
+   },
+   {
+    "const": "PLAYER_INVENTORY_CLOSE_EVENT",
+    "key": "player-inventory-close.fire-apollo-event",
+    "type": "Boolean.class",
+    "default": "false",
+    "notify_client": false
+   },
+   {
+    "const": "PLAYER_USE_ITEM_PACKET",
+    "key": "player-use-item.send-packet",
+    "type": "Boolean.class",
+    "default": "false",
+    "notify_client": true
+   },
+   {
+    "const": "PLAYER_USE_ITEM_EVENT",
+    "key": "player-use-item.fire-apollo-event",
+    "type": "Boolean.class",
+    "default": "false",
+    "notify_client": false
+   },
+   {
+    "const": "PLAYER_USE_ITEM_BUCKET_PACKET",
+    "key": "player-use-item-bucket.send-packet",
+    "type": "Boolean.class",
+    "default": "false",
+    "notify_client": true
+   },
+   {
+    "const": "PLAYER_USE_ITEM_BUCKET_EVENT",
+    "key": "player-use-item-bucket.fire-apollo-event",
+    "type": "Boolean.class",
+    "default": "false",
+    "notify_client": false
+   }
+  ]
+ },
+ {
+  "class": "PayNowModule",
+  "id": "pay_now",
+  "name": "PayNow",
+  "client_notify": false,
+  "options": []
+ },
+ {
+  "class": "RichPresenceModule",
+  "id": "rich_presence",
+  "name": "RichPresence",
+  "client_notify": false,
+  "options": []
+ },
+ {
+  "class": "SaturationModule",
+  "id": "saturation",
+  "name": "Saturation",
+  "client_notify": true,
+  "options": []
+ },
+ {
+  "class": "ServerLinkModule",
+  "id": "server_link",
+  "name": "Server Link",
+  "client_notify": false,
+  "options": [
+   {
+    "const": "LEGACY_BUTTON_PLACEMENT",
+    "key": "legacy-button-placement",
+    "type": "LegacyServerLinkPlacement.class",
+    "default": "LegacyServerLinkPlacement.NEW_ROW",
+    "notify_client": true
+   },
+   {
+    "const": "MODERN_BUTTON_PLACEMENT",
+    "key": "modern-button-placement",
+    "type": "ModernServerLinkPlacement.class",
+    "default": "ModernServerLinkPlacement.REPLACE_REPORT_BUGS",
+    "notify_client": true
+   }
+  ]
+ },
+ {
+  "class": "ServerRuleModule",
+  "id": "server_rule",
+  "name": "Server Rule",
+  "client_notify": true,
+  "options": [
+   {
+    "const": "COMPETITIVE_GAME",
+    "key": "competitive-game",
+    "type": "Boolean.class",
+    "default": "false",
+    "notify_client": true
+   },
+   {
+    "const": "COMPETITIVE_COMMANDS",
+    "key": "competitive-commands",
+    "type": null,
+    "default": "new ArrayList<>(Arrays.asList(\"/server\", \"/servers\", \"/hub\"",
+    "notify_client": true
+   },
+   {
+    "const": "DISABLE_SHADERS",
+    "key": "disable-shaders",
+    "type": "Boolean.class",
+    "default": "false",
+    "notify_client": true
+   },
+   {
+    "const": "DISABLE_CHUNK_RELOADING",
+    "key": "disable-chunk-reloading",
+    "type": "Boolean.class",
+    "default": "false",
+    "notify_client": true
+   },
+   {
+    "const": "DISABLE_BROADCASTING",
+    "key": "disable-broadcasting",
+    "type": "Boolean.class",
+    "default": "false",
+    "notify_client": true
+   },
+   {
+    "const": "ANTI_PORTAL_TRAPS",
+    "key": "anti-portal-traps",
+    "type": "Boolean.class",
+    "default": "true",
+    "notify_client": true
+   },
+   {
+    "const": "OVERRIDE_BRIGHTNESS",
+    "key": "override-brightness",
+    "type": "Boolean.class",
+    "default": "false",
+    "notify_client": true
+   },
+   {
+    "const": "BRIGHTNESS",
+    "key": "brightness",
+    "type": "Integer.class",
+    "default": "50",
+    "notify_client": true
+   },
+   {
+    "const": "OVERRIDE_NAMETAG_RENDER_DISTANCE",
+    "key": "override-nametag-render-distance",
+    "type": "Boolean.class",
+    "default": "false",
+    "notify_client": true
+   },
+   {
+    "const": "NAMETAG_RENDER_DISTANCE",
+    "key": "nametag-render-distance",
+    "type": "Integer.class",
+    "default": "64",
+    "notify_client": true
+   },
+   {
+    "const": "OVERRIDE_MAX_CHAT_LENGTH",
+    "key": "override-max-chat-length",
+    "type": "Boolean.class",
+    "default": "false",
+    "notify_client": true
+   },
+   {
+    "const": "MAX_CHAT_LENGTH",
+    "key": "max-chat-length",
+    "type": "Integer.class",
+    "default": "256",
+    "notify_client": true
+   },
+   {
+    "const": "CRYSTAL_OPTIMIZER",
+    "key": "crystal-optimizer",
+    "type": "Boolean.class",
+    "default": "false",
+    "notify_client": true
+   }
+  ]
+ },
+ {
+  "class": "StaffModModule",
+  "id": "staff_mod",
+  "name": "Staff Mod",
+  "client_notify": false,
+  "options": []
+ },
+ {
+  "class": "StopwatchModule",
+  "id": "stopwatch",
+  "name": "Stopwatch",
+  "client_notify": false,
+  "options": []
+ },
+ {
+  "class": "TeamModule",
+  "id": "team",
+  "name": "Team",
+  "client_notify": false,
+  "options": []
+ },
+ {
+  "class": "TebexModule",
+  "id": "tebex",
+  "name": "Tebex",
+  "client_notify": false,
+  "options": []
+ },
+ {
+  "class": "TitleModule",
+  "id": "title",
+  "name": "Title",
+  "client_notify": true,
+  "options": [
+   {
+    "const": "CLEAR_TITLE_ON_SERVER_SWITCH",
+    "key": "clear-title-on-server-switch",
+    "type": "Boolean.class",
+    "default": "false",
+    "notify_client": true
+   }
+  ]
+ },
+ {
+  "class": "TntCountdownModule",
+  "id": "tnt_countdown",
+  "name": "TNT Countdown",
+  "client_notify": true,
+  "options": [
+   {
+    "const": "TNT_TICKS",
+    "key": "tnt-ticks",
+    "type": "Integer.class",
+    "default": "80",
+    "notify_client": true
+   },
+   {
+    "const": "OVERRIDE_CUSTOM_TICKS",
+    "key": "override-custom-ticks",
+    "type": "Boolean.class",
+    "default": "false",
+    "notify_client": true
+   }
+  ]
+ },
+ {
+  "class": "TotemCounterModule",
+  "id": "totem_counter",
+  "name": "Totem Counter",
+  "client_notify": true,
+  "options": [
+   {
+    "const": "DISABLE_LOCAL_TRACKING",
+    "key": "disable-local-tracking",
+    "type": "Boolean.class",
+    "default": "false",
+    "notify_client": true
+   }
+  ]
+ },
+ {
+  "class": "TransferModule",
+  "id": "transfer",
+  "name": "Transfer",
+  "client_notify": false,
+  "options": []
+ },
+ {
+  "class": "VignetteModule",
+  "id": "vignette",
+  "name": "Vignette",
+  "client_notify": false,
+  "options": []
+ },
+ {
+  "class": "WaypointModule",
+  "id": "waypoint",
+  "name": "Waypoint",
+  "client_notify": true,
+  "options": [
+   {
+    "const": "DEFAULT_WAYPOINTS",
+    "key": "default-waypoints",
+    "type": null,
+    "default": "new ArrayList<>(Collections.singletonList(WaypointModule.SPAWN_WAYPOINT",
+    "notify_client": false
+   },
+   {
+    "const": "SERVER_HANDLES_WAYPOINTS",
+    "key": "server-handles-waypoints",
+    "type": "Boolean.class",
+    "default": "false",
+    "notify_client": true
+   }
+  ]
+ }
+]

@@ -1,0 +1,19 @@
+syntax = "proto3";
+
+package lunarclient.apollo.configurable.v1;
+
+import "google/protobuf/struct.proto";
+
+message ConfigurableSettings {
+  oneof target {
+    string lunar_client_mod = 1;
+    string apollo_module = 2;
+  }
+
+  bool enable = 3;
+  map<string, google.protobuf.Value> properties = 4;
+}
+
+message OverrideConfigurableSettingsMessage {
+  repeated ConfigurableSettings configurable_settings = 1;
+}

@@ -1,0 +1,11 @@
+syntax = "proto3";
+
+package lunarclient.apollo.tebex.v1;
+
+message OpenTebexEmbeddedCheckoutMessage {
+  // Tebex basket identifier
+  string basket_ident = 1;
+
+  // Locale to use when rendering checkout
+  string locale = 2;
+}

@@ -1,0 +1,16 @@
+syntax = "proto3";
+
+package lunarclient.apollo.common.v1;
+
+// Matched against plain text, for example a chat message without formatting codes.
+message TextPattern {
+  oneof pattern {
+    // A Java regular expression that matches when it finds a match anywhere in the text.
+    string regex = 1;
+    string contains = 2;
+    string starts_with = 3;
+  }
+
+  // Ignores the case of the letters when false.
+  bool case_sensitive = 4;
+}
