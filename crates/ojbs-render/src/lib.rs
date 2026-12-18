@@ -7,7 +7,9 @@
 
 mod decode;
 mod error;
+pub mod gecko;
 mod image;
+pub mod molang;
 mod texture;
 
 pub use decode::{
