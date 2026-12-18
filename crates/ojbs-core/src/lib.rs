@@ -18,6 +18,7 @@ pub mod lunar_import;
 pub mod modules;
 pub mod mods_spec;
 pub mod server_mappings;
+pub mod waypoint;
 pub mod waypoints;
 
 pub use clock::{format_clock, LocalTime};
@@ -25,4 +26,5 @@ pub use config::{Config, ConfigError, GeneralConfig, HotkeyAction, HudConfig, Mo
 pub use game_state::{GameState, PotionEffect};
 pub use input::{CpsTracker, InputState, MouseButton};
 pub use modules::{find, Anchor, Category, ModuleDef, REGISTRY};
+pub use waypoint::{ApolloWaypointBridge, LcWaypointFile, LunarWaypointStore, WaypointChatPatterns};
 pub use waypoints::{Location, RenderConfig, Waypoint, WaypointGroup, WaypointStore};
