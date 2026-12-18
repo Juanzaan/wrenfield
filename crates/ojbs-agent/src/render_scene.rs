@@ -8,15 +8,17 @@
 //! notices the revision change, pushes the full scene to `OjbsWorld` through `Boot`, and
 //! never touches the filesystem or the decoder.
 //!
-//! Phase 1 is the flat path: `cloak` / `dragon_wings` textures on a fixed quad. Phase 2 adds
-//! GeckoLib models (`.gek.json` + `.geo.json` + `.anim.json` + texture, resolved from the
-//! catalogue's local `lunar:` assets): each unique model is posed once per scene rebuild and
-//! uploaded as bounded quad arrays.
+//! The flat path covers every locally cached image cosmetic through [`RenderKind`]: back
+//! items (`cloak`, `backpack`, suits, bodywear, ...) on the cloak quad, wings on the wide
+//! wing quad and headwear (`hat`, `bandanna`, `mask`, ...) on the head quad. GeckoLib models
+//! (`.gek.json` + `.geo.json` + `.anim.json` + texture, resolved from the catalogue's local
+//! `lunar:` assets) take the model path: each unique model is posed once per scene rebuild
+//! and uploaded as bounded quad arrays.
 //!
 //! All scene selection, caching, eviction and signature logic is pure and unit-tested
 //! (no JNI, no network); only [`TextureCache::load`] and [`ModelCache::load`] touch disk.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -33,8 +35,12 @@ pub const MAX_FRAMETIME_TICKS: u32 = 1000;
 /// How a rendered attachment is placed on the player model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RenderKind {
+    /// Back items: cloak, backpack, suits, bodywear, ... on the cloak quad.
     Cloak,
+    /// Wings on the wide wing quad.
     Wings,
+    /// Headwear: hat, bandanna, mask, glasses, ... on the head quad.
+    Head,
     /// A posed GeckoLib model; the attachment's `model_slot` selects it.
     Model,
 }
@@ -45,6 +51,7 @@ impl RenderKind {
         match self {
             RenderKind::Cloak => "cloak",
             RenderKind::Wings => "wings",
+            RenderKind::Head => "head",
             RenderKind::Model => "model",
         }
     }
@@ -253,31 +260,25 @@ fn load_gecko(gek_path: &Path, lunar_root: Option<&Path>) -> Option<LoadedModel>
     })
 }
 
-/// Vanilla 1.8.9 `ModelBiped` bone-pivot height above the feet, in blocks.
+/// Per-body-part Y nudge for a descriptor's `attached_bone`, in blocks.
 ///
-/// The player model is scaled by 1/16, Y-flipped and offset 1.5078125 blocks
-/// (`RendererLivingEntity.doRender`: `scale(-1, -1, 1)`, `translate(0, -1.5078125, 0)`;
-/// `ModelBiped` rotation points: head/body `(0,0,0)`, arms `(±5, 2, 0)`, legs `(±1.9, 12, 0)`).
-const BONE_PIVOT_HEAD_BODY: f32 = 1.5078125;
-const BONE_PIVOT_ARMS: f32 = 1.3828125;
-const BONE_PIVOT_LEGS: f32 = 0.7578125;
-
-/// Anchor height for a descriptor's `attached_bone`.
-///
-/// Uses the verified bone pivots above plus Lunar's per-body-part Y offsets from
-/// `research/20-lunar-cosmetic-renderer-re.md` §2.4 (`HEAD 0.0`, `BODY 0.6`,
-/// `LEGS -0.2`, `ARMS 0.4`). Those offsets live in GeckoLib/Bedrock model units
-/// (the emit path divides by 16 at the end), so they are converted to blocks here.
+/// The posed model is already in player model space: Bedrock cube origins are absolute
+/// (head cubes sit around y=24 units, wings around the shoulder, arm wear around y=14), and
+/// [`gecko::evaluate_pose`] transforms them through the model's own bone pivots. Lunar's
+/// per-part offsets from `research/20` §2.4 (`HEAD 0.0`, `BODY 0.6`, `LEGS -0.2`,
+/// `ARMS 0.4`, in model units) are small alignment nudges on top of that, so they are the
+/// only anchor added here. Adding the vanilla bone pivot again would lift every model a
+/// body part off the player (a hat would float a head above the head).
 fn anchor_y(descriptor: &GekDescriptor) -> f32 {
     let attached = descriptor.attached_bone.trim().to_ascii_uppercase();
-    let (pivot, part_offset) = match attached.as_str() {
-        "HEAD" => (BONE_PIVOT_HEAD_BODY, 0.0f32),
-        "SHOULDER" | "CHEST" | "BODY" => (BONE_PIVOT_HEAD_BODY, 0.6),
-        "LEFT_ARM" | "RIGHT_ARM" | "ARMS" => (BONE_PIVOT_ARMS, 0.4),
-        "LEFT_LEG" | "RIGHT_LEG" | "LEGS" => (BONE_PIVOT_LEGS, -0.2),
-        _ => (BONE_PIVOT_HEAD_BODY, 0.0),
+    let part_offset = match attached.as_str() {
+        "HEAD" => 0.0f32,
+        "SHOULDER" | "CHEST" | "BODY" => 0.6,
+        "LEFT_ARM" | "RIGHT_ARM" | "ARMS" => 0.4,
+        "LEFT_LEG" | "RIGHT_LEG" | "LEGS" => -0.2,
+        _ => 0.0,
     };
-    pivot + part_offset / gecko::UNITS_PER_BLOCK
+    part_offset / gecko::UNITS_PER_BLOCK
 }
 
 /// Largest accepted distance of a posed model corner from its anchor, in blocks. A player
@@ -469,8 +470,14 @@ fn is_webp(path: &Path) -> bool {
         .is_some_and(|ext| ext.eq_ignore_ascii_case("webp"))
 }
 
-/// Phase-1 renderable categories and a guard against geckolib/OBJ entries that happen to
-/// carry a `.webp` texture path.
+/// Category → draw-path routing for a locally cached cosmetic.
+///
+/// GeckoLib entries are claimed by the model path in [`collect_model_candidates`] and return
+/// `None` here. Every other image cosmetic is routed explicitly so nothing disappears by
+/// accident: headwear anchors on the head, back/body wear falls back to the cloak quad, wings
+/// use the wing quad. Only kinds that a player-anchored quad cannot represent (pets and
+/// companions are separate entities, auras are world effects, held items/gadgets are item
+/// models) are dropped, and they are named here rather than silently skipped.
 fn render_kind_for(cosmetic: &ResolvedCosmetic) -> Option<RenderKind> {
     if let Some(catalog) = &cosmetic.catalog {
         if catalog.geckolib_cosmetic {
@@ -486,12 +493,18 @@ fn render_kind_for(cosmetic: &ResolvedCosmetic) -> Option<RenderKind> {
         .as_ref()
         .map(|c| c.category.trim())
         .filter(|c| !c.is_empty())
-        .unwrap_or_else(|| cosmetic.category.trim());
-    match category {
-        "cloak" => Some(RenderKind::Cloak),
-        "dragon_wings" => Some(RenderKind::Wings),
-        _ => None,
-    }
+        .unwrap_or_else(|| cosmetic.category.trim())
+        .to_ascii_lowercase();
+    Some(match category.as_str() {
+        "dragon_wings" | "wings" => RenderKind::Wings,
+        "hat" | "bandanna" | "mask" | "glasses" | "halo" | "neckwear" => RenderKind::Head,
+        // Not representable as a player quad; GeckoLib versions still take the model path.
+        "pet" | "companion" | "auras" | "aura" | "gadget" | "sword" | "pickaxe" | "axe"
+        | "shovel" | "hoe" | "hand" => return None,
+        // cloak, backpack, suits, bodywear, belts, shoes, wristwear, shields and any
+        // unknown/empty category with a decodable texture: explicit back-quad fallback.
+        _ => RenderKind::Cloak,
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -508,7 +521,11 @@ fn collect_candidates(snapshot: &AppearanceSnapshot) -> Vec<Candidate> {
         if !user.has_profile {
             continue;
         }
-        let uuid = normalize_uuid(&user.uuid).unwrap_or_else(|| key.to_ascii_lowercase());
+        // Attachments are matched against the entity's canonical UUID on the Java side;
+        // anything else can never match, so it is skipped instead of pushed as dead weight.
+        let Some(uuid) = normalize_uuid(&user.uuid).or_else(|| normalize_uuid(key)) else {
+            continue;
+        };
         for cosmetic in &user.cosmetics {
             let Some(kind) = render_kind_for(cosmetic) else {
                 continue;
@@ -557,7 +574,9 @@ fn collect_model_candidates(snapshot: &AppearanceSnapshot) -> Vec<ModelCandidate
         if !user.has_profile {
             continue;
         }
-        let uuid = normalize_uuid(&user.uuid).unwrap_or_else(|| key.to_ascii_lowercase());
+        let Some(uuid) = normalize_uuid(&user.uuid).or_else(|| normalize_uuid(key)) else {
+            continue;
+        };
         for cosmetic in &user.cosmetics {
             let geckolib = cosmetic
                 .catalog
@@ -671,11 +690,24 @@ fn build_scene(
         .filter(|model| texture_slots.contains(&model.texture_slot))
         .collect();
     let model_ids: Vec<u32> = models.iter().map(|model| model.slot).collect();
+    let mut seen: HashSet<(String, RenderKind, u32, u32)> = HashSet::new();
     let attachments: Vec<SceneAttachment> = attachments
         .into_iter()
         .filter(|att| match att.kind {
             RenderKind::Model => model_ids.contains(&att.model_slot),
             _ => texture_slots.contains(&att.texture_slot),
+        })
+        .filter(|att| {
+            // Two equipped cosmetics can resolve to the same quad (same player, kind,
+            // texture and model). Keeping both draws the identical geometry twice at the
+            // same depth, which reads as a flickering cape; keep the first (lowest
+            // cosmetic id, candidates are sorted).
+            seen.insert((
+                att.player_uuid.clone(),
+                att.kind,
+                att.texture_slot,
+                att.model_slot,
+            ))
         })
         .collect();
     RenderScene {
@@ -892,6 +924,155 @@ mod tests {
         let gek_path = dir.join("model.gek.json");
         std::fs::write(&gek_path, gek).unwrap();
         (gek_path, texture)
+    }
+
+    #[test]
+    fn every_cosmetic_kind_routes_to_a_draw_path_or_is_named_as_dropped() {
+        let route = |category: &str| {
+            render_kind_for(&cosmetic(
+                1,
+                category,
+                "lunar:cosmetics/asset.webp",
+                Some("asset.webp"),
+                false,
+            ))
+        };
+        assert_eq!(route("cloak"), Some(RenderKind::Cloak));
+        assert_eq!(route("dragon_wings"), Some(RenderKind::Wings));
+        assert_eq!(route("wings"), Some(RenderKind::Wings));
+        assert_eq!(route("hat"), Some(RenderKind::Head));
+        assert_eq!(route("bandanna"), Some(RenderKind::Head));
+        assert_eq!(route("mask"), Some(RenderKind::Head));
+        assert_eq!(route("backpack"), Some(RenderKind::Cloak));
+        assert_eq!(route("suits"), Some(RenderKind::Cloak));
+        assert_eq!(
+            route("something-new"),
+            Some(RenderKind::Cloak),
+            "unknown kinds fall back to the flat quad instead of vanishing"
+        );
+        assert_eq!(route(""), Some(RenderKind::Cloak));
+        // A player-anchored quad cannot represent these; the list is explicit.
+        assert_eq!(route("pet"), None);
+        assert_eq!(route("companion"), None);
+        assert_eq!(route("auras"), None);
+        assert_eq!(route("gadget"), None);
+        assert_eq!(route("sword"), None);
+        // GeckoLib always belongs to the model path, whatever the category says.
+        assert_eq!(
+            render_kind_for(&cosmetic(
+                2,
+                "hat",
+                "lunar:cosmetics/models/gek/x.gek.json",
+                Some("x.gek.json"),
+                true
+            )),
+            None
+        );
+        // Non-image resources (OBJ) are not flat textures.
+        assert_eq!(
+            render_kind_for(&cosmetic(
+                3,
+                "cloak",
+                "lunar:cosmetics/cloaks/x.obj",
+                Some("x.obj"),
+                false
+            )),
+            None
+        );
+    }
+
+    #[test]
+    fn headwear_becomes_a_head_attachment() {
+        let mut cache = TextureCache::default();
+        let hat = fake_path("head-hat.webp");
+        cache.insert_test_texture(hat.clone(), tex(8, 8, 1));
+        let snap = snapshot(vec![profile(
+            SELF,
+            vec![cosmetic(31, "hat", "lunar:cosmetics/hats/h.webp", hat.to_str(), false)],
+        )]);
+        let scene = build_test_scene(&snap, &mut cache);
+        assert_eq!(scene.attachments.len(), 1);
+        assert_eq!(scene.attachments[0].kind, RenderKind::Head);
+        assert_eq!(scene.attachments[0].kind.as_str(), "head");
+    }
+
+    #[test]
+    fn attachments_are_keyed_by_the_canonical_uuid_only() {
+        let mut cache = TextureCache::default();
+        let path = fake_path("uuid-normalize.webp");
+        cache.insert_test_texture(path.clone(), tex(2, 2, 1));
+        let mut snap = snapshot(vec![profile(
+            "ABCDEFAB-CDAB-CDAB-CDAB-ABCDEFABCDAB",
+            vec![cosmetic(1, "cloak", "lunar:cosmetics/cloaks/a.webp", path.to_str(), false)],
+        )]);
+        // A user whose uuid cannot be parsed is skipped: the Java side matches entities by
+        // canonical UUID, so this attachment could never land on a player.
+        snap.users.insert(
+            "not-a-uuid".into(),
+            profile(
+                "not-a-uuid",
+                vec![cosmetic(2, "cloak", "lunar:cosmetics/cloaks/a.webp", path.to_str(), false)],
+            ),
+        );
+        let scene = build_test_scene(&snap, &mut cache);
+        assert_eq!(scene.attachments.len(), 1);
+        assert_eq!(
+            scene.attachments[0].player_uuid,
+            "abcdefab-cdab-cdab-cdab-abcdefabcdab"
+        );
+    }
+
+    #[test]
+    fn identical_draws_collapse_but_distinct_kinds_stack() {
+        let mut cache = TextureCache::default();
+        let shared = fake_path("double-draw.webp");
+        cache.insert_test_texture(shared.clone(), tex(2, 2, 1));
+        let snap = snapshot(vec![profile(
+            SELF,
+            vec![
+                cosmetic(21, "cloak", "lunar:cosmetics/cloaks/a.webp", shared.to_str(), false),
+                cosmetic(22, "cloak", "lunar:cosmetics/cloaks/b.webp", shared.to_str(), false),
+                cosmetic(23, "dragon_wings", "lunar:cosmetics/wings/a.webp", shared.to_str(), false),
+            ],
+        )]);
+        let scene = build_test_scene(&snap, &mut cache);
+        // The two cloaks resolve to the same quad and texture: one draw, lowest id kept.
+        assert_eq!(scene.attachments.len(), 2);
+        let cloak = scene
+            .attachments
+            .iter()
+            .find(|a| a.kind == RenderKind::Cloak)
+            .unwrap();
+        assert_eq!(cloak.cosmetic_id, 21);
+        assert!(scene.attachments.iter().any(|a| a.kind == RenderKind::Wings));
+    }
+
+    #[test]
+    fn flat_and_model_attachments_coexist_for_one_player() {
+        let dir = fake_path("gecko-mixed");
+        let _ = std::fs::remove_dir_all(&dir);
+        let (gek, model_texture) = write_model_set(&dir, 1);
+        let cloak = fake_path("mixed-cloak.webp");
+        let mut cache = TextureCache::default();
+        cache.insert_test_texture(model_texture, tex(16, 16, 1));
+        cache.insert_test_texture(cloak.clone(), tex(8, 8, 1));
+        let snap = snapshot(vec![profile(
+            SELF,
+            vec![
+                cosmetic(1, "hat", "r", gek.to_str(), true),
+                cosmetic(2, "cloak", "lunar:cosmetics/cloaks/mixed.webp", cloak.to_str(), false),
+            ],
+        )]);
+        let mut models = ModelCache::default();
+        let scene = build_scene(&snap, &mut cache, &mut models, 0.0);
+        assert_eq!(scene.models.len(), 1);
+        assert_eq!(scene.attachments.len(), 2);
+        assert!(scene
+            .attachments
+            .iter()
+            .any(|a| a.kind == RenderKind::Model && a.model_slot == scene.models[0].slot));
+        assert!(scene.attachments.iter().any(|a| a.kind == RenderKind::Cloak));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1141,6 +1322,22 @@ mod tests {
     }
 
     #[test]
+    fn model_anchor_is_only_the_part_nudge() {
+        let anchor = |bone: &str| {
+            anchor_y(&GekDescriptor {
+                attached_bone: bone.into(),
+                ..Default::default()
+            })
+        };
+        assert!(anchor("HEAD").abs() < 1e-6);
+        assert!((anchor("SHOULDER") - 0.6 / gecko::UNITS_PER_BLOCK).abs() < 1e-6);
+        assert!((anchor("BODY") - 0.6 / gecko::UNITS_PER_BLOCK).abs() < 1e-6);
+        assert!((anchor("ARMS") - 0.4 / gecko::UNITS_PER_BLOCK).abs() < 1e-6);
+        assert!((anchor("LEGS") + 0.2 / gecko::UNITS_PER_BLOCK).abs() < 1e-6);
+        assert!(anchor("NONE").abs() < 1e-6);
+    }
+
+    #[test]
     fn gecko_cosmetic_becomes_a_posed_model_attachment() {
         let dir = fake_path("gecko-model");
         let _ = std::fs::remove_dir_all(&dir);
@@ -1164,8 +1361,9 @@ mod tests {
         let model = &scene.models[0];
         assert_eq!(model.slot, 0);
         assert_eq!(model.quads.len(), 6, "one cube -> six quads");
-        // HEAD anchors on the vanilla head pivot (1.5078125) with Lunar's 0.0 offset.
-        assert!((model.anchor_y - 1.5078125).abs() < 1e-6, "{}", model.anchor_y);
+        // HEAD adds Lunar's 0.0 part offset; the posed model already carries the
+        // player-space head pivot (Bedrock cube origins are absolute).
+        assert!(model.anchor_y.abs() < 1e-6, "{}", model.anchor_y);
         assert_eq!(scene.textures.len(), 1);
         assert_eq!(model.texture_slot, scene.textures[0].slot);
         assert_eq!(scene.attachments.len(), 1);

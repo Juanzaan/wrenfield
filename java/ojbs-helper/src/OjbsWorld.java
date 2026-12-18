@@ -22,7 +22,7 @@ import org.lwjgl.opengl.GL11;
  * (major 52). No nested classes: Boot defines exactly the bytes embedded by the agent, so
  * any inner class would be invisible to the dedicated child ClassLoader.
  *
- * Phase 1: textured cloak / wings quads for the local player and nearby players whose
+ * Phase 1: textured cloak / wings / head quads for the local player and nearby players whose
  * Route A appearance data resolved to a local decode-able WebP texture. Phase 2 adds posed
  * GeckoLib model quads and the Apollo beam / border / waypoint 3D pass plus its 2D label
  * sub-pass. The agent's background worker decodes assets and poses models, then pushes the
@@ -103,8 +103,6 @@ public final class OjbsWorld {
     private static final int MAX_BEAM_HEIGHT = 256;
     private static final int MAX_BORDER_SPAN = 512;
     private static final float MAX_LINE_WIDTH = 4.0f;
-    /** Cap on UUIDs remembered as drawn by the entity hook (and logged once in debug). */
-    private static final int MAX_DRAWN_UUIDS = 128;
     private static final int MAX_LOGGED_ENTITIES = 64;
     /** Player box drawn by the debug wireframe (blocks). */
     private static final double DEBUG_BOX_WIDTH = 0.7;
@@ -474,6 +472,7 @@ public final class OjbsWorld {
     public static void clearAttachments() {
         attachments.clear();
         byUuid.clear();
+        drawnThisFrame.clear();
         for (int i = 0; i < modelPositions.length; i++) {
             modelPositions[i] = null;
             modelUvs[i] = null;
@@ -668,8 +667,9 @@ public final class OjbsWorld {
     }
 
     /**
-     * Queue one attachment on player {@code uuid}: {@code cloak}/{@code wings} draw texture
-     * {@code slot}, {@code model} draws posed model {@code slot}.
+     * Queue one attachment on player {@code uuid}: {@code cloak}/{@code wings}/{@code head}
+     * draw texture {@code slot} on the matching flat quad, {@code model} draws posed model
+     * {@code slot}.
      */
     public static void addAttachment(String uuid, String kind, int slot, long cosmeticId) {
         if (uuid == null || kind == null || slot < 0) {
@@ -679,8 +679,7 @@ public final class OjbsWorld {
         if (key.isEmpty()) {
             return;
         }
-        String k = "model".equals(kind) ? "model"
-                : ("wings".equals(kind) || "dragon_wings".equals(kind) ? "wings" : "cloak");
+        String k = normalizeAttachmentKind(kind);
         List<Object[]> list = byUuid.get(key);
         if (list == null) {
             list = new ArrayList<Object[]>(2);
@@ -688,15 +687,33 @@ public final class OjbsWorld {
         }
         for (int i = 0; i < list.size(); i++) {
             Object[] existing = list.get(i);
-            if (((Integer) existing[2]).intValue() == slot
-                    && ((Long) existing[3]).longValue() == cosmeticId
-                    && existing[1].equals(k)) {
+            // Same draw path and slot = identical geometry; a second copy only double-blends.
+            if (((Integer) existing[2]).intValue() == slot && existing[1].equals(k)) {
                 return;
             }
         }
         Object[] a = new Object[] { key, k, Integer.valueOf(slot), Long.valueOf(cosmeticId) };
         list.add(a);
         attachments.add(a);
+    }
+
+    /**
+     * Wire token -> draw path. Flat quads are {@code cloak} (back), {@code wings} (wide
+     * back) and {@code head}; {@code model} is the posed GeckoLib path. Any future or
+     * unknown token falls back to the flat back quad instead of disappearing.
+     */
+    private static String normalizeAttachmentKind(String kind) {
+        if ("model".equals(kind)) {
+            return "model";
+        }
+        if ("wings".equals(kind) || "dragon_wings".equals(kind)) {
+            return "wings";
+        }
+        if ("head".equals(kind) || "hat".equals(kind) || "mask".equals(kind)
+                || "bandanna".equals(kind)) {
+            return "head";
+        }
+        return "cloak";
     }
 
     private static void logBadTexture(String message) {
@@ -1171,12 +1188,13 @@ public final class OjbsWorld {
     private static void drawAttachments(ave mc, float pt, double camX, double camY, double camZ) {
         List<pk> players = mc.f.f;
         if (players == null) {
+            drawnThisFrame.clear();
             return;
         }
         int count = players.size();
         for (int i = 0; i < count; i++) {
             pk e = players.get(i);
-            if (e == null) {
+            if (e == null || e.ax()) {
                 continue;
             }
             double px = e.p + (e.s - e.p) * pt;
@@ -1188,11 +1206,7 @@ public final class OjbsWorld {
             // Eye to the player's vertical body segment: 0 when the camera is inside the body
             // (first person: the camera entity itself), which must never draw its own
             // cosmetics across the near plane. Also caps the range at MAX_ATTACH_DISTANCE.
-            double dx = px - camX;
-            double dz = pz - camZ;
-            double nearestY = Math.max(py, Math.min(camY, py + PLAYER_BODY_HEIGHT));
-            double dy = nearestY - camY;
-            double distSq = dx * dx + dy * dy + dz * dz;
+            double distSq = bodyDistanceSq(px - camX, py - camY, pz - camZ);
             if (!(distSq >= MIN_ATTACH_DISTANCE_SQ) || !(distSq <= MAX_ATTACH_DISTANCE_SQ)) {
                 continue;
             }
@@ -1235,7 +1249,7 @@ public final class OjbsWorld {
         return e.A + (e.y - e.A) * pt;
     }
 
-    /** Draw one player's queued attachments (cloak/wings quads or posed models). */
+    /** Draw one player's queued attachments (flat quads or posed models). */
     private static void drawAttachmentList(List<Object[]> list, double px, double py, double pz,
             float yaw) {
         for (int a = 0; a < list.size(); a++) {
@@ -1255,7 +1269,9 @@ public final class OjbsWorld {
                 continue;
             }
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, ids[fi]);
-            drawQuad(kind, px, py, pz, yaw);
+            // Stagger co-planar flat layers so a second cosmetic of the same kind on one
+            // player cannot z-fight the first (index is stable inside one push).
+            drawQuad(kind, px, py, pz, yaw, a * 0.012);
         }
     }
 
@@ -1276,12 +1292,21 @@ public final class OjbsWorld {
         }
         try {
             pk e = (pk) entityObj;
-            if (!isFinite(x) || !isFinite(y) || !isFinite(z)) {
+            if (!isFinite(x) || !isFinite(y) || !isFinite(z) || e.ax()) {
                 return;
             }
             String uuid = uuidOf(e);
             List<Object[]> list = (uuid != null && e instanceof wn) ? byUuid.get(uuid) : null;
-            boolean hasAttachment = list != null && !list.isEmpty() && texCount > 0;
+            // The dispatcher also serves the inventory player preview (0,0,0 under a GUI
+            // matrix) and can be entered with the camera inside a body; reject those before
+            // any world-space draw. The view-distance cap applies to attachments only.
+            double bodyDistSq = bodyDistanceSq(x, y, z);
+            if (!(bodyDistSq >= MIN_ATTACH_DISTANCE_SQ)) {
+                return;
+            }
+            boolean inRange = bodyDistSq <= MAX_ATTACH_DISTANCE_SQ;
+            boolean hasAttachment = list != null && !list.isEmpty() && texCount > 0
+                    && inRange && !drawnThisFrame.contains(uuid);
             boolean hasApollo = uuid != null && hasApolloEntityData(uuid);
             if (!hasAttachment && !entityDebug && !hasApollo) {
                 return;
@@ -1299,6 +1324,12 @@ public final class OjbsWorld {
                     GL11.glTranslatef(0.0f, 0.2f, 0.0f);
                 }
                 if (hasAttachment) {
+                    // The entity pass runs with entity lighting and fog on; the textures are
+                    // unlit quads (the per-frame pass disables the same state).
+                    GL11.glDisable(GL11.GL_LIGHTING);
+                    GL11.glDisable(GL11.GL_FOG);
+                    GL11.glDisable(GL11.GL_ALPHA_TEST);
+                    GL11.glDisable(GL11.GL_CULL_FACE);
                     GL11.glEnable(GL11.GL_TEXTURE_2D);
                     GL11.glEnable(GL11.GL_BLEND);
                     GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
@@ -1337,10 +1368,18 @@ public final class OjbsWorld {
     }
 
     private static void rememberDrawn(String uuid) {
-        if (drawnThisFrame.size() >= MAX_DRAWN_UUIDS) {
-            drawnThisFrame.clear();
-        }
         drawnThisFrame.add(uuid);
+    }
+
+    /**
+     * Squared distance from the camera eye (the origin in camera-relative coordinates) to the
+     * player's vertical body segment. Zero when the camera is inside the body, which is the
+     * first-person self, an entity standing in the camera, and the inventory player preview
+     * (which enters the same dispatcher at (0,0,0) under a GUI matrix).
+     */
+    private static double bodyDistanceSq(double x, double y, double z) {
+        double nearestY = Math.max(y, Math.min(0.0, y + PLAYER_BODY_HEIGHT));
+        return x * x + nearestY * nearestY + z * z;
     }
 
     /** One wireframe player box at the hook position, coloured from the UUID hash. */
@@ -1440,7 +1479,10 @@ public final class OjbsWorld {
         GL11.glPushMatrix();
         try {
             GL11.glTranslatef((float) px, (float) (py + anchor), (float) pz);
-            GL11.glRotatef(-yawDeg, 0.0f, 1.0f, 0.0f);
+            // RendererLivingEntity.rotateCorpse: rotate(180 - bodyYaw). The model space has
+            // the face at -Z, so this turns it to face the player's yaw; -yaw alone leaves
+            // every model 180 degrees around, on the wrong side of the player.
+            GL11.glRotatef(180.0f - yawDeg, 0.0f, 1.0f, 0.0f);
             GL11.glBegin(GL11.GL_QUADS);
             for (int q = 0; q < draw; q++) {
                 int p = q * 12;
@@ -1457,7 +1499,8 @@ public final class OjbsWorld {
         }
     }
 
-    private static void drawQuad(String kind, double px, double py, double pz, float yawDeg) {
+    private static void drawQuad(String kind, double px, double py, double pz, float yawDeg,
+            double layerOffset) {
         double yaw = Math.toRadians(yawDeg);
         double fx = -Math.sin(yaw);
         double fz = Math.cos(yaw);
@@ -1475,6 +1518,13 @@ public final class OjbsWorld {
             topY = 1.48;
             backTop = 0.16;
             backBottom = 0.19;
+        } else if ("head".equals(kind)) {
+            // Headwear sits on the head axis (no back offset) at the vanilla head pivot.
+            w = 0.5;
+            h = 0.5;
+            topY = 1.85;
+            backTop = 0.0;
+            backBottom = 0.0;
         } else {
             w = 0.65;
             h = 1.0;
@@ -1482,6 +1532,8 @@ public final class OjbsWorld {
             backTop = 0.14;
             backBottom = 0.16;
         }
+        backTop += layerOffset;
+        backBottom += layerOffset;
         double hw = w * 0.5;
         double topX = px - fx * backTop;
         double topZ = pz - fz * backTop;
