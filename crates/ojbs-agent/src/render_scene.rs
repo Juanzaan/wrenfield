@@ -284,14 +284,31 @@ fn load_gecko(gek_path: &Path, lunar_root: Option<&Path>) -> Option<LoadedModel>
     })
 }
 
+/// Vanilla 1.8.9 `ModelBiped` bone-pivot height above the feet, in blocks.
+///
+/// The player model is scaled by 1/16, Y-flipped and offset 1.5078125 blocks
+/// (`RendererLivingEntity.doRender`: `scale(-1, -1, 1)`, `translate(0, -1.5078125, 0)`;
+/// `ModelBiped` rotation points: head/body `(0,0,0)`, arms `(±5, 2, 0)`, legs `(±1.9, 12, 0)`).
+const BONE_PIVOT_HEAD_BODY: f32 = 1.5078125;
+const BONE_PIVOT_ARMS: f32 = 1.3828125;
+const BONE_PIVOT_LEGS: f32 = 0.7578125;
+
 /// Anchor height for a descriptor's `attached_bone`.
+///
+/// Uses the verified bone pivots above plus Lunar's per-body-part Y offsets from
+/// `research/20-lunar-cosmetic-renderer-re.md` §2.4 (`HEAD 0.0`, `BODY 0.6`,
+/// `LEGS -0.2`, `ARMS 0.4`). Those offsets live in GeckoLib/Bedrock model units
+/// (the emit path divides by 16 at the end), so they are converted to blocks here.
 fn anchor_y(descriptor: &GekDescriptor) -> f32 {
-    match descriptor.attached_bone.trim().to_ascii_uppercase().as_str() {
-        "HEAD" => 1.62,
-        "SHOULDER" | "CHEST" | "BODY" => 1.25,
-        "LEGS" | "LEG" => 0.75,
-        _ => 1.0,
-    }
+    let attached = descriptor.attached_bone.trim().to_ascii_uppercase();
+    let (pivot, part_offset) = match attached.as_str() {
+        "HEAD" => (BONE_PIVOT_HEAD_BODY, 0.0f32),
+        "SHOULDER" | "CHEST" | "BODY" => (BONE_PIVOT_HEAD_BODY, 0.6),
+        "LEFT_ARM" | "RIGHT_ARM" | "ARMS" => (BONE_PIVOT_ARMS, 0.4),
+        "LEFT_LEG" | "RIGHT_LEG" | "LEGS" => (BONE_PIVOT_LEGS, -0.2),
+        _ => (BONE_PIVOT_HEAD_BODY, 0.0),
+    };
+    pivot + part_offset / gecko::UNITS_PER_BLOCK
 }
 
 /// Pose one model at `time_seconds` and flatten it into bounded, textured quads.
@@ -315,6 +332,14 @@ fn pose_model(loaded: &LoadedModel, time_seconds: f32) -> Vec<SceneQuad> {
     };
     let tex_w = posed.texture_width.max(1.0);
     let tex_h = posed.texture_height.max(1.0);
+    // Per-body-part scale from research/20 §2.4: y is fixed 1.035, x is 0.998 for the
+    // arms only (the slim variant 0.499 needs ModelPlayer.smallArms, unreachable here).
+    let attached = loaded.descriptor.attached_bone.trim().to_ascii_uppercase();
+    let scale_x = match attached.as_str() {
+        "LEFT_ARM" | "RIGHT_ARM" | "ARMS" => 0.998f32,
+        _ => 1.0f32,
+    };
+    let scale_y = 1.035f32;
     let mut quads = Vec::new();
     for quad in posed.flatten_quads(MAX_MODEL_QUADS) {
         let [u, v, w, h] = quad.uv;
@@ -322,8 +347,13 @@ fn pose_model(loaded: &LoadedModel, time_seconds: f32) -> Vec<SceneQuad> {
         let v0 = v / tex_h;
         let u1 = (u + w) / tex_w;
         let v1 = (v + h) / tex_h;
+        let mut corners = quad.corners;
+        for corner in &mut corners {
+            corner[0] *= scale_x;
+            corner[1] *= scale_y;
+        }
         quads.push(SceneQuad {
-            corners: quad.corners,
+            corners,
             uv: [[u0, v1], [u1, v1], [u1, v0], [u0, v0]],
         });
     }
@@ -1168,7 +1198,8 @@ mod tests {
         let model = &scene.models[0];
         assert_eq!(model.slot, 0);
         assert_eq!(model.quads.len(), 6, "one cube -> six quads");
-        assert!(model.anchor_y > 0.0);
+        // HEAD anchors on the vanilla head pivot (1.5078125) with Lunar's 0.0 offset.
+        assert!((model.anchor_y - 1.5078125).abs() < 1e-6, "{}", model.anchor_y);
         assert_eq!(scene.textures.len(), 1);
         assert_eq!(model.texture_slot, scene.textures[0].slot);
         assert_eq!(scene.attachments.len(), 1);
@@ -1193,6 +1224,49 @@ mod tests {
         // A different pose time changes the signature and bumps the revision.
         update_render_scene(&state, Some(&snap), &mut cache, &mut models, 1.5);
         assert_eq!(state.lock().unwrap().revision, 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn arm_attached_models_get_the_verified_x_scale() {
+        let dir = fake_path("gecko-arm");
+        let _ = std::fs::remove_dir_all(&dir);
+        let (gek, texture) = write_model_set(&dir, 1);
+        let arm_gek = dir.join("arm.gek.json");
+        let text = std::fs::read_to_string(&gek)
+            .unwrap()
+            .replace("\"HEAD\"", "\"LEFT_ARM\"");
+        std::fs::write(&arm_gek, text).unwrap();
+        let snap = snapshot(vec![
+            profile(
+                SELF,
+                vec![cosmetic(1, "hat", "r", gek.to_str(), true)],
+            ),
+            profile(
+                NEAR,
+                vec![cosmetic(2, "hat", "r", arm_gek.to_str(), true)],
+            ),
+        ]);
+        let mut cache = TextureCache::default();
+        cache.insert_test_texture(texture, tex(16, 16, 1));
+        let mut models = ModelCache::default();
+        let scene = build_scene(&snap, &mut cache, &mut models, 0.0);
+        assert_eq!(scene.models.len(), 2);
+        let extent = |model: &SceneModel, axis: usize| -> f32 {
+            model
+                .quads
+                .iter()
+                .flat_map(|quad| quad.corners.iter())
+                .map(|corner| corner[axis].abs())
+                .fold(0.0f32, f32::max)
+        };
+        let head_x = extent(&scene.models[0], 0);
+        let arm_x = extent(&scene.models[1], 0);
+        assert!(head_x > 1.0e-4);
+        assert!((arm_x / head_x - 0.998).abs() < 1e-5, "{arm_x} vs {head_x}");
+        let head_y = extent(&scene.models[0], 1);
+        let arm_y = extent(&scene.models[1], 1);
+        assert!((arm_y / head_y - 1.0).abs() < 1e-5, "y scale applies to both");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

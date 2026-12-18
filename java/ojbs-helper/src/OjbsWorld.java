@@ -752,27 +752,39 @@ public final class OjbsWorld {
             } else {
                 yaw = e.A + (e.y - e.A) * pt;
             }
-            for (int a = 0; a < list.size(); a++) {
-                Object[] att = list.get(a);
-                String kind = (String) att[1];
-                int slot = ((Integer) att[2]).intValue();
-                if ("model".equals(kind)) {
-                    if (quadBudget <= 0) {
+            // Crouch compensation (research/20 §2.4: legacy versions translate y +0.2).
+            boolean sneaking = e.av();
+            if (sneaking) {
+                GL11.glPushMatrix();
+                GL11.glTranslatef(0.0f, 0.2f, 0.0f);
+            }
+            try {
+                for (int a = 0; a < list.size(); a++) {
+                    Object[] att = list.get(a);
+                    String kind = (String) att[1];
+                    int slot = ((Integer) att[2]).intValue();
+                    if ("model".equals(kind)) {
+                        if (quadBudget <= 0) {
+                            continue;
+                        }
+                        quadBudget -= drawModel(slot, px, py, pz, yaw, quadBudget);
                         continue;
                     }
-                    quadBudget -= drawModel(slot, px, py, pz, yaw, quadBudget);
-                    continue;
+                    int[] ids = ensureUploaded(slot);
+                    if (ids == null || ids.length == 0) {
+                        continue;
+                    }
+                    int fi = frameIndex(slot);
+                    if (fi < 0 || fi >= ids.length) {
+                        continue;
+                    }
+                    GL11.glBindTexture(GL11.GL_TEXTURE_2D, ids[fi]);
+                    drawQuad(kind, px, py, pz, yaw);
                 }
-                int[] ids = ensureUploaded(slot);
-                if (ids == null || ids.length == 0) {
-                    continue;
+            } finally {
+                if (sneaking) {
+                    GL11.glPopMatrix();
                 }
-                int fi = frameIndex(slot);
-                if (fi < 0 || fi >= ids.length) {
-                    continue;
-                }
-                GL11.glBindTexture(GL11.GL_TEXTURE_2D, ids[fi]);
-                drawQuad(kind, px, py, pz, yaw);
             }
         }
     }
