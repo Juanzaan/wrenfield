@@ -186,6 +186,51 @@
 //! [`TransformError::PointNotMatched`] naming the rule; the hook then keeps the original
 //! class bytes. A malformed class, an unknown point, a callback that cannot fit the site and
 //! a redirect at `new` all fail the same way - nothing is ever half-applied.
+//!
+//! # Stage-wide units (`unit=`)
+//!
+//! Lunar registers a handful of ASM transformer units beside its Mixins; `unit=` ports the
+//! ones that make sense in a 1.8.9 process (research 59, section 9):
+//!
+//! ```text
+//! unit=random[:filter=<prefix>][:exclude=<prefix>][:callback=<class>#<method>()D][:impl=<class>]
+//! unit=gl-guard[:filter=<prefix>][:exclude=<prefix>][:guard=<class>#<method>()V]
+//! unit=gson-fix[:filter=<prefix>][:callback=<class>#<method>(L<class>;)C]
+//! ```
+//!
+//! - `random` mirrors Lunar's `RandomRewriteTransform` (`pyfuxaiyslhtqy`, FINAL over
+//!   `net/minecraft/client/`): every `invokestatic java/lang/Math.random()D` becomes
+//!   `invokestatic JRandom.fastRandom()D`, and every no-arg
+//!   `new java/util/Random; dup; invokespecial <init>()V` is retargeted to `new <impl>()`
+//!   with the matching constructor. `<impl>` must extend `java/util/Random` and declare a
+//!   no-arg constructor; the default is `ojbs/util/FastRandom`. `new Random(<seed>)` is left
+//!   alone (Lunar only rewrites the no-arg form too).
+//! - `gl-guard` mirrors Lunar's `GlAccessTransform` (`aoyiwoqayvvvwi`, INIT over
+//!   `com/moonsworth/`): before every invoke whose owner starts with `org/lwjgl/opengl/GL`
+//!   it inserts a stack-neutral `invokestatic <guard>` (default `ojbs/GlGuard#require()V`).
+//!   Lunar's unit instead *replaces* the call with a `RuntimeException` throw because it runs
+//!   in the no-context environment; a runtime guard keeps the decision where the context
+//!   actually lives and stays frame-preserving.
+//! - `gson-fix` mirrors Lunar's `JsonReaderMixin` (`kqjcunyzfrxxyf`, INIT on
+//!   `com/google/gson/stream/JsonReader`): `readEscapeCharacter()C` is replaced with
+//!   `invokestatic <callback>` (default
+//!   `ojbs/GsonFix#readEscapeCharacter(Lcom/google/gson/stream/JsonReader;)C`), which returns
+//!   the consumed character on an invalid escape instead of throwing. Lunar injects at the
+//!   fifth `syntaxError` call and returns `buffer[pos - 1]`; a mid-method return changes the
+//!   frame shape, so this port swaps the whole method for the callback and keeps the same
+//!   observable contract.
+//!
+//! Lunar's `LwjglRelocationTransform` (`dntqhfbsogozcc`) is deliberately not ported: it
+//! remaps `org/lwjgl/BufferUtils|PointerBuffer|CLongBuffer` to `org/lwjgl/actually3/*` only
+//! inside Lunar's bundled LWJGL 3 modules (`nanovg`, `tinyfd`, `stb`, `system`, `opus`) and
+//! rewires NanoVG's function provider. Minecraft 1.8.9 runs LWJGL 2.9.4, which ships none of
+//! those packages, so the unit would match no class in this process. If the runtime ever
+//! bundles that native stack, the port is an owner remap plus one `configGL` overwrite.
+//!
+//! Filters are prefix matches on the internal class name (the agent's usual `a/b/C` form);
+//! `exclude` wins over `filter`, and a class outside the filter is returned unchanged. Every
+//! method walk is bounded by [`MAX_INSN_SCAN`], every edit by the patcher caps, and a
+//! malformed class or a rejected edit is a [`TransformError`] - never half-applied bytes.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fmt;
@@ -313,7 +358,7 @@ impl fmt::Display for TransformError {
             ),
             TransformError::UnknownRule { name } => write!(
                 f,
-                "unknown transform rule {name:?} (known: noop, string:<from>=><to>, redirect:<class>#<method><desc>=<class>#<method><desc>, mixin:<target>:<point>:<callback>, member=<class>#<kind>:...)"
+                "unknown transform rule {name:?} (known: noop, string:<from>=><to>, redirect:<class>#<method><desc>=<class>#<method><desc>, mixin:<target>:<point>:<callback>, member=<class>#<kind>:..., unit=<name>[:key=value])"
             ),
             TransformError::MethodNotFound { method } => {
                 write!(f, "method {method} not found (or has no Code attribute)")
@@ -1040,6 +1085,416 @@ impl TransformRule for RedirectRule {
         }
         Ok(current)
     }
+}
+
+// ---------------------------------------------------------------- unit rules
+
+/// One stage-wide pass ported from Lunar's Ichor ASM transformer units.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnitKind {
+    /// `Math.random()` and no-arg `new Random()` rewritten to the fast RNG.
+    Random,
+    /// A runtime guard call inserted before every `org/lwjgl/opengl/GL*` invoke.
+    GlGuard,
+    /// `JsonReader.readEscapeCharacter()C` replaced with a tolerant callback.
+    GsonFix,
+}
+
+impl UnitKind {
+    fn parse(value: &str) -> Result<Self, TransformError> {
+        Ok(match value {
+            "random" | "random-rewrite" => UnitKind::Random,
+            "gl-guard" | "gl" => UnitKind::GlGuard,
+            "gson-fix" | "gson" => UnitKind::GsonFix,
+            other => return Err(rejected(format!("unknown unit {other:?}"))),
+        })
+    }
+
+    /// The class prefix Lunar's unit is registered for on 1.8.9.
+    fn default_filter(self) -> &'static str {
+        match self {
+            UnitKind::Random => "net/minecraft/client/",
+            UnitKind::GlGuard => "com/moonsworth/",
+            UnitKind::GsonFix => "com/google/gson/stream/JsonReader",
+        }
+    }
+}
+
+/// One stage-wide pass - the `unit=` rule type.
+///
+/// The declarative form of Lunar's `pyfuxaiyslhtqy` (random rewrite),
+/// `aoyiwoqayvvvwi` (GL access guard) and `kqjcunyzfrxxyf` (Gson escape tolerance).
+/// Each rule matches a class by prefix, walks every method once (bounded by
+/// [`MAX_INSN_SCAN`]) and edits the sites it finds; a class with no site is returned
+/// unchanged. See the module docs for the grammar.
+#[derive(Debug, Clone)]
+pub struct UnitRule {
+    name: String,
+    kind: UnitKind,
+    filters: Vec<String>,
+    excludes: Vec<String>,
+    random_callback: MethodRef,
+    random_impl: String,
+    gl_guard: MethodRef,
+    gson_callback: MethodRef,
+}
+
+impl UnitRule {
+    /// Parses the part after `unit=`: `<name>[:<key>=<value>...]`.
+    pub fn parse(spec: &str) -> Result<Self, TransformError> {
+        let segments = split_segments(spec)?;
+        let mut cursor = SpecCursor::new(segments);
+        let kind = UnitKind::parse(cursor.next("unit name")?.trim())?;
+        let mut filters = Vec::new();
+        let mut excludes = Vec::new();
+        let mut random_callback = MethodRef::new("ojbs/util/JRandom", "fastRandom", "()D")?;
+        let mut random_impl = "ojbs/util/FastRandom".to_string();
+        let mut gl_guard = MethodRef::new("ojbs/GlGuard", "require", "()V")?;
+        let mut gson_callback = MethodRef::new(
+            "ojbs/GsonFix",
+            "readEscapeCharacter",
+            "(Lcom/google/gson/stream/JsonReader;)C",
+        )?;
+        while let Some(segment) = cursor.take() {
+            if segment.is_empty() {
+                continue;
+            }
+            let (key, value) = segment
+                .split_once('=')
+                .ok_or_else(|| rejected(format!("unit option {segment:?} is not key=value")))?;
+            match key {
+                "filter" => filters.push(normalize_prefix(value)?),
+                "exclude" => excludes.push(normalize_prefix(value)?),
+                "callback" => match kind {
+                    UnitKind::Random => random_callback = MethodRef::parse(value)?,
+                    UnitKind::GsonFix => gson_callback = MethodRef::parse(value)?,
+                    UnitKind::GlGuard => {
+                        return Err(rejected(
+                            "gl-guard takes guard=<class>#<method>()V, not callback=",
+                        ))
+                    }
+                },
+                "impl" => {
+                    if kind != UnitKind::Random {
+                        return Err(rejected("impl= only applies to unit=random"));
+                    }
+                    random_impl = normalize_class(value);
+                    if !is_internal_class_name(&random_impl) {
+                        return Err(rejected(format!("invalid class name {value:?}")));
+                    }
+                }
+                "guard" => {
+                    if kind != UnitKind::GlGuard {
+                        return Err(rejected("guard= only applies to unit=gl-guard"));
+                    }
+                    gl_guard = MethodRef::parse(value)?;
+                }
+                other => return Err(rejected(format!("unknown unit option {other:?}"))),
+            }
+        }
+        if filters.is_empty() {
+            filters.push(kind.default_filter().to_string());
+        }
+        match kind {
+            UnitKind::Random if random_callback.descriptor != "()D" => {
+                return Err(rejected("the random callback must be ()D"));
+            }
+            UnitKind::GlGuard if gl_guard.descriptor != "()V" => {
+                return Err(rejected("the GL guard must be ()V"));
+            }
+            UnitKind::GsonFix if !gson_callback.descriptor.ends_with(")C") => {
+                return Err(rejected("the Gson callback must return C"));
+            }
+            _ => {}
+        }
+        Ok(Self {
+            name: format!("unit:{spec}"),
+            kind,
+            filters,
+            excludes,
+            random_callback,
+            random_impl,
+            gl_guard,
+            gson_callback,
+        })
+    }
+
+    fn matches_class(&self, class: &ClassInfo) -> bool {
+        self.filters
+            .iter()
+            .any(|filter| class.matches_filter(filter))
+            && !self
+                .excludes
+                .iter()
+                .any(|filter| class.matches_filter(filter))
+    }
+
+    /// Rewrites `Math.random()` to the fast callback and no-arg `new Random()` to
+    /// `new <impl>()`, in place.
+    fn apply_random(&self, bytes: &[u8], class: &ClassFile) -> Result<Vec<u8>, TransformError> {
+        let owner = class.internal_name();
+        let mut current = bytes.to_vec();
+        for (name, descriptor) in methods_with_code(class) {
+            let method = MethodRef {
+                class: owner.clone(),
+                name,
+                descriptor,
+            };
+            let body = load_body(&current, &method)?;
+            check_scan_bound(&body.insns, &self.name)?;
+
+            let mut math_sites = Vec::new();
+            for insn in &body.insns {
+                if insn.opcode != 0xB8 {
+                    continue;
+                }
+                let Some(index) = invoke_operand_index(insn) else {
+                    continue;
+                };
+                if body.class.pool.member_ref(index)
+                    == Some(("java/lang/Math", "random", "()D", "method"))
+                {
+                    math_sites.push(insn.offset);
+                }
+            }
+
+            let mut random_sites = Vec::new();
+            for (index, insn) in body.insns.iter().enumerate() {
+                if insn.opcode != 0xBB {
+                    continue;
+                }
+                let Some(ty) = operand_index(insn)
+                    .and_then(|index| body.class.pool.class_name(index))
+                else {
+                    continue;
+                };
+                if ty != "java/util/Random" {
+                    continue;
+                }
+                let (Some(dup), Some(init)) =
+                    (body.insns.get(index + 1), body.insns.get(index + 2))
+                else {
+                    continue;
+                };
+                if dup.opcode != 0x59 || init.opcode != 0xB7 {
+                    continue;
+                }
+                let Some(init_index) = operand_index(init) else {
+                    continue;
+                };
+                if body.class.pool.member_ref(init_index)
+                    == Some(("java/util/Random", "<init>", "()V", "method"))
+                {
+                    random_sites.push(insn.offset);
+                }
+            }
+
+            if math_sites.is_empty() && random_sites.is_empty() {
+                continue; // no site: the common case for most classes
+            }
+
+            let raw = RawPool::parse(&current)?;
+            let mut builder = PoolBuilder::new(&body.class.pool, raw.count);
+            let math_target = if math_sites.is_empty() {
+                None
+            } else {
+                let callback_class = builder.class(&self.random_callback.class)?;
+                let nat = builder.name_and_type(
+                    &self.random_callback.name,
+                    &self.random_callback.descriptor,
+                )?;
+                Some(builder.method_ref(callback_class, nat, false)?)
+            };
+            let constructor = if random_sites.is_empty() {
+                None
+            } else {
+                let impl_class = builder.class(&self.random_impl)?;
+                let nat = builder.name_and_type("<init>", "()V")?;
+                Some((impl_class, builder.method_ref(impl_class, nat, false)?))
+            };
+            let entries = builder.into_entries();
+            current = append_pool(&current, &entries)?;
+
+            let mut patcher = MethodPatcher::new(&current, method)?;
+            if let Some(index) = math_target {
+                let [high, low] = index.to_be_bytes();
+                for at in math_sites {
+                    patcher.replace_instruction(at, &[0xB8, high, low])?;
+                }
+            }
+            if let Some((replacement, init)) = constructor {
+                for at in random_sites {
+                    patcher.retarget_constructor(at, replacement, init)?;
+                }
+            }
+            current = patcher.finish();
+        }
+        Ok(current)
+    }
+
+    /// Inserts the runtime guard before every `org/lwjgl/opengl/GL*` invoke.
+    fn apply_gl_guard(&self, bytes: &[u8], class: &ClassFile) -> Result<Vec<u8>, TransformError> {
+        let owner = class.internal_name();
+        let mut current = bytes.to_vec();
+        for (name, descriptor) in methods_with_code(class) {
+            let method = MethodRef {
+                class: owner.clone(),
+                name,
+                descriptor,
+            };
+            let body = load_body(&current, &method)?;
+            check_scan_bound(&body.insns, &self.name)?;
+            let mut sites = Vec::new();
+            for (index, insn) in body.insns.iter().enumerate() {
+                if !is_invoke(insn.opcode) {
+                    continue;
+                }
+                let Some(pool_index) = invoke_operand_index(insn) else {
+                    continue;
+                };
+                let Some((call_owner, _, _, kind)) = body.class.pool.member_ref(pool_index)
+                else {
+                    continue;
+                };
+                if kind == "field" || !call_owner.starts_with("org/lwjgl/opengl/GL") {
+                    continue;
+                }
+                // Idempotence: a call that is already guarded is left alone.
+                if index > 0 && self.is_guard(&body.insns[index - 1], &body.class.pool) {
+                    continue;
+                }
+                sites.push(insn.offset);
+            }
+            if sites.is_empty() {
+                continue;
+            }
+            let raw = RawPool::parse(&current)?;
+            let mut builder = PoolBuilder::new(&body.class.pool, raw.count);
+            let guard_class = builder.class(&self.gl_guard.class)?;
+            let nat = builder.name_and_type(&self.gl_guard.name, &self.gl_guard.descriptor)?;
+            let guard = builder.method_ref(guard_class, nat, false)?;
+            let entries = builder.into_entries();
+            current = append_pool(&current, &entries)?;
+            let [high, low] = guard.to_be_bytes();
+            let code = vec![0xB8, high, low];
+            let insertions: Vec<(u32, Vec<u8>, u16)> = sites
+                .into_iter()
+                .map(|at| (at, code.clone(), 0u16))
+                .collect();
+            let mut patcher = MethodPatcher::new(&current, method)?;
+            patcher.insert_many(&insertions)?;
+            current = patcher.finish();
+        }
+        Ok(current)
+    }
+
+    fn is_guard(&self, insn: &Insn, pool: &ConstantPool) -> bool {
+        if !is_invoke(insn.opcode) {
+            return false;
+        }
+        let Some(index) = invoke_operand_index(insn) else {
+            return false;
+        };
+        matches!(
+            pool.member_ref(index),
+            Some((class, name, descriptor, _))
+                if class == self.gl_guard.class
+                    && name == self.gl_guard.name
+                    && descriptor == self.gl_guard.descriptor
+        )
+    }
+
+    /// Replaces `readEscapeCharacter()C` with the tolerant callback.
+    fn apply_gson_fix(&self, bytes: &[u8], class: &ClassFile) -> Result<Vec<u8>, TransformError> {
+        let owner = class.internal_name();
+        let Some(method) = class.method("readEscapeCharacter", "()C") else {
+            return Ok(bytes.to_vec()); // optional patch: nothing to fix in this class
+        };
+        if method.code.is_none() {
+            return Ok(bytes.to_vec());
+        }
+        let expected = format!("(L{owner};)C");
+        if self.gson_callback.descriptor != expected {
+            return Err(TransformError::CallbackMismatch {
+                rule: self.name.clone(),
+                reason: format!(
+                    "callback descriptor {} does not take the receiver {expected}",
+                    self.gson_callback.descriptor
+                ),
+            });
+        }
+        let target = MethodRef {
+            class: owner,
+            name: "readEscapeCharacter".to_string(),
+            descriptor: "()C".to_string(),
+        };
+        check_scan_bound(&load_body(bytes, &target)?.insns, &self.name)?;
+        let (out, callback) = append_callback(bytes, &self.gson_callback)?;
+        let mut patcher = MethodPatcher::new(&out, target)?;
+        patcher.overwrite_with_callback(callback, true)?;
+        Ok(patcher.finish())
+    }
+}
+
+impl TransformRule for UnitRule {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn matches(&self, class: &ClassInfo) -> bool {
+        self.matches_class(class)
+    }
+
+    fn transform(&self, bytes: &[u8]) -> Result<Vec<u8>, TransformError> {
+        if bytes.len() > MAX_CLASS_BYTES {
+            return Err(TransformError::ClassTooLarge {
+                len: bytes.len(),
+                limit: MAX_CLASS_BYTES,
+            });
+        }
+        let class = ClassFile::parse(bytes).map_err(malformed)?;
+        if !self.matches_class(&ClassInfo::from_class(&class)) {
+            return Ok(bytes.to_vec());
+        }
+        match self.kind {
+            UnitKind::Random => self.apply_random(bytes, &class),
+            UnitKind::GlGuard => self.apply_gl_guard(bytes, &class),
+            UnitKind::GsonFix => self.apply_gson_fix(bytes, &class),
+        }
+    }
+}
+
+/// Every method of a class that carries code, as `(name, descriptor)`.
+fn methods_with_code(class: &ClassFile) -> Vec<(String, String)> {
+    class
+        .methods
+        .iter()
+        .filter(|method| method.code.is_some())
+        .map(|method| (method.name.clone(), method.descriptor.clone()))
+        .collect()
+}
+
+/// Enforces the per-method instruction cap shared by every unit pass.
+fn check_scan_bound(insns: &[Insn], rule: &str) -> Result<(), TransformError> {
+    if insns.len() > MAX_INSN_SCAN {
+        return Err(TransformError::RuleFailed {
+            rule: rule.to_string(),
+            reason: format!(
+                "method has {} instructions, scan cap is {MAX_INSN_SCAN}",
+                insns.len()
+            ),
+        });
+    }
+    Ok(())
+}
+
+/// Normalizes a class-name prefix from config text (dots to slashes) and checks it.
+fn normalize_prefix(value: &str) -> Result<String, TransformError> {
+    let prefix = normalize_class(value);
+    if prefix.is_empty() || prefix.starts_with('/') || prefix.bytes().any(|b| b <= b' ' || b == 0) {
+        return Err(rejected(format!("invalid class prefix {value:?}")));
+    }
+    Ok(prefix)
 }
 
 // ---------------------------------------------------------------- injection points
@@ -4824,6 +5279,89 @@ impl MethodPatcher {
         Ok(())
     }
 
+    /// Rewrites a `new <class>; dup; invokespecial <class>.<init>()V` triple to construct
+    /// `replacement` instead.
+    ///
+    /// Both constant-pool operands are rewritten in place - the `new` Class entry and the
+    /// `<init>` Methodref - so no instruction moves and the operand stack shape is
+    /// unchanged. `replacement` must extend the original class and declare a no-arg
+    /// constructor; like [`redirect_invocation`](Self::redirect_invocation), this unit
+    /// cannot resolve the class hierarchy, so the caller owns that requirement. A branch
+    /// into the middle of the triple is refused (the uninitialized object would be
+    /// re-initialized on one path).
+    pub fn retarget_constructor(
+        &mut self,
+        at_new: u32,
+        replacement_class: u16,
+        replacement_init: u16,
+    ) -> Result<(), TransformError> {
+        if self.patches >= MAX_PATCHES_PER_METHOD {
+            return Err(TransformError::TooManyPatches {
+                limit: MAX_PATCHES_PER_METHOD,
+            });
+        }
+        let body = load_body(&self.bytes, &self.method)?;
+        let pool = &body.class.pool;
+        let position = body
+            .insns
+            .iter()
+            .position(|insn| insn.offset == at_new)
+            .ok_or_else(|| rejected(format!("no instruction starts at offset {at_new}")))?;
+        let new = &body.insns[position];
+        let dup = body
+            .insns
+            .get(position + 1)
+            .ok_or_else(|| rejected("new is not followed by dup; invokespecial"))?;
+        let init = body
+            .insns
+            .get(position + 2)
+            .ok_or_else(|| rejected("new is not followed by dup; invokespecial"))?;
+        if new.opcode != 0xBB || dup.opcode != 0x59 || init.opcode != 0xB7 {
+            return Err(rejected("expected new; dup; invokespecial"));
+        }
+        let original = operand_index(new)
+            .and_then(|index| pool.class_name(index))
+            .ok_or_else(|| rejected("new operand is not a class reference"))?;
+        let init_index = operand_index(init)
+            .ok_or_else(|| rejected("invokespecial has no operand"))?;
+        match pool.member_ref(init_index) {
+            Some((owner, "<init>", "()V", "method")) if owner == original => {}
+            _ => {
+                return Err(rejected(
+                    "the constructor does not belong to the allocated class or is not ()V",
+                ))
+            }
+        }
+        match pool.get(replacement_class) {
+            Some(CpEntry::Class(_)) => {}
+            _ => return Err(rejected("replacement class index is not a Class entry")),
+        }
+        match pool.member_ref(replacement_init) {
+            Some((_, "<init>", "()V", "method")) => {}
+            _ => return Err(rejected("replacement constructor is not a Methodref <init>()V")),
+        }
+        for insn in &body.insns {
+            for target in branch_targets(insn) {
+                if target == dup.offset as i64 || target == init.offset as i64 {
+                    return Err(rejected(
+                        "a branch targets the middle of the constructor sequence",
+                    ));
+                }
+            }
+        }
+        let mut code = body.code;
+        write_u2(&mut code.code, at_new as usize + 1, replacement_class);
+        write_u2(&mut code.code, init.offset as usize + 1, replacement_init);
+        let (stack, locals) = analyze(&code, pool)?;
+        code.max_stack = code.max_stack.max(stack);
+        code.max_locals = code.max_locals.max(locals);
+        let out = splice_code(&self.bytes, &body.edit, &code)?;
+        verify_body(&out, &self.method)?;
+        self.bytes = out;
+        self.patches += 1;
+        Ok(())
+    }
+
     /// Replaces one argument of the invoke at `at` with `callback(arg)`: arguments
     /// pushed above it are parked in fresh locals, the callback replaces it, then they
     /// are reloaded. `callback_index` must name a `(<arg>)<arg>` method in the pool.
@@ -5528,7 +6066,9 @@ fn has_dynamic_constants(class: &ClassFile, count: u16) -> bool {
 /// - `mixin:<class>#<method><desc>:<point>:<callback>[:<options>]` - one declarative
 ///   method edit (see [`MixinRule`] and the module docs);
 /// - `member=<class>#field|method|interface:...` - one schema addition (see
-///   [`MemberRule`]).
+///   [`MemberRule`]);
+/// - `unit=<name>[:key=value...]` - one stage-wide pass (see [`UnitRule`] and the module
+///   docs): `random`, `gl-guard` or `gson-fix`.
 ///
 /// Entries are applied in the order written. Unknown or malformed specs are an error; the
 /// caller logs it once and runs without transforms.
@@ -5586,6 +6126,8 @@ pub fn build_registry(specs: &[String]) -> Result<RuleRegistry, TransformError> 
             Box::new(MixinRule::parse(mixin)?)
         } else if let Some(member) = spec.strip_prefix("member=") {
             Box::new(MemberRule::parse(member)?)
+        } else if let Some(unit) = spec.strip_prefix("unit=") {
+            Box::new(UnitRule::parse(unit)?)
         } else {
             return Err(TransformError::UnknownRule {
                 name: spec.to_string(),
@@ -7423,5 +7965,426 @@ mod tests {
             wrong_method.transform(&bytes),
             Err(TransformError::MethodNotFound { .. })
         ));
+    }
+
+    // ------------------------------------------------------------ unit rules
+
+    /// Minimal class-file writer for unit passes: a constant pool, methods with raw
+    /// bytecode and no attributes beyond `Code` (the synthetic bodies are straight-line,
+    /// so no `StackMapTable` is needed).
+    struct TestClass {
+        entries: Vec<Vec<u8>>,
+        code_name: u16,
+        this_class: u16,
+        super_class: u16,
+        methods: Vec<TestMethod>,
+    }
+
+    struct TestMethod {
+        access: u16,
+        name: u16,
+        descriptor: u16,
+        max_stack: u16,
+        max_locals: u16,
+        code: Vec<u8>,
+    }
+
+    impl TestClass {
+        fn new(name: &str) -> Self {
+            let mut class = Self {
+                entries: Vec::new(),
+                code_name: 0,
+                this_class: 0,
+                super_class: 0,
+                methods: Vec::new(),
+            };
+            class.this_class = class.class(name);
+            class.super_class = class.class("java/lang/Object");
+            class.code_name = class.utf8("Code");
+            class
+        }
+
+        fn push(&mut self, entry: Vec<u8>) -> u16 {
+            self.entries.push(entry);
+            self.entries.len() as u16
+        }
+
+        fn utf8(&mut self, value: &str) -> u16 {
+            let encoded = encode_modified_utf8(value);
+            let mut entry = vec![CP_UTF8];
+            entry.extend_from_slice(&(encoded.len() as u16).to_be_bytes());
+            entry.extend_from_slice(&encoded);
+            self.push(entry)
+        }
+
+        fn class(&mut self, name: &str) -> u16 {
+            let name = self.utf8(name);
+            let mut entry = vec![7u8];
+            entry.extend_from_slice(&name.to_be_bytes());
+            self.push(entry)
+        }
+
+        fn method_ref(&mut self, owner: &str, name: &str, descriptor: &str) -> u16 {
+            let owner = self.class(owner);
+            let name = self.utf8(name);
+            let descriptor = self.utf8(descriptor);
+            let mut nat = vec![12u8];
+            nat.extend_from_slice(&name.to_be_bytes());
+            nat.extend_from_slice(&descriptor.to_be_bytes());
+            let nat = self.push(nat);
+            let mut reference = vec![10u8];
+            reference.extend_from_slice(&owner.to_be_bytes());
+            reference.extend_from_slice(&nat.to_be_bytes());
+            self.push(reference)
+        }
+
+        fn add_method(
+            &mut self,
+            access: u16,
+            name: &str,
+            descriptor: &str,
+            code: Vec<u8>,
+            max_stack: u16,
+            max_locals: u16,
+        ) {
+            let name = self.utf8(name);
+            let descriptor = self.utf8(descriptor);
+            self.methods.push(TestMethod {
+                access,
+                name,
+                descriptor,
+                max_stack,
+                max_locals,
+                code,
+            });
+        }
+
+        fn encode(&self) -> Vec<u8> {
+            let mut out = Vec::new();
+            out.extend_from_slice(&[0xCA, 0xFE, 0xBA, 0xBE]);
+            out.extend_from_slice(&0u16.to_be_bytes()); // minor
+            out.extend_from_slice(&52u16.to_be_bytes()); // major: Java 8
+            out.extend_from_slice(&((self.entries.len() + 1) as u16).to_be_bytes());
+            for entry in &self.entries {
+                out.extend_from_slice(entry);
+            }
+            out.extend_from_slice(&0x0021u16.to_be_bytes()); // public super
+            out.extend_from_slice(&self.this_class.to_be_bytes());
+            out.extend_from_slice(&self.super_class.to_be_bytes());
+            out.extend_from_slice(&0u16.to_be_bytes()); // interfaces
+            out.extend_from_slice(&0u16.to_be_bytes()); // fields
+            out.extend_from_slice(&(self.methods.len() as u16).to_be_bytes());
+            for method in &self.methods {
+                out.extend_from_slice(&method.access.to_be_bytes());
+                out.extend_from_slice(&method.name.to_be_bytes());
+                out.extend_from_slice(&method.descriptor.to_be_bytes());
+                out.extend_from_slice(&1u16.to_be_bytes()); // one attribute
+                let body_len = 2 + 2 + 4 + method.code.len() + 2 + 2;
+                out.extend_from_slice(&self.code_name.to_be_bytes());
+                out.extend_from_slice(&(body_len as u32).to_be_bytes());
+                out.extend_from_slice(&method.max_stack.to_be_bytes());
+                out.extend_from_slice(&method.max_locals.to_be_bytes());
+                out.extend_from_slice(&(method.code.len() as u32).to_be_bytes());
+                out.extend_from_slice(&method.code);
+                out.extend_from_slice(&0u16.to_be_bytes()); // exception table
+                out.extend_from_slice(&0u16.to_be_bytes()); // code attributes
+            }
+            out.extend_from_slice(&0u16.to_be_bytes()); // class attributes
+            out
+        }
+    }
+
+    fn invoke(out: &mut Vec<u8>, index: u16) {
+        out.push(0xB8);
+        out.extend_from_slice(&index.to_be_bytes());
+    }
+
+    /// A client class that rolls with `Math.random()` and with `new Random()` (no-arg and
+    /// seeded).
+    fn random_class(name: &str) -> Vec<u8> {
+        let mut class = TestClass::new(name);
+        let math = class.method_ref("java/lang/Math", "random", "()D");
+        let random = class.class("java/util/Random");
+        let init = class.method_ref("java/util/Random", "<init>", "()V");
+        let seeded = class.method_ref("java/util/Random", "<init>", "(J)V");
+
+        let mut code = Vec::new();
+        invoke(&mut code, math);
+        code.extend_from_slice(&[0x58, 0xB1]); // pop2; return
+        class.add_method(0x0009, "rollMath", "()V", code, 2, 0);
+
+        let mut code = vec![0xBB];
+        code.extend_from_slice(&random.to_be_bytes());
+        code.extend_from_slice(&[0x59, 0xB7]); // dup; invokespecial
+        code.extend_from_slice(&init.to_be_bytes());
+        code.extend_from_slice(&[0x57, 0xB1]); // pop; return
+        class.add_method(0x0009, "rollRandom", "()V", code, 2, 0);
+
+        let mut code = vec![0xBB];
+        code.extend_from_slice(&random.to_be_bytes());
+        code.extend_from_slice(&[0x59, 0x09, 0xB7]); // dup; lconst_0; invokespecial
+        code.extend_from_slice(&seeded.to_be_bytes());
+        code.extend_from_slice(&[0x57, 0xB1]);
+        class.add_method(0x0009, "rollSeeded", "()V", code, 4, 0);
+
+        class.encode()
+    }
+
+    /// One class calling three LWJGL GL functions (one of them with arguments).
+    fn gl_class() -> Vec<u8> {
+        let mut class = TestClass::new("com/moonsworth/test/GlCalls");
+        let push = class.method_ref("org/lwjgl/opengl/GL11", "glPushMatrix", "()V");
+        let color = class.method_ref("org/lwjgl/opengl/GL11", "glColor4f", "(FFFF)V");
+        let pop = class.method_ref("org/lwjgl/opengl/GL11", "glPopMatrix", "()V");
+        let mut code = Vec::new();
+        invoke(&mut code, push);
+        code.extend_from_slice(&[0x0B, 0x0B, 0x0B, 0x0B]); // fconst_0 x4
+        invoke(&mut code, color);
+        invoke(&mut code, pop);
+        code.push(0xB1);
+        class.add_method(0x0009, "frame", "()V", code, 4, 0);
+        class.encode()
+    }
+
+    /// A JsonReader with a throwing `readEscapeCharacter` and the `syntaxError` it calls.
+    fn json_reader_class() -> Vec<u8> {
+        let mut class = TestClass::new("com/google/gson/stream/JsonReader");
+        let syntax = class.method_ref(
+            "com/google/gson/stream/JsonReader",
+            "syntaxError",
+            "(Ljava/lang/String;)Lcom/google/gson/stream/MalformedJsonException;",
+        );
+        let message = {
+            let utf8 = class.utf8("Invalid escape sequence");
+            let mut entry = vec![CP_STRING];
+            entry.extend_from_slice(&utf8.to_be_bytes());
+            class.push(entry)
+        };
+        let mut code = vec![0x2A, 0x13]; // aload_0; ldc_w
+        code.extend_from_slice(&message.to_be_bytes());
+        code.push(0xB6); // invokevirtual
+        code.extend_from_slice(&syntax.to_be_bytes());
+        code.push(0xBF); // athrow
+        class.add_method(0x0001, "readEscapeCharacter", "()C", code, 2, 1);
+
+        let mut code = vec![0x01, 0xB0]; // aconst_null; areturn
+        class.add_method(
+            0x0001,
+            "syntaxError",
+            "(Ljava/lang/String;)Lcom/google/gson/stream/MalformedJsonException;",
+            code,
+            1,
+            2,
+        );
+        class.encode()
+    }
+
+    fn unit(spec: &str) -> UnitRule {
+        UnitRule::parse(spec).unwrap_or_else(|error| panic!("parse unit={spec}: {error}"))
+    }
+
+    fn call_target(insn: &Insn, pool: &ConstantPool) -> Option<MethodRef> {
+        let index = invoke_operand_index(insn)?;
+        let (class, name, descriptor, kind) = pool.member_ref(index)?;
+        if kind == "field" {
+            return None;
+        }
+        Some(MethodRef {
+            class: class.to_string(),
+            name: name.to_string(),
+            descriptor: descriptor.to_string(),
+        })
+    }
+
+    #[test]
+    fn unit_random_rewrites_math_and_no_arg_random() {
+        let bytes = random_class("net/minecraft/client/SyntheticRandom");
+        let rule = unit("random");
+        let out = rule.transform(&bytes).expect("random unit");
+
+        let fast = MethodRef::new("ojbs/util/JRandom", "fastRandom", "()D").expect("ref");
+        let targets = invoke_targets(&out, "rollMath", "()V");
+        assert!(targets.contains(&fast), "Math.random was rewritten: {targets:?}");
+        assert!(!targets.iter().any(|target| target.class == "java/lang/Math"));
+
+        let parsed = ClassFile::parse(&out).expect("parse");
+        let code = parsed
+            .method("rollRandom", "()V")
+            .and_then(|method| method.code.as_ref())
+            .expect("code");
+        let new = code
+            .instructions
+            .iter()
+            .find(|insn| insn.opcode == 0xBB)
+            .expect("new");
+        assert_eq!(
+            parsed.pool.class_name(operand_index(new).expect("operand")),
+            Some("ojbs/util/FastRandom")
+        );
+        let init = code
+            .instructions
+            .iter()
+            .find(|insn| insn.opcode == 0xB7)
+            .expect("init");
+        assert_eq!(
+            parsed.pool.member_ref(operand_index(init).expect("operand")),
+            Some(("ojbs/util/FastRandom", "<init>", "()V", "method"))
+        );
+
+        // new Random(seed) is not the no-arg triple: untouched.
+        let seeded = parsed
+            .method("rollSeeded", "()V")
+            .and_then(|method| method.code.as_ref())
+            .expect("code");
+        assert!(seeded.instructions.iter().any(|insn| {
+            insn.opcode == 0xBB
+                && operand_index(insn)
+                    .and_then(|index| parsed.pool.class_name(index))
+                    == Some("java/util/Random")
+        }));
+
+        verify_body(
+            &out,
+            &method_ref("net/minecraft/client/SyntheticRandom", "rollRandom", "()V"),
+        )
+        .expect("verifies");
+        assert_eq!(rule.transform(&out).expect("second pass"), out, "idempotent");
+    }
+
+    #[test]
+    fn unit_filters_and_excludes() {
+        let gui = random_class("net/minecraft/client/gui/Sub");
+        let rule = unit("random");
+        assert!(rule.matches(&ClassInfo::parse(&gui).expect("info")));
+        let other = random_class("com/moonsworth/Other");
+        assert!(!rule.matches(&ClassInfo::parse(&other).expect("info")));
+
+        let excluded = unit("random:exclude=net/minecraft/client/gui/");
+        assert!(!excluded.matches(&ClassInfo::parse(&gui).expect("info")));
+        assert_eq!(
+            excluded.transform(&gui).expect("untouched"),
+            gui,
+            "an excluded class is returned unchanged"
+        );
+
+        let narrow = unit("random:filter=net/minecraft/client/gui/");
+        let plain = random_class("net/minecraft/client/Plain");
+        assert_eq!(narrow.transform(&plain).expect("untouched"), plain);
+    }
+
+    #[test]
+    fn unit_gl_guard_inserts_before_every_gl_call() {
+        let bytes = gl_class();
+        let rule = unit("gl-guard");
+        let out = rule.transform(&bytes).expect("gl guard");
+        let parsed = ClassFile::parse(&out).expect("parse");
+        let code = parsed
+            .method("frame", "()V")
+            .and_then(|method| method.code.as_ref())
+            .expect("code");
+        let guard = MethodRef::new("ojbs/GlGuard", "require", "()V").expect("guard");
+        let mut guarded = 0;
+        for (index, insn) in code.instructions.iter().enumerate() {
+            let Some(target) = call_target(insn, &parsed.pool) else {
+                continue;
+            };
+            if !target.class.starts_with("org/lwjgl/opengl/GL") {
+                continue;
+            }
+            assert_eq!(
+                call_target(&code.instructions[index - 1], &parsed.pool),
+                Some(guard.clone()),
+                "the GL call at {} is guarded",
+                insn.offset
+            );
+            guarded += 1;
+        }
+        assert_eq!(guarded, 3);
+        verify_body(&out, &method_ref("com/moonsworth/test/GlCalls", "frame", "()V"))
+            .expect("verifies");
+        assert_eq!(rule.transform(&out).expect("second pass"), out, "idempotent");
+    }
+
+    #[test]
+    fn unit_gson_fix_replaces_the_escape_reader() {
+        let bytes = json_reader_class();
+        let rule = unit("gson-fix");
+        let out = rule.transform(&bytes).expect("gson fix");
+        let parsed = ClassFile::parse(&out).expect("parse");
+        let code = parsed
+            .method("readEscapeCharacter", "()C")
+            .and_then(|method| method.code.as_ref())
+            .expect("code");
+        let mnemonics: Vec<&str> = code.instructions.iter().map(|insn| insn.mnemonic).collect();
+        assert_eq!(mnemonics, vec!["aload", "invokestatic", "ireturn"]);
+        assert_eq!(
+            call_target(&code.instructions[1], &parsed.pool),
+            Some(
+                MethodRef::new(
+                    "ojbs/GsonFix",
+                    "readEscapeCharacter",
+                    "(Lcom/google/gson/stream/JsonReader;)C"
+                )
+                .expect("callback")
+            )
+        );
+        verify_body(
+            &out,
+            &method_ref("com/google/gson/stream/JsonReader", "readEscapeCharacter", "()C"),
+        )
+        .expect("verifies");
+        assert_eq!(rule.transform(&out).expect("second pass"), out, "idempotent");
+    }
+
+    #[test]
+    fn unit_passes_fail_closed_and_are_bounded() {
+        let rule = unit("random");
+        assert!(matches!(
+            rule.transform(b"not a class"),
+            Err(TransformError::MalformedClass { .. })
+        ));
+        let insns: Vec<Insn> = (0..=MAX_INSN_SCAN as u32)
+            .map(|offset| Insn {
+                offset,
+                opcode: 0x00,
+                mnemonic: "nop",
+                operand: Operand::None,
+            })
+            .collect();
+        assert!(matches!(
+            check_scan_bound(&insns, "bounded"),
+            Err(TransformError::RuleFailed { .. })
+        ));
+        assert!(check_scan_bound(&insns[..MAX_INSN_SCAN], "bounded").is_ok());
+    }
+
+    #[test]
+    fn unit_specs_parse_and_reject_garbage() {
+        for spec in [
+            "unit=random",
+            "unit=random:filter=net/minecraft/client/:exclude=net/minecraft/client/gui/",
+            "unit=random:callback=test/JRandom#fastRandom()D:impl=test/FastRandom",
+            "unit=gl-guard:guard=test/GlGuard#require()V",
+            "unit=gson-fix:callback=test/GsonFix#fix(Lcom/google/gson/stream/JsonReader;)C",
+        ] {
+            assert_eq!(
+                build_registry(&[spec.to_string()]).expect("registry").len(),
+                1,
+                "{spec}"
+            );
+        }
+        for spec in [
+            "unit=nope",
+            "unit=random:unknown=1",
+            "unit=random:guard=test/G#x()V",
+            "unit=gl-guard:callback=test/G#x()V",
+            "unit=random:callback=test/JRandom#fastRandom()I",
+            "unit=random:impl=",
+        ] {
+            assert!(
+                build_registry(&[spec.to_string()]).is_err(),
+                "{spec} should be rejected"
+            );
+        }
     }
 }
