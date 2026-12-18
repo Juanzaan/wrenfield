@@ -1,0 +1,73 @@
+---
+name: java-remap
+description: Rename classes, fields and methods in Java jars using obfuscation mappings. Use when deobfuscating Minecraft clients or any Java artifact and you have SRG/TSRG/Tiny/Enigma/Lorenz mappings. Covers mapping formats, SpecialSource, Tiny Remapper, Lorenz/Atlas/Mercury, solstice, and how to verify a remap.
+---
+
+# Java remap
+
+Remapping turns `bfk.a(IFJ)V` into `net/minecraft/client/renderer/EntityRenderer.renderWorldPass(IFJ)V`.
+Do it before decompiling when you have mappings; do it after when you only need a few classes.
+
+## Mapping formats
+
+| Format | Shape | Where from |
+|---|---|---|
+| SRG | `CL: a net/minecraft/client/Minecraft`, `FD: b/c net/...`, `MD: d/e (I)V net/...` | MCP `joined.srg` |
+| TSRG | header `tsrg2 left right`, tab-indented member blocks | Mojang proguard converted, MCPConfig |
+| Tiny v1/v2 | tab-separated `obf named` columns with a header naming namespaces | Fabric yarn/intermediary, Quilt |
+| Enigma | Tiny with mapping metadata comments, edited by hand | Fabric Enigma editor |
+| Lorenz | Lunar's in-memory mapping model (fields/methods/params per class) | `LunarClient/Lorenz`, community sets |
+
+Namespace pairs you will meet for 1.8.9: `obf -> srg -> mcp` (MCP), `obf -> intermediary -> yarn -> named`
+(Fabric-era), `obf -> mojang` (modern, proguard), `obf -> named` (Lunar via Lorenz/solstice).
+
+## Route A - SpecialSource (SRG/TSRG)
+
+```powershell
+& .opencode\skills\java-remap\scripts\remap.ps1 -Jar "$env:TEMP\lunar.jar" -Mappings research\mcp\1.8.9\joined.srg -Out "$env:TEMP\lunar-srg.jar" -Format srg
+```
+
+SpecialSource resolution: `--srg-in <file>` for SRG, `--srg-in <file.tsrg>` auto-detects TSRG.
+
+## Route B - Tiny Remapper (Tiny)
+
+```powershell
+& .opencode\skills\java-remap\scripts\remap.ps1 -Jar in.jar -Mappings mappings.tiny -Out out.jar -Format tiny -From obf -To named
+```
+
+Tiny Remapper is the fastest remapper and handles hierarchy-aware member renaming correctly.
+
+## Route C - Lorenz + Atlas (Lunar-native)
+
+Atlas is Lunar's binary transformation framework; Lorenz is its mapping model. From the
+Atlas README:
+
+```java
+try (Atlas atlas = new Atlas()) {
+    atlas.install(ctx -> new JarEntryRemappingTransformer(new LorenzRemapper(mappings)));
+    atlas.run(Paths.get("lunar.jar"), Paths.get("lunar-remapped.jar"));
+}
+```
+
+Build Atlas/Lorenz with Gradle from their repos (`LunarClient/Atlas`, `LunarClient/Lorenz`, both MIT).
+Mapping sets: `uranometrical/solstice` (CC0 Lunar mappings), or build our own with Enigma from
+`research/19-lunar-platform-mappings.md`'s `.kin` tables (obf -> SRG -> MCP pairs are already in the Lunar install).
+
+## Route D - Mercury (source-level)
+
+Mercury (EPL-2.0) remaps source trees via Eclipse JDT. Only worth it if you need source-level
+renames after decompiling; never paste its code into our crates.
+
+## Verifying a remap
+
+1. Count classes in and out: `jar tf in.jar | Measure` vs out - a remapper that silently drops entries is worse than none.
+2. Spot-check the classes you care about: `javap -p -cp out.jar net.minecraft.client.renderer.EntityRenderer` must list expected members.
+3. Re-grep for leftover obfuscated package names (`com/moonsworth/lunar/client/[a-z]{14}`).
+4. Decompile one known class and compare behavior to the pre-remap bytecode.
+
+## Pitfalls
+
+- Mixing mapping namespaces (MCP names vs SRG ids) produces garbage without an error.
+- Inner classes and synthetic members are often missing from community maps; expect holes.
+- Remapping changes stack traces and mixin targets: keep the original jar around.
+- Never remap the Lunar install itself; work on a copy in `%TEMP%`.
