@@ -8,18 +8,45 @@
 
 pub mod catalog;
 pub mod clips;
+pub mod compat;
 pub mod emote_playback;
 pub mod emotes;
+pub mod equip;
+pub mod item_state;
+pub mod settings;
 pub mod sprays;
 pub mod wardrobe;
+pub mod wheel;
 
 pub use catalog::{
     ascii_bounded, catalog_stats, format_query_table, load_catalog_file, query_catalog,
     CatalogError, CatalogQuery, CatalogQueryResult, CatalogRow, CatalogSort, CatalogStats,
     DEFAULT_QUERY_LIMIT,
 };
+pub use compat::{
+    CompatError, CompatSchema, CompatSnapshot, ConflictLimits, ConflictReason, CosmeticProfile,
+    HeightOffsetModule, Matcher, RenderType, SlotRule,
+};
 pub use emotes::{
-    emotes_path, EmoteCatalog, EmoteError, EmoteSpec, MeshSpec,
+    emotes_path, EmoteCatalog, EmoteError, EmoteLoadout, EmoteSpec, EquippedEmote, MeshSpec,
+    EMOTE_SLOTS,
+};
+pub use equip::{
+    reconcile, EquipOutcome, EquipResult, EquipSelection, EquippedCosmetic, Eviction, OutfitProto,
+    Timestamp, UpdateOutfitRequest,
+};
+pub use item_state::{
+    ExpiryState, GifterInfo, ItemStateError, OwnedCosmetic, OwnedCosmeticList,
+};
+pub use settings::{
+    CosmeticSettings, GeneralSettings, RenderFilter, RenderMode, ShowToggles,
+};
+pub use sprays::{
+    badges_path, effective_max_active_sprays, sprays_path, covered_blocks, EquippedSpray,
+    SprayCatalog, SprayLoadout, SpraySpec, SPRAY_SLOTS,
+};
+pub use wheel::{
+    LoadoutError, LoadoutOutcome, WheelGeometry, WheelLoadout, WHEEL_SLOTS,
 };
 
 use std::ffi::OsStr;

@@ -169,6 +169,8 @@ pub struct Outfit {
     pub items: Vec<EquippedItem>,
     pub created_ms: u64,
     pub updated_ms: u64,
+    /// Starred in the outfit list (`setFavorite` callback).
+    pub favorite: bool,
 }
 
 /// The whole wardrobe: what is equipped now plus every saved outfit.
@@ -179,6 +181,8 @@ pub struct Wardrobe {
     pub outfits: Vec<Outfit>,
     /// Name of the outfit last saved/loaded/renamed, if it still exists.
     pub active_outfit: Option<String>,
+    /// The outfit new players start from (`defaultOutfitId` in `OutfitManager`).
+    pub default_outfit: Option<String>,
 }
 
 /// Why an equip or wardrobe operation was rejected.
@@ -421,6 +425,7 @@ impl Wardrobe {
             items,
             created_ms: now,
             updated_ms: now,
+            favorite: false,
         });
         Ok(())
     }
@@ -456,6 +461,13 @@ impl Wardrobe {
         {
             self.active_outfit = None;
         }
+        if self
+            .default_outfit
+            .as_deref()
+            .is_some_and(|default| default.eq_ignore_ascii_case(&removed.name))
+        {
+            self.default_outfit = None;
+        }
         Ok(())
     }
 
@@ -484,7 +496,101 @@ impl Wardrobe {
         {
             self.active_outfit = Some(new.to_string());
         }
+        if self
+            .default_outfit
+            .as_deref()
+            .is_some_and(|default| default.eq_ignore_ascii_case(&previous))
+        {
+            self.default_outfit = Some(new.to_string());
+        }
         Ok(())
+    }
+
+    /// `add` bridge callback: create an empty outfit. The first outfit becomes
+    /// the default (as `OutfitManager.method7` does); there is no cap.
+    pub fn add_outfit(&mut self, name: &str) -> Result<(), WardrobeError> {
+        let name = validated_name(name)?;
+        if self.outfit_index(name).is_some() {
+            return Err(WardrobeError::OutfitExists {
+                name: name.to_string(),
+            });
+        }
+        let now = now_ms();
+        self.outfits.push(Outfit {
+            name: name.to_string(),
+            items: Vec::new(),
+            created_ms: now,
+            updated_ms: now,
+            favorite: false,
+        });
+        if self.default_outfit.is_none() {
+            self.default_outfit = Some(name.to_string());
+        }
+        Ok(())
+    }
+
+    /// `setDefault` bridge callback: point the default tree at a stored outfit.
+    pub fn set_default_outfit(&mut self, name: &str) -> Result<(), WardrobeError> {
+        let stored = self
+            .outfit(name)
+            .map(|outfit| outfit.name.clone())
+            .ok_or_else(|| WardrobeError::OutfitNotFound {
+                name: name.trim().to_string(),
+            })?;
+        self.default_outfit = Some(stored);
+        Ok(())
+    }
+
+    /// Drop the default marker (the UI never leaves it dangling).
+    pub fn clear_default_outfit(&mut self) {
+        self.default_outfit = None;
+    }
+
+    /// `setFavorite` bridge callback: star or unstar an outfit.
+    pub fn set_outfit_favorite(
+        &mut self,
+        name: &str,
+        favorite: bool,
+    ) -> Result<(), WardrobeError> {
+        let index = self
+            .outfit_index(name)
+            .ok_or_else(|| WardrobeError::OutfitNotFound {
+                name: name.trim().to_string(),
+            })?;
+        self.outfits[index].favorite = favorite;
+        self.outfits[index].updated_ms = now_ms();
+        Ok(())
+    }
+
+    /// Flip an outfit's star; returns the new value.
+    pub fn toggle_outfit_favorite(&mut self, name: &str) -> Result<bool, WardrobeError> {
+        let index = self
+            .outfit_index(name)
+            .ok_or_else(|| WardrobeError::OutfitNotFound {
+                name: name.trim().to_string(),
+            })?;
+        let favorite = !self.outfits[index].favorite;
+        self.set_outfit_favorite(name, favorite)?;
+        Ok(favorite)
+    }
+
+    /// `apply` bridge callback: load the outfit and make it the default.
+    pub fn apply_outfit(&mut self, name: &str) -> Result<(), WardrobeError> {
+        self.load_outfit(name)?;
+        self.set_default_outfit(name)
+    }
+
+    /// Outfits sorted favourite-first, then case-insensitive name (the Locker order).
+    pub fn sorted_outfits(&self) -> Vec<&Outfit> {
+        let mut outfits: Vec<&Outfit> = self.outfits.iter().collect();
+        outfits.sort_by(|left, right| {
+            right
+                .favorite
+                .cmp(&left.favorite)
+                .then_with(|| left.name.to_ascii_lowercase().cmp(&right.name.to_ascii_lowercase()))
+                .then_with(|| left.name.cmp(&right.name))
+        });
+        outfits
     }
 
     /// Normalise a loaded value: drop duplicate outfit names (first wins) and keep
@@ -508,6 +614,16 @@ impl Wardrobe {
             {
                 Some(outfit) => self.active_outfit = Some(outfit.name.clone()),
                 None => self.active_outfit = None,
+            }
+        }
+        if let Some(default) = &self.default_outfit {
+            match self
+                .outfits
+                .iter()
+                .find(|outfit| outfit.name.eq_ignore_ascii_case(default))
+            {
+                Some(outfit) => self.default_outfit = Some(outfit.name.clone()),
+                None => self.default_outfit = None,
             }
         }
         Ok(())
@@ -1077,5 +1193,97 @@ mod tests {
             cloak.name,
             wardrobe.summary()
         );
+    }
+
+    #[test]
+    fn outfit_callback_api_matches_the_outfit_bridge() {
+        let catalog = test_catalog();
+        let mut wardrobe = Wardrobe::default();
+
+        // add: first outfit becomes the default, later ones do not.
+        wardrobe.add_outfit("Fit A").unwrap();
+        assert_eq!(wardrobe.default_outfit.as_deref(), Some("Fit A"));
+        wardrobe.add_outfit("Fit B").unwrap();
+        assert_eq!(wardrobe.default_outfit.as_deref(), Some("Fit A"));
+        assert_eq!(
+            wardrobe.add_outfit("fit a"),
+            Err(WardrobeError::OutfitExists {
+                name: "fit a".to_string()
+            })
+        );
+        assert_eq!(wardrobe.add_outfit("  "), Err(WardrobeError::InvalidName));
+
+        // setDefault adopts the stored spelling.
+        wardrobe.set_default_outfit("fit b").unwrap();
+        assert_eq!(wardrobe.default_outfit.as_deref(), Some("Fit B"));
+        assert_eq!(
+            wardrobe.set_default_outfit("ghost"),
+            Err(WardrobeError::OutfitNotFound {
+                name: "ghost".to_string()
+            })
+        );
+
+        // setFavorite / toggle, and the Locker sort order.
+        wardrobe.set_outfit_favorite("Fit B", true).unwrap();
+        assert!(wardrobe.outfit("fit b").unwrap().favorite);
+        assert_eq!(wardrobe.toggle_outfit_favorite("Fit B").unwrap(), false);
+        wardrobe.set_outfit_favorite("Fit B", true).unwrap();
+        let sorted: Vec<&str> = wardrobe
+            .sorted_outfits()
+            .into_iter()
+            .map(|outfit| outfit.name.as_str())
+            .collect();
+        assert_eq!(sorted, vec!["Fit B", "Fit A"], "favourite first, then name");
+
+        // rename keeps the default marker pointed at the outfit.
+        wardrobe.rename_outfit("Fit B", "Renamed").unwrap();
+        assert_eq!(wardrobe.default_outfit.as_deref(), Some("Renamed"));
+
+        // apply = load + default.
+        wardrobe.equip(item(Slot::Cloak, 1), &catalog).unwrap();
+        wardrobe.save_outfit("Worn").unwrap();
+        wardrobe.unequip(Slot::Cloak, 1);
+        wardrobe.apply_outfit("Worn").unwrap();
+        assert_eq!(wardrobe.equipped, vec![item(Slot::Cloak, 1)]);
+        assert_eq!(wardrobe.active_outfit.as_deref(), Some("Worn"));
+        assert_eq!(wardrobe.default_outfit.as_deref(), Some("Worn"));
+
+        // delete clears both markers when it was the stored one.
+        wardrobe.delete_outfit("Worn").unwrap();
+        assert_eq!(wardrobe.active_outfit, None);
+        assert_eq!(wardrobe.default_outfit, None);
+        wardrobe.clear_default_outfit();
+        assert_eq!(wardrobe.default_outfit, None);
+
+        // No arbitrary cap on the callback-created outfits.
+        for index in 0..200 {
+            wardrobe.add_outfit(&format!("callback {index}")).unwrap();
+        }
+        assert_eq!(wardrobe.outfits.len(), 202);
+    }
+
+    #[test]
+    fn outfit_fields_persist_and_tolerate_old_files() {
+        let dir = temp_dir("outfit-fields");
+        let path = dir.join("wardrobe.json");
+        let mut wardrobe = Wardrobe::default();
+        wardrobe.add_outfit("Main").unwrap();
+        wardrobe.set_outfit_favorite("Main", true).unwrap();
+        wardrobe.set_default_outfit("Main").unwrap();
+        wardrobe.save(&path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\"favorite\": true"));
+        assert!(text.contains("\"defaultOutfit\": \"Main\""));
+        let loaded = Wardrobe::load(&path).unwrap();
+        assert_eq!(loaded, wardrobe);
+        assert!(loaded.outfit("main").unwrap().favorite);
+
+        // An old file without the new fields still loads.
+        let old = r#"{"equipped":[],"outfits":[{"name":"Old","items":[]}],"activeOutfit":null}"#;
+        let loaded = load_str(old).unwrap();
+        assert_eq!(loaded.outfits.len(), 1);
+        assert!(!loaded.outfits[0].favorite);
+        assert_eq!(loaded.default_outfit, None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

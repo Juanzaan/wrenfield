@@ -26,7 +26,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use ojbs_core::cosmetics::asset_candidates;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+
+use crate::wheel::{LoadoutError, LoadoutOutcome, WheelLoadout};
 
 /// One Minecraft block in model units. Spray `width`/`height` in `sprays.json` are in
 /// blocks (all 1 on the real install), so a quad spans `width` blocks.
@@ -423,6 +425,18 @@ pub fn spray_quad(spec: &SpraySpec, block_face: &str) -> [[f32; 3]; 4] {
 
 /// Maximum stacked sprays on one face (`vlkwwbzvzhmsee.vvvovdssjxnrpb`).
 pub const MAX_OVERLAP: u32 = 8;
+/// Spray wheel slots (`spray1..8Keybind`, `SprayManager.field6`).
+pub const SPRAY_SLOTS: usize = 8;
+/// Default maximum simultaneously active sprays (`SprayManager.field14`).
+pub const MAX_ACTIVE_SPRAYS_DEFAULT: usize = 1;
+/// Maximum block count one spray may cover (`field6 <= 8`).
+pub const MAX_COVERED_BLOCKS: usize = 8;
+/// Degrees per mouse-wheel notch while placing (`method8`, `+-2`).
+pub const ROTATION_WHEEL_STEP_DEGREES: f32 = 2.0;
+/// Fraction of a quarter turn used by the rotation snap (5%).
+pub const ROTATION_SNAP_FRACTION: f32 = 0.05;
+/// Snap tolerance in degrees: 5% of 90.
+pub const ROTATION_SNAP_TOLERANCE_DEGREES: f32 = 90.0 * ROTATION_SNAP_FRACTION;
 /// Default spray lifetime in ticks when the catalogue has none (`600`).
 pub const DEFAULT_DURATION_TICKS: u64 = 600;
 /// Minimum milliseconds between two placements.
@@ -532,14 +546,17 @@ pub fn spray_rotation(
     }
 }
 
-/// Snap a rotation to a multiple of 90 when it is within `0.05` of one (or
-/// within `0.05` of the next one through the wrap, i.e. `>= 89.95` remainder).
+/// Snap a rotation to a multiple of 90 when it is within 5% of a quarter turn
+/// ([`ROTATION_SNAP_TOLERANCE_DEGREES`], i.e. 4.5 degrees), including across the
+/// wrap.
 pub fn snap_rotation(rotation: f32, snap: bool) -> f32 {
     if !snap || !rotation.is_finite() {
         return rotation;
     }
     let remainder = rotation.rem_euclid(90.0);
-    if remainder <= 0.05 || remainder >= 89.95 {
+    if remainder <= ROTATION_SNAP_TOLERANCE_DEGREES
+        || remainder >= 90.0 - ROTATION_SNAP_TOLERANCE_DEGREES
+    {
         java_round(rotation / 90.0) * 90.0
     } else {
         rotation
@@ -956,6 +973,121 @@ pub fn push_placement(list: &mut Vec<SprayPlacement>, placement: SprayPlacement,
         list.remove(0);
     }
     list.push(placement);
+}
+
+/// One spray bound to a wheel slot (`equippedSprays[]`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct EquippedSpray {
+    pub spray_id: i32,
+    pub slot_id: u8,
+}
+
+/// The 8-slot equipped spray set.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SprayLoadout {
+    slots: WheelLoadout<EquippedSpray>,
+}
+
+impl SprayLoadout {
+    pub fn get(&self, slot: usize) -> Option<&EquippedSpray> {
+        self.slots.get(slot)
+    }
+
+    /// Every equipped spray with a correct `slotId`, in slot order.
+    pub fn equipped(&self) -> Vec<EquippedSpray> {
+        self.slots.iter().map(|(_, spray)| spray.clone()).collect()
+    }
+
+    pub fn equipped_ids(&self) -> Vec<i32> {
+        self.slots.iter().map(|(_, spray)| spray.spray_id).collect()
+    }
+
+    pub fn used_slots(&self) -> Vec<usize> {
+        self.slots.used_slots()
+    }
+
+    pub fn first_free(&self) -> Option<usize> {
+        self.slots.first_free()
+    }
+
+    pub fn len(&self) -> usize {
+        self.slots.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.slots.is_empty()
+    }
+
+    /// `add(slot, newSlot, sprayId)`: same swap semantics as the emote wheel.
+    pub fn add(
+        &mut self,
+        slot: usize,
+        current: Option<usize>,
+        spray_id: i32,
+    ) -> Result<LoadoutOutcome<EquippedSpray>, LoadoutError> {
+        let value = EquippedSpray {
+            spray_id,
+            slot_id: slot as u8,
+        };
+        let outcome = self.slots.add(slot, current, value)?;
+        self.reindex();
+        Ok(outcome)
+    }
+
+    pub fn remove(&mut self, slot: usize) -> Option<EquippedSpray> {
+        self.slots.remove(slot)
+    }
+
+    pub fn clear(&mut self) {
+        self.slots.clear();
+    }
+
+    fn reindex(&mut self) {
+        for (slot, spray) in self.slots.iter_mut() {
+            spray.slot_id = slot as u8;
+        }
+    }
+}
+
+/// Rotation after one mouse-wheel notch while placing: the source adds `+2`
+/// for a non-negative wheel delta and `-2` for a negative one, wrapped to
+/// `[0, 360)`.
+pub fn wheel_rotation(rotation: f32, wheel_delta: i32) -> f32 {
+    let rotation = finite(rotation).rem_euclid(360.0);
+    let step = if wheel_delta < 0 {
+        -ROTATION_WHEEL_STEP_DEGREES
+    } else {
+        ROTATION_WHEEL_STEP_DEGREES
+    };
+    (rotation + step).rem_euclid(360.0)
+}
+
+/// Block cells a spray of `width` x `height` blocks covers (at least one each).
+pub fn covered_blocks(width: u32, height: u32) -> usize {
+    (width.max(1) as usize).saturating_mul(height.max(1) as usize)
+}
+
+/// Placement validity: a real surface was hit, the quad covers at most
+/// [`MAX_COVERED_BLOCKS`] cells, and every covered cell accepts it (with
+/// `can_cover` the spray may paint over rejects instead of being refused).
+pub fn spray_placement_valid(
+    width: u32,
+    height: u32,
+    hit_valid_surface: bool,
+    can_cover: bool,
+    rejected_blocks: usize,
+) -> bool {
+    let blocks = covered_blocks(width, height);
+    hit_valid_surface
+        && blocks > 0
+        && blocks <= MAX_COVERED_BLOCKS
+        && (rejected_blocks == 0 || (can_cover && rejected_blocks <= blocks))
+}
+
+/// Effective active-spray limit: the runtime setting, or the default of one.
+pub fn effective_max_active_sprays(configured: Option<usize>) -> usize {
+    configured.unwrap_or(MAX_ACTIVE_SPRAYS_DEFAULT)
 }
 
 /// Tolerant wire shape: every field optional, unknown keys ignored by serde.
@@ -1727,5 +1859,70 @@ mod tests {
             catalog.summary()
         );
         assert!(resolved > 0, "real badge resources resolve on disk");
+    }
+
+    #[test]
+    fn spray_loadout_wheel_rotation_and_validity_math() {
+        assert_eq!(SPRAY_SLOTS, 8);
+        let mut loadout = SprayLoadout::default();
+        assert!(loadout.is_empty());
+        loadout.add(0, None, 7).unwrap();
+        loadout.add(1, None, 8).unwrap();
+        assert_eq!(loadout.equipped_ids(), vec![7, 8]);
+        assert_eq!(loadout.get(1).unwrap().slot_id, 1);
+        // Moving the slot-1 spray into slot 0 swaps.
+        loadout.add(0, Some(1), 9).unwrap();
+        assert_eq!(loadout.equipped_ids(), vec![9, 7]);
+        assert_eq!(loadout.equipped()[1].slot_id, 1);
+        assert_eq!(
+            loadout.add(SPRAY_SLOTS, None, 1),
+            Err(LoadoutError::SlotOutOfRange { slot: SPRAY_SLOTS })
+        );
+        let mut full = SprayLoadout::default();
+        for slot in 0..SPRAY_SLOTS {
+            full.add(slot, None, slot as i32).unwrap();
+        }
+        assert_eq!(full.first_free(), None);
+        assert_eq!(full.add(0, None, 99), Err(LoadoutError::NoFreeSlot));
+        full.remove(2);
+        assert_eq!(full.first_free(), Some(2));
+        full.clear();
+        assert!(full.is_empty());
+        let text = serde_json::to_string(&EquippedSpray { spray_id: 4, slot_id: 2 }).unwrap();
+        assert_eq!(text, r#"{"sprayId":4,"slotId":2}"#);
+
+        // Wheel notches: +-2 degrees, wrapped; the source's ternary adds +2
+        // even for a zero delta.
+        assert_eq!(wheel_rotation(10.0, -1), 8.0);
+        assert_eq!(wheel_rotation(10.0, 1), 12.0);
+        assert_eq!(wheel_rotation(10.0, 0), 12.0);
+        assert_eq!(wheel_rotation(359.0, 1), 1.0);
+        assert_eq!(wheel_rotation(f32::NAN, 1), 2.0);
+
+        // Snap to 90 within 5% of a quarter turn (4.5 degrees).
+        assert_eq!(ROTATION_SNAP_TOLERANCE_DEGREES, 4.5);
+        assert_eq!(snap_rotation(86.0, true), 90.0);
+        assert_eq!(snap_rotation(84.0, true), 84.0);
+        assert_eq!(snap_rotation(274.5, true), 270.0);
+        assert_eq!(snap_rotation(274.6, true), 274.6);
+        assert_eq!(snap_rotation(86.0, false), 86.0);
+
+        // Covered blocks and the 8-block ceiling.
+        assert_eq!(covered_blocks(1, 1), 1);
+        assert_eq!(covered_blocks(2, 4), 8);
+        assert_eq!(covered_blocks(0, 0), 1, "at least one block");
+        assert_eq!(covered_blocks(3, 3), 9);
+        assert!(covered_blocks(u32::MAX, u32::MAX) >= MAX_COVERED_BLOCKS, "saturates");
+        assert!(spray_placement_valid(2, 4, true, false, 0));
+        assert!(!spray_placement_valid(3, 3, true, false, 0), "9 blocks is too many");
+        assert!(!spray_placement_valid(2, 4, false, false, 0), "needs a surface");
+        assert!(!spray_placement_valid(2, 4, true, false, 1), "rejected block refuses");
+        assert!(spray_placement_valid(2, 4, true, true, 2), "canCover paints over");
+        assert!(!spray_placement_valid(2, 4, true, false, 9), "rejects are bounded by the quad");
+
+        // Max active sprays is runtime-adjustable, default one.
+        assert_eq!(effective_max_active_sprays(None), 1);
+        assert_eq!(effective_max_active_sprays(Some(3)), 3);
+        assert_eq!(effective_max_active_sprays(Some(0)), 0);
     }
 }

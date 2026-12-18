@@ -22,7 +22,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use ojbs_core::cosmetics::asset_candidates;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+
+use crate::wheel::{LoadoutError, LoadoutOutcome, WheelLoadout};
 
 /// Why an emote index could not be used.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -278,6 +280,91 @@ struct RawEmote {
     looping: Option<bool>,
     #[serde(default)]
     author: Option<String>,
+}
+
+/// Emote wheel slots (`emote1..8Keybind`).
+pub const EMOTE_SLOTS: usize = 8;
+
+/// One emote bound to a wheel slot (`equippedEmotes[]`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct EquippedEmote {
+    pub emote_id: i32,
+    pub slot_id: u8,
+    pub jam_id: Option<i32>,
+}
+
+/// The 8-slot equipped emote set.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EmoteLoadout {
+    slots: WheelLoadout<EquippedEmote>,
+}
+
+impl EmoteLoadout {
+    pub fn get(&self, slot: usize) -> Option<&EquippedEmote> {
+        self.slots.get(slot)
+    }
+
+    /// Every equipped emote with a correct `slotId`, in slot order.
+    pub fn equipped(&self) -> Vec<EquippedEmote> {
+        self.slots.iter().map(|(_, emote)| emote.clone()).collect()
+    }
+
+    /// Equipped emote ids in slot order.
+    pub fn equipped_ids(&self) -> Vec<i32> {
+        self.slots.iter().map(|(_, emote)| emote.emote_id).collect()
+    }
+
+    pub fn used_slots(&self) -> Vec<usize> {
+        self.slots.used_slots()
+    }
+
+    pub fn first_free(&self) -> Option<usize> {
+        self.slots.first_free()
+    }
+
+    pub fn len(&self) -> usize {
+        self.slots.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.slots.is_empty()
+    }
+
+    /// `add(slot, newSlot, emoteId)` from `EmoteManager`: place `emote_id` in
+    /// `slot`; `current` is the emote's existing slot (`None` = first free),
+    /// and an occupied destination swaps its emote into `current`.
+    pub fn add(
+        &mut self,
+        slot: usize,
+        current: Option<usize>,
+        emote_id: i32,
+        jam_id: Option<i32>,
+    ) -> Result<LoadoutOutcome<EquippedEmote>, LoadoutError> {
+        let value = EquippedEmote {
+            emote_id,
+            slot_id: slot as u8,
+            jam_id,
+        };
+        let outcome = self.slots.add(slot, current, value)?;
+        self.reindex();
+        Ok(outcome)
+    }
+
+    pub fn remove(&mut self, slot: usize) -> Option<EquippedEmote> {
+        self.slots.remove(slot)
+    }
+
+    pub fn clear(&mut self) {
+        self.slots.clear();
+    }
+
+    /// Keep each item's `slotId` equal to its position.
+    fn reindex(&mut self) {
+        for (slot, emote) in self.slots.iter_mut() {
+            emote.slot_id = slot as u8;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -641,5 +728,58 @@ mod tests {
             catalog.summary(),
         );
         assert!(checked > 0, "real catalogue has lunar: props/actions");
+    }
+
+    #[test]
+    fn emote_loadout_has_eight_slots_and_swaps() {
+        assert_eq!(EMOTE_SLOTS, 8);
+        let mut loadout = EmoteLoadout::default();
+        assert!(loadout.is_empty());
+        loadout.add(0, None, 10, Some(100)).unwrap();
+        loadout.add(1, None, 20, None).unwrap();
+        assert_eq!(loadout.equipped_ids(), vec![10, 20]);
+        assert_eq!(loadout.used_slots(), vec![0, 1]);
+        assert_eq!(loadout.get(1).unwrap().slot_id, 1);
+        assert_eq!(loadout.get(0).unwrap().jam_id, Some(100));
+
+        // Moving the slot-1 emote into slot 0 swaps the two.
+        loadout.add(0, Some(1), 30, None).unwrap();
+        assert_eq!(loadout.get(0).unwrap().emote_id, 30);
+        assert_eq!(loadout.get(1).unwrap().emote_id, 10);
+        assert_eq!(loadout.equipped()[1].slot_id, 1);
+
+        assert_eq!(
+            loadout.add(EMOTE_SLOTS, None, 1, None),
+            Err(LoadoutError::SlotOutOfRange { slot: EMOTE_SLOTS })
+        );
+
+        // All eight slots fill; a ninth new emote is refused, not dropped.
+        let mut full = EmoteLoadout::default();
+        for slot in 0..EMOTE_SLOTS {
+            full.add(slot, None, slot as i32, None).unwrap();
+        }
+        assert_eq!(full.first_free(), None);
+        assert_eq!(full.add(0, None, 99, None), Err(LoadoutError::NoFreeSlot));
+        full.remove(3);
+        assert_eq!(full.first_free(), Some(3));
+        assert_eq!(full.len(), 7);
+        full.clear();
+        assert!(full.is_empty());
+
+        let emote = EquippedEmote {
+            emote_id: 5,
+            slot_id: 2,
+            jam_id: Some(9),
+        };
+        let text = serde_json::to_string(&emote).unwrap();
+        assert_eq!(text, r#"{"emoteId":5,"slotId":2,"jamId":9}"#);
+        assert_eq!(serde_json::from_str::<EquippedEmote>(&text).unwrap(), emote);
+        assert_eq!(
+            serde_json::from_str::<EquippedEmote>(r#"{"emoteId":5}"#).unwrap(),
+            EquippedEmote {
+                emote_id: 5,
+                ..EquippedEmote::default()
+            }
+        );
     }
 }
