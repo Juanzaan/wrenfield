@@ -250,6 +250,11 @@ FavoriteColorsConfig<Framework7Extension>` and names the file `mods.json`
 6. `JsonPersistable` traits attached to the option (for example `DefaultedBooleanOption`)
    write their own keys afterwards, ordered by `priority()`.
 
+Whether a childless option takes rule 3 or rule 4 depends on `AbstractOption#method22()`
+returning null or an empty collection; the stock profiles show both bare values and
+wrapper objects, which implies null-on-empty **[INFERRED]**. Rule 3/4 as written matches
+the observed files.
+
 `AbstractOption#load(JsonObject)` mirrors it: missing key -> default; non-object element
 -> parse the whole element with the codec; object -> parse `"value"` if present, then each
 child loads from the same object by id.
@@ -443,6 +448,14 @@ interface itself.
 | `CategoryOption` | `CollapsibleListOptionWidget` |
 | `CrosshairDrawOption` | `CrosshairPreviewWidget` |
 
+Interaction is owned by the widget: `ColorPickerOptionWidget` expands on click and runs
+the SV/hue/alpha/hex/swatch flow in §3.3; the number slider drags with Shift precision and
+draws notches (`research/52` §3.9); keybind widgets capture a key and clear on Esc or
+left-click (`research/52` §3.10). Click-to-flip for toggles, cycle for enum chips, open-list
+for dropdowns, add/remove rows for multi-select and list widgets, and edit/commit for text
+fields are **[INFERRED]** from the widget class names - no menu session was run in this
+pass.
+
 ---
 
 ## 3. Colour options
@@ -462,7 +475,7 @@ Constructor state (`ColorOption`):
 | `field10` `IntegerOption` id `chromaSpeed` | animation speed | 40, range 1-100 step 1 |
 | `field11` `EnumOption<Gui2Extension>` id `chromaType` | `wave` or `shift` | `WAVE` |
 | `field12` | capability flag returned by `method9()`; `Data.method15()` clears it | true |
-| `field13` | **alpha support** returned by `method10()`; when false every setter forces `0xFF000000` | true |
+| `field13` | **alpha support** returned by `method10()`; when false every setter forces alpha `0xFF` | true |
 
 `Data.method16()`/`method18(false)` clears alpha support; `Data.method15()`/`method17(false)`
 clears `field12` (interpreted here as chroma capability **[INFERRED]** from the picker's
@@ -478,9 +491,10 @@ Accessors: `method13()` = ARGB with alpha forced, `getColor()` = `method13()`,
 Codec: `Codec.withAlternative(Codec.INT, Nameplate.field22)`.
 
 `Nameplate.field22` accepts a string starting `#` as hex (`Long.parseLong(rest, 16)`), else
-`Integer.decode` (`"0x..."`, `"#..."`, decimal). It always writes a decimal string
-(`var0 + ""`), but the primary `Codec.INT` wins on write, so **current saves write a JSON
-number**.
+`Integer.decode` (`"0x..."`, `"#..."`, decimal). A 6-digit `#RRGGBB` therefore yields alpha
+0; the setter only forces `FF` when the option has no alpha support. It always writes a
+decimal string (`var0 + ""`), but the primary `Codec.INT` wins on write, so **current saves
+write a JSON number**.
 
 On disk, with children:
 
@@ -498,7 +512,8 @@ On disk, with children:
 - The loader also accepts a legacy object form via `ColorOption.method10(String)`:
   `chroma` as a **nested object** `{chroma, chromaSpeed, chromaType}`, plus `hex`, `hue`,
   `saturation`, `brightness` and `opacity` (opacity only when alpha is supported).
-- `ColorOption.method1(Integer)` masks to `0xFF000000` when alpha is unsupported.
+- `ColorOption.method1(Integer)` forces the alpha byte to `0xFF` (RGB kept) when alpha is
+  unsupported.
 
 ### 3.3 Picker and animation math
 
@@ -520,7 +535,8 @@ Conversions (`ThreadModuleDump23`):
 - `method38(h, s, b)` = HSB to ARGB (Java `HSBtoRGB` algorithm), always alpha `0xFF`.
 - `method39(argb)` = ARGB to `[h, s, b]` floats.
 - `method8(argb)` = alpha as 0..1; `method26(argb, a)` = replace alpha.
-- `method49/50(h, s, b[, a])` = `java.awt.Color.getHSBColor` then set alpha.
+- `method50(h, s, b, a)` = `java.awt.Color.getHSBColor` then set the alpha byte;
+  `method49(h, s, b)` is the same with alpha 0.
 
 Chroma animation (`ColorOption.method14(time)` + `Gui2Extension`):
 
@@ -1126,15 +1142,23 @@ Recommended two-layer migration:
    registry const-friendly with borrowed data:
 
    ```rust
+   /// The extended `OptionKind` from `mods_spec.rs`: existing names kept,
+   /// the missing factory families added, `Unknown` still the fallback.
+   pub enum OptionKind {
+       Boolean, Integer, Float, String, Enum, Color, Keybind, List,
+       Text, Sound, Button, Label, Dropdown, NamedDropdown, MultiSelect,
+       ItemSelect, MultiNumber, Set, Map, Unit, Simple, Unknown,
+   }
+
    pub struct ConstOptionSpec {
        pub key: &'static str,
-       pub kind: OptionKind,        // the existing enum, extended
+       pub kind: OptionKind,
        pub default_json: &'static str, // JSON text, parsed once at startup
        pub min: Option<f64>,
        pub max: Option<f64>,
        pub step: Option<f64>,
        pub choices: &'static [&'static str],
-       pub flags: u16,              // color alpha/chroma, keybind flags, range flags
+       pub flags: u16, // color alpha/chroma, keybind flags, range flags
    }
    ```
 
@@ -1177,10 +1201,10 @@ at `syncOptions` (~2833-2846).
 | 5 | `Number { number: Short, .. }` | `TYPE_INT` slider | number |
 | 6 | `Number { number: Byte, .. }` | `TYPE_INT` slider | number |
 | 7 | `Toggle` | `TYPE_BOOLEAN` toggle | bool (string accepted) |
-| 8 | `Color { .. }` | `TYPE_COLOR` swatch + picker | int, or `{value, chroma?, chromaSpeed?, chromaType?}` |
+| 8 | `Color { .. }` | `TYPE_COLOR` swatch + picker (code exists; the helper drops `color` today) | int, or `{value, chroma?, chromaSpeed?, chromaType?}` |
 | 9 | `Enum { choices }` | `TYPE_ENUM` chip | string `id()` |
 | 10 | `Enum { choices }` | `TYPE_ENUM` chip | string `id()` |
-| 11 | `TriState` | `TYPE_ENUM` chip (3 values) | `"false"`, `"default"`, `"true"` |
+| 11 | `TriState` | `TYPE_ENUM` chip (3 values, if emitted as `enum`) | `"false"`, `"default"`, `"true"` |
 | 12 | `Text { max_len }` | `TYPE_BOOLEAN` today; needs a text field | string |
 | 13 | `Sound` | `TYPE_BOOLEAN` today; needs a dropdown | string, `{value, volume}` with child |
 | 14 | `Button` | `TYPE_BOOLEAN` today; needs a button row | never written |
@@ -1188,14 +1212,14 @@ at `syncOptions` (~2833-2846).
 | 16 | `AutoTextHotkey { .. }` | `TYPE_BOOLEAN` today; needs keybind capture | string + keybind child |
 | 17 | `Keybind { .. }` | `TYPE_BOOLEAN` today; needs keybind capture | `"KEY_..."` |
 | 18 | `ModifierKeybind { .. }` | `TYPE_BOOLEAN` today; needs keybind capture | `{value, shift?, control?, alt?}` |
-| 19 | `DynamicDropdown` | `TYPE_ENUM`-ish today; real Lunar widget is a slider | string |
+| 19 | `DynamicDropdown` | `TYPE_BOOLEAN` today (no dropdown token); real Lunar widget is a slider | string |
 | 20 | `MultiNumber { .. }` | `TYPE_BOOLEAN` today; needs multi-slider | array, codec-dependent |
 | 21 | `MultiNumber { .. }` | same | array |
 | 22 | `MultiNumber { .. }` | same | array |
-| 23 | `Dropdown { element }` | `TYPE_ENUM` today | codec-dependent |
-| 24 | `Dropdown { element }` | `TYPE_ENUM` today | codec-dependent |
-| 25 | `NamedDropdown { element }` | `TYPE_ENUM` today | codec-dependent |
-| 26 | `NamedDropdown { element }` | `TYPE_ENUM` today | codec-dependent |
+| 23 | `Dropdown { element }` | `TYPE_BOOLEAN` today (no dropdown token); needs a dropdown | codec-dependent |
+| 24 | `Dropdown { element }` | same | codec-dependent |
+| 25 | `NamedDropdown { element }` | same | codec-dependent |
+| 26 | `NamedDropdown { element }` | same | codec-dependent |
 | 27 | `MultiSelect { choices }` | `TYPE_BOOLEAN` today; needs multi-select | array of strings |
 | 28 | `ItemSelect` | `TYPE_BOOLEAN` today; needs item multi-select | array of strings |
 | 29 | `List { .. }` | `TYPE_BOOLEAN` today; needs list editor | array, codec-dependent |
@@ -1213,12 +1237,17 @@ at `syncOptions` (~2833-2846).
 | 41 | `Simple { value }` | same | codec-dependent |
 | 42 | `Simple { value }` | same | codec-dependent |
 
+The widget column is the target mapping. Until `sanitizeOptionSpec` accepts more
+tokens, any row whose type is not `boolean`, `int`, `float` or `enum` (and `color` once
+fixed) arrives as `TYPE_BOOLEAN`.
+
 ---
 
 ## 6. What cannot be represented without more information
 
 | Factory / type | Missing information | Where it comes from |
 |---|---|---|
+| 1-6 numeric | min/max (and Float/Double step) are not on the factory | call-site `.method7`/`.method8`/`.method6`; `lunar-modules-options.json` has min/max for all 266 installed numerics |
 | 20-22 `multiNumber` | element codec, min/max/step per element, names | call-site `.method20(codec)` and default list; `lunar-reversal-modules.json` only records the factory number |
 | 23-26 `dropdown` / `namedDropdown` | choice list, element codec, display function | call-site `.method4(...)`/`.method5(...)`/`.method20(codec)`; `NamedDropdownOption` needs `Function<T,String>` |
 | 27 `multiSelect` | selectable choices, display function, default set | call-site `.method3(Collection)` / `.method6(Function)`; catalog records none |
