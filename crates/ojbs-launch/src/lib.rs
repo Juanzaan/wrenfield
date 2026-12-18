@@ -9,16 +9,19 @@
 
 pub mod accounts_flow;
 pub mod assets;
+pub mod deeplink;
 pub mod download;
 #[cfg(windows)]
 pub mod gui;
 pub mod jre;
 pub mod launch;
 pub mod natives;
+pub mod packaging;
 pub mod profile;
 pub mod refresh;
 pub mod runtime;
 pub mod sha1;
+pub mod updater;
 pub mod version;
 
 use std::fmt;
