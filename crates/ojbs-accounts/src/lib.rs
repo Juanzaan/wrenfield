@@ -20,6 +20,7 @@ pub mod cookie;
 pub mod jwt;
 pub mod lunar;
 pub mod lunar_alt;
+pub mod lunar_api;
 pub mod lunar_net;
 pub mod redact;
 pub mod skins;
