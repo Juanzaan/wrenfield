@@ -12,6 +12,9 @@ use std::fmt;
 pub const MAX_VARINT_BYTES: usize = 5;
 /// Maximum encoded length of a 64-bit VarLong.
 pub const MAX_VARLONG_BYTES: usize = 10;
+/// Hard cap on NBT compound nesting while skipping a tag. Vanilla data is far
+/// shallower; the cap keeps a crafted payload from burning the stack.
+pub const MAX_NBT_DEPTH: u32 = 512;
 
 /// Failure while decoding a VarInt or VarLong.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -131,6 +134,20 @@ impl fmt::Display for BlockPos {
     }
 }
 
+/// A 1.8.9 item stack as carried by a slot field: `short id, byte count, short
+/// damage, NBT`. An empty slot is `id == -1` on the wire, represented as
+/// `Option<Slot>::None`.
+///
+/// `nbt` is the raw NBT tag kept verbatim (it starts with its type byte): this
+/// crate validates and bounds the tag while reading but does not interpret it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Slot {
+    pub id: i16,
+    pub count: i8,
+    pub damage: i16,
+    pub nbt: Option<Vec<u8>>,
+}
+
 /// Failure while reading a field out of a [`Cursor`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CursorError {
@@ -142,8 +159,14 @@ pub enum CursorError {
     NegativeLength(i32),
     /// A string exceeded the caller's character cap.
     StringTooLong { len: usize, max: usize },
+    /// A byte array exceeded the caller's byte cap.
+    ByteArrayTooLong { len: usize, max: usize },
     /// A string field was not valid UTF-8.
     InvalidUtf8,
+    /// NBT compound nesting went past the depth cap.
+    NbtTooDeep { max: u32 },
+    /// An NBT tag type byte that does not exist.
+    InvalidNbtTag(u8),
 }
 
 impl fmt::Display for CursorError {
@@ -157,7 +180,12 @@ impl fmt::Display for CursorError {
             Self::StringTooLong { len, max } => {
                 write!(f, "string of {len} chars exceeds the {max} char cap")
             }
+            Self::ByteArrayTooLong { len, max } => {
+                write!(f, "byte array of {len} bytes exceeds the {max} byte cap")
+            }
             Self::InvalidUtf8 => write!(f, "string field is not valid UTF-8"),
+            Self::NbtTooDeep { max } => write!(f, "nbt compound nested deeper than {max}"),
+            Self::InvalidNbtTag(tag) => write!(f, "invalid nbt tag type {tag}"),
         }
     }
 }
@@ -245,6 +273,30 @@ impl<'a> Cursor<'a> {
         self.read_bytes(len as usize)
     }
 
+    /// A VarInt-prefixed byte array with a caller cap. The cap is checked before
+    /// the bytes are touched, so a hostile length is refused, never scanned.
+    pub fn read_byte_array_capped(&mut self, max: usize) -> Result<&'a [u8], CursorError> {
+        let len = self.read_varint()?;
+        if len < 0 {
+            return Err(CursorError::NegativeLength(len));
+        }
+        let len = len as usize;
+        if len > max {
+            return Err(CursorError::ByteArrayTooLong { len, max });
+        }
+        self.read_bytes(len)
+    }
+
+    /// Every remaining byte, capped. For fields whose length is the rest of the
+    /// packet (a clientbound plugin message payload, for one).
+    pub fn read_remaining_capped(&mut self, max: usize) -> Result<&'a [u8], CursorError> {
+        let len = self.remaining();
+        if len > max {
+            return Err(CursorError::ByteArrayTooLong { len, max });
+        }
+        self.read_bytes(len)
+    }
+
     pub fn read_varint(&mut self) -> Result<i32, CursorError> {
         let (value, used) = read_varint(&self.buf[self.pos..])?;
         self.pos += used;
@@ -282,6 +334,35 @@ impl<'a> Cursor<'a> {
         self.read_array()
     }
 
+    /// One NBT tag, returned verbatim from its type byte through its last
+    /// payload byte. The tag is validated and bounded while skipped; a
+    /// `TAG_End` (type 0) comes back as `[0]`.
+    pub fn read_nbt_raw(&mut self) -> Result<Vec<u8>, CursorError> {
+        let start = self.pos;
+        skip_nbt(self, 0)?;
+        Ok(self.buf[start..self.pos].to_vec())
+    }
+
+    /// A 1.8.9 slot: `short id, byte count, short damage, NBT`. `id == -1` is an
+    /// empty slot. The NBT tag is kept raw; a `TAG_End` means "no tag".
+    pub fn read_slot(&mut self) -> Result<Option<Slot>, CursorError> {
+        let id = self.read_short()?;
+        if id < 0 {
+            return Ok(None);
+        }
+        let count = self.read_u8()? as i8;
+        let damage = self.read_short()?;
+        let start = self.pos;
+        skip_nbt(self, 0)?;
+        let raw = &self.buf[start..self.pos];
+        let nbt = if raw.len() == 1 && raw[0] == 0 {
+            None
+        } else {
+            Some(raw.to_vec())
+        };
+        Ok(Some(Slot { id, count, damage, nbt }))
+    }
+
     /// The packed `Position` long: x 26 bits, y 12 bits, z 26 bits, sign-extended.
     pub fn read_position(&mut self) -> Result<BlockPos, CursorError> {
         let packed = self.read_long()? as u64;
@@ -304,6 +385,10 @@ impl<'a> Cursor<'a> {
         Ok(u16::from_be_bytes(self.read_array()?))
     }
 
+    pub fn read_short(&mut self) -> Result<i16, CursorError> {
+        Ok(i16::from_be_bytes(self.read_array()?))
+    }
+
     pub fn read_float(&mut self) -> Result<f32, CursorError> {
         Ok(f32::from_be_bytes(self.read_array()?))
     }
@@ -316,6 +401,100 @@ impl<'a> Cursor<'a> {
 fn sign_extend(value: i64, bits: u32) -> i32 {
     let shift = 64 - bits;
     ((value << shift) >> shift) as i32
+}
+
+/// Skip one NBT tag (type byte included), validating its structure. Every
+/// length is bounds-checked by the cursor, nesting is depth-capped, and a list
+/// of `TAG_End` elements with a non-zero count is rejected instead of looping.
+fn skip_nbt(cursor: &mut Cursor<'_>, depth: u32) -> Result<(), CursorError> {
+    if depth > MAX_NBT_DEPTH {
+        return Err(CursorError::NbtTooDeep { max: MAX_NBT_DEPTH });
+    }
+    let tag = cursor.read_u8()?;
+    if tag == 0 {
+        return Ok(());
+    }
+    let name_len = usize::from(cursor.read_ushort()?);
+    cursor.read_bytes(name_len)?;
+    skip_nbt_payload(cursor, tag, depth)
+}
+
+fn skip_nbt_payload(cursor: &mut Cursor<'_>, tag: u8, depth: u32) -> Result<(), CursorError> {
+    if depth > MAX_NBT_DEPTH {
+        return Err(CursorError::NbtTooDeep { max: MAX_NBT_DEPTH });
+    }
+    match tag {
+        1 => {
+            cursor.read_bytes(1)?; // TAG_Byte
+        }
+        2 => {
+            cursor.read_bytes(2)?; // TAG_Short
+        }
+        3 => {
+            cursor.read_bytes(4)?; // TAG_Int
+        }
+        4 => {
+            cursor.read_bytes(8)?; // TAG_Long
+        }
+        5 => {
+            cursor.read_bytes(4)?; // TAG_Float
+        }
+        6 => {
+            cursor.read_bytes(8)?; // TAG_Double
+        }
+        7 => {                                            // TAG_Byte_Array
+            let len = nbt_len(cursor.read_int()?)?;
+            cursor.read_bytes(len)?;
+        }
+        8 => {                                            // TAG_String
+            let len = usize::from(cursor.read_ushort()?);
+            cursor.read_bytes(len)?;
+        }
+        9 => {                                            // TAG_List
+            let element = cursor.read_u8()?;
+            let count = nbt_len(cursor.read_int()?)?;
+            // Every non-end element consumes at least one byte, so `count` is
+            // bounded by the payload; a list of TAG_End would not consume any.
+            if element == 0 && count > 0 {
+                return Err(CursorError::InvalidNbtTag(0));
+            }
+            for _ in 0..count {
+                skip_nbt_payload(cursor, element, depth + 1)?;
+            }
+        }
+        10 => loop {                                      // TAG_Compound
+            let child = cursor.read_u8()?;
+            if child == 0 {
+                break;
+            }
+            let name_len = usize::from(cursor.read_ushort()?);
+            cursor.read_bytes(name_len)?;
+            skip_nbt_payload(cursor, child, depth + 1)?;
+        },
+        11 => {                                           // TAG_Int_Array
+            let len = nbt_len(cursor.read_int()?)?;
+            cursor.read_bytes(len.checked_mul(4).ok_or(CursorError::ByteArrayTooLong {
+                len,
+                max: usize::MAX / 4,
+            })?)?;
+        }
+        12 => {                                           // TAG_Long_Array
+            let len = nbt_len(cursor.read_int()?)?;
+            cursor.read_bytes(len.checked_mul(8).ok_or(CursorError::ByteArrayTooLong {
+                len,
+                max: usize::MAX / 8,
+            })?)?;
+        }
+        other => return Err(CursorError::InvalidNbtTag(other)),
+    }
+    Ok(())
+}
+
+fn nbt_len(len: i32) -> Result<usize, CursorError> {
+    if len < 0 {
+        return Err(CursorError::NegativeLength(len));
+    }
+    Ok(len as usize)
 }
 
 /// A growable writer for packet payloads, the mirror of [`Cursor`].
@@ -385,6 +564,22 @@ impl Writer {
         self.buf.extend_from_slice(uuid);
     }
 
+    /// Write a 1.8.9 slot; `None` writes the `id = -1` empty marker.
+    pub fn write_slot(&mut self, slot: Option<&Slot>) {
+        match slot {
+            None => self.write_short(-1),
+            Some(slot) => {
+                self.write_short(slot.id);
+                self.write_u8(slot.count as u8);
+                self.write_short(slot.damage);
+                match &slot.nbt {
+                    Some(nbt) => self.buf.extend_from_slice(nbt),
+                    None => self.write_u8(0),
+                }
+            }
+        }
+    }
+
     pub fn write_position(&mut self, pos: BlockPos) {
         let x = i64::from(pos.x) & 0x3FF_FFFF;
         let y = i64::from(pos.y) & 0xFFF;
@@ -401,6 +596,10 @@ impl Writer {
     }
 
     pub fn write_ushort(&mut self, value: u16) {
+        self.buf.extend_from_slice(&value.to_be_bytes());
+    }
+
+    pub fn write_short(&mut self, value: i16) {
         self.buf.extend_from_slice(&value.to_be_bytes());
     }
 
@@ -640,5 +839,157 @@ mod tests {
         assert_eq!(cursor.position(), 2);
         assert_eq!(cursor.read_varint(), Ok(1));
         assert!(cursor.is_empty());
+    }
+
+    #[test]
+    fn capped_byte_arrays_and_remaining_reads() {
+        let mut writer = Writer::new();
+        writer.write_byte_array(&[1, 2, 3]);
+        writer.write_byte_array(&[]);
+        let bytes = writer.into_inner();
+
+        let mut cursor = Cursor::new(&bytes);
+        assert_eq!(cursor.read_byte_array_capped(3), Ok(&[1u8, 2, 3][..]));
+        assert_eq!(cursor.read_byte_array_capped(0), Ok(&[][..]));
+        assert!(cursor.is_empty());
+
+        // The cap fires before the bytes are read, and the payload stays bounded.
+        let mut cursor = Cursor::new(&bytes);
+        assert_eq!(
+            cursor.read_byte_array_capped(2),
+            Err(CursorError::ByteArrayTooLong { len: 3, max: 2 })
+        );
+
+        let mut cursor = Cursor::new(&[1, 2, 3]);
+        assert_eq!(cursor.read_remaining_capped(2), Err(CursorError::ByteArrayTooLong { len: 3, max: 2 }));
+        assert_eq!(cursor.read_remaining_capped(3), Ok(&[1u8, 2, 3][..]));
+        assert!(cursor.is_empty());
+
+        // A negative prefix is refused, not cast to a huge usize.
+        let mut cursor = Cursor::new(&[0xff, 0xff, 0xff, 0xff, 0x0f]);
+        assert_eq!(
+            cursor.read_byte_array_capped(1024),
+            Err(CursorError::NegativeLength(-1))
+        );
+    }
+
+    fn sample_nbt() -> Vec<u8> {
+        let mut nbt = Vec::new();
+        nbt.push(0x0a); // TAG_Compound
+        nbt.extend_from_slice(&[0x00, 0x00]); // name ""
+        nbt.push(0x08); // TAG_String
+        nbt.extend_from_slice(&[0x00, 0x01, b'k']);
+        nbt.extend_from_slice(&[0x00, 0x03, b'a', b'b', b'c']);
+        nbt.push(0x07); // TAG_Byte_Array
+        nbt.extend_from_slice(&[0x00, 0x01, b'b']);
+        nbt.extend_from_slice(&[0x00, 0x00, 0x00, 0x02, 0x01, 0x02]);
+        nbt.push(0x09); // TAG_List
+        nbt.extend_from_slice(&[0x00, 0x01, b'l']);
+        nbt.push(0x0a); // of TAG_Compound
+        nbt.extend_from_slice(&[0x00, 0x00, 0x00, 0x02]); // count 2
+        nbt.push(0x03); // TAG_Int
+        nbt.extend_from_slice(&[0x00, 0x01, b'x']);
+        nbt.extend_from_slice(&[0x00, 0x00, 0x00, 0x01]);
+        nbt.push(0x00); // end of first compound
+        nbt.push(0x00); // end of second compound
+        nbt.push(0x0b); // TAG_Int_Array
+        nbt.extend_from_slice(&[0x00, 0x01, b'i']);
+        nbt.extend_from_slice(&[0x00, 0x00, 0x00, 0x02]);
+        nbt.extend_from_slice(&[0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x02]);
+        nbt.push(0x00); // end of root compound
+        nbt
+    }
+
+    #[test]
+    fn nbt_skipping_walks_nesting_and_arrays() {
+        let nbt = sample_nbt();
+        let mut cursor = Cursor::new(&nbt);
+        assert_eq!(cursor.read_nbt_raw(), Ok(nbt.clone()));
+        assert!(cursor.is_empty());
+
+        // TAG_End is a complete (empty) tag.
+        let mut cursor = Cursor::new(&[0x00]);
+        assert_eq!(cursor.read_nbt_raw(), Ok(vec![0x00]));
+        assert!(cursor.is_empty());
+    }
+
+    #[test]
+    fn hostile_nbt_fails_closed() {
+        // Unknown tag type.
+        let mut cursor = Cursor::new(&[0x0d, 0x00, 0x00]);
+        assert_eq!(cursor.read_nbt_raw(), Err(CursorError::InvalidNbtTag(0x0d)));
+
+        // Negative array length.
+        let mut bytes = vec![0x07, 0x00, 0x00];
+        bytes.extend_from_slice(&[0xff, 0xff, 0xff, 0xff]);
+        assert_eq!(
+            Cursor::new(&bytes).read_nbt_raw(),
+            Err(CursorError::NegativeLength(-1))
+        );
+
+        // List of TAG_End with a non-zero count would loop without consuming.
+        let bytes = [0x09, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01];
+        assert_eq!(Cursor::new(&bytes).read_nbt_raw(), Err(CursorError::InvalidNbtTag(0)));
+
+        // Truncated string payload.
+        let bytes = [0x08, 0x00, 0x00, 0x00, 0x05, b'a'];
+        assert_eq!(
+            Cursor::new(&bytes).read_nbt_raw(),
+            Err(CursorError::Truncated { needed: 5, remaining: 1 })
+        );
+
+        // Nesting past the depth cap.
+        let mut bytes = Vec::new();
+        for _ in 0..=(MAX_NBT_DEPTH + 1) {
+            bytes.extend_from_slice(&[0x0a, 0x00, 0x00]);
+        }
+        bytes.push(0x00);
+        assert_eq!(
+            Cursor::new(&bytes).read_nbt_raw(),
+            Err(CursorError::NbtTooDeep { max: MAX_NBT_DEPTH })
+        );
+    }
+
+    #[test]
+    fn slots_round_trip() {
+        let with_nbt = Slot {
+            id: 276,
+            count: 1,
+            damage: 0,
+            nbt: Some(sample_nbt()),
+        };
+        let plain = Slot {
+            id: 5,
+            count: 64,
+            damage: 0,
+            nbt: None,
+        };
+        for slot in [None, Some(with_nbt), Some(plain)] {
+            let mut writer = Writer::new();
+            writer.write_slot(slot.as_ref());
+            let bytes = writer.into_inner();
+            let mut cursor = Cursor::new(&bytes);
+            assert_eq!(cursor.read_slot(), Ok(slot));
+            assert!(cursor.is_empty());
+        }
+
+        // The empty marker is a single short -1.
+        let mut writer = Writer::new();
+        writer.write_slot(None);
+        assert_eq!(writer.as_slice(), &[0xff, 0xff]);
+    }
+
+    #[test]
+    fn hostile_slots_fail_closed() {
+        // id present but count/damage missing.
+        let mut cursor = Cursor::new(&[0x00, 0x05, 0x01]);
+        assert_eq!(
+            cursor.read_slot(),
+            Err(CursorError::Truncated { needed: 2, remaining: 0 })
+        );
+
+        // id and damage present, NBT truncated.
+        let mut cursor = Cursor::new(&[0x00, 0x05, 0x01, 0x00, 0x00, 0x0a]);
+        assert!(matches!(cursor.read_slot(), Err(CursorError::Truncated { .. })));
     }
 }

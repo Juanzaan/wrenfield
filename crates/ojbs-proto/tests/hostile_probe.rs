@@ -39,7 +39,7 @@ fn random_bytes_never_panic_in_frame_or_cursor() {
         let mut cursor = Cursor::new(&bytes);
         let _ = cursor.read_position();
         let _ = read_varlong(&bytes);
-        let _ = Packet::decode(State::Handshaking, Direction::Serverbound, 0x00, &bytes);
+        let _ = Packet::decode(State::Handshake, Direction::Serverbound, 0x00, &bytes);
         let _ = Packet::decode(State::Login, Direction::Clientbound, 0x01, &bytes);
     }
 }

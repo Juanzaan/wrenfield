@@ -7,8 +7,9 @@
 //! can log or forward them instead of failing the connection.
 //!
 //! Disconnect is `0x00` clientbound in login and `0x40` clientbound in play; the two
-//! are separate variants because the id depends on the phase. Play packets beyond
-//! Disconnect are out of scope for this crate's first pass.
+//! are separate variants because the id depends on the phase. The rest of the play
+//! phase is modelled in [`crate::play`]; this module keeps the handshake, status and
+//! login codecs (and the play Disconnect for compatibility).
 
 use std::fmt;
 
@@ -51,16 +52,21 @@ impl TryFrom<i32> for NextState {
 }
 
 /// The protocol state a packet belongs to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+///
+/// The discriminant order is part of the registry contract: `registry::PACKET_KINDS`
+/// is sorted by it.
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum State {
-    Handshaking,
+    Handshake,
     Status,
     Login,
     Play,
 }
 
 /// Which side sent the packet.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Direction {
     Serverbound,
     Clientbound,
@@ -76,7 +82,7 @@ pub struct RawPacket {
 /// A decoded packet from the handshake, status or login phase.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Packet {
-    /// `0x00` serverbound handshaking.
+    /// `0x00` serverbound Handshake.
     Handshake {
         protocol_version: i32,
         server_address: String,
@@ -220,11 +226,11 @@ impl Packet {
         payload: &[u8],
     ) -> Result<Self, PacketError> {
         use Direction::{Clientbound, Serverbound};
-        use State::{Handshaking, Login, Play, Status};
+        use State::{Handshake, Login, Play, Status};
 
         let mut c = Cursor::new(payload);
         let packet = match (state, direction, id) {
-            (Handshaking, Serverbound, 0x00) => Self::Handshake {
+            (Handshake, Serverbound, 0x00) => Self::Handshake {
                 protocol_version: c.read_varint()?,
                 server_address: c.read_string(MAX_SERVER_ADDRESS_CHARS)?,
                 server_port: c.read_ushort()?,
@@ -478,12 +484,12 @@ mod tests {
 
         round_trip(
             Packet::handshake("mc.example.net", 25565, NextState::Status),
-            State::Handshaking,
+            State::Handshake,
             Direction::Serverbound,
         );
         round_trip(
             Packet::handshake("", 0, NextState::Login),
-            State::Handshaking,
+            State::Handshake,
             Direction::Serverbound,
         );
 
@@ -565,7 +571,7 @@ mod tests {
     fn rejects_invalid_handshake_next_state() {
         let payload = [0x2f, 0x00, 0x63, 0xdd, 0x03];
         assert_eq!(
-            Packet::decode(State::Handshaking, Direction::Serverbound, 0x00, &payload),
+            Packet::decode(State::Handshake, Direction::Serverbound, 0x00, &payload),
             Err(PacketError::InvalidNextState(3))
         );
     }

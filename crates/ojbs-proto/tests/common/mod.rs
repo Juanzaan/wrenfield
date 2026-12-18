@@ -19,7 +19,7 @@ pub fn spawn_status_server(json: &str) -> (SocketAddr, JoinHandle<()>) {
 
         let frame = read_frame(&mut stream, &codec).expect("read handshake");
         let handshake = Packet::decode(
-            State::Handshaking,
+            State::Handshake,
             Direction::Serverbound,
             frame.id,
             &frame.payload,

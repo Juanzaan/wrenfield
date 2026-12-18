@@ -1,0 +1,125 @@
+# Minecraft 1.8.9 (protocol 47) packet id registry.
+#
+# Source of the ids and names: the 1.8.9 protocol documentation (wiki.vg / the
+# mc-packet-reference 1.8.9 page), which is derived from the 1.8.9 jar's
+# EnumConnectionState registration order. Cross-checked against this repo's
+# 1.8.9 MCP mappings (research/mcp/1.8.9/joined.srg) for the packet class
+# names: play ids run 0x00..0x19 serverbound and 0x00..0x49 clientbound, with
+# the C03 movement subclasses and the S14/S19 sub-packets registered as their
+# own ids.
+#
+# Ids are scoped per (state, direction): 0x00 is a different packet in every
+# state and direction. Hex ids, one packet per line.
+#
+# Columns: state<TAB>direction<TAB>id<TAB>name
+handshake	serverbound	0x00	Handshake
+status	serverbound	0x00	Request
+status	serverbound	0x01	Ping
+status	clientbound	0x00	Response
+status	clientbound	0x01	Pong
+login	serverbound	0x00	Login Start
+login	serverbound	0x01	Encryption Response
+login	clientbound	0x00	Disconnect
+login	clientbound	0x01	Encryption Request
+login	clientbound	0x02	Login Success
+login	clientbound	0x03	Set Compression
+play	serverbound	0x00	Keep Alive
+play	serverbound	0x01	Chat Message
+play	serverbound	0x02	Use Entity
+play	serverbound	0x03	Player
+play	serverbound	0x04	Player Position
+play	serverbound	0x05	Player Look
+play	serverbound	0x06	Player Position And Look
+play	serverbound	0x07	Player Digging
+play	serverbound	0x08	Player Block Placement
+play	serverbound	0x09	Held Item Change
+play	serverbound	0x0A	Animation
+play	serverbound	0x0B	Entity Action
+play	serverbound	0x0C	Steer Vehicle
+play	serverbound	0x0D	Close Window
+play	serverbound	0x0E	Click Window
+play	serverbound	0x0F	Confirm Transaction
+play	serverbound	0x10	Creative Inventory Action
+play	serverbound	0x11	Enchant Item
+play	serverbound	0x12	Update Sign
+play	serverbound	0x13	Player Abilities
+play	serverbound	0x14	Tab-Complete
+play	serverbound	0x15	Client Settings
+play	serverbound	0x16	Client Status
+play	serverbound	0x17	Plugin Message
+play	serverbound	0x18	Spectate
+play	serverbound	0x19	Resource Pack Status
+play	clientbound	0x00	Keep Alive
+play	clientbound	0x01	Join Game
+play	clientbound	0x02	Chat Message
+play	clientbound	0x03	Time Update
+play	clientbound	0x04	Entity Equipment
+play	clientbound	0x05	Spawn Position
+play	clientbound	0x06	Update Health
+play	clientbound	0x07	Respawn
+play	clientbound	0x08	Player Position And Look
+play	clientbound	0x09	Held Item Change
+play	clientbound	0x0A	Use Bed
+play	clientbound	0x0B	Animation
+play	clientbound	0x0C	Spawn Player
+play	clientbound	0x0D	Collect Item
+play	clientbound	0x0E	Spawn Object
+play	clientbound	0x0F	Spawn Mob
+play	clientbound	0x10	Spawn Painting
+play	clientbound	0x11	Spawn Experience Orb
+play	clientbound	0x12	Entity Velocity
+play	clientbound	0x13	Destroy Entities
+play	clientbound	0x14	Entity
+play	clientbound	0x15	Entity Relative Move
+play	clientbound	0x16	Entity Look
+play	clientbound	0x17	Entity Look And Relative Move
+play	clientbound	0x18	Entity Teleport
+play	clientbound	0x19	Entity Head Look
+play	clientbound	0x1A	Entity Status
+play	clientbound	0x1B	Attach Entity
+play	clientbound	0x1C	Entity Metadata
+play	clientbound	0x1D	Entity Effect
+play	clientbound	0x1E	Remove Entity Effect
+play	clientbound	0x1F	Set Experience
+play	clientbound	0x20	Entity Properties
+play	clientbound	0x21	Chunk Data
+play	clientbound	0x22	Multi Block Change
+play	clientbound	0x23	Block Change
+play	clientbound	0x24	Block Action
+play	clientbound	0x25	Block Break Animation
+play	clientbound	0x26	Map Chunk Bulk
+play	clientbound	0x27	Explosion
+play	clientbound	0x28	Effect
+play	clientbound	0x29	Sound Effect
+play	clientbound	0x2A	Particle
+play	clientbound	0x2B	Change Game State
+play	clientbound	0x2C	Spawn Global Entity
+play	clientbound	0x2D	Open Window
+play	clientbound	0x2E	Close Window
+play	clientbound	0x2F	Set Slot
+play	clientbound	0x30	Window Items
+play	clientbound	0x31	Window Property
+play	clientbound	0x32	Confirm Transaction
+play	clientbound	0x33	Update Sign
+play	clientbound	0x34	Map
+play	clientbound	0x35	Update Block Entity
+play	clientbound	0x36	Open Sign Editor
+play	clientbound	0x37	Statistics
+play	clientbound	0x38	Player List Item
+play	clientbound	0x39	Player Abilities
+play	clientbound	0x3A	Tab-Complete
+play	clientbound	0x3B	Scoreboard Objective
+play	clientbound	0x3C	Update Score
+play	clientbound	0x3D	Display Scoreboard
+play	clientbound	0x3E	Teams
+play	clientbound	0x3F	Plugin Message
+play	clientbound	0x40	Disconnect
+play	clientbound	0x41	Server Difficulty
+play	clientbound	0x42	Combat Event
+play	clientbound	0x43	Camera
+play	clientbound	0x44	World Border
+play	clientbound	0x45	Title
+play	clientbound	0x46	Set Compression
+play	clientbound	0x47	Player List Header And Footer
+play	clientbound	0x48	Resource Pack Send
+play	clientbound	0x49	Update Entity NBT
