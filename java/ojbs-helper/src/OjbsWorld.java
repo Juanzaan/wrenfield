@@ -33,15 +33,19 @@ import org.lwjgl.opengl.GL11;
  * counted, and after {@link #MAX_ERRORS} consecutive failures the in-world renderer disables
  * itself for the life of the JVM without touching the HUD helper.
  *
- * Verified against 1.8.9.jar:
+ * Verified against 1.8.9.jar (see research/25-render-pipeline-bible.md):
  *   ave.d / ave.e           int display width/height (pixels)
- *   ave.f                   bdb WorldClient; inherited adm.f is List&lt;pk&gt; playerEntities
+ *   ave.f                   bdb WorldClient; inherited adm.f is List&lt;pk&gt; playerEntities,
+ *                           adm.t is anm WorldProvider (q()I = dimension id)
  *   ave.m                   axu current screen (world cosmetics hidden while a screen is open)
  *   ave.o                   bfk EntityRenderer (private a(FZ)F returns FOV in degrees)
  *   ave.t                   avh GameSettings (aI = FOV setting, degrees; fallback)
  *   ave.Y                   avl Timer (c = partialTicks; via reflection)
- *   bhc.a                   ActiveRenderInfo instance; h = camera yaw, i = camera pitch,
- *                           g = render view entity; static b/c/d = camera feet X/Y/Z
+ *   bhc.a                   TileEntityRendererDispatcher singleton; static b/c/d are the
+ *                           camera/player feet X/Y/Z. a.h / a.i are dispatcher fields and are
+ *                           NOT the camera yaw/pitch.
+ *   auz                     ActiveRenderInfo; static f = camera yaw, g = camera pitch (private,
+ *                           read reflectively after the per-frame render-info update)
  *   wn.bI()                 eye height
  *   pk.p/q/r prev pos, pk.s/t/u current pos, pk.y/A yaw, pk.z/B pitch, pk.aK() UUID
  *   pr.aI/aJ                render yaw offset current/previous
@@ -76,6 +80,14 @@ public final class OjbsWorld {
     private static final double FAR = 512.0;
     private static final double MIN_DEPTH = 0.05;
     private static final double MAX_DEPTH = 512.0;
+    /** Waypoint dimension sentinel: matches every world (legacy setters without a dimension). */
+    private static final int DIM_ANY = Integer.MIN_VALUE;
+    /** Returned when the current world's dimension cannot be read; filtering then fails open. */
+    private static final int DIM_UNKNOWN = Integer.MAX_VALUE;
+    /** Wall fill alpha multiplier for borders drawn with walls enabled. */
+    private static final float BORDER_WALL_ALPHA = 0.08f;
+    /** Inner beam core is half the outer column width. */
+    private static final double BEAM_CORE_SCALE = 0.5;
     /** Box corner edge template: 12 edges, 24 vertex indices. */
     private static final int[] EDGE = {0, 1, 1, 2, 2, 3, 3, 0, 4, 5, 5, 6, 6, 7, 7, 4, 0, 4, 1, 5, 2, 6, 3, 7};
 
@@ -107,6 +119,7 @@ public final class OjbsWorld {
     private static final int[] beamZ = new int[MAX_BEAMS];
     private static final int[] beamColor = new int[MAX_BEAMS];
     private static final boolean[] beamThrough = new boolean[MAX_BEAMS];
+    private static final int[] beamDimension = new int[MAX_BEAMS];
     private static int beamCount;
 
     private static final int[] borderMinX = new int[MAX_BORDERS];
@@ -114,6 +127,8 @@ public final class OjbsWorld {
     private static final int[] borderMaxX = new int[MAX_BORDERS];
     private static final int[] borderMaxZ = new int[MAX_BORDERS];
     private static final int[] borderColor = new int[MAX_BORDERS];
+    private static final boolean[] borderWalls = new boolean[MAX_BORDERS];
+    private static final int[] borderDimension = new int[MAX_BORDERS];
     private static int borderCount;
 
     private static final int[] highlightX = new int[MAX_HIGHLIGHTS];
@@ -121,6 +136,7 @@ public final class OjbsWorld {
     private static final int[] highlightZ = new int[MAX_HIGHLIGHTS];
     private static final int[] highlightColor = new int[MAX_HIGHLIGHTS];
     private static final float[] highlightWidth = new float[MAX_HIGHLIGHTS];
+    private static final int[] highlightDimension = new int[MAX_HIGHLIGHTS];
     private static int highlightCount;
 
     private static final String[] labelText = new String[MAX_LABELS];
@@ -128,7 +144,19 @@ public final class OjbsWorld {
     private static final double[] labelY = new double[MAX_LABELS];
     private static final double[] labelZ = new double[MAX_LABELS];
     private static final int[] labelColor = new int[MAX_LABELS];
+    private static final boolean[] labelShowDistance = new boolean[MAX_LABELS];
+    private static final int[] labelDimension = new int[MAX_LABELS];
     private static int labelCount;
+
+    // Placed 2D label rectangles for overlap rejection (fixed, never allocated per frame).
+    private static final int[] placedX0 = new int[MAX_LABELS];
+    private static final int[] placedY0 = new int[MAX_LABELS];
+    private static final int[] placedX1 = new int[MAX_LABELS];
+    private static final int[] placedY1 = new int[MAX_LABELS];
+
+    // Reused text scratch for "<name> 42m" composition (no per-frame builder allocation).
+    private static final StringBuilder textScratch = new StringBuilder(MAX_LABEL_CHARS + 16);
+    private static final StringBuilder suffixScratch = new StringBuilder(16);
 
     // Render-thread scratch for sorting / projection / box corners (preallocated).
     private static final double[] sortKey = new double[MAX_BEAMS + MAX_LABELS];
@@ -156,6 +184,7 @@ public final class OjbsWorld {
     private static double passAspect;
     private static int passWidth;
     private static int passHeight;
+    private static int passDimension = DIM_UNKNOWN;
 
     private static boolean disabled;
     private static int consecutiveErrors;
@@ -168,6 +197,9 @@ public final class OjbsWorld {
     private static boolean timerReflectionTried;
     private static Field timerField;
     private static Field timerPartialField;
+    private static boolean auzReflectionTried;
+    private static Field auzYawField;
+    private static Field auzPitchField;
 
     // Render-thread scratch buffers (lazy; never allocated in <clinit>).
     private static IntBuffer intBuf;
@@ -278,8 +310,17 @@ public final class OjbsWorld {
         labelCount = 0;
     }
 
-    /** Queue one beacon beam column at a block position. */
+    /**
+     * Queue one beacon beam column at a block position. The legacy signature matches every
+     * dimension; use {@link #setBeam(int, int, int, int, boolean, int)} to filter by world.
+     */
     public static boolean setBeam(int x, int y, int z, int color, boolean throughBlocks) {
+        return setBeam(x, y, z, color, throughBlocks, DIM_ANY);
+    }
+
+    /** Queue one beacon beam column, drawn only when {@code dimension} matches the world. */
+    public static boolean setBeam(int x, int y, int z, int color, boolean throughBlocks,
+            int dimension) {
         if (beamCount >= MAX_BEAMS) {
             return false;
         }
@@ -288,12 +329,25 @@ public final class OjbsWorld {
         beamZ[beamCount] = z;
         beamColor[beamCount] = color;
         beamThrough[beamCount] = throughBlocks;
+        beamDimension[beamCount] = dimension;
         beamCount++;
         return true;
     }
 
-    /** Queue one world border (X/Z cuboid, full world height). */
+    /** Queue one world border (X/Z cuboid, full world height) without wall fill. */
     public static boolean setBorder(int minX, int minZ, int maxX, int maxZ, int color) {
+        return setBorder(minX, minZ, maxX, maxZ, color, false, DIM_ANY);
+    }
+
+    /** Queue one world border; {@code walls} adds a translucent fill behind the edges. */
+    public static boolean setBorder(int minX, int minZ, int maxX, int maxZ, int color,
+            boolean walls) {
+        return setBorder(minX, minZ, maxX, maxZ, color, walls, DIM_ANY);
+    }
+
+    /** Queue one world border drawn only when {@code dimension} matches the world. */
+    public static boolean setBorder(int minX, int minZ, int maxX, int maxZ, int color,
+            boolean walls, int dimension) {
         if (borderCount >= MAX_BORDERS) {
             return false;
         }
@@ -312,12 +366,20 @@ public final class OjbsWorld {
         borderMaxX[borderCount] = x1;
         borderMaxZ[borderCount] = z1;
         borderColor[borderCount] = color;
+        borderWalls[borderCount] = walls;
+        borderDimension[borderCount] = dimension;
         borderCount++;
         return true;
     }
 
-    /** Queue one highlighted block box. */
+    /** Queue one highlighted block box, matching every dimension. */
     public static boolean setHighlight(int x, int y, int z, int color, float lineWidth) {
+        return setHighlight(x, y, z, color, lineWidth, DIM_ANY);
+    }
+
+    /** Queue one highlighted block box, drawn only when {@code dimension} matches the world. */
+    public static boolean setHighlight(int x, int y, int z, int color, float lineWidth,
+            int dimension) {
         if (highlightCount >= MAX_HIGHLIGHTS) {
             return false;
         }
@@ -326,12 +388,28 @@ public final class OjbsWorld {
         highlightZ[highlightCount] = z;
         highlightColor[highlightCount] = color;
         highlightWidth[highlightCount] = clamp(lineWidth, 1.0f, MAX_LINE_WIDTH);
+        highlightDimension[highlightCount] = dimension;
         highlightCount++;
         return true;
     }
 
     /** Queue one 3D-anchored label (drawn in the 2D sub-pass when on screen and in front). */
     public static boolean setLabel(String text, double x, double y, double z, int color) {
+        return setLabel(text, x, y, z, color, false, DIM_ANY);
+    }
+
+    /**
+     * Queue one 3D-anchored label; {@code showDistance} appends the eye distance as
+     * {@code "<name> 42m"} at draw time.
+     */
+    public static boolean setLabel(String text, double x, double y, double z, int color,
+            boolean showDistance) {
+        return setLabel(text, x, y, z, color, showDistance, DIM_ANY);
+    }
+
+    /** Queue one label drawn only when {@code dimension} matches the world. */
+    public static boolean setLabel(String text, double x, double y, double z, int color,
+            boolean showDistance, int dimension) {
         if (text == null || labelCount >= MAX_LABELS) {
             return false;
         }
@@ -344,6 +422,8 @@ public final class OjbsWorld {
         labelY[labelCount] = y;
         labelZ[labelCount] = z;
         labelColor[labelCount] = color;
+        labelShowDistance[labelCount] = showDistance;
+        labelDimension[labelCount] = dimension;
         labelCount++;
         return true;
     }
@@ -515,6 +595,52 @@ public final class OjbsWorld {
         return 1.0f;
     }
 
+    private static void resolveActiveRenderInfo() {
+        if (auzReflectionTried) {
+            return;
+        }
+        auzReflectionTried = true;
+        try {
+            Field yaw = auz.class.getDeclaredField("f");
+            yaw.setAccessible(true);
+            Field pitch = auz.class.getDeclaredField("g");
+            pitch.setAccessible(true);
+            auzYawField = yaw;
+            auzPitchField = pitch;
+        } catch (Throwable t) {
+            auzYawField = null;
+            auzPitchField = null;
+        }
+    }
+
+    private static float activeRenderYaw(float fallback) {
+        resolveActiveRenderInfo();
+        if (auzYawField != null) {
+            try {
+                float value = auzYawField.getFloat(null);
+                if (!Float.isNaN(value) && !Float.isInfinite(value)) {
+                    return value;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return fallback;
+    }
+
+    private static float activeRenderPitch(float fallback) {
+        resolveActiveRenderInfo();
+        if (auzPitchField != null) {
+            try {
+                float value = auzPitchField.getFloat(null);
+                if (value >= -90.0f && value <= 90.0f) {
+                    return value;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return fallback;
+    }
+
     private static float resolveFov(ave mc, float pt) {
         if (!fovReflectionTried) {
             fovReflectionTried = true;
@@ -600,7 +726,17 @@ public final class OjbsWorld {
             } else {
                 camY += 1.62;
             }
-            drawWorld(mc, pt, fov, dw, dh, camX, camY, camZ, info.h, info.i);
+            // auz.f/g are the active camera yaw/pitch; fall back to the interpolated view
+            // entity rotation when ActiveRenderInfo has not been updated (or is unreadable).
+            float fallbackYaw = 0.0f;
+            float fallbackPitch = 0.0f;
+            if (view != null) {
+                fallbackYaw = view.A + (view.y - view.A) * pt;
+                fallbackPitch = view.B + (view.z - view.B) * pt;
+            }
+            float camYaw = activeRenderYaw(fallbackYaw);
+            float camPitch = activeRenderPitch(fallbackPitch);
+            drawWorld(mc, pt, fov, dw, dh, camX, camY, camZ, camYaw, camPitch);
             consecutiveErrors = 0;
         } catch (Throwable t) {
             consecutiveErrors++;
@@ -962,6 +1098,7 @@ public final class OjbsWorld {
         passAspect = (double) dw / (double) dh;
         passWidth = dw;
         passHeight = dh;
+        passDimension = currentDimension(mc);
         double yaw = Math.toRadians(yawDeg);
         double pitch = Math.toRadians(pitchDeg);
         passCosT = Math.cos(yaw);
@@ -1047,6 +1184,26 @@ public final class OjbsWorld {
         return -(passSinP * dy + passCosP * zv0);
     }
 
+    /**
+     * Current world dimension from {@code ave.f} ({@code bdb}) → {@code adm.t}
+     * ({@code anm WorldProvider}) → {@code q()I}. The world name is not on the waypoint
+     * wire, so identity is the provider id; an unreadable id fails open.
+     */
+    private static int currentDimension(ave mc) {
+        if (mc == null || mc.f == null || mc.f.t == null) {
+            return DIM_UNKNOWN;
+        }
+        try {
+            return mc.f.t.q();
+        } catch (Throwable t) {
+            return DIM_UNKNOWN;
+        }
+    }
+
+    private static boolean dimensionVisible(int dimension, int current) {
+        return dimension == DIM_ANY || current == DIM_UNKNOWN || dimension == current;
+    }
+
     private static void drawBeams() {
         if (beamCount == 0) {
             return;
@@ -1062,6 +1219,9 @@ public final class OjbsWorld {
         GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE);
         for (int s = 0; s < beamCount; s++) {
             int i = sortId[s];
+            if (!dimensionVisible(beamDimension[i], passDimension)) {
+                continue;
+            }
             if (beamY[i] < 0 || beamY[i] >= 256) {
                 continue;
             }
@@ -1096,6 +1256,29 @@ public final class OjbsWorld {
         drawBeamSide(xp, y0, zm, xp, y0, zp, xp, y1, zp, xp, y1, zm, r, g, b, alpha, y0, y1);
         drawBeamSide(xp, y0, zp, xm, y0, zp, xm, y1, zp, xp, y1, zp, r, g, b, alpha, y0, y1);
         drawBeamSide(xm, y0, zp, xm, y0, zm, xm, y1, zm, xm, y1, zp, r, g, b, alpha, y0, y1);
+
+        // Hot inner core: half width, brighter, additive on top of the outer column.
+        double chw = hw * BEAM_CORE_SCALE;
+        float cr = brighten(r);
+        float cg = brighten(g);
+        float cb = brighten(b);
+        double cxm = cx - chw;
+        double cxp = cx + chw;
+        double czm = cz - chw;
+        double czp = cz + chw;
+        drawBeamSide(cxm, y0, czm, cxp, y0, czm, cxp, y1, czm, cxm, y1, czm,
+                cr, cg, cb, alpha, y0, y1);
+        drawBeamSide(cxp, y0, czm, cxp, y0, czp, cxp, y1, czp, cxp, y1, czm,
+                cr, cg, cb, alpha, y0, y1);
+        drawBeamSide(cxp, y0, czp, cxm, y0, czp, cxm, y1, czp, cxp, y1, czp,
+                cr, cg, cb, alpha, y0, y1);
+        drawBeamSide(cxm, y0, czp, cxm, y0, czm, cxm, y1, czm, cxm, y1, czp,
+                cr, cg, cb, alpha, y0, y1);
+    }
+
+    private static float brighten(float channel) {
+        float value = channel * 1.6f + 0.15f;
+        return value > 1.0f ? 1.0f : value;
     }
 
     private static void drawBeamSide(double ax, double ay, double az,
@@ -1204,17 +1387,61 @@ public final class OjbsWorld {
         GL11.glDepthMask(true);
         GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
         GL11.glLineWidth(1.0f);
+        // Wall fills first, behind the edge lines, with depth writes off (translucent).
+        GL11.glDepthMask(false);
         for (int i = 0; i < borderCount; i++) {
+            if (borderWalls[i] && dimensionVisible(borderDimension[i], passDimension)) {
+                drawBorderWalls(borderMinX[i], borderMinZ[i], borderMaxX[i], borderMaxZ[i],
+                        borderColor[i]);
+            }
+        }
+        GL11.glDepthMask(true);
+        for (int i = 0; i < borderCount; i++) {
+            if (!dimensionVisible(borderDimension[i], passDimension)) {
+                continue;
+            }
             drawBoxEdges(borderMinX[i], 0.0, borderMinZ[i], borderMaxX[i], 256.0, borderMaxZ[i],
                     borderColor[i]);
         }
         for (int i = 0; i < highlightCount; i++) {
+            if (!dimensionVisible(highlightDimension[i], passDimension)) {
+                continue;
+            }
             GL11.glLineWidth(highlightWidth[i]);
             drawBoxEdges(highlightX[i] - 0.002, highlightY[i] - 0.002, highlightZ[i] - 0.002,
                     highlightX[i] + 1.002, highlightY[i] + 1.002, highlightZ[i] + 1.002,
                     highlightColor[i]);
         }
         GL11.glLineWidth(1.0f);
+    }
+
+    /**
+     * Translucent wall fill for one border plane: two triangles per side, four sides
+     * (8 triangles / 24 vertices). Bounded by the {@link #MAX_BORDER_SPAN} clamp applied in
+     * {@link #setBorder(int, int, int, int, int, boolean, int)}.
+     */
+    private static void drawBorderWalls(int x0, int z0, int x1, int z1, int color) {
+        if (x1 == x0 && z1 == z0) {
+            return;
+        }
+        GL11.glColor4f(colorR(color), colorG(color), colorB(color),
+                colorA(color) * BORDER_WALL_ALPHA);
+        GL11.glBegin(GL11.GL_TRIANGLES);
+        wallSide(x0, z0, x1, z0);
+        wallSide(x1, z0, x1, z1);
+        wallSide(x1, z1, x0, z1);
+        wallSide(x0, z1, x0, z0);
+        GL11.glEnd();
+    }
+
+    /** Two triangles (6 vertices) for one vertical border wall from (ax,az) to (bx,bz). */
+    private static void wallSide(double ax, double az, double bx, double bz) {
+        GL11.glVertex3d(ax, 0.0, az);
+        GL11.glVertex3d(bx, 0.0, bz);
+        GL11.glVertex3d(bx, 256.0, bz);
+        GL11.glVertex3d(ax, 0.0, az);
+        GL11.glVertex3d(bx, 256.0, bz);
+        GL11.glVertex3d(ax, 256.0, az);
     }
 
     private static void drawBoxEdges(double x0, double y0, double z0, double x1, double y1,
@@ -1297,12 +1524,19 @@ public final class OjbsWorld {
                     continue;
                 }
                 int i = sortId[s];
+                if (!dimensionVisible(labelDimension[i], passDimension)) {
+                    continue;
+                }
                 double sx = labelScreenX[i];
                 double sy = labelScreenY[i];
                 if (sx < -64.0 || sx > passWidth + 64.0 || sy < -64.0 || sy > passHeight + 64.0) {
                     continue;
                 }
-                String text = fitLabel(mc.k, labelText[i]);
+                double dx = labelX[i] - passEyeX;
+                double dy = labelY[i] - passEyeY;
+                double dz = labelZ[i] - passEyeZ;
+                String text = fitLabel(mc.k, labelText[i], labelShowDistance[i],
+                        Math.sqrt(dx * dx + dy * dy + dz * dz));
                 if (text == null || text.isEmpty()) {
                     continue;
                 }
@@ -1310,8 +1544,15 @@ public final class OjbsWorld {
                 int fh = mc.k.a;
                 int x = (int) Math.round(sx - w / 2.0);
                 int y = (int) Math.round(sy) - fh - 3;
-                mc.k.a(text, (float) x, (float) y, labelColor[i]);
+                if (overlapsPlaced(x, y, x + w, y + fh, placed)) {
+                    continue;
+                }
+                placedX0[placed] = x;
+                placedY0[placed] = y;
+                placedX1[placed] = x + w;
+                placedY1[placed] = y + fh;
                 placed++;
+                mc.k.a(text, (float) x, (float) y, labelColor[i]);
             }
         } finally {
             GL11.glMatrixMode(GL11.GL_PROJECTION);
@@ -1321,19 +1562,50 @@ public final class OjbsWorld {
         }
     }
 
-    /** Pixel-width truncation of one label (bounded by {@link #MAX_TEXT_PX}). */
-    private static String fitLabel(avn font, String text) {
+    /**
+     * Pixel-width truncation of one label (bounded by {@link #MAX_TEXT_PX}) plus the optional
+     * distance suffix. The suffix is composed in the reused {@link #textScratch} /
+     * {@link #suffixScratch}; the one {@code String} it returns per drawn distance label is
+     * the only per-frame allocation in this path.
+     */
+    private static String fitLabel(avn font, String text, boolean showDistance, double distance) {
         if (text == null) {
             return null;
         }
-        if (font.a(text) <= MAX_TEXT_PX) {
-            return text;
+        String value = text;
+        if (showDistance && !Double.isNaN(distance) && !Double.isInfinite(distance)) {
+            int blocks = (int) Math.floor(distance);
+            if (blocks < 0) {
+                blocks = 0;
+            }
+            suffixScratch.setLength(0);
+            suffixScratch.append(' ').append(blocks).append('m');
+            int suffixLen = suffixScratch.length();
+            int keep = Math.min(text.length(), Math.max(1, MAX_LABEL_CHARS - suffixLen));
+            textScratch.setLength(0);
+            textScratch.append(text, 0, keep).append(suffixScratch);
+            value = textScratch.toString();
+        } else if (value.length() > MAX_LABEL_CHARS) {
+            value = value.substring(0, MAX_LABEL_CHARS);
         }
-        String cut = text;
+        if (font.a(value) <= MAX_TEXT_PX) {
+            return value;
+        }
+        String cut = value;
         while (cut.length() > 1 && font.a(cut + "\u2026") > MAX_TEXT_PX) {
             cut = cut.substring(0, cut.length() - 1);
         }
         return cut + "\u2026";
+    }
+
+    /** AABB overlap reject against the already-placed label rectangles. */
+    private static boolean overlapsPlaced(int x0, int y0, int x1, int y1, int count) {
+        for (int i = 0; i < count; i++) {
+            if (x0 < placedX1[i] && x1 > placedX0[i] && y0 < placedY1[i] && y1 > placedY0[i]) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Insertion sort of the first {@code n} entries of sortKey/sortId, farthest first. */
