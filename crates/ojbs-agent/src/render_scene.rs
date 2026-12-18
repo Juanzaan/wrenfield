@@ -311,6 +311,18 @@ fn anchor_y(descriptor: &GekDescriptor) -> f32 {
     pivot + part_offset / gecko::UNITS_PER_BLOCK
 }
 
+/// Largest accepted distance of a posed model corner from its anchor, in blocks. A player
+/// cosmetic is at most a few blocks; anything bigger is a broken pose (bad bone pivot, runaway
+/// animation value) and would rasterize as a screen-filling polygon.
+pub const MAX_MODEL_EXTENT_BLOCKS: f32 = 8.0;
+
+/// A posed corner is usable only when every component is finite and inside the extent cap.
+fn corner_is_sane(corner: &[f32; 3]) -> bool {
+    corner
+        .iter()
+        .all(|v| v.is_finite() && v.abs() <= MAX_MODEL_EXTENT_BLOCKS)
+}
+
 /// Pose one model at `time_seconds` and flatten it into bounded, textured quads.
 fn pose_model(loaded: &LoadedModel, time_seconds: f32) -> Vec<SceneQuad> {
     let time = if time_seconds.is_finite() {
@@ -343,6 +355,9 @@ fn pose_model(loaded: &LoadedModel, time_seconds: f32) -> Vec<SceneQuad> {
     let mut quads = Vec::new();
     for quad in posed.flatten_quads(MAX_MODEL_QUADS) {
         let [u, v, w, h] = quad.uv;
+        if !(u.is_finite() && v.is_finite() && w.is_finite() && h.is_finite()) {
+            continue;
+        }
         let u0 = u / tex_w;
         let v0 = v / tex_h;
         let u1 = (u + w) / tex_w;
@@ -351,6 +366,9 @@ fn pose_model(loaded: &LoadedModel, time_seconds: f32) -> Vec<SceneQuad> {
         for corner in &mut corners {
             corner[0] *= scale_x;
             corner[1] *= scale_y;
+        }
+        if !corners.iter().all(corner_is_sane) {
+            continue;
         }
         quads.push(SceneQuad {
             corners,
@@ -712,9 +730,26 @@ fn build_scene(
         });
     }
 
+    // Final consistency pass: a model or attachment whose texture never made it into the
+    // uploaded set is dropped here instead of being drawn with a stale or unbound texture
+    // (an unbound texture samples as opaque black).
+    let textures = slots.into_textures();
+    let texture_slots: Vec<u32> = textures.iter().map(|tex| tex.slot).collect();
+    let models: Vec<SceneModel> = model_list
+        .into_iter()
+        .filter(|model| texture_slots.contains(&model.texture_slot))
+        .collect();
+    let model_ids: Vec<u32> = models.iter().map(|model| model.slot).collect();
+    let attachments: Vec<SceneAttachment> = attachments
+        .into_iter()
+        .filter(|att| match att.kind {
+            RenderKind::Model => model_ids.contains(&att.model_slot),
+            _ => texture_slots.contains(&att.texture_slot),
+        })
+        .collect();
     RenderScene {
-        textures: slots.into_textures(),
-        models: model_list,
+        textures,
+        models,
         attachments,
     }
 }
@@ -1224,6 +1259,39 @@ mod tests {
         // A different pose time changes the signature and bumps the revision.
         update_render_scene(&state, Some(&snap), &mut cache, &mut models, 1.5);
         assert_eq!(state.lock().unwrap().revision, 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn oversized_pose_is_dropped_before_it_reaches_the_renderer() {
+        let dir = fake_path("gecko-oversized");
+        let _ = std::fs::remove_dir_all(&dir);
+        let (gek, texture) = write_model_set(&dir, 1);
+        // A broken bone pivot or a runaway animation value: the cube sits 4000 units out
+        // (250 blocks). Emitted as-is, one such corner rasterizes as a screen-filling polygon.
+        let geo = "{\"format_version\": \"1.12.0\", \"minecraft:geometry\": [{ \
+            \"description\": {\"identifier\": \"geometry.t\", \"texture_width\": 16, \"texture_height\": 16}, \
+            \"bones\": [{\"name\": \"root\", \"cubes\": [{\"origin\": [4000, 0, 0], \"size\": [2, 2, 2], \"uv\": [0, 0]}]}] }]}";
+        std::fs::write(dir.join("model.geo.json"), geo).unwrap();
+        let snap = snapshot(vec![profile(
+            SELF,
+            vec![cosmetic(
+                600,
+                "hat",
+                "lunar:cosmetics/models/gek/t/model.gek.json",
+                gek.to_str(),
+                true,
+            )],
+        )]);
+        let mut cache = TextureCache::default();
+        cache.insert_test_texture(texture, tex(16, 16, 1));
+        let mut models = ModelCache::default();
+        let scene = build_scene(&snap, &mut cache, &mut models, 0.0);
+        assert!(scene.models.is_empty(), "oversized pose is not registered");
+        assert!(
+            scene.attachments.is_empty(),
+            "no attachment for an unresolved model"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

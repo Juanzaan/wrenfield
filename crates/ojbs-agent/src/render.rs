@@ -256,6 +256,14 @@ pub unsafe fn push_world_scene(
                 if model.quads.is_empty() {
                     continue;
                 }
+                // A model whose texture never uploaded would draw as opaque black; skip it.
+                if !scene
+                    .textures
+                    .iter()
+                    .any(|tex| tex.slot == model.texture_slot)
+                {
+                    continue;
+                }
                 let mut positions: Vec<jni::jfloat> = Vec::with_capacity(model.quads.len() * 12);
                 let mut uvs: Vec<jni::jfloat> = Vec::with_capacity(model.quads.len() * 8);
                 for quad in &model.quads {

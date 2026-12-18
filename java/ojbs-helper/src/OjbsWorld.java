@@ -65,6 +65,22 @@ public final class OjbsWorld {
     private static final int MAX_MODELS = 16;
     private static final int MAX_MODEL_QUADS = 1024;
     private static final int MAX_WORLD_QUADS = 4096;
+    /**
+     * Attachments farther than this from the camera eye are dropped (blocks). The server view
+     * distance is 64+; anything beyond is a stale entity position or a corrupt push.
+     */
+    private static final double MAX_ATTACH_DISTANCE = 64.0;
+    private static final double MAX_ATTACH_DISTANCE_SQ = MAX_ATTACH_DISTANCE * MAX_ATTACH_DISTANCE;
+    /**
+     * Attachments closer than this to the eye are the camera's own body (first person) or an
+     * entity inside it; drawing them puts geometry across the near plane and fills the screen.
+     */
+    private static final double MIN_ATTACH_DISTANCE = 0.35;
+    private static final double MIN_ATTACH_DISTANCE_SQ = MIN_ATTACH_DISTANCE * MIN_ATTACH_DISTANCE;
+    /** Player body height for the eye-to-body distance test (blocks). */
+    private static final double PLAYER_BODY_HEIGHT = 1.8;
+    /** Largest accepted posed-model corner offset from its anchor (blocks = 128 model units). */
+    private static final float MAX_MODEL_EXTENT = 8.0f;
     private static final int MAX_BEAMS = 64;
     private static final int MAX_BORDERS = 8;
     private static final int MAX_HIGHLIGHTS = 64;
@@ -291,12 +307,31 @@ public final class OjbsWorld {
         if (uvs == null || uvs.length != quadCount * 8) {
             return false;
         }
+        if (!isSaneModelOffset(anchorY)) {
+            return false;
+        }
+        for (int i = 0; i < positions.length; i++) {
+            if (!isSaneModelOffset(positions[i])) {
+                return false;
+            }
+        }
+        for (int i = 0; i < uvs.length; i++) {
+            if (Float.isNaN(uvs[i]) || Float.isInfinite(uvs[i])) {
+                return false;
+            }
+        }
         modelTexture[slot] = textureSlot;
         modelQuadCount[slot] = quadCount;
         modelAnchorY[slot] = anchorY;
         modelPositions[slot] = positions;
         modelUvs[slot] = uvs;
         return true;
+    }
+
+    /** A posed-model coordinate is usable only when finite and within the model extent cap. */
+    private static boolean isSaneModelOffset(float value) {
+        return !Float.isNaN(value) && !Float.isInfinite(value)
+                && value >= -MAX_MODEL_EXTENT && value <= MAX_MODEL_EXTENT;
     }
 
     /** Drop every queued 3D waypoint primitive before a fresh push. */
@@ -826,7 +861,7 @@ public final class OjbsWorld {
             GL11.glEnable(GL11.GL_DEPTH_TEST);
             GL11.glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
 
-            drawAttachments(mc, pt);
+            drawAttachments(mc, pt, camX, camY, camZ);
             renderWaypoints(mc, dw, dh, fov, camX, camY, camZ, camYaw, camPitch);
         } finally {
             GL11.glMatrixMode(GL11.GL_MODELVIEW);
@@ -858,7 +893,7 @@ public final class OjbsWorld {
         }
     }
 
-    private static void drawAttachments(ave mc, float pt) {
+    private static void drawAttachments(ave mc, float pt, double camX, double camY, double camZ) {
         List<pk> players = mc.f.f;
         if (players == null) {
             return;
@@ -870,6 +905,23 @@ public final class OjbsWorld {
             if (e == null) {
                 continue;
             }
+            double px = e.p + (e.s - e.p) * pt;
+            double py = e.q + (e.t - e.q) * pt;
+            double pz = e.r + (e.u - e.r) * pt;
+            if (!isFinite(px) || !isFinite(py) || !isFinite(pz)) {
+                continue;
+            }
+            // Eye to the player's vertical body segment: 0 when the camera is inside the body
+            // (first person: the camera entity itself), which must never draw its own
+            // cosmetics across the near plane. Also caps the range at MAX_ATTACH_DISTANCE.
+            double dx = px - camX;
+            double dz = pz - camZ;
+            double nearestY = Math.max(py, Math.min(camY, py + PLAYER_BODY_HEIGHT));
+            double dy = nearestY - camY;
+            double distSq = dx * dx + dy * dy + dz * dz;
+            if (!(distSq >= MIN_ATTACH_DISTANCE_SQ) || !(distSq <= MAX_ATTACH_DISTANCE_SQ)) {
+                continue;
+            }
             String uuid = uuidOf(e);
             if (uuid == null) {
                 continue;
@@ -878,15 +930,15 @@ public final class OjbsWorld {
             if (list == null || list.isEmpty()) {
                 continue;
             }
-            double px = e.p + (e.s - e.p) * pt;
-            double py = e.q + (e.t - e.q) * pt;
-            double pz = e.r + (e.u - e.r) * pt;
             float yaw;
             if (e instanceof pr) {
                 pr player = (pr) e;
                 yaw = player.aJ + (player.aI - player.aJ) * pt;
             } else {
                 yaw = e.A + (e.y - e.A) * pt;
+            }
+            if (!isFinite(yaw)) {
+                continue;
             }
             // Crouch compensation (research/20 §2.4: legacy versions translate y +0.2).
             boolean sneaking = e.av();
@@ -911,7 +963,7 @@ public final class OjbsWorld {
                         continue;
                     }
                     int fi = frameIndex(slot);
-                    if (fi < 0 || fi >= ids.length) {
+                    if (fi < 0 || fi >= ids.length || ids[fi] <= 0) {
                         continue;
                     }
                     GL11.glBindTexture(GL11.GL_TEXTURE_2D, ids[fi]);
@@ -923,6 +975,14 @@ public final class OjbsWorld {
                 }
             }
         }
+    }
+
+    private static boolean isFinite(double value) {
+        return !Double.isNaN(value) && !Double.isInfinite(value);
+    }
+
+    private static boolean isFinite(float value) {
+        return !Float.isNaN(value) && !Float.isInfinite(value);
     }
 
     /**
@@ -947,10 +1007,21 @@ public final class OjbsWorld {
             return 0;
         }
         int fi = frameIndex(texSlot);
-        if (fi < 0 || fi >= ids.length) {
+        if (fi < 0 || fi >= ids.length || ids[fi] <= 0) {
+            return 0;
+        }
+        float anchor = modelAnchorY[slot];
+        if (!isSaneModelOffset(anchor)) {
             return 0;
         }
         int draw = Math.min(quads, budget);
+        // Fail closed before any vertex is emitted: one non-finite or oversized corner drops
+        // the whole model (a bogus quad rasterizes as a screen-filling polygon).
+        for (int i = 0; i < draw * 12; i++) {
+            if (!isSaneModelOffset(positions[i])) {
+                return 0;
+            }
+        }
         GL11.glEnable(GL11.GL_TEXTURE_2D);
         GL11.glDisable(GL11.GL_CULL_FACE);
         GL11.glEnable(GL11.GL_BLEND);
@@ -959,7 +1030,7 @@ public final class OjbsWorld {
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, ids[fi]);
         GL11.glPushMatrix();
         try {
-            GL11.glTranslatef((float) px, (float) (py + modelAnchorY[slot]), (float) pz);
+            GL11.glTranslatef((float) px, (float) (py + anchor), (float) pz);
             GL11.glRotatef(-yawDeg, 0.0f, 1.0f, 0.0f);
             GL11.glBegin(GL11.GL_QUADS);
             for (int q = 0; q < draw; q++) {
