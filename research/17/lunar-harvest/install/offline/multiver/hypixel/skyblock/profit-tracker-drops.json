@@ -1,0 +1,1208 @@
+{
+  "slayer": {
+    "subActivities": {
+      "revenant": {
+        "items": [
+          "REVENANT_FLESH",
+          "FOUL_FLESH",
+          "UNDEAD_CATALYST",
+          "REVENANT_CATALYST",
+          "RUNE;ZOMBIE_SLAYER;1",
+          "ENCHANTMENT_SMITE_6",
+          "BEHEADED_HORROR",
+          "RUNE;SNAKE;1",
+          "FESTERING_MAGGOT",
+          "SCYTHE_BLADE",
+          "REVENANT_VISCERA",
+          "SHARD_OF_THE_SHREDDED",
+          "SEVERED_HAND",
+          "WARDEN_HEART",
+          "DYE_MATCHA",
+          "REVENANT_FRAGMENT",
+          "SHARD_REVENANT",
+          "SHARD_PARAGON",
+          "ROTTEN_FLESH",
+          "ENCHANTED_ROTTEN_FLESH",
+          "GOLD_INGOT",
+          "ENCHANTED_GOLD",
+          "GHOUL;EPIC",
+          "GHOUL;LEGENDARY",
+          "GOLDEN_POWDER"
+        ]
+      },
+      "tarantula": {
+        "items": [
+          "TARANTULA_WEB",
+          "TOXIC_ARROW_POISON",
+          "SPIDER_CATALYST",
+          "RUNE;BITE;1",
+          "TARANTULA_CATALYST",
+          "ENCHANTMENT_BANE_OF_ARTHROPODS_6",
+          "FLY_SWATTER",
+          "TARANTULA_TALISMAN",
+          "RUNE;DARKNESS_WITHIN;1",
+          "VIAL_OF_VENOM",
+          "DIGESTED_MOSQUITO",
+          "SHRIVELED_WASP",
+          "ENSNARED_SNAIL",
+          "PRIMORDIAL_EYE",
+          "TARANTULA_SILK",
+          "DYE_BRICK_RED",
+          "TARANTULA_FRAGMENT",
+          "SHARD_PRIMORDIAL",
+          "SHARD_PARAGON",
+          "STRING",
+          "SPIDER_EYE",
+          "ENCHANTED_STRING",
+          "ENCHANTED_SPIDER_EYE"
+        ]
+      },
+      "sven": {
+        "items": [
+          "WOLF_TOOTH",
+          "HAMSTER_WHEEL",
+          "RUNE;SPIRIT;1",
+          "FURBALL",
+          "ENCHANTMENT_CRITICAL_6",
+          "RED_CLAW_EGG",
+          "RUNE;COUTURE;1",
+          "GRIZZLY_BAIT",
+          "OVERFLUX_CAPACITOR",
+          "ENCHANTMENT_BUTCHER_6",
+          "BOWL_OF_FRESH_AIR",
+          "EVER_REGENERATING_HEART",
+          "GOLDEN_TOOTH",
+          "NATURE_SPIRIT",
+          "PLASMA_NUCLEUS",
+          "POINTY_EYE",
+          "SLAYENT_RING",
+          "SOUL_OF_THE_OMEGA",
+          "DYE_CELESTE",
+          "SVEN_FRAGMENT",
+          "SHARD_PACKMASTER",
+          "SHARD_PARAGON",
+          "BONE",
+          "ENCHANTED_BONE",
+          "WOLF_TALISMAN",
+          "WEAK_WOLF_CATALYST",
+          "HOUND;EPIC",
+          "HOUND;LEGENDARY"
+        ]
+      },
+      "voidgloom": {
+        "items": [
+          "NULL_SPHERE",
+          "TWILIGHT_ARROW_POISON",
+          "SUMMONING_EYE",
+          "RUNE;ENDERSNAKE;1",
+          "ENCHANTMENT_MANA_STEAL_1",
+          "TRANSMISSION_TUNER",
+          "NULL_ATOM",
+          "HAZMAT_ENDERMAN",
+          "POCKET_ESPRESSO_MACHINE",
+          "ENCHANTMENT_SMARTY_PANTS_1",
+          "RUNE;DRAGON;1",
+          "HANDY_BLOOD_CHALICE",
+          "SINFUL_DICE",
+          "EXCEEDINGLY_RARE_ENDER_ARTIFACT_UPGRADER",
+          "ETHERWARP_MERGER",
+          "PET_SKIN_ENDERMAN_SLAYER",
+          "RUNE;ENCHANT;1",
+          "ENDSTONE_IDOL",
+          "JUDGEMENT_CORE",
+          "DYE_BYZANTIUM",
+          "VOIDGLOOM_FRAGMENT",
+          "SHARD_PARAGON",
+          "ENDER_PEARL",
+          "ENCHANTED_ENDER_PEARL",
+          "ENDERMAN_CORTEX_REWRITER",
+          "ENDER_NECKLACE"
+        ]
+      },
+      "inferno": {
+        "items": [
+          "DERELICT_ASHE",
+          "SHARD_BURNINGSOUL",
+          "ENCHANTED_BLAZE_POWDER",
+          "ARROW_BUNDLE_MAGMA",
+          "RUNE;LAVATEARS;1",
+          "MANA_DISINTEGRATOR",
+          "SCORCHED_BOOKS",
+          "CRUDE_GABAGOOL_DISTILLATE",
+          "KELVIN_INVERTER",
+          "SCORCHED_POWER_CRYSTAL",
+          "ARCHFIEND_DICE",
+          "ENCHANTMENT_SMOLDERING_6",
+          "FINE_OPAL_GEM",
+          "ENCHANTMENT_ULTIMATE_REITERATE_1",
+          "RUNE;FIERY_BURST;1",
+          "HIGH_CLASS_ARCHFIEND_DICE",
+          "SUBZERO_INVERTER",
+          "WILSON_ENGINEERING_PLANS",
+          "DYE_FLAME",
+          "INFERNO_FRAGMENT",
+          "SHARD_PARAGON",
+          "BLAZE_ROD",
+          "ENCHANTED_BLAZE_ROD",
+          "BLAZE_ASHES",
+          "MUTATED_BLAZE_ASHES",
+          "MILLENIA_OLD_BLAZE_ASHES",
+          "BEZOS",
+          "RAMPART_BOOTS",
+          "NETHERRACK_LOOKING_SUNSHADE"
+        ]
+      },
+      "riftstalker": {
+        "items": [
+          "COVEN_SEAL",
+          "ENCHANTED_BOOK_BUNDLE_QUANTUM",
+          "RUNE;SOULTWIST;1",
+          "BUBBA_BLISTER",
+          "CHOCOLATE_CHIP",
+          "GUARDIAN_LUCKY_BLOCK",
+          "MCGRUBBER_BURGER",
+          "UNFANGED_VAMPIRE_PART",
+          "ENCHANTED_BOOK_BUNDLE_THE_ONE",
+          "DYE_SANGRIA"
+        ]
+      }
+    }
+  },
+  "dungeons": {
+    "sets": {
+      "inRun": [
+        "DYE_SECRET",
+        "DYE_BONE"
+      ],
+      "giants": [
+        "GIANT_FRAGMENT_*"
+      ]
+    },
+    "subActivities": {
+      "f1": {
+        "sets": [
+          "inRun"
+        ]
+      },
+      "f2": {
+        "sets": [
+          "inRun"
+        ]
+      },
+      "f3": {
+        "sets": [
+          "inRun"
+        ]
+      },
+      "f4": {
+        "sets": [
+          "inRun"
+        ]
+      },
+      "f5": {
+        "sets": [
+          "inRun"
+        ]
+      },
+      "f6": {
+        "sets": [
+          "inRun"
+        ]
+      },
+      "f7": {
+        "sets": [
+          "inRun",
+          "giants"
+        ]
+      },
+      "m1": {
+        "sets": [
+          "inRun"
+        ]
+      },
+      "m2": {
+        "sets": [
+          "inRun"
+        ]
+      },
+      "m3": {
+        "sets": [
+          "inRun"
+        ]
+      },
+      "m4": {
+        "sets": [
+          "inRun"
+        ]
+      },
+      "m5": {
+        "sets": [
+          "inRun"
+        ]
+      },
+      "m6": {
+        "sets": [
+          "inRun"
+        ]
+      },
+      "m7": {
+        "sets": [
+          "inRun",
+          "giants"
+        ]
+      }
+    }
+  },
+  "farming": {
+    "items": [
+      "OVERCLOCKER_3000",
+      "RAREFINDER_GARDEN_CHIP",
+      "VERMIN_VAPORIZER_GARDEN_CHIP",
+      "DYE_WILD_STRAWBERRY",
+      "DYE_DUNG",
+      "RAY_OF_HELIOS",
+      "BEADY_EYES",
+      "CHIRPING_STEREO",
+      "LOCUST_LARVA",
+      "WRIGGLING_LARVA",
+      "CLIPPED_WINGS",
+      "BOOKWORM_BOOK",
+      "ATMOSPHERIC_FILTER",
+      "FIRE_IN_A_BOTTLE",
+      "MANTID_CLAW",
+      "SQUEAKY_TOY",
+      "SQUEAKY_MOUSEMAT",
+      "RAT;LEGENDARY",
+      "SLUG;EPIC",
+      "SLUG;LEGENDARY",
+      "ENCHANTMENT_PESTERMINATOR_1",
+      "ENCHANTMENT_ULTIMATE_SUNSET_1",
+      "VINYL_*",
+      "COMPOST",
+      "HONEY_JAR",
+      "DUNG",
+      "PLANT_MATTER",
+      "CHEESE_FUEL",
+      "JELLY",
+      "MOONDEW",
+      "WHEAT",
+      "ENCHANTED_WHEAT",
+      "HAY_BLOCK",
+      "ENCHANTED_HAY_BALE",
+      "SEEDS",
+      "ENCHANTED_SEEDS",
+      "BOX_OF_SEEDS",
+      "CROPIE",
+      "CORNUCOPIA",
+      "CARROT_ITEM",
+      "ENCHANTED_CARROT",
+      "ENCHANTED_GOLDEN_CARROT",
+      "CARROT_ZEST",
+      "POTATO_ITEM",
+      "ENCHANTED_POTATO",
+      "ENCHANTED_BAKED_POTATO",
+      "DEEPFRIES",
+      "PUMPKIN",
+      "ENCHANTED_PUMPKIN",
+      "POLISHED_PUMPKIN",
+      "SQUASH",
+      "AGGOURDIAN",
+      "MELON",
+      "ENCHANTED_MELON",
+      "ENCHANTED_MELON_BLOCK",
+      "MELON_JUICE",
+      "INK_SACK:3",
+      "ENCHANTED_COCOA",
+      "ENCHANTED_COOKIE",
+      "DESIGNER_COFFEE_BEANS",
+      "SUGAR_CANE",
+      "ENCHANTED_SUGAR",
+      "ENCHANTED_SUGAR_CANE",
+      "FERMENTO",
+      "CANE_KNOT",
+      "CACTUS",
+      "ENCHANTED_CACTUS_GREEN",
+      "ENCHANTED_CACTUS",
+      "CACTUS_FLOWER",
+      "NETHER_STALK",
+      "ENCHANTED_NETHER_STALK",
+      "MUTANT_NETHER_STALK",
+      "WARTY",
+      "BOTROOT",
+      "RED_MUSHROOM",
+      "BROWN_MUSHROOM",
+      "ENCHANTED_RED_MUSHROOM",
+      "ENCHANTED_BROWN_MUSHROOM",
+      "ENCHANTED_HUGE_MUSHROOM_1",
+      "ENCHANTED_HUGE_MUSHROOM_2",
+      "BURROWING_SPORES",
+      "FEASTFUNGUS",
+      "DOUBLE_PLANT",
+      "ENCHANTED_SUNFLOWER",
+      "COMPACTED_SUNFLOWER",
+      "HELIANTHUS",
+      "SALTED_SUNFLOWER_SEEDS",
+      "MOONFLOWER",
+      "ENCHANTED_MOONFLOWER",
+      "COMPACTED_MOONFLOWER",
+      "CRYSTALIZED_MOONLIGHT",
+      "WILD_ROSE",
+      "ENCHANTED_WILD_ROSE",
+      "COMPACTED_WILD_ROSE",
+      "FLORAL_GELATIN"
+    ]
+  },
+  "mining": {
+    "sets": {
+      "everywhere": [
+        "ROUGH_*_GEM",
+        "FLAWED_*_GEM",
+        "FINE_*_GEM",
+        "FLAWLESS_*_GEM",
+        "HARD_STONE",
+        "ENCHANTED_HARD_STONE",
+        "CONCENTRATED_STONE"
+      ],
+      "ores": [
+        "COBBLESTONE",
+        "ENCHANTED_COBBLESTONE",
+        "COAL",
+        "ENCHANTED_COAL",
+        "ENCHANTED_COAL_BLOCK",
+        "IRON_INGOT",
+        "ENCHANTED_IRON",
+        "ENCHANTED_IRON_BLOCK",
+        "GOLD_INGOT",
+        "ENCHANTED_GOLD",
+        "ENCHANTED_GOLD_BLOCK",
+        "REDSTONE",
+        "ENCHANTED_REDSTONE",
+        "ENCHANTED_REDSTONE_BLOCK",
+        "INK_SACK:4",
+        "ENCHANTED_LAPIS_LAZULI",
+        "ENCHANTED_LAPIS_LAZULI_BLOCK",
+        "EMERALD",
+        "ENCHANTED_EMERALD",
+        "ENCHANTED_EMERALD_BLOCK",
+        "DIAMOND",
+        "ENCHANTED_DIAMOND",
+        "ENCHANTED_DIAMOND_BLOCK",
+        "MITHRIL_ORE",
+        "ENCHANTED_MITHRIL",
+        "TREASURITE"
+      ],
+      "tunnelOres": [
+        "GLACITE",
+        "ENCHANTED_GLACITE",
+        "UMBER",
+        "ENCHANTED_UMBER",
+        "TUNGSTEN",
+        "ENCHANTED_TUNGSTEN"
+      ]
+    },
+    "subActivities": {
+      "dwarven_mines": {
+        "sets": [
+          "everywhere",
+          "ores",
+          "tunnelOres"
+        ],
+        "items": [
+          "TITANIUM_ORE",
+          "ENCHANTED_TITANIUM",
+          "STARFALL",
+          "SORROW",
+          "PLASMA",
+          "VOLTA",
+          "REFINED_MINERAL",
+          "GLOSSY_GEMSTONE"
+        ]
+      },
+      "crystal_hollows": {
+        "sets": [
+          "everywhere",
+          "ores"
+        ],
+        "items": [
+          "CONTROL_SWITCH",
+          "ELECTRON_TRANSMITTER",
+          "FTX_3070",
+          "ROBOTRON_REFLECTOR",
+          "SUPERLITE_MOTOR",
+          "SYNTHETIC_HEART",
+          "GOBLIN_EGG*",
+          "SLUDGE_JUICE",
+          "YOGGIE",
+          "OIL_BARREL",
+          "PICKONIMBUS",
+          "PREHISTORIC_EGG",
+          "WISHING_COMPASS",
+          "ASCENSION_ROPE",
+          "JUNGLE_HEART",
+          "JADERALD",
+          "GEMSTONE_MIXTURE",
+          "DIVAN_FRAGMENT",
+          "DIVAN_ALLOY",
+          "PET_ITEM_QUICK_CLAW",
+          "BOB_OMB",
+          "PRECURSOR_APPARATUS",
+          "JUNGLE_KEY",
+          "CORLEONITE"
+        ]
+      },
+      "glacite_mineshafts": {
+        "sets": [
+          "everywhere",
+          "tunnelOres"
+        ],
+        "items": [
+          "RUBY_CRYSTAL",
+          "AMBER_CRYSTAL",
+          "SAPPHIRE_CRYSTAL",
+          "JADE_CRYSTAL",
+          "AMETHYST_CRYSTAL",
+          "TOPAZ_CRYSTAL",
+          "ONYX_CRYSTAL",
+          "AQUAMARINE_CRYSTAL",
+          "CITRINE_CRYSTAL",
+          "PERIDOT_CRYSTAL",
+          "OPAL_CRYSTAL",
+          "JASPER_CRYSTAL",
+          "REFINED_UMBER",
+          "REFINED_TUNGSTEN",
+          "GLACITE_AMALGAMATION",
+          "BEJEWELED_HANDLE",
+          "GLACITE_JEWEL",
+          "SUSPICIOUS_SCRAP",
+          "FROZEN_SCUTE",
+          "CAGED_WISP",
+          "MITHRIL_PLATE",
+          "TUNGSTEN_PLATE",
+          "UMBER_PLATE",
+          "DWARVEN_OS_METALLIC_MINIS",
+          "DYE_FROSTBITTEN",
+          "TUNGSTEN_KEY",
+          "UMBER_KEY",
+          "SKELETON_KEY",
+          "GOBLIN_EGG*"
+        ]
+      }
+    }
+  },
+  "foraging": {
+    "sets": {
+      "anyTree": [
+        "STRETCHING_STICKS",
+        "DEEP_ROOT",
+        "ENCHANTMENT_ULTIMATE_FIRST_IMPRESSION_1",
+        "ENCHANTMENT_ULTIMATE_MISSILE_1",
+        "ENCHANTMENT_KARMA_1",
+        "SWEEP_BOOSTER",
+        "FORAGING_WISDOM_BOOSTER",
+        "SHARD_HUMMINGBIRD",
+        "SHARD_CHAMELEON",
+        "RUNE;AXE_FADING_WHITE;1",
+        "RUNE;AXE_FADING_GREEN;1",
+        "RUNE;AXE_FADING_BLUE;1",
+        "TREE_THE_FISH",
+        "PET_ITEM_FORAGING_SKILL_BOOST_EPIC",
+        "SIGNAL_ENHANCER",
+        "HONEYCOMB",
+        "ENCHANTED_HONEYCOMB",
+        "ENCHANTED_HONEYCOMB_BLOCK",
+        "PET_ITEM_FORAGING_SKILL_BOOST_RARE",
+        "SHARD_PHANPYRE",
+        "SHARD_PHANFLARE",
+        "SHARD_DREADWING"
+      ]
+    },
+    "subActivities": {
+      "galatea": {
+        "sets": [
+          "anyTree"
+        ],
+        "items": [
+          "FIG_LOG",
+          "ENCHANTED_FIG_LOG",
+          "FIGSTONE",
+          "TENDER_WOOD",
+          "ENCHANTED_TENDER_WOOD",
+          "SHARD_HEWVER",
+          "SHARD_HONEYHOG",
+          "MANGROVE_LOG",
+          "ENCHANTED_MANGROVE_LOG",
+          "MANGCORE",
+          "VINESAP",
+          "ENCHANTED_VINESAP",
+          "SHARD_MURKBAT",
+          "SHARD_STAG_BEETLE",
+          "SHARD_WOODLOUSE"
+        ]
+      },
+      "torrhus_canyon": {
+        "sets": [
+          "anyTree"
+        ],
+        "items": [
+          "HELIX_LOG",
+          "ENCHANTED_HELIX_LOG",
+          "HELIXIS",
+          "RUBY_VEILSHROOM",
+          "ENCHANTED_RUBY_VEILSHROOM",
+          "VEILSHROOM_BUNCH",
+          "SHARD_GROUNDHOG",
+          "SHARD_FIREFOX",
+          "SHARD_DRYBARK",
+          "BOTTLED_MISCHIEF",
+          "SHARD_PUCK",
+          "SHARD_GRIZZLY_BEAR",
+          "SHARD_HIVETHIEF",
+          "SHARD_PARCHED",
+          "SHARD_POLLENDART"
+        ]
+      },
+      "park": {
+        "sets": [
+          "anyTree"
+        ],
+        "items": [
+          "LOG",
+          "LOG:1",
+          "LOG:2",
+          "LOG:3",
+          "LOG_2",
+          "LOG_2:1",
+          "ENCHANTED_OAK_LOG",
+          "ENCHANTED_SPRUCE_LOG",
+          "ENCHANTED_BIRCH_LOG",
+          "ENCHANTED_JUNGLE_LOG",
+          "ENCHANTED_ACACIA_LOG",
+          "ENCHANTED_DARK_OAK_LOG",
+          "SAPLING",
+          "SAPLING:1",
+          "SAPLING:2",
+          "SAPLING:3",
+          "SAPLING:4",
+          "SAPLING:5",
+          "APPLE"
+        ]
+      }
+    }
+  },
+  "fishing": {
+    "sets": {
+      "anyWater": [
+        "GRAND_EXP_BOTTLE",
+        "TITANIC_EXP_BOTTLE",
+        "BOBBIN_SCRIPTURES",
+        "DYE_AQUAMARINE",
+        "SULPHUR_ORE",
+        "CORRUPTED_FRAGMENT",
+        "DYE_TREASURE",
+        "SHARD_SHINYFISH",
+        "OLD_LEATHER_BOOT",
+        "MOBY_DUCK",
+        "BUSTED_BELT_BUCKLE",
+        "RUSTY_COIN",
+        "CAN_OF_WORMS"
+      ],
+      "frogs": [
+        "COMMON_FROG_BRONZE",
+        "COMMON_FROG_SILVER",
+        "COMMON_FROG_GOLD",
+        "COMMON_FROG_DIAMOND",
+        "LEAP_FROG_BRONZE",
+        "LEAP_FROG_SILVER",
+        "LEAP_FROG_GOLD",
+        "LEAP_FROG_DIAMOND",
+        "EXPLODING_FROG_BRONZE",
+        "EXPLODING_FROG_SILVER",
+        "EXPLODING_FROG_GOLD",
+        "EXPLODING_FROG_DIAMOND",
+        "REALITY_HOPPER_BRONZE",
+        "REALITY_HOPPER_SILVER",
+        "REALITY_HOPPER_GOLD",
+        "REALITY_HOPPER_DIAMOND",
+        "WETLANDS_FROG_BRONZE",
+        "WETLANDS_FROG_SILVER",
+        "WETLANDS_FROG_GOLD",
+        "WETLANDS_FROG_DIAMOND",
+        "SEA_FROG_BRONZE",
+        "SEA_FROG_SILVER",
+        "SEA_FROG_GOLD",
+        "SEA_FROG_DIAMOND",
+        "BULLFROG_BRONZE",
+        "BULLFROG_SILVER",
+        "BULLFROG_GOLD",
+        "BULLFROG_DIAMOND",
+        "BLESSED_FROG_BRONZE",
+        "BLESSED_FROG_SILVER",
+        "BLESSED_FROG_GOLD",
+        "BLESSED_FROG_DIAMOND",
+        "TREE_FROG_BRONZE",
+        "TREE_FROG_SILVER",
+        "TREE_FROG_GOLD",
+        "TREE_FROG_DIAMOND",
+        "CAVE_FROG_BRONZE",
+        "CAVE_FROG_SILVER",
+        "CAVE_FROG_GOLD",
+        "CAVE_FROG_DIAMOND",
+        "HIGHLANDS_FROG_BRONZE",
+        "HIGHLANDS_FROG_SILVER",
+        "HIGHLANDS_FROG_GOLD",
+        "HIGHLANDS_FROG_DIAMOND",
+        "PUDDLE_JUMPER_BRONZE",
+        "PUDDLE_JUMPER_SILVER",
+        "PUDDLE_JUMPER_GOLD",
+        "PUDDLE_JUMPER_DIAMOND"
+      ],
+      "trophyFish": [
+        "BLOBFISH_DIAMOND",
+        "BLOBFISH_GOLD",
+        "BLOBFISH_SILVER",
+        "BLOBFISH_BRONZE",
+        "FLYFISH_DIAMOND",
+        "FLYFISH_GOLD",
+        "FLYFISH_SILVER",
+        "FLYFISH_BRONZE",
+        "GOLDEN_FISH_DIAMOND",
+        "GOLDEN_FISH_GOLD",
+        "GOLDEN_FISH_SILVER",
+        "GOLDEN_FISH_BRONZE",
+        "GUSHER_DIAMOND",
+        "GUSHER_GOLD",
+        "GUSHER_SILVER",
+        "GUSHER_BRONZE",
+        "KARATE_FISH_DIAMOND",
+        "KARATE_FISH_GOLD",
+        "KARATE_FISH_SILVER",
+        "KARATE_FISH_BRONZE",
+        "LAVA_HORSE_DIAMOND",
+        "LAVA_HORSE_GOLD",
+        "LAVA_HORSE_SILVER",
+        "LAVA_HORSE_BRONZE",
+        "MANA_RAY_DIAMOND",
+        "MANA_RAY_GOLD",
+        "MANA_RAY_SILVER",
+        "MANA_RAY_BRONZE",
+        "MOLDFIN_DIAMOND",
+        "MOLDFIN_GOLD",
+        "MOLDFIN_SILVER",
+        "MOLDFIN_BRONZE",
+        "SKELETON_FISH_DIAMOND",
+        "SKELETON_FISH_GOLD",
+        "SKELETON_FISH_SILVER",
+        "SKELETON_FISH_BRONZE",
+        "SLUGFISH_DIAMOND",
+        "SLUGFISH_GOLD",
+        "SLUGFISH_SILVER",
+        "SLUGFISH_BRONZE",
+        "SOUL_FISH_DIAMOND",
+        "SOUL_FISH_GOLD",
+        "SOUL_FISH_SILVER",
+        "SOUL_FISH_BRONZE",
+        "STEAMING_HOT_FLOUNDER_DIAMOND",
+        "STEAMING_HOT_FLOUNDER_GOLD",
+        "STEAMING_HOT_FLOUNDER_SILVER",
+        "STEAMING_HOT_FLOUNDER_BRONZE",
+        "SULPHUR_SKITTER_DIAMOND",
+        "SULPHUR_SKITTER_GOLD",
+        "SULPHUR_SKITTER_SILVER",
+        "SULPHUR_SKITTER_BRONZE",
+        "VANILLE_DIAMOND",
+        "VANILLE_GOLD",
+        "VANILLE_SILVER",
+        "VANILLE_BRONZE",
+        "VOLCANIC_STONEFISH_DIAMOND",
+        "VOLCANIC_STONEFISH_GOLD",
+        "VOLCANIC_STONEFISH_SILVER",
+        "VOLCANIC_STONEFISH_BRONZE",
+        "OBFUSCATED_FISH_1_DIAMOND",
+        "OBFUSCATED_FISH_1_GOLD",
+        "OBFUSCATED_FISH_1_SILVER",
+        "OBFUSCATED_FISH_1_BRONZE",
+        "OBFUSCATED_FISH_2_DIAMOND",
+        "OBFUSCATED_FISH_2_GOLD",
+        "OBFUSCATED_FISH_2_SILVER",
+        "OBFUSCATED_FISH_2_BRONZE",
+        "OBFUSCATED_FISH_3_DIAMOND",
+        "OBFUSCATED_FISH_3_GOLD",
+        "OBFUSCATED_FISH_3_SILVER",
+        "OBFUSCATED_FISH_3_BRONZE"
+      ],
+      "spookyFestival": [
+        "GREEN_CANDY",
+        "PURPLE_CANDY",
+        "LUCKY_HOOF",
+        "WEREWOLF_SKIN",
+        "DEEP_SEA_ORB",
+        "PHANTOM_ROD",
+        "PHANTOM_HOOK",
+        "SOUL_FRAGMENT",
+        "PET_ITEM_VAMPIRE_FANG",
+        "PUMPKIN",
+        "ENCHANTED_PUMPKIN",
+        "POLISHED_PUMPKIN",
+        "DYE_MIDNIGHT",
+        "SHREDDED_LINE"
+      ],
+      "sharkFestival": [
+        "SHARK_FIN",
+        "NURSE_SHARK_TOOTH",
+        "BLUE_SHARK_TOOTH",
+        "TIGER_SHARK_TOOTH",
+        "MEGALODON;EPIC",
+        "MEGALODON;LEGENDARY",
+        "GREAT_WHITE_SHARK_TOOTH",
+        "CARNIVAL_TICKET"
+      ]
+    },
+    "subActivities": {
+      "water": {
+        "sets": [
+          "anyWater",
+          "frogs",
+          "trophyFish"
+        ],
+        "items": [
+          "FAIRY_HELMET",
+          "FAIRY_CHESTPLATE",
+          "FAIRY_LEGGINGS",
+          "FAIRY_BOOTS",
+          "CLAY_BALL",
+          "PRISMARINE_CRYSTALS",
+          "PRISMARINE_SHARD",
+          "ENCHANTED_PUFFERFISH",
+          "RAW_FISH",
+          "RAW_FISH:1",
+          "RAW_FISH:2",
+          "RAW_FISH:3",
+          "ENCHANTED_RAW_FISH",
+          "ENCHANTED_RAW_SALMON",
+          "ENCHANTED_CLOWNFISH",
+          "ENCHANTED_WET_SPONGE",
+          "ENCHANTED_SPONGE",
+          "WATER_ORB",
+          "SEA_LANTERN",
+          "GOLDEN_APPLE",
+          "GOLD_RECORD",
+          "GREEN_RECORD",
+          "RECORD_10",
+          "RECORD_11",
+          "RECORD_12",
+          "RECORD_3",
+          "RECORD_9",
+          "RECORD_8",
+          "RECORD_7",
+          "RECORD_6",
+          "RECORD_5",
+          "RECORD_4",
+          "SPONGE",
+          "GOLDEN_APPLE:1",
+          "ENCHANTED_DIAMOND",
+          "ENCHANTED_GOLD",
+          "ENCHANTED_IRON",
+          "ENCHANTED_CLAY_BALL",
+          "GUARDIAN;LEGENDARY",
+          "GUARDIAN;EPIC",
+          "GUARDIAN;RARE",
+          "GUARDIAN;UNCOMMON",
+          "GUARDIAN;COMMON",
+          "RUNE;MUSIC;1",
+          "INK_SACK",
+          "ENCHANTED_INK_SACK",
+          "WATER_LILY",
+          "RED_MUSHROOM",
+          "AGARIMOO_TONGUE",
+          "ROTTEN_FLESH",
+          "SQUID_BOOTS",
+          "PET_ITEM_FISHING_SKILL_BOOST_UNCOMMON",
+          "PET_ITEM_FISHING_SKILL_BOOST_RARE",
+          "PET_ITEM_FISHING_SKILL_BOOST_EPIC",
+          "BONE",
+          "ENCHANTED_BONE",
+          "RABBIT",
+          "RABBIT_HIDE",
+          "RABBIT_FOOT",
+          "ENCHANTED_RABBIT",
+          "MUTTON",
+          "WOOL",
+          "ENCHANTED_MUTTON",
+          "ENCHANTED_COOKED_MUTTON",
+          "ENCHANTED_FEATHER",
+          "ENCHANTED_ROTTEN_FLESH",
+          "ENCHANTMENT_MAGNET_6",
+          "ENCHANTMENT_FRAIL_6",
+          "ENCHANTED_CARROT",
+          "ENCHANTED_RABBIT_FOOT",
+          "RABBIT_HAT",
+          "ENCHANTMENT_CASTER_6",
+          "PET_ITEM_LUCKY_CLOVER_DROP",
+          "ENCHANTMENT_SPIKED_HOOK_6",
+          "ENCHANTED_PRISMARINE_SHARD",
+          "ENCHANTED_PRISMARINE_CRYSTALS",
+          "ENCHANTMENT_LURE_6",
+          "ENCHANTMENT_ANGLER_6",
+          "FISH_AFFINITY_TALISMAN",
+          "WATER_HYDRA_HEAD",
+          "ENCHANTMENT_LUCK_OF_THE_SEA_6",
+          "ENCHANTED_WATER_LILY",
+          "FLYING_FISH;RARE",
+          "FLYING_FISH;EPIC",
+          "FLYING_FISH;LEGENDARY",
+          "ENCHANTMENT_BLESSING_6",
+          "THE_SHREDDER",
+          "CHUM",
+          "SQUID;COMMON",
+          "SQUID;UNCOMMON",
+          "SQUID;RARE",
+          "SQUID;EPIC",
+          "SQUID;LEGENDARY",
+          "DYE_BONE",
+          "BOUNCY_BEACH_BALL",
+          "GIANT_BOUNCY_BEACH_BALL",
+          "SHARD_NIGHT_SQUID",
+          "SHARD_WATER_HYDRA",
+          "SHARD_CARROT_KING",
+          "SHARD_COD",
+          "SHARD_SALMON",
+          "FISH_THE_FISH",
+          "PLASMA",
+          "HALF_EATEN_MUSHROOM",
+          "BROKEN_RADAR",
+          "EDIBLE_SEAWEED",
+          "DARK_BAIT",
+          "BLUE_RING",
+          "ENCHANTED_CLAY_BLOCK",
+          "OCTOPUS_TENDRIL",
+          "ENCHANTED_JUNGLE_LOG",
+          "TROUBLED_BUBBLE",
+          "TIKI_MASK",
+          "MITHRIL_ORE",
+          "ENCHANTED_MITHRIL"
+        ]
+      },
+      "crimson_isle": {
+        "sets": [
+          "anyWater",
+          "frogs",
+          "trophyFish"
+        ],
+        "items": [
+          "MAGMA_FISH",
+          "MAGMA_CREAM",
+          "NETHERRACK",
+          "BLAZE_POWDER",
+          "COAL",
+          "ENCHANTED_MAGMA_CREAM",
+          "ENCHANTED_COAL",
+          "LAVA_SHELL",
+          "LUMP_OF_MAGMA",
+          "SLUG_BOOTS",
+          "MOOGMA_PELT",
+          "MOOGMA_LEGGINGS",
+          "CUP_OF_BLOOD",
+          "BLADE_OF_THE_VOLCANO",
+          "PITCHIN_KOI",
+          "PYROCLASTIC_SCALE",
+          "ENCHANTMENT_CHARM_1",
+          "FLAMING_HEART",
+          "FLAMING_CHESTPLATE",
+          "ORB_OF_ENERGY",
+          "STAFF_OF_THE_VOLCANO",
+          "HORN_OF_TAURUS",
+          "TAURUS_HELMET",
+          "THUNDER_SHARDS",
+          "ENCHANTMENT_ULTIMATE_FLASH_1",
+          "MAGMA_LORD_FRAGMENT",
+          "RADIOACTIVE_VIAL",
+          "ENCHANTED_GLOWSTONE_DUST",
+          "ENCHANTED_GLOWSTONE",
+          "SINGED_POWDER",
+          "ENCHANTMENT_FIRE_PROTECTION_6",
+          "ENCHANTED_BLAZE_ROD",
+          "SHARD_LAVA_FLAME",
+          "SHARD_MAGMA_SLUG",
+          "SHARD_LORD_JAWBUS",
+          "SHARD_FIRE_EEL",
+          "SHARD_LAVA_LEECH",
+          "SHARD_TAURUS",
+          "SHARD_THUNDER",
+          "SCORCHED_CRAB_STICK",
+          "SCUTTLER_SHELL",
+          "BRIMSTONE_HANDLE",
+          "BURNT_TEXTS",
+          "CHAIN_END_TIMES",
+          "SEVERED_PINCER",
+          "SEARED_ESCARGOT",
+          "ENCHANTMENT_MAGMARIZER_6",
+          "RAW_CHICKEN",
+          "FRIED_FEATHER",
+          "ENCHANTED_RAW_CHICKEN",
+          "DYE_CARMINE",
+          "SULPHUR",
+          "ENCHANTED_GUNPOWDER",
+          "WATER_LILY",
+          "INK_SACK",
+          "ENCHANTED_WATER_LILY",
+          "ENCHANTED_INK_SACK",
+          "SQUID_BOOTS",
+          "MAGMA_FISH_SILVER"
+        ]
+      },
+      "crystal_hollows": {
+        "sets": [
+          "anyWater",
+          "frogs",
+          "trophyFish"
+        ],
+        "items": [
+          "ROUGH_AMBER_GEM",
+          "HARD_STONE",
+          "WORM_MEMBRANE",
+          "ROUGH_SAPPHIRE_GEM",
+          "ETERNAL_FLAME_RING",
+          "ROUGH_TOPAZ_GEM",
+          "BLAZE_ROD",
+          "MAGMA_CORE",
+          "ROUGH_AMETHYST_GEM",
+          "FLAWED_AMETHYST_GEM",
+          "FLAWED_SAPPHIRE_GEM",
+          "ROUGH_JADE_GEM",
+          "FLAWED_JADE_GEM",
+          "ENCHANTMENT_PISCARY_6",
+          "DYE_CARMINE",
+          "BLAZEN_SPHERE",
+          "ENCHANTED_MITHRIL",
+          "MITHRIL_ORE",
+          "SHARD_SILENTDEPTH",
+          "SHARD_ABYSSAL_MINER",
+          "QUARTZ"
+        ]
+      },
+      "backwater_bayou": {
+        "sets": [
+          "anyWater",
+          "frogs",
+          "trophyFish"
+        ],
+        "items": [
+          "BRONZE_BOWL",
+          "OVERFLOWING_TRASH_CAN",
+          "HALF_EATEN_MUSHROOM",
+          "TORN_CLOTH",
+          "CALCIFIED_HEART",
+          "ENCHANTED_RAW_CHICKEN",
+          "RAW_CHICKEN",
+          "FRIED_FEATHER",
+          "SLIME_BALL",
+          "ENCHANTED_SLIME_BALL",
+          "ENCHANTED_SLIME_BLOCK",
+          "ENCHANTMENT_RESPITE_1",
+          "POISON_SAMPLE",
+          "ALLIGATOR_SKIN",
+          "BLUE_RING",
+          "OCTOPUS_TENDRIL",
+          "TIKI_MASK",
+          "TROUBLED_BUBBLE",
+          "ENCHANTED_JUNGLE_LOG",
+          "ENCHANTED_CLAY_BLOCK",
+          "TITANOBOA_SHED",
+          "SHARD_TITANOBOA",
+          "GOLD_INGOT",
+          "BROKEN_RADAR",
+          "EDIBLE_SEAWEED",
+          "SHARD_ALLIGATOR",
+          "CONDENSED_WATER_LILY",
+          "SNAKE_EYES",
+          "SHARD_DUMPSTER_DIVER",
+          "SHARD_BAYOU_SLUDGE",
+          "WATER_LILY",
+          "ENCHANTED_WATER_LILY",
+          "ENCHANTMENT_BLESSING_6"
+        ]
+      },
+      "moonglade_marsh": {
+        "sets": [
+          "anyWater",
+          "frogs",
+          "trophyFish"
+        ],
+        "items": [
+          "ENCHANTED_FIG_LOG",
+          "ENCHANTED_MANGROVE_LOG",
+          "ENCHANTED_SEA_LUMIES",
+          "FIG_LOG",
+          "FLEXBONE",
+          "GILL_MEMBRANE",
+          "MANGCORE",
+          "MANGROVE_LOG",
+          "MOUND_OF_SEAGRASS",
+          "PET_ITEM_FORAGING_SKILL_BOOST_EPIC",
+          "SEA_LUMIES",
+          "SWAMP_THE_FISH",
+          "VIBRANT_CORAL",
+          "WET_BOOK",
+          "WET_WATER",
+          "SHARD_EEL",
+          "SHARD_VERDANT",
+          "SHARD_AZURE",
+          "SHARD_SEA_ARCHER",
+          "SHARD_NESSIE",
+          "SHARD_PIRANHA",
+          "STURDY_BONE",
+          "SHARD_STRIDER_SURFER",
+          "DIVER_FRAGMENT",
+          "SHARD_ENT",
+          "SHARD_TADGANG",
+          "SHARD_SEA_EMPEROR",
+          "SHARD_WETWING"
+        ]
+      },
+      "lotus_atoll": {
+        "sets": [
+          "anyWater",
+          "frogs",
+          "trophyFish"
+        ],
+        "items": [
+          "LOTUS",
+          "LOTUS_SILVER",
+          "LOTUS_GOLD",
+          "PRINCE_CROWN_JEWEL",
+          "ENCHANTED_GOLD",
+          "ENCHANTED_GOLD_BLOCK",
+          "UNLUCKY_DOUBLOON",
+          "FROGCOIN",
+          "REVERSE_REFORGE_STONE_CORE"
+        ]
+      },
+      "torrhus_canyon": {
+        "sets": [
+          "anyWater",
+          "frogs",
+          "trophyFish"
+        ],
+        "items": [
+          "HELIX_LOG",
+          "ENCHANTED_HELIX_LOG",
+          "RUBY_VEILSHROOM",
+          "ENCHANTED_RUBY_VEILSHROOM",
+          "RUBBER_SNORKEL",
+          "HELIXIS",
+          "WATER_HYACINTH",
+          "SUBLIME_SILK",
+          "DISTANT_ECHO",
+          "ISOPOD_HUSK",
+          "SHARD_GIANT_WATER_BUG",
+          "SHARD_SEPIALOT",
+          "SHARD_GOLDOLOT",
+          "SHARD_STINGRAY",
+          "SHARD_SOLAR",
+          "SHARD_EMBER",
+          "SHARD_HAGGARD",
+          "SHARD_BRINELING",
+          "SHARD_TORRID",
+          "SHARD_SPRAWL",
+          "SHARD_SILKBREEZE",
+          "SHARD_GIANT_ISOPOD",
+          "SHARD_WATER_SNAKE",
+          "REINFORCED_NETTING",
+          "VEILSHROOM_BUNCH",
+          "MIRIA_COUPON",
+          "MIRIA_PRIZE",
+          "BONE",
+          "ENCHANTED_BONE",
+          "SEA_BRINE"
+        ]
+      },
+      "jerrys_workshop": {
+        "sets": [
+          "anyWater",
+          "frogs",
+          "trophyFish"
+        ],
+        "items": [
+          "ICE",
+          "SNOW_BALL",
+          "PACKED_ICE",
+          "ICE_HUNK",
+          "BLUE_ICE_HUNK",
+          "SNOWFLAKE_THE_FISH",
+          "ENCHANTED_ICE",
+          "ENCHANTED_PACKED_ICE",
+          "WHITE_GIFT",
+          "ICE_ROD",
+          "ICY_SINKER",
+          "SNOW_BLOCK",
+          "CARROT_ITEM",
+          "RED_GIFT",
+          "BABY_YETI;EPIC",
+          "BABY_YETI;LEGENDARY",
+          "YETI_ROD",
+          "HILT_OF_TRUE_ICE",
+          "WALNUT",
+          "GREEN_GIFT",
+          "ENCHANTMENT_PROSPERITY_1",
+          "DYE_ICEBERG",
+          "PARTY_GIFT",
+          "ESSENCE_ICE",
+          "ENCHANTED_SNOW_BLOCK",
+          "ENCHANTED_RAW_FISH"
+        ]
+      },
+      "spooky_festival": {
+        "everySubActivity": true,
+        "sets": [
+          "spookyFestival"
+        ],
+        "items": [
+          "HAY_BLOCK"
+        ]
+      },
+      "fishing_festival": {
+        "everySubActivity": true,
+        "sets": [
+          "sharkFestival"
+        ]
+      },
+      "trophy_fishing": {
+        "sets": [
+          "trophyFish"
+        ]
+      },
+      "frogging": {
+        "sets": [
+          "frogs"
+        ]
+      }
+    }
+  },
+  "ritual": {
+    "items": [
+      "GRIFFIN_FEATHER",
+      "MYTHOS_FRAGMENT",
+      "BRAIDED_GRIFFIN_FEATHER",
+      "MYTH_THE_FISH",
+      "ANCIENT_CLAW",
+      "ENCHANTED_ANCIENT_CLAW",
+      "ENCHANTED_GOLD",
+      "DYE_MYTHOLOGICAL",
+      "HILT_OF_REVELATIONS",
+      "CROCHET_TIGER_PLUSHIE",
+      "WASHED_UP_SOUVENIR",
+      "CRETAN_URN",
+      "ANTIQUE_REMEDIES",
+      "DWARF_TURTLE_SHELMET",
+      "DAEDALUS_STICK",
+      "MINOS_RELIC",
+      "BRAIN_FOOD",
+      "ENCHANTMENT_LOOTING_NEW_7",
+      "ENCHANTMENT_ULTIMATE_CHIMERA_1",
+      "CROWN_OF_GREED",
+      "SHIMMERING_WOOL",
+      "MANTI_CORE",
+      "FATEFUL_STINGER"
+    ]
+  }
+}

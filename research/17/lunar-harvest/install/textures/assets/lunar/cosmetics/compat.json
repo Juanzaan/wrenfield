@@ -1,0 +1,97 @@
+{
+	"slots": {
+		"head": { "description": "Top and sides of the head: hats, headbands, ears, horns, crowns" },
+		"halo": { "description": "Halos floating above the head" },
+		"eyes": { "description": "Glasses, goggles and visors" },
+		"face": { "description": "Mouth and nose: masks, beards, face bandannas" },
+		"neck": { "description": "Necklaces, chains and scarves" },
+		"chest": { "description": "Ties and bow ties" },
+		"body_upper": { "description": "Torso and arms: tops, hoodies, jackets" },
+		"body_lower": { "description": "Legs: trousers and leg pieces" },
+		"waist": { "description": "Belts and floaties" },
+		"feet": { "description": "Shoes" },
+		"wrist": { "description": "Wristwear" },
+		"back": { "description": "Backpacks and back-mounted items" },
+		"cloak": { "description": "Cloaks" },
+		"wings": { "description": "Wings" },
+		"shield": { "description": "Shields" },
+		"aura": { "description": "Auras" },
+		"companion": { "description": "Companions" },
+		"pet": { "description": "Shoulder pets, one per shoulder", "limit": 2 },
+		"held_sword_{material}": { "description": "Sword skins, one per item material" },
+		"held_pickaxe_{material}": { "description": "Pickaxe skins, one per item material" },
+		"held_axe_{material}": { "description": "Axe skins, one per item material" },
+		"held_shovel_{material}": { "description": "Shovel skins, one per item material" },
+		"held_hoe_{material}": { "description": "Hoe skins, one per item material" },
+		"held_hand_{material}": { "description": "Hand skins, one per item material" },
+		"gadget": { "description": "Gadgets, one per hand", "limit": 2 }
+	},
+	"default_slots": {
+		"hat": ["head"],
+		"bandanna": ["head"],
+		"glasses": ["eyes"],
+		"mask": ["face"],
+		"neckwear": ["neck"],
+		"bodywear": ["chest"],
+		"suits": ["body_upper", "body_lower"],
+		"belts": ["waist"],
+		"shoes": ["feet"],
+		"wristwear": ["wrist"],
+		"backpack": ["back"],
+		"cloak": ["cloak"],
+		"dragon_wings": ["wings"],
+		"shields": ["shield"],
+		"auras": ["aura"],
+		"companion": ["companion"],
+		"pet": ["pet"],
+		"sword": ["held_sword_{material}"],
+		"pickaxe": ["held_pickaxe_{material}"],
+		"axe": ["held_axe_{material}"],
+		"shovel": ["held_shovel_{material}"],
+		"hoe": ["held_hoe_{material}"],
+		"hand": ["held_hand_{material}"],
+		"gadget": ["gadget"]
+	},
+	"presets": [
+		{
+			"name": "suits_full_coverage",
+			"slots": ["head", "face", "chest", "body_upper", "body_lower", "feet"]
+		},
+		{
+			"name": "suits_boots",
+			"slots": ["body_upper", "body_lower", "feet"]
+		},
+		{
+			"name": "suits_top",
+			"slots": ["body_upper"]
+		},
+		{
+			"name": "suits_bottom",
+			"slots": ["body_lower"]
+		},
+		{
+			"name": "headwear_halo",
+			"slots": ["halo"]
+		},
+		{
+			"name": "headwear_eyes",
+			"slots": ["eyes"]
+		},
+		{
+			"name": "headwear_face",
+			"slots": ["face"]
+		},
+		{
+			"name": "headwear_head_eyes",
+			"slots": ["head", "eyes"]
+		},
+		{
+			"name": "headwear_head_face",
+			"slots": ["head", "face"]
+		},
+		{
+			"name": "headwear_full",
+			"slots": ["head", "eyes", "face"]
+		}
+	]
+}

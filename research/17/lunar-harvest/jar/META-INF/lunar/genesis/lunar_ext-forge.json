@@ -1,0 +1,10 @@
+{
+  "name": "lunar_ext-forge",
+  "id": "lunar-ext-forge",
+  "ichorStage": "PRE_INIT",
+  "genesis": true,
+  "versions": ["v1_7", "v1_8", "v1_12"],
+  "mixins": [
+    { "platform": "forge", "runtime": "MIXIN", "versions": { "min": "v1_7", "max": "v1_12" }, "config": "mixins.lunar_ext-forge_legacy_forge.json" }
+  ]
+}

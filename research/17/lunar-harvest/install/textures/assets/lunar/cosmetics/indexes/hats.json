@@ -1,0 +1,302 @@
+{
+	"panda": {},
+	"frog": {},
+	"pig": {},
+	"koala": {},
+	"lion": {},
+	"penguin": {},
+	"bandanna": {
+		"skinLayerFit": {
+			"translateY": 0.04,
+			"scale": 1.1
+		},
+		"heightOffsetRange": [-1.0, 0.5]
+	},
+	"fox": {},
+	"dog": {},
+	"bunnyears": {},
+	"mask": {
+		"heightOffsetRange": [-0.5, 0.0]
+	},
+	"dragon": {
+		"compat": "headwear_full"
+	},
+	"halloween_mask": {
+		"compat": "headwear_head_face"
+	},
+	"pumpkin": {},
+	"witch": {},
+	"devil_horns": {},
+	"black_devil_horns": {},
+	"spider": {},
+	"top_hat": {},
+	"knife": {},
+	"paperbag": {
+		"compat": "headwear_full"
+	},
+	"chef": {},
+	"legomaestro": {},
+	"enderman": {},
+	"cowboy": {},
+	"crown": {},
+	"wolf": {},
+	"sombrero": {},
+	"pilgrim": {},
+	"antlers": {},
+	"beard": {
+		"compat": "headwear_face"
+	},
+	"bee": {},
+	"elf": {},
+	"ghast": {},
+	"kitten": {},
+	"santa": {},
+	"chimney": {},
+	"xmaslights": {},
+	"nutcracker": {},
+	"top_hat_newyears": {},
+	"halo": {
+		"compat": "headwear_halo"
+	},
+	"cat_ears": {},
+	"gaming_headset": {},
+	"cat_ear_headset": {},
+	"heartband": {},
+	"cute_cat_ears": {},
+	"tophats": {},
+	"beard_stpatrick": {
+		"compat": "headwear_face"
+	},
+	"potofgold": {},
+	"cloverheadband": {},
+	"lunarbunnyears": {},
+	"bunnyhat": {},
+	"pirate": {},
+	"rose_crown": {},
+	"graduation": {},
+	"lunarcrown": {},
+	"astronauthelmet": {
+		"compat": "headwear_full"
+	},
+	"browndogears": {},
+	"newdragon": {
+		"compat": "headwear_full"
+	},
+	"footballhelmet": {
+		"compat": "headwear_full"
+	},
+	"mushroom": {},
+	"buckethat": {},
+	"4thofjulyheadband": {},
+	"axolotl_mask": {
+		"compat": "headwear_full"
+	},
+	"axolotl_hat": {},
+	"lion_mask": {
+		"compat": "headwear_full"
+	},
+	"pinkrosecrown": {},
+	"cowboyhat": {},
+	"pirate_hat": {},
+	"strawhat": {},
+	"lunarbunnyears_pink": {},
+	"boomerfrog": {},
+	"facebandanna": {
+		"compat": "headwear_face"
+	},
+	"ramhorns": {},
+	"cleaver": {},
+	"bolts": {},
+	"arrowinhead": {},
+	"gasmask": {
+		"compat": "headwear_full"
+	},
+	"jasonmask": {
+		"compat": "headwear_full"
+	},
+	"curvedhorns": {},
+	"fronthorns": {},
+	"pumpkin_creeper": {
+		"compat": "headwear_full"
+	},
+	"pumpkin_smile": {
+		"compat": "headwear_full"
+	},
+	"pumpkin_happy": {
+		"compat": "headwear_full"
+	},
+	"pumpkin_sad": {
+		"compat": "headwear_full"
+	},
+	"pumpkin_evil": {
+		"compat": "headwear_full"
+	},
+	"turkeyheadband": {},
+	"turkeylegband": {},
+	"turkeyhat": {},
+	"batears": {},
+	"top_hat_gift": {},
+	"cowboyhat_xmas": {},
+	"presentwrapper": {},
+	"rudolph_nose": {},
+	"xmaslightsheadband": {},
+	"elfears": {},
+	"elfhat": {},
+	"champagneheadband": {},
+	"2022headband": {},
+	"2022crown": {},
+	"xoxoheadband": {},
+	"heartarrow": {},
+	"heartbow": {},
+	"cowboyhat_valentines": {},
+	"zyphhat": {},
+	"top_hat_clover": {},
+	"bunnymask": {
+		"compat": "headwear_full"
+	},
+	"bunnyears2022": {},
+	"strawhat2022": {},
+	"featherhat": {},
+	"snorkel": {
+		"compat": "headwear_head_eyes"
+	},
+	"sunglasses": {
+		"heightOffsetRange": [-0.75, 0.75]
+	},
+	"eyepatch": {
+		"heightOffsetRange": [-0.5, 0.75]
+	},
+	"snowgoggles": {
+		"compat": "headwear_head_eyes",
+		"heightOffsetRange": [-0.75, 0.75]
+	},
+	"heartglasses": {
+		"heightOffsetRange": [-0.75, 0.75]
+	},
+	"regularmagehat": {
+		"heightOffsetRange": [-0.5, 0.75]
+	},
+	"dealwithitglasses": {
+		"heightOffsetRange": [-0.75, 0.75]
+	},
+	"3dglasses": {
+		"heightOffsetRange": [-0.75, 0.75]
+	},
+	"piratehat2022": {
+		"showWithArmor": false
+	},
+	"forrestseal": {},
+	"romanhelmet": {
+		"showWithArmor": false
+	},
+	"vikinghelmet": {
+		"compat": "headwear_head_eyes"
+	},
+	"knighthelmet": {
+		"compat": "headwear_full"
+	},
+	"pixel_devil_horns": {},
+	"lunar_ears_pointy": {},
+	"square_ears": {},
+	"pixel_ram_horns": {},
+	"pixel_small_horns": {},
+	"school_brown_sunglasses": {
+		"heightOffsetRange": [-0.75, 0.75]
+	},
+	"samuraimask": {
+		"compat": "headwear_full"
+	},
+	"samuraihat": {},
+	"snapback": {},
+	"batglasses": {
+		"heightOffsetRange": [-0.75, 0.75]
+	},
+	"catglasses": {
+		"heightOffsetRange": [-0.75, 0.75]
+	},
+	"frankenstien": {
+		"heightOffsetRange": [-0.5, 0.75]
+	},
+	"poppingeye": {
+		"heightOffsetRange": [-0.5, 0.75]
+	},
+	"golemhat": {},
+	"blushisnowflakecrown": {
+		"skinLayerFit": {
+			"translateY": 0.06,
+			"scale": 1.15
+		}
+	},
+	"turkeylegglasses": {
+		"heightOffsetRange": [-0.75, 0.75]
+	},
+	"turkeyglasses": {
+		"heightOffsetRange": [-0.75, 0.75]
+	},
+	"beaniehat": {},
+	"christmastophat": {},
+	"xmasglass": {
+		"heightOffsetRange": [-0.75, 0.75]
+	},
+	"lunar_bucket_hat_v2": {},
+	"lunar_heart_crown": {},
+	"krtzyybeanie": {
+		"skinLayerFit": {
+			"translateY": 0.025,
+			"scale": 1.1
+		}
+	},
+	"leprechaun_hat": {},
+	"lunar_oni_mask": {
+		"compat": "headwear_full"
+	},
+	"lunar_kitsune_mask": {
+		"compat": "headwear_full"
+	},
+	"lunar_easter_bunny_ears": {},
+	"lunar_bunny_snout": {
+		"compat": "headwear_face"
+	},
+	"sunglasses_4thofjuly": {
+		"heightOffsetRange": [-0.75, 0.75]
+	},
+	"4thofjuly_tophat": {},
+	"4thofjuly_tophat_sparklers": {},
+	"divinghelmet": {
+		"compat": "headwear_full"
+	},
+	"sandbucket_hat": {
+		"skinLayerFit": {
+			"translateY": 0.025,
+			"scale": 1.1
+		}
+	},
+	"sandcastlehat": {
+		"skinLayerFit": {
+			"translateY": 0.025,
+			"scale": 1.1
+		}
+	},
+	"captainshat": {},
+	"tigerhat": {},
+	"showercap": {},
+	"elephant_hat": {},
+	"clown_mask": {
+		"compat": "headwear_full"
+	},
+	"gas_mask": {
+		"compat": "headwear_full"
+	},
+	"banana_hat": {},
+	"bear_ears": {},
+	"space_visor": {
+		"compat": "headwear_head_eyes",
+		"heightOffsetRange": [-0.5, 0.75]
+	},
+	"bear_ears_blue": {},
+	"bear_ears_black": {},
+	"sunglasses_green": {
+		"heightOffsetRange": [-0.75, 0.75]
+	},
+	"summer_straw_hat_dark": {}
+}

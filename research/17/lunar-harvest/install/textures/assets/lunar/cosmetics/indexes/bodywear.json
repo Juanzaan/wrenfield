@@ -1,0 +1,156 @@
+{
+	"tie": {
+		"showWithArmor": false
+	},
+	"bowtie": {
+		"showWithArmor": false
+	},
+	"backpack1": {},
+	"buckle_backpack": {},
+	"jetpack": {
+		"showWithArmor": false
+	},
+	"candycanebackpack": {},
+	"gingerbreadbackpack": {},
+	"candycanenecklace": {
+		"showWithArmor": false
+	},
+	"santabag": {},
+	"giftnecklace": {
+		"showWithArmor": false
+	},
+	"heartnecklace": {
+		"showWithArmor": false
+	},
+	"xmaslightsnecklace": {
+		"showWithArmor": false
+	},
+	"stocking": {},
+	"clocktower": {},
+	"champagnenecklace": {
+		"showWithArmor": false
+	},
+	"2022necklace": {
+		"showWithArmor": false
+	},
+	"heartbackpack": {},
+	"lovelocket": {
+		"showWithArmor": false
+	},
+	"solidheartnecklace": {
+		"showWithArmor": false
+	},
+	"small_backpack": {},
+	"horseshoenecklace": {
+		"showWithArmor": false
+	},
+	"clovernecklace": {
+		"showWithArmor": false
+	},
+	"potofgoldbackpack": {},
+	"duckfloatie": {},
+	"flamingofloatie": {},
+	"lcbelt": {},
+	"wrestlingbelt": {},
+	"diamondbelt": {},
+	"moonbelt": {},
+	"leinecklace": {},
+	"sharktooth": {},
+	"shellnecklace": {},
+	"lcnecklace": {},
+	"pickaxenecklace": {},
+	"swordnecklace": {},
+	"jetpack2022": {},
+	"sword_backpack": {},
+	"doublesword": {},
+	"sheathedsword": {},
+	"doublesheathedsword": {},
+	"swordandbackpack": {},
+	"astronautbackpack": {},
+	"cutlassbackpack": {},
+	"karatebelt": {},
+	"fireworknecklace": {},
+	"fireworkbag": {},
+	"shield": {},
+	"circularshield": {},
+	"cubanchain": {},
+	"lunarchain": {},
+	"bitcoinchain": {},
+	"dollarchain": {},
+	"whistle": {},
+	"jetpackplus": {},
+	"school_brown_backpack": {},
+	"skateboard": {},
+	"stype": {},
+	"tail": {},
+	"catglasses": {
+		"bodyPart": "HEAD",
+		"heightOffsetRange": [-0.75, 0.75]
+	},
+	"batglasses": {
+		"bodyPart": "HEAD",
+		"heightOffsetRange": [-0.75, 0.75]
+	},
+	"pitchfork": {},
+	"broom": {},
+	"scythe": {},
+	"skull": {},
+	"pumpkinbelt": {},
+	"ghostbelt": {},
+	"golem_necklace": {},
+	"xmasnecklace": {},
+	"giftboxnecklace": {},
+	"candyneckclace": {},
+	"scarf": {},
+	"lunar_quiver": {},
+	"lunar_teddy_backpack": {},
+	"lunar_rose_neckalce": {},
+	"phoodu_bunny": {},
+	"lcleprechaunnecklace": {
+		"showWithArmor": false
+	},
+	"lcrainbowbelt": {},
+	"lcrainbownecklace": {
+		"showWithArmor": false
+	},
+	"lcgoldbelt": {},
+	"toriigatenecklace": {
+		"showWithArmor": false
+	},
+	"lunar_bunny_tail": {},
+	"lunar_katana_sheathed": {},
+	"lunar_katana": {},
+	"lunar_em_fox_tail": {},
+	"lunar_kimono_obi": {},
+	"innertube": {},
+	"redshovel": {},
+	"surfboardback": {},
+	"tigerbackpack": {},
+	"redbandanna": {
+		"showWithArmor": false
+	},
+	"safari_backpack": {},
+	"turkey_leg_chain": {
+		"showWithArmor": false
+	},
+	"backpack_old": {},
+	"valentine_candies": {},
+	"mosesheart_backpack": {},
+	"katana_blue": {},
+	"purple_prison_necklace": {
+		"showWithArmor": false
+	},
+	"space_necklace": {
+		"showWithArmor": false
+	},
+	"space_backpack": {},
+	"space_belt": {},
+	"lifeguard_backpack": {},
+	"summer_necklace": {
+		"showWithArmor": false
+	},
+	"ink_hands": {
+		"showWithArmor": false
+	},
+	"fabopenguin": {}
+}

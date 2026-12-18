@@ -1,0 +1,1306 @@
+{
+  "Abyssal Lanternfish": {
+    "id": "SHARD_ABYSSAL_LANTERN",
+    "rarity": "RARE"
+  },
+  "Abyssal Miner": {
+    "id": "SHARD_ABYSSAL_MINER",
+    "rarity": "EPIC"
+  },
+  "Aero": {
+    "id": "SHARD_AERO",
+    "rarity": "EPIC"
+  },
+  "Alligator": {
+    "id": "SHARD_ALLIGATOR",
+    "rarity": "EPIC"
+  },
+  "Ananke": {
+    "id": "SHARD_ANANKE",
+    "rarity": "LEGENDARY"
+  },
+  "Ant": {
+    "id": "SHARD_ANT",
+    "rarity": "COMMON"
+  },
+  "Anteater": {
+    "id": "SHARD_ANTEATER",
+    "rarity": "RARE"
+  },
+  "Apex Dragon": {
+    "id": "SHARD_APEX_DRAGON",
+    "rarity": "LEGENDARY"
+  },
+  "Arachne": {
+    "id": "SHARD_ARACHNE",
+    "rarity": "RARE"
+  },
+  "Areita": {
+    "id": "SHARD_AREITA",
+    "rarity": "UNCOMMON"
+  },
+  "Azure": {
+    "id": "SHARD_AZURE",
+    "rarity": "COMMON"
+  },
+  "Badger": {
+    "id": "SHARD_BADGER",
+    "rarity": "RARE"
+  },
+  "Bal": {
+    "id": "SHARD_BAL",
+    "rarity": "EPIC"
+  },
+  "Bambloom": {
+    "id": "SHARD_BAMBLOOM",
+    "rarity": "RARE"
+  },
+  "Bambuleaf": {
+    "id": "SHARD_BAMBULEAF",
+    "rarity": "UNCOMMON"
+  },
+  "Barbarian Duke X": {
+    "id": "SHARD_BARBARIAN_DUKE_X",
+    "rarity": "EPIC"
+  },
+  "Basilisk": {
+    "id": "SHARD_BASILISK",
+    "rarity": "EPIC"
+  },
+  "Bayou Sludge": {
+    "id": "SHARD_BAYOU_SLUDGE",
+    "rarity": "UNCOMMON"
+  },
+  "Beaconmite": {
+    "id": "SHARD_BEACONMITE",
+    "rarity": "RARE"
+  },
+  "Beeheemoth": {
+    "id": "SHARD_BEEHEEMOTH",
+    "rarity": "EPIC"
+  },
+  "Beetle": {
+    "id": "SHARD_CROPEETLE",
+    "rarity": "RARE"
+  },
+  "Bezal": {
+    "id": "SHARD_BEZAL",
+    "rarity": "COMMON"
+  },
+  "Billygoat": {
+    "id": "SHARD_BILLYGOAT",
+    "rarity": "RARE"
+  },
+  "Birries": {
+    "id": "SHARD_BIRRIES",
+    "rarity": "COMMON"
+  },
+  "Bitbug": {
+    "id": "SHARD_BITBUG",
+    "rarity": "RARE"
+  },
+  "Black Widow": {
+    "id": "SHARD_BLACK_WIDOW",
+    "rarity": "RARE"
+  },
+  "Blizzard": {
+    "id": "SHARD_BLIZZARD",
+    "rarity": "LEGENDARY"
+  },
+  "Bloodbat": {
+    "id": "SHARD_BLOODBAT",
+    "rarity": "UNCOMMON"
+  },
+  "Blue Crab": {
+    "id": "SHARD_BLUE_CRAB",
+    "rarity": "EPIC"
+  },
+  "Blue Jay": {
+    "id": "SHARD_BLUE_JAY",
+    "rarity": "COMMON"
+  },
+  "Bluebird": {
+    "id": "SHARD_BLUEBIRD",
+    "rarity": "UNCOMMON"
+  },
+  "Bogged": {
+    "id": "SHARD_SEA_ARCHER",
+    "rarity": "COMMON"
+  },
+  "Bolt": {
+    "id": "SHARD_BOLT",
+    "rarity": "RARE"
+  },
+  "Bonzo": {
+    "id": "SHARD_BONZO",
+    "rarity": "EPIC"
+  },
+  "Boreal Owl": {
+    "id": "SHARD_BOREAL_OWL",
+    "rarity": "COMMON"
+  },
+  "Bramble": {
+    "id": "SHARD_BRAMBLE",
+    "rarity": "UNCOMMON"
+  },
+  "Brineling": {
+    "id": "SHARD_BRINELING",
+    "rarity": "COMMON"
+  },
+  "Bullfrog": {
+    "id": "SHARD_BULLFROG",
+    "rarity": "RARE"
+  },
+  "Bunbun": {
+    "id": "SHARD_BUNBUN",
+    "rarity": "COMMON"
+  },
+  "Caiman": {
+    "id": "SHARD_CAIMAN",
+    "rarity": "EPIC"
+  },
+  "Carrot King": {
+    "id": "SHARD_CARROT_KING",
+    "rarity": "RARE"
+  },
+  "Cascade": {
+    "id": "SHARD_CASCADE",
+    "rarity": "RARE"
+  },
+  "Cavernfish": {
+    "id": "SHARD_CAVERNFISH",
+    "rarity": "COMMON"
+  },
+  "Cavernshade": {
+    "id": "SHARD_CAVERNSHADE",
+    "rarity": "EPIC"
+  },
+  "Chameleon": {
+    "id": "SHARD_CHAMELEON",
+    "rarity": "LEGENDARY"
+  },
+  "Cheeky Tiki": {
+    "id": "SHARD_CHEEKY_TIKI",
+    "rarity": "UNCOMMON"
+  },
+  "Chill": {
+    "id": "SHARD_CHILL",
+    "rarity": "COMMON"
+  },
+  "Chocobun": {
+    "id": "SHARD_CHOCOBUN",
+    "rarity": "COMMON"
+  },
+  "Chuckwalla": {
+    "id": "SHARD_CHUCKWALLA",
+    "rarity": "RARE"
+  },
+  "Cinderbat": {
+    "id": "SHARD_CINDER_BAT",
+    "rarity": "LEGENDARY"
+  },
+  "Cocoaleech": {
+    "id": "SHARD_COCOALEECH",
+    "rarity": "LEGENDARY"
+  },
+  "Cod": {
+    "id": "SHARD_COD",
+    "rarity": "COMMON"
+  },
+  "Condor": {
+    "id": "SHARD_CONDOR",
+    "rarity": "LEGENDARY"
+  },
+  "Coralot": {
+    "id": "SHARD_CORALOT",
+    "rarity": "COMMON"
+  },
+  "Cretan Bull": {
+    "id": "SHARD_CRETAN_BULL",
+    "rarity": "COMMON"
+  },
+  "Cricket": {
+    "id": "SHARD_CRICKET",
+    "rarity": "UNCOMMON"
+  },
+  "Crocodile": {
+    "id": "SHARD_CROCODILE",
+    "rarity": "RARE"
+  },
+  "Crow": {
+    "id": "SHARD_CROW",
+    "rarity": "COMMON"
+  },
+  "Cryo": {
+    "id": "SHARD_CRYO",
+    "rarity": "EPIC"
+  },
+  "Cuboa": {
+    "id": "SHARD_CUBOA",
+    "rarity": "UNCOMMON"
+  },
+  "Daemon": {
+    "id": "SHARD_DAEMON",
+    "rarity": "LEGENDARY"
+  },
+  "Dive Ghast": {
+    "id": "SHARD_DIVE_GHAST",
+    "rarity": "EPIC"
+  },
+  "Dodo": {
+    "id": "SHARD_DODO",
+    "rarity": "LEGENDARY"
+  },
+  "Doomspiral": {
+    "id": "SHARD_DOOMSPIRAL",
+    "rarity": "LEGENDARY"
+  },
+  "Draconic": {
+    "id": "SHARD_DRACONIC",
+    "rarity": "RARE"
+  },
+  "Dragonfly": {
+    "id": "SHARD_DRAGONFLY",
+    "rarity": "EPIC"
+  },
+  "Dreadwing": {
+    "id": "SHARD_DREADWING",
+    "rarity": "RARE"
+  },
+  "Driftling": {
+    "id": "SHARD_DRIFTLING",
+    "rarity": "UNCOMMON"
+  },
+  "Drowned": {
+    "id": "SHARD_DROWNED",
+    "rarity": "RARE"
+  },
+  "Drybark": {
+    "id": "SHARD_DRYBARK",
+    "rarity": "RARE"
+  },
+  "Dumpster Diver": {
+    "id": "SHARD_DUMPSTER_DIVER",
+    "rarity": "COMMON"
+  },
+  "Dung Beetle": {
+    "id": "SHARD_DUNG_BEETLE",
+    "rarity": "UNCOMMON"
+  },
+  "Duplico": {
+    "id": "SHARD_DUPLICO",
+    "rarity": "UNCOMMON"
+  },
+  "Dustybit": {
+    "id": "SHARD_DUSTYBIT",
+    "rarity": "UNCOMMON"
+  },
+  "Earthworm": {
+    "id": "SHARD_TERMITE",
+    "rarity": "UNCOMMON"
+  },
+  "Eel": {
+    "id": "SHARD_EEL",
+    "rarity": "RARE"
+  },
+  "Ember": {
+    "id": "SHARD_EMBER",
+    "rarity": "UNCOMMON"
+  },
+  "End Stone Protector": {
+    "id": "SHARD_ENDSTONE_PROTECTOR",
+    "rarity": "LEGENDARY"
+  },
+  "Ent": {
+    "id": "SHARD_ENT",
+    "rarity": "UNCOMMON"
+  },
+  "Etherdrake": {
+    "id": "SHARD_ETHERDRAKE",
+    "rarity": "LEGENDARY"
+  },
+  "Falcon": {
+    "id": "SHARD_FALCON",
+    "rarity": "RARE"
+  },
+  "Fenlord": {
+    "id": "SHARD_FENLORD",
+    "rarity": "EPIC"
+  },
+  "Field Mouse": {
+    "id": "SHARD_PEST",
+    "rarity": "UNCOMMON"
+  },
+  "Fire Eel": {
+    "id": "SHARD_FIRE_EEL",
+    "rarity": "EPIC"
+  },
+  "Firefly": {
+    "id": "SHARD_FIREFLY",
+    "rarity": "EPIC"
+  },
+  "Firefox": {
+    "id": "SHARD_FIREFOX",
+    "rarity": "COMMON"
+  },
+  "Flaming Spider": {
+    "id": "SHARD_FLAMING_SPIDER",
+    "rarity": "UNCOMMON"
+  },
+  "Flare": {
+    "id": "SHARD_FLARE",
+    "rarity": "EPIC"
+  },
+  "Flash": {
+    "id": "SHARD_FLASH",
+    "rarity": "COMMON"
+  },
+  "Flipflopper": {
+    "id": "SHARD_FLIP_FLOPPER",
+    "rarity": "UNCOMMON"
+  },
+  "Flitter": {
+    "id": "SHARD_FLITTER",
+    "rarity": "COMMON"
+  },
+  "Flora": {
+    "id": "SHARD_FLORA",
+    "rarity": "LEGENDARY"
+  },
+  "Fluffling": {
+    "id": "SHARD_FLUFFLING",
+    "rarity": "RARE"
+  },
+  "Fly": {
+    "id": "SHARD_FLY",
+    "rarity": "COMMON"
+  },
+  "Folf": {
+    "id": "SHARD_FOLF",
+    "rarity": "RARE"
+  },
+  "Foxtrot": {
+    "id": "SHARD_FOXTROT",
+    "rarity": "COMMON"
+  },
+  "Fungloom": {
+    "id": "SHARD_FUNGLOOM",
+    "rarity": "RARE"
+  },
+  "Galaxy Fish": {
+    "id": "SHARD_GALAXY_FISH",
+    "rarity": "LEGENDARY"
+  },
+  "Gazer": {
+    "id": "SHARD_GAZER",
+    "rarity": "UNCOMMON"
+  },
+  "Gecko": {
+    "id": "SHARD_GECKO",
+    "rarity": "RARE"
+  },
+  "Gemzie": {
+    "id": "SHARD_GEMZIE",
+    "rarity": "EPIC"
+  },
+  "Ghost": {
+    "id": "SHARD_GHOST",
+    "rarity": "EPIC"
+  },
+  "Ghost Crab": {
+    "id": "SHARD_GHOST_CRAB",
+    "rarity": "LEGENDARY"
+  },
+  "Giant Isopod": {
+    "id": "SHARD_GIANT_ISOPOD",
+    "rarity": "EPIC"
+  },
+  "Giant Water Bug": {
+    "id": "SHARD_GIANT_WATER_BUG",
+    "rarity": "RARE"
+  },
+  "Gimmiegold": {
+    "id": "SHARD_GIMMIEGOLD",
+    "rarity": "RARE"
+  },
+  "Glacite Walker": {
+    "id": "SHARD_GLACITE_WALKER",
+    "rarity": "RARE"
+  },
+  "Golden Ghoul": {
+    "id": "SHARD_GOLDEN_GHOUL",
+    "rarity": "COMMON"
+  },
+  "Goldfin": {
+    "id": "SHARD_GOLDFIN",
+    "rarity": "UNCOMMON"
+  },
+  "Goldolot": {
+    "id": "SHARD_GOLDOLOT",
+    "rarity": "RARE"
+  },
+  "Grizzly Bear": {
+    "id": "SHARD_GRIZZLY_BEAR",
+    "rarity": "LEGENDARY"
+  },
+  "Groundhog": {
+    "id": "SHARD_GROUNDHOG",
+    "rarity": "COMMON"
+  },
+  "Grove": {
+    "id": "SHARD_GROVE",
+    "rarity": "COMMON"
+  },
+  "Haggard": {
+    "id": "SHARD_HAGGARD",
+    "rarity": "COMMON"
+  },
+  "Harpy": {
+    "id": "SHARD_HARPY",
+    "rarity": "COMMON"
+  },
+  "Hawk": {
+    "id": "SHARD_HAWK",
+    "rarity": "UNCOMMON"
+  },
+  "Hellwisp": {
+    "id": "SHARD_HELLWISP",
+    "rarity": "LEGENDARY"
+  },
+  "Heron": {
+    "id": "SHARD_HERON",
+    "rarity": "UNCOMMON"
+  },
+  "Hewver": {
+    "id": "SHARD_HEWVER",
+    "rarity": "RARE"
+  },
+  "Hideonbox": {
+    "id": "SHARD_HIDEONBOX",
+    "rarity": "LEGENDARY"
+  },
+  "Hideoncave": {
+    "id": "SHARD_HIDEONCAVE",
+    "rarity": "UNCOMMON"
+  },
+  "Hideondra": {
+    "id": "SHARD_HIDEONDRA",
+    "rarity": "RARE"
+  },
+  "Hideonfloor": {
+    "id": "SHARD_HIDEONFLOOR",
+    "rarity": "RARE"
+  },
+  "Hideongeon": {
+    "id": "SHARD_HIDEONGEON",
+    "rarity": "RARE"
+  },
+  "Hideongift": {
+    "id": "SHARD_HIDEONGIFT",
+    "rarity": "COMMON"
+  },
+  "Hideonleaf": {
+    "id": "SHARD_HIDEONLEAF",
+    "rarity": "COMMON"
+  },
+  "Hideonring": {
+    "id": "SHARD_HIDEONRING",
+    "rarity": "RARE"
+  },
+  "Hideonsack": {
+    "id": "SHARD_HIDEONSACK",
+    "rarity": "EPIC"
+  },
+  "Hideonsun": {
+    "id": "SHARD_HIDEONSUN",
+    "rarity": "COMMON"
+  },
+  "Hideonwall": {
+    "id": "SHARD_HIDEONWALL",
+    "rarity": "RARE"
+  },
+  "Hideyho": {
+    "id": "SHARD_HIDEYHO",
+    "rarity": "RARE"
+  },
+  "Hivethief": {
+    "id": "SHARD_HIVETHIEF",
+    "rarity": "RARE"
+  },
+  "Honey Badger": {
+    "id": "SHARD_HONEY_BADGER",
+    "rarity": "UNCOMMON"
+  },
+  "Honeybug": {
+    "id": "SHARD_HONEYBUG",
+    "rarity": "UNCOMMON"
+  },
+  "Honeybuzz": {
+    "id": "SHARD_HONEYBUZZ",
+    "rarity": "COMMON"
+  },
+  "Honeyhog": {
+    "id": "SHARD_HONEYHOG",
+    "rarity": "COMMON"
+  },
+  "Honeymite": {
+    "id": "SHARD_HONEYMITE",
+    "rarity": "UNCOMMON"
+  },
+  "Howling Spirit": {
+    "id": "SHARD_HOWLING_SPIRIT",
+    "rarity": "COMMON"
+  },
+  "Hummingbird": {
+    "id": "SHARD_HUMMINGBIRD",
+    "rarity": "RARE"
+  },
+  "Iguana": {
+    "id": "SHARD_IGUANA",
+    "rarity": "EPIC"
+  },
+  "Inferno Demonlord": {
+    "id": "SHARD_BURNINGSOUL",
+    "rarity": "EPIC"
+  },
+  "Inferno Koi": {
+    "id": "SHARD_INFERNO_KOI",
+    "rarity": "RARE"
+  },
+  "Inkling": {
+    "id": "SHARD_NIGHT_SQUID",
+    "rarity": "COMMON"
+  },
+  "Invisibug": {
+    "id": "SHARD_INVISIBUG",
+    "rarity": "RARE"
+  },
+  "Jormung": {
+    "id": "SHARD_JORMUNG",
+    "rarity": "LEGENDARY"
+  },
+  "Joydive": {
+    "id": "SHARD_JOYDIVE",
+    "rarity": "RARE"
+  },
+  "June Bug": {
+    "id": "SHARD_JUNE_BUG",
+    "rarity": "UNCOMMON"
+  },
+  "Kada Knight": {
+    "id": "SHARD_KADA_KNIGHT",
+    "rarity": "RARE"
+  },
+  "Keeled Slug": {
+    "id": "SHARD_KEELED_SLUG",
+    "rarity": "UNCOMMON"
+  },
+  "King Cobra": {
+    "id": "SHARD_KING_COBRA",
+    "rarity": "RARE"
+  },
+  "King Minos": {
+    "id": "SHARD_KING_MINOS",
+    "rarity": "EPIC"
+  },
+  "Kiwi": {
+    "id": "SHARD_KIWI",
+    "rarity": "UNCOMMON"
+  },
+  "Komodo Dragon": {
+    "id": "SHARD_KOMODO_DRAGON",
+    "rarity": "EPIC"
+  },
+  "Kraken": {
+    "id": "SHARD_KRAKEN",
+    "rarity": "LEGENDARY"
+  },
+  "Ladybug": {
+    "id": "SHARD_LADYBUG",
+    "rarity": "RARE"
+  },
+  "Lapis Creeper": {
+    "id": "SHARD_LAPIS_CREEPER",
+    "rarity": "LEGENDARY"
+  },
+  "Lapis Skeleton": {
+    "id": "SHARD_LAPIS_SKELETON",
+    "rarity": "RARE"
+  },
+  "Lapis Zombie": {
+    "id": "SHARD_LAPIS_ZOMBIE",
+    "rarity": "COMMON"
+  },
+  "Lava Flame": {
+    "id": "SHARD_LAVA_FLAME",
+    "rarity": "RARE"
+  },
+  "Lava Leech": {
+    "id": "SHARD_LAVA_LEECH",
+    "rarity": "RARE"
+  },
+  "Leatherback": {
+    "id": "SHARD_LEATHERBACK",
+    "rarity": "EPIC"
+  },
+  "Leviathan": {
+    "id": "SHARD_LEVIATHAN",
+    "rarity": "EPIC"
+  },
+  "Litterbug": {
+    "id": "SHARD_LITTERBUG",
+    "rarity": "UNCOMMON"
+  },
+  "Littlefoot": {
+    "id": "SHARD_LITTLEFOOT",
+    "rarity": "EPIC"
+  },
+  "Lizard King": {
+    "id": "SHARD_LIZARD_KING",
+    "rarity": "RARE"
+  },
+  "Loch Emperor": {
+    "id": "SHARD_SEA_EMPEROR",
+    "rarity": "EPIC"
+  },
+  "Locust": {
+    "id": "SHARD_LOCUST",
+    "rarity": "COMMON"
+  },
+  "Lord Jawbus": {
+    "id": "SHARD_LORD_JAWBUS",
+    "rarity": "LEGENDARY"
+  },
+  "Lotum": {
+    "id": "SHARD_LOTUM",
+    "rarity": "UNCOMMON"
+  },
+  "Lotusfish": {
+    "id": "SHARD_LOTUS_FISH",
+    "rarity": "COMMON"
+  },
+  "Lumisquid": {
+    "id": "SHARD_LUMISQUID",
+    "rarity": "RARE"
+  },
+  "Lunar Moth": {
+    "id": "SHARD_LUNAR_MOTH",
+    "rarity": "EPIC"
+  },
+  "Macaw": {
+    "id": "SHARD_MACAW",
+    "rarity": "LEGENDARY"
+  },
+  "Maggot": {
+    "id": "SHARD_MAGGOT",
+    "rarity": "RARE"
+  },
+  "Magma Slug": {
+    "id": "SHARD_MAGMA_SLUG",
+    "rarity": "UNCOMMON"
+  },
+  "Mantis Shrimp": {
+    "id": "SHARD_MANTIS_SHRIMP",
+    "rarity": "RARE"
+  },
+  "Matcho": {
+    "id": "SHARD_MATCHO",
+    "rarity": "RARE"
+  },
+  "Megalith": {
+    "id": "SHARD_MEGALITH",
+    "rarity": "LEGENDARY"
+  },
+  "Mimic": {
+    "id": "SHARD_MIMIC",
+    "rarity": "EPIC"
+  },
+  "Miner Zombie": {
+    "id": "SHARD_MINER_ZOMBIE",
+    "rarity": "COMMON"
+  },
+  "Minos Hunter": {
+    "id": "SHARD_MINOS_HUNTER",
+    "rarity": "UNCOMMON"
+  },
+  "Minotaur": {
+    "id": "SHARD_MINOTAUR",
+    "rarity": "RARE"
+  },
+  "Mist": {
+    "id": "SHARD_MIST",
+    "rarity": "COMMON"
+  },
+  "Mite": {
+    "id": "SHARD_MITE",
+    "rarity": "UNCOMMON"
+  },
+  "Mochibear": {
+    "id": "SHARD_MOCHIBEAR",
+    "rarity": "UNCOMMON"
+  },
+  "Moltenfish": {
+    "id": "SHARD_MOLTENFISH",
+    "rarity": "LEGENDARY"
+  },
+  "Molthorn": {
+    "id": "SHARD_MOLTHORN",
+    "rarity": "LEGENDARY"
+  },
+  "Moray Eel": {
+    "id": "SHARD_MORAY_EEL",
+    "rarity": "EPIC"
+  },
+  "Mosquito": {
+    "id": "SHARD_MOSQUITO",
+    "rarity": "UNCOMMON"
+  },
+  "Mossybit": {
+    "id": "SHARD_MOSSYBIT",
+    "rarity": "UNCOMMON"
+  },
+  "Moth": {
+    "id": "SHARD_MOTH",
+    "rarity": "UNCOMMON"
+  },
+  "Mountain Goat": {
+    "id": "SHARD_MOUNTAIN_GOAT",
+    "rarity": "EPIC"
+  },
+  "Mudworm": {
+    "id": "SHARD_MUDWORM",
+    "rarity": "COMMON"
+  },
+  "Murderwing": {
+    "id": "SHARD_MURDERWING",
+    "rarity": "EPIC"
+  },
+  "Murkbat": {
+    "id": "SHARD_MURKBAT",
+    "rarity": "RARE"
+  },
+  "Naga": {
+    "id": "SHARD_NAGA",
+    "rarity": "LEGENDARY"
+  },
+  "Nessie": {
+    "id": "SHARD_NESSIE",
+    "rarity": "LEGENDARY"
+  },
+  "Newt": {
+    "id": "SHARD_NEWT",
+    "rarity": "COMMON"
+  },
+  "Nilbog": {
+    "id": "SHARD_NILBOG",
+    "rarity": "EPIC"
+  },
+  "Nozzlenose": {
+    "id": "SHARD_NOZZLENOSE",
+    "rarity": "RARE"
+  },
+  "Obsidian Defender": {
+    "id": "SHARD_OBSIDIAN_DEFENDER",
+    "rarity": "UNCOMMON"
+  },
+  "Osedax": {
+    "id": "SHARD_OSEDAX",
+    "rarity": "UNCOMMON"
+  },
+  "Packmaster": {
+    "id": "SHARD_PACKMASTER",
+    "rarity": "LEGENDARY"
+  },
+  "Packrat": {
+    "id": "SHARD_PACKRAT_SKULL",
+    "rarity": "UNCOMMON"
+  },
+  "Pandarai": {
+    "id": "SHARD_PANDARAI",
+    "rarity": "EPIC"
+  },
+  "Pangolin": {
+    "id": "SHARD_PANGOLIN",
+    "rarity": "RARE"
+  },
+  "Paragon": {
+    "id": "SHARD_PARAGON",
+    "rarity": "LEGENDARY"
+  },
+  "Parakeet": {
+    "id": "SHARD_PARAKEET",
+    "rarity": "RARE"
+  },
+  "Parched": {
+    "id": "SHARD_PARCHED",
+    "rarity": "UNCOMMON"
+  },
+  "Phanflare": {
+    "id": "SHARD_PHANFLARE",
+    "rarity": "COMMON"
+  },
+  "Phanpyre": {
+    "id": "SHARD_PHANPYRE",
+    "rarity": "COMMON"
+  },
+  "Piranha": {
+    "id": "SHARD_PIRANHA",
+    "rarity": "RARE"
+  },
+  "Polaris": {
+    "id": "SHARD_POLARIS",
+    "rarity": "UNCOMMON"
+  },
+  "Pollendart": {
+    "id": "SHARD_POLLENDART",
+    "rarity": "COMMON"
+  },
+  "Power Dragon": {
+    "id": "SHARD_POWER_DRAGON",
+    "rarity": "LEGENDARY"
+  },
+  "Praying Mantis": {
+    "id": "SHARD_PRAYING_MANTIS",
+    "rarity": "UNCOMMON"
+  },
+  "Primordial": {
+    "id": "SHARD_PRIMORDIAL",
+    "rarity": "LEGENDARY"
+  },
+  "Prince": {
+    "id": "SHARD_PRINCE",
+    "rarity": "EPIC"
+  },
+  "Puck": {
+    "id": "SHARD_PUCK",
+    "rarity": "RARE"
+  },
+  "Python": {
+    "id": "SHARD_PYTHON",
+    "rarity": "RARE"
+  },
+  "Quake": {
+    "id": "SHARD_QUAKE",
+    "rarity": "UNCOMMON"
+  },
+  "Quartzfang": {
+    "id": "SHARD_QUARTZFANG",
+    "rarity": "RARE"
+  },
+  "Queen Ant": {
+    "id": "SHARD_QUEEN_ANT",
+    "rarity": "UNCOMMON"
+  },
+  "Queen Bee": {
+    "id": "SHARD_QUEEN_BEE",
+    "rarity": "EPIC"
+  },
+  "Queen Snake": {
+    "id": "SHARD_QUEEN_SNAKE",
+    "rarity": "LEGENDARY"
+  },
+  "Rabbit Cat": {
+    "id": "SHARD_RABBIT_CAT",
+    "rarity": "UNCOMMON"
+  },
+  "Rabbit Godfather": {
+    "id": "SHARD_RABBIT_GODFATHER",
+    "rarity": "LEGENDARY"
+  },
+  "Rabbit Godmother": {
+    "id": "SHARD_RABBIT_GODMOTHER",
+    "rarity": "EPIC"
+  },
+  "Rabbit Mafioso": {
+    "id": "SHARD_RABBIT_MAFIOSO",
+    "rarity": "COMMON"
+  },
+  "Rabbit Neighbor": {
+    "id": "SHARD_RABBIT_NEIGHBOR",
+    "rarity": "RARE"
+  },
+  "Rain Slime": {
+    "id": "SHARD_RAIN_SLIME",
+    "rarity": "UNCOMMON"
+  },
+  "Rainbug": {
+    "id": "SHARD_RAINBUG",
+    "rarity": "LEGENDARY"
+  },
+  "Rana": {
+    "id": "SHARD_RANA",
+    "rarity": "UNCOMMON"
+  },
+  "Rat": {
+    "id": "SHARD_RAT",
+    "rarity": "UNCOMMON"
+  },
+  "Red Panda": {
+    "id": "SHARD_RED_PANDA",
+    "rarity": "UNCOMMON"
+  },
+  "Revenant": {
+    "id": "SHARD_REVENANT",
+    "rarity": "RARE"
+  },
+  "Rockmite": {
+    "id": "SHARD_ROCKMITE",
+    "rarity": "RARE"
+  },
+  "Salamander": {
+    "id": "SHARD_SALAMANDER",
+    "rarity": "UNCOMMON"
+  },
+  "Salmon": {
+    "id": "SHARD_SALMON",
+    "rarity": "UNCOMMON"
+  },
+  "Scarf": {
+    "id": "SHARD_SCARF",
+    "rarity": "EPIC"
+  },
+  "Scatha": {
+    "id": "SHARD_SCATHA",
+    "rarity": "EPIC"
+  },
+  "Scrappy": {
+    "id": "SHARD_SCRAPPY",
+    "rarity": "RARE"
+  },
+  "Sea Serpent": {
+    "id": "SHARD_SEA_SERPENT",
+    "rarity": "EPIC"
+  },
+  "Sea Witch": {
+    "id": "SHARD_SEA_WITCH",
+    "rarity": "UNCOMMON"
+  },
+  "Seagull": {
+    "id": "SHARD_SEAGULL",
+    "rarity": "UNCOMMON"
+  },
+  "Seashine": {
+    "id": "SHARD_SEA_SHINE",
+    "rarity": "RARE"
+  },
+  "Seer": {
+    "id": "SHARD_SEER",
+    "rarity": "UNCOMMON"
+  },
+  "Sepialot": {
+    "id": "SHARD_SEPIALOT",
+    "rarity": "UNCOMMON"
+  },
+  "Shellwise": {
+    "id": "SHARD_SHELLWISE",
+    "rarity": "EPIC"
+  },
+  "Shinyfish": {
+    "id": "SHARD_SHINYFISH",
+    "rarity": "LEGENDARY"
+  },
+  "Shrieky Tiki": {
+    "id": "SHARD_SHRIEKY_TIKI",
+    "rarity": "UNCOMMON"
+  },
+  "Shuddersquid": {
+    "id": "SHARD_SHUDDERSQUID",
+    "rarity": "UNCOMMON"
+  },
+  "Shyworm": {
+    "id": "SHARD_SHYWORM",
+    "rarity": "COMMON"
+  },
+  "Silentdepth": {
+    "id": "SHARD_SILENTDEPTH",
+    "rarity": "RARE"
+  },
+  "Silkbreeze": {
+    "id": "SHARD_SILKBREEZE",
+    "rarity": "EPIC"
+  },
+  "Skeletor": {
+    "id": "SHARD_SKELETOR",
+    "rarity": "RARE"
+  },
+  "Sneaky Tiki": {
+    "id": "SHARD_SNEAKY_TIKI",
+    "rarity": "UNCOMMON"
+  },
+  "Snoozle": {
+    "id": "SHARD_SNOOZLE",
+    "rarity": "RARE"
+  },
+  "Snowfin": {
+    "id": "SHARD_SNOWFIN",
+    "rarity": "RARE"
+  },
+  "Solar": {
+    "id": "SHARD_SOLAR",
+    "rarity": "UNCOMMON"
+  },
+  "Solsnatcher": {
+    "id": "SHARD_SOLSNATCHER",
+    "rarity": "UNCOMMON"
+  },
+  "Soul of the Alpha": {
+    "id": "SHARD_SOUL_OF_THE_ALPHA",
+    "rarity": "UNCOMMON"
+  },
+  "Sparrow": {
+    "id": "SHARD_SPARROW",
+    "rarity": "UNCOMMON"
+  },
+  "Special Zealot": {
+    "id": "SHARD_SPECIAL_ZEALOT",
+    "rarity": "EPIC"
+  },
+  "Sphinx": {
+    "id": "SHARD_SPHINX",
+    "rarity": "EPIC"
+  },
+  "Spike": {
+    "id": "SHARD_SPIKE",
+    "rarity": "LEGENDARY"
+  },
+  "Sprawl": {
+    "id": "SHARD_SPRAWL",
+    "rarity": "UNCOMMON"
+  },
+  "Stag Beetle": {
+    "id": "SHARD_STAG_BEETLE",
+    "rarity": "COMMON"
+  },
+  "Stalagmight": {
+    "id": "SHARD_STALAGMIGHT",
+    "rarity": "RARE"
+  },
+  "Star Sentry": {
+    "id": "SHARD_STAR_SENTRY",
+    "rarity": "RARE"
+  },
+  "Starborn": {
+    "id": "SHARD_STARBORN",
+    "rarity": "LEGENDARY"
+  },
+  "Stingray": {
+    "id": "SHARD_STINGRAY",
+    "rarity": "RARE"
+  },
+  "Stoneworm": {
+    "id": "SHARD_STONEWORM",
+    "rarity": "RARE"
+  },
+  "Stridersurfer": {
+    "id": "SHARD_STRIDER_SURFER",
+    "rarity": "UNCOMMON"
+  },
+  "Strongarm": {
+    "id": "SHARD_STRONGARM",
+    "rarity": "COMMON"
+  },
+  "Sun Fish": {
+    "id": "SHARD_SUN_FISH",
+    "rarity": "LEGENDARY"
+  },
+  "Sycophant": {
+    "id": "SHARD_SYCOPHANT",
+    "rarity": "UNCOMMON"
+  },
+  "Sylvan": {
+    "id": "SHARD_SYLVAN",
+    "rarity": "RARE"
+  },
+  "Tadgang": {
+    "id": "SHARD_TADGANG",
+    "rarity": "COMMON"
+  },
+  "Tank Zombie": {
+    "id": "SHARD_TANK_ZOMBIE",
+    "rarity": "COMMON"
+  },
+  "Taurus": {
+    "id": "SHARD_TAURUS",
+    "rarity": "LEGENDARY"
+  },
+  "Tempest": {
+    "id": "SHARD_TEMPEST",
+    "rarity": "LEGENDARY"
+  },
+  "Tenebris": {
+    "id": "SHARD_TENEBRIS",
+    "rarity": "LEGENDARY"
+  },
+  "Tepid": {
+    "id": "SHARD_TEPID",
+    "rarity": "COMMON"
+  },
+  "Terra": {
+    "id": "SHARD_TERRA",
+    "rarity": "EPIC"
+  },
+  "Tewtil": {
+    "id": "SHARD_TEWTIL",
+    "rarity": "UNCOMMON"
+  },
+  "Thorn": {
+    "id": "SHARD_THORN",
+    "rarity": "EPIC"
+  },
+  "Thunder": {
+    "id": "SHARD_THUNDER",
+    "rarity": "RARE"
+  },
+  "Thyst": {
+    "id": "SHARD_THYST",
+    "rarity": "RARE"
+  },
+  "Tiamat": {
+    "id": "SHARD_TIAMAT",
+    "rarity": "LEGENDARY"
+  },
+  "Tide": {
+    "id": "SHARD_TIDE",
+    "rarity": "UNCOMMON"
+  },
+  "Timestalk Clone": {
+    "id": "SHARD_TIMESTALK_CLONE",
+    "rarity": "LEGENDARY"
+  },
+  "Timil": {
+    "id": "SHARD_TIMIL",
+    "rarity": "COMMON"
+  },
+  "Titanoboa": {
+    "id": "SHARD_TITANOBOA",
+    "rarity": "LEGENDARY"
+  },
+  "Toad": {
+    "id": "SHARD_TOAD",
+    "rarity": "RARE"
+  },
+  "Torrid": {
+    "id": "SHARD_TORRID",
+    "rarity": "RARE"
+  },
+  "Tortoise": {
+    "id": "SHARD_TORTOISE",
+    "rarity": "LEGENDARY"
+  },
+  "Toucan": {
+    "id": "SHARD_TOUCAN",
+    "rarity": "EPIC"
+  },
+  "Treasure Hoarder": {
+    "id": "SHARD_TREASURE_HOARDER",
+    "rarity": "UNCOMMON"
+  },
+  "Treefrog": {
+    "id": "SHARD_TREEFROG",
+    "rarity": "UNCOMMON"
+  },
+  "Troglobyte": {
+    "id": "SHARD_TROGLOBYTE",
+    "rarity": "UNCOMMON"
+  },
+  "Troodon": {
+    "id": "SHARD_TROODON",
+    "rarity": "RARE"
+  },
+  "Verdant": {
+    "id": "SHARD_VERDANT",
+    "rarity": "COMMON"
+  },
+  "Viper": {
+    "id": "SHARD_VIPER",
+    "rarity": "UNCOMMON"
+  },
+  "Voracious Spider": {
+    "id": "SHARD_VORACIOUS_SPIDER",
+    "rarity": "COMMON"
+  },
+  "Vulture": {
+    "id": "SHARD_VULTURE",
+    "rarity": "RARE"
+  },
+  "Wartybug": {
+    "id": "SHARD_WARTYBUG",
+    "rarity": "LEGENDARY"
+  },
+  "Water Hydra": {
+    "id": "SHARD_WATER_HYDRA",
+    "rarity": "EPIC"
+  },
+  "Water Snake": {
+    "id": "SHARD_WATER_SNAKE",
+    "rarity": "UNCOMMON"
+  },
+  "Wetwing": {
+    "id": "SHARD_WETWING",
+    "rarity": "UNCOMMON"
+  },
+  "Wiki Tiki": {
+    "id": "SHARD_WIKI_TIKI",
+    "rarity": "RARE"
+  },
+  "Wild Hog": {
+    "id": "SHARD_WILD_HOG",
+    "rarity": "RARE"
+  },
+  "Wither": {
+    "id": "SHARD_WITHER",
+    "rarity": "RARE"
+  },
+  "Wither Spectre": {
+    "id": "SHARD_WITHER_SPECTER",
+    "rarity": "RARE"
+  },
+  "Wolverine": {
+    "id": "SHARD_WOLVERINE",
+    "rarity": "EPIC"
+  },
+  "Woodchucker": {
+    "id": "SHARD_WOODCHUCKER",
+    "rarity": "UNCOMMON"
+  },
+  "Woodlouse": {
+    "id": "SHARD_WOODLOUSE",
+    "rarity": "UNCOMMON"
+  },
+  "Woodpecker": {
+    "id": "SHARD_WOODPECKER",
+    "rarity": "UNCOMMON"
+  },
+  "Wumpa": {
+    "id": "SHARD_WUMPA",
+    "rarity": "LEGENDARY"
+  },
+  "Wyvern": {
+    "id": "SHARD_WYVERN",
+    "rarity": "LEGENDARY"
+  },
+  "XYZ": {
+    "id": "SHARD_XYZ",
+    "rarity": "EPIC"
+  },
+  "Yog": {
+    "id": "SHARD_YOG",
+    "rarity": "COMMON"
+  },
+  "Zealot": {
+    "id": "SHARD_ZEALOT",
+    "rarity": "COMMON"
+  },
+  "Zealot Bruiser": {
+    "id": "SHARD_BRUISER",
+    "rarity": "UNCOMMON"
+  },
+  "Zombie Soldier": {
+    "id": "SHARD_ZOMBIE_SOLDIER",
+    "rarity": "UNCOMMON"
+  },
+  "Zombuddy": {
+    "id": "SHARD_ZOMBUDDY",
+    "rarity": "RARE"
+  }
+}

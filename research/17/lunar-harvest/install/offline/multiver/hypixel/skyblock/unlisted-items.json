@@ -1,0 +1,4578 @@
+{
+  "ABICASE_BLUE_AQUA": {
+    "name": "Lighter Blue\u2122 Abicase",
+    "rarity": "RARE"
+  },
+  "ABICASE_BLUE_BLUE": {
+    "name": "Actually Blue\u2122 Abicase",
+    "rarity": "RARE"
+  },
+  "ABICASE_BLUE_GREEN": {
+    "name": "Blue\u2122 but Green Abicase",
+    "rarity": "RARE"
+  },
+  "ABICASE_BLUE_RED": {
+    "name": "Blue\u2122 but Red Abicase",
+    "rarity": "RARE"
+  },
+  "ABICASE_BLUE_YELLOW": {
+    "name": "Blue\u2122 but Yellow Abicase",
+    "rarity": "RARE"
+  },
+  "ABICASE_REZAR": {
+    "name": "Rezar\u00ae Abicase",
+    "rarity": "RARE"
+  },
+  "ABICASE_SUMSUNG_1": {
+    "name": "Sumsung\u00a9 G3 Abicase",
+    "rarity": "RARE"
+  },
+  "ABICASE_SUMSUNG_2": {
+    "name": "Sumsung\u00a9 GG Abicase",
+    "rarity": "RARE"
+  },
+  "ABIPHONE_FLIP_DRAGON": {
+    "name": "Abiphone Flip: Dragon",
+    "rarity": "LEGENDARY"
+  },
+  "ABIPHONE_FLIP_NUCLEUS": {
+    "name": "Abiphone Flip: Nucleus",
+    "rarity": "LEGENDARY"
+  },
+  "ABIPHONE_FLIP_PLUS_CLOCKWORK": {
+    "name": "Abiphone Flip+: Clockwork",
+    "rarity": "LEGENDARY"
+  },
+  "ABIPHONE_FLIP_PLUS_FLOWER": {
+    "name": "Abiphone Flip+: Flower",
+    "rarity": "LEGENDARY"
+  },
+  "ABIPHONE_FLIP_PLUS_LUNAR": {
+    "name": "Abiphone Flip+: Lunar",
+    "rarity": "LEGENDARY"
+  },
+  "ABIPHONE_FLIP_VOLCANO": {
+    "name": "Abiphone Flip: Volcano",
+    "rarity": "LEGENDARY"
+  },
+  "ALCHEMIST_RECIPE": {
+    "name": "Alchemist Recipe",
+    "rarity": "EPIC"
+  },
+  "ANGLER_DEEP_SEA": {
+    "name": "Deep Sea Skin",
+    "rarity": "EPIC"
+  },
+  "ASTRONAUT_PERSONALITY": {
+    "name": "Astronaut Minion Skin",
+    "rarity": "COMMON"
+  },
+  "AWAKENED_EYE_BACKPACK": {
+    "name": "Awakened Eye Backpack Skin",
+    "rarity": "EPIC"
+  },
+  "BABYSEAL_BACKPACK": {
+    "name": "Baby Seal Backpack Skin",
+    "rarity": "EPIC"
+  },
+  "BACKPACK_CAT_O_LANTERN": {
+    "name": "Cat-o-Lantern Skin",
+    "rarity": "EPIC"
+  },
+  "BACKPACK_CAULDRON": {
+    "name": "Cauldron Skin",
+    "rarity": "EPIC"
+  },
+  "BACKPACK_COOLER": {
+    "name": "Cooler Skin",
+    "rarity": "EPIC"
+  },
+  "BAG_OF_COAL_BACKPACK": {
+    "name": "Bag of Coal Backpack Skin",
+    "rarity": "EPIC"
+  },
+  "BALLOON_HAT_2024_AQUA": {
+    "name": "Aqua 5th Anniversary Balloon Hat",
+    "rarity": "SPECIAL"
+  },
+  "BALLOON_HAT_2024_BLACK": {
+    "name": "Black 5th Anniversary Balloon Hat",
+    "rarity": "SPECIAL"
+  },
+  "BALLOON_HAT_2024_GREEN": {
+    "name": "Green 5th Anniversary Balloon Hat",
+    "rarity": "SPECIAL"
+  },
+  "BALLOON_HAT_2024_LIME": {
+    "name": "Lime 5th Anniversary Balloon Hat",
+    "rarity": "SPECIAL"
+  },
+  "BALLOON_HAT_2024_ORANGE": {
+    "name": "Orange 5th Anniversary Balloon Hat",
+    "rarity": "SPECIAL"
+  },
+  "BALLOON_HAT_2024_PINK": {
+    "name": "Pink 5th Anniversary Balloon Hat",
+    "rarity": "SPECIAL"
+  },
+  "BALLOON_HAT_2024_PURPLE": {
+    "name": "Purple 5th Anniversary Balloon Hat",
+    "rarity": "SPECIAL"
+  },
+  "BALLOON_HAT_2024_RED": {
+    "name": "Red 5th Anniversary Balloon Hat",
+    "rarity": "SPECIAL"
+  },
+  "BALLOON_HAT_2024_YELLOW": {
+    "name": "Yellow 5th Anniversary Balloon Hat",
+    "rarity": "SPECIAL"
+  },
+  "BALLOON_HAT_2025_AQUA": {
+    "name": "Aqua 6th Anniversary Balloon Hat",
+    "rarity": "SPECIAL"
+  },
+  "BALLOON_HAT_2025_BLACK": {
+    "name": "Black 6th Anniversary Balloon Hat",
+    "rarity": "SPECIAL"
+  },
+  "BALLOON_HAT_2025_GREEN": {
+    "name": "Green 6th Anniversary Balloon Hat",
+    "rarity": "SPECIAL"
+  },
+  "BALLOON_HAT_2025_LIME": {
+    "name": "Lime 6th Anniversary Balloon Hat",
+    "rarity": "SPECIAL"
+  },
+  "BALLOON_HAT_2025_ORANGE": {
+    "name": "Orange 6th Anniversary Balloon Hat",
+    "rarity": "SPECIAL"
+  },
+  "BALLOON_HAT_2025_PINK": {
+    "name": "Pink 6th Anniversary Balloon Hat",
+    "rarity": "SPECIAL"
+  },
+  "BALLOON_HAT_2025_PURPLE": {
+    "name": "Purple 6th Anniversary Balloon Hat",
+    "rarity": "SPECIAL"
+  },
+  "BALLOON_HAT_2025_RED": {
+    "name": "Red 6th Anniversary Balloon Hat",
+    "rarity": "SPECIAL"
+  },
+  "BALLOON_HAT_2025_YELLOW": {
+    "name": "Yellow 6th Anniversary Balloon Hat",
+    "rarity": "SPECIAL"
+  },
+  "BAT_PERSON_HERO": {
+    "name": "Hero Skin",
+    "rarity": "EPIC"
+  },
+  "BEACH_BALL_FLUX": {
+    "name": "Beach Ball Power Orb Skin",
+    "rarity": "MYTHIC"
+  },
+  "BEACON": {
+    "name": "Beacon Block",
+    "rarity": "COMMON"
+  },
+  "BEJEWELED_COLLAR": {
+    "name": "Bejeweled Collar",
+    "rarity": "RARE"
+  },
+  "BERSERKER_SANDSTORM_CAT": {
+    "name": "Sandstorm Cat Skin",
+    "rarity": "EPIC"
+  },
+  "BETRAYAL_HEAD": {
+    "name": "Head of Betrayal",
+    "rarity": "UNCOMMON"
+  },
+  "BINGBOW": {
+    "name": "Bingbow",
+    "rarity": "EPIC"
+  },
+  "BINGHOE": {
+    "name": "Binghoe",
+    "rarity": "EPIC"
+  },
+  "BINGOLIBUR": {
+    "name": "Bingolibur",
+    "rarity": "RARE"
+  },
+  "BINGONIMBUS_2000": {
+    "name": "Bingonimbus 2000",
+    "rarity": "EPIC"
+  },
+  "BINGO_COMBAT_TALISMAN": {
+    "name": "Bingo Combat Talisman",
+    "rarity": "COMMON"
+  },
+  "BINGO_LAVA_ROD": {
+    "name": "Bingo Lava Rod",
+    "rarity": "RARE"
+  },
+  "BINGO_RIFT_TALISMAN": {
+    "name": "Bingo Rift Talisman",
+    "rarity": "COMMON"
+  },
+  "BINGO_ROD": {
+    "name": "Bingo Rod",
+    "rarity": "RARE"
+  },
+  "BIOHAZARD_CONTROL": {
+    "name": "Hazard Control Skin",
+    "rarity": "LEGENDARY"
+  },
+  "BIOHAZARD_PUMPKIN_SPICE": {
+    "name": "Pumpkin Spice Skin",
+    "rarity": "EPIC"
+  },
+  "BIOHAZARD_SPACE_BLACK_ICE": {
+    "name": "Black Ice Space Skin",
+    "rarity": "EPIC"
+  },
+  "BIOHAZARD_SPACE_RED": {
+    "name": "Red Space Skin",
+    "rarity": "EPIC"
+  },
+  "BIOHAZARD_SPACE_SNOWFLAKE": {
+    "name": "Snowflake Space Skin",
+    "rarity": "EPIC"
+  },
+  "BIOHAZARD_SPACE_TEAL": {
+    "name": "Teal Space Skin",
+    "rarity": "EPIC"
+  },
+  "BIOHAZARD_SPACE_YELLOW": {
+    "name": "Yellow Space Skin",
+    "rarity": "EPIC"
+  },
+  "BLAZETEKK_HAM": {
+    "name": "Blazetekk\u2122 Ham",
+    "rarity": "SPECIAL"
+  },
+  "BLAZING_CRIMSON": {
+    "name": "Blazing Crimson Helmet Skin",
+    "rarity": "ULTIMATE"
+  },
+  "BLESSED_FROG_BRONZE": {
+    "name": "Blessed Frog BRONZE",
+    "rarity": "RARE"
+  },
+  "BLESSED_FROG_DIAMOND": {
+    "name": "Blessed Frog DIAMOND",
+    "rarity": "RARE"
+  },
+  "BLESSED_FROG_GOLD": {
+    "name": "Blessed Frog GOLD",
+    "rarity": "RARE"
+  },
+  "BLESSED_FROG_SILVER": {
+    "name": "Blessed Frog SILVER",
+    "rarity": "RARE"
+  },
+  "BLOBFISH_BRONZE": {
+    "name": "Blobfish BRONZE",
+    "rarity": "COMMON"
+  },
+  "BLOBFISH_DIAMOND": {
+    "name": "Blobfish DIAMOND",
+    "rarity": "COMMON"
+  },
+  "BLOBFISH_GOLD": {
+    "name": "Blobfish GOLD",
+    "rarity": "COMMON"
+  },
+  "BLOBFISH_SILVER": {
+    "name": "Blobfish SILVER",
+    "rarity": "COMMON"
+  },
+  "BLOOD_MOON_FISH_ORB": {
+    "name": "Blood Moon Fishing Deployable Skin",
+    "rarity": "MYTHIC"
+  },
+  "BONZO_MASK_JESTER": {
+    "name": "Jester Bonzo's Mask Skin",
+    "rarity": "MYTHIC"
+  },
+  "BOOGER_THE_FISH": {
+    "name": "Booger the Fish",
+    "rarity": "SPECIAL"
+  },
+  "BOO_STONE": {
+    "name": "Boo Stone",
+    "rarity": "RARE"
+  },
+  "BULLFROG_BRONZE": {
+    "name": "Bullfrog BRONZE",
+    "rarity": "RARE"
+  },
+  "BULLFROG_DIAMOND": {
+    "name": "Bullfrog DIAMOND",
+    "rarity": "RARE"
+  },
+  "BULLFROG_GOLD": {
+    "name": "Bullfrog GOLD",
+    "rarity": "RARE"
+  },
+  "BULLFROG_SILVER": {
+    "name": "Bullfrog SILVER",
+    "rarity": "RARE"
+  },
+  "CADUCEUS_MENDING_CROWN": {
+    "name": "Caduceus Mender Skin",
+    "rarity": "ULTIMATE"
+  },
+  "CAKE_HAT_2026_AQUA": {
+    "name": "Aqua 7th Anniversary Cake Hat",
+    "rarity": "SPECIAL"
+  },
+  "CAKE_HAT_2026_BLACK": {
+    "name": "Black 7th Anniversary Cake Hat",
+    "rarity": "SPECIAL"
+  },
+  "CAKE_HAT_2026_GREEN": {
+    "name": "Green 7th Anniversary Cake Hat",
+    "rarity": "SPECIAL"
+  },
+  "CAKE_HAT_2026_LIME": {
+    "name": "Lime 7th Anniversary Cake Hat",
+    "rarity": "SPECIAL"
+  },
+  "CAKE_HAT_2026_ORANGE": {
+    "name": "Orange 7th Anniversary Cake Hat",
+    "rarity": "SPECIAL"
+  },
+  "CAKE_HAT_2026_PINK": {
+    "name": "Pink 7th Anniversary Cake Hat",
+    "rarity": "SPECIAL"
+  },
+  "CAKE_HAT_2026_PURPLE": {
+    "name": "Purple 7th Anniversary Cake Hat",
+    "rarity": "SPECIAL"
+  },
+  "CAKE_HAT_2026_RED": {
+    "name": "Red 7th Anniversary Cake Hat",
+    "rarity": "SPECIAL"
+  },
+  "CAKE_HAT_2026_YELLOW": {
+    "name": "Yellow 7th Anniversary Cake Hat",
+    "rarity": "SPECIAL"
+  },
+  "CAMPAIGN_POSTER": {
+    "name": "Campaign Poster",
+    "rarity": "SPECIAL"
+  },
+  "CAMPFIRE_FLUX": {
+    "name": "Campfire Power Orb Skin",
+    "rarity": "ULTIMATE"
+  },
+  "CANDY_CANE_SUPERIOR_DRAGON": {
+    "name": "Candy Cane Superior Dragon Skin",
+    "rarity": "EPIC"
+  },
+  "CANDY_CORN_SUPERIOR_DRAGON": {
+    "name": "Candy Corn Superior Dragon Skin",
+    "rarity": "EPIC"
+  },
+  "CARROT": {
+    "name": "Carrots",
+    "rarity": "COMMON"
+  },
+  "CAVE_FROG_BRONZE": {
+    "name": "Cave Frog BRONZE",
+    "rarity": "EPIC"
+  },
+  "CAVE_FROG_DIAMOND": {
+    "name": "Cave Frog DIAMOND",
+    "rarity": "EPIC"
+  },
+  "CAVE_FROG_GOLD": {
+    "name": "Cave Frog GOLD",
+    "rarity": "EPIC"
+  },
+  "CAVE_FROG_SILVER": {
+    "name": "Cave Frog SILVER",
+    "rarity": "EPIC"
+  },
+  "CHAOS_TERROR": {
+    "name": "Chaos Terror Helmet Skin",
+    "rarity": "ULTIMATE"
+  },
+  "CHEF_PERSONALITY": {
+    "name": "Chef Minion Skin",
+    "rarity": "COMMON"
+  },
+  "CHERRY_BLOSSOM_FLUX": {
+    "name": "Cherry Blossom Power Orb Skin",
+    "rarity": "MYTHIC"
+  },
+  "CHRISTMAS_STOCKING_BACKPACK": {
+    "name": "Christmas Stocking Backpack Skin",
+    "rarity": "EPIC"
+  },
+  "CLOVER_CROWN": {
+    "name": "Clover Crown Skin",
+    "rarity": "MYTHIC"
+  },
+  "COAL:1": {
+    "name": "Charcoal",
+    "rarity": "COMMON"
+  },
+  "COBBLE_WALL:1": {
+    "name": "Mossy Cobblestone Wall",
+    "rarity": "COMMON"
+  },
+  "COCOA": {
+    "name": "Cocoa Plant",
+    "rarity": "COMMON"
+  },
+  "COMMAND": {
+    "name": "Command Block",
+    "rarity": "COMMON"
+  },
+  "COMMAND_MINECART": {
+    "name": "Minecart with Command Block",
+    "rarity": "COMMON"
+  },
+  "COMMON_FROG_BRONZE": {
+    "name": "Common Frog BRONZE",
+    "rarity": "COMMON"
+  },
+  "COMMON_FROG_DIAMOND": {
+    "name": "Common Frog DIAMOND",
+    "rarity": "COMMON"
+  },
+  "COMMON_FROG_GOLD": {
+    "name": "Common Frog GOLD",
+    "rarity": "COMMON"
+  },
+  "COMMON_FROG_SILVER": {
+    "name": "Common Frog SILVER",
+    "rarity": "COMMON"
+  },
+  "CONDENSED_HONEYCOMB": {
+    "name": "Condensed Honeycomb",
+    "rarity": "RARE"
+  },
+  "CORRUPT_WITHER_GOGGLES": {
+    "name": "Corrupt Wither Goggles Helmet Skin",
+    "rarity": "ULTIMATE"
+  },
+  "CRIMSON_SPOOKY": {
+    "name": "Spooky Skin",
+    "rarity": "LEGENDARY"
+  },
+  "CROWN_OF_AVARICE_ROYAL": {
+    "name": "Grand Royal Skin",
+    "rarity": "ULTIMATE"
+  },
+  "DANTE_GREENHOUSE_SKIN": {
+    "name": "Dante's Uprising Greenhouse Skin",
+    "rarity": "LEGENDARY"
+  },
+  "DEAD_MANS_CHESTPLATE": {
+    "name": "Dead Man's Chestplate",
+    "rarity": "RARE"
+  },
+  "DEAD_MANS_JOURNAL": {
+    "name": "Dead Man's Journal",
+    "rarity": "EPIC"
+  },
+  "DEAD_SEED": {
+    "name": "Dead Seed",
+    "rarity": "RARE"
+  },
+  "DIFFICULT_ITEM": {
+    "name": "An Extremely Difficult Item For You To Find",
+    "rarity": "SPECIAL"
+  },
+  "DIVER_FROZEN": {
+    "name": "Frozen Diver Skin",
+    "rarity": "EPIC"
+  },
+  "DOUBLE_GUMBALL_FLUX": {
+    "name": "Gumball Machine Power Orb Skin",
+    "rarity": "MYTHIC"
+  },
+  "DOUBLE_ICE_CREAM_FLUX": {
+    "name": "Ice Cream Cone Power Orb Skin",
+    "rarity": "MYTHIC"
+  },
+  "DOUBLE_PHONE_BOOTH_FLUX": {
+    "name": "Phone Booth Power Orb Skin",
+    "rarity": "MYTHIC"
+  },
+  "DRAGON_EGG_BACKPACK": {
+    "name": "Dragon Egg Backpack Skin",
+    "rarity": "EPIC"
+  },
+  "DRAGON_WYVERN": {
+    "name": "Wyvern Dragon Helmet Skin",
+    "rarity": "LEGENDARY"
+  },
+  "DREAMSPIRE_TORCH": {
+    "name": "Dreamspire Torch",
+    "rarity": "SPECIAL"
+  },
+  "DUMPSTER_DIVER": {
+    "name": "Dumpster Diver Helmet Skin",
+    "rarity": "MYTHIC"
+  },
+  "DWARVEN_IRON_HAMMER": {
+    "name": "Scavenged Iron Hammer",
+    "rarity": "SPECIAL"
+  },
+  "DYE_AQUAMARINE": {
+    "name": "Aquamarine Dye",
+    "rarity": "LEGENDARY"
+  },
+  "DYE_ARCHFIEND": {
+    "name": "Archfiend Dye",
+    "rarity": "LEGENDARY"
+  },
+  "DYE_AURORA": {
+    "name": "Aurora Dye",
+    "rarity": "MYTHIC"
+  },
+  "DYE_BEACH": {
+    "name": "Beach Dye",
+    "rarity": "MYTHIC"
+  },
+  "DYE_BINGO_BLUE": {
+    "name": "Bingo Blue Dye",
+    "rarity": "LEGENDARY"
+  },
+  "DYE_BLACK_ICE": {
+    "name": "Black Ice Dye",
+    "rarity": "MYTHIC"
+  },
+  "DYE_BLACK_OPAL": {
+    "name": "Black Opal Dye",
+    "rarity": "MYTHIC"
+  },
+  "DYE_BONE": {
+    "name": "Bone Dye",
+    "rarity": "LEGENDARY"
+  },
+  "DYE_BRICK_RED": {
+    "name": "Brick Red Dye",
+    "rarity": "LEGENDARY"
+  },
+  "DYE_BYZANTIUM": {
+    "name": "Byzantium Dye",
+    "rarity": "LEGENDARY"
+  },
+  "DYE_CARMINE": {
+    "name": "Carmine Dye",
+    "rarity": "LEGENDARY"
+  },
+  "DYE_CELADON": {
+    "name": "Celadon Dye",
+    "rarity": "LEGENDARY"
+  },
+  "DYE_CELESTE": {
+    "name": "Celeste Dye",
+    "rarity": "LEGENDARY"
+  },
+  "DYE_CHARCOAL": {
+    "name": "Charcoal Dye",
+    "rarity": "MYTHIC"
+  },
+  "DYE_CHOCOLATE": {
+    "name": "Chocolate Dye",
+    "rarity": "EPIC"
+  },
+  "DYE_COPPER": {
+    "name": "Copper Dye",
+    "rarity": "LEGENDARY"
+  },
+  "DYE_CYCLAMEN": {
+    "name": "Cyclamen Dye",
+    "rarity": "LEGENDARY"
+  },
+  "DYE_DARK_PURPLE": {
+    "name": "Dark Purple Dye",
+    "rarity": "LEGENDARY"
+  },
+  "DYE_DUNG": {
+    "name": "Dung Dye",
+    "rarity": "LEGENDARY"
+  },
+  "DYE_DUSK": {
+    "name": "Dusk Dye",
+    "rarity": "MYTHIC"
+  },
+  "DYE_EMERALD": {
+    "name": "Emerald Dye",
+    "rarity": "LEGENDARY"
+  },
+  "DYE_FLAME": {
+    "name": "Flame Dye",
+    "rarity": "LEGENDARY"
+  },
+  "DYE_FOREST": {
+    "name": "Forest Dye",
+    "rarity": "MYTHIC"
+  },
+  "DYE_FOSSIL": {
+    "name": "Fossil Dye",
+    "rarity": "LEGENDARY"
+  },
+  "DYE_FROG": {
+    "name": "Frog Dye",
+    "rarity": "MYTHIC"
+  },
+  "DYE_FROSTBITTEN": {
+    "name": "Frostbitten Dye",
+    "rarity": "LEGENDARY"
+  },
+  "DYE_HELLEBORE": {
+    "name": "Hellebore Dye",
+    "rarity": "MYTHIC"
+  },
+  "DYE_HOLLY": {
+    "name": "Holly Dye",
+    "rarity": "EPIC"
+  },
+  "DYE_ICEBERG": {
+    "name": "Iceberg Dye",
+    "rarity": "LEGENDARY"
+  },
+  "DYE_JADE": {
+    "name": "Jade Dye",
+    "rarity": "LEGENDARY"
+  },
+  "DYE_JERRY": {
+    "name": "Jerry Dye",
+    "rarity": "MYTHIC"
+  },
+  "DYE_KINGFISHER": {
+    "name": "Kingfisher Dye",
+    "rarity": "MYTHIC"
+  },
+  "DYE_LAVA": {
+    "name": "Lava Dye",
+    "rarity": "MYTHIC"
+  },
+  "DYE_LIVID": {
+    "name": "Livid Dye",
+    "rarity": "LEGENDARY"
+  },
+  "DYE_LUCKY": {
+    "name": "Lucky Dye",
+    "rarity": "MYTHIC"
+  },
+  "DYE_MANGO": {
+    "name": "Mango Dye",
+    "rarity": "LEGENDARY"
+  },
+  "DYE_MARINE": {
+    "name": "Marine Dye",
+    "rarity": "MYTHIC"
+  },
+  "DYE_MATCHA": {
+    "name": "Matcha Dye",
+    "rarity": "LEGENDARY"
+  },
+  "DYE_MIDNIGHT": {
+    "name": "Midnight Dye",
+    "rarity": "LEGENDARY"
+  },
+  "DYE_MOCHA": {
+    "name": "Mocha Dye",
+    "rarity": "LEGENDARY"
+  },
+  "DYE_MYTHOLOGICAL": {
+    "name": "Mythological Dye",
+    "rarity": "LEGENDARY"
+  },
+  "DYE_NADESHIKO": {
+    "name": "Nadeshiko Dye",
+    "rarity": "LEGENDARY"
+  },
+  "DYE_NECRON": {
+    "name": "Necron Dye",
+    "rarity": "EPIC"
+  },
+  "DYE_NYANZA": {
+    "name": "Nyanza Dye",
+    "rarity": "LEGENDARY"
+  },
+  "DYE_OASIS": {
+    "name": "Oasis Dye",
+    "rarity": "MYTHIC"
+  },
+  "DYE_OCEAN": {
+    "name": "Ocean Dye",
+    "rarity": "MYTHIC"
+  },
+  "DYE_PASTEL_SKY": {
+    "name": "Pastel Sky Dye",
+    "rarity": "MYTHIC"
+  },
+  "DYE_PEARLESCENT": {
+    "name": "Pearlescent Dye",
+    "rarity": "LEGENDARY"
+  },
+  "DYE_PELT": {
+    "name": "Pelt Dye",
+    "rarity": "LEGENDARY"
+  },
+  "DYE_PERIWINKLE": {
+    "name": "Periwinkle Dye",
+    "rarity": "LEGENDARY"
+  },
+  "DYE_PORTAL": {
+    "name": "Portal Dye",
+    "rarity": "MYTHIC"
+  },
+  "DYE_PURE_BLACK": {
+    "name": "Pure Black Dye",
+    "rarity": "EPIC"
+  },
+  "DYE_PURE_BLUE": {
+    "name": "Pure Blue Dye",
+    "rarity": "LEGENDARY"
+  },
+  "DYE_PURE_WHITE": {
+    "name": "Pure White Dye",
+    "rarity": "EPIC"
+  },
+  "DYE_PURE_YELLOW": {
+    "name": "Pure Yellow Dye",
+    "rarity": "LEGENDARY"
+  },
+  "DYE_RED_TULIP": {
+    "name": "Red Tulip Dye",
+    "rarity": "MYTHIC"
+  },
+  "DYE_ROSE": {
+    "name": "Rose Dye",
+    "rarity": "MYTHIC"
+  },
+  "DYE_SANGRIA": {
+    "name": "Sangria Dye",
+    "rarity": "LEGENDARY"
+  },
+  "DYE_SECRET": {
+    "name": "Secret Dye",
+    "rarity": "LEGENDARY"
+  },
+  "DYE_SLUDGE": {
+    "name": "Sludge Dye",
+    "rarity": "MYTHIC"
+  },
+  "DYE_SNOWFLAKE": {
+    "name": "Snowflake Dye",
+    "rarity": "MYTHIC"
+  },
+  "DYE_SPIRIT": {
+    "name": "Spirit Dye",
+    "rarity": "MYTHIC"
+  },
+  "DYE_SPOOKY": {
+    "name": "Spooky Dye",
+    "rarity": "MYTHIC"
+  },
+  "DYE_SUNFLOWER": {
+    "name": "Sunflower Dye",
+    "rarity": "MYTHIC"
+  },
+  "DYE_SUNSET": {
+    "name": "Sunset Dye",
+    "rarity": "MYTHIC"
+  },
+  "DYE_TREASURE": {
+    "name": "Treasure Dye",
+    "rarity": "LEGENDARY"
+  },
+  "DYE_WARDEN": {
+    "name": "Warden Dye",
+    "rarity": "MYTHIC"
+  },
+  "DYE_WILD_STRAWBERRY": {
+    "name": "Wild Strawberry Dye",
+    "rarity": "LEGENDARY"
+  },
+  "EERIE_TOY": {
+    "name": "Eerie Toy",
+    "rarity": "EPIC"
+  },
+  "EERIE_TREAT": {
+    "name": "Eerie Treat",
+    "rarity": "RARE"
+  },
+  "ELECTRIC_SORROW": {
+    "name": "Electric Sorrow Helmet Skin",
+    "rarity": "LEGENDARY"
+  },
+  "ENCHANTED_NOOK_BARN_SKIN": {
+    "name": "Enchanted Nook Barn Skin",
+    "rarity": "EPIC"
+  },
+  "ENCHANTED_SHEARS": {
+    "name": "Enchanted Shears",
+    "rarity": "COMMON"
+  },
+  "END_BARN_SKIN": {
+    "name": "The End Barn Skin",
+    "rarity": "LEGENDARY"
+  },
+  "EPHEMERAL_GRATITUDE": {
+    "name": "Ephemeral Gratitude",
+    "rarity": "UNCOMMON"
+  },
+  "ESSENCE_CRIMSON": {
+    "name": "Crimson Essence",
+    "rarity": null
+  },
+  "ESSENCE_DIAMOND": {
+    "name": "Diamond Essence",
+    "rarity": null
+  },
+  "ESSENCE_DRAGON": {
+    "name": "Dragon Essence",
+    "rarity": null
+  },
+  "ESSENCE_FOREST": {
+    "name": "Forest Essence",
+    "rarity": null
+  },
+  "ESSENCE_FOSSIL": {
+    "name": "Fossil Essence",
+    "rarity": null
+  },
+  "ESSENCE_GOLD": {
+    "name": "Gold Essence",
+    "rarity": null
+  },
+  "ESSENCE_ICE": {
+    "name": "Ice Essence",
+    "rarity": null
+  },
+  "ESSENCE_SAFARI": {
+    "name": "Safari Essence",
+    "rarity": null
+  },
+  "ESSENCE_SPIDER": {
+    "name": "Spider Essence",
+    "rarity": null
+  },
+  "ESSENCE_SUN_GECKO": {
+    "name": "Sun Gecko Essence",
+    "rarity": null
+  },
+  "ESSENCE_UNDEAD": {
+    "name": "Undead Essence",
+    "rarity": null
+  },
+  "ESSENCE_WITHER": {
+    "name": "Wither Essence",
+    "rarity": null
+  },
+  "EXPLODING_FROG_BRONZE": {
+    "name": "Exploding Frog BRONZE",
+    "rarity": "UNCOMMON"
+  },
+  "EXPLODING_FROG_DIAMOND": {
+    "name": "Exploding Frog DIAMOND",
+    "rarity": "UNCOMMON"
+  },
+  "EXPLODING_FROG_GOLD": {
+    "name": "Exploding Frog GOLD",
+    "rarity": "UNCOMMON"
+  },
+  "EXPLODING_FROG_SILVER": {
+    "name": "Exploding Frog SILVER",
+    "rarity": "UNCOMMON"
+  },
+  "FACTION_RABBIT_ALLEY": {
+    "name": "Alley",
+    "rarity": "COMMON"
+  },
+  "FACTION_RABBIT_ANCHOR": {
+    "name": "Anchor",
+    "rarity": "UNCOMMON"
+  },
+  "FACTION_RABBIT_ASTER": {
+    "name": "Aster",
+    "rarity": "RARE"
+  },
+  "FACTION_RABBIT_AVALANCHE": {
+    "name": "Avalanche",
+    "rarity": "EPIC"
+  },
+  "FACTION_RABBIT_CANYON": {
+    "name": "Canyon",
+    "rarity": "UNCOMMON"
+  },
+  "FACTION_RABBIT_CHASM": {
+    "name": "Chasm",
+    "rarity": "COMMON"
+  },
+  "FACTION_RABBIT_CLOVER": {
+    "name": "Clover",
+    "rarity": "UNCOMMON"
+  },
+  "FACTION_RABBIT_COBBLE": {
+    "name": "Cobble",
+    "rarity": "COMMON"
+  },
+  "FACTION_RABBIT_COCONUT": {
+    "name": "Coconut",
+    "rarity": "RARE"
+  },
+  "FACTION_RABBIT_CRAG": {
+    "name": "Crag",
+    "rarity": "RARE"
+  },
+  "FACTION_RABBIT_DAISY": {
+    "name": "Daisy",
+    "rarity": "COMMON"
+  },
+  "FACTION_RABBIT_DUNE": {
+    "name": "Dune",
+    "rarity": "EPIC"
+  },
+  "FACTION_RABBIT_EAGLE": {
+    "name": "Eagle",
+    "rarity": "RARE"
+  },
+  "FACTION_RABBIT_GLACIER": {
+    "name": "Glacier",
+    "rarity": "COMMON"
+  },
+  "FACTION_RABBIT_GRAFFITI": {
+    "name": "Graffiti",
+    "rarity": "UNCOMMON"
+  },
+  "FACTION_RABBIT_GRANITE": {
+    "name": "Granite",
+    "rarity": "COMMON"
+  },
+  "FACTION_RABBIT_HAYBALE": {
+    "name": "Haybale",
+    "rarity": "COMMON"
+  },
+  "FACTION_RABBIT_HAZEL": {
+    "name": "Hazel",
+    "rarity": "COMMON"
+  },
+  "FACTION_RABBIT_HORIZON": {
+    "name": "Horizon",
+    "rarity": "LEGENDARY"
+  },
+  "FACTION_RABBIT_ICEFUR": {
+    "name": "Icefur",
+    "rarity": "UNCOMMON"
+  },
+  "FACTION_RABBIT_IRIS": {
+    "name": "Iris",
+    "rarity": "RARE"
+  },
+  "FACTION_RABBIT_JUNIPER": {
+    "name": "Juniper",
+    "rarity": "EPIC"
+  },
+  "FACTION_RABBIT_LAGOON": {
+    "name": "Lagoon",
+    "rarity": "UNCOMMON"
+  },
+  "FACTION_RABBIT_LAVENDER": {
+    "name": "Lavender",
+    "rarity": "EPIC"
+  },
+  "FACTION_RABBIT_MARIGOLD": {
+    "name": "Marigold",
+    "rarity": "UNCOMMON"
+  },
+  "FACTION_RABBIT_MAYOR": {
+    "name": "Mayor",
+    "rarity": "LEGENDARY"
+  },
+  "FACTION_RABBIT_MINISTER": {
+    "name": "Minister",
+    "rarity": "EPIC"
+  },
+  "FACTION_RABBIT_MISTRAL": {
+    "name": "Mistral",
+    "rarity": "COMMON"
+  },
+  "FACTION_RABBIT_MOCKTAIL": {
+    "name": "Mocktail",
+    "rarity": "UNCOMMON"
+  },
+  "FACTION_RABBIT_MOSS": {
+    "name": "Moss",
+    "rarity": "UNCOMMON"
+  },
+  "FACTION_RABBIT_NECTAR": {
+    "name": "Nectar",
+    "rarity": "UNCOMMON"
+  },
+  "FACTION_RABBIT_NEON": {
+    "name": "Neon",
+    "rarity": "EPIC"
+  },
+  "FACTION_RABBIT_OASIS": {
+    "name": "Oasis",
+    "rarity": "RARE"
+  },
+  "FACTION_RABBIT_PALM": {
+    "name": "Palm",
+    "rarity": "COMMON"
+  },
+  "FACTION_RABBIT_PEON": {
+    "name": "Peon",
+    "rarity": "COMMON"
+  },
+  "FACTION_RABBIT_ROOT": {
+    "name": "Root",
+    "rarity": "COMMON"
+  },
+  "FACTION_RABBIT_ROSEBUD": {
+    "name": "Rosebud",
+    "rarity": "LEGENDARY"
+  },
+  "FACTION_RABBIT_SANDY": {
+    "name": "Sandy",
+    "rarity": "COMMON"
+  },
+  "FACTION_RABBIT_SCREE": {
+    "name": "Scree",
+    "rarity": "UNCOMMON"
+  },
+  "FACTION_RABBIT_SEABUN": {
+    "name": "Seabun",
+    "rarity": "UNCOMMON"
+  },
+  "FACTION_RABBIT_SEASHELL": {
+    "name": "Seashell",
+    "rarity": "COMMON"
+  },
+  "FACTION_RABBIT_SHORTCUT": {
+    "name": "Shortcut",
+    "rarity": "RARE"
+  },
+  "FACTION_RABBIT_SILO": {
+    "name": "Silo",
+    "rarity": "RARE"
+  },
+  "FACTION_RABBIT_SKYRISE": {
+    "name": "Skyrise",
+    "rarity": "UNCOMMON"
+  },
+  "FACTION_RABBIT_SPEEDY": {
+    "name": "Speedy",
+    "rarity": "COMMON"
+  },
+  "FACTION_RABBIT_SPLASH": {
+    "name": "Splash",
+    "rarity": "COMMON"
+  },
+  "FACTION_RABBIT_STARFISH": {
+    "name": "Starfish",
+    "rarity": "RARE"
+  },
+  "FACTION_RABBIT_SUBWAY": {
+    "name": "Subway",
+    "rarity": "COMMON"
+  },
+  "FACTION_RABBIT_SUMMIT": {
+    "name": "Summit",
+    "rarity": "EPIC"
+  },
+  "FACTION_RABBIT_SUNSET": {
+    "name": "Sunset",
+    "rarity": "LEGENDARY"
+  },
+  "FACTION_RABBIT_SURF": {
+    "name": "Surf",
+    "rarity": "EPIC"
+  },
+  "FACTION_RABBIT_TAN": {
+    "name": "Tan",
+    "rarity": "COMMON"
+  },
+  "FACTION_RABBIT_TAXI": {
+    "name": "Taxi",
+    "rarity": "RARE"
+  },
+  "FACTION_RABBIT_TIMBER": {
+    "name": "Timber",
+    "rarity": "COMMON"
+  },
+  "FACTION_RABBIT_TRAFFIC": {
+    "name": "Traffic",
+    "rarity": "UNCOMMON"
+  },
+  "FACTION_RABBIT_TUNDRA": {
+    "name": "Tundra",
+    "rarity": "RARE"
+  },
+  "FACTION_RABBIT_TUNNEL": {
+    "name": "Tunnel",
+    "rarity": "UNCOMMON"
+  },
+  "FACTION_RABBIT_TWIGY": {
+    "name": "Twigy",
+    "rarity": "COMMON"
+  },
+  "FACTION_RABBIT_VALLEY": {
+    "name": "Valley",
+    "rarity": "UNCOMMON"
+  },
+  "FACTION_RABBIT_WALKER": {
+    "name": "Walker",
+    "rarity": "RARE"
+  },
+  "FAIRY_BACKPACK": {
+    "name": "Fairy Backpack Skin",
+    "rarity": "EPIC"
+  },
+  "FAIRY_WINGS": {
+    "name": "Fairy Wings",
+    "rarity": "EPIC"
+  },
+  "FARMING_CONTEST_DISPLAY": {
+    "name": "Farming Contest Display",
+    "rarity": "UNCOMMON"
+  },
+  "FELINE_BLUEPRINT_SCRAP": {
+    "name": "Feline Blueprint Scrap",
+    "rarity": "SPECIAL"
+  },
+  "FERMENTO_BLOOM": {
+    "name": "Bloom Skin",
+    "rarity": "MYTHIC"
+  },
+  "FERMENTO_LEAF": {
+    "name": "Leaf Skin",
+    "rarity": "EPIC"
+  },
+  "FERMENTO_ULTIMATE": {
+    "name": "Harvester Helmet Skin",
+    "rarity": "ULTIMATE"
+  },
+  "FERTILIZED_JERRYSEED": {
+    "name": "Fertilized Jerryseed",
+    "rarity": "EPIC"
+  },
+  "FIG_TRUNK": {
+    "name": "Trunk Skin",
+    "rarity": "LEGENDARY"
+  },
+  "FINAL_DESTINATION_ATLAS": {
+    "name": "Atlas Skin",
+    "rarity": "LEGENDARY"
+  },
+  "FINAL_DESTINATION_ENDER_KNIGHT": {
+    "name": "Ender Knight Skin",
+    "rarity": "MYTHIC"
+  },
+  "FIREBALL": {
+    "name": "Fire Charge",
+    "rarity": "COMMON"
+  },
+  "FIREWORKS_SHADOW_ASSASSIN": {
+    "name": "Fireworks Shadow Assassin Skin",
+    "rarity": "EPIC"
+  },
+  "FLORAL_FLUX": {
+    "name": "Floral Power Orb Skin",
+    "rarity": "MYTHIC"
+  },
+  "FLOWER_POT_ITEM": {
+    "name": "Flower Pot",
+    "rarity": "COMMON"
+  },
+  "FLYFISH_BRONZE": {
+    "name": "Flyfish BRONZE",
+    "rarity": "UNCOMMON"
+  },
+  "FLYFISH_DIAMOND": {
+    "name": "Flyfish DIAMOND",
+    "rarity": "UNCOMMON"
+  },
+  "FLYFISH_GOLD": {
+    "name": "Flyfish GOLD",
+    "rarity": "UNCOMMON"
+  },
+  "FLYFISH_SILVER": {
+    "name": "Flyfish SILVER",
+    "rarity": "UNCOMMON"
+  },
+  "FOOLS_BLUEPRINT_SCRAP": {
+    "name": "Fool's Blueprint Scrap",
+    "rarity": "SPECIAL"
+  },
+  "FOSSIL_MUNCHER_PERSONALITY": {
+    "name": "Fossil Muncher Minion Skin",
+    "rarity": "COMMON"
+  },
+  "FREE_SPIDER": {
+    "name": "Free Spider",
+    "rarity": "EPIC"
+  },
+  "FREE_WILL_REFUND": {
+    "name": "Free Will (Refund)",
+    "rarity": "LEGENDARY"
+  },
+  "FRENCH_FRIES": {
+    "name": "French Fries",
+    "rarity": "COMMON"
+  },
+  "FROZEN_BLAZE_FROST_KNIGHT": {
+    "name": "Frost Knight Skin",
+    "rarity": "EPIC"
+  },
+  "FROZEN_BLAZE_ICEBERG": {
+    "name": "Iceberg Skin",
+    "rarity": "EPIC"
+  },
+  "FROZEN_SPIDER": {
+    "name": "Frozen Spider",
+    "rarity": "LEGENDARY"
+  },
+  "FUDGE_MINT_CORE": {
+    "name": "Fudge Mint Core",
+    "rarity": "SPECIAL"
+  },
+  "GARDEN_WARRIOR_FERMENTO": {
+    "name": "Garden Warrior Fermento Helmet Skin",
+    "rarity": "MYTHIC"
+  },
+  "GEMSTONE_DIVAN": {
+    "name": "Gemstone Divan Helmet Skin",
+    "rarity": "ULTIMATE"
+  },
+  "GEM_FLUX": {
+    "name": "Gem Power Orb Skin",
+    "rarity": "MYTHIC"
+  },
+  "GHOSTFLY_SOUL": {
+    "name": "Ghostfly's Soul",
+    "rarity": "SPECIAL"
+  },
+  "GIFT_BLACK_BACKPACK": {
+    "name": "Black Gift Backpack Skin",
+    "rarity": "EPIC"
+  },
+  "GIFT_BLUE_BACKPACK": {
+    "name": "Blue Gift Backpack Skin",
+    "rarity": "EPIC"
+  },
+  "GIFT_GOLD_BACKPACK": {
+    "name": "Gold Gift Backpack Skin",
+    "rarity": "EPIC"
+  },
+  "GIFT_GREEN_BACKPACK": {
+    "name": "Green Gift Backpack Skin",
+    "rarity": "EPIC"
+  },
+  "GIFT_PURPLE_BACKPACK": {
+    "name": "Purple Gift Backpack Skin",
+    "rarity": "EPIC"
+  },
+  "GIFT_WHITE_BACKPACK": {
+    "name": "White Gift Backpack Skin",
+    "rarity": "EPIC"
+  },
+  "GLACIAL_DIVAN": {
+    "name": "Glacial Divan Helmet Skin",
+    "rarity": "ULTIMATE"
+  },
+  "GLACITE_GUARDIAN_CYAN": {
+    "name": "Cyan Guardian Glacite Helmet Skin",
+    "rarity": "EPIC"
+  },
+  "GLACITE_GUARDIAN_DARK": {
+    "name": "Dark Guardian Glacite Helmet Skin",
+    "rarity": "EPIC"
+  },
+  "GLACITE_GUARDIAN_GLACIAL": {
+    "name": "Glacial Guardian Glacite Helmet Skin",
+    "rarity": "EPIC"
+  },
+  "GLACITE_GUARDIAN_LIGHT": {
+    "name": "Light Guardian Glacite Helmet Skin",
+    "rarity": "EPIC"
+  },
+  "GLACITE_GUARDIAN_PURPLE": {
+    "name": "Purple Guardian Glacite Helmet Skin",
+    "rarity": "EPIC"
+  },
+  "GLISTENING_MELON_FLUX": {
+    "name": "Glistening Melon Power Orb Skin",
+    "rarity": "MYTHIC"
+  },
+  "GLOSSY_MINERAL_HELMET_ROYAL": {
+    "name": "Royal Skin",
+    "rarity": "EPIC"
+  },
+  "GLOSSY_MINERAL_SLIMEY": {
+    "name": "Slimey Skin",
+    "rarity": "LEGENDARY"
+  },
+  "GLOWING_GRAPE_FLUX": {
+    "name": "Glowing Grape Power Orb Skin",
+    "rarity": "MYTHIC"
+  },
+  "GLYPH_CONCLAMATUS": {
+    "name": "Conclamatus Glyph",
+    "rarity": "EPIC"
+  },
+  "GLYPH_FIRMITAS": {
+    "name": "Firmitas Glyph",
+    "rarity": "EPIC"
+  },
+  "GLYPH_FORTIS": {
+    "name": "Fortis Glyph",
+    "rarity": "EPIC"
+  },
+  "GLYPH_PERNIMIUS": {
+    "name": "Pernimius Glyph",
+    "rarity": "EPIC"
+  },
+  "GLYPH_POTENTIA": {
+    "name": "Potentia Glyph",
+    "rarity": "EPIC"
+  },
+  "GLYPH_ROBUR": {
+    "name": "Robur Glyph",
+    "rarity": "EPIC"
+  },
+  "GLYPH_VALIDUS": {
+    "name": "Validus Glyph",
+    "rarity": "EPIC"
+  },
+  "GLYPH_VIS": {
+    "name": "Vis Glyph",
+    "rarity": "EPIC"
+  },
+  "GOBLIN_HELMET_BABY": {
+    "name": "Baby Skin",
+    "rarity": "EPIC"
+  },
+  "GOBLIN_HELMET_DIAMOND": {
+    "name": "Diamond Skin",
+    "rarity": "EPIC"
+  },
+  "GOBLIN_HELMET_GENIE": {
+    "name": "Genie Skin",
+    "rarity": "EPIC"
+  },
+  "GOBLIN_HELMET_GOLDEN": {
+    "name": "Golden Skin",
+    "rarity": "EPIC"
+  },
+  "GOBLIN_HELMET_THIEF": {
+    "name": "Thief Skin",
+    "rarity": "EPIC"
+  },
+  "GOLDEN_ANCIENT_EGG_FLUX": {
+    "name": "Golden Turtle Egg Power Orb Skin",
+    "rarity": "MYTHIC"
+  },
+  "GOLDEN_APPLE_FLUX": {
+    "name": "Golden Apple Power Orb Skin",
+    "rarity": "MYTHIC"
+  },
+  "GOLDEN_FISH_BRONZE": {
+    "name": "Golden Fish BRONZE",
+    "rarity": "LEGENDARY"
+  },
+  "GOLDEN_FISH_DIAMOND": {
+    "name": "Golden Fish DIAMOND",
+    "rarity": "LEGENDARY"
+  },
+  "GOLDEN_FISH_GOLD": {
+    "name": "Golden Fish GOLD",
+    "rarity": "LEGENDARY"
+  },
+  "GOLDEN_FISH_SILVER": {
+    "name": "Golden Fish SILVER",
+    "rarity": "LEGENDARY"
+  },
+  "GOLDOR_CELESTIAL": {
+    "name": "Celestial Goldor's Helmet Skin",
+    "rarity": "MYTHIC"
+  },
+  "GOLD_GOLEM_PET_BLUEPRINT": {
+    "name": "Gold Golem Pet Blueprint",
+    "rarity": "SPECIAL"
+  },
+  "GREAT_SHARK_MAGMA_LORD": {
+    "name": "Great Shark Magma Lord Skin",
+    "rarity": "ULTIMATE"
+  },
+  "GREAT_SPOOK_POTION": {
+    "name": "Great Spook Potion",
+    "rarity": "COMMON"
+  },
+  "GREAT_SPOOK_REFORGING_MANUAL": {
+    "name": "Great Spook Reforging Manual",
+    "rarity": "EPIC"
+  },
+  "GREEN_BANDANA": {
+    "name": "Green Bandana",
+    "rarity": "EPIC"
+  },
+  "GUSHER_BRONZE": {
+    "name": "Gusher BRONZE",
+    "rarity": "COMMON"
+  },
+  "GUSHER_DIAMOND": {
+    "name": "Gusher DIAMOND",
+    "rarity": "COMMON"
+  },
+  "GUSHER_GOLD": {
+    "name": "Gusher GOLD",
+    "rarity": "COMMON"
+  },
+  "GUSHER_SILVER": {
+    "name": "Gusher SILVER",
+    "rarity": "COMMON"
+  },
+  "HAMBAGGER_BACKPACK": {
+    "name": "Hambagger Backpack Skin",
+    "rarity": "EPIC"
+  },
+  "HEARTY_BLUEPRINT_SCRAP": {
+    "name": "Hearty Blueprint Scrap",
+    "rarity": "SPECIAL"
+  },
+  "HELIANTHUS_FLORAL": {
+    "name": "Floral Helianthus Helmet Skin",
+    "rarity": "LEGENDARY"
+  },
+  "HELIANTHUS_MUTATED": {
+    "name": "Mutated Helianthus Helmet Skin",
+    "rarity": "ULTIMATE"
+  },
+  "HELIX_ELVEN": {
+    "name": "Elven Helix Helmet Skin",
+    "rarity": "ULTIMATE"
+  },
+  "HELIX_SPARKLING": {
+    "name": "Sparkling Helix Skin",
+    "rarity": "EPIC"
+  },
+  "HERRING_THE_FISH": {
+    "name": "Herring the Fish",
+    "rarity": "SPECIAL"
+  },
+  "HIDDEN_BLUEPRINT_SCRAP": {
+    "name": "Hidden Blueprint Scrap",
+    "rarity": "SPECIAL"
+  },
+  "HIGHLANDS_FROG_BRONZE": {
+    "name": "Highlands Frog BRONZE",
+    "rarity": "EPIC"
+  },
+  "HIGHLANDS_FROG_DIAMOND": {
+    "name": "Highlands Frog DIAMOND",
+    "rarity": "EPIC"
+  },
+  "HIGHLANDS_FROG_GOLD": {
+    "name": "Highlands Frog GOLD",
+    "rarity": "EPIC"
+  },
+  "HIGHLANDS_FROG_SILVER": {
+    "name": "Highlands Frog SILVER",
+    "rarity": "EPIC"
+  },
+  "HOE_OF_NO_TILLING": {
+    "name": "Hoe of No Tilling",
+    "rarity": "UNCOMMON"
+  },
+  "HOLIDAY_CHEST_ENDER_BACKPACK": {
+    "name": "Ender Holiday Chest Skin",
+    "rarity": "EPIC"
+  },
+  "HOLIDAY_CHEST_GREEN_BACKPACK": {
+    "name": "Green Holiday Chest Skin",
+    "rarity": "EPIC"
+  },
+  "HOLIDAY_CHEST_RED_BACKPACK": {
+    "name": "Red Holiday Chest Skin",
+    "rarity": "EPIC"
+  },
+  "HOLIDAY_CHEST_TEAL_BACKPACK": {
+    "name": "Teal Holiday Chest Skin",
+    "rarity": "EPIC"
+  },
+  "HOLIDAY_CHEST_YELLOW_BACKPACK": {
+    "name": "Yellow Holiday Chest Skin",
+    "rarity": "EPIC"
+  },
+  "HOLY_DRAGON_DRAKE": {
+    "name": "Holy Drake Skin",
+    "rarity": "MYTHIC"
+  },
+  "HOT_COCOA_BACKPACK": {
+    "name": "Hot Cocoa Backpack Skin",
+    "rarity": "EPIC"
+  },
+  "INFERNO_FUEL_BLAZE_ROD": {
+    "name": "Inferno Minion Fuel",
+    "rarity": "RARE"
+  },
+  "INFERNO_FUEL_CRUDE_GABAGOOL": {
+    "name": "Inferno Minion Fuel",
+    "rarity": "RARE"
+  },
+  "INFERNO_FUEL_GLOWSTONE_DUST": {
+    "name": "Inferno Minion Fuel",
+    "rarity": "RARE"
+  },
+  "INFERNO_FUEL_MAGMA_CREAM": {
+    "name": "Inferno Minion Fuel",
+    "rarity": "RARE"
+  },
+  "INFERNO_FUEL_NETHER_STALK": {
+    "name": "Inferno Minion Fuel",
+    "rarity": "RARE"
+  },
+  "INFERNO_HEAVY_BLAZE_ROD": {
+    "name": "Inferno Minion Fuel",
+    "rarity": "EPIC"
+  },
+  "INFERNO_HEAVY_CRUDE_GABAGOOL": {
+    "name": "Inferno Minion Fuel",
+    "rarity": "EPIC"
+  },
+  "INFERNO_HEAVY_GLOWSTONE_DUST": {
+    "name": "Inferno Minion Fuel",
+    "rarity": "EPIC"
+  },
+  "INFERNO_HEAVY_MAGMA_CREAM": {
+    "name": "Inferno Minion Fuel",
+    "rarity": "EPIC"
+  },
+  "INFERNO_HEAVY_NETHER_STALK": {
+    "name": "Inferno Minion Fuel",
+    "rarity": "EPIC"
+  },
+  "INFERNO_HYPERGOLIC_BLAZE_ROD": {
+    "name": "Inferno Minion Fuel",
+    "rarity": "LEGENDARY"
+  },
+  "INFERNO_HYPERGOLIC_CRUDE_GABAGOOL": {
+    "name": "Inferno Minion Fuel",
+    "rarity": "LEGENDARY"
+  },
+  "INFERNO_HYPERGOLIC_GLOWSTONE_DUST": {
+    "name": "Inferno Minion Fuel",
+    "rarity": "LEGENDARY"
+  },
+  "INFERNO_HYPERGOLIC_MAGMA_CREAM": {
+    "name": "Inferno Minion Fuel",
+    "rarity": "LEGENDARY"
+  },
+  "INFERNO_HYPERGOLIC_NETHER_STALK": {
+    "name": "Inferno Minion Fuel",
+    "rarity": "LEGENDARY"
+  },
+  "INK_SACK:15": {
+    "name": "Bone Meal",
+    "rarity": "COMMON"
+  },
+  "JERRY_CASTLE_GREENHOUSE_SKIN": {
+    "name": "Jerry Castle Greenhouse Skin",
+    "rarity": "LEGENDARY"
+  },
+  "JERRY_HELMET": {
+    "name": "Jerry Helmet",
+    "rarity": "SPECIAL"
+  },
+  "KARATE_FISH_BRONZE": {
+    "name": "Karate Fish BRONZE",
+    "rarity": "EPIC"
+  },
+  "KARATE_FISH_DIAMOND": {
+    "name": "Karate Fish DIAMOND",
+    "rarity": "EPIC"
+  },
+  "KARATE_FISH_GOLD": {
+    "name": "Karate Fish GOLD",
+    "rarity": "EPIC"
+  },
+  "KARATE_FISH_SILVER": {
+    "name": "Karate Fish SILVER",
+    "rarity": "EPIC"
+  },
+  "KITSUNE_TIKI_MASK": {
+    "name": "Kitsune Tiki Mask Skin",
+    "rarity": "MYTHIC"
+  },
+  "KNUCKLE_SANDWICH": {
+    "name": "Knuckle Sandwich",
+    "rarity": "LEGENDARY"
+  },
+  "KUUDRA_BURNING_TIER_KEY": {
+    "name": "Burning Kuudra Key",
+    "rarity": "EPIC"
+  },
+  "KUUDRA_CAVITY": {
+    "name": "Kuudra Teeth Plaque",
+    "rarity": "SPECIAL"
+  },
+  "KUUDRA_FIERY_TIER_KEY": {
+    "name": "Fiery Kuudra Key",
+    "rarity": "EPIC"
+  },
+  "KUUDRA_FOLLOWER_BOOTS": {
+    "name": "Kuudra Follower Boots",
+    "rarity": "SPECIAL"
+  },
+  "KUUDRA_FOLLOWER_CHESTPLATE": {
+    "name": "Kuudra Follower Chestplate",
+    "rarity": "SPECIAL"
+  },
+  "KUUDRA_FOLLOWER_HELMET": {
+    "name": "Kuudra Follower Helmet",
+    "rarity": "SPECIAL"
+  },
+  "KUUDRA_FOLLOWER_LEGGINGS": {
+    "name": "Kuudra Follower Leggings",
+    "rarity": "SPECIAL"
+  },
+  "KUUDRA_HOT_TIER_KEY": {
+    "name": "Hot Kuudra Key",
+    "rarity": "EPIC"
+  },
+  "KUUDRA_INFERNAL_TIER_KEY": {
+    "name": "Infernal Kuudra Key",
+    "rarity": "LEGENDARY"
+  },
+  "KUUDRA_RELIC": {
+    "name": "Kuudra Relic",
+    "rarity": "SPECIAL"
+  },
+  "KUUDRA_TIER_KEY": {
+    "name": "Kuudra Key",
+    "rarity": "RARE"
+  },
+  "LAVA": {
+    "name": "Lava (No Spread)",
+    "rarity": "COMMON"
+  },
+  "LAVA_HORSE_BRONZE": {
+    "name": "Lavahorse BRONZE",
+    "rarity": "RARE"
+  },
+  "LAVA_HORSE_DIAMOND": {
+    "name": "Lavahorse DIAMOND",
+    "rarity": "RARE"
+  },
+  "LAVA_HORSE_GOLD": {
+    "name": "Lavahorse GOLD",
+    "rarity": "RARE"
+  },
+  "LAVA_HORSE_SILVER": {
+    "name": "Lavahorse SILVER",
+    "rarity": "RARE"
+  },
+  "LEAFY_BLUEPRINT_SCRAP": {
+    "name": "Leafy Blueprint Scrap",
+    "rarity": "SPECIAL"
+  },
+  "LEAP_FROG_BRONZE": {
+    "name": "Leap Frog BRONZE",
+    "rarity": "UNCOMMON"
+  },
+  "LEAP_FROG_DIAMOND": {
+    "name": "Leap Frog DIAMOND",
+    "rarity": "UNCOMMON"
+  },
+  "LEAP_FROG_GOLD": {
+    "name": "Leap Frog GOLD",
+    "rarity": "UNCOMMON"
+  },
+  "LEAP_FROG_SILVER": {
+    "name": "Leap Frog SILVER",
+    "rarity": "UNCOMMON"
+  },
+  "LONG_GRASS": {
+    "name": "Shrub",
+    "rarity": "COMMON"
+  },
+  "LUCKY_BARN_SKIN": {
+    "name": "Lucky Barn Skin",
+    "rarity": "LEGENDARY"
+  },
+  "LUNAR_RABBIT_HAT": {
+    "name": "Lunar Rabbit Hat Skin",
+    "rarity": "EPIC"
+  },
+  "MAGIC_CUBE_FLUX": {
+    "name": "Magic Cube Power Orb Skin",
+    "rarity": "MYTHIC"
+  },
+  "MAGMA_LORD_RAGNAROK": {
+    "name": "Ragnarok's Bane Magma Lord Skin",
+    "rarity": "MYTHIC"
+  },
+  "MANA_RAY_BRONZE": {
+    "name": "Mana Ray BRONZE",
+    "rarity": "RARE"
+  },
+  "MANA_RAY_DIAMOND": {
+    "name": "Mana Ray DIAMOND",
+    "rarity": "RARE"
+  },
+  "MANA_RAY_GOLD": {
+    "name": "Mana Ray GOLD",
+    "rarity": "RARE"
+  },
+  "MANA_RAY_SILVER": {
+    "name": "Mana Ray SILVER",
+    "rarity": "RARE"
+  },
+  "MAP": {
+    "name": "Map",
+    "rarity": "COMMON"
+  },
+  "MAXED_ENCHANT_BOOK": {
+    "name": "Max Enchanted Book",
+    "rarity": null
+  },
+  "MAXOR_CELESTIAL": {
+    "name": "Celestial Maxor's Helmet Skin",
+    "rarity": "MYTHIC"
+  },
+  "MEDIOCRE_FISH_DRAWING": {
+    "name": "Mediocre Drawing of a Fish",
+    "rarity": "SPECIAL"
+  },
+  "MELON_BARN_SKIN": {
+    "name": "Melon Barn Skin",
+    "rarity": "LEGENDARY"
+  },
+  "MERCENARY_KNIGHT": {
+    "name": "Knight Skin",
+    "rarity": "EPIC"
+  },
+  "METEOR_MAGMA_LORD": {
+    "name": "Meteor Magma Lord Helmet Skin",
+    "rarity": "MYTHIC"
+  },
+  "MOB_SPAWNER": {
+    "name": "Monster Spawner",
+    "rarity": "COMMON"
+  },
+  "MOLDFIN_BRONZE": {
+    "name": "Moldfin BRONZE",
+    "rarity": "EPIC"
+  },
+  "MOLDFIN_DIAMOND": {
+    "name": "Moldfin DIAMOND",
+    "rarity": "EPIC"
+  },
+  "MOLDFIN_GOLD": {
+    "name": "Moldfin GOLD",
+    "rarity": "EPIC"
+  },
+  "MOLDFIN_SILVER": {
+    "name": "Moldfin SILVER",
+    "rarity": "EPIC"
+  },
+  "MOLDY_MUFFIN": {
+    "name": "Moldy Muffin",
+    "rarity": "SPECIAL"
+  },
+  "MONSTER_EGG": {
+    "name": "Stone Monster Egg",
+    "rarity": "COMMON"
+  },
+  "MONSTER_EGGS": {
+    "name": "Spawn",
+    "rarity": "COMMON"
+  },
+  "MOON_BLOSSOM_FLUX": {
+    "name": "Moon Blossom Power Orb Skin",
+    "rarity": "MYTHIC"
+  },
+  "MYSTIC_MOON_FLUX": {
+    "name": "Mystic Moon Power Orb Skin",
+    "rarity": "MYTHIC"
+  },
+  "NECRON_CELESTIAL": {
+    "name": "Celestial Necron's Helmet Skin",
+    "rarity": "MYTHIC"
+  },
+  "NECRON_DIAMOND_KNIGHT": {
+    "name": "Knight Skin",
+    "rarity": "MYTHIC"
+  },
+  "NOISY_PEARL": {
+    "name": "Noisy Pearl",
+    "rarity": "SPECIAL"
+  },
+  "NORTH_STAR_BACKPACK": {
+    "name": "North Star Backpack Skin",
+    "rarity": "LEGENDARY"
+  },
+  "NOVICE_SKULL": {
+    "name": "Novice Skull",
+    "rarity": "SPECIAL"
+  },
+  "NUTCRACKER_KNIGHT": {
+    "name": "Nutcracker Knight Skin",
+    "rarity": "EPIC"
+  },
+  "OBFUSCATED_FISH_1_BRONZE": {
+    "name": "Obfuscated-1 BRONZE",
+    "rarity": "COMMON"
+  },
+  "OBFUSCATED_FISH_1_DIAMOND": {
+    "name": "Obfuscated-1 DIAMOND",
+    "rarity": "COMMON"
+  },
+  "OBFUSCATED_FISH_1_GOLD": {
+    "name": "Obfuscated-1 GOLD",
+    "rarity": "COMMON"
+  },
+  "OBFUSCATED_FISH_1_SILVER": {
+    "name": "Obfuscated-1 SILVER",
+    "rarity": "COMMON"
+  },
+  "OBFUSCATED_FISH_2_BRONZE": {
+    "name": "Obfuscated-2 BRONZE",
+    "rarity": "UNCOMMON"
+  },
+  "OBFUSCATED_FISH_2_DIAMOND": {
+    "name": "Obfuscated-2 DIAMOND",
+    "rarity": "UNCOMMON"
+  },
+  "OBFUSCATED_FISH_2_GOLD": {
+    "name": "Obfuscated-2 GOLD",
+    "rarity": "UNCOMMON"
+  },
+  "OBFUSCATED_FISH_2_SILVER": {
+    "name": "Obfuscated-2 SILVER",
+    "rarity": "UNCOMMON"
+  },
+  "OBFUSCATED_FISH_3_BRONZE": {
+    "name": "Obfuscated-3 BRONZE",
+    "rarity": "RARE"
+  },
+  "OBFUSCATED_FISH_3_DIAMOND": {
+    "name": "Obfuscated-3 DIAMOND",
+    "rarity": "RARE"
+  },
+  "OBFUSCATED_FISH_3_GOLD": {
+    "name": "Obfuscated-3 GOLD",
+    "rarity": "RARE"
+  },
+  "OBFUSCATED_FISH_3_SILVER": {
+    "name": "Obfuscated-3 SILVER",
+    "rarity": "RARE"
+  },
+  "OBSCURE_ENDING": {
+    "name": "Obscure Ending",
+    "rarity": "RARE"
+  },
+  "OLD_DRAGON_DRAKE": {
+    "name": "Old Drake Skin",
+    "rarity": "MYTHIC"
+  },
+  "OWL_MAGE_PERSONALITY": {
+    "name": "Owl Mage Minion Skin",
+    "rarity": "COMMON"
+  },
+  "PALADIN_MINERAL": {
+    "name": "Paladin Mineral Helmet Skin",
+    "rarity": "MYTHIC"
+  },
+  "PANDA_SPIRIT": {
+    "name": "Panda Spirit Skin",
+    "rarity": "LEGENDARY"
+  },
+  "PARTY_HAT_CRAB_AQUA": {
+    "name": "Aqua 1st Anniversary Crab Hat",
+    "rarity": "SPECIAL"
+  },
+  "PARTY_HAT_CRAB_AQUA_ANIMATED": {
+    "name": "Aqua 3rd Anniversary Animated Crab Hat",
+    "rarity": "SPECIAL"
+  },
+  "PARTY_HAT_CRAB_BLACK": {
+    "name": "Black 1st Anniversary Crab Hat",
+    "rarity": "SPECIAL"
+  },
+  "PARTY_HAT_CRAB_BLACK_ANIMATED": {
+    "name": "Black 3rd Anniversary Animated Crab Hat",
+    "rarity": "SPECIAL"
+  },
+  "PARTY_HAT_CRAB_GREEN": {
+    "name": "Green 1st Anniversary Crab Hat",
+    "rarity": "SPECIAL"
+  },
+  "PARTY_HAT_CRAB_GREEN_ANIMATED": {
+    "name": "Green 3rd Anniversary Animated Crab Hat",
+    "rarity": "SPECIAL"
+  },
+  "PARTY_HAT_CRAB_LIME": {
+    "name": "Lime 1st Anniversary Crab Hat",
+    "rarity": "SPECIAL"
+  },
+  "PARTY_HAT_CRAB_LIME_ANIMATED": {
+    "name": "Lime 3rd Anniversary Animated Crab Hat",
+    "rarity": "SPECIAL"
+  },
+  "PARTY_HAT_CRAB_ORANGE": {
+    "name": "Orange 1st Anniversary Crab Hat",
+    "rarity": "SPECIAL"
+  },
+  "PARTY_HAT_CRAB_ORANGE_ANIMATED": {
+    "name": "Orange 3rd Anniversary Animated Crab Hat",
+    "rarity": "SPECIAL"
+  },
+  "PARTY_HAT_CRAB_PINK": {
+    "name": "Pink 1st Anniversary Crab Hat",
+    "rarity": "SPECIAL"
+  },
+  "PARTY_HAT_CRAB_PINK_ANIMATED": {
+    "name": "Pink 3rd Anniversary Animated Crab Hat",
+    "rarity": "SPECIAL"
+  },
+  "PARTY_HAT_CRAB_PURPLE": {
+    "name": "Purple 1st Anniversary Crab Hat",
+    "rarity": "SPECIAL"
+  },
+  "PARTY_HAT_CRAB_PURPLE_ANIMATED": {
+    "name": "Purple 3rd Anniversary Animated Crab Hat",
+    "rarity": "SPECIAL"
+  },
+  "PARTY_HAT_CRAB_RED": {
+    "name": "Red 1st Anniversary Crab Hat",
+    "rarity": "SPECIAL"
+  },
+  "PARTY_HAT_CRAB_RED_ANIMATED": {
+    "name": "Red 3rd Anniversary Animated Crab Hat",
+    "rarity": "SPECIAL"
+  },
+  "PARTY_HAT_CRAB_YELLOW": {
+    "name": "Yellow 1st Anniversary Crab Hat",
+    "rarity": "SPECIAL"
+  },
+  "PARTY_HAT_CRAB_YELLOW_ANIMATED": {
+    "name": "Yellow 3rd Anniversary Animated Crab Hat",
+    "rarity": "SPECIAL"
+  },
+  "PARTY_HAT_SLOTH_CHEEKY": {
+    "name": "Cheeky 4th Anniversary Sloth Hat",
+    "rarity": "SPECIAL"
+  },
+  "PARTY_HAT_SLOTH_COOL": {
+    "name": "Cool 4th Anniversary Sloth Hat",
+    "rarity": "SPECIAL"
+  },
+  "PARTY_HAT_SLOTH_CUTE": {
+    "name": "Cute 4th Anniversary Sloth Hat",
+    "rarity": "SPECIAL"
+  },
+  "PARTY_HAT_SLOTH_DERP": {
+    "name": "Derp 4th Anniversary Sloth Hat",
+    "rarity": "SPECIAL"
+  },
+  "PARTY_HAT_SLOTH_FLUSHED": {
+    "name": "Flushed 4th Anniversary Sloth Hat",
+    "rarity": "SPECIAL"
+  },
+  "PARTY_HAT_SLOTH_GRUMPY": {
+    "name": "Grumpy 4th Anniversary Sloth Hat",
+    "rarity": "SPECIAL"
+  },
+  "PARTY_HAT_SLOTH_HAPPY": {
+    "name": "Happy 4th Anniversary Sloth Hat",
+    "rarity": "SPECIAL"
+  },
+  "PARTY_HAT_SLOTH_REGULAR": {
+    "name": "Regular 4th Anniversary Sloth Hat",
+    "rarity": "SPECIAL"
+  },
+  "PARTY_HAT_SLOTH_SHOCK": {
+    "name": "Shock 4th Anniversary Sloth Hat",
+    "rarity": "SPECIAL"
+  },
+  "PARTY_HAT_SLOTH_TEARS": {
+    "name": "Tears 4th Anniversary Sloth Hat",
+    "rarity": "SPECIAL"
+  },
+  "PASTEL_SUPERIOR_DRAGON": {
+    "name": "Pastel Superior Dragon Skin",
+    "rarity": "EPIC"
+  },
+  "PENGUIN_BACKPACK": {
+    "name": "Penguin Backpack Skin",
+    "rarity": "EPIC"
+  },
+  "PERFECT_PALADIN": {
+    "name": "Paladin Perfect Helmet Skin",
+    "rarity": "LEGENDARY"
+  },
+  "PET_ITEM_BINGO_BOOSTER": {
+    "name": "Bingo Booster",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_AMMONITE_HERMIT_BAKED_BEANS": {
+    "name": "Hermit Baked Beans Ammonite Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_AMMONITE_HERMIT_BEACH_BALL": {
+    "name": "Hermit Beach Ball Ammonite Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_AMMONITE_HERMIT_GRAPHITE": {
+    "name": "Hermit Graphite Ammonite Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_AMMONITE_HERMIT_PAUA_SHELL": {
+    "name": "Hermit Paua Shell Ammonite Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_AMMONITE_HERMIT_SAND_CASTLE": {
+    "name": "Hermit Sand Castle Ammonite Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_AMMONITE_MAGMA": {
+    "name": "Magma Ammonite Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_AMMONITE_NATURAL": {
+    "name": "Natural Ammonite Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_AMMONITE_SHELLED": {
+    "name": "Shelled Ammonite Skin",
+    "rarity": "LEGENDARY"
+  },
+  "PET_SKIN_ANKYLOSAURUS_CAVE": {
+    "name": "Cave Ankylosaurus Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_ANKYLOSAURUS_ICEBERG": {
+    "name": "Iceberg Ankylosaurus Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_ANKYLOSAURUS_MOUNTAIN": {
+    "name": "Mountain Ankylosaurus Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_ANKYLOSAURUS_VOLCANO": {
+    "name": "Volcano Ankylosaurus Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_ARMADILLO_ARMARON": {
+    "name": "Armaron Armadillo Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_ARMADILLO_ENCHANTED": {
+    "name": "Enchanted Armadillo Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_ARMADILLO_GLACIAL": {
+    "name": "Glacial Armadillo Skin",
+    "rarity": "LEGENDARY"
+  },
+  "PET_SKIN_ARMADILLO_SEAFOAM": {
+    "name": "Seafoam Armadillo Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_BABY_YETI_DARK_PLUSH": {
+    "name": "Onyx Plush Baby Yeti Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_BABY_YETI_DARK_SASQUATCH": {
+    "name": "Dark Sasquatch Baby Yeti Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_BABY_YETI_LIGHT_SASQUATCH": {
+    "name": "Light Sasquatch Baby Yeti Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_BABY_YETI_MIDNIGHT": {
+    "name": "Midnight Baby Yeti Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_BABY_YETI_PLUSHIE": {
+    "name": "Plushie Baby Yeti Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_BAL_BLIZZARD": {
+    "name": "Blizzard Bal Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_BAL_INFERNO": {
+    "name": "Inferno Bal Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_BAT_BONE": {
+    "name": "Bone Bat Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_BAT_CANDY": {
+    "name": "Candy Bat Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_BAT_HUNTER_ALBINO": {
+    "name": "Albino Hunter Bat Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_BAT_HUNTER_MIDNIGHT": {
+    "name": "Midnight Hunter Bat Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_BAT_HUNTER_PURPLE": {
+    "name": "Purple Hunter Bat Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_BAT_SUGAR_GLIDER": {
+    "name": "Sugar Glider Bat Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_BAT_VAMPIRE": {
+    "name": "Vampire Bat Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_BEE_BEEDAZZLED": {
+    "name": "BeeDazzled Bee Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_BEE_BEELOVED": {
+    "name": "BeeLoved Bee Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_BEE_GREAT_GATSBEE": {
+    "name": "Great Gats Bee Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_BEE_HIVE": {
+    "name": "Hive Bee Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_BEE_HONEY": {
+    "name": "Honey Bee Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_BEE_RGBEE": {
+    "name": "RGBee Bee Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_BEE_RUGBEE": {
+    "name": "RugBee Bee Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_BEE_SPELLING_BEE": {
+    "name": "Spelling Bee Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_BEE_USB": {
+    "name": "USBee Bee Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_BEE_WANNA_BEE": {
+    "name": "Wanna Bee Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_BEE_WASABEE": {
+    "name": "WasaBee Bee Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_BEE_ZOMBEE": {
+    "name": "ZomBee Bee Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_BLACK_CAT_CARDBOARD_BOX": {
+    "name": "Cardboard Box Black Cat Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_BLACK_CAT_CATGIRL": {
+    "name": "Catgirl Black Cat Skin",
+    "rarity": "ULTIMATE"
+  },
+  "PET_SKIN_BLACK_CAT_LITTER": {
+    "name": "Litter Black Cat Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_BLACK_CAT_LOAF_CAT_BLACK": {
+    "name": "Loafed Black Cat Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_BLACK_CAT_PURRANORMAL": {
+    "name": "Purranormal Black Cat Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_BLAZE_FROZEN": {
+    "name": "Frozen Blaze Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_BLAZE_PLUSHIE": {
+    "name": "Plushie Blaze Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_BLAZE_SOUL": {
+    "name": "Soul Blaze Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_BLUE_WHALE_PLUSHIE": {
+    "name": "Plushie Blue Whale Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_CANDY_SLIME_SPIRIT": {
+    "name": "Candy Slime Spirit Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_CAT_SPACE_KITTY": {
+    "name": "Space Kitty Black Cat Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_CHICKEN_CHICK_BLACK": {
+    "name": "Black Chick Chicken Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_CHICKEN_CHICK_BLUE": {
+    "name": "Blue Chick Chicken Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_CHICKEN_CHICK_PINK": {
+    "name": "Pink Chick Chicken Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_CHICKEN_LUNAR_ROOSTER": {
+    "name": "Lunar Rooster Chicken Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_CHICKEN_NESTED": {
+    "name": "Nested Chicken Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_CHICKEN_ROAST": {
+    "name": "Roast Chicken Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_CHICKEN_RUBBER": {
+    "name": "Rubber Chicken Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_CHICKEN_TURKEY": {
+    "name": "Turkey Chicken Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_CHICKEN_ZODIAC_ROOSTER": {
+    "name": "Zodiac Rooster Chicken Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_CROW_FLOWER": {
+    "name": "Flower Crow Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_CROW_SNOW": {
+    "name": "Snow Crow Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_DOLPHIN_LUNAR_HORSE": {
+    "name": "Lunar Sea Horse Dolphin Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_DOLPHIN_MIDNIGHT": {
+    "name": "Midnight Dolphin Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_DOLPHIN_SNUBFIN": {
+    "name": "Snubfin Dolphin Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_DOLPHIN_SNUBNOSE_GREEN": {
+    "name": "Green Snubfin Dolphin Skin",
+    "rarity": "RARE"
+  },
+  "PET_SKIN_DOLPHIN_SNUBNOSE_PURPLE": {
+    "name": "Purple Snubfin Dolphin Skin",
+    "rarity": "RARE"
+  },
+  "PET_SKIN_DOLPHIN_SNUBNOSE_RED": {
+    "name": "Red Snubfin Dolphin Skin",
+    "rarity": "RARE"
+  },
+  "PET_SKIN_EAGLE_PLUSH": {
+    "name": "Plush Eagle Skin",
+    "rarity": "LEGENDARY"
+  },
+  "PET_SKIN_ELEMENTAL_AIR_SPIRIT": {
+    "name": "Elemental Air Spirit Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_ELEMENTAL_EARTH_SPIRIT": {
+    "name": "Elemental Earth Spirit Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_ELEMENTAL_FIRE_SPIRIT": {
+    "name": "Elemental Fire Spirit Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_ELEMENTAL_WATER_SPIRIT": {
+    "name": "Elemental Water Spirit Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_ELEPHANT_BLACK_PLUSHIE": {
+    "name": "Black Plushie Elephant Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_ELEPHANT_BLUE_PLUSHIE": {
+    "name": "Blue Plushie Elephant Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_ELEPHANT_COSMIC": {
+    "name": "Cosmic Elephant Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_ELEPHANT_DARK_BLUE_PLUSHIE": {
+    "name": "Dark Blue Plushie Elephant Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_ELEPHANT_GRAY_PLUSHIE": {
+    "name": "Gray Plushie Elephant Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_ELEPHANT_PINK_PLUSHIE": {
+    "name": "Pink Plushie Elephant Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_ELEPHANT_PURPLE_PLUSHIE": {
+    "name": "Purple Plushie Elephant Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_ELEPHANT_SAFARI": {
+    "name": "Safari Elephant Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_ELEPHANT_TEAL_PLUSHIE": {
+    "name": "Teal Plushie Elephant Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_ELEPHANT_WHITE_PLUSHIE": {
+    "name": "White Plushie Elephant Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_ENDERMAN_BLUE_MOON": {
+    "name": "Blue Moon Enderman Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_ENDERMAN_DESPAIR": {
+    "name": "Despair Enderman Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_ENDERMAN_ENDERCAT": {
+    "name": "Endercat Enderman Skin",
+    "rarity": "LEGENDARY"
+  },
+  "PET_SKIN_ENDERMAN_NEBULA": {
+    "name": "Nebula Enderman Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_ENDERMAN_NEON": {
+    "name": "Neon Enderman Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_ENDERMAN_SUN": {
+    "name": "Sun Enderman Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_ENDERMAN_XENON": {
+    "name": "Xenon Enderman Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_ENDERMITE_DYNAMITE": {
+    "name": "Dynamite Endermite Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_ENDERMITE_GATEWAY": {
+    "name": "Gateway Endermite Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_ENDER_DRAGON_BABY": {
+    "name": "Baby Ender Dragon Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_ENDER_DRAGON_BABY_BLUE": {
+    "name": "Baby Blue Ender Dragon Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_ENDER_DRAGON_LUNAR": {
+    "name": "Lunar Ender Dragon Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_ENDER_DRAGON_SMOL": {
+    "name": "Smol Ender Dragon Skin",
+    "rarity": "ULTIMATE"
+  },
+  "PET_SKIN_ENDER_DRAGON_SWAP_PLUSHIE": {
+    "name": "Super Plushie Ender Dragon Skin",
+    "rarity": "ULTIMATE"
+  },
+  "PET_SKIN_ENDER_DRAGON_UNDEAD": {
+    "name": "Undead Ender Dragon Skin",
+    "rarity": "LEGENDARY"
+  },
+  "PET_SKIN_ENDER_DRAGON_ZODIAC": {
+    "name": "Zodiac Ender Dragon Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_FAIRY_SLIME_SPIRIT": {
+    "name": "Fairy Slime Spirit Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_FERRET_BLACK_ANGORA": {
+    "name": "Black Angora Rift Ferret Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_FLYING_FISH_BOWL_MYSTIC": {
+    "name": "Mystic Bowl Flying Fish Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_FLYING_FISH_BOWL_TIDAL": {
+    "name": "Tidal Bowl Flying Fish Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_FLYING_FISH_HARLEQUIN": {
+    "name": "Harlequin Flying Fish Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_FLYING_FISH_HUNGRY": {
+    "name": "Hungry Flying Fish Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_FOUR_SEASONS_GRIFFIN": {
+    "name": "Four Seasons Griffin Skin",
+    "rarity": "ULTIMATE"
+  },
+  "PET_SKIN_FROG_BIOME": {
+    "name": "Biome Frog Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_FROG_BURNING": {
+    "name": "Burning Frog Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_FROG_FOSSIL": {
+    "name": "Fossil Frog Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_FROG_ZOMBIE": {
+    "name": "Zombie Frog Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_GHOUL_GHOULFRIEND": {
+    "name": "Ghoulfriend Ghoul Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_GIRAFFE_BAMBOO": {
+    "name": "Bamboo Giraffe Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_GIRAFFE_CHERRY": {
+    "name": "Cherry Giraffe Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_GIRAFFE_SAFARI": {
+    "name": "Safari Giraffe Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_GIRAFFE_WARPED": {
+    "name": "Warped Giraffe Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_GLACITE_GOLEM_CAVERN": {
+    "name": "Cavern Glacite Golem Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_GLACITE_GOLEM_CRYSTAL": {
+    "name": "Crystal Glacite Golem Skin",
+    "rarity": "LEGENDARY"
+  },
+  "PET_SKIN_GLACITE_GOLEM_MOLTEN": {
+    "name": "Molten Glacite Golem Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_GOBLIN_GENIE_BABY": {
+    "name": "Genie Baby Goblin Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_GOBLIN_JINN": {
+    "name": "Jinn Goblin Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_GOBLIN_ONYX": {
+    "name": "Onyx Goblin Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_GOLDEN_DRAGON_ANCIENT": {
+    "name": "Ancient Golden Dragon Skin",
+    "rarity": "ULTIMATE"
+  },
+  "PET_SKIN_GOLDEN_DRAGON_ANUBIS": {
+    "name": "Anubis Golden Dragon Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_GOLDEN_DRAGON_SWAP_PLUSHIE": {
+    "name": "Super Plushie Golden Dragon Skin",
+    "rarity": "ULTIMATE"
+  },
+  "PET_SKIN_GOLEM_END": {
+    "name": "End Golem Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_GRANDMA_WOLF_REAL": {
+    "name": "Real Grandma Wolf Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_GRIFFIN_BALD_EAGLE": {
+    "name": "Bald Eagle Griffin Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_GRIFFIN_FAIRY": {
+    "name": "Fairy Griffin Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_GRIFFIN_MINOAN": {
+    "name": "Minoan Griffin Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_GRIFFIN_PEAFOWL": {
+    "name": "Peafowl Griffin Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_GRIFFIN_REINDRAKE": {
+    "name": "Reindrake Griffin Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_GUARDIAN_CORRUPT_EYE": {
+    "name": "Corrupt Eye Guardian Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_HEDGEHOG_BURNING": {
+    "name": "Burning Hedgehog Skin",
+    "rarity": "LEGENDARY"
+  },
+  "PET_SKIN_HEDGEHOG_FAIRY": {
+    "name": "Fairy Hedgehog Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_HEDGEHOG_GLACIAL": {
+    "name": "Glacial Hedgehog Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_HEDGEHOG_PINEAPPLE": {
+    "name": "Pineapple Hedgehog Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_HEDGEHOG_RAMBUTAN": {
+    "name": "Rambutan Hedgehog Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_HEDGEHOG_STRAWBERRY": {
+    "name": "Strawberry Hedgehog Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_HERMIT_CRAB_CANNED": {
+    "name": "Canned Hermit Crab Skin",
+    "rarity": "LEGENDARY"
+  },
+  "PET_SKIN_HOUND_BEAGLE": {
+    "name": "Beagle Hound Skin",
+    "rarity": "RARE"
+  },
+  "PET_SKIN_HOUND_LUNAR": {
+    "name": "Lunar Dog Hound Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_IRON_GOLEM_CLAY": {
+    "name": "Clay Iron Golem Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_JADE_DRAGON_BABY": {
+    "name": "Baby Jade Dragon Skin",
+    "rarity": "ULTIMATE"
+  },
+  "PET_SKIN_JELLYFISH_CUTE": {
+    "name": "Cute Jellyfish Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_JELLYFISH_LUMINESCENT": {
+    "name": "Luminescent Jellyfish Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_JERRY_FROZEN": {
+    "name": "Frozen Jerry Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_JERRY_HANDSOME": {
+    "name": "Handsome Jerry Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_JERRY_KING": {
+    "name": "King Jerry Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_JERRY_LEPRECHAUN": {
+    "name": "Leprechaun Jerry Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_JERRY_MUMMY": {
+    "name": "Mummy Jerry Skin",
+    "rarity": "LEGENDARY"
+  },
+  "PET_SKIN_KUUDRA_ABYSSAL": {
+    "name": "Abyssal Kuudra Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_KUUDRA_LOYALTY": {
+    "name": "Loyalty Kuudra Skin",
+    "rarity": "LEGENDARY"
+  },
+  "PET_SKIN_LION_BLACK": {
+    "name": "Black Lion Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_LION_HEART": {
+    "name": "Heart Lion Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_LION_LIONESS_NEW": {
+    "name": "Lioness Lion Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_LION_PLUSHIE": {
+    "name": "Plushie Lion Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_LION_PLUSHIE_SPIRIT": {
+    "name": "Spirit Plushie Lion Skin",
+    "rarity": "LEGENDARY"
+  },
+  "PET_SKIN_LION_WHITE": {
+    "name": "White Lion Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_MAGMA_CUBE_CHOCO_CUBE": {
+    "name": "Choco Magma Cube Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_MAMMOTH_CLOUD": {
+    "name": "Cloud Mammoth Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_MAMMOTH_COPPER": {
+    "name": "Copper Mammoth Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_MAMMOTH_PATINA": {
+    "name": "Patina Mammoth Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_MAMMOTH_TERRA": {
+    "name": "Terra Mammoth Skin",
+    "rarity": "LEGENDARY"
+  },
+  "PET_SKIN_MAMMOTH_VOID": {
+    "name": "Void Mammoth Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_MEGALODON_PINK_PLUSHIE": {
+    "name": "Pink Plushie Megalodon Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_MITHRIL_GOLEM_CHERRY_BLOSSOM": {
+    "name": "Cherry Blossom Mithril Golem Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_MITHRIL_GOLEM_COPPER": {
+    "name": "Copper Mithril Golem Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_MITHRIL_GOLEM_CRYSTAL": {
+    "name": "Crystal Mithril Golem Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_MITHRIL_GOLEM_GEODE": {
+    "name": "Geode Mithril Golem Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_MITHRIL_GOLEM_GHOST": {
+    "name": "Ghost Mithril Golem Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_MOLE_MINER": {
+    "name": "Miner Mole Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_MONKEY_ASTRONAUT": {
+    "name": "Astronaut Monkey Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_MONKEY_LEMUR": {
+    "name": "Lemur Monkey Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_MONKEY_LION_TAMARIN": {
+    "name": "Lion Tamarin Monkey Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_MONKEY_LUNAR": {
+    "name": "Lunar Monkey Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_MONKEY_SEE_HEAR_SPEAK": {
+    "name": "See, Hear, Speak Monkey Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_MONKEY_SOCK": {
+    "name": "Sock Monkey Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_MONKEY_ZODIAC": {
+    "name": "Zodiac Monkey Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_MOOSHROOM_COW_HIGHLAND_BLACK": {
+    "name": "Highland Black Mooshroom Cow Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_MOOSHROOM_COW_HIGHLAND_ORANGE": {
+    "name": "Highland Orange Mooshroom Cow Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_MOOSHROOM_COW_HIGHLAND_SANDY": {
+    "name": "Highland Sandy Mooshroom Cow Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_MOOSHROOM_COW_HIGHLAND_WHITE": {
+    "name": "Highland White Mooshroom Cow Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_MOOSHROOM_COW_LUNAR_OX": {
+    "name": "Lunar Ox Mooshroom Cow Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_MOOSHROOM_COW_MOOCELIUM": {
+    "name": "Moocelium Mooshroom Cow Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_MOOSHROOM_COW_MOONBLOOM": {
+    "name": "Moonbloom Mooshroom Cow Skin",
+    "rarity": "LEGENDARY"
+  },
+  "PET_SKIN_MOOSHROOM_COW_MYCELIYUM_BURGER": {
+    "name": "Myceliyum Burger Mooshroom Cow Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_MOOSHROOM_COW_TUNDRA": {
+    "name": "Tundra Mooshroom Cow Skin",
+    "rarity": "LEGENDARY"
+  },
+  "PET_SKIN_MOOSHROOM_ZODIAC_OX": {
+    "name": "Zodiac Ox Mooshroom Cow Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_OCELOT_JUNGLE": {
+    "name": "Jungle Ocelot Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_OCELOT_PANTHER": {
+    "name": "Panther Ocelot Skin",
+    "rarity": "LEGENDARY"
+  },
+  "PET_SKIN_OCELOT_RACOON": {
+    "name": "Racoon Ocelot Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_OCELOT_RED_PANDA": {
+    "name": "Red Panda Ocelot Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_OCELOT_SNOW_TIGER": {
+    "name": "Snow Tiger Ocelot Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_OCELOT_SPARKLING": {
+    "name": "Sparkling Ocelot Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_ORCHID_MANTIS_PETAL": {
+    "name": "Petal Orchid Mantis Skin",
+    "rarity": "LEGENDARY"
+  },
+  "PET_SKIN_PARROT_BUCCANEER": {
+    "name": "Buccaneer Parrot Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_PARROT_CROW": {
+    "name": "Crow Parrot Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_PARROT_GALAXY": {
+    "name": "Galaxy Parrot Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_PARROT_GOLD_MACAW": {
+    "name": "Gold Macaw Parrot Skin",
+    "rarity": "RARE"
+  },
+  "PET_SKIN_PARROT_TOUCAN": {
+    "name": "Toucan Parrot Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_PENGUIN_BABY_EMPEROR": {
+    "name": "Baby Emperor Penguin Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_PENGUIN_SLED": {
+    "name": "Sled Penguin Skin",
+    "rarity": "LEGENDARY"
+  },
+  "PET_SKIN_PHEONIX_FLAMINGO": {
+    "name": "Flamingo Phoenix Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_PHOENIX_ICE": {
+    "name": "Ice Phoenix Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_PHOENIX_SEAGULL": {
+    "name": "Seagull Phoenix Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_PIGMAN_BBQ": {
+    "name": "BBQ Pigman Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_PIGMAN_LUNAR_PIG": {
+    "name": "Lunar Pig Pigman Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_PIGMAN_ZODIAC_PIG": {
+    "name": "Zodiac Pig Pigman Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_PRECURSOR_DRONE_PASTEL": {
+    "name": "Pastel Precursor Drone Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_RABBIT_GARDEN_BUNNY": {
+    "name": "Garden Bunny Rabbit Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_RABBIT_HOT_COCOA": {
+    "name": "Hot Cocoa Rabbit Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_RABBIT_LUNAR": {
+    "name": "Lunar Rabbit Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_RABBIT_LUNAR_BABY": {
+    "name": "Lunar Baby Rabbit Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_RABBIT_PLUSHIE": {
+    "name": "Plushie Rabbit Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_RABBIT_ZODIAC": {
+    "name": "Zodiac Bunny Rabbit Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_RAT_FIELD_MOUSE": {
+    "name": "Field Mouse Rat Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_RAT_FIELD_MOUSE_DESPAIR": {
+    "name": "Field Mouse Despair Rat Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_RAT_GYM_RAT": {
+    "name": "Gym Rat Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_RAT_HIDE_AND_SQUEAK": {
+    "name": "Hide and Squeak Rat Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_RAT_JUNK_RAT": {
+    "name": "Junk Rat Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_RAT_KARATE": {
+    "name": "KaRate Rat Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_RAT_LUNAR": {
+    "name": "Lunar Rat Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_RAT_MR_CLAWS": {
+    "name": "Mr Claws Rat Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_RAT_NINJA": {
+    "name": "Ninja Rat Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_RAT_PIRATE": {
+    "name": "PiRate Rat Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_RAT_RAT-STRONAUT": {
+    "name": "Rat-stronaut Rat Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_RAT_SECRAT_SERVICE": {
+    "name": "SecRat Service Rat Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_RAT_SECURATY_GUARD": {
+    "name": "SecuRaty Guard Rat Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_RAT_SQUEAKHEART": {
+    "name": "Squeakheart Rat Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_RAT_ZODIAC": {
+    "name": "Zodiac Rat Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_REINDEER_AURORA": {
+    "name": "Aurora Reindeer Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_REINDEER_ELEMENTAL": {
+    "name": "Elemental Reindeer Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_REINDEER_PLUSHIE": {
+    "name": "Plushie Reindeer Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_REINDEER_RED_NOSE": {
+    "name": "Red Nose Reindeer Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_REINDEER_UNICORN": {
+    "name": "Unicorn Reindeer Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_REINDEER_ZODIAC_HORSE": {
+    "name": "Zodiac Horse Reindeer Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_ROCK_BLINKING": {
+    "name": "Blinking Rock Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_ROCK_HOLLOW": {
+    "name": "Hollow Rock Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_ROCK_NORTH_STAR": {
+    "name": "North Star Rock Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_ROCK_SURPRISED": {
+    "name": "Surprised Rock Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_ROCK_SUS": {
+    "name": "Sus Rock Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_ROCK_SWEATING": {
+    "name": "Sweating Rock Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_ROSE_DRAGON_PETAL": {
+    "name": "Petal Rose Dragon Skin",
+    "rarity": "ULTIMATE"
+  },
+  "PET_SKIN_SCATHA_ALBINO": {
+    "name": "Albino Scatha Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_SCATHA_DARK": {
+    "name": "Dark Scatha Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_SCATHA_GOLDEN": {
+    "name": "Golden Scatha Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_SCATHA_GUMMY": {
+    "name": "Gummy Worm Scatha Skin",
+    "rarity": "ULTIMATE"
+  },
+  "PET_SKIN_SCATHA_LUNAR_SNAKE": {
+    "name": "Lunar Snake Scatha Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_SCATHA_MECHA": {
+    "name": "Mecha Scatha Skin",
+    "rarity": "LEGENDARY"
+  },
+  "PET_SKIN_SCATHA_ZODIAC_SNAKE": {
+    "name": "Zodiac Snake Scatha Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_SEAL_PUP": {
+    "name": "Pup Seal Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_SEAL_SEA_LEOPARD": {
+    "name": "Sea Leopard Seal Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_SHEEP_BLACK_CHROMATIC_CRUSH": {
+    "name": "Chromatic Crush Sheep Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_SHEEP_BLACK_WOOLY": {
+    "name": "Black Wooly Sheep Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_SHEEP_BLUE_CRUSH": {
+    "name": "Blue Crush Sheep Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_SHEEP_CHROMA_WOOLY": {
+    "name": "Chroma Sheep Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_SHEEP_LUNAR_GOAT": {
+    "name": "Lunar Goat Sheep Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_SHEEP_MONSTER": {
+    "name": "Monster Sheep Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_SHEEP_PINK_CRUSH": {
+    "name": "Pink Crush Sheep Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_SHEEP_PURPLE_CRUSHED": {
+    "name": "Purple Crushed Sheep Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_SHEEP_SHLEEPY": {
+    "name": "Shleepy Sheep Skin",
+    "rarity": "LEGENDARY"
+  },
+  "PET_SKIN_SHEEP_WHITE_WOOLY": {
+    "name": "White Wooly Sheep Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_SHEEP_ZODIAC_GOAT": {
+    "name": "Zodiac Goat Sheep Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_SILVERFISH_SILBRRRFISH": {
+    "name": "Silbrrrfish Silverfish Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_SKELETON_FALLEN_KING": {
+    "name": "Fallen King Skeleton Skin",
+    "rarity": "LEGENDARY"
+  },
+  "PET_SKIN_SKELETON_PEARL": {
+    "name": "Pearl Skeleton Skin",
+    "rarity": "LEGENDARY"
+  },
+  "PET_SKIN_SKELETON_SANTA": {
+    "name": "Santa Skeleton Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_SKELETON_WITHERING": {
+    "name": "Withering Skeleton Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_SLOTH_TUXEDO": {
+    "name": "Plushie Tuxedo Sloth Skin",
+    "rarity": "LEGENDARY"
+  },
+  "PET_SKIN_SLUG_AZURE_SEA_SLUG": {
+    "name": "Azure Sea Slug Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_SLUG_BANANA": {
+    "name": "Banana Slug Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_SLUG_LEAF_SHEEP_SEA_SLUG": {
+    "name": "Leaf Sheep Sea Slug Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_SLUG_VIOLET_SEA_SLUG": {
+    "name": "Violet Sea Slug Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_SNAIL_CAKE": {
+    "name": "Cake Snail Skin",
+    "rarity": "LEGENDARY"
+  },
+  "PET_SKIN_SNAIL_DECORATED_SHELL": {
+    "name": "Decorated Shell Snail Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_SNAIL_RAINBOW": {
+    "name": "Rainbow Snail Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_SNOWBALL_SPIRIT": {
+    "name": "Snowball Spirit Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_SNOWMAN_COOKIE_SANDWICH": {
+    "name": "Cookie Sandwich Snowman Skin",
+    "rarity": "LEGENDARY"
+  },
+  "PET_SKIN_SNOWMAN_ICE_GOLEM": {
+    "name": "Ice Golem Snowman Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_SNOWMAN_MELTING": {
+    "name": "Melting Snowman Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_SNOWMAN_PLUSHIE": {
+    "name": "Plushie Snowman Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_SNOW_OWL": {
+    "name": "Snow Owl Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_SPIDER_BLACK_WIDOW": {
+    "name": "Black Widow Spider Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_SPIDER_PEACOCK": {
+    "name": "Peacock Spider Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_SPINOSAURUS_BABY": {
+    "name": "Baby Spinosaurus Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_SQUID_CHROMARI": {
+    "name": "Chromari Squid Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_SQUID_GLOW": {
+    "name": "Glow Squid Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_SQUID_GOBLIN": {
+    "name": "Goblin Squid Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_TARANTULA_GREENBOTTLE": {
+    "name": "Greenbottle Tarantula Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_TARANTULA_PINK": {
+    "name": "Pink Tarantula Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_TIGER_GOLDEN": {
+    "name": "Golden Tiger Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_TIGER_LOAF_CAT_ORANGE": {
+    "name": "Loafed Tiger Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_TIGER_LUNAR": {
+    "name": "Lunar Tiger Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_TIGER_NEON": {
+    "name": "Neon Tiger Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_TIGER_PLUSHIE": {
+    "name": "Plushie Tiger Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_TIGER_SABER_TOOTH": {
+    "name": "Saber-Tooth Tiger Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_TIGER_ZODIAC": {
+    "name": "Zodiac Tiger Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_TURTLE_ANCIENT": {
+    "name": "Ancient Turtle Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_TURTLE_ANCIENT_GOLDEN": {
+    "name": "Golden Ancient Turtle Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_TURTLE_SHELL_SHULKED": {
+    "name": "Shell Shulked Turtle Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_TYRANNOSAURUS_BABY": {
+    "name": "Baby T-Rex Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_TYRANNOSAURUS_FOSSIL": {
+    "name": "Fossil T-Rex Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_TYRANNOSAURUS_PLUSHIE": {
+    "name": "Plushie T-Rex Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_WHALE_COSMIC": {
+    "name": "Cosmic Blue Whale Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_WHALE_SPIRIT_ORCA": {
+    "name": "Spirit Orca Blue Whale Skin",
+    "rarity": "ULTIMATE"
+  },
+  "PET_SKIN_WISP_FAIRY": {
+    "name": "Ice Fairy Subzero Wisp Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_WITHER_SKELETON_DESPAIR": {
+    "name": "Despair Wither Skeleton Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_WITHER_SKELETON_JACK_O_LANTERN": {
+    "name": "Jack O' Lantern Wither Skeleton Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_WOLF_DOGE": {
+    "name": "Doge Wolf Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_WOLF_DOGE_PLUSHIE": {
+    "name": "Doge Plushie Wolf Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_WOLF_FENRIR": {
+    "name": "Fenrir Wolf Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_WOLF_GERMAN": {
+    "name": "German Wolf Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_WOLF_HUSKY": {
+    "name": "Husky Wolf Skin",
+    "rarity": "MYTHIC"
+  },
+  "PET_SKIN_WOLF_SPIRIT": {
+    "name": "Spirit Wolf Skin",
+    "rarity": "LEGENDARY"
+  },
+  "PET_SKIN_WOLF_ZODIAC": {
+    "name": "Zodiac Wolf Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_ZOMBIE_BIG_BRAIN": {
+    "name": "Big Brain Zombie Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_ZOMBIE_BRAIN_FREEZE": {
+    "name": "Brain Freeze Zombie Skin",
+    "rarity": "EPIC"
+  },
+  "PET_SKIN_ZOMBIE_SENTINEL": {
+    "name": "Sentinel Zombie Skin",
+    "rarity": "EPIC"
+  },
+  "PIRATE_BOMB_FLUX": {
+    "name": "Pirate Bomb Power Orb Skin",
+    "rarity": "MYTHIC"
+  },
+  "POLAR_LIGHTS_FLUX": {
+    "name": "Polar Lights Power Orb Skin",
+    "rarity": "MYTHIC"
+  },
+  "POLAR_NIGHTS_POWER_FLUX": {
+    "name": "Polar Nights Power Orb Skin",
+    "rarity": "MYTHIC"
+  },
+  "POTATO": {
+    "name": "Potatoes",
+    "rarity": "COMMON"
+  },
+  "POTION_AWKWARD": {
+    "name": "Awkward Potion",
+    "rarity": "COMMON"
+  },
+  "PRECIOUS": {
+    "name": "Precious",
+    "rarity": "RARE"
+  },
+  "PRECURSOR_EYE_OCULUS": {
+    "name": "Oculus Skin",
+    "rarity": "MYTHIC"
+  },
+  "PRIMORDIAL_HUNTER": {
+    "name": "Hunter Skin",
+    "rarity": "MYTHIC"
+  },
+  "PROTECTOR_DRAGON_DRAKE": {
+    "name": "Protector Drake Skin",
+    "rarity": "MYTHIC"
+  },
+  "PUDDLE_JUMPER_BRONZE": {
+    "name": "Puddle Jumper BRONZE",
+    "rarity": "LEGENDARY"
+  },
+  "PUDDLE_JUMPER_DIAMOND": {
+    "name": "Puddle Jumper DIAMOND",
+    "rarity": "LEGENDARY"
+  },
+  "PUDDLE_JUMPER_GOLD": {
+    "name": "Puddle Jumper GOLD",
+    "rarity": "LEGENDARY"
+  },
+  "PUDDLE_JUMPER_SILVER": {
+    "name": "Puddle Jumper SILVER",
+    "rarity": "LEGENDARY"
+  },
+  "PUMPKIN_FLUX": {
+    "name": "Pumpkin Power Orb Skin",
+    "rarity": "MYTHIC"
+  },
+  "QUARTZ_BLOCK:1": {
+    "name": "Chiseled Quartz Block",
+    "rarity": "COMMON"
+  },
+  "QUARTZ_BLOCK:2": {
+    "name": "Pillar Quartz Block",
+    "rarity": "COMMON"
+  },
+  "RABBIT_JERRY_ONESIE": {
+    "name": "Rabbit Onesie Jerry Skin",
+    "rarity": "EPIC"
+  },
+  "RAGNA_ROCK": {
+    "name": "Ragna Rock",
+    "rarity": "SPECIAL"
+  },
+  "RAY_OF_HELIOS": {
+    "name": "Ray of Helios",
+    "rarity": "LEGENDARY"
+  },
+  "REALITY_HOPPER_BRONZE": {
+    "name": "Reality Hopper BRONZE",
+    "rarity": "UNCOMMON"
+  },
+  "REALITY_HOPPER_DIAMOND": {
+    "name": "Reality Hopper DIAMOND",
+    "rarity": "UNCOMMON"
+  },
+  "REALITY_HOPPER_GOLD": {
+    "name": "Reality Hopper GOLD",
+    "rarity": "UNCOMMON"
+  },
+  "REALITY_HOPPER_SILVER": {
+    "name": "Reality Hopper SILVER",
+    "rarity": "UNCOMMON"
+  },
+  "REAPER_BLUE_ONI_MASK": {
+    "name": "Blue Oni Reaper Mask Skin",
+    "rarity": "EPIC"
+  },
+  "REAPER_MASK_TRIBAL_ORC": {
+    "name": "Tribal Orc Reaper Mask Skin",
+    "rarity": "LEGENDARY"
+  },
+  "REAPER_ONI_MASK": {
+    "name": "Oni Reaper Mask Skin",
+    "rarity": "MYTHIC"
+  },
+  "REAPER_RED_ONI_MASK": {
+    "name": "Red Oni Reaper Mask Skin",
+    "rarity": "EPIC"
+  },
+  "REAPER_SPECTRE": {
+    "name": "Spectre Skin",
+    "rarity": "MYTHIC"
+  },
+  "RED_BELT": {
+    "name": "Red Belt",
+    "rarity": "SPECIAL"
+  },
+  "REINDEER_BACKPACK": {
+    "name": "Reindeer Backpack Skin",
+    "rarity": "EPIC"
+  },
+  "REKINDLED_EMBER_BURNING": {
+    "name": "Smoldering Ember Skin",
+    "rarity": "MYTHIC"
+  },
+  "RESONATING_BLUEPRINT_SCRAP": {
+    "name": "Resonating Blueprint Scrap",
+    "rarity": "SPECIAL"
+  },
+  "RIFT_TROPHY_CHICKEN_N_EGG": {
+    "name": "Chicken N Egg Timecharm",
+    "rarity": "SPECIAL"
+  },
+  "RIFT_TROPHY_CITIZEN": {
+    "name": "SkyBlock Citizen Timecharm",
+    "rarity": "SPECIAL"
+  },
+  "RIFT_TROPHY_LAZY_LIVING": {
+    "name": "Living Timecharm",
+    "rarity": "SPECIAL"
+  },
+  "RIFT_TROPHY_MIRRORED": {
+    "name": "mrahcemiT esrevrorriM",
+    "rarity": "SPECIAL"
+  },
+  "RIFT_TROPHY_MOUNTAIN": {
+    "name": "Celestial Timecharm",
+    "rarity": "SPECIAL"
+  },
+  "RIFT_TROPHY_SLIME": {
+    "name": "Globulate Timecharm",
+    "rarity": "SPECIAL"
+  },
+  "RIFT_TROPHY_VAMPIRIC": {
+    "name": "Vampiric Timecharm",
+    "rarity": "SPECIAL"
+  },
+  "RIFT_TROPHY_WYLDLY_SUPREME": {
+    "name": "Supreme Timecharm",
+    "rarity": "SPECIAL"
+  },
+  "RIPPED_BLUEPRINT_SCRAP": {
+    "name": "Ripped Blueprint Scrap",
+    "rarity": "SPECIAL"
+  },
+  "ROGUE_FLESH": {
+    "name": "Rogue Flesh",
+    "rarity": "UNCOMMON"
+  },
+  "RUNE;ANTLERS;3": {
+    "name": "\u25c6 Antlers Rune III",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;AXE_FADING_BLUE;1": {
+    "name": "\u25c6 Fading Blue Rune I",
+    "rarity": "RARE"
+  },
+  "RUNE;AXE_FADING_BLUE;2": {
+    "name": "\u25c6 Fading Blue Rune II",
+    "rarity": "RARE"
+  },
+  "RUNE;AXE_FADING_BLUE;3": {
+    "name": "\u25c6 Fading Blue Rune III",
+    "rarity": "RARE"
+  },
+  "RUNE;AXE_FADING_GREEN;1": {
+    "name": "\u25c6 Fading Green Rune I",
+    "rarity": "UNCOMMON"
+  },
+  "RUNE;AXE_FADING_GREEN;2": {
+    "name": "\u25c6 Fading Green Rune II",
+    "rarity": "UNCOMMON"
+  },
+  "RUNE;AXE_FADING_GREEN;3": {
+    "name": "\u25c6 Fading Green Rune III",
+    "rarity": "UNCOMMON"
+  },
+  "RUNE;AXE_FADING_WHITE;1": {
+    "name": "\u25c6 Fading White Rune I",
+    "rarity": "COMMON"
+  },
+  "RUNE;AXE_FADING_WHITE;2": {
+    "name": "\u25c6 Fading White Rune II",
+    "rarity": "COMMON"
+  },
+  "RUNE;AXE_FADING_WHITE;3": {
+    "name": "\u25c6 Fading White Rune III",
+    "rarity": "COMMON"
+  },
+  "RUNE;AXE_RAINBOW;3": {
+    "name": "\u25c6 Fading Rainbow Rune III",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;AXE_SHATTER;3": {
+    "name": "\u25c6 Barkshatter Rune III",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;AXE_SOUL_SLICE;3": {
+    "name": "\u25c6 Soul Slice Rune III",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;BARK_TUNES;3": {
+    "name": "\u25c6 Bark Tunes Rune III",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;BITE;1": {
+    "name": "\u25c6 Bite Rune I",
+    "rarity": "EPIC"
+  },
+  "RUNE;BITE;2": {
+    "name": "\u25c6 Bite Rune II",
+    "rarity": "EPIC"
+  },
+  "RUNE;BITE;3": {
+    "name": "\u25c6 Bite Rune III",
+    "rarity": "EPIC"
+  },
+  "RUNE;BLAZING_SUN;3": {
+    "name": "\u25c6 Blazing Sun Rune III",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;BLOOD_2;1": {
+    "name": "\u25c6 Blood Rune I",
+    "rarity": "COMMON"
+  },
+  "RUNE;BLOOD_2;2": {
+    "name": "\u25c6 Blood Rune II",
+    "rarity": "COMMON"
+  },
+  "RUNE;BLOOD_2;3": {
+    "name": "\u25c6 Blood Rune III",
+    "rarity": "COMMON"
+  },
+  "RUNE;BLOOMING;3": {
+    "name": "\u25c6 Blooming Rune III",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;CLOUDS;1": {
+    "name": "\u25c6 Clouds Rune I",
+    "rarity": "EPIC"
+  },
+  "RUNE;CLOUDS;2": {
+    "name": "\u25c6 Clouds Rune II",
+    "rarity": "EPIC"
+  },
+  "RUNE;CLOUDS;3": {
+    "name": "\u25c6 Clouds Rune III",
+    "rarity": "EPIC"
+  },
+  "RUNE;COUTURE;1": {
+    "name": "\u25c6 Couture Rune I",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;COUTURE;2": {
+    "name": "\u25c6 Couture Rune II",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;COUTURE;3": {
+    "name": "\u25c6 Couture Rune III",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;CROWNED;3": {
+    "name": "\u25c6 Crowned Rune III",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;DARKNESS_WITHIN;1": {
+    "name": "\u25c6 Darkness Within Rune I",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;DARKNESS_WITHIN;2": {
+    "name": "\u25c6 Darkness Within Rune II",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;DARKNESS_WITHIN;3": {
+    "name": "\u25c6 Darkness Within Rune III",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;DRAGON;1": {
+    "name": "\u25c6 End Rune I",
+    "rarity": "EPIC"
+  },
+  "RUNE;DRAGON;2": {
+    "name": "\u25c6 End Rune II",
+    "rarity": "EPIC"
+  },
+  "RUNE;DRAGON;3": {
+    "name": "\u25c6 End Rune III",
+    "rarity": "EPIC"
+  },
+  "RUNE;ENCHANT;1": {
+    "name": "\u25c6 Enchant Rune I",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;ENCHANT;2": {
+    "name": "\u25c6 Enchant Rune II",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;ENCHANT;3": {
+    "name": "\u25c6 Enchant Rune III",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;ENDERSNAKE;1": {
+    "name": "\u25c6 Endersnake Rune I",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;ENDERSNAKE;2": {
+    "name": "\u25c6 Endersnake Rune II",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;ENDERSNAKE;3": {
+    "name": "\u25c6 Endersnake Rune III",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;EXPLOSIFALL;3": {
+    "name": "\u25c6 Explosifall Rune III",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;FIERY_BURST;1": {
+    "name": "\u25c6 Fiery Burst Rune I",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;FIERY_BURST;2": {
+    "name": "\u25c6 Fiery Burst Rune II",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;FIERY_BURST;3": {
+    "name": "\u25c6 Fiery Burst Rune III",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;FIRE_SPIRAL;1": {
+    "name": "\u25c6 Fire Spiral Rune I",
+    "rarity": "RARE"
+  },
+  "RUNE;FIRE_SPIRAL;2": {
+    "name": "\u25c6 Fire Spiral Rune II",
+    "rarity": "RARE"
+  },
+  "RUNE;FIRE_SPIRAL;3": {
+    "name": "\u25c6 Fire Spiral Rune III",
+    "rarity": "RARE"
+  },
+  "RUNE;FLOWER_CARPET;3": {
+    "name": "\u25c6 Flowery Carpet Rune III",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;FLOWING_FALL;3": {
+    "name": "\u25c6 Flowing Fall Rune III",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;GEM;1": {
+    "name": "\u25c6 Gem Rune I",
+    "rarity": "COMMON"
+  },
+  "RUNE;GEM;2": {
+    "name": "\u25c6 Gem Rune II",
+    "rarity": "COMMON"
+  },
+  "RUNE;GEM;3": {
+    "name": "\u25c6 Gem Rune III",
+    "rarity": "COMMON"
+  },
+  "RUNE;GOLDEN;1": {
+    "name": "\u25c6 Golden Rune I",
+    "rarity": "EPIC"
+  },
+  "RUNE;GOLDEN;2": {
+    "name": "\u25c6 Golden Rune II",
+    "rarity": "EPIC"
+  },
+  "RUNE;GOLDEN;3": {
+    "name": "\u25c6 Golden Rune III",
+    "rarity": "EPIC"
+  },
+  "RUNE;GOLDEN_CARPET;3": {
+    "name": "\u25c6 Golden Carpet Rune III",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;GRAND_FREEZING;3": {
+    "name": "\u25c6 Grand Freezing Rune III",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;GRAND_GARDENING;3": {
+    "name": "\u25c6 Grand Gardening Rune III",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;GRAND_LEAFING;3": {
+    "name": "\u25c6 Grand Leaf-ing Rune III",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;GRAND_SEARING;3": {
+    "name": "\u25c6 Grand Searing Rune III",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;HARMONY;3": {
+    "name": "\u25c6 Harmony Rune III",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;HEARTS;1": {
+    "name": "\u25c6 Hearts Rune I",
+    "rarity": "RARE"
+  },
+  "RUNE;HEARTS;2": {
+    "name": "\u25c6 Hearts Rune II",
+    "rarity": "RARE"
+  },
+  "RUNE;HEARTS;3": {
+    "name": "\u25c6 Hearts Rune III",
+    "rarity": "RARE"
+  },
+  "RUNE;HEARTSPLOSION;3": {
+    "name": "\u25c6 Heartsplosion Rune III",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;HOT;1": {
+    "name": "\u25c6 Hot Rune I",
+    "rarity": "UNCOMMON"
+  },
+  "RUNE;HOT;2": {
+    "name": "\u25c6 Hot Rune II",
+    "rarity": "UNCOMMON"
+  },
+  "RUNE;HOT;3": {
+    "name": "\u25c6 Hot Rune III",
+    "rarity": "UNCOMMON"
+  },
+  "RUNE;ICE;1": {
+    "name": "\u25c6 Ice Rune I",
+    "rarity": "RARE"
+  },
+  "RUNE;ICE;2": {
+    "name": "\u25c6 Ice Rune II",
+    "rarity": "RARE"
+  },
+  "RUNE;ICE;3": {
+    "name": "\u25c6 Ice Rune III",
+    "rarity": "RARE"
+  },
+  "RUNE;ICE_SKATES;3": {
+    "name": "\u25c6 Ice Skates Rune III",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;JERRY;3": {
+    "name": "\u25c6 Jerry Rune III",
+    "rarity": "COMMON"
+  },
+  "RUNE;LAVA;1": {
+    "name": "\u25c6 Lava Rune I",
+    "rarity": "COMMON"
+  },
+  "RUNE;LAVA;2": {
+    "name": "\u25c6 Lava Rune II",
+    "rarity": "COMMON"
+  },
+  "RUNE;LAVA;3": {
+    "name": "\u25c6 Lava Rune III",
+    "rarity": "COMMON"
+  },
+  "RUNE;LAVATEARS;1": {
+    "name": "\u25c6 Lavatears Rune I",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;LAVATEARS;2": {
+    "name": "\u25c6 Lavatears Rune II",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;LAVATEARS;3": {
+    "name": "\u25c6 Lavatears Rune III",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;LIGHTNING;1": {
+    "name": "\u25c6 Lightning Rune I",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;LIGHTNING;2": {
+    "name": "\u25c6 Lightning Rune II",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;LIGHTNING;3": {
+    "name": "\u25c6 Lightning Rune III",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;MAGIC;1": {
+    "name": "\u25c6 Magical Rune I",
+    "rarity": "RARE"
+  },
+  "RUNE;MAGIC;2": {
+    "name": "\u25c6 Magical Rune II",
+    "rarity": "RARE"
+  },
+  "RUNE;MAGIC;3": {
+    "name": "\u25c6 Magical Rune III",
+    "rarity": "RARE"
+  },
+  "RUNE;MEOW_MUSIC;3": {
+    "name": "\u25c6 Meow Music Rune III",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;MUSIC;1": {
+    "name": "\u25c6 Music Rune I",
+    "rarity": "EPIC"
+  },
+  "RUNE;MUSIC;2": {
+    "name": "\u25c6 Music Rune II",
+    "rarity": "EPIC"
+  },
+  "RUNE;MUSIC;3": {
+    "name": "\u25c6 Music Rune III",
+    "rarity": "EPIC"
+  },
+  "RUNE;ORNAMENTAL;3": {
+    "name": "\u25c6 Ornamental Rune III",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;PEAFOWL;3": {
+    "name": "\u25c6 Peafowl Rune III",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;PRANCING_PUMPKIN;3": {
+    "name": "\u25c6 Prancin' Pumpkin Rune III",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;PRIMAL_FEAR;3": {
+    "name": "\u25c6 Primal Fear Rune III",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;RAINBOW;1": {
+    "name": "\u25c6 Rainbow Rune I",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;RAINBOW;2": {
+    "name": "\u25c6 Rainbow Rune II",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;RAINBOW;3": {
+    "name": "\u25c6 Rainbow Rune III",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;RAINBOW_CARPET;3": {
+    "name": "\u25c6 Rainbow Carpet Rune III",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;RAINY_DAY;3": {
+    "name": "\u25c6 Rainy Day Rune III",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;REDSTONE;1": {
+    "name": "\u25c6 Redstone Rune I",
+    "rarity": "RARE"
+  },
+  "RUNE;REDSTONE;2": {
+    "name": "\u25c6 Redstone Rune II",
+    "rarity": "RARE"
+  },
+  "RUNE;REDSTONE;3": {
+    "name": "\u25c6 Redstone Rune III",
+    "rarity": "RARE"
+  },
+  "RUNE;SLIMY;1": {
+    "name": "\u25c6 Slimy Rune I",
+    "rarity": "COMMON"
+  },
+  "RUNE;SLIMY;2": {
+    "name": "\u25c6 Slimy Rune II",
+    "rarity": "COMMON"
+  },
+  "RUNE;SLIMY;3": {
+    "name": "\u25c6 Slimy Rune III",
+    "rarity": "COMMON"
+  },
+  "RUNE;SMITTEN;3": {
+    "name": "\u25c6 Smitten Rune III",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;SMOKEY;1": {
+    "name": "\u25c6 Smokey Rune I",
+    "rarity": "COMMON"
+  },
+  "RUNE;SMOKEY;2": {
+    "name": "\u25c6 Smokey Rune II",
+    "rarity": "COMMON"
+  },
+  "RUNE;SMOKEY;3": {
+    "name": "\u25c6 Smokey Rune III",
+    "rarity": "COMMON"
+  },
+  "RUNE;SNAKE;1": {
+    "name": "\u25c6 Snake Rune I",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;SNAKE;2": {
+    "name": "\u25c6 Snake Rune II",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;SNAKE;3": {
+    "name": "\u25c6 Snake Rune III",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;SNOW;1": {
+    "name": "\u25c6 Snow Rune I",
+    "rarity": "COMMON"
+  },
+  "RUNE;SNOW;2": {
+    "name": "\u25c6 Snow Rune II",
+    "rarity": "COMMON"
+  },
+  "RUNE;SNOW;3": {
+    "name": "\u25c6 Snow Rune III",
+    "rarity": "COMMON"
+  },
+  "RUNE;SOULTWIST;1": {
+    "name": "\u25c6 Soultwist Rune I",
+    "rarity": "EPIC"
+  },
+  "RUNE;SOULTWIST;2": {
+    "name": "\u25c6 Soultwist Rune II",
+    "rarity": "EPIC"
+  },
+  "RUNE;SOULTWIST;3": {
+    "name": "\u25c6 Soultwist Rune III",
+    "rarity": "EPIC"
+  },
+  "RUNE;SPARKLING;1": {
+    "name": "\u25c6 Sparkling Rune I",
+    "rarity": "RARE"
+  },
+  "RUNE;SPARKLING;2": {
+    "name": "\u25c6 Sparkling Rune II",
+    "rarity": "RARE"
+  },
+  "RUNE;SPARKLING;3": {
+    "name": "\u25c6 Sparkling Rune III",
+    "rarity": "RARE"
+  },
+  "RUNE;SPELLBOUND;3": {
+    "name": "\u25c6 Spellbound Rune III",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;SPIRIT;1": {
+    "name": "\u25c6 Spirit Rune I",
+    "rarity": "RARE"
+  },
+  "RUNE;SPIRIT;2": {
+    "name": "\u25c6 Spirit Rune II",
+    "rarity": "RARE"
+  },
+  "RUNE;SPIRIT;3": {
+    "name": "\u25c6 Spirit Rune III",
+    "rarity": "RARE"
+  },
+  "RUNE;SUNNY_SPIRAL;3": {
+    "name": "\u25c6 Sunny Spiral Rune III",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;SUPER_PUMPKIN;3": {
+    "name": "\u25c6 Super Pumpkin Rune III",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;TIDAL;1": {
+    "name": "\u25c6 Tidal Rune I",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;TIDAL;2": {
+    "name": "\u25c6 Tidal Rune II",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;TIDAL;3": {
+    "name": "\u25c6 Tidal Rune III",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;TURKEY;3": {
+    "name": "\u25c6 Turkey Rune III",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;WAKE;1": {
+    "name": "\u25c6 Wake Rune I",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;WAKE;2": {
+    "name": "\u25c6 Wake Rune II",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;WAKE;3": {
+    "name": "\u25c6 Wake Rune III",
+    "rarity": "LEGENDARY"
+  },
+  "RUNE;WHITE_SPIRAL;1": {
+    "name": "\u25c6 White Spiral Rune I",
+    "rarity": "UNCOMMON"
+  },
+  "RUNE;WHITE_SPIRAL;2": {
+    "name": "\u25c6 White Spiral Rune II",
+    "rarity": "UNCOMMON"
+  },
+  "RUNE;WHITE_SPIRAL;3": {
+    "name": "\u25c6 White Spiral Rune III",
+    "rarity": "UNCOMMON"
+  },
+  "RUNE;ZAP;1": {
+    "name": "\u25c6 Zap Rune I",
+    "rarity": "UNCOMMON"
+  },
+  "RUNE;ZAP;2": {
+    "name": "\u25c6 Zap Rune II",
+    "rarity": "UNCOMMON"
+  },
+  "RUNE;ZAP;3": {
+    "name": "\u25c6 Zap Rune III",
+    "rarity": "UNCOMMON"
+  },
+  "RUNE;ZOMBIE_SLAYER;1": {
+    "name": "\u25c6 Pestilence Rune I",
+    "rarity": "RARE"
+  },
+  "RUNE;ZOMBIE_SLAYER;2": {
+    "name": "\u25c6 Pestilence Rune II",
+    "rarity": "RARE"
+  },
+  "RUNE;ZOMBIE_SLAYER;3": {
+    "name": "\u25c6 Pestilence Rune III",
+    "rarity": "RARE"
+  },
+  "SCARY_GRIMOIRE": {
+    "name": "Scary Grimoire",
+    "rarity": "EPIC"
+  },
+  "SEA_FROG_BRONZE": {
+    "name": "Sea Frog BRONZE",
+    "rarity": "RARE"
+  },
+  "SEA_FROG_DIAMOND": {
+    "name": "Sea Frog DIAMOND",
+    "rarity": "RARE"
+  },
+  "SEA_FROG_GOLD": {
+    "name": "Sea Frog GOLD",
+    "rarity": "RARE"
+  },
+  "SEA_FROG_SILVER": {
+    "name": "Sea Frog SILVER",
+    "rarity": "RARE"
+  },
+  "SENTINEL_WARDEN": {
+    "name": "Sentinel Warden Skin",
+    "rarity": "ULTIMATE"
+  },
+  "SHADOW_ASSASSIN_SLY_FOX": {
+    "name": "Sly Fox Skin",
+    "rarity": "MYTHIC"
+  },
+  "SHARK_SCALE_HOODIE_FOX": {
+    "name": "Fox Hoodie Skin",
+    "rarity": "LEGENDARY"
+  },
+  "SHARK_SCALE_HOODIE_PENGUIN": {
+    "name": "Penguin Hoodie Skin",
+    "rarity": "LEGENDARY"
+  },
+  "SHARK_SCALE_HOODIE_SEAL": {
+    "name": "Seal Hoodie Skin",
+    "rarity": "LEGENDARY"
+  },
+  "SHIPWRECK_GREENHOUSE_SKIN": {
+    "name": "Shipwreck Greenhouse Skin",
+    "rarity": "LEGENDARY"
+  },
+  "SIRIUS_BOOK": {
+    "name": "Shadows indicate riddles, illuminating unseen stars",
+    "rarity": "EPIC"
+  },
+  "SKELETON_FISH_BRONZE": {
+    "name": "Skeleton Fish BRONZE",
+    "rarity": "EPIC"
+  },
+  "SKELETON_FISH_DIAMOND": {
+    "name": "Skeleton Fish DIAMOND",
+    "rarity": "EPIC"
+  },
+  "SKELETON_FISH_GOLD": {
+    "name": "Skeleton Fish GOLD",
+    "rarity": "EPIC"
+  },
+  "SKELETON_FISH_SILVER": {
+    "name": "Skeleton Fish SILVER",
+    "rarity": "EPIC"
+  },
+  "SKYBLOCK_BINGO_POINT": {
+    "name": "Bingo Point",
+    "rarity": null
+  },
+  "SKYBLOCK_BIT": {
+    "name": "Bit",
+    "rarity": null
+  },
+  "SKYBLOCK_BRONZE_MEDAL": {
+    "name": "Bronze Medal",
+    "rarity": null
+  },
+  "SKYBLOCK_CARNIVAL_POINT": {
+    "name": "Carnival Token",
+    "rarity": null
+  },
+  "SKYBLOCK_COPPER": {
+    "name": "Brass",
+    "rarity": null
+  },
+  "SKYBLOCK_CORPSE_LAPIS": {
+    "name": "Lapis Corpse",
+    "rarity": null
+  },
+  "SKYBLOCK_CORPSE_TUNGSTEN": {
+    "name": "Tungsten Corpse",
+    "rarity": null
+  },
+  "SKYBLOCK_CORPSE_UMBER": {
+    "name": "Umber Corpse",
+    "rarity": null
+  },
+  "SKYBLOCK_CORPSE_VANGUARD": {
+    "name": "Vanguard Corpse",
+    "rarity": null
+  },
+  "SKYBLOCK_DESERT_WHISPERS": {
+    "name": "Desert Whispers",
+    "rarity": null
+  },
+  "SKYBLOCK_FIG_TREE_GIFTS": {
+    "name": "Fig Tree Gifts",
+    "rarity": null
+  },
+  "SKYBLOCK_FOREST_WHISPERS": {
+    "name": "Forest Whispers",
+    "rarity": null
+  },
+  "SKYBLOCK_FOSSIL_DUST": {
+    "name": "Fossil Dust",
+    "rarity": null
+  },
+  "SKYBLOCK_GEM": {
+    "name": "Gem",
+    "rarity": null
+  },
+  "SKYBLOCK_GOLD_MEDAL": {
+    "name": "Gold Medal",
+    "rarity": null
+  },
+  "SKYBLOCK_HELIX_TREE_GIFTS": {
+    "name": "Helix Tree Gifts",
+    "rarity": null
+  },
+  "SKYBLOCK_KERNEL": {
+    "name": "Kernel",
+    "rarity": null
+  },
+  "SKYBLOCK_MANGROVE_TREE_GIFTS": {
+    "name": "Mangrove Tree Gifts",
+    "rarity": null
+  },
+  "SKYBLOCK_MOTE": {
+    "name": "Mote",
+    "rarity": null
+  },
+  "SKYBLOCK_NORTH_STAR": {
+    "name": "North Star",
+    "rarity": null
+  },
+  "SKYBLOCK_PELT": {
+    "name": "Pelt",
+    "rarity": null
+  },
+  "SKYBLOCK_PEST": {
+    "name": "Pest",
+    "rarity": null
+  },
+  "SKYBLOCK_POWDER_GEMSTONE": {
+    "name": "Gemstone Powder",
+    "rarity": null
+  },
+  "SKYBLOCK_POWDER_GLACITE": {
+    "name": "Glacite Powder",
+    "rarity": null
+  },
+  "SKYBLOCK_POWDER_MITHRIL": {
+    "name": "Mithril Powder",
+    "rarity": null
+  },
+  "SKYBLOCK_RANDOM_SKILL_XP": {
+    "name": "Random Skill XP",
+    "rarity": null
+  },
+  "SKYBLOCK_SILVER_MEDAL": {
+    "name": "Silver Medal",
+    "rarity": null
+  },
+  "SLEEPY_HOLLOW": {
+    "name": "Sleepy Hollow",
+    "rarity": "EPIC"
+  },
+  "SLUGFISH_BRONZE": {
+    "name": "Slugfish BRONZE",
+    "rarity": "UNCOMMON"
+  },
+  "SLUGFISH_DIAMOND": {
+    "name": "Slugfish DIAMOND",
+    "rarity": "UNCOMMON"
+  },
+  "SLUGFISH_GOLD": {
+    "name": "Slugfish GOLD",
+    "rarity": "UNCOMMON"
+  },
+  "SLUGFISH_SILVER": {
+    "name": "Slugfish SILVER",
+    "rarity": "UNCOMMON"
+  },
+  "SMOL_JERRY_PERSONALITY": {
+    "name": "Smol Jerry Minion Skin",
+    "rarity": "COMMON"
+  },
+  "SNOW": {
+    "name": "Snow",
+    "rarity": "COMMON"
+  },
+  "SNOW_UNION": {
+    "name": "Snow Union I",
+    "rarity": "SPECIAL"
+  },
+  "SORROW_PALADIN": {
+    "name": "Paladin Skin",
+    "rarity": "EPIC"
+  },
+  "SORROW_SAMURAI": {
+    "name": "Sorrowful Samurai Skin",
+    "rarity": "MYTHIC"
+  },
+  "SOUL_FISH_BRONZE": {
+    "name": "Soul Fish BRONZE",
+    "rarity": "EPIC"
+  },
+  "SOUL_FISH_DIAMOND": {
+    "name": "Soul Fish DIAMOND",
+    "rarity": "EPIC"
+  },
+  "SOUL_FISH_GOLD": {
+    "name": "Soul Fish GOLD",
+    "rarity": "EPIC"
+  },
+  "SOUL_FISH_SILVER": {
+    "name": "Soul Fish SILVER",
+    "rarity": "EPIC"
+  },
+  "SPELLING_STICK": {
+    "name": "Spelling Stick",
+    "rarity": "LEGENDARY"
+  },
+  "SPLENDID_FISH_DRAWING": {
+    "name": "Splendid Drawing of a Fish",
+    "rarity": "SPECIAL"
+  },
+  "SPOOKY_TREE": {
+    "name": "Great Spook Tree",
+    "rarity": "EPIC"
+  },
+  "STARLIGHT_STARKNIGHT": {
+    "name": "Starknight Skin",
+    "rarity": "EPIC"
+  },
+  "STATIONARY_LAVA": {
+    "name": "Lava",
+    "rarity": "COMMON"
+  },
+  "STATIONARY_WATER": {
+    "name": "Water",
+    "rarity": "COMMON"
+  },
+  "STEAMING_HOT_FLOUNDER_BRONZE": {
+    "name": "Steaming-Hot Flounder BRONZE",
+    "rarity": "COMMON"
+  },
+  "STEAMING_HOT_FLOUNDER_DIAMOND": {
+    "name": "Steaming-Hot Flounder DIAMOND",
+    "rarity": "COMMON"
+  },
+  "STEAMING_HOT_FLOUNDER_GOLD": {
+    "name": "Steaming-Hot Flounder GOLD",
+    "rarity": "COMMON"
+  },
+  "STEAMING_HOT_FLOUNDER_SILVER": {
+    "name": "Steaming-Hot Flounder SILVER",
+    "rarity": "COMMON"
+  },
+  "STONE_SLAB2": {
+    "name": "Red Sandstone Slab",
+    "rarity": "COMMON"
+  },
+  "STORM_CELESTIAL": {
+    "name": "Celestial Storm's Helmet Skin",
+    "rarity": "MYTHIC"
+  },
+  "STRONG_DRAGON_DRAKE": {
+    "name": "Strong Drake Skin",
+    "rarity": "MYTHIC"
+  },
+  "SULPHUR_SKITTER_BRONZE": {
+    "name": "Sulphur Skitter BRONZE",
+    "rarity": "COMMON"
+  },
+  "SULPHUR_SKITTER_DIAMOND": {
+    "name": "Sulphur Skitter DIAMOND",
+    "rarity": "COMMON"
+  },
+  "SULPHUR_SKITTER_GOLD": {
+    "name": "Sulphur Skitter GOLD",
+    "rarity": "COMMON"
+  },
+  "SULPHUR_SKITTER_SILVER": {
+    "name": "Sulphur Skitter SILVER",
+    "rarity": "COMMON"
+  },
+  "SUNS_GRASP": {
+    "name": "Sun's Grasp",
+    "rarity": "LEGENDARY"
+  },
+  "SUPERIOR_DRAGON_DRAKE": {
+    "name": "Superior Drake Skin",
+    "rarity": "MYTHIC"
+  },
+  "SUSPICIOUS_RED_GIFT": {
+    "name": "Suspicious Red Gift",
+    "rarity": "SPECIAL"
+  },
+  "TARANTULA_REDBACK": {
+    "name": "Redback Skin",
+    "rarity": "MYTHIC"
+  },
+  "TENTACLE_DYE": {
+    "name": "Tentacle Dye",
+    "rarity": "LEGENDARY"
+  },
+  "THERMAL_THERMODYNAMIC": {
+    "name": "Thermal Thermodynamic Helmet Skin",
+    "rarity": "LEGENDARY"
+  },
+  "THE_SOUP_PAINTING": {
+    "name": "The Soup",
+    "rarity": "UNCOMMON"
+  },
+  "THUNDER_BIKER_AQUA": {
+    "name": "Thunder Aqua Biker Skin",
+    "rarity": "EPIC"
+  },
+  "THUNDER_BIKER_AZURE": {
+    "name": "Thunder Azure Biker Skin",
+    "rarity": "EPIC"
+  },
+  "THUNDER_BIKER_BLACK": {
+    "name": "Thunder Black Biker Skin",
+    "rarity": "EPIC"
+  },
+  "THUNDER_BIKER_PINK": {
+    "name": "Thunder Pink Biker Skin",
+    "rarity": "EPIC"
+  },
+  "THUNDER_BIKER_TEAL": {
+    "name": "Thunder Teal Biker Skin",
+    "rarity": "EPIC"
+  },
+  "THUNDER_STORM_KNIGHT": {
+    "name": "Thunder Storm Knight Skin",
+    "rarity": "EPIC"
+  },
+  "TIMED_BLUEPRINT_SCRAP": {
+    "name": "Timed Blueprint Scrap",
+    "rarity": "SPECIAL"
+  },
+  "TREE_FROG_BRONZE": {
+    "name": "Tree Frog BRONZE",
+    "rarity": "EPIC"
+  },
+  "TREE_FROG_DIAMOND": {
+    "name": "Tree Frog DIAMOND",
+    "rarity": "EPIC"
+  },
+  "TREE_FROG_GOLD": {
+    "name": "Tree Frog GOLD",
+    "rarity": "EPIC"
+  },
+  "TREE_FROG_SILVER": {
+    "name": "Tree Frog SILVER",
+    "rarity": "EPIC"
+  },
+  "TRUE_WARDEN": {
+    "name": "True Warden Skin",
+    "rarity": "MYTHIC"
+  },
+  "UNCOMMON_PARTY_HAT": {
+    "name": "Uncommon Party Hat",
+    "rarity": "UNCOMMON"
+  },
+  "UNFULFILLED_JERRYSEED": {
+    "name": "Unfulfilled Jerryseed",
+    "rarity": "UNCOMMON"
+  },
+  "UNRIPE_JERRYSEED": {
+    "name": "Unripe Jerryseed",
+    "rarity": "RARE"
+  },
+  "UNSTABLE_DRAGON_DRAKE": {
+    "name": "Unstable Drake Skin",
+    "rarity": "MYTHIC"
+  },
+  "VANILLE_BRONZE": {
+    "name": "Vanille BRONZE",
+    "rarity": "RARE"
+  },
+  "VANILLE_DIAMOND": {
+    "name": "Vanille DIAMOND",
+    "rarity": "RARE"
+  },
+  "VANILLE_GOLD": {
+    "name": "Vanille GOLD",
+    "rarity": "RARE"
+  },
+  "VANILLE_SILVER": {
+    "name": "Vanille SILVER",
+    "rarity": "RARE"
+  },
+  "VITAMIN_LIFE": {
+    "name": "Vitamin Life",
+    "rarity": "SPECIAL"
+  },
+  "VOIDED_BLUEPRINT_SCRAP": {
+    "name": "Voided Blueprint Scrap",
+    "rarity": "SPECIAL"
+  },
+  "VOLCANIC_STONEFISH_BRONZE": {
+    "name": "Volcanic Stonefish BRONZE",
+    "rarity": "RARE"
+  },
+  "VOLCANIC_STONEFISH_DIAMOND": {
+    "name": "Volcanic Stonefish DIAMOND",
+    "rarity": "RARE"
+  },
+  "VOLCANIC_STONEFISH_GOLD": {
+    "name": "Volcanic Stonefish GOLD",
+    "rarity": "RARE"
+  },
+  "VOLCANIC_STONEFISH_SILVER": {
+    "name": "Volcanic Stonefish SILVER",
+    "rarity": "RARE"
+  },
+  "VORACIOUS_SPIDER_MONSTER": {
+    "name": "Voracious Spider(Monster)",
+    "rarity": null
+  },
+  "WARDEN_ART": {
+    "name": "Warden Art",
+    "rarity": "SPECIAL"
+  },
+  "WARDEN_SPARTAN": {
+    "name": "Spartan Warden Helmet Skin",
+    "rarity": "ULTIMATE"
+  },
+  "WATER": {
+    "name": "Water (No Spread)",
+    "rarity": "COMMON"
+  },
+  "WATER_BOTTLE": {
+    "name": "Water Bottle",
+    "rarity": "COMMON"
+  },
+  "WATER_HYDRA_BABY": {
+    "name": "Baby Hydra Skin",
+    "rarity": "EPIC"
+  },
+  "WATER_HYDRA_DRAGON": {
+    "name": "Dragon Hydra Skin",
+    "rarity": "EPIC"
+  },
+  "WATER_HYDRA_HEAD_ICE_HYDRA": {
+    "name": "Ice Hydra Skin",
+    "rarity": "EPIC"
+  },
+  "WEREWOLF_WOLF_PACK": {
+    "name": "Wolf Pack Werewolf Skin",
+    "rarity": "MYTHIC"
+  },
+  "WETLANDS_FROG_BRONZE": {
+    "name": "Wetlands Frog BRONZE",
+    "rarity": "UNCOMMON"
+  },
+  "WETLANDS_FROG_DIAMOND": {
+    "name": "Wetlands Frog DIAMOND",
+    "rarity": "UNCOMMON"
+  },
+  "WETLANDS_FROG_GOLD": {
+    "name": "Wetlands Frog GOLD",
+    "rarity": "UNCOMMON"
+  },
+  "WETLANDS_FROG_SILVER": {
+    "name": "Wetlands Frog SILVER",
+    "rarity": "UNCOMMON"
+  },
+  "WET_NAPKIN": {
+    "name": "Wet Napkin",
+    "rarity": "SPECIAL"
+  },
+  "WISE_DRAGON_DRAKE": {
+    "name": "Wise Drake Skin",
+    "rarity": "MYTHIC"
+  },
+  "WISP_SPIRIT": {
+    "name": "Wisp Spirit Skin",
+    "rarity": "LEGENDARY"
+  },
+  "WITHER_AWAKENED": {
+    "name": "Awakened Wither Helmet Skin",
+    "rarity": "ULTIMATE"
+  },
+  "WITHER_GOGGLES_CELESTIAL": {
+    "name": "Celestial Wither Goggles Skin",
+    "rarity": "MYTHIC"
+  },
+  "WITHER_GOGGLES_CYBERPUNK": {
+    "name": "Cyberpunk Wither Goggles Skin",
+    "rarity": "MYTHIC"
+  },
+  "WITHER_GOGGLES_ECLIPSED_SPECTRE": {
+    "name": "Eclipsed Spectre Wither Goggles Skin",
+    "rarity": "EPIC"
+  },
+  "WITHER_GOGGLES_KAUSON": {
+    "name": "Kauson Wither Goggles Skin",
+    "rarity": "ULTIMATE"
+  },
+  "WITHER_GOGGLES_LAGOON_SPECTRE": {
+    "name": "Lagoon Spectre Wither Goggles Skin",
+    "rarity": "EPIC"
+  },
+  "WITHER_GOGGLES_MIDNIGHT_SPECTRE": {
+    "name": "Midnight Spectre Wither Goggles Skin",
+    "rarity": "EPIC"
+  },
+  "WRITTEN_BOOK": {
+    "name": "Written Book",
+    "rarity": "COMMON"
+  },
+  "YELLOW_BANDANA": {
+    "name": "Yellow Bandana",
+    "rarity": "RARE"
+  },
+  "YOG_ABLAZE": {
+    "name": "Ablaze Skin",
+    "rarity": "EPIC"
+  },
+  "YOUNG_DRAGON_DRAKE": {
+    "name": "Young Drake Skin",
+    "rarity": "MYTHIC"
+  }
+}

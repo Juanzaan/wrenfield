@@ -1,0 +1,42 @@
+{
+    "9993": {
+        "morph": "ice_wings_2026_snowflakes",
+        "cycleTimeTicks": 60
+    },
+    "9992": {
+        "morph": "snow_trail",
+        "cycleTimeTicks": 60
+    },
+    "9990": {
+        "morph": "snow_sparkle_aura",
+        "cycleTimeTicks": 60
+    },
+    "9986": {
+        "morph": "ice_wings_2026_snowflakes",
+        "cycleTimeTicks": 60
+    },
+    "9870": {
+        "morph": "frosty_wings_sparkle",
+        "cycleTimeTicks": 60
+    },
+    "5995": {
+        "morph": "easter_petals",
+        "cycleTimeTicks": 60
+    },
+    "5857": {
+        "morph": "heart_aura",
+        "cycleTimeTicks": 60
+    },
+    "5856": {
+        "morph": "sparkleaura",
+        "cycleTimeTicks": 60
+    },
+    "2658": {
+        "morph": "jetpack_fire",
+        "cycleTimeTicks": 60
+    },
+    "2518": {
+        "morph": "jetpack_fire",
+        "cycleTimeTicks": 60
+    }
+}

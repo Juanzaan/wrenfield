@@ -1,0 +1,813 @@
+{
+  "AMMONITE": {
+    "name": "Ammonite",
+    "tiers": [
+      "LEGENDARY"
+    ]
+  },
+  "ANKYLOSAURUS": {
+    "name": "Ankylosaurus",
+    "tiers": [
+      "LEGENDARY"
+    ]
+  },
+  "ARMADILLO": {
+    "name": "Armadillo",
+    "tiers": [
+      "COMMON",
+      "UNCOMMON",
+      "RARE",
+      "EPIC",
+      "LEGENDARY",
+      "MYTHIC"
+    ]
+  },
+  "BABY_YETI": {
+    "name": "Baby Yeti",
+    "tiers": [
+      "COMMON",
+      "UNCOMMON",
+      "RARE",
+      "EPIC",
+      "LEGENDARY",
+      "MYTHIC"
+    ]
+  },
+  "BAL": {
+    "name": "Bal",
+    "tiers": [
+      "COMMON",
+      "UNCOMMON",
+      "RARE",
+      "EPIC",
+      "LEGENDARY"
+    ]
+  },
+  "BAT": {
+    "name": "Bat",
+    "tiers": [
+      "COMMON",
+      "UNCOMMON",
+      "RARE",
+      "EPIC",
+      "LEGENDARY",
+      "MYTHIC"
+    ]
+  },
+  "BEE": {
+    "name": "Bee",
+    "tiers": [
+      "COMMON",
+      "UNCOMMON",
+      "RARE",
+      "EPIC",
+      "LEGENDARY",
+      "MYTHIC"
+    ]
+  },
+  "BINGO": {
+    "name": "Bingo",
+    "tiers": [
+      "COMMON",
+      "UNCOMMON",
+      "RARE",
+      "EPIC",
+      "LEGENDARY",
+      "MYTHIC"
+    ]
+  },
+  "BLACK_CAT": {
+    "name": "Black Cat",
+    "tiers": [
+      "LEGENDARY",
+      "MYTHIC"
+    ]
+  },
+  "BLAZE": {
+    "name": "Blaze",
+    "tiers": [
+      "COMMON",
+      "UNCOMMON",
+      "RARE",
+      "EPIC",
+      "LEGENDARY"
+    ]
+  },
+  "BLUE_WHALE": {
+    "name": "Blue Whale",
+    "tiers": [
+      "COMMON",
+      "UNCOMMON",
+      "RARE",
+      "EPIC",
+      "LEGENDARY"
+    ]
+  },
+  "CHICKEN": {
+    "name": "Chicken",
+    "tiers": [
+      "COMMON",
+      "UNCOMMON",
+      "RARE",
+      "EPIC",
+      "LEGENDARY"
+    ]
+  },
+  "COPPER_GOLEM": {
+    "name": "Copper Golem",
+    "tiers": [
+      "COMMON",
+      "UNCOMMON",
+      "RARE",
+      "EPIC",
+      "LEGENDARY"
+    ]
+  },
+  "CROW": {
+    "name": "Crow",
+    "tiers": [
+      "COMMON",
+      "UNCOMMON",
+      "RARE",
+      "EPIC",
+      "LEGENDARY"
+    ]
+  },
+  "DOLPHIN": {
+    "name": "Dolphin",
+    "tiers": [
+      "COMMON",
+      "UNCOMMON",
+      "RARE",
+      "EPIC",
+      "LEGENDARY",
+      "MYTHIC"
+    ]
+  },
+  "DROPLET_WISP": {
+    "name": "Droplet Wisp",
+    "tiers": [
+      "UNCOMMON"
+    ]
+  },
+  "EAGLE": {
+    "name": "Eagle",
+    "tiers": [
+      "COMMON",
+      "UNCOMMON",
+      "RARE",
+      "EPIC",
+      "LEGENDARY"
+    ]
+  },
+  "EERIE": {
+    "name": "Eerie",
+    "tiers": [
+      "COMMON",
+      "RARE",
+      "LEGENDARY"
+    ]
+  },
+  "ELEPHANT": {
+    "name": "Elephant",
+    "tiers": [
+      "COMMON",
+      "UNCOMMON",
+      "RARE",
+      "EPIC",
+      "LEGENDARY",
+      "MYTHIC"
+    ]
+  },
+  "ENDERMAN": {
+    "name": "Enderman",
+    "tiers": [
+      "COMMON",
+      "UNCOMMON",
+      "RARE",
+      "EPIC",
+      "LEGENDARY",
+      "MYTHIC"
+    ]
+  },
+  "ENDERMITE": {
+    "name": "Endermite",
+    "tiers": [
+      "COMMON",
+      "UNCOMMON",
+      "RARE",
+      "EPIC",
+      "LEGENDARY",
+      "MYTHIC"
+    ]
+  },
+  "ENDER_DRAGON": {
+    "name": "Ender Dragon",
+    "tiers": [
+      "EPIC",
+      "LEGENDARY"
+    ]
+  },
+  "FLYING_FISH": {
+    "name": "Flying Fish",
+    "tiers": [
+      "COMMON",
+      "UNCOMMON",
+      "RARE",
+      "EPIC",
+      "LEGENDARY",
+      "MYTHIC"
+    ]
+  },
+  "FRACTURED_MONTEZUMA_SOUL": {
+    "name": "Montezuma",
+    "tiers": [
+      "RARE",
+      "EPIC"
+    ]
+  },
+  "FROG": {
+    "name": "Frog",
+    "tiers": [
+      "COMMON",
+      "UNCOMMON",
+      "RARE",
+      "EPIC",
+      "LEGENDARY",
+      "MYTHIC"
+    ]
+  },
+  "FROST_WISP": {
+    "name": "Frost Wisp",
+    "tiers": [
+      "RARE"
+    ]
+  },
+  "GHOUL": {
+    "name": "Ghoul",
+    "tiers": [
+      "COMMON",
+      "EPIC",
+      "LEGENDARY"
+    ]
+  },
+  "GIRAFFE": {
+    "name": "Giraffe",
+    "tiers": [
+      "COMMON",
+      "UNCOMMON",
+      "RARE",
+      "EPIC",
+      "LEGENDARY"
+    ]
+  },
+  "GLACIAL_WISP": {
+    "name": "Glacial Wisp",
+    "tiers": [
+      "EPIC"
+    ]
+  },
+  "GLACITE_GOLEM": {
+    "name": "Glacite Golem",
+    "tiers": [
+      "COMMON",
+      "UNCOMMON",
+      "RARE",
+      "EPIC",
+      "LEGENDARY"
+    ]
+  },
+  "GOBLIN": {
+    "name": "Goblin",
+    "tiers": [
+      "LEGENDARY"
+    ]
+  },
+  "GOLDEN_DRAGON": {
+    "name": "Golden Dragon",
+    "tiers": [
+      "LEGENDARY"
+    ]
+  },
+  "GOLD_GOLEM": {
+    "name": "Gold Golem",
+    "tiers": [
+      "SPECIAL"
+    ]
+  },
+  "GOLEM": {
+    "name": "Iron Golem",
+    "tiers": [
+      "COMMON",
+      "UNCOMMON",
+      "RARE",
+      "EPIC",
+      "LEGENDARY"
+    ]
+  },
+  "GRANDMA_WOLF": {
+    "name": "Grandma Wolf",
+    "tiers": [
+      "COMMON",
+      "UNCOMMON",
+      "RARE",
+      "EPIC",
+      "LEGENDARY"
+    ]
+  },
+  "GRIFFIN": {
+    "name": "Griffin",
+    "tiers": [
+      "COMMON",
+      "UNCOMMON",
+      "RARE",
+      "EPIC",
+      "LEGENDARY",
+      "MYTHIC"
+    ]
+  },
+  "GUARDIAN": {
+    "name": "Guardian",
+    "tiers": [
+      "COMMON",
+      "UNCOMMON",
+      "RARE",
+      "EPIC",
+      "LEGENDARY",
+      "MYTHIC"
+    ]
+  },
+  "HEDGEHOG": {
+    "name": "Hedgehog",
+    "tiers": [
+      "LEGENDARY"
+    ]
+  },
+  "HERMIT_CRAB": {
+    "name": "Hermit Crab",
+    "tiers": [
+      "COMMON",
+      "UNCOMMON",
+      "RARE",
+      "EPIC",
+      "LEGENDARY",
+      "MYTHIC"
+    ]
+  },
+  "HORSE": {
+    "name": "Horse",
+    "tiers": [
+      "COMMON",
+      "UNCOMMON",
+      "RARE",
+      "EPIC",
+      "LEGENDARY"
+    ]
+  },
+  "HOUND": {
+    "name": "Hound",
+    "tiers": [
+      "COMMON",
+      "UNCOMMON",
+      "RARE",
+      "EPIC",
+      "LEGENDARY"
+    ]
+  },
+  "JADE_DRAGON": {
+    "name": "Jade Dragon",
+    "tiers": [
+      "LEGENDARY"
+    ]
+  },
+  "JELLYFISH": {
+    "name": "Jellyfish",
+    "tiers": [
+      "EPIC",
+      "LEGENDARY"
+    ]
+  },
+  "JERRY": {
+    "name": "Jerry",
+    "tiers": [
+      "COMMON",
+      "UNCOMMON",
+      "RARE",
+      "EPIC",
+      "LEGENDARY",
+      "MYTHIC"
+    ]
+  },
+  "KUUDRA": {
+    "name": "Kuudra",
+    "tiers": [
+      "COMMON",
+      "UNCOMMON",
+      "RARE",
+      "EPIC",
+      "LEGENDARY"
+    ]
+  },
+  "LION": {
+    "name": "Lion",
+    "tiers": [
+      "COMMON",
+      "UNCOMMON",
+      "RARE",
+      "EPIC",
+      "LEGENDARY"
+    ]
+  },
+  "MAGMA_CUBE": {
+    "name": "Magma Cube",
+    "tiers": [
+      "COMMON",
+      "UNCOMMON",
+      "RARE",
+      "EPIC",
+      "LEGENDARY"
+    ]
+  },
+  "MAMMOTH": {
+    "name": "Mammoth",
+    "tiers": [
+      "LEGENDARY"
+    ]
+  },
+  "MEGALODON": {
+    "name": "Megalodon",
+    "tiers": [
+      "EPIC",
+      "LEGENDARY"
+    ]
+  },
+  "MITHRIL_GOLEM": {
+    "name": "Mithril Golem",
+    "tiers": [
+      "COMMON",
+      "UNCOMMON",
+      "RARE",
+      "EPIC",
+      "LEGENDARY",
+      "MYTHIC"
+    ]
+  },
+  "MOLE": {
+    "name": "Mole",
+    "tiers": [
+      "LEGENDARY"
+    ]
+  },
+  "MONKEY": {
+    "name": "Monkey",
+    "tiers": [
+      "COMMON",
+      "UNCOMMON",
+      "RARE",
+      "EPIC",
+      "LEGENDARY"
+    ]
+  },
+  "MOOSHROOM_COW": {
+    "name": "Mooshroom Cow",
+    "tiers": [
+      "COMMON",
+      "UNCOMMON",
+      "RARE",
+      "EPIC",
+      "LEGENDARY"
+    ]
+  },
+  "MOSQUITO": {
+    "name": "Mosquito",
+    "tiers": [
+      "COMMON",
+      "UNCOMMON",
+      "RARE",
+      "EPIC",
+      "LEGENDARY"
+    ]
+  },
+  "OCELOT": {
+    "name": "Ocelot",
+    "tiers": [
+      "COMMON",
+      "UNCOMMON",
+      "RARE",
+      "EPIC",
+      "LEGENDARY"
+    ]
+  },
+  "ORCHID_MANTIS": {
+    "name": "Orchid Mantis",
+    "tiers": [
+      "COMMON",
+      "UNCOMMON",
+      "RARE",
+      "EPIC",
+      "LEGENDARY"
+    ]
+  },
+  "OWL": {
+    "name": "Owl",
+    "tiers": [
+      "LEGENDARY"
+    ]
+  },
+  "PARROT": {
+    "name": "Parrot",
+    "tiers": [
+      "EPIC",
+      "LEGENDARY"
+    ]
+  },
+  "PENGUIN": {
+    "name": "Penguin",
+    "tiers": [
+      "LEGENDARY"
+    ]
+  },
+  "PHOENIX": {
+    "name": "Phoenix",
+    "tiers": [
+      "SPECIAL",
+      "VERY_SPECIAL"
+    ]
+  },
+  "PIG": {
+    "name": "Pig",
+    "tiers": [
+      "COMMON",
+      "UNCOMMON",
+      "RARE",
+      "EPIC",
+      "LEGENDARY"
+    ]
+  },
+  "PIGMAN": {
+    "name": "Pigman",
+    "tiers": [
+      "COMMON",
+      "UNCOMMON",
+      "RARE",
+      "EPIC",
+      "LEGENDARY"
+    ]
+  },
+  "PRECURSOR_DRONE": {
+    "name": "Precursor Drone",
+    "tiers": [
+      "LEGENDARY"
+    ]
+  },
+  "RABBIT": {
+    "name": "Rabbit",
+    "tiers": [
+      "COMMON",
+      "UNCOMMON",
+      "RARE",
+      "EPIC",
+      "LEGENDARY",
+      "MYTHIC"
+    ]
+  },
+  "RAT": {
+    "name": "Rat",
+    "tiers": [
+      "LEGENDARY",
+      "MYTHIC"
+    ]
+  },
+  "REINDEER": {
+    "name": "Reindeer",
+    "tiers": [
+      "LEGENDARY"
+    ]
+  },
+  "RIFT_FERRET": {
+    "name": "Rift Ferret",
+    "tiers": [
+      "EPIC"
+    ]
+  },
+  "ROCK": {
+    "name": "Rock",
+    "tiers": [
+      "COMMON",
+      "UNCOMMON",
+      "RARE",
+      "EPIC",
+      "LEGENDARY"
+    ]
+  },
+  "ROSE_DRAGON": {
+    "name": "Rose Dragon",
+    "tiers": [
+      "LEGENDARY"
+    ]
+  },
+  "SCATHA": {
+    "name": "Scatha",
+    "tiers": [
+      "COMMON",
+      "RARE",
+      "EPIC",
+      "LEGENDARY"
+    ]
+  },
+  "SEAL": {
+    "name": "Seal",
+    "tiers": [
+      "COMMON",
+      "UNCOMMON",
+      "RARE",
+      "EPIC",
+      "LEGENDARY"
+    ]
+  },
+  "SHEEP": {
+    "name": "Sheep",
+    "tiers": [
+      "COMMON",
+      "UNCOMMON",
+      "RARE",
+      "EPIC",
+      "LEGENDARY"
+    ]
+  },
+  "SILVERFISH": {
+    "name": "Silverfish",
+    "tiers": [
+      "COMMON",
+      "UNCOMMON",
+      "RARE",
+      "EPIC",
+      "LEGENDARY"
+    ]
+  },
+  "SKELETON": {
+    "name": "Skeleton",
+    "tiers": [
+      "COMMON",
+      "UNCOMMON",
+      "RARE",
+      "EPIC",
+      "LEGENDARY"
+    ]
+  },
+  "SKELETON_HORSE": {
+    "name": "Skeleton Horse",
+    "tiers": [
+      "LEGENDARY"
+    ]
+  },
+  "SLOTH": {
+    "name": "Sloth",
+    "tiers": [
+      "COMMON",
+      "UNCOMMON",
+      "RARE",
+      "EPIC",
+      "LEGENDARY"
+    ]
+  },
+  "SLUG": {
+    "name": "Slug",
+    "tiers": [
+      "COMMON",
+      "UNCOMMON",
+      "RARE",
+      "EPIC",
+      "LEGENDARY"
+    ]
+  },
+  "SNAIL": {
+    "name": "Snail",
+    "tiers": [
+      "COMMON",
+      "UNCOMMON",
+      "RARE",
+      "EPIC",
+      "LEGENDARY"
+    ]
+  },
+  "SNOWMAN": {
+    "name": "Snowman",
+    "tiers": [
+      "LEGENDARY",
+      "MYTHIC"
+    ]
+  },
+  "SPIDER": {
+    "name": "Spider",
+    "tiers": [
+      "COMMON",
+      "UNCOMMON",
+      "RARE",
+      "EPIC",
+      "LEGENDARY",
+      "MYTHIC"
+    ]
+  },
+  "SPINOSAURUS": {
+    "name": "Spinosaurus",
+    "tiers": [
+      "LEGENDARY"
+    ]
+  },
+  "SPIRIT": {
+    "name": "Spirit",
+    "tiers": [
+      "EPIC",
+      "LEGENDARY"
+    ]
+  },
+  "SQUID": {
+    "name": "Squid",
+    "tiers": [
+      "COMMON",
+      "UNCOMMON",
+      "RARE",
+      "EPIC",
+      "LEGENDARY"
+    ]
+  },
+  "SUBZERO_WISP": {
+    "name": "Subzero Wisp",
+    "tiers": [
+      "LEGENDARY"
+    ]
+  },
+  "TARANTULA": {
+    "name": "Tarantula",
+    "tiers": [
+      "COMMON",
+      "EPIC",
+      "LEGENDARY",
+      "MYTHIC"
+    ]
+  },
+  "TIGER": {
+    "name": "Tiger",
+    "tiers": [
+      "COMMON",
+      "UNCOMMON",
+      "RARE",
+      "EPIC",
+      "LEGENDARY"
+    ]
+  },
+  "TURTLE": {
+    "name": "Turtle",
+    "tiers": [
+      "EPIC",
+      "LEGENDARY"
+    ]
+  },
+  "TYRANNOSAURUS": {
+    "name": "T-Rex",
+    "tiers": [
+      "LEGENDARY"
+    ]
+  },
+  "WITCH": {
+    "name": "Witch",
+    "tiers": [
+      "COMMON",
+      "UNCOMMON",
+      "RARE",
+      "EPIC",
+      "LEGENDARY"
+    ]
+  },
+  "WITHER_SKELETON": {
+    "name": "Wither Skeleton",
+    "tiers": [
+      "COMMON",
+      "UNCOMMON",
+      "RARE",
+      "EPIC",
+      "LEGENDARY"
+    ]
+  },
+  "WOLF": {
+    "name": "Wolf",
+    "tiers": [
+      "COMMON",
+      "UNCOMMON",
+      "RARE",
+      "EPIC",
+      "LEGENDARY"
+    ]
+  },
+  "ZOMBIE": {
+    "name": "Zombie",
+    "tiers": [
+      "COMMON",
+      "UNCOMMON",
+      "RARE",
+      "EPIC",
+      "LEGENDARY"
+    ]
+  }
+}
