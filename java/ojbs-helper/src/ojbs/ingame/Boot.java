@@ -18,8 +18,32 @@ import java.net.URLClassLoader;
  */
 public final class Boot {
     public static final class ByteLoader extends ClassLoader {
+        /**
+         * Embedded helper class files this loader defines: the default-package helper trio and
+         * {@code ojbs/Hooks}, the callback host for the Lunar patch rules. The boot shim pair
+         * ({@code ojbs/ingame/Boot}, {@code Boot$ByteLoader}) is defined by the agent in the
+         * parent loader instead.
+         */
+        public static final String[] EMBEDDED_CLASSES = {
+            "OjbsHelper", "OjbsScreen", "OjbsWorld", "ojbs/Hooks"
+        };
+
         public ByteLoader(ClassLoader parent) {
             super(parent);
+        }
+
+        /** True when {@code name} (binary or internal form) is one of the embedded classes. */
+        public static boolean isEmbedded(String name) {
+            if (name == null) {
+                return false;
+            }
+            String normalized = name.replace('.', '/');
+            for (int i = 0; i < EMBEDDED_CLASSES.length; i++) {
+                if (EMBEDDED_CLASSES[i].equals(normalized)) {
+                    return true;
+                }
+            }
+            return false;
         }
 
         public Class<?> define(String name, byte[] bytes) {
@@ -162,6 +186,25 @@ public final class Boot {
     /** Backwards-compatible 2-arg init (no in-world renderer). */
     public static boolean init(byte[] helperBytes, byte[] screenBytes) {
         return init(helperBytes, screenBytes, null);
+    }
+
+    /**
+     * Define one extra embedded helper class (for example {@code ojbs.Hooks}) in the dedicated
+     * loader after {@link #init(byte[], byte[])}. The name must be listed in
+     * {@link ByteLoader#EMBEDDED_CLASSES}. Returns the defined class, or null when the loader
+     * is not ready or the bytes are empty. Never throws.
+     */
+    public static synchronized Class<?> defineEmbedded(String name, byte[] bytes) {
+        if (!ready || helperLoader == null
+                || !ByteLoader.isEmbedded(name) || bytes == null || bytes.length == 0) {
+            return null;
+        }
+        try {
+            return ((ByteLoader) helperLoader).define(name, bytes);
+        } catch (Throwable t) {
+            System.err.println("[ojbs-helper] Boot.defineEmbedded failed: " + t);
+            return null;
+        }
     }
 
     /** Push the single-line HUD cosmetics summary into OjbsHelper; never throws into the game. */
