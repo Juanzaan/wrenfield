@@ -13,6 +13,7 @@ pub mod game_state;
 pub mod hud_model;
 pub mod hypixel;
 pub mod input;
+pub mod keybinds;
 pub mod keys;
 pub mod lunar_import;
 pub mod modules;
@@ -27,6 +28,10 @@ pub use clock::{format_clock, LocalTime};
 pub use config::{Config, ConfigError, GeneralConfig, HotkeyAction, HudConfig, ModuleConfig, Theme};
 pub use game_state::{GameState, PotionEffect};
 pub use input::{CpsTracker, InputState, MouseButton};
+pub use keybinds::{
+    CaptureAction, ClashKey, ConflictEngine, KeybindKind, KeybindOption, KeybindOrigin,
+    KeybindRegistry, KeybindsDocument,
+};
 pub use modules::{find, Anchor, Category, ModuleDef, REGISTRY};
 pub use options::{ConstOptionSpec, FactoryMethod, OptionType, OptionValue};
 pub use sound::{SoundCatalog, SoundEvent, SoundIdMap, SoundOption, SoundOptionKind};
