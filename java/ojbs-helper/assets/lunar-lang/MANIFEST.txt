@@ -1,0 +1,40 @@
+# Lunar Client language asset manifest - private use only
+# Source: C:\Users\jpzan\.lunarclient\offline\multiver\lunar-lang.jar (3732659 bytes, sha1 d5b36ae4f13b4ca24c9473aaed0e3ac190805b79)
+# Extracted byte-for-byte with `jar xf`; paths below are as stored in the jar.
+# Format: <source path in jar> <bytes> <sha1>
+
+lang/lunar/ar_SA.json 409483 4e62433e54e031a56dd6914d0d4283bba03ca95d
+lang/lunar/bg_BG.json 405193 1a9cef0793947fc6f6927e253869f8ca70ca1db5
+lang/lunar/cs_CZ.json 413847 5b7b211e017a58a2ba95cd637d4bd261d096a332
+lang/lunar/da_DK.json 407414 6cdab2db1eb1209fc1e58f66c4203cb104fcf880
+lang/lunar/de_DE.json 438697 ce003730cf7f96e12e61ad6d3c91be94c668130d
+lang/lunar/el_GR.json 419747 f0585f2fce27899d423a638949aa0da03a949130
+lang/lunar/en_PT.json 78804 476c0d00327863d4ec1b740741b8b039915b2d50
+lang/lunar/en_US.json 437077 669650cfb2a7f1b75213c6893cdfd66ea6ba3a1b
+lang/lunar/es_ES.json 424933 86675d2323f0fad68a613b1e4348e4bf3749c1a5
+lang/lunar/fi_FI.json 405193 1a9cef0793947fc6f6927e253869f8ca70ca1db5
+lang/lunar/fr_FR.json 415440 adf2e8cb8836c1a745514e200eab7b6b0fe6e9cb
+lang/lunar/he_IL.json 425769 fe69292992fcde36060fec4b7ebab5a2e92a61a2
+lang/lunar/hi_IN.json 405193 1a9cef0793947fc6f6927e253869f8ca70ca1db5
+lang/lunar/hr_HR.json 406294 f95c8b51479d1b59270740162afea73a62417f13
+lang/lunar/hu_HU.json 406423 6494b08cee36846cec18511f5591568b88706743
+lang/lunar/it_IT.json 432702 e54fa3d6d53ba3bf726060ea6bbc97f88d7f7d25
+lang/lunar/ja_JP.json 413656 665afb6bd5095286d30831ee41fb414b0e39ce72
+lang/lunar/ko_KR.json 421828 b4bd8aeddccced057a4eec80b96236b1b41a4ffc
+lang/lunar/lb_LU.json 405242 4c81a0c532eddcf1817e8e7eb0764998f1f818c4
+lang/lunar/lt_LT.json 405465 ea73200b32f791a59f5818c205c2d67a15fa1ece
+lang/lunar/mt_MT.json 406395 2982a75ecfc325175e3dd359181f672b92fe39e4
+lang/lunar/nl_NL.json 413433 a3f8accff3553dc742e34ebaa6bbc31206e5739a
+lang/lunar/no_NO.json 411138 d22587e2d006cac9bf6e8e98bbb297c191a5e501
+lang/lunar/pl_PL.json 420112 8d409dabc5fd3eb7e96a764efe10fdcc890ef5e8
+lang/lunar/pt_BR.json 412552 f8bd64c0b1b699cc5f6f536090ea756aa196c387
+lang/lunar/pt_PT.json 406825 28d98a248d625b00e7f31cc7ba34564dc0b33364
+lang/lunar/ro_RO.json 412363 76c5e7223ff0c607ef784a067ea00260cda84312
+lang/lunar/ru_RU.json 482388 5e209c9b03d402e0795ce39292779b4c44674351
+lang/lunar/sv_SE.json 407286 c98ee42d3b58b86734b753fb14e147c3aabed96e
+lang/lunar/th_TH.json 444057 9d3795286f6d6ae57f6c8caa7af57055511a642c
+lang/lunar/tools-langs.json 20936 6bde286cc1e55d10086f75a22cc3c2ffb184346f
+lang/lunar/tr_TR.json 420483 1862858daa274b6d10b2fda78b1950a7609857e3
+lang/lunar/uk_UA.json 405193 1a9cef0793947fc6f6927e253869f8ca70ca1db5
+lang/lunar/vi_VN.json 486182 a9754319e3acbc299abfa9acc19dd26136eb9ca6
+lang/lunar/zh_CN.json 403969 497d05392b20f3a7f26a7bea25f98b9e226a36df

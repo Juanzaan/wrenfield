@@ -1,0 +1,101 @@
+# ojbs lunar metadata manifest
+# generated: 2026-12-18
+# private use only - extracted for the ojbs private project
+# sources:
+#   lunar.jar  -> %USERPROFILE%\.lunarclient\offline\multiver\lunar.jar (installed client, assets/lunar/** entries)
+#   reversal-2.22.35 -> %TEMP%\swarm\web\Lunar-Client-Reversal\libs\lunar-assets\textures\assets\lunar (Lunar-Client-Reversal tree, version 2.22.35)
+# format: <source> <source-path> <bytes> <sha1>
+# dest:   assets/lunar-metadata/<source>/<source-path> for reversal files
+#         assets/lunar-metadata/<source-path minus assets/lunar/> for lunar.jar files
+# note:   the installed lunar.jar contains no in-scope cosmetic/emote/spray/badge metadata; all rows are reversal-2.22.35
+reversal-2.22.35 badges.json 9405 1a7307edf46807bf6c61d0bbefada0be5cc00e1d
+reversal-2.22.35 cosmetics.json 3549942 60d3658b2b4b63a3f6f168c66e5281691e227767
+reversal-2.22.35 cosmetics/compat.json 1397 c70e1bef1c5d6b1d3b327ed0aa12f91152953a76
+reversal-2.22.35 cosmetics/constants.molang 7020 3d6a88fe6a8c18d941db60f3390ff819bacbeeae
+reversal-2.22.35 cosmetics/functions.molang 7783 9d658c2dcede3a50b8021ab0e8f50d39293580c0
+reversal-2.22.35 cosmetics/indexes/bodywear.json 82414 84de7c6741b650de94a392d0bb289faea387df2e
+reversal-2.22.35 cosmetics/indexes/cosmetic_morphs.json 436 74c42bfb95863826fd9fe58a2c7a7ecc9588973f
+reversal-2.22.35 cosmetics/indexes/hats.json 127679 680aa094ec7d3d13cf9b4ebfc5510c9802c58a92
+reversal-2.22.35 cosmetics/indexes/shader_textures.json 4213 ff5ed03c3053ce2a2d6eab0a96e52915879bff6c
+reversal-2.22.35 emotes/emotes.json 35191 75ecb21f0cabede34d5e1b845096fd78d978f87b
+reversal-2.22.35 emotes/models/entity/default.json 1351 4c7c64f1f9f0ceba2937653a62ce8741a8f1695b
+reversal-2.22.35 emotes/models/entity/default_simple.json 1177 2ab4206a7519c9c9f6a880186c11ce9a88508abc
+reversal-2.22.35 emotes/models/entity/legacy.json 1376 1a70fdeb970ffcf403137d4a2d2971a6a38439aa
+reversal-2.22.35 emotes/models/entity/slim.json 1349 8f33c1c48a8e5ce5ff4984a56275b0cbd523f83b
+reversal-2.22.35 emotes/models/entity/slim_simple.json 1175 bd824bdb3c657572e76d05605fe5694475f0de1d
+reversal-2.22.35 particles/configuration.json 38011 0f3007eb0b20b46dd88c60cd763ee5523926f1df
+reversal-2.22.35 particles/schemes/around.particle.json 4210 23e0b4d6924c8894bb4ef4ffe6ea5613d61da027
+reversal-2.22.35 particles/schemes/avatar_air1.particle.json 4484 aa3e961bcb4886cb1a8af5812ffca68321e4604d
+reversal-2.22.35 particles/schemes/avatar_air2.particle.json 4345 bec0e1c6d6290ab37a609a2dce0db6399d19a0ef
+reversal-2.22.35 particles/schemes/avatar_air3.particle.json 4627 8b2fa38ab9098d709d9e14f975de688850a89469
+reversal-2.22.35 particles/schemes/avatar_earth1.particle.json 4085 c1e4b28846a6a416cfdd7df8934c0196bfb907f6
+reversal-2.22.35 particles/schemes/avatar_earth2.particle.json 4087 dcebe15b54a6dcda4cf47e3621c4ac59dbac049e
+reversal-2.22.35 particles/schemes/avatar_earth3.particle.json 4694 589b784d481f400cd964038e66336c940d6fcc1b
+reversal-2.22.35 particles/schemes/avatar_fire1.particle.json 4713 fc96eabae2730250fdaef1cfe99189894f74d25f
+reversal-2.22.35 particles/schemes/avatar_fire2.particle.json 4552 6c9bdd524864b08b7d75adcfd7359447719b6fab
+reversal-2.22.35 particles/schemes/avatar_fire3.particle.json 4745 1ada5603da227b91c4b6e56e9191684255ee43ca
+reversal-2.22.35 particles/schemes/avatar_water.particle.json 4644 e1749ce172f1404f02abfa7f0d5605e7808ea8b7
+reversal-2.22.35 particles/schemes/blow_kiss_hearts.particle.json 1595 522aafdac91841e009e5d1475115358b3d13c624
+reversal-2.22.35 particles/schemes/breathing_aura.particle.json 1707 ad50814f67d6f0ca71ec90eca755300a6b0ec734
+reversal-2.22.35 particles/schemes/bubbles.particle.json 4145 0f25a06c584aa5cf05e194a752414bcca26f22ca
+reversal-2.22.35 particles/schemes/candies.particle.json 3697 e07c64c3bdf485f212c0cfd13840755b44a9ada6
+reversal-2.22.35 particles/schemes/candies_puke.particle.json 3707 c266c6044073aec9aae6cdd6e3e74f750d72db80
+reversal-2.22.35 particles/schemes/cauldron_bubbles.particle.json 1736 d4499d41fcd61c6d3351217f426677bbf66380fd
+reversal-2.22.35 particles/schemes/cauldron_fire.particle.json 4257 27b825b126fe8b95877fd4d4bf07643989215682
+reversal-2.22.35 particles/schemes/charge_up1.particle.json 3390 f2b43f83ed7f93b88455c7fecc25c6e24eed17e3
+reversal-2.22.35 particles/schemes/charge_up2.particle.json 3639 91095a325686252c1dc079d7f3ba3e60a36acddc
+reversal-2.22.35 particles/schemes/charge_up3.particle.json 3606 8816bed985f8d817d4fa003d2b763efd31a168e7
+reversal-2.22.35 particles/schemes/charge_up4.particle.json 3509 4da7226d70151f87937d6d6f2c65d357efe37598
+reversal-2.22.35 particles/schemes/charge_up5.particle.json 1784 4432bc71d3a943788cc1b44944e5e97edda859e1
+reversal-2.22.35 particles/schemes/charge_up6.particle.json 3390 ab893d9bd93e44ebe7e89886cefa0774dc9148b5
+reversal-2.22.35 particles/schemes/charge_up7.particle.json 3672 53f9e28a68b5f5a235ec7305e025ce895d2e5ba2
+reversal-2.22.35 particles/schemes/christmas_ice_shatter.particle.json 3739 ef0cb5b1d7d9393f02716634cf98d61bbb72a4de
+reversal-2.22.35 particles/schemes/christmas_iceberg.particle.json 3643 5983d65ae0121e5cb50e5172c88d39b093694aec
+reversal-2.22.35 particles/schemes/christmas_icespray.particle.json 3719 04a38dfff297de77fff91616e9a6d5dcacddbc31
+reversal-2.22.35 particles/schemes/christmas_snow.particle.json 3720 6da8a7c7eb8fcd3e6a0ea0cce8bf1cfc762f228e
+reversal-2.22.35 particles/schemes/christmas_snowballs.particle.json 3048 cef08b124c0ea887f728727236d8a5584c1b5fbd
+reversal-2.22.35 particles/schemes/christmas_snowpuffs.particle.json 3841 767de5980e684a7adf26ccfdb4de5b6771233051
+reversal-2.22.35 particles/schemes/cobra_kick_trail.particle.json 4060 cb8566aac49746fc150d8ad9392971d968c61446
+reversal-2.22.35 particles/schemes/cold_breath.particle.json 3240 6255cafa93740f9708f293f0e38ec7cb15d5fcd3
+reversal-2.22.35 particles/schemes/crying.particle.json 3300 8e7a0c7c8a14303bf39adcc0563d55ce02b08737
+reversal-2.22.35 particles/schemes/easter_petals.particle.json 1650 ce28ac85196a6a79c0c0f9936a3a6e85eafb4d1c
+reversal-2.22.35 particles/schemes/fireworks.particle.json 4255 515c156ff7e6d74890d08e704f73e97b4b341fe2
+reversal-2.22.35 particles/schemes/ghosts.particle.json 3977 e02a450b80b2a9d20edf8b2e4a1940bc9a940409
+reversal-2.22.35 particles/schemes/green_sparkles.particle.json 3177 456257b17236ddb59c49cf9aeffe4fe7b8c75761
+reversal-2.22.35 particles/schemes/heart_aura.particle.json 1175 63e72a5d0ae483b82f0120f76431bee55fe8a1b9
+reversal-2.22.35 particles/schemes/heart_fountain.particle.json 4217 5c895e7c6fc2df574f8a0f89e980f2f2350db8bb
+reversal-2.22.35 particles/schemes/high_five_clap.particle.json 3645 0375d72768a347619790f97eb3f9e802a813512d
+reversal-2.22.35 particles/schemes/jetpack_fire.particle.json 4161 43939e40288cd9e108b02fc3642705567bdbf3e7
+reversal-2.22.35 particles/schemes/js_heart.particle.json 4544 64820728d4e3f36b7ea724314ea92438615acc1b
+reversal-2.22.35 particles/schemes/js_letter_j.particle.json 4294 12203d8a1cb5044ec354b82942a01bc9209a0886
+reversal-2.22.35 particles/schemes/js_letter_plus.particle.json 3527 beb368d6e516fa8a89bef5df427cbd8ddd3e5515
+reversal-2.22.35 particles/schemes/js_letter_s.particle.json 4292 e1f4cf1f501ff0d85e6feb2f1594a5c922696d9c
+reversal-2.22.35 particles/schemes/karate_chop_aura.particle.json 1688 23c7e91491899743e056eb5970054c36a0a354a4
+reversal-2.22.35 particles/schemes/karate_chop_smoke.particle.json 2560 c27150566d33a57074eec8d4565317170ef500f9
+reversal-2.22.35 particles/schemes/loading.particle.json 1559 6f2ca4eb9409f2a56a1343a099a7069b1a63c639
+reversal-2.22.35 particles/schemes/lucky_day.particle.json 3533 68153e447d8c95ab11669174afaf9a3a2fdefc3e
+reversal-2.22.35 particles/schemes/lucky_day_vacuum.particle.json 3557 63d9a48373c185eb3889402d71a7ed44f11ca5ec
+reversal-2.22.35 particles/schemes/make_it_rain.particle.json 4317 944e3359bcfa9b3a1c353cf0c1e9b68b4ad36767
+reversal-2.22.35 particles/schemes/money.particle.json 2415 bf886ac0b26013f3b8d1a51c4bd9bd782061f3c7
+reversal-2.22.35 particles/schemes/music_notes.particle.json 3858 2ceefd8ee90ef9ce40a7cd5b5d23afa7200efd18
+reversal-2.22.35 particles/schemes/music_notes_1.particle.json 3955 95598949db9bbbd2370b9989e5c6f746dafcc867
+reversal-2.22.35 particles/schemes/popcorn_kernels.particle.json 4005 9651d15933e3e28918f07c43256666129c4b4517
+reversal-2.22.35 particles/schemes/pure_salt.particle.json 3991 261fb77682c30ad684237286665c925b7ebf2e97
+reversal-2.22.35 particles/schemes/pwr_flare.particle.json 3842 12249ca2f4d6c3301a1ad6afac427b9b008ce5fa
+reversal-2.22.35 particles/schemes/pwr_jump.particle.json 3395 06990b5e4d9cffeb6bdf66eddd3ab8a5c58cdc1f
+reversal-2.22.35 particles/schemes/pwr_sparks.particle.json 3136 2f4f5adcc9ea45d33ba5209013f0eb277f0619a7
+reversal-2.22.35 particles/schemes/rainbow.particle.json 4636 85182f3e75d8ca0d85815eb551691e82fec3bcba
+reversal-2.22.35 particles/schemes/rocket_start.particle.json 1996 a35c450e761b79696ac6425beae20e4b6db2c65a
+reversal-2.22.35 particles/schemes/rocket_trail.particle.json 4104 0cb70af6cb8446da87e56b9346fdfcc6b7616baa
+reversal-2.22.35 particles/schemes/sneeze.particle.json 1776 12449e7d0cc90860997dec4531f67cb4dc4dc93e
+reversal-2.22.35 particles/schemes/sparkleaura.particle.json 1615 51149189eb4efc44a191c831ced40822448ae211
+reversal-2.22.35 particles/schemes/sparkles.particle.json 1948 f9cf86461afcd7cbbb984c9c02a2dd16befc1778
+reversal-2.22.35 particles/schemes/spit.particle.json 3742 38d18d0c3fe3da1cbb23c958f0fe340a87b07627
+reversal-2.22.35 particles/schemes/star_power_rainbow.particle.json 3968 db9c7a673b6e8f6e2639621dd349bc53acd73d9a
+reversal-2.22.35 particles/schemes/star_power_ring.particle.json 3371 b2b45cddbff0e40d97462e8da90c3e3cd2a5c413
+reversal-2.22.35 particles/schemes/vomit.particle.json 3710 a92a14831d57a52beff74271c8ff57d2f0eb47b6
+reversal-2.22.35 particles/schemes/wand_spell.particle.json 2020 25e33fb2ababd7ac4b15c3f62b9f93e483806dc3
+reversal-2.22.35 particles/schemes/zen_aura.particle.json 1929 888880035af837d64be5218df134c94803abc878
+reversal-2.22.35 particles/schemes/zen_aura_2.particle.json 3736 7731894df5fbe0483122e9578404c59369911568
+reversal-2.22.35 particles/schemes/zen_aura_3.particle.json 3792 f004c2edb71361a2a34e807bc33be44d132eeb8a
+reversal-2.22.35 sprays.json 1979 14f1dbce948dfa3d6ae8b7d3f34faf20b88351a0

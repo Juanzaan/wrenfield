@@ -1,0 +1,36 @@
+{
+	"settings": {
+		"allocatedMemory": 3072,
+		"language": "en_US",
+		"afterLaunchAction": "HIDE",
+		"advancedMode": false,
+		"gameDirectory": "C:\\Users\\jpzan\\AppData\\Roaming\\.minecraft",
+		"gameBranch": "master",
+		"discordRichPresence": {
+			"enabled": true,
+			"hideWhenIdle": true
+		},
+		"computerStartup": "DOCKED",
+		"gameProfile": "<redacted: account profile UUID>",
+		"cosmeticOwnershipVisibility": 1,
+		"allowFriendRequests": true,
+		"lastSeenVisibility": 1,
+		"radio": {
+			"playingVisibility": 1
+		},
+		"socialsVisibility": 1,
+		"defaultScreenshotUploadPrivacy": 2,
+		"incomingGiftPrivacy": 1,
+		"wrappedLeaderboardVisibility": 1
+	},
+	"trackingIds": {
+		"ga4": ""
+	},
+	"__internal__": {
+		"migrations": {
+			"version": "3.8.9-ow"
+		}
+	},
+	"migrationImportPending": [],
+	"migrationImportSeeded": true
+}

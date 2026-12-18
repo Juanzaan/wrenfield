@@ -1,0 +1,544 @@
+{
+  "features": {
+    "MODS_ENABLED_DEBUG_MOD": {
+      "details": {
+        "name": "Mods Enabled Debug",
+        "description": "Debugs the Enabled Mods"
+      }
+    },
+    "OPTIMIZATION_DEBUG_MOD": {
+      "details": {
+        "name": "Optimization debug mod",
+        "description": "For fps testing"
+      }
+    },
+    "SKYBLOCK_DEBUG_MOD": {
+      "details": {
+        "name": "SkyBlock Debug Mod",
+        "description": "Various utilities to aid in creating the SkyBlockMod"
+      }
+    },
+    "LOCATOR_BAR_DEBUG": {
+      "details": {
+        "name": "Locator Bar Debug",
+        "description": "Put mock players on the locator bar"
+      }
+    },
+    "CHAT_TABS_DEBUG": {
+      "details": {
+        "name": "Chat Tabs Debug",
+        "description": "Fakes Hypixel and Apollo chat to test chat tabs. Type /tabsim for the message types."
+      }
+    },
+    "CHAT_POPUPS_DEBUG": {
+      "details": {
+        "name": "Chat Popups Debug",
+        "description": "Fakes Hypixel, EssentialsX and Apollo requests to test chat popups."
+      }
+    },
+    "FPS_DEBUG_MOD": {
+      "details": {
+        "name": "Fps Debug Mod",
+        "description": "Fps Debugging"
+      }
+    },
+    "GPU_USAGE": {
+      "details": {
+        "name": "GPU Usage",
+        "description": "Displays average GPU usage, plus render thread busy time on 26.1+."
+      },
+      "info": {
+        "gpu": "$0 GPU",
+        "reverse": "GPU: $0",
+        "cpu": "$0 CPU",
+        "reverseCpu": "CPU: $0"
+      }
+    },
+    "PROFILER_DEBUG_MOD": {
+      "details": {
+        "name": "Profiler",
+        "description": "Profiler!"
+      }
+    },
+    "COSMETICS_DEBUG_MOD": {
+      "details": {
+        "name": "Cosmetics Debug Mod",
+        "description": "Inspect and force conditions on cosmetics"
+      },
+      "info": {
+        "notAvailable": "n/a",
+        "selectedReadout": "Selected: $0",
+        "nothingSelected": "nothing selected",
+        "hudScale": "HUD Scale",
+        "categoryCloaks": "Cloaks",
+        "categoryHeadwear": "Headwear",
+        "categoryPets": "Pets",
+        "categoryCompanions": "Companions",
+        "categoryBodywear": "Bodywear",
+        "categoryAuras": "Auras",
+        "categorySuits": "Suits",
+        "categoryItems": "Items",
+        "categorySprays": "Sprays",
+        "statTotalCosmetics": "Total Cosmetics: $0",
+        "statLoadedCosmetics": "Loaded in memory: $0",
+        "statActorQueries": "Actor queries: $0",
+        "statRegisteredFunctions": "Registered functions: $0",
+        "statTotalVariables": "Total variables: $0",
+        "statJitCache": "JIT cache: $0"
+      }
+    },
+    "COSMETICS_DEBUG_TOGGLES": {
+      "details": {
+        "name": "Toggles",
+        "description": "Render path and visibility switches"
+      },
+      "info": {
+        "geckoCompute": "GeckoCompute Rendering",
+        "forceGeckoComputeMac": "Force GeckoCompute on Mac",
+        "legacyFastRenderer": "Legacy Fast Renderer",
+        "geckoComputeStatus": "GeckoCompute status: $0",
+        "renderPlayer": "Render Player",
+        "renderGeckolib": "Render GeckoLib",
+        "renderObj": "Render OBJ",
+        "statusActive": "active",
+        "statusDisabled": "disabled",
+        "statusMac": "unsupported on macOS",
+        "statusShaders": "disabled by shaders",
+        "statusUnsupported": "unsupported"
+      }
+    },
+    "COSMETICS_DEBUG_OVERLAYS": {
+      "details": {
+        "name": "Debug Overlays",
+        "description": "Overlays drawn on cosmetics in-world and in menus"
+      },
+      "info": {
+        "showPreviewBoundingBoxes": "Show Preview Bounding Boxes",
+        "showWorldBoundingBoxes": "Show In-World Bounding Boxes",
+        "boundingBoxColor": "Bounding Box Color",
+        "boundingBoxThickness": "Bounding Box Thickness"
+      }
+    },
+    "COSMETICS_DEBUG_MISC": {
+      "details": {
+        "name": "Misc",
+        "description": "Molang console, state export and asset reloads"
+      },
+      "info": {
+        "molangEvalExpression": "Molang Expression",
+        "evaluateMolang": "Evaluate",
+        "evalResult": "Result: $0",
+        "copyDebugState": "Copy State",
+        "reloadJitAssets": "Reload All Cosmetics JIT Assets",
+        "reloadAllCosmetics": "Reload All Cosmetics",
+        "reloadSelected": "Reload Selected",
+        "reloadAll": "Reload All",
+        "evalNoTarget": "no cosmetic data to evaluate against",
+        "evalError": "error (see log)",
+        "copiedState": "Copied the cosmetics debug state to the clipboard",
+        "reloadedJit": "Reloaded cosmetic JIT assets",
+        "noSelection": "No cosmetic is selected",
+        "reloadedSelected": "Reloaded $0"
+      }
+    },
+    "COSMETICS_DEBUG_SELECTION": {
+      "details": {
+        "name": "Selected Cosmetic",
+        "description": "Picks the cosmetic the other sections work on"
+      },
+      "info": {
+        "notAvailable": "n/a",
+        "nothingSelected": "nothing selected",
+        "loadingCosmetic": "$0 (loading)",
+        "categoryUp": "Next Category",
+        "categoryDown": "Previous Category",
+        "cosmeticPrev": "Previous Cosmetic",
+        "cosmeticNext": "Next Cosmetic",
+        "controllerPrev": "Previous Controller",
+        "controllerNext": "Next Controller",
+        "animationPrev": "Previous Animation",
+        "animationNext": "Next Animation",
+        "targetLookedAtPlayer": "Target Looked-At Player",
+        "target": "Target: ",
+        "targetSelf": "You",
+        "category": "Category: ",
+        "cosmetic": "Cosmetic: ",
+        "animation": "Animation: ",
+        "naturalAnimation": "natural",
+        "controller": "Controller: ",
+        "playing": "playing",
+        "paused": "paused",
+        "highlightSelected": "Highlight Selected",
+        "highlight": "Highlight: ",
+        "highlightUnsupported": "unavailable on legacy and under shader packs"
+      }
+    },
+    "COSMETICS_DEBUG_CONTROLLERS": {
+      "details": {
+        "name": "Controllers",
+        "description": "One row per animation controller of the selected cosmetic"
+      },
+      "info": {
+        "header": "Controllers: ",
+        "nothingSelected": "nothing selected",
+        "rowLegend": "name: state | animation | loop | time/timeline | speed | flags",
+        "transitioning": "transitioning",
+        "triggered": "triggered",
+        "animatingBones": "bones",
+        "forced": "forced:$0"
+      }
+    },
+    "COSMETICS_DEBUG_KEYFRAME_EVENTS": {
+      "details": {
+        "name": "Keyframe Events",
+        "description": "Markers of the current animations, flashing as they are hit"
+      },
+      "info": {
+        "header": "Keyframe events: ",
+        "nothingSelected": "nothing selected",
+        "soundMarker": "sound",
+        "particleMarker": "particle",
+        "customMarker": "custom",
+        "noMarkers": "no markers in the current animations"
+      }
+    },
+    "COSMETICS_DEBUG_PLAYBACK": {
+      "details": {
+        "name": "Playback",
+        "description": "Pause, step and speed control of the selected cosmetic's animation clock"
+      },
+      "info": {
+        "pauseResume": "Pause / Resume",
+        "stepForward": "Step Forward",
+        "stepBack": "Step Back",
+        "step": "step",
+        "pausedState": "paused",
+        "speedDown": "Speed Down",
+        "speedUp": "Speed Up",
+        "resetSpeed": "Reset Speed",
+        "speed": "Speed: ",
+        "timelineTime": "Timeline Time (s)",
+        "applyTimelineTime": "Apply",
+        "target": "Target: ",
+        "selectionRequired": "the Selected Cosmetic section must be on",
+        "state": "State: ",
+        "playing": "playing",
+        "age": "Age (virtual / real): "
+      }
+    },
+    "COSMETICS_DEBUG_MOLANG_VALUES": {
+      "details": {
+        "name": "Molang Values",
+        "description": "Queries, variables and overrides of the selected cosmetic"
+      },
+      "info": {
+        "displayMode": "Display",
+        "filter": "Filter (comma-separated)",
+        "highlightChanges": "Highlight Changes",
+        "header": "Molang values: ",
+        "nothingSelected": "no GeckoLib cosmetic selected",
+        "notRendered": "selected cosmetic has not rendered yet",
+        "unsetValue": "unset",
+        "overridesNote": "Overrides apply to the selected cosmetic. Molang assignments during a pass still overwrite v. and c. overrides, and a removed v. or c. override keeps its last value until the cosmetic writes it again",
+        "molangOverrides": "Molang Overrides (name = value)",
+        "forcedMolangState": "Forced State",
+        "noForcedState": "None"
+      }
+    },
+    "COSMETICS_DEBUG_RENDER_STATS": {
+      "details": {
+        "name": "Render Stats",
+        "description": "Cosmetics rendered in-world last frame"
+      },
+      "info": {
+        "showCategoryBreakdown": "Show Category Breakdown",
+        "total": "Rendered last frame: ",
+        "pathCloak": "Cloak",
+        "pathObj": "OBJ",
+        "pathSpray": "Spray",
+        "pathGeckolib": "GeckoLib"
+      }
+    },
+    "COSMETICS_DEBUG_COMPANIONS": {
+      "details": {
+        "name": "Companions",
+        "description": "Companion state and movement overlays"
+      },
+      "info": {
+        "showPath": "Show Path",
+        "showCollisionBox": "Show Collision Box",
+        "showCollisions": "Show Collisions",
+        "whereIsCompanion": "Where is my companion?",
+        "yourCompanion": "Your companion: ",
+        "noCompanion": "none",
+        "theirCompanion": "'s companion",
+        "state": "State: ",
+        "pos": "Pos: ",
+        "targetPos": "TargetPos: ",
+        "velocity": "Velocity: ",
+        "onGround": "OnGround: ",
+        "companionIsAt": "Your companion is at: ",
+        "clickToTeleport": "Click to teleport to companion",
+        "companionDoesntExist": "Your companion currently doesn't exist!"
+      }
+    },
+    "COSMETICS_DEBUG_WAILA": {
+      "details": {
+        "name": "WAILA",
+        "description": "What another player's WAILA shows for the selected cosmetic"
+      },
+      "info": {
+        "sampleName": "Player"
+      }
+    },
+    "SHADER_DEBUG_MOD": {
+      "details": {
+        "name": "Shader Debug Mod",
+        "description": "Used for debugging"
+      }
+    },
+    "PROTOCOL_DEBUG": {
+      "details": {
+        "name": "Protocol Debug",
+        "description": "Overrides the protocol version the game uses"
+      }
+    },
+    "SKYBLOCK_METAL_DETECTOR_DATA_GEN": {
+      "details": {
+        "name": "Metal Detector Datagen",
+        "description": "Collects Divan metal detector NPC and chest positions for data generation"
+      }
+    },
+    "SKYBLOCK_DEBUG_GRAPHS": {
+      "details": {
+        "name": "Skyblock Graph Datagen",
+        "description": "A utility for building undirected graphs for SkyBlock features."
+      }
+    },
+    "WATER_ROOM_SOLUTION_GENERATOR": {
+      "details": {
+        "name": "Water Room Solution Generator",
+        "description": "Records lever inputs in the water board puzzle and copies fast-solution JSON to the clipboard"
+      }
+    },
+    "DEBUG_TIMER_HUD": {
+      "details": {
+        "name": "Debug Timer HUD",
+        "description": "Hypixel timer HUD with start, stop, and reset controls for SkyBlock debugging"
+      }
+    },
+    "SKYBLOCK_CHILD_ENABLED_DEBUG": {
+      "details": {
+        "name": "Child Enabled Debug",
+        "description": "Utility for A/B testing a config migration"
+      }
+    },
+    "SKYBLOCK_PREVIEW_ISOLATION_DEBUG": {
+      "details": {
+        "name": "Hud Preview Debug",
+        "description": "Throwaway debug feature to help verify hud previews are sensible"
+      }
+    },
+    "SKYBLOCK_SPIRIT_LEAP_DEBUG": {
+      "details": {
+        "name": "Spirit Leap Debug",
+        "description": "Opens the WebOSR spirit leap menu with dummy dungeon data for offline UI testing"
+      }
+    },
+    "SKYBLOCK_PROFIT_TRACKER_DEBUG": {
+      "details": {
+        "name": "Profit Tracker Debug",
+        "description": "Opens the WebOSR profit tracker with demo data for offline UI testing"
+      }
+    },
+    "SKYBLOCK_RENDER_DEBUG_LAVA_WATER": {
+      "details": {
+        "name": "Render Debug: Lava / Water",
+        "description": "Swaps lava fluid rendering to water everywhere for render verification in any world"
+      }
+    },
+    "SKYBLOCK_RENDER_DEBUG_BLOCK_COLORS": {
+      "details": {
+        "name": "Render Debug: Block Colors",
+        "description": "Applies dungeon block tints outside dungeons; place test blocks manually to verify"
+      }
+    },
+    "SKYBLOCK_RENDER_DEBUG_UTILITIES": {
+      "details": {
+        "name": "Render Debug Utilities",
+        "description": "Exercises SkyBlockRenderUtil draw helpers, mob highlights, and origin debug lines around the player"
+      }
+    },
+    "SKYBLOCK_DEBUG_HUD": {
+      "details": {
+        "name": "Debug HUD",
+        "description": "Showcase HUD demonstrating images, item icons, text, chroma, and the different alignments"
+      }
+    },
+    "SKYBLOCK_DEBUG_HIDE_HUD": {
+      "details": {
+        "name": "Hide HUD Elements",
+        "description": "Forces the vanilla armor bar, hearts, hunger, and absorption to hide anywhere for verification"
+      }
+    },
+    "SKYBLOCK_DEBUG_RARITY_BACKGROUND": {
+      "details": {
+        "name": "Force Rarity Background",
+        "description": "Renders rarity backgrounds off SkyBlock and a fallback color behind every item without a rarity"
+      }
+    },
+    "SKYBLOCK_DEBUG_HOTBAR_STACK_SIZE": {
+      "details": {
+        "name": "Random Hotbar Stack Size",
+        "description": "Overrides hotbar item counts with a random stack size to verify item overlay rendering"
+      }
+    },
+    "SKYBLOCK_DEBUG_DISPLAY_ALERT": {
+      "details": {
+        "name": "Fake Display Alert",
+        "description": "Button to push a fake alert through the SkyBlock alert HUD for visual verification"
+      }
+    },
+    "SKYBLOCK_DEBUG_RANDOM_LORE": {
+      "details": {
+        "name": "Random Item Lore",
+        "description": "Appends random fake lore lines to every item tooltip to test lore-parsing features"
+      }
+    },
+    "SKYBLOCK_DEBUG_CHIME": {
+      "details": {
+        "name": "Chime",
+        "description": "Button that plays the SkyBlock secret chime to audition the sound and custom volume"
+      }
+    },
+    "SKYBLOCK_DEBUG_HUD_SCROLLABLE": {
+      "details": {
+        "name": "Scrollable HUD",
+        "description": "Showcase HUD that clips a tall list to a max size and scrolls it with a scrollbar while chat is open"
+      }
+    },
+    "SKYBLOCK_DEBUG_HUD_INTERACTABLE": {
+      "details": {
+        "name": "Interactable HUD",
+        "description": "Showcase HUD that demonstrates hover lore, click handlers, and hover enter/exit while chat is open"
+      }
+    },
+    "SKYBLOCK_DEBUG_TERMINAL_LOG": {
+      "details": {
+        "name": "Terminal Packet Log",
+        "description": "Logs terminal screen opens, slot updates, and clicks with each item's glint state to the game log"
+      }
+    }
+  },
+  "settings": {
+    "labels": {
+      "cosmeticsDebugBoundingBoxes": "Bounding Boxes",
+      "cosmeticsDebugStats": "Stats",
+      "debugGlowTests": "Glow Tests",
+      "protocolDebugWarning": "§cWARNING: This is a dangerous feature, faking the protocol version may get you banned from servers!"
+    },
+    "buttons": {
+      "whereIsCompanion": "Where is my companion?",
+      "compareAndLog": "Compare+Log",
+      "copyStateToClipboard": "Copy State",
+      "debugPlayChime": "Play Chime",
+      "debugRerollStackSizes": "Reroll Stack Sizes",
+      "debugSetLineStartToPlayer": "Set Origin to Player",
+      "debugTriggerDisplayAlert": "Trigger Fake Alert",
+      "openSpiritLeapMenu": "Open Spirit Leap Menu",
+      "openProfitTracker": "Open Profit Tracker",
+      "saveAfter": "Save After",
+      "saveBefore": "Save Before",
+      "chatTabsDebugParty": "Party Message",
+      "chatTabsDebugGuild": "Guild Message",
+      "chatTabsDebugOfficer": "Officer Message",
+      "chatTabsDebugCoop": "Co-op Message",
+      "chatTabsDebugPrivateMessage": "Incoming PM",
+      "chatTabsDebugVanillaPrivateMessage": "Vanilla PM",
+      "chatTabsDebugSocial": "Social Notice",
+      "chatTabsDebugMultilineSocial": "Multiline Social Notice",
+      "chatTabsDebugGuildList": "Guild List",
+      "chatTabsDebugSystem": "System Notice",
+      "chatTabsDebugLobby": "Lobby Message",
+      "chatTabsDebugLobbyBurst": "30 Lobby Messages",
+      "chatTabsDebugNpc": "NPC Message",
+      "chatTabsDebugSpoof": "Fake Social Notice",
+      "chatTabsDebugStaff": "Staff Message",
+      "chatTabsDebugClearChat": "Clear Chat",
+      "chatPopupsDebugFriendRequest": "Friend Request",
+      "chatPopupsDebugPartyInvite": "Party Invite",
+      "chatPopupsDebugGuildPartyInvite": "Guild Party Invite",
+      "chatPopupsDebugGuildInvite": "Guild Invite",
+      "chatPopupsDebugDuelRequest": "Duel Request",
+      "chatPopupsDebugSpoofedRequest": "Spoofed Friend Request",
+      "chatPopupsDebugNowFriends": "Now Friends",
+      "chatPopupsDebugJoinedParty": "Joined Party",
+      "chatPopupsDebugPartyInviteExpired": "Party Invite Expired",
+      "chatPopupsDebugTeleportRequest": "Teleport Request",
+      "chatPopupsDebugTeleportHereRequest": "Teleport Here Request"
+    },
+    "molangDisplayUsed": "Used",
+    "molangDisplayAll": "All",
+    "molangDisplayOff": "Off",
+    "showModsWithoutFeatureDynamic": "Show mods without a feature dynamic set instead",
+    "showRunningOptiHud": "Show running opti's hud",
+    "showResourceLoadTime": "Send Resource Load Time",
+    "metalDetectorDataGen": "Metal Detector Datagen",
+    "height": "Height",
+    "spread": "Spread",
+    "farPlayers": "Far Players",
+    "chatTabsDebugSimulateHypixel": "Simulate Hypixel",
+    "chatTabsDebugSimulateHypixelDescription": "Shows the Hypixel tabs and sorts messages with the Hypixel rules on any server.",
+    "chatPopupsDebugSimulateHypixel": "Simulate Hypixel",
+    "chatPopupsDebugSimulateHypixelDescription": "Opens the Hypixel popups on any server.",
+    "chatTabsDebugSimulateApolloButtons": "Simulate Apollo Buttons",
+    "chatTabsDebugSimulateApolloButtonsDescription": "Fills the box of the Apollo chat buttons with fake buttons, to test the chat layout without an Apollo server.",
+    "chatTabsDebugInterceptCommands": "Answer Chat Commands",
+    "chatTabsDebugInterceptCommandsDescription": "Answers /pc, /gc, /oc, /cc, /msg, /r and /staffchat with the echo that the server would send, instead of sending them. Only off Hypixel.",
+    "chatTabsDebugFakeReplies": "Fake PM Replies",
+    "chatTabsDebugFakeRepliesDescription": "The player you send a private message to answers a second later.",
+    "chatTabsDebugAutoMessages": "Auto Messages",
+    "chatTabsDebugAutoMessagesDescription": "Adds a random fake message every few seconds, like a busy server.",
+    "chatTabsDebugAutoMessageSeconds": "Seconds Between Messages",
+    "showCompanionPath": "Show Companion Path",
+    "showCompanionPathDescription": "Renders the paths which the companion is following",
+    "showCompanionCollisionBox": "Show Companion Collision Box",
+    "showCompanionCollisionBoxDescription": "Renders the collision box of the companion",
+    "showCompanionCollisions": "Show Companion Collisions",
+    "showCompanionCollisionsDescription": "Show the collision boxes that the companion checks against",
+    "debugBoxAtColor": "Box At Color",
+    "debugGlowMobColor": "Glow Mob Color",
+    "debugGlowMobs": "Glow Mobs",
+    "debugGlowMobsDepthTest": "Glow Mobs Depth Test",
+    "debugHideAbsorption": "Hide Absorption",
+    "debugHideArmor": "Hide Armor Bar",
+    "debugHideHearts": "Hide Hearts",
+    "debugHideHunger": "Hide Hunger",
+    "debugHighlightMobs": "Highlight Mobs",
+    "debugMobHighlightColor": "Highlight Color",
+    "debugMobHighlightRadius": "Highlight Radius",
+    "debugRandomLoreLineCount": "Fake Lore Line Count",
+    "debugRarityFallbackColor": "No-Rarity Fallback Color",
+    "debugTestBoxMethods": "Test Box Methods",
+    "debugTestCircleMethods": "Test Circle Methods",
+    "debugTestGlowCubes": "Test Glow Cubes",
+    "debugTestGuiContainerInfo": "Test GUI Container Info",
+    "debugTestLineMethods": "Test Line Methods",
+    "openSpiritLeapMenuKeybind": "Open Spirit Leap Menu",
+    "openProfitTrackerKeybind": "Open Profit Tracker",
+    "profitTrackerDemoHud": "Demo HUD Data",
+    "profitTrackerDemoHudDescription": "Points the profit tracker HUD and window at the demo data.",
+    "preMigration": "Pre Migration",
+    "protocolVersion": "Protocol Version",
+    "protocolVersionDescription": "The protocol version the game uses, 0 uses the game default",
+    "showAquamarine": "Show Aquamarine Nodes",
+    "showCitrine": "Show Citrine Nodes",
+    "showGlacite": "Show Glacite Nodes",
+    "showOnyx": "Show Onyx Nodes",
+    "showPathEdges": "Show Path Edges",
+    "showPathVertices": "Show Path Vertices",
+    "showPeridot": "Show Peridot Nodes",
+    "showTungsten": "Show Tungsten Nodes",
+    "showUmber": "Show Umber Nodes"
+  }
+}
