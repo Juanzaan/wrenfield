@@ -31,6 +31,14 @@ const HELPER_CLASS: &[u8] = include_bytes!("../../../java/ojbs-helper/out/OjbsHe
 const SCREEN_CLASS: &[u8] = include_bytes!("../../../java/ojbs-helper/out/OjbsScreen.class");
 const WORLD_CLASS: &[u8] = include_bytes!("../../../java/ojbs-helper/out/OjbsWorld.class");
 
+/// Boot wrapper descriptors, shared by `init_helper` and the regression test that checks
+/// them against the compiled `Boot.class`. A mismatch here silently disables the wrapper.
+pub const CLEAR_WAYPOINTS_DESC: &str = "()Z";
+pub const SET_BEAM_DESC: &str = "(IIIIZ)Z";
+pub const SET_BORDER_DESC: &str = "(IIIII)Z";
+pub const SET_HIGHLIGHT_DESC: &str = "(IIIIF)Z";
+pub const SET_LABEL_DESC: &str = "(Ljava/lang/String;DDDI)Z";
+
 /// Cached JNI handles for `ojbs.ingame.Boot`. Raw JNI pointers are stored as `usize` so the
 /// agent struct stays `Send + Sync`. Cosmetics setter IDs and world-renderer wrapper IDs are
 /// `0` when the embedded helper predates them (tolerated: the agent simply skips that push).
@@ -510,15 +518,35 @@ pub unsafe fn init_helper(jni: &JniEnvRef<'_>) -> Option<RenderHelper> {
                     c"setWorldModel",
                     c"(IIIF[F[F)Z",
                 ),
-                clear_waypoints: optional_static_method(jni, boot_cls, c"clearWaypoints", c"()V"),
-                set_beam: optional_static_method(jni, boot_cls, c"setBeam", c"(IIIIZ)V"),
-                set_border: optional_static_method(jni, boot_cls, c"setBorder", c"(IIIII)V"),
-                set_highlight: optional_static_method(jni, boot_cls, c"setHighlight", c"(IIIIF)V"),
+                clear_waypoints: optional_static_method(
+                    jni,
+                    boot_cls,
+                    c"clearWaypoints",
+                    &std::ffi::CString::new(CLEAR_WAYPOINTS_DESC).expect("no NUL"),
+                ),
+                set_beam: optional_static_method(
+                    jni,
+                    boot_cls,
+                    c"setBeam",
+                    &std::ffi::CString::new(SET_BEAM_DESC).expect("no NUL"),
+                ),
+                set_border: optional_static_method(
+                    jni,
+                    boot_cls,
+                    c"setBorder",
+                    &std::ffi::CString::new(SET_BORDER_DESC).expect("no NUL"),
+                ),
+                set_highlight: optional_static_method(
+                    jni,
+                    boot_cls,
+                    c"setHighlight",
+                    &std::ffi::CString::new(SET_HIGHLIGHT_DESC).expect("no NUL"),
+                ),
                 set_label: optional_static_method(
                     jni,
                     boot_cls,
                     c"setLabel",
-                    c"(Ljava/lang/String;DDDI)V",
+                    &std::ffi::CString::new(SET_LABEL_DESC).expect("no NUL"),
                 ),
             };
             let global = jni.new_global_ref(boot_cls);
@@ -560,7 +588,7 @@ pub unsafe fn push_waypoints(
         if !ids.supports_waypoints() {
             return false;
         }
-        jni.call_static_void_method(boot, ids.clear_waypoints as jni::jmethodID, &[]);
+        jni.call_static_boolean_method(boot, ids.clear_waypoints as jni::jmethodID, &[]);
         if jni.exception_check() {
             jni.exception_clear();
             return false;
@@ -573,7 +601,7 @@ pub unsafe fn push_waypoints(
                 jni::jvalue { i: beam.color as jni::jint },
                 jni::jvalue { z: beam.through_blocks as jni::jboolean },
             ];
-            jni.call_static_void_method(boot, ids.set_beam as jni::jmethodID, &args);
+            jni.call_static_boolean_method(boot, ids.set_beam as jni::jmethodID, &args);
             if jni.exception_check() {
                 jni.exception_clear();
                 return false;
@@ -587,7 +615,7 @@ pub unsafe fn push_waypoints(
                 jni::jvalue { i: border.max_z as jni::jint },
                 jni::jvalue { i: border.color as jni::jint },
             ];
-            jni.call_static_void_method(boot, ids.set_border as jni::jmethodID, &args);
+            jni.call_static_boolean_method(boot, ids.set_border as jni::jmethodID, &args);
             if jni.exception_check() {
                 jni.exception_clear();
                 return false;
@@ -601,7 +629,7 @@ pub unsafe fn push_waypoints(
                 jni::jvalue { i: highlight.color as jni::jint },
                 jni::jvalue { f: highlight.line_width },
             ];
-            jni.call_static_void_method(boot, ids.set_highlight as jni::jmethodID, &args);
+            jni.call_static_boolean_method(boot, ids.set_highlight as jni::jmethodID, &args);
             if jni.exception_check() {
                 jni.exception_clear();
                 return false;
@@ -619,7 +647,7 @@ pub unsafe fn push_waypoints(
                 jni::jvalue { d: label.z },
                 jni::jvalue { i: label.color as jni::jint },
             ];
-            jni.call_static_void_method(boot, ids.set_label as jni::jmethodID, &args);
+            jni.call_static_boolean_method(boot, ids.set_label as jni::jmethodID, &args);
             let failed = jni.exception_check();
             if failed {
                 jni.exception_clear();
@@ -650,6 +678,28 @@ mod tests {
             assert_eq!(&bytes[..4], &[0xCA, 0xFE, 0xBA, 0xBE], "{name} magic");
             let major = u16::from_be_bytes([bytes[6], bytes[7]]);
             assert_eq!(major, 52, "{name} must be Java 8 (major 52)");
+        }
+    }
+
+    /// Descriptors in `init_helper` must match the real Java declarations. A `void`
+    /// descriptor on a `boolean` method made every lookup return 0, which silently
+    /// disabled the waypoint pass (review 2026-12-18, High finding).
+    #[test]
+    fn boot_wrapper_descriptors_match_the_java_declarations() {
+        let class = ojbs_decomp::classfile::ClassFile::parse(BOOT_CLASS).expect("Boot.class parses");
+        let expected = [
+            ("clearWaypoints", CLEAR_WAYPOINTS_DESC),
+            ("setBeam", SET_BEAM_DESC),
+            ("setBorder", SET_BORDER_DESC),
+            ("setHighlight", SET_HIGHLIGHT_DESC),
+            ("setLabel", SET_LABEL_DESC),
+        ];
+        for (name, descriptor) in expected {
+            let found = class.methods.iter().any(|method| {
+                class.constant_pool().utf8(method.name_index) == Some(name)
+                    && class.constant_pool().utf8(method.descriptor_index) == Some(descriptor)
+            });
+            assert!(found, "Boot.{name}{descriptor} is missing (agent descriptor mismatch)");
         }
     }
 }
