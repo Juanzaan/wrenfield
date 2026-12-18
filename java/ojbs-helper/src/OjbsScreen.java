@@ -46,12 +46,13 @@ import org.lwjgl.input.Mouse;
 public class OjbsScreen extends axu {
 
     // ---- tabs --------------------------------------------------------------------------
-    private static final String[] TABS = {"HUD", "Mods", "Cosmetics", "Apollo", "Settings"};
+    private static final String[] TABS = {"HUD", "Mods", "Cosmetics", "Emotes", "Apollo", "Settings"};
     private static final int TAB_HUD = 0;
     private static final int TAB_MODS = 1;
     private static final int TAB_COSMETICS = 2;
-    private static final int TAB_APOLLO = 3;
-    private static final int TAB_SETTINGS = 4;
+    private static final int TAB_EMOTES = 3;
+    private static final int TAB_APOLLO = 4;
+    private static final int TAB_SETTINGS = 5;
 
     // ---- colours (ARGB) ------------------------------------------------------------------
     // Palette sampled from Lunar's local GUI textures (read-only install):
@@ -115,6 +116,20 @@ public class OjbsScreen extends axu {
     private static final int MAX_QUERY_WORDS = 8;
     private static final int APOLLO_SECTIONS = 6;
 
+    // ---- emotes --------------------------------------------------------------------------
+    /** Maximum emote rows kept from a pushed table. */
+    private static final int MAX_EMOTES = 32;
+    /** Grid columns and the visible row count per page. */
+    private static final int EMOTE_COLS = 5;
+    private static final int EMOTE_ROWS = 4;
+    /** Radial wheel sectors (matches Lunar's 8-slot emote wheel). */
+    private static final int EMOTE_SECTORS = 8;
+    private static final int EMOTE_CELL_MIN_H = 14;
+    private static final int WHEEL_MAX_RADIUS = 64;
+    private static final int WHEEL_DEAD_ZONE = 10;
+    private static final int MAX_EMOTE_NAME = 48;
+    private static final int MAX_EMOTE_ID = 32;
+
     // Corner radii, following Lunar's ModMenuWidget radii (4 / 3.25 / 5).
     private static final int RADIUS_PANEL = 5;
     private static final int RADIUS_CARD = 4;
@@ -129,6 +144,7 @@ public class OjbsScreen extends axu {
     private static final int KEY_TAB = 15;
     private static final int KEY_ENTER = 28;
     private static final int KEY_SPACE = 57;
+    private static final int KEY_V = 47;
     private static final int KEY_LSHIFT = 42;
     private static final int KEY_RSHIFT = 54;
     private static final int KEY_HOME = 199;
@@ -288,6 +304,48 @@ public class OjbsScreen extends axu {
     private int hoverSetting = -1;
     private int apolloSection;
 
+    // ---- emotes tab / radial wheel -------------------------------------------------------
+    private final String[] emoteNames = new String[MAX_EMOTES];
+    private final String[] emoteIds = new String[MAX_EMOTES];
+    private final String[] emoteDurations = new String[MAX_EMOTES];
+    private int emoteCount;
+    private int parsedEmoteRevision = -1;
+    private int emoteSelected;
+    private int emoteFirstRow;
+    private int emoteVisibleRows;
+    private int emoteHover = -1;
+    private boolean hoverPlay;
+    private boolean hoverPrevPage;
+    private boolean hoverNextPage;
+    private int emoteGridTop = -1;
+    private int emoteGridBottom = -1;
+    private int emoteCellW;
+    private int emoteCellH;
+    private int emotePrevX;
+    private int emotePrevY;
+    private int emotePrevW;
+    private int emotePrevH;
+    private int emoteNextX;
+    private int emoteNextY;
+    private int emoteNextW;
+    private int emoteNextH;
+    private int emotePlayX;
+    private int emotePlayY;
+    private int emotePlayW;
+    private int emotePlayH;
+    private final int[] emoteCellX = new int[EMOTE_COLS * EMOTE_ROWS];
+    private final int[] emoteCellY = new int[EMOTE_COLS * EMOTE_ROWS];
+    private final int[] emoteCellIndex = new int[EMOTE_COLS * EMOTE_ROWS];
+    private boolean wheelActive;
+    private int wheelSector = -1;
+    private int wheelCenterX;
+    private int wheelCenterY;
+    private int wheelRadius;
+    private int wheelRowLo;
+    private int wheelRowHi;
+    private int lastMouseX;
+    private int lastMouseY;
+
     // ---- focus / hover -------------------------------------------------------------------
     private int focusArea;
     private int focusChip;
@@ -356,6 +414,97 @@ public class OjbsScreen extends axu {
         KEY_NAMES[88] = "F12";
     }
 
+    // ---- emote table ---------------------------------------------------------------------
+    // Pushed from the Rust side as strings. The menu helper is off-limits for this tab, so
+    // the table lives on the screen itself: rows are {@code name|id|duration}, bounded and
+    // never null. The wheel reads the first eight names; the grid reads every row.
+
+    private static final Object EMOTE_LOCK = new Object();
+    private static volatile String[] emoteTable = defaultEmoteTable();
+    private static volatile int emoteRevision = 1;
+
+    private static String[] defaultEmoteTable() {
+        return new String[] {
+            "Wave|1|2.0s", "Clap|2|1.5s", "Cheer|3|2.0s", "Dance|4|4.0s",
+            "Shrug|5|1.5s", "Salute|6|1.0s", "Facepalm|7|2.0s", "Dab|8|2.5s"
+        };
+    }
+
+    /**
+     * Replaces the emote table. Rows are {@code name|id|duration}; missing fields get
+     * defaults, rows are capped at {@link #MAX_EMOTES}, and an empty result restores the
+     * built-in 8-emote default. Never throws.
+     */
+    public static void setEmoteTable(String[] rows) {
+        String[] clean = new String[MAX_EMOTES];
+        int n = 0;
+        if (rows != null) {
+            for (int i = 0; i < rows.length && n < MAX_EMOTES; i++) {
+                String row = sanitizeEmoteRow(rows[i], n);
+                if (row != null) {
+                    clean[n++] = row;
+                }
+            }
+        }
+        if (n == 0) {
+            String[] defaults = defaultEmoteTable();
+            for (int i = 0; i < defaults.length && n < MAX_EMOTES; i++) {
+                clean[n++] = defaults[i];
+            }
+        }
+        String[] snapshot = new String[n];
+        System.arraycopy(clean, 0, snapshot, 0, n);
+        synchronized (EMOTE_LOCK) {
+            emoteTable = snapshot;
+            emoteRevision++;
+        }
+    }
+
+    /** Copy of the current emote table (never null, never the internal array). */
+    public static String[] getEmoteTable() {
+        String[] table = emoteTable;
+        String[] copy = new String[table.length];
+        System.arraycopy(table, 0, copy, 0, table.length);
+        return copy;
+    }
+
+    /** Bumped on every {@link #setEmoteTable(String[])} so the screen can reparse lazily. */
+    public static int getEmoteRevision() {
+        return emoteRevision;
+    }
+
+    private static String sanitizeEmoteRow(String row, int index) {
+        if (row == null) {
+            return null;
+        }
+        String clean = row.replace('\r', ' ').replace('\n', ' ').trim();
+        if (clean.length() == 0) {
+            return null;
+        }
+        String[] f = clean.split("\\|", -1);
+        String name = truncateText(f.length > 0 ? f[0] : "", MAX_EMOTE_NAME);
+        String id = truncateText(f.length > 1 ? f[1] : "", MAX_EMOTE_ID);
+        String duration = truncateText(f.length > 2 ? f[2] : "", 16);
+        if (name.length() == 0) {
+            name = "Emote " + (index + 1);
+        }
+        if (id.length() == 0) {
+            id = String.valueOf(index + 1);
+        }
+        if (duration.length() == 0) {
+            duration = "-";
+        }
+        return name + "|" + id + "|" + duration;
+    }
+
+    private static String truncateText(String value, int max) {
+        if (value == null) {
+            return "";
+        }
+        String trimmed = value.trim();
+        return trimmed.length() <= max ? trimmed : trimmed.substring(0, max);
+    }
+
     // ======================================================================================
     // Lifecycle
     // ======================================================================================
@@ -383,6 +532,9 @@ public class OjbsScreen extends axu {
             layoutRail();
             layoutLists();
             layoutOptions();
+            syncEmotes();
+            layoutEmotes();
+            updateEmoteWheel(lastMouseX, lastMouseY);
             clampScroll();
             consecutiveErrors = 0;
         } catch (Throwable t) {
@@ -395,6 +547,8 @@ public class OjbsScreen extends axu {
         capturingKey = false;
         draggingSlider = false;
         dragOption = -1;
+        wheelActive = false;
+        wheelSector = -1;
     }
 
     // ======================================================================================
@@ -427,6 +581,9 @@ public class OjbsScreen extends axu {
         layoutRail();
         layoutLists();
         layoutOptions();
+        syncEmotes();
+        layoutEmotes();
+        updateEmoteWheel(mouseX, mouseY);
         hoverTest(mouseX, mouseY);
 
         avp.a(0, 0, this.l, this.m, BACKDROP);
@@ -435,6 +592,9 @@ public class OjbsScreen extends axu {
         drawBody();
         drawFooter();
         drawFocusRing();
+        if (wheelActive) {
+            drawEmoteWheel();
+        }
     }
 
     private void drawPanel() {
@@ -511,6 +671,10 @@ public class OjbsScreen extends axu {
                 drawRailCosmetics();
                 drawCosmeticsContent();
                 break;
+            case TAB_EMOTES:
+                drawRailEmotes();
+                drawEmotesContent();
+                break;
             case TAB_APOLLO:
                 drawRailApollo();
                 drawApolloContent();
@@ -581,6 +745,16 @@ public class OjbsScreen extends axu {
             case TAB_APOLLO:
                 if (focusArea == 1) {
                     ring(railX + PAD, apolloRowY(apolloSection), railW - PAD * 2, 14);
+                }
+                break;
+            case TAB_EMOTES:
+                if (focusArea == 1) {
+                    int slot = emoteSlotFor(emoteSelected);
+                    if (slot >= 0 && emoteCellW > 0 && emoteCellH > 0) {
+                        ring(emoteCellX[slot], emoteCellY[slot], emoteCellW, emoteCellH);
+                    } else if (emoteGridTop >= 0 && emoteGridBottom > emoteGridTop) {
+                        ring(contentX, emoteGridTop, contentW, emoteGridBottom - emoteGridTop);
+                    }
                 }
                 break;
             default:
@@ -1077,6 +1251,294 @@ public class OjbsScreen extends axu {
     }
 
     // ======================================================================================
+    // Emotes tab and radial wheel
+    // ======================================================================================
+
+    private void drawRailEmotes() {
+        int y = railY + PAD;
+        this.q.a("Emotes", railX + PAD, y, TEXT_DIM);
+        y += 14;
+        roundRect(railX + PAD, y, railW - PAD * 2, 14, RADIUS_ROW, TAB_BG_SELECTED);
+        roundRect(railX + PAD, y, 2, 14, 1, ACCENT);
+        this.q.a("Clips", railX + PAD + 6, y + 3, TEXT);
+        y += 18;
+        this.q.a(fit(emoteCount + " available", railW - PAD * 2), railX + PAD, y, TEXT_DIM);
+        y += 11;
+        this.q.a(fit("Page " + (emotePage() + 1) + "/" + emotePageCount(), railW - PAD * 2),
+                railX + PAD, y, TEXT_DIM);
+        y += 11;
+        String selected = emoteCount > 0 && emoteNames[emoteSelected] != null
+                ? emoteNames[emoteSelected] : "-";
+        this.q.a(fit(selected, railW - PAD * 2), railX + PAD, y, TEXT);
+        y += 14;
+        this.q.a(fit("Hold V: wheel", railW - PAD * 2), railX + PAD, y, TEXT_DISABLED);
+        y += 9;
+        this.q.a(fit("Wheel: scroll", railW - PAD * 2), railX + PAD, y, TEXT_DISABLED);
+        y += 9;
+        this.q.a(fit("Enter: play", railW - PAD * 2), railX + PAD, y, TEXT_DISABLED);
+    }
+
+    private void drawEmotesContent() {
+        int x = contentX;
+        int y = contentY;
+        int w = contentW;
+        int headerW = Math.min(w, this.q.a("Emotes") + 12);
+        roundRect(x, y - 2, headerW, this.q.a + 4, RADIUS_CHIP, 0x1A5788D2);
+        this.q.a("Emotes", x + 4, y, ACCENT_LIGHT);
+        fill(x, y + this.q.a + 4, w, 1, PANEL_DIVIDER);
+        if (emoteCount == 0) {
+            this.q.a(fit("No emotes pushed", w), x,
+                    emoteGridTop >= 0 ? emoteGridTop : y + 14, TEXT_DIM);
+            return;
+        }
+        drawEmoteGrid();
+        drawEmoteFooterBar();
+    }
+
+    private void drawEmoteGrid() {
+        if (emoteGridTop < 0 || emoteCellW <= 0 || emoteCellH <= 0 || emoteVisibleRows <= 0) {
+            return;
+        }
+        for (int slot = 0; slot < emoteCellIndex.length; slot++) {
+            int index = emoteCellIndex[slot];
+            if (index >= 0 && index < emoteCount) {
+                drawEmoteCell(emoteCellX[slot], emoteCellY[slot], index);
+            }
+        }
+        drawScrollbar(contentX + contentW - 3, emoteGridTop, 3,
+                Math.max(0, emoteGridBottom - emoteGridTop), emoteRowCount(),
+                Math.max(1, emoteVisibleRows), emoteFirstRow);
+    }
+
+    private void drawEmoteCell(int x, int y, int index) {
+        boolean selected = index == emoteSelected;
+        boolean hover = index == emoteHover;
+        roundRect(x, y, emoteCellW, emoteCellH, RADIUS_CARD,
+                selected ? ROW_SELECTED : (hover ? ROW_HOVER : ROW_BG));
+        if (selected) {
+            roundedOutline(x, y, emoteCellW, emoteCellH, RADIUS_CARD, ACCENT);
+        }
+        if (emoteCellW < 12 || emoteCellH < 10) {
+            return;
+        }
+        int fh = this.q.a;
+        int tx = x + 3;
+        int tw = emoteCellW - 6;
+        int ty = y + 2;
+        String name = emoteNames[index] == null ? "-" : emoteNames[index];
+        String id = emoteIds[index] == null ? "-" : emoteIds[index];
+        String duration = emoteDurations[index] == null ? "-" : emoteDurations[index];
+        this.q.a(fit(name, tw), tx, ty, selected ? WHITE : TEXT);
+        if (emoteCellH >= fh * 2 + 4) {
+            this.q.a(fit("#" + id, tw), tx, ty + fh, TEXT_DIM);
+        }
+        if (emoteCellH >= fh * 3 + 5) {
+            this.q.a(fit(duration, tw), tx, ty + fh * 2, TEXT_DISABLED);
+        }
+    }
+
+    private void drawEmoteFooterBar() {
+        if (emotePlayH <= 0 || emotePlayY + emotePlayH > contentY + contentH + 2) {
+            return;
+        }
+        int page = emotePage();
+        int pages = emotePageCount();
+        drawArrowButton(emotePrevX, emotePrevY, emotePrevW, emotePrevH, "<",
+                page > 0, hoverPrevPage);
+        String label = "Page " + (page + 1) + "/" + pages;
+        this.q.a(fit(label, Math.max(1, emoteNextX - emotePrevX - emotePrevW - 4)),
+                emotePrevX + emotePrevW + 2, emotePrevY + 1, TEXT_DIM);
+        drawArrowButton(emoteNextX, emoteNextY, emoteNextW, emoteNextH, ">",
+                page + 1 < pages, hoverNextPage);
+        boolean enabled = emoteCount > 0;
+        roundRect(emotePlayX, emotePlayY, emotePlayW, emotePlayH, RADIUS_CHIP,
+                enabled ? (hoverPlay ? ACCENT : ACCENT_DARK) : TAB_BG);
+        if (enabled) {
+            roundedOutline(emotePlayX, emotePlayY, emotePlayW, emotePlayH, RADIUS_CHIP, ACCENT_LIGHT);
+        }
+        this.q.a("Play", emotePlayX + (emotePlayW - this.q.a("Play")) / 2,
+                emotePlayY + 2, enabled ? WHITE : TEXT_DISABLED);
+    }
+
+    private void drawArrowButton(int x, int y, int w, int h, String glyph,
+            boolean enabled, boolean hover) {
+        if (w <= 0 || h <= 0) {
+            return;
+        }
+        roundRect(x, y, w, h, RADIUS_CHIP, enabled ? (hover ? ROW_HOVER : TAB_BG) : 0x08FFFFFF);
+        this.q.a(glyph, x + (w - this.q.a(glyph)) / 2, y + 1,
+                enabled ? (hover ? WHITE : TEXT_DIM) : TEXT_DISABLED);
+    }
+
+    /**
+     * Radial emote wheel. Drawn on top of the menu while V is held: an annulus built row by
+     * row from avp runs (integer maths only), eight separators, per-sector names and the
+     * selected name in the hub. The selected wedge is filled by clipping each ring run to
+     * the sector's angular interval.
+     */
+    private void drawEmoteWheel() {
+        if (this.q == null) {
+            return;
+        }
+        int cx = wheelCenterX;
+        int cy = wheelCenterY;
+        int r = wheelRadius;
+        if (r < 8) {
+            return;
+        }
+        fill(0, 0, this.l, this.m, 0x99101418);
+        int ri = Math.max(6, r * 55 / 100);
+        int base = 0xE0181C24;
+        int selectedFill = 0xC05788D2;
+        for (int dy = -r; dy <= r; dy++) {
+            int wo = isqrt(r * r - dy * dy);
+            int wi = 0;
+            if (dy >= -ri && dy <= ri) {
+                wi = isqrt(ri * ri - dy * dy);
+            }
+            if (wo <= wi) {
+                continue;
+            }
+            fill(cx - wo, cy + dy, wo - wi, 1, base);
+            fill(cx + wi, cy + dy, wo - wi, 1, base);
+            if (wheelSector >= 0 && wheelSector < EMOTE_SECTORS) {
+                computeWheelRow(wheelSector, dy);
+                if (wheelRowHi > wheelRowLo) {
+                    int a = Math.max(cx - wo, wheelRowLo);
+                    int b = Math.min(cx - wi, wheelRowHi);
+                    if (b > a) {
+                        fill(a, cy + dy, b - a, 1, selectedFill);
+                    }
+                    a = Math.max(cx + wi, wheelRowLo);
+                    b = Math.min(cx + wo, wheelRowHi);
+                    if (b > a) {
+                        fill(a, cy + dy, b - a, 1, selectedFill);
+                    }
+                }
+            }
+        }
+        for (int k = 0; k < EMOTE_SECTORS; k++) {
+            double phi = Math.toRadians(k * 45.0 - 112.5);
+            double cos = Math.cos(phi);
+            double sin = Math.sin(phi);
+            for (int t = ri; t <= r; t++) {
+                fill(cx + (int) Math.round(t * cos), cy + (int) Math.round(t * sin),
+                        1, 1, 0xFF2A2E38);
+            }
+        }
+        int fh = this.q.a;
+        for (int k = 0; k < EMOTE_SECTORS; k++) {
+            double phi = Math.toRadians(k * 45.0 - 90.0);
+            int rr = (ri + r) / 2;
+            int lx = cx + (int) Math.round(rr * Math.cos(phi));
+            int ly = cy + (int) Math.round(rr * Math.sin(phi));
+            String name = k < emoteCount && emoteNames[k] != null ? emoteNames[k] : "-";
+            int maxLabel = Math.max(8, (int) (Math.toRadians(45.0) * rr) - 2);
+            String label = fit(name, maxLabel);
+            this.q.a(label, lx - this.q.a(label) / 2, ly - fh / 2,
+                    k == wheelSector ? WHITE : TEXT_DIM);
+        }
+        String hub = wheelSector >= 0 && wheelSector < emoteCount && emoteNames[wheelSector] != null
+                ? emoteNames[wheelSector] : "Hold V";
+        String hubFit = fit(hub, Math.max(8, ri * 2 - 8));
+        this.q.a(hubFit, cx - this.q.a(hubFit) / 2, cy - fh / 2,
+                wheelSector >= 0 ? TEXT : TEXT_DISABLED);
+    }
+
+    /**
+     * Angular clipping for one wheel row: intersects the sector wedge with the horizontal
+     * band {@code dy}. The wedge is the intersection of two half-planes through the centre,
+     * so the result is one x interval written to {@link #wheelRowLo}/{@link #wheelRowHi}.
+     */
+    private void computeWheelRow(int sector, int dy) {
+        double lo = -wheelRadius;
+        double hi = wheelRadius;
+        double mid = Math.toRadians(sector * 45.0 - 90.0);
+        double midX = Math.cos(mid);
+        double midY = Math.sin(mid);
+        for (int edge = 0; edge < 2; edge++) {
+            double phi = Math.toRadians(sector * 45.0 - 112.5 + edge * 45.0);
+            double ex = Math.cos(phi);
+            double ey = Math.sin(phi);
+            double side = ex * midY - ey * midX;
+            if (side == 0.0) {
+                continue;
+            }
+            if (ey == 0.0) {
+                if (side * ex * dy < 0.0) {
+                    wheelRowLo = 1;
+                    wheelRowHi = 0;
+                    return;
+                }
+                continue;
+            }
+            double xb = ex * dy / ey;
+            if (ey * side > 0.0) {
+                hi = Math.min(hi, xb);
+            } else {
+                lo = Math.max(lo, xb);
+            }
+        }
+        wheelRowLo = (int) Math.ceil(lo);
+        wheelRowHi = (int) Math.floor(hi);
+    }
+
+    /** Integer square root; never negative, saturates at 0 for non-positive input. */
+    private static int isqrt(int value) {
+        if (value <= 0) {
+            return 0;
+        }
+        int root = (int) Math.sqrt(value);
+        while (root > 0 && root * root > value) {
+            root--;
+        }
+        while ((root + 1) * (root + 1) <= value) {
+            root++;
+        }
+        return root;
+    }
+
+    private void updateEmoteWheel(int mouseX, int mouseY) {
+        lastMouseX = mouseX;
+        lastMouseY = mouseY;
+        boolean searchFocused = focusArea == AREA_SEARCH
+                && (selectedTab == TAB_MODS || selectedTab == TAB_HUD);
+        boolean canHold = !failed && !capturingKey && !searchFocused;
+        boolean held = canHold && Keyboard.isKeyDown(KEY_V);
+        if (held) {
+            if (!wheelActive) {
+                wheelActive = true;
+                wheelSector = -1;
+            }
+            wheelSector = wheelSectorAt(mouseX, mouseY);
+        } else if (wheelActive) {
+            int sector = wheelSector;
+            wheelActive = false;
+            wheelSector = -1;
+            if (sector >= 0 && sector < emoteCount && emoteIds[sector] != null) {
+                OjbsHelper.addModEdit("emote", "wheel", emoteIds[sector]);
+            }
+        }
+    }
+
+    /** Sector under the mouse: 0 is up, then clockwise; -1 inside the dead zone. */
+    private int wheelSectorAt(int mouseX, int mouseY) {
+        if (wheelRadius <= 0) {
+            return -1;
+        }
+        int dx = mouseX - wheelCenterX;
+        int dy = mouseY - wheelCenterY;
+        if ((long) dx * dx + (long) dy * dy
+                < (long) WHEEL_DEAD_ZONE * WHEEL_DEAD_ZONE) {
+            return -1;
+        }
+        double deg = Math.toDegrees(Math.atan2(dy, dx));
+        double fromTop = ((deg + 90.0) % 360.0 + 360.0) % 360.0;
+        int sector = (int) Math.floor((fromTop + 22.5) / 45.0) % EMOTE_SECTORS;
+        return sector < 0 ? 0 : sector;
+    }
+
+    // ======================================================================================
     // Small widgets
     // ======================================================================================
 
@@ -1400,6 +1862,79 @@ public class OjbsScreen extends axu {
         }
     }
 
+    private void layoutEmotes() {
+        if (this.q == null) {
+            emoteGridTop = -1;
+            emoteVisibleRows = 0;
+            emoteCellW = 0;
+            emoteCellH = 0;
+            return;
+        }
+        int fh = this.q.a;
+        int gap = 2;
+        emoteGridTop = contentY + fh + 8;
+        emoteGridBottom = contentY + contentH - Math.max(8, fh) - 6;
+        if (emoteGridBottom < emoteGridTop) {
+            emoteGridBottom = emoteGridTop;
+        }
+        emoteCellW = Math.max(1, (contentW - gap * (EMOTE_COLS - 1)) / EMOTE_COLS);
+        int available = emoteGridBottom - emoteGridTop;
+        emoteVisibleRows = Math.min(EMOTE_ROWS,
+                Math.max(0, (available + gap) / (EMOTE_CELL_MIN_H + gap)));
+        if (emoteVisibleRows <= 0) {
+            emoteCellH = 0;
+        } else {
+            emoteCellH = Math.max(EMOTE_CELL_MIN_H,
+                    (available - gap * (emoteVisibleRows - 1)) / emoteVisibleRows);
+        }
+
+        int barH = Math.max(8, fh);
+        int barY = contentY + contentH - barH - 3;
+        emotePrevW = 10;
+        emotePrevH = barH;
+        emotePrevX = contentX;
+        emotePrevY = barY;
+        String pageLabel = "Page " + (emotePage() + 1) + "/" + emotePageCount();
+        emoteNextW = 10;
+        emoteNextH = barH;
+        emoteNextY = barY;
+        emoteNextX = emotePrevX + emotePrevW + 3 + this.q.a(pageLabel) + 3;
+        emotePlayW = Math.min(Math.max(16, this.q.a("Play") + 12), Math.max(1, contentW / 3));
+        emotePlayH = barH;
+        emotePlayX = Math.max(contentX, contentX + contentW - emotePlayW);
+        emotePlayY = barY;
+        if (emoteNextX + emoteNextW > emotePlayX - 4) {
+            emoteNextX = Math.max(emotePrevX + emotePrevW, emotePlayX - 4 - emoteNextW);
+        }
+
+        emoteClamp();
+        // Cell rects live here, not in draw, so clicks work before the first frame.
+        for (int slot = 0; slot < emoteCellIndex.length; slot++) {
+            emoteCellIndex[slot] = -1;
+        }
+        for (int r = 0; r < emoteVisibleRows; r++) {
+            for (int c = 0; c < EMOTE_COLS; c++) {
+                int slot = r * EMOTE_COLS + c;
+                int index = (emoteFirstRow + r) * EMOTE_COLS + c;
+                if (index >= emoteCount || slot >= emoteCellIndex.length) {
+                    continue;
+                }
+                emoteCellX[slot] = contentX + c * (emoteCellW + gap);
+                emoteCellY[slot] = emoteGridTop + r * (emoteCellH + gap);
+                emoteCellIndex[slot] = index;
+            }
+        }
+
+        wheelCenterX = panelX + panelW / 2;
+        wheelCenterY = panelY + panelH / 2;
+        int span = Math.min(panelW, panelH);
+        wheelRadius = Math.min(WHEEL_MAX_RADIUS, Math.max(8, span / 5));
+        int limit = Math.max(0, span / 2 - 4);
+        if (wheelRadius > limit) {
+            wheelRadius = limit;
+        }
+    }
+
     private void layoutOptionWidget(int i, int x, int y, int w) {
         if (w < 48) {
             optWidgetX[i] = x + Math.max(0, w - 1);
@@ -1476,6 +2011,22 @@ public class OjbsScreen extends axu {
             if (inRect(mouseX, mouseY, contentX, settingRowY(i), contentW, 26)) {
                 hoverSetting = i;
             }
+        }
+        emoteHover = -1;
+        hoverPlay = false;
+        hoverPrevPage = false;
+        hoverNextPage = false;
+        if (selectedTab == TAB_EMOTES) {
+            for (int slot = 0; slot < emoteCellIndex.length; slot++) {
+                int index = emoteCellIndex[slot];
+                if (index >= 0 && inRect(mouseX, mouseY, emoteCellX[slot], emoteCellY[slot],
+                        emoteCellW, emoteCellH)) {
+                    emoteHover = index;
+                }
+            }
+            hoverPlay = inRect(mouseX, mouseY, emotePlayX, emotePlayY, emotePlayW, emotePlayH);
+            hoverPrevPage = inRect(mouseX, mouseY, emotePrevX, emotePrevY, emotePrevW, emotePrevH);
+            hoverNextPage = inRect(mouseX, mouseY, emoteNextX, emoteNextY, emoteNextW, emoteNextH);
         }
     }
 
@@ -1682,6 +2233,30 @@ public class OjbsScreen extends axu {
         }
         optCursor = 0;
         optScroll = 0;
+    }
+
+    /** Reparses the pushed emote table once per revision; bounded and null-safe. */
+    private void syncEmotes() {
+        int revision = getEmoteRevision();
+        if (revision == parsedEmoteRevision) {
+            return;
+        }
+        parsedEmoteRevision = revision;
+        String[] table = getEmoteTable();
+        emoteCount = Math.min(table.length, MAX_EMOTES);
+        for (int i = 0; i < emoteCount; i++) {
+            String row = table[i] == null ? "" : table[i];
+            String[] f = row.split("\\|", -1);
+            emoteNames[i] = field(f, 0, "Emote " + (i + 1));
+            emoteIds[i] = field(f, 1, String.valueOf(i + 1));
+            emoteDurations[i] = field(f, 2, "-");
+        }
+        for (int i = emoteCount; i < MAX_EMOTES; i++) {
+            emoteNames[i] = null;
+            emoteIds[i] = null;
+            emoteDurations[i] = null;
+        }
+        emoteClamp();
     }
 
     private void normalizeOption(int i) {
@@ -2015,6 +2590,87 @@ public class OjbsScreen extends axu {
         }
     }
 
+    // ---- Emotes --------------------------------------------------------------------------
+
+    /** Records the selected emote into the shared edit ring as {@code emote|play|id}. */
+    private void playSelectedEmote() {
+        if (emoteSelected < 0 || emoteSelected >= emoteCount) {
+            return;
+        }
+        String id = emoteIds[emoteSelected];
+        if (id == null || id.length() == 0) {
+            return;
+        }
+        OjbsHelper.addModEdit("emote", "play", id);
+    }
+
+    private void moveEmoteSelection(int delta) {
+        if (emoteCount <= 0) {
+            return;
+        }
+        emoteSelected = clampInt(emoteSelected + delta, 0, emoteCount - 1);
+        emoteEnsureVisible();
+    }
+
+    private void emotePageStep(int direction) {
+        int rows = Math.max(1, emoteVisibleRows);
+        emoteFirstRow = clampInt(emoteFirstRow + direction * rows, 0, emoteMaxFirstRow());
+        emoteSelected = clampInt(emoteFirstRow * EMOTE_COLS, 0, Math.max(0, emoteCount - 1));
+        emoteEnsureVisible();
+    }
+
+    private void emoteEnsureVisible() {
+        if (emoteCount <= 0) {
+            emoteSelected = 0;
+            emoteFirstRow = 0;
+            return;
+        }
+        int rows = Math.max(1, emoteVisibleRows);
+        int row = emoteSelected / EMOTE_COLS;
+        if (row < emoteFirstRow) {
+            emoteFirstRow = row;
+        } else if (row >= emoteFirstRow + rows) {
+            emoteFirstRow = row - rows + 1;
+        }
+        emoteClamp();
+    }
+
+    private void emoteClamp() {
+        if (emoteCount <= 0) {
+            emoteSelected = 0;
+            emoteFirstRow = 0;
+            return;
+        }
+        emoteSelected = clampInt(emoteSelected, 0, emoteCount - 1);
+        emoteFirstRow = clampInt(emoteFirstRow, 0, emoteMaxFirstRow());
+    }
+
+    private int emoteRowCount() {
+        return (emoteCount + EMOTE_COLS - 1) / EMOTE_COLS;
+    }
+
+    private int emoteMaxFirstRow() {
+        return Math.max(0, emoteRowCount() - Math.max(1, emoteVisibleRows));
+    }
+
+    private int emotePage() {
+        return emoteFirstRow / Math.max(1, emoteVisibleRows);
+    }
+
+    private int emotePageCount() {
+        int rows = Math.max(1, emoteVisibleRows);
+        return Math.max(1, (emoteRowCount() + rows - 1) / rows);
+    }
+
+    private int emoteSlotFor(int index) {
+        for (int slot = 0; slot < emoteCellIndex.length; slot++) {
+            if (emoteCellIndex[slot] == index) {
+                return slot;
+            }
+        }
+        return -1;
+    }
+
     // ======================================================================================
     // Input: keyboard
     // ======================================================================================
@@ -2037,6 +2693,7 @@ public class OjbsScreen extends axu {
         layoutRail();
         layoutLists();
         layoutOptions();
+        layoutEmotes();
 
         if (capturingKey) {
             if (keyCode == KEY_ESCAPE) {
@@ -2073,6 +2730,9 @@ public class OjbsScreen extends axu {
             case TAB_MODS:
             case TAB_HUD:
                 keyMods(typedChar, keyCode);
+                break;
+            case TAB_EMOTES:
+                keyEmotes(keyCode);
                 break;
             case TAB_SETTINGS:
                 keySettings(keyCode);
@@ -2153,6 +2813,33 @@ public class OjbsScreen extends axu {
         }
     }
 
+    private void keyEmotes(int keyCode) {
+        if (emoteCount <= 0) {
+            return;
+        }
+        if (keyCode == KEY_LEFT) {
+            moveEmoteSelection(-1);
+        } else if (keyCode == KEY_RIGHT) {
+            moveEmoteSelection(1);
+        } else if (keyCode == KEY_UP) {
+            moveEmoteSelection(-EMOTE_COLS);
+        } else if (keyCode == KEY_DOWN) {
+            moveEmoteSelection(EMOTE_COLS);
+        } else if (keyCode == KEY_PAGE_UP) {
+            emotePageStep(-1);
+        } else if (keyCode == KEY_PAGE_DOWN) {
+            emotePageStep(1);
+        } else if (keyCode == KEY_HOME) {
+            emoteSelected = 0;
+            emoteEnsureVisible();
+        } else if (keyCode == KEY_END) {
+            emoteSelected = emoteCount - 1;
+            emoteEnsureVisible();
+        } else if (keyCode == KEY_ENTER || keyCode == KEY_SPACE) {
+            playSelectedEmote();
+        }
+    }
+
     private void cycleFocus(int direction) {
         int count = areaCount();
         if (count <= 0) {
@@ -2195,6 +2882,7 @@ public class OjbsScreen extends axu {
         if (this.q != null) {
             layoutRail();
             layoutLists();
+            layoutEmotes();
         }
     }
 
@@ -2252,6 +2940,7 @@ public class OjbsScreen extends axu {
         layoutRail();
         layoutLists();
         layoutOptions();
+        layoutEmotes();
 
         if (capturingKey) {
             if (mouseButton == 0) {
@@ -2278,6 +2967,9 @@ public class OjbsScreen extends axu {
             case TAB_MODS:
             case TAB_HUD:
                 mouseMods(mouseX, mouseY, mouseButton);
+                break;
+            case TAB_EMOTES:
+                mouseEmotes(mouseX, mouseY);
                 break;
             case TAB_SETTINGS:
                 mouseSettings(mouseX, mouseY);
@@ -2392,6 +3084,31 @@ public class OjbsScreen extends axu {
         }
     }
 
+    private void mouseEmotes(int mouseX, int mouseY) {
+        focusArea = 1;
+        for (int slot = 0; slot < emoteCellIndex.length; slot++) {
+            int index = emoteCellIndex[slot];
+            if (index < 0) {
+                continue;
+            }
+            if (inRect(mouseX, mouseY, emoteCellX[slot], emoteCellY[slot], emoteCellW, emoteCellH)) {
+                emoteSelected = index;
+                return;
+            }
+        }
+        if (inRect(mouseX, mouseY, emotePlayX, emotePlayY, emotePlayW, emotePlayH)) {
+            playSelectedEmote();
+            return;
+        }
+        if (inRect(mouseX, mouseY, emotePrevX, emotePrevY, emotePrevW, emotePrevH)) {
+            emotePageStep(-1);
+            return;
+        }
+        if (inRect(mouseX, mouseY, emoteNextX, emoteNextY, emoteNextW, emoteNextH)) {
+            emotePageStep(1);
+        }
+    }
+
     @Override
     protected void b(int mouseX, int mouseY, int mouseButton) {
         try {
@@ -2431,9 +3148,11 @@ public class OjbsScreen extends axu {
             syncMods();
             ensureView();
             syncOptions();
+            syncEmotes();
             layoutRail();
             layoutLists();
             layoutOptions();
+            layoutEmotes();
 
             int mouseX = Mouse.getEventX() * this.l / Math.max(1, this.j.d);
             int mouseY = this.m - Mouse.getEventY() * this.m / Math.max(1, this.j.e) - 1;
@@ -2453,6 +3172,12 @@ public class OjbsScreen extends axu {
                     optScroll = clampInt(optScroll + step, 0,
                             Math.max(0, optCount - optVisibleRows));
                 }
+            }
+            if (selectedTab == TAB_EMOTES && !wheelActive && emoteGridTop >= 0
+                    && inRect(mouseX, mouseY, contentX, emoteGridTop, contentW,
+                            Math.max(0, emoteGridBottom - emoteGridTop))) {
+                emoteFirstRow = clampInt(emoteFirstRow + (wheel > 0 ? -1 : 1), 0,
+                        emoteMaxFirstRow());
             }
             consecutiveErrors = 0;
         } catch (Throwable t) {
