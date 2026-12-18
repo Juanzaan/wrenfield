@@ -218,11 +218,8 @@ impl ApolloModules {
                 }
             },
             // Waypoints are tracked by `ApolloWaypoints`; the rest is not client module state.
-            ApolloAnyMessage::Waypoint(_)
-            | ApolloAnyMessage::Cosmetic(_)
-            | ApolloAnyMessage::PlayerWorld(_)
-            | ApolloAnyMessage::PlayerHandshake(_)
-            | ApolloAnyMessage::Unsupported(_) => false,
+            // Waypoints and every family without retained module state here.
+            _ => false,
         }
     }
 

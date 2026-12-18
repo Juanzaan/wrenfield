@@ -26,11 +26,11 @@
 //! waypoint-only surface the agent uses today and keep their original behavior (non-waypoint
 //! types still come back as [`ApolloMessage::Unsupported`] there).
 //!
-//! The newer module families (hologram, marker, nametag, glow, limb, entity, modsetting,
-//! chat, stopwatch, pingmarker, serverlink, inventory, button, nickhider, richpresence,
-//! transfer) dispatch through [`decode_any_module`] / [`encode_any_module`] /
-//! [`ApolloModuleMessage`]. That surface is separate because [`ApolloAnyMessage`] is matched
-//! exhaustively outside this crate.
+//! The remaining vendored families (hologram, marker, nametag, glow, limb, entity,
+//! modsetting, chat, stopwatch, pingmarker, serverlink, inventory, button, nickhider,
+//! richpresence, transfer, coloredfire, heightlimit, paynow, tebex, tntcountdown,
+//! totemcounter, vignette, evnt and packetenrichment) decode through the same
+//! [`decode_any_ext`] dispatch into their own [`ApolloAnyMessage`] variants.
 //!
 //! The protobuf wire subset covers varint, fixed32/float, fixed64/double, length-delimited
 //! bytes/string/message, zigzag `sint32`, packed repeated scalars/enums, protobuf map entries,
@@ -58,6 +58,7 @@ pub mod configurable;
 pub mod cooldown;
 pub mod cosmetic;
 pub mod entity;
+pub mod evnt;
 pub mod event_bus;
 pub mod glow;
 pub mod heightlimit;
@@ -70,6 +71,7 @@ pub mod modsetting;
 pub mod nametag;
 pub mod nickhider;
 pub mod notification;
+pub mod packetenrichment;
 pub mod paynow;
 pub mod pingmarker;
 pub mod player;
@@ -160,6 +162,29 @@ pub use entity::{
     encode_reset_fliped_entity, encode_reset_rainbow_sheep, EntityMessage, FlipEntity,
     OverrideRainbowSheep, ResetFlipedEntity, ResetRainbowSheep, FLIP_ENTITY_TYPE,
     OVERRIDE_RAINBOW_SHEEP_TYPE, RESET_FLIPED_ENTITY_TYPE, RESET_RAINBOW_SHEEP_TYPE,
+};
+pub use evnt::{
+    decode_character_ability, decode_close_gui, decode_event_game_overview,
+    decode_event_overview, decode_event_player, decode_event_player_status,
+    decode_event_status_overview, decode_event_team_status, decode_open_gui,
+    decode_override_character, decode_override_character_ability, decode_override_character_cosmetic,
+    decode_override_character_suit_resources, decode_override_cosmetic_resources,
+    decode_override_heart_texture, decode_update_cosmetics, encode_character_ability,
+    encode_close_gui, encode_event_game_overview, encode_event_overview, encode_event_player,
+    encode_event_player_status, encode_event_status_overview, encode_event_team_status,
+    encode_open_gui, encode_override_character, encode_override_character_ability,
+    encode_override_character_cosmetic, encode_override_character_suit_resources,
+    encode_override_cosmetic_resources, encode_override_heart_texture, encode_update_cosmetics,
+    CharacterAbility, CharacterType, CloseGui, EventGameOverview, EventOverview, EventPlayer,
+    EventPlayerStatus, EventStatusOverview, EventTeamStatus, EvntMessage, GuiType, OpenGui,
+    OverrideCharacter, OverrideCharacterAbility, OverrideCharacterCosmetic,
+    OverrideCharacterSuitResources, OverrideCosmeticResources, OverrideHeartTexture,
+    UpdateCosmetics, CHARACTER_ABILITY_TYPE, CLOSE_GUI_TYPE, EVENT_GAME_OVERVIEW_TYPE,
+    EVENT_OVERVIEW_TYPE, EVENT_PLAYER_STATUS_TYPE, EVENT_PLAYER_TYPE, EVENT_STATUS_OVERVIEW_TYPE,
+    EVENT_TEAM_STATUS_TYPE, OPEN_GUI_TYPE, OVERRIDE_CHARACTER_ABILITY_TYPE,
+    OVERRIDE_CHARACTER_COSMETIC_TYPE, OVERRIDE_CHARACTER_SUIT_RESOURCES_TYPE,
+    OVERRIDE_CHARACTER_TYPE, OVERRIDE_COSMETIC_RESOURCES_TYPE, OVERRIDE_HEART_TEXTURE_TYPE,
+    RESET_HEART_TEXTURE_TYPE, UPDATE_COSMETICS_TYPE,
 };
 pub use glow::{
     decode_override_glow_effect, decode_reset_glow_effect, encode_override_glow_effect,
@@ -289,6 +314,21 @@ pub use heightlimit::{
     decode_override_height_limit, decode_remove_height_limit, encode_override_height_limit,
     encode_remove_height_limit, HeightLimitMessage, OverrideHeightLimit, RemoveHeightLimit,
     OVERRIDE_HEIGHT_LIMIT_TYPE, REMOVE_HEIGHT_LIMIT_TYPE, RESET_HEIGHT_LIMITS_TYPE,
+};
+pub use packetenrichment::{
+    decode_block_hit, decode_entity_hit, decode_packet_info, decode_player_attack,
+    decode_player_chat_close, decode_player_chat_open, decode_player_info,
+    decode_player_inventory_close, decode_player_inventory_open, decode_player_use_item,
+    decode_player_use_item_bucket, decode_ray_trace_result, encode_block_hit, encode_entity_hit,
+    encode_packet_info, encode_player_attack, encode_player_chat_close, encode_player_chat_open,
+    encode_player_info, encode_player_inventory_close, encode_player_inventory_open,
+    encode_player_use_item, encode_player_use_item_bucket, encode_ray_trace_result, BlockHit,
+    EntityHit, PacketEnrichmentMessage, PacketInfo, PlayerAttack, PlayerChatClose,
+    PlayerChatOpen, PlayerInfo, PlayerInventoryClose, PlayerInventoryOpen, PlayerUseItem,
+    PlayerUseItemBucket, RayTraceHit, RayTraceResult, BLOCK_HIT_TYPE, ENTITY_HIT_TYPE, MISS_TYPE,
+    PACKET_INFO_TYPE, PLAYER_ATTACK_TYPE, PLAYER_CHAT_CLOSE_TYPE, PLAYER_CHAT_OPEN_TYPE,
+    PLAYER_INFO_TYPE, PLAYER_INVENTORY_CLOSE_TYPE, PLAYER_INVENTORY_OPEN_TYPE,
+    PLAYER_USE_ITEM_BUCKET_TYPE, PLAYER_USE_ITEM_TYPE, RAY_TRACE_RESULT_TYPE,
 };
 pub use paynow::{
     decode_open_pay_now_embedded_checkout, encode_open_pay_now_embedded_checkout,
@@ -859,6 +899,31 @@ pub enum ApolloAnyMessage {
     Cosmetic(CosmeticMessage),
     PlayerWorld(UpdatePlayerWorld),
     PlayerHandshake(PlayerHandshake),
+    Hologram(hologram::HologramMessage),
+    Marker(marker::MarkerMessage),
+    Nametag(nametag::NametagMessage),
+    Glow(glow::GlowMessage),
+    Limb(limb::LimbMessage),
+    Entity(entity::EntityMessage),
+    ModSetting(modsetting::ModSettingMessage),
+    Chat(chat::ChatMessage),
+    Stopwatch(stopwatch::StopwatchMessage),
+    PingMarker(pingmarker::PingMarkerMessage),
+    ServerLink(serverlink::ServerLinkMessage),
+    Inventory(inventory::InventoryMessage),
+    Button(button::ButtonMessage),
+    NickHider(nickhider::NickHiderMessage),
+    RichPresence(richpresence::RichPresenceMessage),
+    Transfer(transfer::TransferMessage),
+    ColoredFire(coloredfire::ColoredFireMessage),
+    HeightLimit(heightlimit::HeightLimitMessage),
+    PayNow(paynow::PayNowMessage),
+    Tebex(tebex::TebexMessage),
+    TntCountdown(tntcountdown::TntCountdownMessage),
+    TotemCounter(totemcounter::TotemCounterMessage),
+    Vignette(vignette::VignetteMessage),
+    Evnt(evnt::EvntMessage),
+    PacketEnrichment(packetenrichment::PacketEnrichmentMessage),
     /// A valid `Any` carrying a message type this build does not handle.
     Unsupported(String),
 }
@@ -879,6 +944,31 @@ impl ApolloAnyMessage {
             Self::Cosmetic(message) => cosmetic::type_name(message),
             Self::PlayerWorld(_) => player::UPDATE_PLAYER_WORLD_TYPE,
             Self::PlayerHandshake(_) => player::PLAYER_HANDSHAKE_TYPE,
+            Self::Hologram(message) => hologram::type_name(message),
+            Self::Marker(message) => marker::type_name(message),
+            Self::Nametag(message) => nametag::type_name(message),
+            Self::Glow(message) => glow::type_name(message),
+            Self::Limb(message) => limb::type_name(message),
+            Self::Entity(message) => entity::type_name(message),
+            Self::ModSetting(message) => modsetting::type_name(message),
+            Self::Chat(message) => chat::type_name(message),
+            Self::Stopwatch(message) => stopwatch::type_name(message),
+            Self::PingMarker(message) => pingmarker::type_name(message),
+            Self::ServerLink(message) => serverlink::type_name(message),
+            Self::Inventory(message) => inventory::type_name(message),
+            Self::Button(message) => button::type_name(message),
+            Self::NickHider(message) => nickhider::type_name(message),
+            Self::RichPresence(message) => richpresence::type_name(message),
+            Self::Transfer(message) => transfer::type_name(message),
+            Self::ColoredFire(message) => coloredfire::type_name(message),
+            Self::HeightLimit(message) => heightlimit::type_name(message),
+            Self::PayNow(message) => paynow::type_name(message),
+            Self::Tebex(message) => tebex::type_name(message),
+            Self::TntCountdown(message) => tntcountdown::type_name(message),
+            Self::TotemCounter(message) => totemcounter::type_name(message),
+            Self::Vignette(message) => vignette::type_name(message),
+            Self::Evnt(message) => evnt::type_name(message),
+            Self::PacketEnrichment(message) => packetenrichment::type_name(message),
             Self::Unsupported(name) => name,
         }
     }
@@ -916,6 +1006,31 @@ impl ApolloAnyMessage {
                     message.embedded_checkout_support
                 )
             }
+            Self::Hologram(message) => hologram::summary(message),
+            Self::Marker(message) => marker::summary(message),
+            Self::Nametag(message) => nametag::summary(message),
+            Self::Glow(message) => glow::summary(message),
+            Self::Limb(message) => limb::summary(message),
+            Self::Entity(message) => entity::summary(message),
+            Self::ModSetting(message) => modsetting::summary(message),
+            Self::Chat(message) => chat::summary(message),
+            Self::Stopwatch(message) => stopwatch::summary(message),
+            Self::PingMarker(message) => pingmarker::summary(message),
+            Self::ServerLink(message) => serverlink::summary(message),
+            Self::Inventory(message) => inventory::summary(message),
+            Self::Button(message) => button::summary(message),
+            Self::NickHider(message) => nickhider::summary(message),
+            Self::RichPresence(message) => richpresence::summary(message),
+            Self::Transfer(message) => transfer::summary(message),
+            Self::ColoredFire(message) => coloredfire::summary(message),
+            Self::HeightLimit(message) => heightlimit::summary(message),
+            Self::PayNow(message) => paynow::summary(message),
+            Self::Tebex(message) => tebex::summary(message),
+            Self::TntCountdown(message) => tntcountdown::summary(message),
+            Self::TotemCounter(message) => totemcounter::summary(message),
+            Self::Vignette(message) => vignette::summary(message),
+            Self::Evnt(message) => evnt::summary(message),
+            Self::PacketEnrichment(message) => packetenrichment::summary(message),
             Self::Unsupported(name) => format!("unsupported type={name}"),
         }
     }
@@ -966,6 +1081,81 @@ pub fn decode_any_ext(payload: &[u8]) -> Result<ApolloAnyMessage, ApolloError> {
     }
     if let Some(message) = cosmetic::decode_body(name, value)? {
         return Ok(ApolloAnyMessage::Cosmetic(message));
+    }
+    if let Some(message) = hologram::decode_body(name, value)? {
+        return Ok(ApolloAnyMessage::Hologram(message));
+    }
+    if let Some(message) = marker::decode_body(name, value)? {
+        return Ok(ApolloAnyMessage::Marker(message));
+    }
+    if let Some(message) = nametag::decode_body(name, value)? {
+        return Ok(ApolloAnyMessage::Nametag(message));
+    }
+    if let Some(message) = glow::decode_body(name, value)? {
+        return Ok(ApolloAnyMessage::Glow(message));
+    }
+    if let Some(message) = limb::decode_body(name, value)? {
+        return Ok(ApolloAnyMessage::Limb(message));
+    }
+    if let Some(message) = entity::decode_body(name, value)? {
+        return Ok(ApolloAnyMessage::Entity(message));
+    }
+    if let Some(message) = modsetting::decode_body(name, value)? {
+        return Ok(ApolloAnyMessage::ModSetting(message));
+    }
+    if let Some(message) = chat::decode_body(name, value)? {
+        return Ok(ApolloAnyMessage::Chat(message));
+    }
+    if let Some(message) = stopwatch::decode_body(name, value)? {
+        return Ok(ApolloAnyMessage::Stopwatch(message));
+    }
+    if let Some(message) = pingmarker::decode_body(name, value)? {
+        return Ok(ApolloAnyMessage::PingMarker(message));
+    }
+    if let Some(message) = serverlink::decode_body(name, value)? {
+        return Ok(ApolloAnyMessage::ServerLink(message));
+    }
+    if let Some(message) = inventory::decode_body(name, value)? {
+        return Ok(ApolloAnyMessage::Inventory(message));
+    }
+    if let Some(message) = button::decode_body(name, value)? {
+        return Ok(ApolloAnyMessage::Button(message));
+    }
+    if let Some(message) = nickhider::decode_body(name, value)? {
+        return Ok(ApolloAnyMessage::NickHider(message));
+    }
+    if let Some(message) = richpresence::decode_body(name, value)? {
+        return Ok(ApolloAnyMessage::RichPresence(message));
+    }
+    if let Some(message) = transfer::decode_body(name, value)? {
+        return Ok(ApolloAnyMessage::Transfer(message));
+    }
+    if let Some(message) = coloredfire::decode_body(name, value)? {
+        return Ok(ApolloAnyMessage::ColoredFire(message));
+    }
+    if let Some(message) = heightlimit::decode_body(name, value)? {
+        return Ok(ApolloAnyMessage::HeightLimit(message));
+    }
+    if let Some(message) = paynow::decode_body(name, value)? {
+        return Ok(ApolloAnyMessage::PayNow(message));
+    }
+    if let Some(message) = tebex::decode_body(name, value)? {
+        return Ok(ApolloAnyMessage::Tebex(message));
+    }
+    if let Some(message) = tntcountdown::decode_body(name, value)? {
+        return Ok(ApolloAnyMessage::TntCountdown(message));
+    }
+    if let Some(message) = totemcounter::decode_body(name, value)? {
+        return Ok(ApolloAnyMessage::TotemCounter(message));
+    }
+    if let Some(message) = vignette::decode_body(name, value)? {
+        return Ok(ApolloAnyMessage::Vignette(message));
+    }
+    if let Some(message) = evnt::decode_body(name, value)? {
+        return Ok(ApolloAnyMessage::Evnt(message));
+    }
+    if let Some(message) = packetenrichment::decode_body(name, value)? {
+        return Ok(ApolloAnyMessage::PacketEnrichment(message));
     }
     match name {
         player::UPDATE_PLAYER_WORLD_TYPE => Ok(ApolloAnyMessage::PlayerWorld(
@@ -1168,18 +1358,113 @@ pub fn encode_any_ext(message: &ApolloAnyMessage) -> Option<Vec<u8>> {
             player::PLAYER_HANDSHAKE_TYPE,
             &player::encode_player_handshake(message),
         )),
+        ApolloAnyMessage::Hologram(message) => {
+            let (name, body) = hologram::encode_body(message);
+            Some(encode_any_envelope(name, &body))
+        }
+        ApolloAnyMessage::Marker(message) => {
+            let (name, body) = marker::encode_body(message);
+            Some(encode_any_envelope(name, &body))
+        }
+        ApolloAnyMessage::Nametag(message) => {
+            let (name, body) = nametag::encode_body(message);
+            Some(encode_any_envelope(name, &body))
+        }
+        ApolloAnyMessage::Glow(message) => {
+            let (name, body) = glow::encode_body(message);
+            Some(encode_any_envelope(name, &body))
+        }
+        ApolloAnyMessage::Limb(message) => {
+            let (name, body) = limb::encode_body(message);
+            Some(encode_any_envelope(name, &body))
+        }
+        ApolloAnyMessage::Entity(message) => {
+            let (name, body) = entity::encode_body(message);
+            Some(encode_any_envelope(name, &body))
+        }
+        ApolloAnyMessage::ModSetting(message) => {
+            let (name, body) = modsetting::encode_body(message);
+            Some(encode_any_envelope(name, &body))
+        }
+        ApolloAnyMessage::Chat(message) => {
+            let (name, body) = chat::encode_body(message);
+            Some(encode_any_envelope(name, &body))
+        }
+        ApolloAnyMessage::Stopwatch(message) => {
+            let (name, body) = stopwatch::encode_body(message);
+            Some(encode_any_envelope(name, &body))
+        }
+        ApolloAnyMessage::PingMarker(message) => {
+            let (name, body) = pingmarker::encode_body(message);
+            Some(encode_any_envelope(name, &body))
+        }
+        ApolloAnyMessage::ServerLink(message) => {
+            let (name, body) = serverlink::encode_body(message);
+            Some(encode_any_envelope(name, &body))
+        }
+        ApolloAnyMessage::Inventory(message) => {
+            let (name, body) = inventory::encode_body(message);
+            Some(encode_any_envelope(name, &body))
+        }
+        ApolloAnyMessage::Button(message) => {
+            let (name, body) = button::encode_body(message);
+            Some(encode_any_envelope(name, &body))
+        }
+        ApolloAnyMessage::NickHider(message) => {
+            let (name, body) = nickhider::encode_body(message);
+            Some(encode_any_envelope(name, &body))
+        }
+        ApolloAnyMessage::RichPresence(message) => {
+            let (name, body) = richpresence::encode_body(message);
+            Some(encode_any_envelope(name, &body))
+        }
+        ApolloAnyMessage::Transfer(message) => {
+            let (name, body) = transfer::encode_body(message);
+            Some(encode_any_envelope(name, &body))
+        }
+        ApolloAnyMessage::ColoredFire(message) => {
+            let (name, body) = coloredfire::encode_body(message);
+            Some(encode_any_envelope(name, &body))
+        }
+        ApolloAnyMessage::HeightLimit(message) => {
+            let (name, body) = heightlimit::encode_body(message);
+            Some(encode_any_envelope(name, &body))
+        }
+        ApolloAnyMessage::PayNow(message) => {
+            let (name, body) = paynow::encode_body(message);
+            Some(encode_any_envelope(name, &body))
+        }
+        ApolloAnyMessage::Tebex(message) => {
+            let (name, body) = tebex::encode_body(message);
+            Some(encode_any_envelope(name, &body))
+        }
+        ApolloAnyMessage::TntCountdown(message) => {
+            let (name, body) = tntcountdown::encode_body(message);
+            Some(encode_any_envelope(name, &body))
+        }
+        ApolloAnyMessage::TotemCounter(message) => {
+            let (name, body) = totemcounter::encode_body(message);
+            Some(encode_any_envelope(name, &body))
+        }
+        ApolloAnyMessage::Vignette(message) => {
+            let (name, body) = vignette::encode_body(message);
+            Some(encode_any_envelope(name, &body))
+        }
+        ApolloAnyMessage::Evnt(message) => {
+            let (name, body) = evnt::encode_body(message);
+            Some(encode_any_envelope(name, &body))
+        }
+        ApolloAnyMessage::PacketEnrichment(message) => {
+            let (name, body) = packetenrichment::encode_body(message);
+            Some(encode_any_envelope(name, &body))
+        }
         ApolloAnyMessage::Unsupported(_) => None,
     }
 }
 
-/// Every message from the module codecs added on top of [`ApolloAnyMessage`]: holograms,
-/// markers, nametags, glow, limb hiding, entity overrides, mod settings, chat, stopwatches,
-/// ping markers, server links, inventory buttons, the button primitives, nick hider, rich
-/// presence and transfers.
-///
-/// [`ApolloAnyMessage`] stays a closed enum owned by this crate, and `ojbs-apollo-mock`
-/// matches it exhaustively, so the new families dispatch through this separate surface
-/// (`decode_any_module` / `encode_any_module`) instead of growing that enum.
+/// Serde-friendly aggregate of the module families, kept for the `apollo:json` module
+/// channel (`ojbs-apollo-mock` deserializes this type). The binary `lunar:apollo` channel
+/// uses [`ApolloAnyMessage`] / [`decode_any_ext`] instead.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ApolloModuleMessage {
@@ -1270,134 +1555,95 @@ impl ApolloModuleMessage {
             Self::Unsupported(name) => format!("unsupported type={name}"),
         }
     }
-
-    /// Decode one module message body by its full protobuf name; `None` for unknown names.
-    pub fn decode_body(name: &str, body: &[u8]) -> Result<Option<Self>, ApolloError> {
-        if let Some(message) = hologram::decode_body(name, body)? {
-            return Ok(Some(Self::Hologram(message)));
-        }
-        if let Some(message) = marker::decode_body(name, body)? {
-            return Ok(Some(Self::Marker(message)));
-        }
-        if let Some(message) = nametag::decode_body(name, body)? {
-            return Ok(Some(Self::Nametag(message)));
-        }
-        if let Some(message) = glow::decode_body(name, body)? {
-            return Ok(Some(Self::Glow(message)));
-        }
-        if let Some(message) = limb::decode_body(name, body)? {
-            return Ok(Some(Self::Limb(message)));
-        }
-        if let Some(message) = entity::decode_body(name, body)? {
-            return Ok(Some(Self::Entity(message)));
-        }
-        if let Some(message) = modsetting::decode_body(name, body)? {
-            return Ok(Some(Self::ModSetting(message)));
-        }
-        if let Some(message) = chat::decode_body(name, body)? {
-            return Ok(Some(Self::Chat(message)));
-        }
-        if let Some(message) = stopwatch::decode_body(name, body)? {
-            return Ok(Some(Self::Stopwatch(message)));
-        }
-        if let Some(message) = pingmarker::decode_body(name, body)? {
-            return Ok(Some(Self::PingMarker(message)));
-        }
-        if let Some(message) = serverlink::decode_body(name, body)? {
-            return Ok(Some(Self::ServerLink(message)));
-        }
-        if let Some(message) = inventory::decode_body(name, body)? {
-            return Ok(Some(Self::Inventory(message)));
-        }
-        if let Some(message) = button::decode_body(name, body)? {
-            return Ok(Some(Self::Button(message)));
-        }
-        if let Some(message) = nickhider::decode_body(name, body)? {
-            return Ok(Some(Self::NickHider(message)));
-        }
-        if let Some(message) = richpresence::decode_body(name, body)? {
-            return Ok(Some(Self::RichPresence(message)));
-        }
-        if let Some(message) = transfer::decode_body(name, body)? {
-            return Ok(Some(Self::Transfer(message)));
-        }
-        if let Some(message) = coloredfire::decode_body(name, body)? {
-            return Ok(Some(Self::ColoredFire(message)));
-        }
-        if let Some(message) = heightlimit::decode_body(name, body)? {
-            return Ok(Some(Self::HeightLimit(message)));
-        }
-        if let Some(message) = paynow::decode_body(name, body)? {
-            return Ok(Some(Self::PayNow(message)));
-        }
-        if let Some(message) = tebex::decode_body(name, body)? {
-            return Ok(Some(Self::Tebex(message)));
-        }
-        if let Some(message) = tntcountdown::decode_body(name, body)? {
-            return Ok(Some(Self::TntCountdown(message)));
-        }
-        if let Some(message) = totemcounter::decode_body(name, body)? {
-            return Ok(Some(Self::TotemCounter(message)));
-        }
-        if let Some(message) = vignette::decode_body(name, body)? {
-            return Ok(Some(Self::Vignette(message)));
-        }
-        Ok(None)
-    }
-
-    /// Encode back to `(full protobuf name, body)`.
-    pub fn encode_body(&self) -> (&str, Vec<u8>) {
-        match self {
-            Self::Hologram(message) => hologram::encode_body(message),
-            Self::Marker(message) => marker::encode_body(message),
-            Self::Nametag(message) => nametag::encode_body(message),
-            Self::Glow(message) => glow::encode_body(message),
-            Self::Limb(message) => limb::encode_body(message),
-            Self::Entity(message) => entity::encode_body(message),
-            Self::ModSetting(message) => modsetting::encode_body(message),
-            Self::Chat(message) => chat::encode_body(message),
-            Self::Stopwatch(message) => stopwatch::encode_body(message),
-            Self::PingMarker(message) => pingmarker::encode_body(message),
-            Self::ServerLink(message) => serverlink::encode_body(message),
-            Self::Inventory(message) => inventory::encode_body(message),
-            Self::Button(message) => button::encode_body(message),
-            Self::NickHider(message) => nickhider::encode_body(message),
-            Self::RichPresence(message) => richpresence::encode_body(message),
-            Self::Transfer(message) => transfer::encode_body(message),
-            Self::ColoredFire(message) => coloredfire::encode_body(message),
-            Self::HeightLimit(message) => heightlimit::encode_body(message),
-            Self::PayNow(message) => paynow::encode_body(message),
-            Self::Tebex(message) => tebex::encode_body(message),
-            Self::TntCountdown(message) => tntcountdown::encode_body(message),
-            Self::TotemCounter(message) => totemcounter::encode_body(message),
-            Self::Vignette(message) => vignette::encode_body(message),
-            Self::Unsupported(name) => (name.as_str(), Vec::new()),
-        }
-    }
 }
 
-/// Decode a plugin payload with the module surface: every message family covered by
-/// [`ApolloModuleMessage`], with unknown types kept as
-/// [`ApolloModuleMessage::Unsupported`].
+/// Decode a plugin payload into the serde-friendly module aggregate. Unknown types come
+/// back as [`ApolloModuleMessage::Unsupported`].
 pub fn decode_any_module(payload: &[u8]) -> Result<ApolloModuleMessage, ApolloError> {
     let (type_url, value) = parse_any_envelope(payload)?;
     let name = short_type_name(&type_url);
-    match ApolloModuleMessage::decode_body(name, value)? {
-        Some(message) => Ok(message),
-        None => Ok(ApolloModuleMessage::Unsupported(name.to_string())),
-    }
+    let message = if let Some(message) = hologram::decode_body(name, value)? {
+        ApolloModuleMessage::Hologram(message)
+    } else if let Some(message) = marker::decode_body(name, value)? {
+        ApolloModuleMessage::Marker(message)
+    } else if let Some(message) = nametag::decode_body(name, value)? {
+        ApolloModuleMessage::Nametag(message)
+    } else if let Some(message) = glow::decode_body(name, value)? {
+        ApolloModuleMessage::Glow(message)
+    } else if let Some(message) = limb::decode_body(name, value)? {
+        ApolloModuleMessage::Limb(message)
+    } else if let Some(message) = entity::decode_body(name, value)? {
+        ApolloModuleMessage::Entity(message)
+    } else if let Some(message) = modsetting::decode_body(name, value)? {
+        ApolloModuleMessage::ModSetting(message)
+    } else if let Some(message) = chat::decode_body(name, value)? {
+        ApolloModuleMessage::Chat(message)
+    } else if let Some(message) = stopwatch::decode_body(name, value)? {
+        ApolloModuleMessage::Stopwatch(message)
+    } else if let Some(message) = pingmarker::decode_body(name, value)? {
+        ApolloModuleMessage::PingMarker(message)
+    } else if let Some(message) = serverlink::decode_body(name, value)? {
+        ApolloModuleMessage::ServerLink(message)
+    } else if let Some(message) = inventory::decode_body(name, value)? {
+        ApolloModuleMessage::Inventory(message)
+    } else if let Some(message) = button::decode_body(name, value)? {
+        ApolloModuleMessage::Button(message)
+    } else if let Some(message) = nickhider::decode_body(name, value)? {
+        ApolloModuleMessage::NickHider(message)
+    } else if let Some(message) = richpresence::decode_body(name, value)? {
+        ApolloModuleMessage::RichPresence(message)
+    } else if let Some(message) = transfer::decode_body(name, value)? {
+        ApolloModuleMessage::Transfer(message)
+    } else if let Some(message) = coloredfire::decode_body(name, value)? {
+        ApolloModuleMessage::ColoredFire(message)
+    } else if let Some(message) = heightlimit::decode_body(name, value)? {
+        ApolloModuleMessage::HeightLimit(message)
+    } else if let Some(message) = paynow::decode_body(name, value)? {
+        ApolloModuleMessage::PayNow(message)
+    } else if let Some(message) = tebex::decode_body(name, value)? {
+        ApolloModuleMessage::Tebex(message)
+    } else if let Some(message) = tntcountdown::decode_body(name, value)? {
+        ApolloModuleMessage::TntCountdown(message)
+    } else if let Some(message) = totemcounter::decode_body(name, value)? {
+        ApolloModuleMessage::TotemCounter(message)
+    } else if let Some(message) = vignette::decode_body(name, value)? {
+        ApolloModuleMessage::Vignette(message)
+    } else {
+        ApolloModuleMessage::Unsupported(name.to_string())
+    };
+    Ok(message)
 }
 
-/// Encode any [`ApolloModuleMessage`] as a `google.protobuf.Any` plugin payload.
-/// `None` for [`ApolloModuleMessage::Unsupported`] (the raw body is not retained).
+/// Encode an [`ApolloModuleMessage`] as a `google.protobuf.Any` plugin payload.
+/// `None` for [`ApolloModuleMessage::Unsupported`].
 pub fn encode_any_module(message: &ApolloModuleMessage) -> Option<Vec<u8>> {
-    match message {
-        ApolloModuleMessage::Unsupported(_) => None,
-        other => {
-            let (name, body) = other.encode_body();
-            Some(encode_any_envelope(name, &body))
-        }
-    }
+    let (name, body) = match message {
+        ApolloModuleMessage::Hologram(m) => hologram::encode_body(m),
+        ApolloModuleMessage::Marker(m) => marker::encode_body(m),
+        ApolloModuleMessage::Nametag(m) => nametag::encode_body(m),
+        ApolloModuleMessage::Glow(m) => glow::encode_body(m),
+        ApolloModuleMessage::Limb(m) => limb::encode_body(m),
+        ApolloModuleMessage::Entity(m) => entity::encode_body(m),
+        ApolloModuleMessage::ModSetting(m) => modsetting::encode_body(m),
+        ApolloModuleMessage::Chat(m) => chat::encode_body(m),
+        ApolloModuleMessage::Stopwatch(m) => stopwatch::encode_body(m),
+        ApolloModuleMessage::PingMarker(m) => pingmarker::encode_body(m),
+        ApolloModuleMessage::ServerLink(m) => serverlink::encode_body(m),
+        ApolloModuleMessage::Inventory(m) => inventory::encode_body(m),
+        ApolloModuleMessage::Button(m) => button::encode_body(m),
+        ApolloModuleMessage::NickHider(m) => nickhider::encode_body(m),
+        ApolloModuleMessage::RichPresence(m) => richpresence::encode_body(m),
+        ApolloModuleMessage::Transfer(m) => transfer::encode_body(m),
+        ApolloModuleMessage::ColoredFire(m) => coloredfire::encode_body(m),
+        ApolloModuleMessage::HeightLimit(m) => heightlimit::encode_body(m),
+        ApolloModuleMessage::PayNow(m) => paynow::encode_body(m),
+        ApolloModuleMessage::Tebex(m) => tebex::encode_body(m),
+        ApolloModuleMessage::TntCountdown(m) => tntcountdown::encode_body(m),
+        ApolloModuleMessage::TotemCounter(m) => totemcounter::encode_body(m),
+        ApolloModuleMessage::Vignette(m) => vignette::encode_body(m),
+        ApolloModuleMessage::Unsupported(_) => return None,
+    };
+    Some(encode_any_envelope(name, &body))
 }
 
 /// Live server-provided waypoints from Apollo, keyed by display name, in arrival order.
@@ -1822,35 +2068,79 @@ mod tests {
     }
 
     #[test]
-    fn module_dispatch_round_trips_and_keeps_unknown_types() {
-        let message = ApolloModuleMessage::Hologram(hologram::HologramMessage::Display(
-            DisplayHologram {
+    fn extended_dispatch_round_trips_every_module_family() {
+        let messages = [
+            ApolloAnyMessage::Hologram(hologram::HologramMessage::Display(DisplayHologram {
                 id: "holo".to_string(),
                 show_shadow: true,
                 adventure_json_lines: vec!["{\"text\":\"line\"}".to_string()],
                 ..Default::default()
-            },
-        ));
-        let bytes = encode_any_module(&message).expect("encodes");
-        assert_eq!(decode_any_module(&bytes).unwrap(), message);
-        assert_eq!(message.type_name(), DISPLAY_HOLOGRAM_TYPE);
-        assert!(message.summary().contains("holo"));
+            })),
+            ApolloAnyMessage::Marker(marker::MarkerMessage::Reset),
+            ApolloAnyMessage::Nametag(nametag::NametagMessage::ResetAll),
+            ApolloAnyMessage::Glow(glow::GlowMessage::ResetAll),
+            ApolloAnyMessage::Limb(limb::LimbMessage::HideBody(limb::HideBodyPart {
+                player_uuid: None,
+                body_parts: vec![limb::BodyPart::Head as i32],
+            })),
+            ApolloAnyMessage::Entity(entity::EntityMessage::Flip(entity::FlipEntity::default())),
+            ApolloAnyMessage::ModSetting(modsetting::ModSettingMessage::Mod(
+                modsetting::Mod {
+                    id: "sodium".to_string(),
+                    version: "1.0".to_string(),
+                },
+            )),
+            ApolloAnyMessage::Chat(chat::ChatMessage::ResetTabs),
+            ApolloAnyMessage::Stopwatch(stopwatch::StopwatchMessage::StartTimer(
+                stopwatch::StopwatchId {
+                    id: "t".to_string(),
+                },
+            )),
+            ApolloAnyMessage::PingMarker(pingmarker::PingMarkerMessage::Reset),
+            ApolloAnyMessage::ServerLink(serverlink::ServerLinkMessage::Reset),
+            ApolloAnyMessage::Inventory(inventory::InventoryMessage::Reset),
+            ApolloAnyMessage::Button(button::ButtonMessage::SelectChatTabAction(
+                button::SelectChatTabAction::default(),
+            )),
+            ApolloAnyMessage::NickHider(nickhider::NickHiderMessage::Reset),
+            ApolloAnyMessage::RichPresence(richpresence::RichPresenceMessage::Reset),
+            ApolloAnyMessage::Transfer(transfer::TransferMessage::TransferRequest(
+                transfer::TransferRequest::default(),
+            )),
+            ApolloAnyMessage::ColoredFire(coloredfire::ColoredFireMessage::ResetAll),
+            ApolloAnyMessage::HeightLimit(heightlimit::HeightLimitMessage::Reset),
+            ApolloAnyMessage::PayNow(paynow::PayNowMessage::Open(
+                paynow::OpenPayNowEmbeddedCheckout::default(),
+            )),
+            ApolloAnyMessage::Tebex(tebex::TebexMessage::Open(
+                tebex::OpenTebexEmbeddedCheckout::default(),
+            )),
+            ApolloAnyMessage::TntCountdown(tntcountdown::TntCountdownMessage::Set(
+                tntcountdown::SetTntCountdown::default(),
+            )),
+            ApolloAnyMessage::TotemCounter(totemcounter::TotemCounterMessage::ResetAll),
+            ApolloAnyMessage::Vignette(vignette::VignetteMessage::Reset),
+            ApolloAnyMessage::Evnt(evnt::EvntMessage::ResetHeartTexture),
+            ApolloAnyMessage::PacketEnrichment(packetenrichment::PacketEnrichmentMessage::Miss),
+        ];
+        assert_eq!(messages.len(), 25);
+        for message in messages {
+            let bytes = encode_any_ext(&message).expect("encodes");
+            let decoded = decode_any_ext(&bytes).unwrap();
+            assert_eq!(decoded, message);
+            assert_eq!(decoded.type_name(), message.type_name());
+            assert!(!decoded.summary().is_empty());
+            assert_eq!(encode_any_ext(&decoded).unwrap(), bytes);
+        }
 
         let unknown = encode_any_envelope("lunarclient.apollo.future.v1.NewMessage", &[]);
-        let decoded = decode_any_module(&unknown).unwrap();
+        let decoded = decode_any_ext(&unknown).unwrap();
         assert_eq!(
             decoded,
-            ApolloModuleMessage::Unsupported(
-                "lunarclient.apollo.future.v1.NewMessage".to_string()
-            )
+            ApolloAnyMessage::Unsupported("lunarclient.apollo.future.v1.NewMessage".to_string())
         );
-        assert!(encode_any_module(&decoded).is_none());
-        assert_eq!(decode_any_module(&[]), Err(ApolloError::MissingTypeUrl));
-        // The older surfaces keep reporting the new families as Unsupported.
-        assert_eq!(
-            decode_any_ext(&bytes).unwrap(),
-            ApolloAnyMessage::Unsupported(DISPLAY_HOLOGRAM_TYPE.to_string())
-        );
+        assert!(encode_any_ext(&decoded).is_none());
+        assert_eq!(decode_any_ext(&[]), Err(ApolloError::MissingTypeUrl));
     }
 
     #[test]

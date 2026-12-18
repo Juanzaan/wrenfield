@@ -190,12 +190,8 @@ impl ApolloEventBus {
             ApolloAnyMessage::Team(message) => self.apply_team(message),
             ApolloAnyMessage::StaffMod(message) => self.apply_staff_mod(message),
             ApolloAnyMessage::Configurable(message) => self.apply_configurable(message),
-            ApolloAnyMessage::Waypoint(_)
-            | ApolloAnyMessage::Title(_)
-            | ApolloAnyMessage::Cosmetic(_)
-            | ApolloAnyMessage::PlayerWorld(_)
-            | ApolloAnyMessage::PlayerHandshake(_)
-            | ApolloAnyMessage::Unsupported(_) => {}
+            // Every other family has no derived view here.
+            _ => {}
         }
     }
 

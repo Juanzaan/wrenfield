@@ -175,6 +175,108 @@ pub fn encode_cuboid2d(bounds: &Cuboid2D) -> Vec<u8> {
     out
 }
 
+/// `lunarclient.apollo.common.v1.Cuboid3D`: six `double` bounds.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Cuboid3D {
+    pub min_x: f64,
+    pub min_y: f64,
+    pub min_z: f64,
+    pub max_x: f64,
+    pub max_y: f64,
+    pub max_z: f64,
+}
+
+pub fn decode_cuboid3d(bytes: &[u8]) -> Result<Cuboid3D, ApolloError> {
+    guard_len(bytes)?;
+    let mut out = Cuboid3D::default();
+    let mut r = Reader::new(bytes);
+    while let Some((field, wire)) = r.tag()? {
+        match field {
+            1 => {
+                expect_wire(field, wire, 1)?;
+                out.min_x = r.double()?;
+            }
+            2 => {
+                expect_wire(field, wire, 1)?;
+                out.min_y = r.double()?;
+            }
+            3 => {
+                expect_wire(field, wire, 1)?;
+                out.min_z = r.double()?;
+            }
+            4 => {
+                expect_wire(field, wire, 1)?;
+                out.max_x = r.double()?;
+            }
+            5 => {
+                expect_wire(field, wire, 1)?;
+                out.max_y = r.double()?;
+            }
+            6 => {
+                expect_wire(field, wire, 1)?;
+                out.max_z = r.double()?;
+            }
+            _ => r.skip(wire)?,
+        }
+    }
+    Ok(out)
+}
+
+pub fn encode_cuboid3d(bounds: &Cuboid3D) -> Vec<u8> {
+    let mut out = Vec::new();
+    put_double(&mut out, 1, bounds.min_x);
+    put_double(&mut out, 2, bounds.min_y);
+    put_double(&mut out, 3, bounds.min_z);
+    put_double(&mut out, 4, bounds.max_x);
+    put_double(&mut out, 5, bounds.max_y);
+    put_double(&mut out, 6, bounds.max_z);
+    out
+}
+
+/// `lunarclient.apollo.common.v1.PlayerLocation`: a [`Location`] plus view angles.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct PlayerLocation {
+    pub location: Option<Location>,
+    pub yaw: f32,
+    pub pitch: f32,
+}
+
+pub fn decode_player_location(bytes: &[u8]) -> Result<PlayerLocation, ApolloError> {
+    guard_len(bytes)?;
+    let mut out = PlayerLocation::default();
+    let mut r = Reader::new(bytes);
+    while let Some((field, wire)) = r.tag()? {
+        match field {
+            1 => {
+                let body = read_message(&mut r, field, wire)?;
+                out.location = Some(decode_location(body)?);
+            }
+            2 => {
+                expect_wire(field, wire, 5)?;
+                out.yaw = r.float()?;
+            }
+            3 => {
+                expect_wire(field, wire, 5)?;
+                out.pitch = r.float()?;
+            }
+            _ => r.skip(wire)?,
+        }
+    }
+    Ok(out)
+}
+
+pub fn encode_player_location(location: &PlayerLocation) -> Vec<u8> {
+    let mut out = Vec::new();
+    if let Some(inner) = &location.location {
+        put_message(&mut out, 1, &encode_location(inner));
+    }
+    put_float(&mut out, 2, location.yaw);
+    put_float(&mut out, 3, location.pitch);
+    out
+}
+
 // ---------------------------------------------------------------------------------------------
 // google.protobuf.Duration
 // ---------------------------------------------------------------------------------------------
@@ -238,6 +340,50 @@ pub fn encode_duration(duration: &Duration) -> Vec<u8> {
     put_int64(&mut out, 1, duration.seconds);
     if duration.nanos != 0 {
         put_int32(&mut out, 2, duration.nanos);
+    }
+    out
+}
+
+/// `google.protobuf.Timestamp`: field 1 `int64 seconds` since the Unix epoch, field 2
+/// `int32 nanos` (both varints).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Timestamp {
+    pub seconds: i64,
+    pub nanos: i32,
+}
+
+impl Timestamp {
+    pub const fn from_seconds(seconds: i64) -> Self {
+        Self { seconds, nanos: 0 }
+    }
+}
+
+pub fn decode_timestamp(bytes: &[u8]) -> Result<Timestamp, ApolloError> {
+    guard_len(bytes)?;
+    let mut out = Timestamp::default();
+    let mut r = Reader::new(bytes);
+    while let Some((field, wire)) = r.tag()? {
+        match field {
+            1 => {
+                expect_wire(field, wire, 0)?;
+                out.seconds = r.int64()?;
+            }
+            2 => {
+                expect_wire(field, wire, 0)?;
+                out.nanos = r.int32()?;
+            }
+            _ => r.skip(wire)?,
+        }
+    }
+    Ok(out)
+}
+
+pub fn encode_timestamp(timestamp: &Timestamp) -> Vec<u8> {
+    let mut out = Vec::new();
+    put_int64(&mut out, 1, timestamp.seconds);
+    if timestamp.nanos != 0 {
+        put_int32(&mut out, 2, timestamp.nanos);
     }
     out
 }
@@ -1182,5 +1328,89 @@ pub(super) fn block_location_text(location: Option<&BlockLocation>) -> String {
     match location {
         Some(l) => format!("{} ({}, {}, {})", l.world, l.x, l.y, l.z),
         None => "none".to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn player_location_round_trips_and_matches_golden_bytes() {
+        let sample = PlayerLocation {
+            location: Some(Location {
+                world: "world".to_string(),
+                x: 1.5,
+                y: 64.0,
+                z: -2.0,
+            }),
+            yaw: 90.0,
+            pitch: -45.0,
+        };
+        let bytes = encode_player_location(&sample);
+        assert_eq!(decode_player_location(&bytes).unwrap(), sample);
+        assert_eq!(encode_player_location(&decode_player_location(&bytes).unwrap()), bytes);
+        let yaw_only = PlayerLocation {
+            yaw: 90.0,
+            ..Default::default()
+        };
+        assert_eq!(
+            encode_player_location(&yaw_only),
+            vec![0x15, 0x00, 0x00, 0xb4, 0x42],
+            "field 2 float 90.0"
+        );
+    }
+
+    #[test]
+    fn cuboid3d_round_trips_and_matches_golden_bytes() {
+        let sample = Cuboid3D {
+            min_x: -1.0,
+            min_y: 0.0,
+            min_z: 2.0,
+            max_x: 3.0,
+            max_y: 4.0,
+            max_z: 5.0,
+        };
+        let bytes = encode_cuboid3d(&sample);
+        assert_eq!(decode_cuboid3d(&bytes).unwrap(), sample);
+        assert_eq!(encode_cuboid3d(&decode_cuboid3d(&bytes).unwrap()), bytes);
+        let one = Cuboid3D {
+            min_x: 1.0,
+            ..Default::default()
+        };
+        assert_eq!(
+            encode_cuboid3d(&one),
+            vec![0x09, 0, 0, 0, 0, 0, 0, 0xf0, 0x3f],
+            "field 1 double 1.0"
+        );
+    }
+
+    #[test]
+    fn timestamp_round_trips_and_matches_golden_bytes() {
+        let sample = Timestamp {
+            seconds: 1_700_000_000,
+            nanos: 250_000_000,
+        };
+        let bytes = encode_timestamp(&sample);
+        assert_eq!(decode_timestamp(&bytes).unwrap(), sample);
+        assert_eq!(encode_timestamp(&decode_timestamp(&bytes).unwrap()), bytes);
+        assert_eq!(encode_timestamp(&Timestamp::from_seconds(5)), vec![0x08, 0x05]);
+    }
+
+    #[test]
+    fn new_common_types_default_and_fail_closed() {
+        assert_eq!(decode_player_location(&[]).unwrap(), PlayerLocation::default());
+        assert_eq!(decode_cuboid3d(&[]).unwrap(), Cuboid3D::default());
+        assert_eq!(decode_timestamp(&[]).unwrap(), Timestamp::default());
+        assert!(encode_player_location(&PlayerLocation::default()).is_empty());
+        assert!(encode_cuboid3d(&Cuboid3D::default()).is_empty());
+        assert!(encode_timestamp(&Timestamp::default()).is_empty());
+
+        assert_eq!(
+            decode_player_location(&[0x08, 0x01]),
+            Err(ApolloError::WrongWireType { field: 1, expected: 2, got: 0 })
+        );
+        assert_eq!(decode_cuboid3d(&[0x09, 0x00]), Err(ApolloError::Truncated));
+        assert_eq!(decode_timestamp(&[0x08]), Err(ApolloError::Truncated));
     }
 }
