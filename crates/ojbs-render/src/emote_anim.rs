@@ -21,16 +21,12 @@
 //!
 //! Everything tolerates hostile input: keyframes are ordered defensively,
 //! non-finite records are skipped, duplicate times resolve to the last record
-//! and no path panics. Poses are bounded by [`MAX_ACTORS`] and [`MAX_POSES`].
+//! and no path panics. Actor and pose counts have no roof.
 
 use std::collections::BTreeMap;
 
 use crate::bobj::{BobjActor, BobjAnimation, BobjKeyframe, BobjModel, Interpolation};
 
-/// Maximum actors sampled into one pose (the parser's per-animation cap).
-pub const MAX_ACTORS: usize = 1024;
-/// Maximum entries in one pose map.
-pub const MAX_POSES: usize = 4096;
 /// Convergence threshold on the curve's x coordinate (Lunar's `1.0E-5`).
 pub const BEZIER_EPSILON: f32 = 1.0e-5;
 /// Bracket width at which a solve stops early (Lunar's `5.0E-4`).
@@ -285,9 +281,7 @@ pub fn animation_duration(animation: &BobjAnimation) -> f32 {
 /// Sample every actor of the first animation named `anim_name` at `time`.
 ///
 /// Returns a bone name → sampled value map sorted by name; duplicate actor
-/// names resolve to the last actor, like duplicate keyframe times. Bounded: an
-/// animation with more than [`MAX_ACTORS`] actors, or a pose that would exceed
-/// [`MAX_POSES`] entries, is a typed error.
+/// names resolve to the last actor, like duplicate keyframe times.
 pub fn pose_at(
     model: &BobjModel,
     anim_name: &str,
@@ -298,22 +292,8 @@ pub fn pose_at(
         .iter()
         .find(|animation| animation.name == anim_name)
         .ok_or_else(|| EmoteAnimError::AnimationNotFound(anim_name.to_string()))?;
-    if animation.actors.len() > MAX_ACTORS {
-        return Err(EmoteAnimError::Limit {
-            what: "actors",
-            count: animation.actors.len(),
-            max: MAX_ACTORS,
-        });
-    }
     let mut pose = BTreeMap::new();
     for actor in &animation.actors {
-        if pose.len() >= MAX_POSES {
-            return Err(EmoteAnimError::Limit {
-                what: "poses",
-                count: pose.len() + 1,
-                max: MAX_POSES,
-            });
-        }
         pose.insert(actor.name.clone(), sample_track(actor, time));
     }
     Ok(pose)
@@ -548,23 +528,17 @@ mod tests {
         };
         assert!(pose_at(&empty, "idle", 1.0).unwrap().is_empty());
 
-        // Bounded: one actor over the cap is a typed error, not a hang.
+        // No cap: far more actors than the old bound all pose.
         let oversized = BobjModel {
             meshes: Vec::new(),
             animations: vec![BobjAnimation {
                 name: "big".into(),
-                actors: (0..=MAX_ACTORS)
+                actors: (0..5000)
                     .map(|index| actor(&format!("bone{index}"), vec![linear(0.0, 0.0)]))
                     .collect(),
             }],
         };
-        assert!(matches!(
-            pose_at(&oversized, "big", 0.0),
-            Err(EmoteAnimError::Limit {
-                what: "actors",
-                ..
-            })
-        ));
+        assert_eq!(pose_at(&oversized, "big", 0.0).unwrap().len(), 5000);
     }
 
     #[test]

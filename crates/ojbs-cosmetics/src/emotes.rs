@@ -11,10 +11,10 @@
 //!   carry `morph`, `meshes`, `stopOnMove`, `renderCloak` or `particleEffect`).
 //!
 //! Parsing is tolerant: unknown keys are ignored and missing fields take
-//! defaults. It is also bounded: [`MAX_EMOTES`], [`MAX_MESHES`] and
-//! [`MAX_TEXT_CHARS`] turn a hostile file into a typed [`EmoteError::Limit`]
-//! instead of unbounded allocation. `duration` stays in the file's units (ticks,
-//! 1/20 s in game); negative or non-finite values are normalised to `0.0`.
+//! defaults. There is no cap on emote entries, mesh entries or text length;
+//! malformed JSON is still a typed [`EmoteError::Json`]. `duration` stays in the
+//! file's units (ticks, 1/20 s in game); negative or non-finite values are
+//! normalised to `0.0`.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -24,13 +24,6 @@ use std::path::{Path, PathBuf};
 use ojbs_core::cosmetics::asset_candidates;
 use serde::Deserialize;
 
-/// Hard cap on parsed emote entries.
-pub const MAX_EMOTES: usize = 1024;
-/// Hard cap on parsed mesh entries.
-pub const MAX_MESHES: usize = 1024;
-/// Hard cap on one text field (name, author, resource path, mesh key, texture).
-pub const MAX_TEXT_CHARS: usize = 256;
-
 /// Why an emote index could not be used.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EmoteError {
@@ -38,7 +31,8 @@ pub enum EmoteError {
     Io { path: PathBuf, error: String },
     /// The index file is not valid JSON of the expected (tolerant) shape.
     Json { path: PathBuf, error: String },
-    /// A container or text field exceeded its cap.
+    /// A container or text field exceeded its cap. Retained for API
+    /// compatibility; parsing no longer enforces a cap.
     Limit {
         what: &'static str,
         count: usize,
@@ -141,32 +135,9 @@ impl EmoteCatalog {
         let raw_meshes = raw.meshes.unwrap_or_default();
         let raw_emotes = raw.emotes.unwrap_or_default();
 
-        if raw_emotes.len() > MAX_EMOTES {
-            return Err(EmoteError::Limit {
-                what: "emotes",
-                count: raw_emotes.len(),
-                max: MAX_EMOTES,
-            });
-        }
-        if raw_meshes.len() > MAX_MESHES {
-            return Err(EmoteError::Limit {
-                what: "meshes",
-                count: raw_meshes.len(),
-                max: MAX_MESHES,
-            });
-        }
-        for prop in &props {
-            check_text("prop path", prop)?;
-        }
-        for action in &actions {
-            check_text("action path", action)?;
-        }
-
         let mut meshes = BTreeMap::new();
         for (name, mesh) in raw_meshes {
-            check_text("mesh name", &name)?;
             let texture = mesh.texture.unwrap_or_default();
-            check_text("mesh texture", &texture)?;
             meshes.insert(
                 name,
                 MeshSpec {
@@ -181,8 +152,6 @@ impl EmoteCatalog {
         for raw in raw_emotes {
             let name = raw.name.unwrap_or_default();
             let author = raw.author.unwrap_or_default();
-            check_text("emote name", &name)?;
-            check_text("emote author", &author)?;
             let duration = raw.duration.unwrap_or(0.0);
             emotes.push(EmoteSpec {
                 id: raw.id.unwrap_or(0),
@@ -272,18 +241,6 @@ impl EmoteCatalog {
             self.looping().count(),
         )
     }
-}
-
-fn check_text(what: &'static str, text: &str) -> Result<(), EmoteError> {
-    let count = text.chars().count();
-    if count > MAX_TEXT_CHARS {
-        return Err(EmoteError::Limit {
-            what,
-            count,
-            max: MAX_TEXT_CHARS,
-        });
-    }
-    Ok(())
 }
 
 /// Tolerant wire shape: every field optional, unknown keys ignored by serde.
@@ -597,65 +554,36 @@ mod tests {
     }
 
     #[test]
-    fn enforces_caps_and_accepts_the_boundary() {
+    fn no_caps_on_entries_or_text() {
         let dir = temp_dir("caps");
 
-        assert!(matches!(
-            load_str(&dir, &emotes_json(MAX_EMOTES)),
-            Ok(catalog) if catalog.emotes.len() == MAX_EMOTES
-        ));
-        assert_eq!(
-            load_str(&dir, &emotes_json(MAX_EMOTES + 1)).unwrap_err(),
-            EmoteError::Limit {
-                what: "emotes",
-                count: MAX_EMOTES + 1,
-                max: MAX_EMOTES
-            }
-        );
+        // Far past the old 1024-entry ceilings: everything parses.
+        let catalog = load_str(&dir, &emotes_json(2000)).unwrap();
+        assert_eq!(catalog.emotes.len(), 2000);
+        let catalog = load_str(&dir, &meshes_json(2000)).unwrap();
+        assert_eq!(catalog.meshes.len(), 2000);
 
-        assert!(matches!(
-            load_str(&dir, &meshes_json(MAX_MESHES)),
-            Ok(catalog) if catalog.meshes.len() == MAX_MESHES
-        ));
-        assert_eq!(
-            load_str(&dir, &meshes_json(MAX_MESHES + 1)).unwrap_err(),
-            EmoteError::Limit {
-                what: "meshes",
-                count: MAX_MESHES + 1,
-                max: MAX_MESHES
-            }
-        );
-
-        // MAX_TEXT_CHARS counts characters, not bytes: 256 'é' (512 bytes) pass.
-        let exact = "é".repeat(MAX_TEXT_CHARS);
+        // Text is not capped: multi-byte and long fields round-trip whole.
+        let exact = "é".repeat(5000);
         let catalog = load_str(
             &dir,
             &format!(r#"{{"emotes":[{{"id":1,"name":"{exact}"}}]}}"#),
         )
         .unwrap();
-        assert_eq!(catalog.emotes[0].name.chars().count(), MAX_TEXT_CHARS);
+        assert_eq!(catalog.emotes[0].name.chars().count(), 5000);
 
-        let long = "x".repeat(MAX_TEXT_CHARS + 1);
-        for (json, what) in [
-            (format!(r#"{{"emotes":[{{"id":1,"name":"{long}"}}]}}"#), "emote name"),
-            (format!(r#"{{"emotes":[{{"id":1,"author":"{long}"}}]}}"#), "emote author"),
-            (format!(r#"{{"props":["{long}"]}}"#), "prop path"),
-            (format!(r#"{{"actions":["{long}"]}}"#), "action path"),
-            (format!(r#"{{"meshes":{{"{long}":{{}}}}}}"#), "mesh name"),
-            (
-                format!(r#"{{"meshes":{{"m":{{"texture":"{long}"}}}}}}"#),
-                "mesh texture",
+        let long = "x".repeat(5000);
+        let catalog = load_str(
+            &dir,
+            &format!(
+                r#"{{"props":["{long}"],"actions":["{long}"],"meshes":{{"{long}":{{"texture":"{long}"}}}},"emotes":[{{"id":1,"author":"{long}"}}]}}"#
             ),
-        ] {
-            assert_eq!(
-                load_str(&dir, &json).unwrap_err(),
-                EmoteError::Limit {
-                    what,
-                    count: MAX_TEXT_CHARS + 1,
-                    max: MAX_TEXT_CHARS
-                }
-            );
-        }
+        )
+        .unwrap();
+        assert_eq!(catalog.props[0].chars().count(), 5000);
+        assert_eq!(catalog.actions[0].chars().count(), 5000);
+        assert_eq!(catalog.meshes.keys().next().unwrap().chars().count(), 5000);
+        assert_eq!(catalog.emotes[0].author.chars().count(), 5000);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

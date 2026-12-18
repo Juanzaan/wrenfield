@@ -15,11 +15,10 @@ pub mod wardrobe;
 pub use catalog::{
     ascii_bounded, catalog_stats, format_query_table, load_catalog_file, query_catalog,
     CatalogError, CatalogQuery, CatalogQueryResult, CatalogRow, CatalogSort, CatalogStats,
-    DEFAULT_QUERY_LIMIT, MAX_QUERY_ROWS,
+    DEFAULT_QUERY_LIMIT,
 };
 pub use emotes::{
-    emotes_path, EmoteCatalog, EmoteError, EmoteSpec, MeshSpec, MAX_EMOTES, MAX_MESHES,
-    MAX_TEXT_CHARS,
+    emotes_path, EmoteCatalog, EmoteError, EmoteSpec, MeshSpec,
 };
 
 use std::ffi::OsStr;

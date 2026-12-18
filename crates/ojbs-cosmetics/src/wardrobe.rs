@@ -4,17 +4,17 @@
 //! `research/33-lunar-cosmetics-ui-re.md` §5 (compat table) and §6 (outfits):
 //!
 //! - 24 slot ids as the real catalogue spells them (`head`, `cloak`, `body_upper`,
-//!   `held_sword_wood`, ...). `pet` and `gadget` hold two items, every other slot one,
-//!   and the whole equipped list is capped at [`MAX_EQUIPPED`].
+//!   `held_sword_wood`, ...). `pet` and `gadget` hold two items, every other slot one;
+//!   slot ids are the game's fixed set, not a cap on content.
 //! - A cosmetic declares the slots it can occupy (`CosmeticCatalogEntry::slots`); an item
 //!   may only occupy a declared slot. Declared slots may be templated
 //!   (`held_sword_{material}`), the `dragon_wings` category alias maps to `wings`, and
 //!   `any` matches every slot.
-//! - Outfits are named looks, capped at [`MAX_OUTFITS`], de-duplicated by
-//!   case-insensitive name, with one tracked active outfit.
+//! - Outfits are named looks, de-duplicated by case-insensitive name, with one tracked
+//!   active outfit. There is no cap on how many outfits are saved.
 //!
 //! Everything here fails closed: an unknown cosmetic, an undeclared slot, a duplicate
-//! cosmetic, a full slot, a hostile file or an over-cap file is a typed
+//! cosmetic, a full slot, a hostile file or malformed JSON is a typed
 //! [`WardrobeError`], never a partial state. Persistence is atomic (sibling
 //! `.ojbs-tmp` then rename, the same idiom as the appearance cache in `ojbs-core`).
 
@@ -27,14 +27,6 @@ use std::path::{Path, PathBuf};
 use ojbs_core::cosmetics::{now_ms, CosmeticCatalog};
 use serde::{Deserialize, Serialize};
 
-/// Hard cap on saved outfits.
-pub const MAX_OUTFITS: usize = 32;
-/// Hard cap on equipped items (24 slots, with `pet`/`gadget` holding two each).
-pub const MAX_EQUIPPED: usize = 24;
-/// Hard cap on one persisted text field (outfit name, active name, option key/value).
-pub const MAX_TEXT_CHARS: usize = 64;
-/// Hard cap on an outfit name passed to the management API.
-pub const MAX_NAME_CHARS: usize = 32;
 /// How many `pet` items fit at once.
 pub const PET_LIMIT: usize = 2;
 /// How many `gadget` items fit at once.
@@ -204,13 +196,15 @@ pub enum WardrobeError {
     Duplicate { id: i64 },
     /// The slot already holds its limit of items.
     SlotFull { slot: Slot, limit: usize },
-    /// A container or text field exceeded its cap.
+    /// A container or text field exceeded its cap. Retained for API
+    /// compatibility; the wardrobe no longer enforces a cap.
     Limit {
         what: &'static str,
         count: usize,
         max: usize,
     },
-    /// An outfit name is longer than [`MAX_NAME_CHARS`].
+    /// An outfit name is longer than a cap. Retained for API compatibility; names
+    /// are no longer length-capped.
     NameTooLong { max: usize },
     /// An outfit name is empty after trimming.
     InvalidName,
@@ -264,28 +258,11 @@ impl fmt::Display for WardrobeError {
 
 impl std::error::Error for WardrobeError {}
 
-fn limit(what: &'static str, count: usize, max: usize) -> WardrobeError {
-    WardrobeError::Limit { what, count, max }
-}
-
-fn check_text(what: &'static str, text: &str) -> Result<(), WardrobeError> {
-    let count = text.chars().count();
-    if count > MAX_TEXT_CHARS {
-        return Err(limit(what, count, MAX_TEXT_CHARS));
-    }
-    Ok(())
-}
-
-/// Trim and validate a name for the outfit API: non-empty, at most [`MAX_NAME_CHARS`].
+/// Trim and validate a name for the outfit API: non-empty, no length cap.
 fn validated_name(name: &str) -> Result<&str, WardrobeError> {
     let name = name.trim();
     if name.is_empty() {
         return Err(WardrobeError::InvalidName);
-    }
-    if name.chars().count() > MAX_NAME_CHARS {
-        return Err(WardrobeError::NameTooLong {
-            max: MAX_NAME_CHARS,
-        });
     }
     Ok(name)
 }
@@ -403,9 +380,6 @@ impl Wardrobe {
                 limit: slot_limit,
             });
         }
-        if self.equipped.len() >= MAX_EQUIPPED {
-            return Err(limit("equipped", self.equipped.len() + 1, MAX_EQUIPPED));
-        }
         Ok(())
     }
 
@@ -441,9 +415,6 @@ impl Wardrobe {
             outfit.items = items;
             outfit.updated_ms = now;
             return Ok(());
-        }
-        if self.outfits.len() >= MAX_OUTFITS {
-            return Err(limit("outfits", self.outfits.len() + 1, MAX_OUTFITS));
         }
         self.outfits.push(Outfit {
             name: name.to_string(),
@@ -516,36 +487,9 @@ impl Wardrobe {
         Ok(())
     }
 
-    /// Enforce the persistence caps on this value (outfits, equipped items, text fields).
-    fn check_caps(&self) -> Result<(), WardrobeError> {
-        if self.equipped.len() > MAX_EQUIPPED {
-            return Err(limit("equipped", self.equipped.len(), MAX_EQUIPPED));
-        }
-        if self.outfits.len() > MAX_OUTFITS {
-            return Err(limit("outfits", self.outfits.len(), MAX_OUTFITS));
-        }
-        for item in &self.equipped {
-            check_item_text(item)?;
-        }
-        for outfit in &self.outfits {
-            check_text("outfit name", &outfit.name)?;
-            if outfit.items.len() > MAX_EQUIPPED {
-                return Err(limit("outfit items", outfit.items.len(), MAX_EQUIPPED));
-            }
-            for item in &outfit.items {
-                check_item_text(item)?;
-            }
-        }
-        if let Some(active) = &self.active_outfit {
-            check_text("active outfit", active)?;
-        }
-        Ok(())
-    }
-
-    /// Normalise a loaded value: enforce caps, drop duplicate outfit names (first wins)
-    /// and keep `active_outfit` only when it names a stored outfit (adopting its spelling).
+    /// Normalise a loaded value: drop duplicate outfit names (first wins) and keep
+    /// `active_outfit` only when it names a stored outfit (adopting its spelling).
     fn normalize(&mut self) -> Result<(), WardrobeError> {
-        self.check_caps()?;
         let mut kept: Vec<Outfit> = Vec::with_capacity(self.outfits.len());
         for outfit in self.outfits.drain(..) {
             if !kept
@@ -569,9 +513,8 @@ impl Wardrobe {
         Ok(())
     }
 
-    /// Atomic save: caps checked, pretty JSON, sibling `.ojbs-tmp`, rename over the target.
+    /// Atomic save: pretty JSON, sibling `.ojbs-tmp`, rename over the target.
     pub fn save(&self, path: &Path) -> Result<(), WardrobeError> {
-        self.check_caps()?;
         let mut text =
             serde_json::to_string_pretty(self).map_err(|error| WardrobeError::Json {
                 path: path.to_path_buf(),
@@ -584,7 +527,7 @@ impl Wardrobe {
         })
     }
 
-    /// Load a wardrobe file. Tolerant of unknown/missing fields, strict about shape and caps.
+    /// Load a wardrobe file. Tolerant of unknown/missing fields, strict about shape.
     pub fn load(path: &Path) -> Result<Self, WardrobeError> {
         let text = fs::read_to_string(path).map_err(|error| WardrobeError::Io {
             path: path.to_path_buf(),
@@ -641,14 +584,6 @@ impl Wardrobe {
     }
 }
 
-fn check_item_text(item: &EquippedItem) -> Result<(), WardrobeError> {
-    for (key, value) in &item.options {
-        check_text("option key", key)?;
-        check_text("option value", value)?;
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -698,6 +633,7 @@ mod tests {
             })
             .collect();
         entries.push(entry(200, "Extra Pet", &["pet"]));
+        entries.push(entry(201, "Third Pet", &["pet"]));
         CosmeticCatalog::from_entries(entries)
     }
 
@@ -851,7 +787,7 @@ mod tests {
     }
 
     #[test]
-    fn equipped_cap_is_24() {
+    fn slot_limits_govern_without_a_global_cap() {
         let catalog = full_slot_catalog();
         let mut wardrobe = Wardrobe::default();
         for (index, slot) in Slot::ALL.into_iter().enumerate() {
@@ -859,15 +795,21 @@ mod tests {
                 .equip(item(slot, 100 + index as i64), &catalog)
                 .unwrap_or_else(|error| panic!("{slot}: {error}"));
         }
-        assert_eq!(wardrobe.equipped.len(), MAX_EQUIPPED);
-        assert_eq!(
-            wardrobe.equip(item(Slot::Pet, 200), &catalog),
-            Err(limit("equipped", MAX_EQUIPPED + 1, MAX_EQUIPPED))
-        );
-        assert_eq!(wardrobe.equipped.len(), MAX_EQUIPPED);
-        assert!(wardrobe.unequip(Slot::Head, 100));
+        // Every slot is filled, and a second pet still fits: no global 24-item ceiling.
         wardrobe.equip(item(Slot::Pet, 200), &catalog).unwrap();
-        assert_eq!(wardrobe.equipped_in_slot(Slot::Pet), 2);
+        assert_eq!(wardrobe.equipped.len(), Slot::ALL.len() + 1);
+        assert_eq!(wardrobe.equipped_in_slot(Slot::Pet), PET_LIMIT);
+        // The pet slot itself is still governed by its own game limit.
+        assert_eq!(
+            wardrobe.equip(item(Slot::Pet, 201), &catalog),
+            Err(WardrobeError::SlotFull {
+                slot: Slot::Pet,
+                limit: PET_LIMIT
+            })
+        );
+        wardrobe.unequip(Slot::Pet, 100 + 17);
+        wardrobe.equip(item(Slot::Pet, 201), &catalog).unwrap();
+        assert_eq!(wardrobe.equipped_in_slot(Slot::Pet), PET_LIMIT);
     }
 
     #[test]
@@ -932,42 +874,28 @@ mod tests {
     }
 
     #[test]
-    fn outfit_caps_and_name_rules() {
+    fn outfit_names_have_no_cap_and_must_be_non_empty() {
         let mut wardrobe = Wardrobe::default();
-        for index in 0..MAX_OUTFITS {
+        // Far past the old 32-outfit ceiling.
+        for index in 0..200 {
             wardrobe.save_outfit(&format!("fit {index}")).unwrap();
         }
-        assert_eq!(wardrobe.outfits.len(), MAX_OUTFITS);
-        assert_eq!(
-            wardrobe.save_outfit("one too many"),
-            Err(limit("outfits", MAX_OUTFITS + 1, MAX_OUTFITS))
-        );
-        // Saving an existing name still works when the cap is reached.
+        assert_eq!(wardrobe.outfits.len(), 200);
+        // Saving an existing name still updates in place.
         wardrobe.save_outfit("FIT 0").unwrap();
-        assert_eq!(wardrobe.outfits.len(), MAX_OUTFITS);
+        assert_eq!(wardrobe.outfits.len(), 200);
 
-        let mut wardrobe = Wardrobe::default();
         assert_eq!(wardrobe.save_outfit(""), Err(WardrobeError::InvalidName));
         assert_eq!(
             wardrobe.save_outfit("   "),
             Err(WardrobeError::InvalidName)
         );
-        let exact = "x".repeat(MAX_NAME_CHARS);
-        wardrobe.save_outfit(&exact).unwrap();
-        assert_eq!(wardrobe.outfits[0].name, exact);
-        let long = "x".repeat(MAX_NAME_CHARS + 1);
-        assert_eq!(
-            wardrobe.save_outfit(&long),
-            Err(WardrobeError::NameTooLong {
-                max: MAX_NAME_CHARS
-            })
-        );
-        assert_eq!(
-            wardrobe.rename_outfit(&exact, &long),
-            Err(WardrobeError::NameTooLong {
-                max: MAX_NAME_CHARS
-            })
-        );
+        // Names are not length-capped.
+        let long = "x".repeat(5000);
+        wardrobe.save_outfit(&long).unwrap();
+        assert_eq!(wardrobe.outfits.last().unwrap().name, long);
+        wardrobe.rename_outfit(&long, &format!("{long}y")).unwrap();
+        assert_eq!(wardrobe.outfits.last().unwrap().name, format!("{long}y"));
     }
 
     #[test]
@@ -1051,82 +979,29 @@ mod tests {
         assert!(tolerant.equipped[0].options.is_empty());
         assert_eq!(load_str("{}").unwrap(), Wardrobe::default());
 
-        // Container caps.
-        let many_outfits = Wardrobe {
-            outfits: (0..=MAX_OUTFITS)
+        // No container or text caps: large values load whole.
+        let big = Wardrobe {
+            equipped: (0..500)
+                .map(|index| item(Slot::Pet, index as i64))
+                .collect(),
+            outfits: (0..500)
                 .map(|index| Outfit {
                     name: format!("o{index}"),
+                    items: (0..500)
+                        .map(|item_index| item(Slot::Pet, item_index as i64))
+                        .collect(),
                     ..Default::default()
                 })
                 .collect(),
+            active_outfit: Some("x".repeat(5000)),
             ..Default::default()
         };
-        assert_eq!(
-            load_str(&serde_json::to_string(&many_outfits).unwrap()),
-            Err(limit("outfits", MAX_OUTFITS + 1, MAX_OUTFITS))
-        );
-        let many_items = Wardrobe {
-            equipped: (0..=MAX_EQUIPPED)
-                .map(|index| item(Slot::Pet, index as i64))
-                .collect(),
-            ..Default::default()
-        };
-        assert_eq!(
-            load_str(&serde_json::to_string(&many_items).unwrap()),
-            Err(limit("equipped", MAX_EQUIPPED + 1, MAX_EQUIPPED))
-        );
-        let big_outfit = Wardrobe {
-            outfits: vec![Outfit {
-                name: "big".to_string(),
-                items: (0..=MAX_EQUIPPED)
-                    .map(|index| item(Slot::Pet, index as i64))
-                    .collect(),
-                ..Default::default()
-            }],
-            ..Default::default()
-        };
-        assert_eq!(
-            load_str(&serde_json::to_string(&big_outfit).unwrap()),
-            Err(limit("outfit items", MAX_EQUIPPED + 1, MAX_EQUIPPED))
-        );
-
-        // Text caps: outfit name, active name, option key and option value.
-        let long = "x".repeat(MAX_TEXT_CHARS + 1);
-        for wardrobe in [
-            Wardrobe {
-                outfits: vec![Outfit {
-                    name: long.clone(),
-                    ..Default::default()
-                }],
-                ..Default::default()
-            },
-            Wardrobe {
-                active_outfit: Some(long.clone()),
-                ..Default::default()
-            },
-            Wardrobe {
-                equipped: vec![EquippedItem {
-                    options: BTreeMap::from([(long.clone(), "v".to_string())]),
-                    ..item(Slot::Head, 1)
-                }],
-                ..Default::default()
-            },
-            Wardrobe {
-                equipped: vec![EquippedItem {
-                    options: BTreeMap::from([("k".to_string(), long.clone())]),
-                    ..item(Slot::Head, 1)
-                }],
-                ..Default::default()
-            },
-        ] {
-            assert!(
-                matches!(
-                    load_str(&serde_json::to_string(&wardrobe).unwrap()),
-                    Err(WardrobeError::Limit { max: MAX_TEXT_CHARS, .. })
-                ),
-                "text cap must apply: {wardrobe:?}"
-            );
-        }
+        let loaded = load_str(&serde_json::to_string(&big).unwrap()).unwrap();
+        assert_eq!(loaded.equipped.len(), 500);
+        assert_eq!(loaded.outfits.len(), 500);
+        assert_eq!(loaded.outfits[0].items.len(), 500);
+        // The dangling 5000-char active name does not match an outfit, so it is dropped.
+        assert!(loaded.active_outfit.is_none());
 
         // Duplicate outfit names collapse (first wins) and a dangling active is cleared.
         let messy = Wardrobe {
@@ -1157,21 +1032,6 @@ mod tests {
                 .active_outfit,
             None
         );
-
-        // Saving an over-cap value is refused too.
-        let over = Wardrobe {
-            equipped: (0..=MAX_EQUIPPED)
-                .map(|index| item(Slot::Pet, index as i64))
-                .collect(),
-            ..Default::default()
-        };
-        let dir = temp_dir("save-cap");
-        assert_eq!(
-            over.save(&dir.join("w.json")),
-            Err(limit("equipped", MAX_EQUIPPED + 1, MAX_EQUIPPED))
-        );
-        assert!(!dir.join("w.json").exists());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Reads the real Lunar catalogue when this machine has one; skips otherwise.

@@ -5,9 +5,10 @@
 //! functions, parentheses, unary `-`/`!`, `+ - * / %`, comparisons, `&&`, `||`, ternary
 //! `?:`, `??`, assignments `v.x = expr;`, statement lists and `return`).
 //!
-//! Everything is bounded so a hostile asset cannot hang the renderer: expression length,
-//! token count, parse depth and evaluation steps all have hard caps, and the evaluator is a
-//! plain recursive walk over a validated AST (no panics, no unwraps on input data).
+//! Everything is bounded so a hostile asset cannot hang the renderer: parse depth and
+//! evaluation steps have hard guards, and the evaluator is a plain recursive walk over a
+//! validated AST (no panics, no unwraps on input data). Expression length and token count
+//! have no roof; the lexer's token buffer grows via overflow-checked allocation.
 //!
 //! Trigonometry follows Bedrock/Lunar semantics (`research/38` §4.3, `math.sin`/`math.cos`
 //! in the decompiled `bfaobiyqryfuli` registry): angles are in **degrees**, and the inverse
@@ -23,22 +24,18 @@
 
 use std::collections::BTreeMap;
 
-/// Maximum expression source length in bytes.
-pub const MAX_EXPRESSION_BYTES: usize = 4096;
-/// Maximum tokens produced by the lexer for one expression.
-pub const MAX_TOKENS: usize = 2048;
-/// Maximum nesting depth of the parser (parentheses, ternary branches).
-pub const MAX_PARSE_DEPTH: u32 = 32;
-/// Maximum evaluation steps per expression (guards `for_each`-style pathologies).
-pub const MAX_EVAL_STEPS: u32 = 100_000;
+/// Maximum nesting depth of the parser (parentheses, ternary branches). This is a
+/// stack-overflow guard for the recursive descent parser, not a ceiling on how
+/// complex an expression may be; operator chains of any length are handled
+/// iteratively.
+pub const MAX_PARSE_DEPTH: u32 = 128;
+/// Maximum evaluation steps per expression: a hang guard against pathological
+/// expression trees, not a limit on legitimate content.
+pub const MAX_EVAL_STEPS: u32 = 1_000_000;
 
 /// Why a Molang expression could not be evaluated.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MolangError {
-    /// Source longer than [`MAX_EXPRESSION_BYTES`].
-    TooLong(usize),
-    /// Lexer produced more than [`MAX_TOKENS`] tokens.
-    TooManyTokens,
     /// Parser nested past [`MAX_PARSE_DEPTH`].
     TooDeep,
     /// Unexpected character at a byte offset.
@@ -56,8 +53,6 @@ pub enum MolangError {
 impl std::fmt::Display for MolangError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::TooLong(n) => write!(f, "expression is {n} bytes (limit {MAX_EXPRESSION_BYTES})"),
-            Self::TooManyTokens => write!(f, "expression has more than {MAX_TOKENS} tokens"),
             Self::TooDeep => write!(f, "expression nests deeper than {MAX_PARSE_DEPTH}"),
             Self::BadChar(at, ch) => write!(f, "unexpected character {ch:?} at byte {at}"),
             Self::Syntax(reason) => write!(f, "syntax error: {reason}"),
@@ -166,9 +161,6 @@ enum Token {
 }
 
 fn lex(src: &str) -> Result<Vec<Token>, MolangError> {
-    if src.len() > MAX_EXPRESSION_BYTES {
-        return Err(MolangError::TooLong(src.len()));
-    }
     let bytes = src.as_bytes();
     let mut tokens = Vec::new();
     let mut i = 0;
@@ -177,9 +169,6 @@ fn lex(src: &str) -> Result<Vec<Token>, MolangError> {
         if b.is_ascii_whitespace() {
             i += 1;
             continue;
-        }
-        if tokens.len() >= MAX_TOKENS {
-            return Err(MolangError::TooManyTokens);
         }
         let rest = &src[i..];
         let op = ["&&", "||", "==", "!=", "<=", ">=", "??"]
@@ -1016,42 +1005,43 @@ impl Evaluator<'_> {
                 })
             }
             Expr::Binary(op, left, right) => {
-                let l = self.eval(left)?;
-                // Short-circuit logical operators.
-                match *op {
-                    "&&" => {
-                        return Ok(if l != 0.0 && self.eval(right)? != 0.0 { 1.0 } else { 0.0 })
+                // Left-deep operator chains are walked iteratively: a long
+                // `1+1+1+...` must not recurse once per operator.
+                let mut spine: Vec<(&str, &Expr)> = vec![(*op, right)];
+                let mut node: &Expr = left;
+                let mut value = loop {
+                    match node {
+                        Expr::Binary(inner_op, inner_left, inner_right) => {
+                            spine.push((*inner_op, inner_right));
+                            node = inner_left;
+                        }
+                        other => break self.eval(other)?,
                     }
-                    "||" => {
-                        return Ok(if l != 0.0 || self.eval(right)? != 0.0 { 1.0 } else { 0.0 })
-                    }
-                    _ => {}
+                };
+                for (op, right) in spine.into_iter().rev() {
+                    self.step()?;
+                    value = match op {
+                        "&&" => {
+                            if value != 0.0 && self.eval(right)? != 0.0 {
+                                1.0
+                            } else {
+                                0.0
+                            }
+                        }
+                        "||" => {
+                            if value != 0.0 || self.eval(right)? != 0.0 {
+                                1.0
+                            } else {
+                                0.0
+                            }
+                        }
+                        _ => {
+                            let r = self.eval(right)?;
+                            apply_binary(op, value, r)?
+                        }
+                    };
                 }
-                let r = self.eval(right)?;
-                Ok(match *op {
-                    "+" => l + r,
-                    "-" => l - r,
-                    "*" => l * r,
-                    "/" => {
-                        if r == 0.0 {
-                            return Err(MolangError::DivisionByZero);
-                        }
-                        l / r
-                    }
-                    "%" => {
-                        if r == 0.0 {
-                            return Err(MolangError::DivisionByZero);
-                        }
-                        l % r
-                    }
-                    "<" => bool_to_f32(l < r),
-                    ">" => bool_to_f32(l > r),
-                    "<=" => bool_to_f32(l <= r),
-                    ">=" => bool_to_f32(l >= r),
-                    "==" => bool_to_f32(l == r),
-                    "!=" => bool_to_f32(l != r),
-                    _ => 0.0,
-                })
+                Ok(value)
             }
             Expr::Ternary(condition, then, otherwise) => {
                 if self.eval(condition)? != 0.0 {
@@ -1061,12 +1051,25 @@ impl Evaluator<'_> {
                 }
             }
             Expr::Coalesce(left, right) => {
-                let value = self.eval(left)?;
-                if value != 0.0 {
-                    Ok(value)
-                } else {
-                    self.eval(right)
+                // Same iterative spine walk for `a ?? b ?? c`.
+                let mut spine: Vec<&Expr> = vec![right];
+                let mut node: &Expr = left;
+                let mut value = loop {
+                    match node {
+                        Expr::Coalesce(inner_left, inner_right) => {
+                            spine.push(inner_right);
+                            node = inner_left;
+                        }
+                        other => break self.eval(other)?,
+                    }
+                };
+                for right in spine.into_iter().rev() {
+                    self.step()?;
+                    if value == 0.0 {
+                        value = self.eval(right)?;
+                    }
                 }
+                Ok(value)
             }
             Expr::Assign(name, value) => {
                 let value = self.eval(value)?;
@@ -1097,6 +1100,34 @@ fn bool_to_f32(flag: bool) -> f32 {
     } else {
         0.0
     }
+}
+
+/// One binary operator on two evaluated operands (the non-short-circuit cases).
+fn apply_binary(op: &str, l: f32, r: f32) -> Result<f32, MolangError> {
+    Ok(match op {
+        "+" => l + r,
+        "-" => l - r,
+        "*" => l * r,
+        "/" => {
+            if r == 0.0 {
+                return Err(MolangError::DivisionByZero);
+            }
+            l / r
+        }
+        "%" => {
+            if r == 0.0 {
+                return Err(MolangError::DivisionByZero);
+            }
+            l % r
+        }
+        "<" => bool_to_f32(l < r),
+        ">" => bool_to_f32(l > r),
+        "<=" => bool_to_f32(l <= r),
+        ">=" => bool_to_f32(l >= r),
+        "==" => bool_to_f32(l == r),
+        "!=" => bool_to_f32(l != r),
+        _ => 0.0,
+    })
 }
 
 /// Evaluate `src` against `ctx`, returning the numeric result.
@@ -1249,9 +1280,13 @@ mod tests {
     #[test]
     fn bounded_and_fail_closed() {
         let mut c = ctx();
-        let long = "1+".repeat(MAX_EXPRESSION_BYTES);
-        assert!(matches!(eval_expression(&long, &mut c), Err(MolangError::TooLong(_)) | Err(MolangError::TooManyTokens)));
-        let deep = format!("{}1{}", "(".repeat(40), ")".repeat(40));
+        // No expression-length or token-count roof: a long expression parses fine.
+        let long = "1+".repeat(4096);
+        assert!(eval_expression(&long, &mut c).is_err(), "trailing '+' is a syntax error");
+        let long_valid = "1+".repeat(4096) + "1";
+        assert_eq!(eval_expression(&long_valid, &mut c).unwrap(), 4097.0);
+        // Past the parse-depth guard fails closed rather than overflowing the stack.
+        let deep = format!("{}1{}", "(".repeat(600), ")".repeat(600));
         assert_eq!(eval_expression(&deep, &mut c).unwrap_err(), MolangError::TooDeep);
         assert_eq!(eval_expression("1 / 0", &mut c).unwrap_err(), MolangError::DivisionByZero);
         assert_eq!(eval_expression("1 +", &mut c).unwrap_err(), MolangError::Syntax("unexpected token None".into()));

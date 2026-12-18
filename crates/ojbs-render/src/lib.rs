@@ -22,5 +22,5 @@ pub use error::DecodeError;
 pub use image::RgbaImage;
 pub use texture::{
     load_texture, mcmeta_path_for, parse_mcmeta, slice_frames, AnimationMeta, Texture,
-    DEFAULT_FRAMETIME, MAX_MCMETA_BYTES,
+    DEFAULT_FRAMETIME,
 };

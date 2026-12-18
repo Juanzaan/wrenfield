@@ -3,14 +3,9 @@
 //!
 //! Faces are triangulated by fan; negative (relative) indices are resolved against the
 //! counts seen so far; groups are kept so the caller can attach materials. Everything is
-//! bounded and fail-closed: oversized files, absurd index values and malformed lines return
-//! a typed error instead of panicking.
+//! fail-closed: absurd index values and malformed lines return a typed error instead of
+//! panicking, while vertex/element counts have no roof.
 
-
-/// Maximum OBJ source size in bytes (real Lunar hat/bodywear models are tens of KiB).
-pub const MAX_OBJ_BYTES: usize = 16 * 1024 * 1024;
-/// Maximum vertices, texture coordinates, normals or triangles in one model.
-pub const MAX_OBJ_ELEMENTS: usize = 1_000_000;
 
 /// Why an OBJ could not be loaded.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,10 +20,8 @@ pub enum ObjError {
 impl std::fmt::Display for ObjError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::TooLarge(n) => write!(f, "obj is {n} bytes (limit {MAX_OBJ_BYTES})"),
-            Self::TooManyElements(what) => {
-                write!(f, "too many {what} (limit {MAX_OBJ_ELEMENTS})")
-            }
+            Self::TooLarge(n) => write!(f, "obj is {n} bytes"),
+            Self::TooManyElements(what) => write!(f, "too many {what}"),
             Self::BadIndex { line, index, available } => write!(
                 f,
                 "line {line}: index {index} out of range ({available} defined)"
@@ -138,9 +131,6 @@ fn parse_face_vertex(
 
 /// Parse an OBJ from text.
 pub fn parse_obj(text: &str) -> Result<ObjModel, ObjError> {
-    if text.len() > MAX_OBJ_BYTES {
-        return Err(ObjError::TooLarge(text.len()));
-    }
     let mut model = ObjModel::default();
     for (line_no, raw) in text.lines().enumerate() {
         let line = line_no + 1;
@@ -160,14 +150,8 @@ pub fn parse_obj(text: &str) -> Result<ObjModel, ObjError> {
                     })?;
                 }
                 if keyword == "v" {
-                    if model.positions.len() >= MAX_OBJ_ELEMENTS {
-                        return Err(ObjError::TooManyElements("vertices"));
-                    }
                     model.positions.push(values);
                 } else {
-                    if model.normals.len() >= MAX_OBJ_ELEMENTS {
-                        return Err(ObjError::TooManyElements("normals"));
-                    }
                     model.normals.push(values);
                 }
             }
@@ -178,9 +162,6 @@ pub fn parse_obj(text: &str) -> Result<ObjModel, ObjError> {
                         line,
                         reason: format!("bad number {text:?}"),
                     })?;
-                }
-                if model.uvs.len() >= MAX_OBJ_ELEMENTS {
-                    return Err(ObjError::TooManyElements("texture coordinates"));
                 }
                 model.uvs.push(values);
             }
@@ -199,9 +180,6 @@ pub fn parse_obj(text: &str) -> Result<ObjModel, ObjError> {
                 }
                 let group_index = model.groups.len() - 1;
                 for i in 1..face.len() - 1 {
-                    if model.triangle_count() >= MAX_OBJ_ELEMENTS {
-                        return Err(ObjError::TooManyElements("triangles"));
-                    }
                     let (a, b, c) = (face[0], face[i], face[i + 1]);
                     model.groups[group_index].triangles.push(ObjTriangle {
                         positions: [a.0, b.0, c.0],

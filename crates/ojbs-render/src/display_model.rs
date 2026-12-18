@@ -6,23 +6,16 @@
 //! cosmetic rendering uses the composed matrix to place the model in the hand.
 //!
 //! Transforms compose in vanilla order: translation, then XYZ rotation in degrees, then
-//! scale. Parsing is bounded ([`MAX_TEXTURES`], [`MAX_DISPLAY_ENTRIES`], [`MAX_TEXT_CHARS`],
-//! [`MAX_SCALE`]) and fail-closed: bad JSON or non-finite transform components return a typed
+//! scale. Parsing is fail-closed: bad JSON or non-finite transform components return a typed
 //! error, never a panic. Unknown keys are ignored so newer schema revisions stay loadable.
+//! There is no roof on texture entries, display entries, name length or scale; only
+//! structural validity is enforced.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Deserializer, Serialize};
 
-/// Maximum entries in the `textures` map.
-pub const MAX_TEXTURES: usize = 64;
-/// Maximum entries in the `display` map.
-pub const MAX_DISPLAY_ENTRIES: usize = 64;
-/// Maximum characters in a texture key, texture path or display slot name.
-pub const MAX_TEXT_CHARS: usize = 512;
-/// Maximum absolute value of one display scale component.
-pub const MAX_SCALE: f32 = 64.0;
 /// Texture size assumed when `texture_size` is absent (vanilla's 16x16 default).
 pub const DEFAULT_TEXTURE_SIZE: [u32; 2] = [16, 16];
 
@@ -46,7 +39,8 @@ pub enum DisplayModelError {
     Io { path: PathBuf, source: std::io::Error },
     /// JSON was malformed or had the wrong shape.
     Json(String),
-    /// A bound ([`MAX_TEXTURES`], [`MAX_DISPLAY_ENTRIES`], [`MAX_TEXT_CHARS`]) was exceeded.
+    /// A bound was exceeded. Retained for API compatibility; parsing no longer
+    /// enforces a count, length or scale cap.
     Limit(String),
     /// A value was structurally valid JSON but unusable (zero texture size, non-finite
     /// transform component, duplicate slot after normalization).
@@ -143,7 +137,7 @@ impl DisplayModel {
             .unwrap_or_default()
     }
 
-    /// Enforce the caps, normalize slot names and sanitize transform components.
+    /// Normalize slot names and sanitize transform components.
     ///
     /// [`parse_display_model`] calls this after deserialization; callers that build a
     /// [`DisplayModel`] by hand should call it before rendering.
@@ -154,30 +148,9 @@ impl DisplayModel {
                 self.texture_size
             )));
         }
-        if self.textures.len() > MAX_TEXTURES {
-            return Err(DisplayModelError::Limit(format!(
-                "{} textures over the {MAX_TEXTURES} cap",
-                self.textures.len()
-            )));
-        }
-        if self.display.len() > MAX_DISPLAY_ENTRIES {
-            return Err(DisplayModelError::Limit(format!(
-                "{} display entries over the {MAX_DISPLAY_ENTRIES} cap",
-                self.display.len()
-            )));
-        }
-
-        let mut textures = BTreeMap::new();
-        for (key, value) in std::mem::take(&mut self.textures) {
-            check_text(&key, "texture key")?;
-            check_text(&value, "texture path")?;
-            textures.insert(key, value);
-        }
-        self.textures = textures;
 
         let mut display = BTreeMap::new();
         for (slot, transform) in std::mem::take(&mut self.display) {
-            check_text(&slot, "display slot")?;
             let key = normalize_slot(&slot);
             if display.contains_key(&key) {
                 return Err(DisplayModelError::Invalid(format!(
@@ -191,23 +164,13 @@ impl DisplayModel {
     }
 }
 
-fn check_text(value: &str, what: &str) -> Result<(), DisplayModelError> {
-    let chars = value.chars().count();
-    if chars > MAX_TEXT_CHARS {
-        return Err(DisplayModelError::Limit(format!(
-            "{what} is {chars} chars, over the {MAX_TEXT_CHARS}-char cap"
-        )));
-    }
-    Ok(())
-}
-
 fn sanitize_transform(
     slot: &str,
     mut transform: DisplayTransform,
 ) -> Result<DisplayTransform, DisplayModelError> {
-    sanitize_vec3(slot, "rotation", &mut transform.rotation, None)?;
-    sanitize_vec3(slot, "translation", &mut transform.translation, None)?;
-    sanitize_vec3(slot, "scale", &mut transform.scale, Some(MAX_SCALE))?;
+    sanitize_vec3(slot, "rotation", &mut transform.rotation)?;
+    sanitize_vec3(slot, "translation", &mut transform.translation)?;
+    sanitize_vec3(slot, "scale", &mut transform.scale)?;
     Ok(transform)
 }
 
@@ -215,16 +178,12 @@ fn sanitize_vec3(
     slot: &str,
     name: &str,
     values: &mut [f32; 3],
-    clamp: Option<f32>,
 ) -> Result<(), DisplayModelError> {
     for value in values.iter_mut() {
         if !value.is_finite() {
             return Err(DisplayModelError::Invalid(format!(
                 "display slot {slot:?} {name} has a non-finite component"
             )));
-        }
-        if let Some(limit) = clamp {
-            *value = value.clamp(-limit, limit);
         }
     }
     Ok(())
@@ -500,63 +459,43 @@ mod tests {
     }
 
     #[test]
-    fn texture_and_display_caps() {
+    fn texture_and_display_entries_have_no_cap() {
+        // Well past the old 64-entry ceilings: every entry is accepted.
         let mut textures = serde_json::Map::new();
-        for i in 0..=MAX_TEXTURES {
+        for i in 0..300 {
             textures.insert(format!("t{i}"), serde_json::json!("x"));
         }
         let json = serde_json::json!({"textures": textures}).to_string();
-        assert!(matches!(
-            parse_display_model(&json),
-            Err(DisplayModelError::Limit(_))
-        ));
+        assert_eq!(parse_display_model(&json).unwrap().textures.len(), 300);
 
         let mut display = serde_json::Map::new();
-        for i in 0..=MAX_DISPLAY_ENTRIES {
+        for i in 0..300 {
             display.insert(format!("slot{i}"), serde_json::json!({}));
         }
         let json = serde_json::json!({"display": display}).to_string();
-        assert!(matches!(
-            parse_display_model(&json),
-            Err(DisplayModelError::Limit(_))
-        ));
-
-        // Exactly at the caps is accepted.
-        let mut textures = serde_json::Map::new();
-        for i in 0..MAX_TEXTURES {
-            textures.insert(format!("t{i}"), serde_json::json!("x"));
-        }
-        assert!(parse_display_model(&serde_json::json!({"textures": textures}).to_string()).is_ok());
+        assert_eq!(parse_display_model(&json).unwrap().display.len(), 300);
     }
 
     #[test]
-    fn text_cap() {
-        let long = "a".repeat(MAX_TEXT_CHARS + 1);
+    fn long_text_has_no_cap() {
+        let long = "a".repeat(5000);
         let json = serde_json::json!({"textures": {"particle": long}}).to_string();
-        assert!(matches!(
-            parse_display_model(&json),
-            Err(DisplayModelError::Limit(_))
-        ));
+        let model = parse_display_model(&json).unwrap();
+        assert_eq!(model.textures.get("particle").map(String::len), Some(5000));
 
-        let long_key = "s".repeat(MAX_TEXT_CHARS + 1);
+        let long_key = "s".repeat(5000);
         let json = serde_json::json!({"display": {long_key: {}}}).to_string();
-        assert!(matches!(
-            parse_display_model(&json),
-            Err(DisplayModelError::Limit(_))
-        ));
-
-        let exact = "a".repeat(MAX_TEXT_CHARS);
-        let json = serde_json::json!({"textures": {"particle": exact}}).to_string();
-        assert!(parse_display_model(&json).is_ok());
+        assert_eq!(parse_display_model(&json).unwrap().display.len(), 1);
     }
 
     #[test]
-    fn scale_clamped_and_non_finite_rejected() {
+    fn scale_preserved_and_non_finite_rejected() {
+        // No clamp: a large finite scale is user content, kept exactly.
         let model = parse_display_model(
             r#"{"display": {"gui": {"scale": [1000, -1000, 2]}}}"#,
         )
         .unwrap();
-        assert_vec3(model.transform("gui").scale, [MAX_SCALE, -MAX_SCALE, 2.0]);
+        assert_vec3(model.transform("gui").scale, [1000.0, -1000.0, 2.0]);
 
         let mut model = DisplayModel::default();
         model.display.insert(

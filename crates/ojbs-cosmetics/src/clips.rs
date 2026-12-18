@@ -33,13 +33,6 @@ use serde::Deserialize;
 
 use crate::emotes::{emotes_path, EmoteCatalog};
 
-/// Hard cap on emote entries turned into clips.
-pub const MAX_CLIPS: usize = 1024;
-/// Hard cap on prop resources stored for one clip.
-pub const MAX_PROPS: usize = 54;
-/// Hard cap on texture resources stored for one clip.
-pub const MAX_TEX: usize = 64;
-
 /// Why an emote clip index could not be built.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ClipError {
@@ -47,7 +40,8 @@ pub enum ClipError {
     Io { path: PathBuf, error: String },
     /// The emote index file is not valid JSON of the expected (tolerant) shape.
     Json { path: PathBuf, error: String },
-    /// A container exceeded its cap.
+    /// A container exceeded its cap. Retained for API compatibility; building
+    /// no longer enforces a cap.
     Limit {
         what: &'static str,
         count: usize,
@@ -164,17 +158,9 @@ impl EmoteClipIndex {
 /// Prop and texture resources come from the emote's `meshes` entries and are
 /// only kept when they resolve on disk.
 ///
-/// The first catalogue entry for a duplicate id wins. Caps are checked before
-/// any asset resolution so a hostile file cannot make the resolver do the work:
-/// [`MAX_CLIPS`] on the catalogue, then [`MAX_PROPS`] / [`MAX_TEX`] per clip.
+/// The first catalogue entry for a duplicate id wins. No cap is applied to the
+/// number of clips, or to the props/textures one clip may carry.
 pub fn build(catalog: &EmoteCatalog, lunar_root: &Path) -> Result<EmoteClipIndex, ClipError> {
-    if catalog.emotes.len() > MAX_CLIPS {
-        return Err(ClipError::Limit {
-            what: "clips",
-            count: catalog.emotes.len(),
-            max: MAX_CLIPS,
-        });
-    }
     let path = emotes_path(lunar_root);
     let text = fs::read_to_string(&path).map_err(|error| ClipError::Io {
         path: path.clone(),
@@ -217,20 +203,6 @@ pub fn build(catalog: &EmoteCatalog, lunar_root: &Path) -> Result<EmoteClipIndex
                     texture_resources.push(mesh.texture.clone());
                 }
             }
-        }
-        if prop_resources.len() > MAX_PROPS {
-            return Err(ClipError::Limit {
-                what: "props",
-                count: prop_resources.len(),
-                max: MAX_PROPS,
-            });
-        }
-        if texture_resources.len() > MAX_TEX {
-            return Err(ClipError::Limit {
-                what: "textures",
-                count: texture_resources.len(),
-                max: MAX_TEX,
-            });
         }
         prop_resources.retain(|resource| catalog.resolve_asset(lunar_root, resource).is_some());
         texture_resources.retain(|resource| catalog.resolve_asset(lunar_root, resource).is_some());
@@ -280,13 +252,6 @@ fn mesh_refs(path: &Path, text: &str) -> Result<BTreeMap<i32, Vec<String>>, Clip
     }
     let raw: RawClipIndex = serde_json::from_value(value).map_err(json)?;
     let raw_emotes = raw.emotes.unwrap_or_default();
-    if raw_emotes.len() > MAX_CLIPS {
-        return Err(ClipError::Limit {
-            what: "clips",
-            count: raw_emotes.len(),
-            max: MAX_CLIPS,
-        });
-    }
     let mut refs: BTreeMap<i32, Vec<String>> = BTreeMap::new();
     for emote in raw_emotes {
         let names = refs.entry(emote.id.unwrap_or(0)).or_default();
@@ -493,95 +458,50 @@ mod tests {
     }
 
     #[test]
-    fn enforces_caps_and_accepts_the_boundary() {
+    fn no_caps_on_clips_props_or_textures() {
         let dir = temp_dir("caps");
         let root = dir.join("lunar");
 
-        // MAX_CLIPS fails before any file I/O.
-        let mut catalog = EmoteCatalog::default();
-        catalog.emotes = (0..=MAX_CLIPS as i32)
-            .map(|id| EmoteSpec {
-                id,
-                ..Default::default()
-            })
-            .collect();
-        assert_eq!(
-            build(&catalog, &root).unwrap_err(),
-            ClipError::Limit {
-                what: "clips",
-                count: MAX_CLIPS + 1,
-                max: MAX_CLIPS
-            }
-        );
-
-        // Exactly MAX_CLIPS is accepted.
+        // Far past the old 1024-clip ceiling: every emote becomes a clip.
         write_index(&root, r#"{"emotes": []}"#);
         let mut catalog = EmoteCatalog::default();
-        catalog.emotes = (0..MAX_CLIPS as i32)
+        catalog.emotes = (0..2000)
             .map(|id| EmoteSpec {
                 id,
                 ..Default::default()
             })
             .collect();
-        assert_eq!(build(&catalog, &root).unwrap().clips.len(), MAX_CLIPS);
+        assert_eq!(build(&catalog, &root).unwrap().clips.len(), 2000);
 
-        // MAX_PROPS: 55 referenced props on one emote.
-        let names: Vec<String> = (0..=MAX_PROPS).map(|i| format!("p{i}")).collect();
+        // More props and textures on one emote than the old 54/64 ceilings.
+        let prop_names: Vec<String> = (0..200).map(|i| format!("p{i}")).collect();
+        let tex_names: Vec<String> = (0..200).map(|i| format!("t{i}")).collect();
+        let mut names = prop_names.clone();
+        names.extend(tex_names.clone());
         write_index(&root, &emote_with_meshes(1, &names));
         let mut catalog = EmoteCatalog::default();
         catalog.emotes = vec![EmoteSpec {
             id: 1,
             ..Default::default()
         }];
-        catalog.props = (0..=MAX_PROPS)
-            .map(|i| format!("lunar:emotes/models/props/p{i}.bobj"))
+        catalog.props = prop_names
+            .iter()
+            .map(|name| format!("lunar:emotes/models/props/{name}.bobj"))
             .collect();
-        assert_eq!(
-            build(&catalog, &root).unwrap_err(),
-            ClipError::Limit {
-                what: "props",
-                count: MAX_PROPS + 1,
-                max: MAX_PROPS
-            }
-        );
-
-        // Exactly MAX_PROPS is accepted (assets are missing, so the list empties).
-        catalog.props.truncate(MAX_PROPS);
-        let names: Vec<String> = (0..MAX_PROPS).map(|i| format!("p{i}")).collect();
-        write_index(&root, &emote_with_meshes(1, &names));
-        assert!(build(&catalog, &root).is_ok());
-
-        // MAX_TEX: 65 mesh textures, no props.
-        let names: Vec<String> = (0..=MAX_TEX).map(|i| format!("t{i}")).collect();
-        write_index(&root, &emote_with_meshes(1, &names));
-        let mut catalog = EmoteCatalog::default();
-        catalog.emotes = vec![EmoteSpec {
-            id: 1,
-            ..Default::default()
-        }];
-        for i in 0..=MAX_TEX {
+        for name in &tex_names {
             catalog.meshes.insert(
-                format!("t{i}"),
+                name.clone(),
                 MeshSpec {
-                    texture: format!("lunar:emotes/textures/t{i}.webp"),
+                    texture: format!("lunar:emotes/textures/{name}.webp"),
                     ..Default::default()
                 },
             );
         }
-        assert_eq!(
-            build(&catalog, &root).unwrap_err(),
-            ClipError::Limit {
-                what: "textures",
-                count: MAX_TEX + 1,
-                max: MAX_TEX
-            }
-        );
-
-        // Exactly MAX_TEX is accepted.
-        catalog.meshes.remove(&format!("t{MAX_TEX}"));
-        let names: Vec<String> = (0..MAX_TEX).map(|i| format!("t{i}")).collect();
-        write_index(&root, &emote_with_meshes(1, &names));
-        assert!(build(&catalog, &root).is_ok());
+        let index = build(&catalog, &root).unwrap();
+        let clip = index.get(1).unwrap();
+        // Nothing is on disk, so the resolved lists empty out, but nothing was capped away.
+        assert!(clip.prop_resources.is_empty());
+        assert!(clip.texture_resources.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

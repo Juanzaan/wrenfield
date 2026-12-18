@@ -433,16 +433,20 @@ fn load_texture_defaults_frame_height_to_width_and_validates() {
         other => panic!("expected InvalidMeta, got {other:?}"),
     }
 
-    // Oversized mcmeta → InvalidMeta without parsing.
+    // A large mcmeta is not refused by size: it is read whole and only its content
+    // decides. One MiB of padding around a valid animation block still loads.
     let big_meta = dir.file("bigmeta.webp");
     fs::write(&big_meta, &webp).unwrap();
     let big_meta_path = dir.file("bigmeta.webp.mcmeta");
-    let big = vec![b' '; (ojbs_render::MAX_MCMETA_BYTES + 1) as usize];
-    fs::write(&big_meta_path, &big).unwrap();
-    assert!(matches!(
-        load_texture(&big_meta),
-        Err(DecodeError::InvalidMeta { .. })
-    ));
+    let padding = " ".repeat(1024 * 1024);
+    fs::write(
+        &big_meta_path,
+        format!(r#"{{"animation": {{"frametime": 2, "width": 2, "height": 2}}{padding}}}"#),
+    )
+    .unwrap();
+    let texture = load_texture(&big_meta).unwrap();
+    assert_eq!(texture.frametime, 2);
+    assert_eq!(texture.frames.len(), 8);
 }
 
 #[test]

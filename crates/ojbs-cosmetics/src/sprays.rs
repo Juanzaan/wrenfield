@@ -13,8 +13,8 @@
 //!   wrapped as `{"badges": [...]}`.
 //!
 //! Parsing is tolerant (unknown keys ignored, missing fields defaulted, `particleColor`
-//! accepted as a hex string or a number) and bounded ([`MAX_SPRAYS`], [`MAX_BADGES`],
-//! [`MAX_TEXT_CHARS`] turn a hostile file into a typed [`CatalogError::Limit`]).
+//! accepted as a hex string or a number); malformed JSON is a typed
+//! [`CatalogError::Json`], with no cap on entry count or text length.
 //!
 //! Geometry follows Lunar's placement (`vlkwwbzvzhmsee.zspatfptjawjvu`,
 //! `ctkcwonrpxcuve.giueeghnvtkste`, per `research/22-lunar-emotes-sprays-re.md` §4): a spray
@@ -27,13 +27,6 @@ use std::path::{Path, PathBuf};
 
 use ojbs_core::cosmetics::asset_candidates;
 use serde::Deserialize;
-
-/// Hard cap on parsed spray entries.
-pub const MAX_SPRAYS: usize = 256;
-/// Hard cap on parsed badge entries.
-pub const MAX_BADGES: usize = 512;
-/// Hard cap on one text field (name, description, resource path, released date).
-pub const MAX_TEXT_CHARS: usize = 256;
 
 /// One Minecraft block in model units. Spray `width`/`height` in `sprays.json` are in
 /// blocks (all 1 on the real install), so a quad spans `width` blocks.
@@ -50,7 +43,8 @@ pub enum CatalogError {
     Io { path: PathBuf, error: String },
     /// The index file is not valid JSON of the expected (tolerant) shape.
     Json { path: PathBuf, error: String },
-    /// A container or text field exceeded its cap.
+    /// A container or text field exceeded its cap. Retained for API
+    /// compatibility; parsing no longer enforces a cap.
     Limit {
         what: &'static str,
         count: usize,
@@ -180,18 +174,6 @@ fn entries_from(value: serde_json::Value, key: &str, path: &Path) -> Result<Vec<
     }
 }
 
-fn check_text(what: &'static str, text: &str) -> Result<(), CatalogError> {
-    let count = text.chars().count();
-    if count > MAX_TEXT_CHARS {
-        return Err(CatalogError::Limit {
-            what,
-            count,
-            max: MAX_TEXT_CHARS,
-        });
-    }
-    Ok(())
-}
-
 fn finite_or_zero(value: f32) -> f32 {
     if value.is_finite() {
         value
@@ -226,21 +208,12 @@ impl SprayCatalog {
     fn from_json_str(path: &Path, text: &str) -> Result<Self, CatalogError> {
         let value: serde_json::Value = serde_json::from_str(text).map_err(|e| json_error(path, e))?;
         let raw_entries = entries_from(value, "sprays", path)?;
-        if raw_entries.len() > MAX_SPRAYS {
-            return Err(CatalogError::Limit {
-                what: "sprays",
-                count: raw_entries.len(),
-                max: MAX_SPRAYS,
-            });
-        }
         let mut sprays = Vec::with_capacity(raw_entries.len());
         for entry in raw_entries {
             let raw: RawSpray = serde_json::from_value(entry_object(entry))
                 .map_err(|e| json_error(path, e))?;
             let name = raw.name.unwrap_or_default();
             let resource = raw.resource.unwrap_or_default();
-            check_text("spray name", &name)?;
-            check_text("spray resource", &resource)?;
             sprays.push(SpraySpec {
                 id: raw.id.unwrap_or(0),
                 name,
@@ -308,13 +281,6 @@ impl BadgeCatalog {
     fn from_json_str(path: &Path, text: &str) -> Result<Self, CatalogError> {
         let value: serde_json::Value = serde_json::from_str(text).map_err(|e| json_error(path, e))?;
         let raw_entries = entries_from(value, "badges", path)?;
-        if raw_entries.len() > MAX_BADGES {
-            return Err(CatalogError::Limit {
-                what: "badges",
-                count: raw_entries.len(),
-                max: MAX_BADGES,
-            });
-        }
         let mut badges = Vec::with_capacity(raw_entries.len());
         for entry in raw_entries {
             let raw: RawBadge = serde_json::from_value(entry_object(entry))
@@ -322,12 +288,6 @@ impl BadgeCatalog {
             let name = raw.name.unwrap_or_default();
             let description = raw.description.unwrap_or_default();
             let resource = raw.resource.unwrap_or_default();
-            check_text("badge name", &name)?;
-            check_text("badge description", &description)?;
-            check_text("badge resource", &resource)?;
-            if let Some(released) = &raw.released_at {
-                check_text("badge releasedAt", released)?;
-            }
             badges.push(BadgeSpec {
                 id: raw.id.unwrap_or(0),
                 name,
@@ -721,53 +681,29 @@ mod tests {
     }
 
     #[test]
-    fn enforces_caps_and_accepts_the_boundary() {
+    fn no_caps_on_entries_or_text() {
         let dir = temp_dir("caps");
 
-        assert!(matches!(
-            load_sprays(&dir, &sprays_json(MAX_SPRAYS)),
-            Ok(catalog) if catalog.sprays.len() == MAX_SPRAYS
-        ));
-        assert_eq!(
-            load_sprays(&dir, &sprays_json(MAX_SPRAYS + 1)).unwrap_err(),
-            CatalogError::Limit { what: "sprays", count: MAX_SPRAYS + 1, max: MAX_SPRAYS }
-        );
+        // Far past the old 256/512-entry ceilings: everything parses.
+        assert_eq!(load_sprays(&dir, &sprays_json(2000)).unwrap().sprays.len(), 2000);
+        assert_eq!(load_badges(&dir, &badges_json(2000)).unwrap().badges.len(), 2000);
 
-        assert!(matches!(
-            load_badges(&dir, &badges_json(MAX_BADGES)),
-            Ok(catalog) if catalog.badges.len() == MAX_BADGES
-        ));
-        assert_eq!(
-            load_badges(&dir, &badges_json(MAX_BADGES + 1)).unwrap_err(),
-            CatalogError::Limit { what: "badges", count: MAX_BADGES + 1, max: MAX_BADGES }
-        );
+        // Text is not capped: multi-byte and long fields round-trip whole.
+        let long = "x".repeat(5000);
+        let catalog = load_sprays(&dir, &format!(r#"[{{"id":1,"name":"{long}","resource":"{long}"}}]"#)).unwrap();
+        assert_eq!(catalog.sprays[0].name.chars().count(), 5000);
+        assert_eq!(catalog.sprays[0].resource.chars().count(), 5000);
 
-        // MAX_TEXT_CHARS counts characters, not bytes: 256 'e' pass.
-        let exact = "e".repeat(MAX_TEXT_CHARS);
-        let catalog = load_sprays(&dir, &format!(r#"[{{"id":1,"name":"{exact}"}}]"#)).unwrap();
-        assert_eq!(catalog.sprays[0].name.chars().count(), MAX_TEXT_CHARS);
-
-        let long = "x".repeat(MAX_TEXT_CHARS + 1);
-        for (json, what) in [
-            (format!(r#"[{{"name":"{long}"}}]"#), "spray name"),
-            (format!(r#"[{{"resource":"{long}"}}]"#), "spray resource"),
-        ] {
-            assert_eq!(
-                load_sprays(&dir, &json).unwrap_err(),
-                CatalogError::Limit { what, count: MAX_TEXT_CHARS + 1, max: MAX_TEXT_CHARS }
-            );
-        }
-        for (json, what) in [
-            (format!(r#"[{{"name":"{long}"}}]"#), "badge name"),
-            (format!(r#"[{{"description":"{long}"}}]"#), "badge description"),
-            (format!(r#"[{{"resource":"{long}"}}]"#), "badge resource"),
-            (format!(r#"[{{"releasedAt":"{long}"}}]"#), "badge releasedAt"),
-        ] {
-            assert_eq!(
-                load_badges(&dir, &json).unwrap_err(),
-                CatalogError::Limit { what, count: MAX_TEXT_CHARS + 1, max: MAX_TEXT_CHARS }
-            );
-        }
+        let exact = "é".repeat(5000);
+        let catalog = load_badges(
+            &dir,
+            &format!(r#"[{{"name":"{exact}","description":"{long}","resource":"{long}","releasedAt":"{long}"}}]"#),
+        )
+        .unwrap();
+        assert_eq!(catalog.badges[0].name.chars().count(), 5000);
+        assert_eq!(catalog.badges[0].description.chars().count(), 5000);
+        assert_eq!(catalog.badges[0].resource.chars().count(), 5000);
+        assert_eq!(catalog.badges[0].released_at.as_deref().unwrap().chars().count(), 5000);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -12,24 +12,13 @@
 //!
 //! `padding` is a gutter *between* neighbours and between shelves, not a border
 //! around the atlas: the outer edge is the texture edge (sample with
-//! `CLAMP_TO_EDGE`), and a `MAX_IMAGE`-sized image still fits a `max_size` atlas.
+//! `CLAMP_TO_EDGE`). There is no roof on the number of images, the size of any
+//! one image, or the total pixels an atlas may hold; the only bounds are the
+//! builder's own `max_size` edge and arithmetic overflow.
 
 use std::fmt;
 
 use crate::image::RgbaImage;
-
-/// Maximum number of images one atlas can hold.
-pub const MAX_IMAGES: usize = 256;
-
-/// Maximum total pixels in a finished atlas (`4096 * 4096` = 16M pixels, 64 MiB
-/// RGBA8), independent of the per-axis `max_size` cap.
-pub const MAX_PIXELS: u64 = 4096 * 4096;
-
-/// Maximum width or height of one inserted image.
-pub const MAX_IMAGE: u32 = 2048;
-
-/// Largest atlas edge a builder can be configured with.
-pub const MAX_ATLAS_SIZE: u32 = 8192;
 
 /// Default atlas edge limit.
 pub const DEFAULT_MAX_SIZE: u32 = 2048;
@@ -40,11 +29,8 @@ pub const DEFAULT_PADDING: u32 = 2;
 /// Why an image could not be inserted or an atlas could not be finished.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AtlasError {
-    /// The image exceeds [`MAX_IMAGE`], or the packed atlas would exceed the
-    /// builder's `max_size` or [`MAX_PIXELS`].
+    /// The image does not fit the builder's configured `max_size`.
     TooLarge,
-    /// The atlas already holds [`MAX_IMAGES`] images.
-    TooManyImages,
     /// The image has a zero width or height.
     EmptyImage,
     /// Dimension arithmetic overflowed, or the pixel buffer does not match the
@@ -55,8 +41,7 @@ pub enum AtlasError {
 impl fmt::Display for AtlasError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            AtlasError::TooLarge => "image or atlas exceeds its size cap",
-            AtlasError::TooManyImages => "atlas holds too many images",
+            AtlasError::TooLarge => "image does not fit the configured atlas",
             AtlasError::EmptyImage => "image has a zero dimension",
             AtlasError::Overflow => {
                 "dimension arithmetic overflowed or the pixel buffer is inconsistent"
@@ -141,11 +126,11 @@ struct AtlasLayout {
 
 /// Incremental shelf packer for RGBA images.
 ///
-/// Every [`insert`](AtlasBuilder::insert) re-packs the pending set (at most
-/// [`MAX_IMAGES`] images) and returns the slot of the image just added. Because
-/// packing sorts by height, a later insert can move an earlier slot; the
-/// authoritative layout is the `slots` field of the [`Atlas`] returned by
-/// [`finish`](AtlasBuilder::finish), which is in insertion order.
+/// Every [`insert`](AtlasBuilder::insert) re-packs the pending set and returns the
+/// slot of the image just added. Because packing sorts by height, a later insert
+/// can move an earlier slot; the authoritative layout is the `slots` field of the
+/// [`Atlas`] returned by [`finish`](AtlasBuilder::finish), which is in insertion
+/// order.
 #[derive(Debug, Clone)]
 pub struct AtlasBuilder {
     max_size: u32,
@@ -171,9 +156,8 @@ impl AtlasBuilder {
         Self::default()
     }
 
-    /// Set the largest atlas edge. The value is capped at [`MAX_ATLAS_SIZE`]
-    /// and rounded down to a power of two (growth is power-of-two), so
-    /// `with_max_size(100)` becomes 64.
+    /// Set the largest atlas edge, rounded down to a power of two (growth is
+    /// power-of-two), so `with_max_size(100)` becomes 64.
     pub fn with_max_size(mut self, max_size: u32) -> Self {
         self.max_size = normalize_max_size(max_size);
         self
@@ -207,32 +191,22 @@ impl AtlasBuilder {
 
     /// Insert one image and return its slot in the current packing.
     ///
-    /// Rejects zero-sized images ([`AtlasError::EmptyImage`]), images larger
-    /// than [`MAX_IMAGE`] or that cannot fit the configured atlas, more than
-    /// [`MAX_IMAGES`] images, and a cumulative image area over [`MAX_PIXELS`].
-    /// On error the builder is unchanged.
+    /// Rejects zero-sized images ([`AtlasError::EmptyImage`]), images that cannot
+    /// fit the configured atlas, and pixel buffers whose length is inconsistent
+    /// with the header dimensions. On error the builder is unchanged.
     pub fn insert(&mut self, image: &RgbaImage) -> Result<AtlasSlot, AtlasError> {
         if image.width == 0 || image.height == 0 {
             return Err(AtlasError::EmptyImage);
-        }
-        if image.width > MAX_IMAGE || image.height > MAX_IMAGE {
-            return Err(AtlasError::TooLarge);
         }
         let pixels = u64::from(image.width) * u64::from(image.height);
         let expected = pixels.checked_mul(4).ok_or(AtlasError::Overflow)?;
         if image.pixels.len() as u64 != expected {
             return Err(AtlasError::Overflow);
         }
-        if self.pending.len() >= MAX_IMAGES {
-            return Err(AtlasError::TooManyImages);
-        }
         let total = self
             .total_pixels
             .checked_add(pixels)
             .ok_or(AtlasError::Overflow)?;
-        if total > MAX_PIXELS {
-            return Err(AtlasError::TooLarge);
-        }
 
         self.pending.push(image.clone());
         match self.pack() {
@@ -336,9 +310,6 @@ impl AtlasBuilder {
 
         let width = next_pow2(used_w)?;
         let height = next_pow2(used_h)?;
-        if u64::from(width) * u64::from(height) > MAX_PIXELS {
-            return Err(AtlasError::TooLarge);
-        }
 
         let mut slots = Vec::with_capacity(count);
         let atlas_w = width as f32;
@@ -368,16 +339,19 @@ impl AtlasBuilder {
     }
 }
 
-/// Cap to [`MAX_ATLAS_SIZE`] and round down to a power of two, at least 1.
+/// Round down to a power of two, at least 1.
 fn normalize_max_size(max_size: u32) -> u32 {
-    let capped = max_size.min(MAX_ATLAS_SIZE).max(1);
+    let capped = max_size.max(1);
     1 << (31 - capped.leading_zeros())
 }
 
 /// Smallest power of two `>= value` (at least 1), or [`AtlasError::Overflow`]
-/// if it does not fit a `u32`.
+/// if it does not fit the largest power of two representable in a `u32`.
 fn next_pow2(value: u64) -> Result<u32, AtlasError> {
     let value = u32::try_from(value).map_err(|_| AtlasError::Overflow)?;
+    if value > (1u32 << 31) {
+        return Err(AtlasError::Overflow);
+    }
     Ok(value.max(1).next_power_of_two())
 }
 
@@ -496,43 +470,45 @@ mod tests {
             Err(AtlasError::TooLarge)
         );
 
-        // max_size is capped and rounded down to a power of two.
-        assert_eq!(AtlasBuilder::new().with_max_size(100_000).max_size(), MAX_ATLAS_SIZE);
+        // max_size is rounded down to a power of two, never raised to a roof.
+        assert_eq!(AtlasBuilder::new().with_max_size(100_000).max_size(), 65_536);
         assert_eq!(AtlasBuilder::new().with_max_size(100).max_size(), 64);
         assert_eq!(AtlasBuilder::new().max_size(), DEFAULT_MAX_SIZE);
         assert_eq!(AtlasBuilder::new().padding(), DEFAULT_PADDING);
     }
 
     #[test]
-    fn oversize_images_rejected() {
-        let mut builder = AtlasBuilder::new();
+    fn oversize_images_rejected_only_by_max_size() {
+        // A 2049-wide image is fine now; it is rejected only when it cannot fit
+        // the configured atlas edge.
+        let mut builder = AtlasBuilder::new().with_max_size(2048).with_padding(0);
         assert_eq!(
-            builder.insert(&solid(MAX_IMAGE + 1, 1, [0; 4])),
+            builder.insert(&solid(2049, 1, [0; 4])),
             Err(AtlasError::TooLarge)
         );
         assert_eq!(
-            builder.insert(&solid(1, MAX_IMAGE + 1, [0; 4])),
+            builder.insert(&solid(1, 2049, [0; 4])),
             Err(AtlasError::TooLarge)
         );
-        // Fits MAX_IMAGE but not a small configured atlas.
+        // Fits a generous atlas.
+        let mut big = AtlasBuilder::new().with_max_size(4096).with_padding(0);
+        big.insert(&solid(2049, 1, [0; 4])).unwrap();
+        big.insert(&solid(1, 2049, [0; 4])).unwrap();
+        // Does not fit a small configured atlas.
         let mut small = AtlasBuilder::new().with_max_size(4).with_padding(0);
         assert_eq!(small.insert(&solid(5, 1, [0; 4])), Err(AtlasError::TooLarge));
         assert!(builder.is_empty(), "failed inserts leave the builder unchanged");
     }
 
     #[test]
-    fn too_many_images_rejected() {
-        assert_eq!(MAX_IMAGES, 256);
+    fn no_image_count_cap() {
+        // Well past the old 256-image ceiling: every 1x1 image packs.
         let mut builder = AtlasBuilder::new().with_padding(0);
-        for _ in 0..MAX_IMAGES {
+        for _ in 0..300 {
             builder.insert(&solid(1, 1, [1, 2, 3, 255])).unwrap();
         }
-        assert_eq!(builder.len(), MAX_IMAGES);
-        assert_eq!(
-            builder.insert(&solid(1, 1, [1, 2, 3, 255])),
-            Err(AtlasError::TooManyImages)
-        );
-        assert_eq!(builder.finish().unwrap().slots.len(), MAX_IMAGES);
+        assert_eq!(builder.len(), 300);
+        assert_eq!(builder.finish().unwrap().slots.len(), 300);
     }
 
     #[test]
@@ -678,16 +654,16 @@ mod tests {
     }
 
     #[test]
-    fn pixel_cap_rejects_runaway_atlas() {
-        // Five 2048x2048 images = 20M pixels > MAX_PIXELS (16M).
+    fn large_atlas_packs_without_pixel_cap() {
+        // Five 2048x2048 images = 20M pixels: no pixel roof, so they pack.
         let image = solid(2048, 2048, [5, 5, 5, 255]);
         let mut builder = AtlasBuilder::new()
             .with_padding(0)
-            .with_max_size(MAX_ATLAS_SIZE);
-        for _ in 0..4 {
+            .with_max_size(8192);
+        for _ in 0..5 {
             builder.insert(&image).unwrap();
         }
-        assert_eq!(builder.insert(&image), Err(AtlasError::TooLarge));
+        assert_eq!(builder.finish().unwrap().slots.len(), 5);
     }
 
     /// Lunar install root: `OJBS_LUNAR_DIR`, else `%USERPROFILE%/.lunarclient`

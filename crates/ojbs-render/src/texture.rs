@@ -9,11 +9,9 @@ use crate::{decode_webp, DecodeError, RgbaImage};
 /// omits `frametime` / sets it to `0` (Minecraft's default is 1 tick).
 pub const DEFAULT_FRAMETIME: u32 = 1;
 
-/// Frames produced from one mcmeta strip are not capped: local cosmetic sheets can carry
-/// any number of frames; only exact tiling and buffer consistency are enforced.
-
-/// Ceiling on `.mcmeta` file size (1 MiB); real files are well under 1 KiB.
-pub const MAX_MCMETA_BYTES: u64 = 1024 * 1024;
+/// Frames produced from one mcmeta strip and the size of the mcmeta itself are not
+/// capped: local cosmetic sheets can carry any number of frames; only exact tiling,
+/// buffer consistency and valid JSON are enforced.
 
 /// Parsed `animation` block from a Minecraft `.mcmeta` file.
 ///
@@ -207,26 +205,10 @@ fn read_mcmeta(path: &Path) -> Result<AnimationMeta, DecodeError> {
         path: path.to_path_buf(),
         reason,
     };
-    let meta = fs::metadata(path).map_err(|source| DecodeError::Io {
-        path: path.to_path_buf(),
-        source,
-    })?;
-    let len = meta.len();
-    if len > MAX_MCMETA_BYTES {
-        return Err(invalid(format!(
-            "mcmeta is {len} bytes, over the {MAX_MCMETA_BYTES}-byte cap"
-        )));
-    }
     let bytes = fs::read(path).map_err(|source| DecodeError::Io {
         path: path.to_path_buf(),
         source,
     })?;
-    if bytes.len() as u64 > MAX_MCMETA_BYTES {
-        return Err(invalid(format!(
-            "mcmeta is {} bytes, over the {MAX_MCMETA_BYTES}-byte cap",
-            bytes.len()
-        )));
-    }
     let text = String::from_utf8(bytes).map_err(|e| invalid(format!("not UTF-8: {e}")))?;
     parse_mcmeta_at(path, &text)
 }

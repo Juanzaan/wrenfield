@@ -1,10 +1,11 @@
-//! Bounded, offline query/stats over Lunar's local `cosmetics.json` catalogue.
+//! Offline query/stats over Lunar's local `cosmetics.json` catalogue.
 //!
 //! Parsing goes through [`CosmeticCatalog`] and asset presence through
 //! [`resolve_local_asset`], so a hostile catalogue can only ever produce bounded ASCII
 //! output and never touches paths outside the Lunar install. Every entry point fails
-//! closed: a missing, oversized or malformed catalogue is an error, never a partial
-//! result.
+//! closed: a missing or malformed catalogue is an error, never a partial result.
+//! Catalogue size and entry count have no roof; only the file actually being readable
+//! JSON of the expected shape matters.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -13,27 +14,23 @@ use std::path::{Path, PathBuf};
 
 use ojbs_core::cosmetics::{resolve_local_asset, CosmeticCatalog};
 
-/// Hard cap on rows printed by a catalogue query.
-pub const MAX_QUERY_ROWS: usize = 200;
-/// Default row count for a query (the hard cap).
-pub const DEFAULT_QUERY_LIMIT: usize = MAX_QUERY_ROWS;
-/// Catalogue files larger than this are refused before reading.
-pub const MAX_CATALOG_BYTES: u64 = 32 * 1024 * 1024;
-/// Parsed catalogues with more unique entries than this are refused.
-pub const MAX_CATALOG_ENTRIES: usize = 100_000;
+/// Default row count for a query.
+pub const DEFAULT_QUERY_LIMIT: usize = 200;
 
 /// Why a local catalogue could not be used.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CatalogError {
     /// No regular file at the expected path.
     Missing(PathBuf),
-    /// The file is larger than [`MAX_CATALOG_BYTES`].
+    /// The file was too large to use. Retained for API compatibility; loading no
+    /// longer enforces a byte cap.
     TooLarge { path: PathBuf, bytes: u64, max: u64 },
     /// The file exists but could not be read.
     Read { path: PathBuf, error: String },
     /// The file is not a valid catalogue array.
     Parse { path: PathBuf, error: String },
-    /// The parsed catalogue exceeds [`MAX_CATALOG_ENTRIES`].
+    /// The parsed catalogue had too many entries. Retained for API compatibility;
+    /// loading no longer enforces an entry cap.
     TooManyEntries { path: PathBuf, entries: usize, max: usize },
 }
 
@@ -75,13 +72,6 @@ pub fn load_catalog_file(path: &Path) -> Result<(CosmeticCatalog, u64), CatalogE
         return Err(CatalogError::Missing(path.to_path_buf()));
     }
     let bytes = metadata.len();
-    if bytes > MAX_CATALOG_BYTES {
-        return Err(CatalogError::TooLarge {
-            path: path.to_path_buf(),
-            bytes,
-            max: MAX_CATALOG_BYTES,
-        });
-    }
     let text = fs::read_to_string(path).map_err(|e| CatalogError::Read {
         path: path.to_path_buf(),
         error: e.to_string(),
@@ -90,13 +80,6 @@ pub fn load_catalog_file(path: &Path) -> Result<(CosmeticCatalog, u64), CatalogE
         path: path.to_path_buf(),
         error: e.to_string(),
     })?;
-    if catalog.len() > MAX_CATALOG_ENTRIES {
-        return Err(CatalogError::TooManyEntries {
-            path: path.to_path_buf(),
-            entries: catalog.len(),
-            max: MAX_CATALOG_ENTRIES,
-        });
-    }
     Ok((catalog, bytes))
 }
 
@@ -139,7 +122,7 @@ pub struct CatalogQuery {
     /// `Some(true)` = local asset file exists, `Some(false)` = it is missing.
     pub asset_present: Option<bool>,
     pub sort: CatalogSort,
-    /// Requested rows; clamped to [`MAX_QUERY_ROWS`].
+    /// Requested rows; the caller's own bound on how many to print.
     pub limit: usize,
 }
 
@@ -157,9 +140,9 @@ impl Default for CatalogQuery {
 }
 
 impl CatalogQuery {
-    /// The effective row cap (1..=[`MAX_QUERY_ROWS`]).
+    /// The effective row count: exactly what the caller asked for.
     pub fn effective_limit(&self) -> usize {
-        self.limit.min(MAX_QUERY_ROWS)
+        self.limit
     }
 }
 
@@ -575,16 +558,16 @@ mod tests {
         assert_eq!(result.limit, 5);
         assert!(format_query_table(&result).ends_with("... (205 more)"));
 
-        // A request above the hard cap is clamped to MAX_QUERY_ROWS.
+        // A request above the old 200-row cap prints every requested row.
         let huge = CatalogQuery {
             limit: 10_000,
             ..Default::default()
         };
         let result = query_catalog(&catalog, None, &huge);
-        assert_eq!(result.limit, MAX_QUERY_ROWS);
-        assert_eq!(result.printed(), MAX_QUERY_ROWS);
-        assert_eq!(result.more(), 10);
-        assert!(format_query_table(&result).ends_with("... (10 more)"));
+        assert_eq!(result.limit, 10_000);
+        assert_eq!(result.printed(), 210);
+        assert_eq!(result.more(), 0);
+        assert!(!format_query_table(&result).contains("more)"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

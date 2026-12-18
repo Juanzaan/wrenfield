@@ -11,7 +11,7 @@ use ojbs_core::cosmetics::{
 use ojbs_cosmetics::{
     ascii_bounded, catalog_stats, default_cache_path, fetch_outcome, format_query_table,
     load_catalog_file, query_catalog, refresh_many, CatalogQuery, CatalogSort, FetchOutcome,
-    RefreshResult, DEFAULT_QUERY_LIMIT, MAX_QUERY_ROWS,
+    RefreshResult, DEFAULT_QUERY_LIMIT,
 };
 
 const HELP: &str = "\
@@ -396,7 +396,7 @@ fn run() -> ExitCode {
             "--limit" => {
                 i += 1;
                 match args.get(i).and_then(|v| v.parse::<usize>().ok()) {
-                    Some(n) if n > 0 => query_limit = n.min(MAX_QUERY_ROWS),
+                    Some(n) if n > 0 => query_limit = n,
                     _ => {
                         eprintln!("--limit needs a positive integer");
                         return ExitCode::from(2);

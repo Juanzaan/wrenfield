@@ -34,38 +34,22 @@
 //! - `an` names repeat only twice inside `actions.bobj`; animations are kept in
 //!   file order rather than merged by name.
 //!
-//! Everything is bounded and fail-closed: oversized files, absurd indices,
-//! non-finite numbers and malformed records return a typed [`BobjError`]
-//! instead of panicking.
-//!
-//! Caps are enforced at the narrowest container that matches the real data:
-//! [`MAX_VERTICES`] per position/uv/normal array and [`MAX_FACES`] as a
-//! triangle total for the model, [`MAX_ANIMATIONS`] for the model,
-//! [`MAX_ACTORS`] per animation and [`MAX_KEYFRAMES`] per actor (the largest
-//! real file has 239,053 keyframes, but only 3,189 for one actor).
+//! Everything is fail-closed: absurd indices, non-finite numbers and malformed
+//! records return a typed [`BobjError`] instead of panicking. There is no roof
+//! on file size, vertex/face counts, animations, actors or keyframes; containers
+//! grow via overflow-checked allocation and the only rejection is malformed
+//! input.
 
 use std::collections::HashMap;
 use std::path::Path;
 
-/// Maximum BOBJ source size in bytes.
-pub const MAX_BOBJ_BYTES: usize = 64 * 1024 * 1024;
-/// Maximum positions, texture coordinates or normals stored by one model.
-pub const MAX_VERTICES: usize = 2_000_000;
-/// Maximum triangles stored by one model.
-pub const MAX_FACES: usize = 2_000_000;
-/// Maximum animations in one model.
-pub const MAX_ANIMATIONS: usize = 512;
-/// Maximum actors in one animation.
-pub const MAX_ACTORS: usize = 1024;
-/// Maximum keyframes on one actor.
-pub const MAX_KEYFRAMES: usize = 100_000;
-
 /// Why a BOBJ could not be loaded.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BobjError {
-    /// The source is bigger than [`MAX_BOBJ_BYTES`].
+    /// The source was larger than the loader would accept.
     TooLarge(usize),
-    /// A container hit its cap; the name is the capped thing.
+    /// A container hit a cap; the name is the capped thing. Retained for API
+    /// compatibility; the parser no longer enforces a count cap.
     TooManyElements(&'static str),
     /// A record could not be understood.
     Malformed { line: usize, reason: String },
@@ -74,7 +58,7 @@ pub enum BobjError {
 impl std::fmt::Display for BobjError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::TooLarge(n) => write!(f, "bobj is {n} bytes (limit {MAX_BOBJ_BYTES})"),
+            Self::TooLarge(n) => write!(f, "bobj is {n} bytes"),
             Self::TooManyElements(what) => write!(f, "too many {what}"),
             Self::Malformed { line, reason } => write!(f, "line {line}: {reason}"),
         }
@@ -303,7 +287,6 @@ struct MeshBuilder {
     positions: HashMap<u32, u32>,
     uvs: HashMap<u32, u32>,
     normals: HashMap<u32, u32>,
-    triangles: usize,
 }
 
 impl MeshBuilder {
@@ -317,7 +300,6 @@ impl MeshBuilder {
             positions: HashMap::new(),
             uvs: HashMap::new(),
             normals: HashMap::new(),
-            triangles: 0,
         }
     }
 
@@ -343,10 +325,6 @@ fn group_kind(name: &str) -> GroupKind {
 /// `o` and `g` start meshes, `usemtl` attaches a material to the current mesh,
 /// `f` polygons are fan-triangulated, and unknown records are skipped.
 pub fn parse_bobj(text: &str) -> Result<BobjModel, BobjError> {
-    if text.len() > MAX_BOBJ_BYTES {
-        return Err(BobjError::TooLarge(text.len()));
-    }
-
     let mut model = BobjModel::default();
     let mut global_positions: Vec<[f32; 3]> = Vec::new();
     let mut global_uvs: Vec<[f32; 2]> = Vec::new();
@@ -355,7 +333,6 @@ pub fn parse_bobj(text: &str) -> Result<BobjModel, BobjError> {
     let mut mesh: Option<MeshBuilder> = None;
     let mut pending_name = String::new();
     let mut pending_material: Option<String> = None;
-    let mut triangles = 0usize;
 
     let mut animation: Option<usize> = None;
     let mut actor: Option<usize> = None;
@@ -388,21 +365,12 @@ pub fn parse_bobj(text: &str) -> Result<BobjModel, BobjError> {
                 }
                 match keyword {
                     "v" => {
-                        if global_positions.len() >= MAX_VERTICES {
-                            return Err(BobjError::TooManyElements("vertices"));
-                        }
                         global_positions.push([values[0], values[1], values[2]]);
                     }
                     "vn" => {
-                        if global_normals.len() >= MAX_VERTICES {
-                            return Err(BobjError::TooManyElements("normals"));
-                        }
                         global_normals.push(values);
                     }
                     _ => {
-                        if global_uvs.len() >= MAX_VERTICES {
-                            return Err(BobjError::TooManyElements("texture coordinates"));
-                        }
                         global_uvs.push([values[0], values[1]]);
                     }
                 }
@@ -432,9 +400,6 @@ pub fn parse_bobj(text: &str) -> Result<BobjModel, BobjError> {
                 }
                 let builder = mesh.as_mut().expect("mesh was just created");
                 for i in 1..face.len() - 1 {
-                    if triangles >= MAX_FACES {
-                        return Err(BobjError::TooManyElements("faces"));
-                    }
                     let corners = [face[0], face[i], face[i + 1]];
                     let mut triangle = BobjFace::default();
                     for (slot, corner) in corners.into_iter().enumerate() {
@@ -469,8 +434,6 @@ pub fn parse_bobj(text: &str) -> Result<BobjModel, BobjError> {
                         }
                     }
                     builder.mesh.faces.push(triangle);
-                    builder.triangles += 1;
-                    triangles += 1;
                 }
             }
             "o" | "g" => {
@@ -488,9 +451,6 @@ pub fn parse_bobj(text: &str) -> Result<BobjModel, BobjError> {
             "an" => {
                 if rest.is_empty() {
                     return Err(malformed(line, "animation name missing"));
-                }
-                if model.animations.len() >= MAX_ANIMATIONS {
-                    return Err(BobjError::TooManyElements("animations"));
                 }
                 model.animations.push(BobjAnimation {
                     name: rest.to_string(),
@@ -511,9 +471,6 @@ pub fn parse_bobj(text: &str) -> Result<BobjModel, BobjError> {
                 let index = match animation.actors.iter().position(|a| a.name == rest) {
                     Some(index) => index,
                     None => {
-                        if animation.actors.len() >= MAX_ACTORS {
-                            return Err(BobjError::TooManyElements("actors"));
-                        }
                         animation.actors.push(BobjActor {
                             name: rest.to_string(),
                             keyframes: Vec::new(),
@@ -579,9 +536,6 @@ pub fn parse_bobj(text: &str) -> Result<BobjModel, BobjError> {
                     return Err(malformed(line, "BEZIER keyframe needs four handles"));
                 }
                 let actor = &mut model.animations[animation_index].actors[actor_index];
-                if actor.keyframes.len() >= MAX_KEYFRAMES {
-                    return Err(BobjError::TooManyElements("keyframes"));
-                }
                 actor.keyframes.push(BobjKeyframe {
                     time,
                     value,
@@ -605,13 +559,9 @@ pub fn parse_bobj(text: &str) -> Result<BobjModel, BobjError> {
 
 /// Load and parse a `.bobj` file from disk.
 ///
-/// Invalid UTF-8 is decoded lossily rather than rejected; the size cap is
-/// checked on the raw bytes before parsing.
+/// Invalid UTF-8 is decoded lossily rather than rejected.
 pub fn load_bobj(path: &Path) -> Result<BobjModel, BobjError> {
     let bytes = std::fs::read(path).map_err(|error| malformed(0, error.to_string()))?;
-    if bytes.len() > MAX_BOBJ_BYTES {
-        return Err(BobjError::TooLarge(bytes.len()));
-    }
     let text = String::from_utf8_lossy(&bytes);
     parse_bobj(&text)
 }
@@ -733,45 +683,31 @@ kf 0 0.25 SINE 0 0 1 1
     }
 
     #[test]
-    fn enforces_caps() {
-        assert!(matches!(
-            parse_bobj(&"#".repeat(MAX_BOBJ_BYTES + 1)),
-            Err(BobjError::TooLarge(_))
-        ));
-
+    fn oversized_inputs_parse() {
+        // No roof on any container: inputs that used to trip a cap now parse.
         let mut text = String::new();
-        for index in 0..=MAX_ANIMATIONS {
+        for index in 0..600 {
             text.push_str(&format!("an a{index}\n"));
         }
-        assert_eq!(
-            parse_bobj(&text),
-            Err(BobjError::TooManyElements("animations"))
-        );
+        assert_eq!(parse_bobj(&text).unwrap().animations.len(), 600);
 
         let mut text = String::from("an a\n");
-        for index in 0..=MAX_ACTORS {
+        for index in 0..1100 {
             text.push_str(&format!("ao a{index}\n"));
         }
-        assert_eq!(parse_bobj(&text), Err(BobjError::TooManyElements("actors")));
+        assert_eq!(parse_bobj(&text).unwrap().animations[0].actors.len(), 1100);
 
         let mut text = String::from("an a\nao b\n");
-        for _ in 0..=MAX_KEYFRAMES {
+        for _ in 0..100_100 {
             text.push_str("kf 0 0 LINEAR\n");
         }
         assert_eq!(
-            parse_bobj(&text),
-            Err(BobjError::TooManyElements("keyframes"))
+            parse_bobj(&text).unwrap().animations[0].actors[0].keyframes.len(),
+            100_100
         );
 
-        let text = "v 0 0 0\n".repeat(MAX_VERTICES + 1);
-        assert_eq!(
-            parse_bobj(&text),
-            Err(BobjError::TooManyElements("vertices"))
-        );
-
-        let mut text = String::from("v 0 0 0\nv 0 0 0\nv 0 0 0\n");
-        text.push_str(&"f 1 1 1\n".repeat(MAX_FACES + 1));
-        assert_eq!(parse_bobj(&text), Err(BobjError::TooManyElements("faces")));
+        let text = "v 0 0 0\n".repeat(2_000_001);
+        assert_eq!(parse_bobj(&text).unwrap().meshes.len(), 0);
     }
 
     fn kf(time: f32, value: f32) -> BobjKeyframe {

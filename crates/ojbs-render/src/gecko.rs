@@ -36,9 +36,10 @@
 //! - Gap 15's dispatch half: instruction keyframes are parsed and queryable here, but the
 //!   sound/particle handlers are game hooks.
 //!
-//! All parsing is bounded (`MAX_BONES`, `MAX_CUBES`, `MAX_ANIMATIONS`, `MAX_KEYFRAMES`)
-//! and fail-closed: bad JSON returns a typed error, never a panic. Unknown keys are
-//! ignored so newer schema revisions stay loadable.
+//! All parsing is fail-closed: bad JSON returns a typed error, never a panic. Unknown
+//! keys are ignored so newer schema revisions stay loadable. Bone, cube, animation,
+//! keyframe and instruction counts have no roof; containers grow via overflow-checked
+//! allocation and the only rejections are malformed data and hierarchy cycles.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -47,16 +48,6 @@ use serde_json::Value;
 
 use crate::molang::{self, MolangContext, MolangError};
 
-/// Maximum bones in one geometry.
-pub const MAX_BONES: usize = 4096;
-/// Maximum cubes across all bones of one geometry.
-pub const MAX_CUBES: usize = 65536;
-/// Maximum animations in one `.anim.json`.
-pub const MAX_ANIMATIONS: usize = 512;
-/// Maximum raw keyframe entries in one channel/axis before expansion.
-pub const MAX_KEYFRAMES: usize = 4096;
-/// Maximum sound/particle/timeline instructions in one animation.
-pub const MAX_INSTRUCTIONS: usize = 4096;
 /// Bedrock model units per block.
 pub const UNITS_PER_BLOCK: f32 = 16.0;
 /// Lunar's default transition length for every state machine (`aivoomjxwzijha`).
@@ -69,7 +60,8 @@ pub enum GeckoError {
     Io(String),
     /// JSON was malformed or had the wrong shape.
     Json(String),
-    /// A bound (`MAX_BONES`, `MAX_CUBES`, `MAX_ANIMATIONS`, `MAX_KEYFRAMES`) was exceeded.
+    /// A bound was exceeded. Retained for API compatibility; parsing no longer
+    /// enforces a count cap.
     Limit(String),
     /// Bone hierarchy references a missing parent or contains a cycle.
     Hierarchy(String),
@@ -482,12 +474,10 @@ pub struct PosedModel {
     pub cubes: Vec<PosedCube>,
 }
 
-/// Maximum quads one pose may carry into the in-world upload path.
-pub const MAX_POSE_QUADS: usize = 1024;
-
 impl PosedModel {
-    /// Flatten the posed cubes into quads, stopping at `max_quads` (bounded by
-    /// [`MAX_POSE_QUADS`] at the call sites that upload).
+    /// Flatten the posed cubes into quads, stopping at `max_quads`. Callers that
+    /// want no ceiling pass `usize::MAX`; the stop is the caller's own bound, not
+    /// a cap on how many quads a model may carry.
     pub fn flatten_quads(&self, max_quads: usize) -> Vec<GeoQuad> {
         let mut out = Vec::new();
         for cube in &self.cubes {
@@ -634,13 +624,6 @@ pub fn parse_geo(json: &str) -> Result<GeoModel, GeckoError> {
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    if bones.len() > MAX_BONES {
-        return Err(GeckoError::Limit(format!(
-            "{} bones over the {MAX_BONES} cap",
-            bones.len()
-        )));
-    }
-    let mut total_cubes = 0usize;
     for bone in bones {
         let name = bone
             .get("name")
@@ -660,12 +643,6 @@ pub fn parse_geo(json: &str) -> Result<GeoModel, GeckoError> {
             cubes: Vec::new(),
         };
         if let Some(cubes) = bone.get("cubes").and_then(Value::as_array) {
-            total_cubes += cubes.len();
-            if total_cubes > MAX_CUBES {
-                return Err(GeckoError::Limit(format!(
-                    "{total_cubes} cubes over the {MAX_CUBES} cap"
-                )));
-            }
             for cube in cubes {
                 let size = vec3(cube.get("size"));
                 let mut parsed_cube = GeoCube {
@@ -788,11 +765,6 @@ fn vector_slots(value: &Value) -> [Option<Value>; 3] {
 }
 
 fn collect_keys(value: &Value, time: f32, out: &mut Vec<RawKey>) -> Result<(), GeckoError> {
-    if out.len() >= MAX_KEYFRAMES {
-        return Err(GeckoError::Limit(format!(
-            "more than {MAX_KEYFRAMES} keyframes in one channel"
-        )));
-    }
     match value {
         Value::Object(map) => {
             let easing = map
@@ -989,11 +961,6 @@ fn parse_instructions(anim: &Value, out: &mut Vec<Instruction>) -> Result<(), Ge
                 _ => Vec::new(),
             };
             for effect in effects {
-                if out.len() >= MAX_INSTRUCTIONS {
-                    return Err(GeckoError::Limit(format!(
-                        "more than {MAX_INSTRUCTIONS} instruction keyframes"
-                    )));
-                }
                 out.push(Instruction { time, kind, effect });
             }
         }
@@ -1009,12 +976,6 @@ pub fn parse_anim(json: &str) -> Result<AnimFile, GeckoError> {
         .and_then(Value::as_object)
         .cloned()
         .unwrap_or_default();
-    if animations.len() > MAX_ANIMATIONS {
-        return Err(GeckoError::Limit(format!(
-            "{} animations over the {MAX_ANIMATIONS} cap",
-            animations.len()
-        )));
-    }
     let mut out = AnimFile::default();
     for (name, anim) in animations {
         let mut parsed = GeoAnimation {
@@ -1973,14 +1934,15 @@ mod tests {
     }
 
     #[test]
-    fn rejects_bad_json_and_bone_cap() {
+    fn rejects_bad_json_and_accepts_many_bones() {
         assert!(matches!(parse_geo("{"), Err(GeckoError::Json(_))));
-        let bones: Vec<String> = (0..=MAX_BONES).map(|i| format!("{{\"name\": \"b{i}\"}}")).collect();
+        // No bone roof: far past the old 4096 cap still parses.
+        let bones: Vec<String> = (0..5000).map(|i| format!("{{\"name\": \"b{i}\"}}")).collect();
         let huge = format!(
             "{{\"minecraft:geometry\": [{{\"description\": {{}}, \"bones\": [{}]}}]}}",
             bones.join(",")
         );
-        assert!(matches!(parse_geo(&huge), Err(GeckoError::Limit(_))));
+        assert_eq!(parse_geo(&huge).unwrap().bones.len(), 5000);
     }
 
     #[test]
@@ -2120,13 +2082,13 @@ mod tests {
     }
 
     #[test]
-    fn flatten_quads_is_bounded() {
+    fn flatten_quads_respects_the_caller_bound() {
         let model = parse_geo(GEO).unwrap();
         let mut ctx = MolangContext::new();
         let posed = evaluate_pose(&model, None, 0.0, &mut ctx).unwrap();
         assert_eq!(posed.flatten_quads(0).len(), 0);
         assert_eq!(posed.flatten_quads(3).len(), 3);
-        assert_eq!(posed.flatten_quads(MAX_POSE_QUADS).len(), 6);
+        assert_eq!(posed.flatten_quads(usize::MAX).len(), 6);
     }
 
     fn uv_span(rect: [f32; 4]) -> [f32; 4] {
