@@ -17,13 +17,10 @@ pub mod molang;
 pub mod obj;
 mod texture;
 
-pub use decode::{
-    decode_webp, decode_webp_bytes, MAX_DECODE_PIXELS, MAX_ENCODED_BYTES,
-    METADATA_MEMORY_LIMIT,
-};
+pub use decode::{decode_webp, decode_webp_bytes, METADATA_MEMORY_LIMIT};
 pub use error::DecodeError;
 pub use image::RgbaImage;
 pub use texture::{
     load_texture, mcmeta_path_for, parse_mcmeta, slice_frames, AnimationMeta, Texture,
-    DEFAULT_FRAMETIME, MAX_FRAMES, MAX_MCMETA_BYTES,
+    DEFAULT_FRAMETIME, MAX_MCMETA_BYTES,
 };

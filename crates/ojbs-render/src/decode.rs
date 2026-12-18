@@ -6,50 +6,23 @@ use image_webp::WebPDecoder;
 
 use crate::{DecodeError, RgbaImage};
 
-/// Hard ceiling on decoded pixels (32M pixels = 128 MiB RGBA8). Checked from the
-/// header before any pixel buffer is allocated. Largest Lunar asset observed is
-/// 704×8704 = 6,127,616 pixels.
-pub const MAX_DECODE_PIXELS: u64 = 32_000_000;
-
-/// Hard ceiling on the encoded file size (32 MiB), checked from metadata before
-/// reading. Largest Lunar WebP observed is ~3.96 MiB.
-pub const MAX_ENCODED_BYTES: u64 = 32 * 1024 * 1024;
-
-/// Cap on ICC/EXIF/XMP metadata chunks passed to `image-webp`'s
-/// `set_memory_limit`; pixel buffers are bounded separately by
-/// [`MAX_DECODE_PIXELS`].
+/// Cap on ICC/EXIF/XMP metadata chunks passed to `image-webp`'s `set_memory_limit`.
+/// Pixel buffers are not capped: local cosmetic assets can be arbitrarily large; only
+/// address-space overflow is rejected.
 pub const METADATA_MEMORY_LIMIT: usize = 16 * 1024 * 1024;
 
-/// Decode a WebP file to RGBA8, enforcing [`MAX_ENCODED_BYTES`] before reading
-/// and [`MAX_DECODE_PIXELS`] before allocating the pixel buffer.
+/// Decode a WebP file to RGBA8. No encoded-size or pixel cap: local cosmetic textures
+/// grow without a fixed ceiling; only overflow-safe allocation guards apply.
 ///
 /// Always returns RGBA8: opaque images (`has_alpha() == false`, decoded as RGB8
 /// by `image-webp`) are expanded with `alpha = 255`.
 pub fn decode_webp(path: &Path) -> Result<RgbaImage, DecodeError> {
     let io_err = |source| DecodeError::Io { path: path.to_path_buf(), source };
-    let meta = fs::metadata(path).map_err(io_err)?;
-    let len = meta.len();
-    if len > MAX_ENCODED_BYTES {
-        return Err(DecodeError::FileTooLarge {
-            path: path.to_path_buf(),
-            bytes: len,
-            limit: MAX_ENCODED_BYTES,
-        });
-    }
     let bytes = fs::read(path).map_err(io_err)?;
-    // The file can grow between metadata() and read(); re-check on what we hold.
-    if bytes.len() as u64 > MAX_ENCODED_BYTES {
-        return Err(DecodeError::FileTooLarge {
-            path: path.to_path_buf(),
-            bytes: bytes.len() as u64,
-            limit: MAX_ENCODED_BYTES,
-        });
-    }
     decode_webp_bytes(&bytes)
 }
 
-/// Decode WebP bytes to RGBA8. Same guards as [`decode_webp`] minus the
-/// encoded-file size check (callers passing bytes own that bound).
+/// Decode WebP bytes to RGBA8. No pixel cap; sizes are checked for arithmetic overflow only.
 pub fn decode_webp_bytes(bytes: &[u8]) -> Result<RgbaImage, DecodeError> {
     let mut decoder = WebPDecoder::new(Cursor::new(bytes))
         .map_err(|e| DecodeError::Decode(e.to_string()))?;
@@ -63,30 +36,16 @@ pub fn decode_webp_bytes(bytes: &[u8]) -> Result<RgbaImage, DecodeError> {
         )));
     }
     let pixels = u64::from(width) * u64::from(height);
-    if pixels > MAX_DECODE_PIXELS {
-        return Err(DecodeError::TooLarge {
-            width,
-            height,
-            pixels,
-            limit: MAX_DECODE_PIXELS,
-        });
-    }
     decoder.set_memory_limit(METADATA_MEMORY_LIMIT);
 
     let expected = usize::try_from(pixels)
         .ok()
         .and_then(|p| p.checked_mul(4))
-        .ok_or(DecodeError::TooLarge {
-            width,
-            height,
-            pixels,
-            limit: MAX_DECODE_PIXELS,
-        })?;
-    let buffer_size = decoder.output_buffer_size().ok_or(DecodeError::TooLarge {
-        width,
-        height,
-        pixels,
-        limit: MAX_DECODE_PIXELS,
+        .ok_or_else(|| DecodeError::Decode(format!(
+            "image {width}x{height} ({pixels} pixels) overflows address space"
+        )))?;
+    let buffer_size = decoder.output_buffer_size().ok_or_else(|| {
+        DecodeError::Decode(format!("decoder reported no buffer size for {width}x{height}"))
     })?;
 
     let has_alpha = decoder.has_alpha();

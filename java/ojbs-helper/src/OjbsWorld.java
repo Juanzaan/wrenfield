@@ -4,6 +4,7 @@ import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -55,16 +56,10 @@ public final class OjbsWorld {
 
     public static final String VERSION = "0.1.0";
 
-    private static final int MAX_TEXTURE_SLOTS = 64;
-    private static final int MAX_FRAMES = 64;
-    private static final int MAX_DIMENSION = 4096;
-    private static final int MAX_ATTACHMENTS = 128;
     private static final int MAX_ERRORS = 5;
 
-    // Phase-2 model and waypoint budgets (mirrored by the agent-side caps).
-    private static final int MAX_MODELS = 16;
-    private static final int MAX_MODEL_QUADS = 1024;
-    private static final int MAX_WORLD_QUADS = 4096;
+    // Cosmetic textures, attachments and modelled cosmetics grow without fixed caps.
+    // (Waypoint primitive arrays below keep their own fixed buffers.)
     /**
      * Attachments farther than this from the camera eye are dropped (blocks). The server view
      * distance is 64+; anything beyond is a stale entity position or a corrupt push.
@@ -107,27 +102,27 @@ public final class OjbsWorld {
     /** Box corner edge template: 12 edges, 24 vertex indices. */
     private static final int[] EDGE = {0, 1, 1, 2, 2, 3, 3, 0, 4, 5, 5, 6, 6, 7, 7, 4, 0, 4, 1, 5, 2, 6, 3, 7};
 
-    // Texture table indexed by agent-assigned slot (0..MAX_TEXTURE_SLOTS-1).
-    private static final byte[][] texRgba = new byte[MAX_TEXTURE_SLOTS][];
-    private static final int[] texWidth = new int[MAX_TEXTURE_SLOTS];
-    private static final int[] texHeight = new int[MAX_TEXTURE_SLOTS];
-    private static final int[] texFrames = new int[MAX_TEXTURE_SLOTS];
-    private static final int[] texFrametime = new int[MAX_TEXTURE_SLOTS];
-    private static final int[][] texGlIds = new int[MAX_TEXTURE_SLOTS][];
-    private static final boolean[] texDirty = new boolean[MAX_TEXTURE_SLOTS];
-    private static final boolean[] texBroken = new boolean[MAX_TEXTURE_SLOTS];
+    // Texture table indexed by agent-assigned slot; growable, no slot/frame/dimension caps.
+    private static byte[][] texRgba = new byte[16][];
+    private static int[] texWidth = new int[16];
+    private static int[] texHeight = new int[16];
+    private static int[] texFrames = new int[16];
+    private static int[] texFrametime = new int[16];
+    private static int[][] texGlIds = new int[16][];
+    private static boolean[] texDirty = new boolean[16];
+    private static boolean[] texBroken = new boolean[16];
     private static int texCount;
 
     // Each attachment is Object[] { String uuid, String kind, Integer slot, Long cosmeticId }.
     private static final List<Object[]> attachments = new ArrayList<Object[]>();
     private static final Map<String, List<Object[]>> byUuid = new HashMap<String, List<Object[]>>();
 
-    // Posed GeckoLib models: parallel arrays, indexed by agent-assigned model slot.
-    private static final int[] modelTexture = new int[MAX_MODELS];
-    private static final int[] modelQuadCount = new int[MAX_MODELS];
-    private static final float[] modelAnchorY = new float[MAX_MODELS];
-    private static final float[][] modelPositions = new float[MAX_MODELS][];
-    private static final float[][] modelUvs = new float[MAX_MODELS][];
+    // Growable parallel arrays for posed GeckoLib models, indexed by agent-assigned model slot.
+    private static int[] modelTexture = new int[8];
+    private static int[] modelQuadCount = new int[8];
+    private static float[] modelAnchorY = new float[8];
+    private static float[][] modelPositions = new float[8][];
+    private static float[][] modelUvs = new float[8][];
 
     // Apollo 3D waypoint state: bounded flat arrays, replaced whenever the agent pushes.
     private static final int[] beamX = new int[MAX_BEAMS];
@@ -235,32 +230,61 @@ public final class OjbsWorld {
         disabledLogged = false;
     }
 
+    private static void ensureTextureSlot(int slot) {
+        if (slot < texRgba.length) {
+            return;
+        }
+        int next = Math.max(slot + 1, texRgba.length * 2);
+        texRgba = Arrays.copyOf(texRgba, next);
+        texWidth = Arrays.copyOf(texWidth, next);
+        texHeight = Arrays.copyOf(texHeight, next);
+        texFrames = Arrays.copyOf(texFrames, next);
+        texFrametime = Arrays.copyOf(texFrametime, next);
+        texGlIds = Arrays.copyOf(texGlIds, next);
+        texDirty = Arrays.copyOf(texDirty, next);
+        texBroken = Arrays.copyOf(texBroken, next);
+    }
+
+    private static void ensureModelSlot(int slot) {
+        if (slot < modelTexture.length) {
+            return;
+        }
+        int next = Math.max(slot + 1, modelTexture.length * 2);
+        modelTexture = Arrays.copyOf(modelTexture, next);
+        modelQuadCount = Arrays.copyOf(modelQuadCount, next);
+        modelAnchorY = Arrays.copyOf(modelAnchorY, next);
+        modelPositions = Arrays.copyOf(modelPositions, next);
+        modelUvs = Arrays.copyOf(modelUvs, next);
+    }
+
     /**
      * Register (or replace) one decoded texture for the scene. {@code rgba} is the
      * concatenation of {@code frames} top-down RGBA8 frames, each
      * {@code width * height * 4} bytes. Uploads lazily on the render thread.
+     * No slot/frame/dimension caps; length and positive-dimension checks only.
      */
     public static void setTexture(int slot, int width, int height, int frames, int frametime, byte[] rgba) {
-        if (slot < 0 || slot >= MAX_TEXTURE_SLOTS) {
+        if (slot < 0) {
             logBadTexture("texture slot " + slot + " out of range");
             return;
         }
-        if (rgba == null || width <= 0 || height <= 0 || frames <= 0 || frames > MAX_FRAMES
-                || width > MAX_DIMENSION || height > MAX_DIMENSION) {
+        if (rgba == null || width <= 0 || height <= 0 || frames <= 0) {
             logBadTexture("rejected texture slot " + slot + " (" + width + "x" + height
                     + " x" + frames + " frames)");
             return;
         }
-        long expected = (long) width * (long) height * 4L * (long) frames;
-        if (expected != rgba.length) {
+        long pixels = (long) width * (long) height;
+        if (pixels > Long.MAX_VALUE / 4L / (long) frames) {
+            logBadTexture("texture slot " + slot + " dimensions overflow");
+            return;
+        }
+        long expected = pixels * 4L * (long) frames;
+        if (expected != (long) rgba.length) {
             logBadTexture("texture slot " + slot + " byte length " + rgba.length
                     + " != expected " + expected);
             return;
         }
-        if (texRgba[slot] == null && texCount >= MAX_TEXTURE_SLOTS) {
-            logBadTexture("texture cap reached (" + MAX_TEXTURE_SLOTS + "), ignoring slot " + slot);
-            return;
-        }
+        ensureTextureSlot(slot);
         releaseQuietly(slot);
         if (texRgba[slot] == null) {
             texCount++;
@@ -279,7 +303,7 @@ public final class OjbsWorld {
     public static void clearAttachments() {
         attachments.clear();
         byUuid.clear();
-        for (int i = 0; i < MAX_MODELS; i++) {
+        for (int i = 0; i < modelPositions.length; i++) {
             modelPositions[i] = null;
             modelUvs[i] = null;
             modelQuadCount[i] = 0;
@@ -295,16 +319,16 @@ public final class OjbsWorld {
      */
     public static boolean setModel(int slot, int textureSlot, int quadCount, float anchorY,
             float[] positions, float[] uvs) {
-        if (slot < 0 || slot >= MAX_MODELS || textureSlot < 0 || textureSlot >= MAX_TEXTURE_SLOTS) {
+        if (slot < 0 || textureSlot < 0) {
             return false;
         }
-        if (quadCount <= 0 || quadCount > MAX_MODEL_QUADS) {
+        if (quadCount <= 0) {
             return false;
         }
-        if (positions == null || positions.length != quadCount * 12) {
+        if (positions == null || (long) positions.length != (long) quadCount * 12L) {
             return false;
         }
-        if (uvs == null || uvs.length != quadCount * 8) {
+        if (uvs == null || (long) uvs.length != (long) quadCount * 8L) {
             return false;
         }
         if (!isSaneModelOffset(anchorY)) {
@@ -320,6 +344,8 @@ public final class OjbsWorld {
                 return false;
             }
         }
+        ensureModelSlot(slot);
+        ensureTextureSlot(textureSlot);
         modelTexture[slot] = textureSlot;
         modelQuadCount[slot] = quadCount;
         modelAnchorY[slot] = anchorY;
@@ -475,8 +501,7 @@ public final class OjbsWorld {
      * {@code slot}, {@code model} draws posed model {@code slot}.
      */
     public static void addAttachment(String uuid, String kind, int slot, long cosmeticId) {
-        if (uuid == null || kind == null || slot < 0 || slot >= MAX_TEXTURE_SLOTS
-                || attachments.size() >= MAX_ATTACHMENTS) {
+        if (uuid == null || kind == null || slot < 0) {
             return;
         }
         String key = uuid.trim().toLowerCase(Locale.ROOT);
@@ -518,6 +543,9 @@ public final class OjbsWorld {
     }
 
     private static void releaseQuietly(int slot) {
+        if (slot < 0 || slot >= texGlIds.length) {
+            return;
+        }
         int[] ids = texGlIds[slot];
         texGlIds[slot] = null;
         texDirty[slot] = true;
@@ -536,7 +564,7 @@ public final class OjbsWorld {
     }
 
     private static int[] ensureUploaded(int slot) {
-        if (texBroken[slot] || texRgba[slot] == null) {
+        if (slot < 0 || slot >= texRgba.length || texBroken[slot] || texRgba[slot] == null) {
             return null;
         }
         int[] current = texGlIds[slot];
@@ -550,7 +578,15 @@ public final class OjbsWorld {
         int height = texHeight[slot];
         int frames = texFrames[slot];
         byte[] rgba = texRgba[slot];
-        int frameBytes = width * height * 4;
+        long frameBytesLong = (long) width * (long) height * 4L;
+        if (frameBytesLong <= 0 || frameBytesLong > Integer.MAX_VALUE) {
+            texBroken[slot] = true;
+            texDirty[slot] = true;
+            logBadTexture("texture slot " + slot + " frame " + width + "x" + height
+                    + " too large for one GL upload");
+            return null;
+        }
+        int frameBytes = (int) frameBytesLong;
         int[] ids = new int[frames];
         int created = 0;
         try {
@@ -593,6 +629,9 @@ public final class OjbsWorld {
     }
 
     private static int frameIndex(int slot) {
+        if (slot < 0 || slot >= texFrames.length) {
+            return 0;
+        }
         int frames = texFrames[slot];
         if (frames <= 1) {
             return 0;
@@ -898,7 +937,6 @@ public final class OjbsWorld {
         if (players == null) {
             return;
         }
-        int quadBudget = MAX_WORLD_QUADS;
         int count = players.size();
         for (int i = 0; i < count; i++) {
             pk e = players.get(i);
@@ -952,10 +990,7 @@ public final class OjbsWorld {
                     String kind = (String) att[1];
                     int slot = ((Integer) att[2]).intValue();
                     if ("model".equals(kind)) {
-                        if (quadBudget <= 0) {
-                            continue;
-                        }
-                        quadBudget -= drawModel(slot, px, py, pz, yaw, quadBudget);
+                        drawModel(slot, px, py, pz, yaw);
                         continue;
                     }
                     int[] ids = ensureUploaded(slot);
@@ -986,40 +1021,41 @@ public final class OjbsWorld {
     }
 
     /**
-     * Draw one posed model anchored on a player; returns the quads actually emitted (bounded
-     * by {@code budget}). Back-face culling is off (Bedrock quads are single-sided) and alpha
-     * blending is on, matching the phase-1 quad path.
+     * Draw one posed model anchored on a player, all quads. Back-face culling is off
+     * (Bedrock quads are single-sided) and alpha blending is on, matching the phase-1 quad path.
      */
-    private static int drawModel(int slot, double px, double py, double pz, float yawDeg,
-            int budget) {
-        if (slot < 0 || slot >= MAX_MODELS || budget <= 0) {
-            return 0;
+    private static void drawModel(int slot, double px, double py, double pz, float yawDeg) {
+        if (slot < 0 || slot >= modelQuadCount.length) {
+            return;
         }
         int quads = modelQuadCount[slot];
         float[] positions = modelPositions[slot];
         float[] uvs = modelUvs[slot];
         if (quads <= 0 || positions == null || uvs == null) {
-            return 0;
+            return;
+        }
+        if ((long) positions.length < (long) quads * 12L || (long) uvs.length < (long) quads * 8L) {
+            return;
         }
         int texSlot = modelTexture[slot];
         int[] ids = ensureUploaded(texSlot);
         if (ids == null || ids.length == 0) {
-            return 0;
+            return;
         }
         int fi = frameIndex(texSlot);
         if (fi < 0 || fi >= ids.length || ids[fi] <= 0) {
-            return 0;
+            return;
         }
         float anchor = modelAnchorY[slot];
         if (!isSaneModelOffset(anchor)) {
-            return 0;
+            return;
         }
-        int draw = Math.min(quads, budget);
+        int draw = quads;
         // Fail closed before any vertex is emitted: one non-finite or oversized corner drops
         // the whole model (a bogus quad rasterizes as a screen-filling polygon).
         for (int i = 0; i < draw * 12; i++) {
             if (!isSaneModelOffset(positions[i])) {
-                return 0;
+                return;
             }
         }
         GL11.glEnable(GL11.GL_TEXTURE_2D);
@@ -1046,7 +1082,6 @@ public final class OjbsWorld {
         } finally {
             GL11.glPopMatrix();
         }
-        return draw;
     }
 
     private static void drawQuad(String kind, double px, double py, double pz, float yawDeg) {

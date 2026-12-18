@@ -16,7 +16,7 @@
 //! All scene selection, caching, eviction and signature logic is pure and unit-tested
 //! (no JNI, no network); only [`TextureCache::load`] and [`ModelCache::load`] touch disk.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -25,29 +25,10 @@ use ojbs_core::cosmetics::{normalize_uuid, AppearanceSnapshot, ResolvedCosmetic}
 use ojbs_render::gecko::{self, AnimFile, GekDescriptor, GeoModel};
 use ojbs_render::molang::MolangContext;
 
-/// Maximum number of distinct decoded textures in one published scene.
-pub const MAX_SCENE_TEXTURES: usize = 24;
-/// Maximum number of player attachments in one published scene.
-pub const MAX_SCENE_ATTACHMENTS: usize = 64;
-/// Maximum number of distinct posed GeckoLib models in one published scene.
-pub const MAX_SCENE_MODELS: usize = 16;
-/// Maximum quads uploaded for one posed model.
-pub const MAX_MODEL_QUADS: usize = 1024;
-/// Maximum quads uploaded across every model of one scene.
-pub const MAX_SCENE_MODEL_QUADS: usize = 8192;
-/// Maximum number of parsed GeckoLib assets kept by the worker's model cache.
-pub const MAX_MODEL_CACHE_ENTRIES: usize = 32;
-/// Maximum animation frames uploaded per texture (first N frames of an mcmeta strip).
-pub const MAX_UPLOAD_FRAMES: usize = 64;
-/// Per-texture RGBA budget (40 MiB). Largest local Lunar cloak strip is 704x13600
-/// (25 frames) = 36.5 MiB RGBA; larger assets are skipped, never truncated.
-pub const MAX_TEXTURE_PIXEL_BYTES: usize = 40 * 1024 * 1024;
-/// Total decoded RGBA budget kept by the worker's cache (holds ~7 max-size cloaks).
-pub const MAX_CACHE_BYTES: usize = 256 * 1024 * 1024;
-/// Maximum number of cache entries (decoded + negative entries).
-pub const MAX_CACHE_ENTRIES: usize = 64;
 /// Ceiling applied to a texture's `.mcmeta` frametime (ticks).
 pub const MAX_FRAMETIME_TICKS: u32 = 1000;
+// No scene texture, attachment, frame, byte, model or cache caps: local cosmetic assets
+// grow to whatever the install ships. Only numeric overflow is guarded.
 
 /// How a rendered attachment is placed on the player model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -159,22 +140,17 @@ fn decode_texture(path: &Path) -> Result<DecodedTexture, String> {
     if width == 0 || height == 0 {
         return Err("texture has a zero-sized frame".to_string());
     }
-    let count = texture.frames.len().min(MAX_UPLOAD_FRAMES);
+    let count = texture.frames.len();
     let frame_width = width as usize;
     let frame_height = height as usize;
     let frame_bytes = frame_width
         .checked_mul(frame_height)
         .and_then(|n| n.checked_mul(4))
         .ok_or_else(|| "frame byte size overflow".to_string())?;
-    let total_bytes = frame_bytes
+    let _total_bytes = frame_bytes
         .checked_mul(count)
         .ok_or_else(|| "texture byte size overflow".to_string())?;
-    if total_bytes > MAX_TEXTURE_PIXEL_BYTES {
-        return Err(format!(
-            "texture too large to upload ({total_bytes} bytes over {MAX_TEXTURE_PIXEL_BYTES})"
-        ));
-    }
-    let mut pixels = Vec::with_capacity(total_bytes);
+    let mut pixels = Vec::new();
     for (index, frame) in texture.frames.iter().take(count).enumerate() {
         if frame.width != width || frame.height != height {
             return Err(format!(
@@ -227,11 +203,10 @@ fn resolve_model_asset(lunar_root: Option<&Path>, gek_path: &Path, resource: &st
     sibling.is_file().then_some(sibling)
 }
 
-/// Bounded worker-thread cache of parsed GeckoLib assets (negative entries included).
+/// Worker-thread cache of parsed GeckoLib assets with negative caching (no entry cap).
 #[derive(Default)]
 pub struct ModelCache {
     entries: HashMap<PathBuf, Option<Arc<LoadedModel>>>,
-    order: VecDeque<PathBuf>,
 }
 
 impl ModelCache {
@@ -249,14 +224,7 @@ impl ModelCache {
             );
         }
         let entry = loaded.map(Arc::new);
-        self.order.push_back(gek_path.to_path_buf());
         self.entries.insert(gek_path.to_path_buf(), entry.clone());
-        while self.entries.len() > MAX_MODEL_CACHE_ENTRIES {
-            let Some(oldest) = self.order.pop_front() else {
-                break;
-            };
-            self.entries.remove(&oldest);
-        }
         entry
     }
 
@@ -354,7 +322,7 @@ fn pose_model(loaded: &LoadedModel, time_seconds: f32) -> Vec<SceneQuad> {
     };
     let scale_y = 1.035f32;
     let mut quads = Vec::new();
-    for quad in posed.flatten_quads(MAX_MODEL_QUADS) {
+    for quad in posed.flatten_quads(usize::MAX) {
         let [u, v, w, h] = quad.uv;
         if !(u.is_finite() && v.is_finite() && w.is_finite() && h.is_finite()) {
             continue;
@@ -384,10 +352,9 @@ enum CacheEntry {
     Failed,
 }
 
-/// Bounded worker-thread texture cache with negative caching for unreadable assets.
+/// Worker-thread texture cache with negative caching for unreadable assets (no eviction cap).
 pub struct TextureCache {
     entries: HashMap<PathBuf, CacheEntry>,
-    order: VecDeque<PathBuf>,
     total_bytes: usize,
 }
 
@@ -395,7 +362,6 @@ impl Default for TextureCache {
     fn default() -> Self {
         Self {
             entries: HashMap::new(),
-            order: VecDeque::new(),
             total_bytes: 0,
         }
     }
@@ -431,26 +397,11 @@ impl TextureCache {
 
     fn insert_ready(&mut self, path: PathBuf, tex: DecodedTexture, bytes: usize) {
         self.total_bytes = self.total_bytes.saturating_add(bytes);
-        self.order.push_back(path.clone());
         self.entries.insert(path, CacheEntry::Ready(tex));
-        self.evict();
     }
 
     fn insert_failed(&mut self, path: PathBuf) {
-        self.order.push_back(path.clone());
         self.entries.insert(path, CacheEntry::Failed);
-        self.evict();
-    }
-
-    fn evict(&mut self) {
-        while self.total_bytes > MAX_CACHE_BYTES || self.entries.len() > MAX_CACHE_ENTRIES {
-            let Some(oldest) = self.order.pop_front() else {
-                break;
-            };
-            if let Some(CacheEntry::Ready(tex)) = self.entries.remove(&oldest) {
-                self.total_bytes = self.total_bytes.saturating_sub(tex.pixels.len());
-            }
-        }
     }
 
     /// Number of cached entries (decoded + failed). Test/diagnostic helper.
@@ -474,7 +425,7 @@ impl TextureCache {
 }
 
 /// Dense texture-slot assignment shared by the flat and model paths: one slot per distinct
-/// asset path, capped at [`MAX_SCENE_TEXTURES`], decoded through the worker cache.
+/// asset path, decoded through the worker cache. No slot cap.
 #[derive(Default)]
 struct TextureSlots {
     paths: BTreeMap<PathBuf, u32>,
@@ -486,11 +437,8 @@ impl TextureSlots {
         if let Some(&slot) = self.paths.get(path) {
             return Some(slot);
         }
-        if self.paths.len() >= MAX_SCENE_TEXTURES {
-            return None;
-        }
+        let slot = u32::try_from(self.paths.len()).ok()?;
         let tex = cache.load(path)?;
-        let slot = self.paths.len() as u32;
         self.paths.insert(path.to_path_buf(), slot);
         self.decoded.insert(path.to_path_buf(), tex);
         Some(slot)
@@ -592,7 +540,6 @@ fn collect_candidates(snapshot: &AppearanceSnapshot) -> Vec<Candidate> {
             && a.cosmetic_id == b.cosmetic_id
             && a.path == b.path
     });
-    candidates.truncate(MAX_SCENE_ATTACHMENTS);
     candidates
 }
 
@@ -662,9 +609,6 @@ fn build_scene(
 
     // Phase 1: flat cloak / wings quads.
     for candidate in candidates {
-        if attachments.len() >= MAX_SCENE_ATTACHMENTS {
-            break;
-        }
         let Some(slot) = slots.slot_for(&candidate.path, cache) else {
             continue;
         };
@@ -680,17 +624,10 @@ fn build_scene(
     // Phase 2: posed GeckoLib models, one model slot per distinct descriptor.
     let mut model_list: Vec<SceneModel> = Vec::new();
     let mut model_slots: BTreeMap<PathBuf, u32> = BTreeMap::new();
-    let mut total_quads = 0usize;
     for candidate in model_candidates {
-        if attachments.len() >= MAX_SCENE_ATTACHMENTS {
-            break;
-        }
         let model_slot = match model_slots.get(&candidate.gek_path) {
             Some(&slot) => slot,
             None => {
-                if model_list.len() >= MAX_SCENE_MODELS || total_quads >= MAX_SCENE_MODEL_QUADS {
-                    break;
-                }
                 let Some(loaded) = models.load(&candidate.gek_path, lunar_root) else {
                     continue;
                 };
@@ -701,13 +638,6 @@ fn build_scene(
                 if quads.is_empty() {
                     continue;
                 }
-                let room = MAX_SCENE_MODEL_QUADS - total_quads;
-                let quads = if quads.len() > room {
-                    quads[..room].to_vec()
-                } else {
-                    quads
-                };
-                total_quads += quads.len();
                 let slot = model_list.len() as u32;
                 model_list.push(SceneModel {
                     slot,
@@ -1121,10 +1051,11 @@ mod tests {
     }
 
     #[test]
-    fn attachment_and_texture_caps_hold() {
+    fn every_attachment_and_texture_is_kept_without_caps() {
+        const DISTINCT: i64 = 30;
         let mut users = Vec::new();
         let mut cache = TextureCache::default();
-        for i in 0..(MAX_SCENE_TEXTURES as i64 + 6) {
+        for i in 0..DISTINCT {
             let path = fake_path(&format!("cap-{i:03}.webp"));
             cache.insert_test_texture(path.clone(), tex(2, 2, 1));
             users.push(profile(
@@ -1138,11 +1069,10 @@ mod tests {
                 )],
             ));
         }
-        let snap = snapshot(users.clone());
+        let snap = snapshot(users);
         let scene = build_test_scene(&snap, &mut cache);
-        // Distinct paths: the texture cap bounds the scene before the attachment cap.
-        assert_eq!(scene.textures.len(), MAX_SCENE_TEXTURES);
-        assert_eq!(scene.attachments.len(), MAX_SCENE_TEXTURES);
+        assert_eq!(scene.textures.len(), DISTINCT as usize);
+        assert_eq!(scene.attachments.len(), DISTINCT as usize);
         for att in &scene.attachments {
             assert!((att.texture_slot as usize) < scene.textures.len());
         }
@@ -1150,7 +1080,7 @@ mod tests {
             assert_eq!(tex.slot as usize, i, "slots are dense and ordered");
         }
 
-        // Shared texture: every user attaches to the same slot and the attachment cap binds.
+        // Shared texture: every one of 100 users keeps its attachment.
         let shared = fake_path("shared-cap.webp");
         cache.insert_test_texture(shared.clone(), tex(2, 2, 1));
         let shared_users: Vec<_> = (0..100)
@@ -1169,7 +1099,7 @@ mod tests {
             .collect();
         let scene = build_test_scene(&snapshot(shared_users), &mut cache);
         assert_eq!(scene.textures.len(), 1);
-        assert_eq!(scene.attachments.len(), MAX_SCENE_ATTACHMENTS);
+        assert_eq!(scene.attachments.len(), 100);
         assert!(scene.attachments.iter().all(|a| a.texture_slot == 0));
     }
 
@@ -1201,13 +1131,13 @@ mod tests {
     }
 
     #[test]
-    fn cache_evicts_oldest_when_entry_cap_reached() {
+    fn cache_keeps_every_entry_without_eviction() {
         let mut cache = TextureCache::default();
-        for i in 0..(MAX_CACHE_ENTRIES + 5) {
+        for i in 0..100 {
             cache.insert_test_texture(fake_path(&format!("evict-{i}.webp")), tex(1, 1, 1));
         }
-        assert_eq!(cache.len(), MAX_CACHE_ENTRIES);
-        assert_eq!(cache.cached_bytes(), MAX_CACHE_ENTRIES * 4);
+        assert_eq!(cache.len(), 100);
+        assert_eq!(cache.cached_bytes(), 100 * 4);
     }
 
     #[test]
@@ -1370,10 +1300,10 @@ mod tests {
     }
 
     #[test]
-    fn model_quad_and_model_count_caps_hold() {
+    fn large_models_and_many_models_are_not_capped() {
         let dir = fake_path("gecko-caps");
         let _ = std::fs::remove_dir_all(&dir);
-        // 171 cubes = 1026 quads -> the per-model cap truncates to MAX_MODEL_QUADS.
+        // 171 cubes = 1026 quads; all quads survive (the old 1024 cap is gone).
         let (gek, texture) = write_model_set(&dir.join("big"), 171);
         let mut cache = TextureCache::default();
         cache.insert_test_texture(texture, tex(16, 16, 1));
@@ -1388,12 +1318,12 @@ mod tests {
             0.0,
         );
         assert_eq!(scene.models.len(), 1);
-        assert_eq!(scene.models[0].quads.len(), MAX_MODEL_QUADS);
+        assert_eq!(scene.models[0].quads.len(), 1026);
 
-        // More distinct descriptors than the model cap: only MAX_SCENE_MODELS survive.
+        // 20 distinct descriptors: all survive (the old 16-model cap is gone).
         let mut cosmetics = Vec::new();
         let mut cache = TextureCache::default();
-        for i in 0..(MAX_SCENE_MODELS + 4) {
+        for i in 0..20 {
             let (gek, texture) = write_model_set(&dir.join(format!("m{i}")), 1);
             cache.insert_test_texture(texture, tex(16, 16, 1));
             cosmetics.push(cosmetic(
@@ -1411,8 +1341,8 @@ mod tests {
             &mut models,
             0.0,
         );
-        assert_eq!(scene.models.len(), MAX_SCENE_MODELS);
-        assert_eq!(scene.attachments.len(), MAX_SCENE_MODELS);
+        assert_eq!(scene.models.len(), 20);
+        assert_eq!(scene.attachments.len(), 20);
         for att in &scene.attachments {
             assert!((att.model_slot as usize) < scene.models.len());
         }

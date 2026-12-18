@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use image_webp::{ColorType, WebPEncoder};
 use ojbs_render::{
     decode_webp, decode_webp_bytes, load_texture, mcmeta_path_for, parse_mcmeta, slice_frames,
-    DecodeError, RgbaImage, DEFAULT_FRAMETIME, MAX_DECODE_PIXELS, MAX_ENCODED_BYTES, MAX_FRAMES,
+    DecodeError, RgbaImage, DEFAULT_FRAMETIME,
 };
 
 struct TempDir {
@@ -325,28 +325,16 @@ fn slice_frames_rejects_invalid_geometry() {
 }
 
 #[test]
-fn slice_frames_caps_frame_count() {
-    // 1x1 frames from a 64x32 sheet = 2048 frames > MAX_FRAMES (1024).
+fn slice_frames_has_no_frame_count_cap() {
+    // 1x1 frames from a 64x32 sheet = 2048 frames: previously over a 1024 cap, now allowed.
     let img = RgbaImage {
         width: 64,
         height: 32,
         pixels: vec![0u8; 64 * 32 * 4],
     };
-    assert_eq!(MAX_FRAMES, 1024);
-    match slice_frames(&img, 1, 1) {
-        Err(DecodeError::TooManyFrames { frames, limit }) => {
-            assert_eq!(frames, 2048);
-            assert_eq!(limit, MAX_FRAMES);
-        }
-        other => panic!("expected TooManyFrames, got {other:?}"),
-    }
-    // Exactly MAX_FRAMES is allowed.
-    let at_cap = RgbaImage {
-        width: 32,
-        height: 32,
-        pixels: vec![0u8; 32 * 32 * 4],
-    };
-    assert_eq!(slice_frames(&at_cap, 1, 1).unwrap().len(), 1024);
+    let frames = slice_frames(&img, 1, 1).unwrap();
+    assert_eq!(frames.len(), 2048);
+    assert!(frames.iter().all(|f| f.width == 1 && f.height == 1 && f.pixels.len() == 4));
 }
 
 #[test]
@@ -478,27 +466,16 @@ fn decode_rejects_garbage_and_missing_files() {
 }
 
 #[test]
-fn decode_rejects_oversize_dimensions_before_allocating() {
-    assert_eq!(MAX_DECODE_PIXELS, 32_000_000);
+fn decode_has_no_fixed_dimension_cap() {
+    // A 16384x16384 header passes the old 32M-pixel gate and proceeds to the decoder,
+    // which rejects the empty bitstream instead of a size cap.
     let header = vp8l_header_only(16384, 16384);
-    match decode_webp_bytes(&header) {
-        Err(DecodeError::TooLarge { width, height, pixels, limit }) => {
-            assert_eq!((width, height), (16384, 16384));
-            assert_eq!(pixels, 16384u64 * 16384);
-            assert!(pixels > limit);
-            assert_eq!(limit, MAX_DECODE_PIXELS);
-        }
-        other => panic!("expected TooLarge, got {other:?}"),
-    }
+    assert!(matches!(
+        decode_webp_bytes(&header),
+        Err(DecodeError::Decode(_))
+    ));
 
-    // Just under the cap by dimensions is not rejected by the dimension gate
-    // (it proceeds to decode and fails on the empty bitstream instead).
-    let small_header = vp8l_header_only(4000, 4000); // 16M pixels < 32M
-    match decode_webp_bytes(&small_header) {
-        Err(DecodeError::Decode(_)) => {}
-        other => panic!("expected Decode error past the gate, got {other:?}"),
-    }
-    // Largest Lunar texture dimensions (704x8704) pass the gate.
+    // Normal large-dimension headers also reach the decoder.
     let lunar_header = vp8l_header_only(704, 8704);
     assert!(matches!(
         decode_webp_bytes(&lunar_header),
@@ -507,20 +484,14 @@ fn decode_rejects_oversize_dimensions_before_allocating() {
 }
 
 #[test]
-fn decode_rejects_oversize_file_before_reading() {
+fn decode_reads_files_without_an_encoded_size_cap() {
     let dir = TempDir::new("filecap");
     let huge = dir.file("huge.webp");
     let file = fs::File::create(&huge).unwrap();
-    file.set_len(MAX_ENCODED_BYTES + 1).unwrap();
+    file.set_len(33 * 1024 * 1024).unwrap();
     drop(file);
-    match decode_webp(&huge) {
-        Err(DecodeError::FileTooLarge { path, bytes, limit }) => {
-            assert_eq!(path, huge);
-            assert_eq!(bytes, MAX_ENCODED_BYTES + 1);
-            assert_eq!(limit, MAX_ENCODED_BYTES);
-        }
-        other => panic!("expected FileTooLarge, got {other:?}"),
-    }
+    // 33 MiB of sparse zeros is read and rejected by the WebP magic, not a file cap.
+    assert!(matches!(decode_webp(&huge), Err(DecodeError::Decode(_))));
 }
 
 #[test]
@@ -534,14 +505,9 @@ fn decode_rejects_animated_webp_container() {
 
 #[test]
 fn error_display_is_informative() {
-    let e = DecodeError::TooLarge {
-        width: 16384,
-        height: 16384,
-        pixels: 16384u64 * 16384,
-        limit: MAX_DECODE_PIXELS,
-    };
+    let e = DecodeError::Decode("bad bitstream".to_string());
     let msg = e.to_string();
-    assert!(msg.contains("16384x16384") && msg.contains("32000000"), "{msg}");
+    assert!(msg.contains("bad bitstream"), "{msg}");
     let io = decode_webp(Path::new("definitely-missing-ojbs-render.webp")).unwrap_err();
     assert!(io.to_string().contains("io error"), "{io}");
     assert!(std::error::Error::source(&io).is_some());

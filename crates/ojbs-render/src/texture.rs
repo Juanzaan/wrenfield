@@ -9,9 +9,8 @@ use crate::{decode_webp, DecodeError, RgbaImage};
 /// omits `frametime` / sets it to `0` (Minecraft's default is 1 tick).
 pub const DEFAULT_FRAMETIME: u32 = 1;
 
-/// Ceiling on frames produced from one mcmeta strip; guards against a tiny
-/// frame size slicing a large sheet into thousands of allocations.
-pub const MAX_FRAMES: u32 = 1024;
+/// Frames produced from one mcmeta strip are not capped: local cosmetic sheets can carry
+/// any number of frames; only exact tiling and buffer consistency are enforced.
 
 /// Ceiling on `.mcmeta` file size (1 MiB); real files are well under 1 KiB.
 pub const MAX_MCMETA_BYTES: u64 = 1024 * 1024;
@@ -127,7 +126,7 @@ pub fn mcmeta_path_for(path: &Path) -> Option<PathBuf> {
 /// Slice a decoded image into `frame_width × frame_height` frames, row-major
 /// (left to right, then top to bottom). A vertical strip is the `cols == 1` case.
 ///
-/// Requires exact divisibility on both axes and at most [`MAX_FRAMES`] frames.
+/// Requires exact divisibility on both axes and a consistent pixel buffer. No frame-count cap.
 pub fn slice_frames(
     image: &RgbaImage,
     frame_width: u32,
@@ -164,12 +163,7 @@ pub fn slice_frames(
     let cols = u64::from(image.width / frame_width);
     let rows = u64::from(image.height / frame_height);
     let total = cols.checked_mul(rows).ok_or_else(|| invalid("frame count overflow".to_owned()))?;
-    if total > u64::from(MAX_FRAMES) {
-        return Err(DecodeError::TooManyFrames {
-            frames: total,
-            limit: MAX_FRAMES,
-        });
-    }
+    let total_usize = usize::try_from(total).map_err(|_| invalid("frame count overflow".to_owned()))?;
     let expected = (u64::from(image.width) * u64::from(image.height))
         .checked_mul(4)
         .unwrap_or(u64::MAX);
@@ -188,7 +182,7 @@ pub fn slice_frames(
         .ok_or_else(|| invalid("frame size overflow".to_owned()))?;
     let src_stride = image.width as usize * 4;
 
-    let mut frames = Vec::with_capacity(total as usize);
+    let mut frames = Vec::with_capacity(total_usize);
     for gy in 0..(rows as u32) {
         for gx in 0..(cols as u32) {
             let mut pixels = Vec::with_capacity(frame_bytes);
@@ -242,7 +236,7 @@ fn read_mcmeta(path: &Path) -> Result<AnimationMeta, DecodeError> {
 /// - No `.mcmeta` → `Texture { frames: [image], frametime: DEFAULT_FRAMETIME }`.
 /// - With `.mcmeta` → frame width = `width` (default image width), frame height
 ///   = `height` (default frame width), image must divide evenly into frames,
-///   row-major; frame count capped at [`MAX_FRAMES`].
+///   row-major; no frame-count cap.
 pub fn load_texture(path: &Path) -> Result<Texture, DecodeError> {
     let image = decode_webp(path)?;
     let Some(meta_path) = mcmeta_path_for(path) else {
