@@ -1,0 +1,134 @@
+{
+  "schema": 1,
+  "project": "ojbs",
+  "version": "0.1.0",
+  "updated": "2026-12-18",
+  "method": "percent = (done + 0.5 * partial) / total from the ROADMAP.md checkbox tally, rounded to the nearest integer",
+  "overall": {
+    "percent": 59,
+    "done": 25,
+    "partial": 15,
+    "planned": 15,
+    "total": 55
+  },
+  "areas": [
+    {
+      "id": "m1",
+      "name": "M1 - Launcher",
+      "percent": 77,
+      "state": "partial",
+      "note": "10 done, 3 partial, 2 planned: launcher CLI + Win32 GUI shell, accounts, jre-legacy install"
+    },
+    {
+      "id": "m2",
+      "name": "M2 - Native agent",
+      "percent": 71,
+      "state": "partial",
+      "note": "9 done, 2 partial, 3 planned: JVMTI hooks, frame hook, Java 8 helper, payload injection"
+    },
+    {
+      "id": "m3",
+      "name": "M3 - Modules & HUD",
+      "percent": 50,
+      "state": "partial",
+      "note": "3 done, 2 partial, 3 planned: HUD overlay + registry, Route A cosmetics, remaining Lunar modules"
+    },
+    {
+      "id": "m4",
+      "name": "M4 - Client features & protocol",
+      "percent": 43,
+      "state": "partial",
+      "note": "2 done, 2 partial, 3 planned: Apollo codec + channels, Hypixel data, in-game rendering of applied modules"
+    },
+    {
+      "id": "m5",
+      "name": "M5 - New workstreams",
+      "percent": 57,
+      "state": "partial",
+      "note": "1 done, 6 partial: transformer rules, emotes, sprays, Lunar-style HUD/menu, import, original art"
+    },
+    {
+      "id": "release",
+      "name": "Open-source release prep",
+      "percent": 0,
+      "state": "planned",
+      "note": "0 done, 4 planned: rename, research-constant isolation, no Lunar redistribution, licenses + CI"
+    }
+  ],
+  "milestones": [
+    {
+      "id": "m1",
+      "name": "M1 - Launcher (ojbs-launch)",
+      "done": 10,
+      "partial": 3,
+      "planned": 2,
+      "total": 15,
+      "percent": 77
+    },
+    {
+      "id": "m2",
+      "name": "M2 - Native agent (ojbs-agent)",
+      "done": 9,
+      "partial": 2,
+      "planned": 3,
+      "total": 14,
+      "percent": 71
+    },
+    {
+      "id": "m3",
+      "name": "M3 - Modules & HUD",
+      "done": 3,
+      "partial": 2,
+      "planned": 3,
+      "total": 8,
+      "percent": 50
+    },
+    {
+      "id": "m4",
+      "name": "M4 - Client features & protocol compatibility",
+      "done": 2,
+      "partial": 2,
+      "planned": 3,
+      "total": 7,
+      "percent": 43
+    },
+    {
+      "id": "m5",
+      "name": "M5 - New workstreams",
+      "done": 1,
+      "partial": 6,
+      "planned": 0,
+      "total": 7,
+      "percent": 57
+    },
+    {
+      "id": "release",
+      "name": "Open-source release prep",
+      "done": 0,
+      "partial": 0,
+      "planned": 4,
+      "total": 4,
+      "percent": 0
+    }
+  ],
+  "tests": {
+    "count": 837,
+    "source": "README.md test paragraph (full workspace run, 2026-12-18)",
+    "note": "ARCHITECT-CHECK.md section 11.6 records a later run that did not complete (ojbs-decomp test build fails, two ojbs-cosmetics spray tests fail); 837 is the last complete workspace run."
+  },
+  "crates": [
+    { "name": "ojbs-accounts", "lines": 7977, "tests": 120 },
+    { "name": "ojbs-agent", "lines": 9490, "tests": 96 },
+    { "name": "ojbs-core", "lines": 17586, "tests": 211 },
+    { "name": "ojbs-cosmetics", "lines": 4223, "tests": 49 },
+    { "name": "ojbs-decomp", "lines": 5740, "tests": 54 },
+    { "name": "ojbs-hud", "lines": 5330, "tests": 60 },
+    { "name": "ojbs-launch", "lines": 18645, "tests": 173 },
+    { "name": "ojbs-render", "lines": 6097, "tests": 74 }
+  ],
+  "lines": {
+    "rust": 75088,
+    "java": 6618,
+    "source": "Rust: crates/*/**/*.rs; Java: java/**/*.java; counted on disk 2026-12-18"
+  }
+}

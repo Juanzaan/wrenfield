@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="ojbs build status: completion, milestones, crates and tests.">
+<title>ojbs - status</title>
+<style>
+:root{color-scheme:dark;--bg:#0a0d13;--panel:#111722;--panel-2:#0d121b;--border:#1e2735;--text:#e6edf3;--dim:#8b98a9;--accent:#58a6ff;--done:#3fb950;--partial:#d29922;--planned:#6e7681}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:radial-gradient(1100px 520px at 15% -10%,#17263d 0,transparent 60%),radial-gradient(900px 500px at 100% 0,#1a1526 0,transparent 55%),var(--bg);color:var(--text);font:14px/1.55 "Segoe UI",system-ui,-apple-system,"Helvetica Neue",Arial,sans-serif;-webkit-font-smoothing:antialiased}
+a{color:var(--accent);text-decoration:none}
+a:hover{text-decoration:underline}
+.wrap{max-width:1060px;margin:0 auto;padding:36px 22px 72px}
+header{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap;margin-bottom:22px}
+h1{margin:0;font-size:30px;letter-spacing:.4px}
+h1 span{color:var(--accent)}
+.tagline{margin:4px 0 0;color:var(--dim)}
+.chips{display:flex;gap:8px;flex-wrap:wrap}
+.chip{border:1px solid var(--border);background:var(--panel-2);color:var(--dim);border-radius:999px;padding:4px 11px;font-size:12px}
+.panel{background:linear-gradient(180deg,rgba(255,255,255,.02),transparent),var(--panel);border:1px solid var(--border);border-radius:14px;padding:20px}
+.hero{display:flex;gap:22px;align-items:center;flex-wrap:wrap;margin-bottom:18px}
+.hero-body{flex:1;min-width:220px}
+.hero-body h2{margin:0 0 6px;font-size:17px}
+.hero-body p{margin:0 0 4px;color:var(--dim)}
+.hero-body .method{margin-top:8px;font-size:12px;color:#5d6b7d}
+.stats{display:grid;grid-template-columns:repeat(2,minmax(90px,1fr));gap:10px;min-width:220px}
+.stat{background:var(--panel-2);border:1px solid var(--border);border-radius:10px;padding:10px 12px}
+.stat b{display:block;font-size:18px;font-variant-numeric:tabular-nums}
+.stat span{color:var(--dim);font-size:12px}
+.ring{width:86px;height:86px;flex:none}
+.ring-lg{width:132px;height:132px}
+.ring-bg{fill:none;stroke:var(--border);stroke-width:3.2}
+.ring-val{fill:none;stroke-width:3.2;stroke-linecap:round}
+.ring text{fill:var(--text);font-size:7.5px;font-weight:600}
+.ring-lg text{font-size:6.8px}
+.ring-val.s-done{stroke:var(--done)}
+.ring-val.s-partial{stroke:var(--partial)}
+.ring-val.s-planned{stroke:var(--planned)}
+h2.sec{margin:28px 0 12px;font-size:13px;text-transform:uppercase;letter-spacing:1.6px;color:var(--dim)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(310px,1fr));gap:14px}
+.card{display:flex;gap:14px;align-items:center;background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:16px}
+.card-body{min-width:0}
+.card h3{margin:0 0 4px;font-size:14px}
+.card .note{margin:0 0 8px;color:var(--dim);font-size:12.5px}
+.pill{display:inline-block;border:1px solid var(--border);border-radius:999px;padding:1px 9px;font-size:11px;text-transform:uppercase;letter-spacing:.8px}
+.pill.s-done{color:var(--done);border-color:rgba(63,185,80,.4)}
+.pill.s-partial{color:var(--partial);border-color:rgba(210,153,34,.4)}
+.pill.s-planned{color:var(--planned)}
+.milestone{padding:10px 0;border-bottom:1px solid rgba(30,39,53,.7)}
+.milestone:last-child{border-bottom:0;padding-bottom:0}
+.ms-head{display:flex;justify-content:space-between;gap:12px;margin-bottom:6px}
+.ms-name{font-weight:600}
+.ms-pct{color:var(--dim);font-variant-numeric:tabular-nums}
+.bar{height:8px;background:var(--panel-2);border:1px solid var(--border);border-radius:999px;overflow:hidden}
+.bar i{display:block;height:100%;border-radius:999px}
+.bar i.s-done{background:var(--done)}
+.bar i.s-partial{background:var(--partial)}
+.bar i.s-planned{background:var(--planned)}
+.ms-meta{margin-top:5px;color:var(--dim);font-size:12px}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid rgba(30,39,53,.7)}
+th{color:var(--dim);font-size:11.5px;text-transform:uppercase;letter-spacing:1px;font-weight:600}
+tbody tr:last-child td{border-bottom:0}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+code{background:var(--panel-2);border:1px solid var(--border);border-radius:6px;padding:1px 6px;font-size:12.5px}
+footer{margin-top:30px;color:#5d6b7d;font-size:12px;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+@media (max-width:640px){.ring-lg{width:104px;height:104px}.wrap{padding:24px 14px 48px}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+<div>
+<h1>ojbs<span>.</span></h1>
+<p class="tagline">Rust-native Minecraft 1.8.9 client workbench - launcher, JVMTI agent, HUD, cosmetics, accounts.</p>
+</div>
+<div class="chips"><span class="chip">v0.1.0</span><span class="chip">updated 2026-12-18</span><span class="chip">Rust + Java 8 helper</span></div>
+</header>
+<section class="hero panel">
+<svg class="ring ring-lg" viewBox="0 0 36 36" role="img" aria-label="Overall completion: 59%"><circle class="ring-bg" cx="18" cy="18" r="15.9155"/><circle class="ring-val s-partial" cx="18" cy="18" r="15.9155" transform="rotate(-90 18 18)" stroke-dasharray="59 41" stroke-dashoffset="0"/><text x="18" y="20.6" text-anchor="middle">59%</text></svg>
+<div class="hero-body">
+<h2>Overall completion</h2>
+<p>25 done &middot; 15 in progress &middot; 15 planned across 55 ROADMAP items.</p>
+<p class="method">percent = (done + 0.5 * partial) / total from the ROADMAP.md checkbox tally, rounded to the nearest integer</p>
+</div>
+<div class="stats">
+<div class="stat"><b>837</b><span>workspace tests</span></div>
+<div class="stat"><b>75,088</b><span>Rust lines</span></div>
+<div class="stat"><b>6,618</b><span>Java helper lines</span></div>
+<div class="stat"><b>8</b><span>crates</span></div>
+</div>
+</section>
+<h2 class="sec">Areas</h2>
+<section class="grid">
+<article class="card">
+<svg class="ring" viewBox="0 0 36 36" role="img" aria-label="M1 - Launcher: 77%"><circle class="ring-bg" cx="18" cy="18" r="15.9155"/><circle class="ring-val s-partial" cx="18" cy="18" r="15.9155" transform="rotate(-90 18 18)" stroke-dasharray="77 23" stroke-dashoffset="0"/><text x="18" y="20.6" text-anchor="middle">77%</text></svg>
+<div class="card-body">
+<h3>M1 - Launcher</h3>
+<p class="note">10 done, 3 partial, 2 planned: launcher CLI + Win32 GUI shell, accounts, jre-legacy install</p>
+<span class="pill s-partial">partial</span>
+</div>
+</article>
+<article class="card">
+<svg class="ring" viewBox="0 0 36 36" role="img" aria-label="M2 - Native agent: 71%"><circle class="ring-bg" cx="18" cy="18" r="15.9155"/><circle class="ring-val s-partial" cx="18" cy="18" r="15.9155" transform="rotate(-90 18 18)" stroke-dasharray="71 29" stroke-dashoffset="0"/><text x="18" y="20.6" text-anchor="middle">71%</text></svg>
+<div class="card-body">
+<h3>M2 - Native agent</h3>
+<p class="note">9 done, 2 partial, 3 planned: JVMTI hooks, frame hook, Java 8 helper, payload injection</p>
+<span class="pill s-partial">partial</span>
+</div>
+</article>
+<article class="card">
+<svg class="ring" viewBox="0 0 36 36" role="img" aria-label="M3 - Modules &amp;amp; HUD: 50%"><circle class="ring-bg" cx="18" cy="18" r="15.9155"/><circle class="ring-val s-partial" cx="18" cy="18" r="15.9155" transform="rotate(-90 18 18)" stroke-dasharray="50 50" stroke-dashoffset="0"/><text x="18" y="20.6" text-anchor="middle">50%</text></svg>
+<div class="card-body">
+<h3>M3 - Modules &amp; HUD</h3>
+<p class="note">3 done, 2 partial, 3 planned: HUD overlay + registry, Route A cosmetics, remaining Lunar modules</p>
+<span class="pill s-partial">partial</span>
+</div>
+</article>
+<article class="card">
+<svg class="ring" viewBox="0 0 36 36" role="img" aria-label="M4 - Client features &amp;amp; protocol: 43%"><circle class="ring-bg" cx="18" cy="18" r="15.9155"/><circle class="ring-val s-partial" cx="18" cy="18" r="15.9155" transform="rotate(-90 18 18)" stroke-dasharray="43 57" stroke-dashoffset="0"/><text x="18" y="20.6" text-anchor="middle">43%</text></svg>
+<div class="card-body">
+<h3>M4 - Client features &amp; protocol</h3>
+<p class="note">2 done, 2 partial, 3 planned: Apollo codec + channels, Hypixel data, in-game rendering of applied modules</p>
+<span class="pill s-partial">partial</span>
+</div>
+</article>
+<article class="card">
+<svg class="ring" viewBox="0 0 36 36" role="img" aria-label="M5 - New workstreams: 57%"><circle class="ring-bg" cx="18" cy="18" r="15.9155"/><circle class="ring-val s-partial" cx="18" cy="18" r="15.9155" transform="rotate(-90 18 18)" stroke-dasharray="57 43" stroke-dashoffset="0"/><text x="18" y="20.6" text-anchor="middle">57%</text></svg>
+<div class="card-body">
+<h3>M5 - New workstreams</h3>
+<p class="note">1 done, 6 partial: transformer rules, emotes, sprays, Lunar-style HUD/menu, import, original art</p>
+<span class="pill s-partial">partial</span>
+</div>
+</article>
+<article class="card">
+<svg class="ring" viewBox="0 0 36 36" role="img" aria-label="Open-source release prep: 0%"><circle class="ring-bg" cx="18" cy="18" r="15.9155"/><circle class="ring-val s-planned" cx="18" cy="18" r="15.9155" transform="rotate(-90 18 18)" stroke-dasharray="0 100" stroke-dashoffset="0"/><text x="18" y="20.6" text-anchor="middle">0%</text></svg>
+<div class="card-body">
+<h3>Open-source release prep</h3>
+<p class="note">0 done, 4 planned: rename, research-constant isolation, no Lunar redistribution, licenses + CI</p>
+<span class="pill s-planned">planned</span>
+</div>
+</article>
+</section>
+<h2 class="sec">Milestones</h2>
+<section class="panel">
+<div class="milestone">
+<div class="ms-head"><span class="ms-name">M1 - Launcher (ojbs-launch)</span><span class="ms-pct">77%</span></div>
+<div class="bar"><i class="s-partial" style="width:77%"></i></div>
+<div class="ms-meta">10 done &middot; 3 in progress &middot; 2 planned</div>
+</div>
+<div class="milestone">
+<div class="ms-head"><span class="ms-name">M2 - Native agent (ojbs-agent)</span><span class="ms-pct">71%</span></div>
+<div class="bar"><i class="s-partial" style="width:71%"></i></div>
+<div class="ms-meta">9 done &middot; 2 in progress &middot; 3 planned</div>
+</div>
+<div class="milestone">
+<div class="ms-head"><span class="ms-name">M3 - Modules &amp; HUD</span><span class="ms-pct">50%</span></div>
+<div class="bar"><i class="s-partial" style="width:50%"></i></div>
+<div class="ms-meta">3 done &middot; 2 in progress &middot; 3 planned</div>
+</div>
+<div class="milestone">
+<div class="ms-head"><span class="ms-name">M4 - Client features &amp; protocol compatibility</span><span class="ms-pct">43%</span></div>
+<div class="bar"><i class="s-partial" style="width:43%"></i></div>
+<div class="ms-meta">2 done &middot; 2 in progress &middot; 3 planned</div>
+</div>
+<div class="milestone">
+<div class="ms-head"><span class="ms-name">M5 - New workstreams</span><span class="ms-pct">57%</span></div>
+<div class="bar"><i class="s-partial" style="width:57%"></i></div>
+<div class="ms-meta">1 done &middot; 6 in progress &middot; 0 planned</div>
+</div>
+<div class="milestone">
+<div class="ms-head"><span class="ms-name">Open-source release prep</span><span class="ms-pct">0%</span></div>
+<div class="bar"><i class="s-planned" style="width:0%"></i></div>
+<div class="ms-meta">0 done &middot; 0 in progress &middot; 4 planned</div>
+</div>
+</section>
+<h2 class="sec">Crates</h2>
+<section class="panel">
+<table>
+<thead><tr><th>Crate</th><th class="num">Rust lines</th><th class="num">Tests</th></tr></thead>
+<tbody>
+<tr><td><code>ojbs-accounts</code></td><td class="num">7,977</td><td class="num">120</td></tr>
+<tr><td><code>ojbs-agent</code></td><td class="num">9,490</td><td class="num">96</td></tr>
+<tr><td><code>ojbs-core</code></td><td class="num">17,586</td><td class="num">211</td></tr>
+<tr><td><code>ojbs-cosmetics</code></td><td class="num">4,223</td><td class="num">49</td></tr>
+<tr><td><code>ojbs-decomp</code></td><td class="num">5,740</td><td class="num">54</td></tr>
+<tr><td><code>ojbs-hud</code></td><td class="num">5,330</td><td class="num">60</td></tr>
+<tr><td><code>ojbs-launch</code></td><td class="num">18,645</td><td class="num">173</td></tr>
+<tr><td><code>ojbs-render</code></td><td class="num">6,097</td><td class="num">74</td></tr>
+</tbody>
+</table>
+</section>
+<footer>
+<span>Generated from <code>status.json</code> by <code>tools/status.ps1</code> - do not edit by hand.</span>
+<span>Last updated 2026-12-18</span>
+</footer>
+</div>
+<script>
+(function () {
+  var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (reduce) return;
+  var rings = Array.prototype.slice.call(document.querySelectorAll('.ring-val'));
+  var bars = Array.prototype.slice.call(document.querySelectorAll('.bar > i'));
+  rings.forEach(function (r) { r.setAttribute('data-target', r.getAttribute('stroke-dasharray')); r.setAttribute('stroke-dasharray', '0 100'); });
+  bars.forEach(function (b) { b.setAttribute('data-target', b.style.width); b.style.width = '0%'; });
+  window.requestAnimationFrame(function () {
+    window.requestAnimationFrame(function () {
+      rings.forEach(function (r) { r.style.transition = 'stroke-dasharray .9s ease-out'; r.setAttribute('stroke-dasharray', r.getAttribute('data-target')); });
+      bars.forEach(function (b) { b.style.transition = 'width .9s ease-out'; b.style.width = b.getAttribute('data-target'); });
+    });
+  });
+})();
+</script>
+</body>
+</html>

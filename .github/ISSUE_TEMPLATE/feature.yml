@@ -1,0 +1,59 @@
+name: Feature request
+description: Something the client, agent, HUD, launcher or tooling should do.
+title: "[feature] "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - ojbs-launch (launcher CLI / GUI)
+        - ojbs-agent (JVMTI/JNI agent)
+        - ojbs-hud (external HUD)
+        - ojbs-core
+        - ojbs-accounts
+        - ojbs-cosmetics
+        - ojbs-render
+        - ojbs-decomp
+        - docs / tooling / CI
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What is missing or awkward today
+      description: The gap, not the solution yet.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you want it to do
+      description: Command, option, UI or protocol behaviour. Sketch the shape if you can.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Existing crates, Lunar/OptiFine behaviour, or a workaround you use now.
+  - type: input
+    id: parity
+    attributes:
+      label: Lunar / OptiFine feature this mirrors (optional)
+      placeholder: "e.g. ModWaypoints WAYPOINT_BEAMS"
+  - type: textarea
+    id: references
+    attributes:
+      label: References
+      description: Research notes, logs, screenshots, protocol captures.
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I checked `ROADMAP.md` and this is not already listed.
+        - label: I ran `cargo test --workspace` locally (837 tests at the last full run).
+        - label: I ran `tools/status.ps1 -Check` (README status block matches `status.json`).

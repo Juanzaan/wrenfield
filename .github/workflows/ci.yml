@@ -1,0 +1,24 @@
+# Full workspace build and test.
+# Unlike local development this needs network access: a fresh runner has no
+# vendored crates registry, so Cargo resolves dependencies from crates.io.
+
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Test
+        run: cargo test --workspace
+      - name: Release build
+        run: cargo build --workspace --release

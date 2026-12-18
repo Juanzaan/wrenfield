@@ -1,0 +1,84 @@
+name: Bug report
+description: Something is broken - a crate, a binary, the agent, the HUD or the docs.
+title: "[bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. An exact command and the error text beat a description.
+        Never paste account tokens or cookie jars - redact them first.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Which part of the workspace?
+      options:
+        - ojbs-launch (launcher CLI / GUI)
+        - ojbs-agent (JVMTI/JNI agent)
+        - ojbs-hud (external HUD)
+        - ojbs-core
+        - ojbs-accounts
+        - ojbs-cosmetics
+        - ojbs-render
+        - ojbs-decomp
+        - docs / tooling / CI
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: Actual behaviour, error text, exit code.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      value: |
+        1.
+        2.
+        3.
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version / commit
+      description: Release version or `git rev-parse --short HEAD`.
+      placeholder: "0.1.0 @ 09a347e"
+    validations:
+      required: true
+  - type: dropdown
+    id: java
+    attributes:
+      label: Java runtime (agent / launcher issues)
+      options:
+        - Not applicable
+        - Java 8 (jre-legacy)
+        - Java 17
+        - Java 21
+        - Other (say which in the description)
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs / screenshots
+      description: Launcher and game logs live under `%APPDATA%\ojbs\logs`.
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I ran `cargo test --workspace` and this is not one of the known failures (837 tests at the last full run).
+        - label: I ran `tools/status.ps1 -Check` and the README status block is not stale.
+        - label: I searched existing issues.
+          required: true

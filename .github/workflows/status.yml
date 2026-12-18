@@ -1,0 +1,26 @@
+# Checks that the README status block still matches status.json.
+# If this fails, a maintainer runs `tools/status.ps1` locally and commits the
+# regenerated README.md and docs/status.html - CI never writes back.
+
+name: status
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  status:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check README status block
+        shell: pwsh
+        run: pwsh -NoProfile -File tools/status.ps1 -Check

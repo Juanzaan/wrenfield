@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Roadmap - what is done, partial and planned
+    url: https://github.com/Juanzaan/ojbs/blob/main/ROADMAP.md
+    about: Check here before opening a feature request.
+  - name: Status dashboard
+    url: https://github.com/Juanzaan/ojbs/blob/main/docs/status.html
+    about: Completion percentage, milestones, crate sizes and tests, generated from status.json.
