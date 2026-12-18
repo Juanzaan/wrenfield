@@ -1,0 +1,26 @@
+Lunar protocol protobuf harvest
+===============================
+
+Source repo:  https://github.com/ohlunaaa/lunar-protocol
+Default branch: main
+Commit:       e0674993d20a06500ca98f4e732aa72f9af4a5a5
+Commit date:  2026-11-16T10:36:23Z (last push 2026-11-16T10:36:25Z)
+Downloaded:   via https://codeload.github.com/ohlunaaa/lunar-protocol/zip/refs/heads/main (no auth)
+Harvest date: 2026-12-18
+Files copied: 180 .proto files (176 under proto/extracted/, 4 hand-written under proto/)
+
+Layout
+------
+proto/extracted/lunarclient_*.proto  extracted from lunar.jar descriptors
+proto/{authenticator,common,subscription,websocket}.proto  hand-written summaries in the repo
+
+License
+-------
+reference only, no license file. The repo has no LICENSE; treat the proto text as
+reference for wire facts, not as copy-paste source. Field numbers come from the
+client descriptors and are the authoritative part.
+
+Tags used in research/93-lunar-protocol-proto-inventory.md:
+[WEB]      read from the downloaded repo
+[LOCAL]    read from this workspace
+[INFERRED] deduction, not directly stated by either
