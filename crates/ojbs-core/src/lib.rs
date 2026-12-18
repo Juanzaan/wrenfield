@@ -5,6 +5,7 @@
 
 pub mod apollo;
 pub mod clock;
+pub mod commands;
 pub mod chat_patterns;
 pub mod config;
 pub mod cosmetics;
