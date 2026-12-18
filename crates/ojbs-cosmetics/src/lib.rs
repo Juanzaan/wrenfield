@@ -6,6 +6,14 @@
 //! [`ojbs_core::cosmetics`] so everything except the single `fetch_outcome` call is
 //! unit-testable offline.
 
+pub mod catalog;
+
+pub use catalog::{
+    ascii_bounded, catalog_stats, format_query_table, load_catalog_file, query_catalog,
+    CatalogError, CatalogQuery, CatalogQueryResult, CatalogRow, CatalogSort, CatalogStats,
+    DEFAULT_QUERY_LIMIT, MAX_QUERY_ROWS,
+};
+
 use std::ffi::OsStr;
 use std::fmt;
 use std::path::PathBuf;
