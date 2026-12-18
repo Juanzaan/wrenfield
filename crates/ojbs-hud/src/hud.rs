@@ -4,8 +4,8 @@
 use std::time::Instant;
 
 use ojbs_core::{
-    format_clock, Anchor, Config, GameState, InputState, LocalTime, ModuleConfig, MouseButton,
-    Theme, REGISTRY,
+    find, format_clock, Anchor, Config, GameState, InputState, LocalTime, ModuleConfig, ModuleDef,
+    MouseButton, Theme, REGISTRY,
 };
 use serde_json::Value;
 
@@ -20,6 +20,12 @@ const VK_SPACE: u16 = 0x20;
 
 /// Longest list-panel title kept from config before it is truncated with `...`.
 const MAX_LIST_TITLE_CHARS: usize = 64;
+
+/// Most placeholder panels drawn in one frame. The registry declares every Lunar
+/// catalog mod, and a user can enable many of them at once; past this cap the overlay
+/// would be unreadable (and the placeholders all but fully overlap), so the excess is
+/// silently skipped. Real modules are never capped.
+pub const MAX_PLACEHOLDER_PANELS: usize = 32;
 
 /// Effective render scale of one module: the global HUD scale times the element's
 /// `scale` option, bounded so a corrupt config cannot ask for a zero or absurd size.
@@ -65,56 +71,156 @@ pub fn render_with(
 ) -> Vec<ElementRect> {
     canvas.clear();
     let s = cfg.hud.scale.clamp(0.5, 4.0);
+    let mut placeholders = 0usize;
     // panelIndex orders the stack (Lunar `fxusgpcgbaixqy`); ties and unset modules keep
-    // registry order, so a config without the option draws exactly as before.
+    // registry order, so a config without the option draws exactly as before. The loop is
+    // the registry: every declared row is visited, real rows dispatch to their draw path
+    // and the rest get a bounded placeholder.
     for id in ordered_ids(cfg) {
-        match id {
-            "watermark" => draw_watermark(canvas, cfg, scaled(cfg, id, s)),
-            "clock" => draw_clock(canvas, cfg, scaled(cfg, id, s), local),
-            "cps" => draw_cps(canvas, cfg, input, now, scaled(cfg, id, s)),
-            "keystrokes" => draw_keystrokes(canvas, cfg, input, now, scaled(cfg, id, s)),
-            "coordinates" => draw_coordinates(canvas, cfg, state, scaled(cfg, id, s)),
-            "direction" => draw_direction(canvas, cfg, state, scaled(cfg, id, s)),
-            "fps" => draw_fps(canvas, cfg, state, scaled(cfg, id, s)),
-            "ping" => draw_ping(canvas, cfg, state, scaled(cfg, id, s)),
-            "armor-status" => draw_armor_status(canvas, cfg, state, scaled(cfg, id, s)),
-            "potion-effects" => draw_potion_effects(canvas, cfg, state, scaled(cfg, id, s)),
-            "saturation" => draw_saturation(canvas, cfg, state, scaled(cfg, id, s)),
-            "potion-counter" => draw_potion_counter(canvas, cfg, state, scaled(cfg, id, s)),
-            "day-counter" => draw_day_counter(canvas, cfg, state, scaled(cfg, id, s)),
-            "server-address" => draw_server_address(canvas, cfg, state, scaled(cfg, id, s)),
-            "memory" => draw_memory(canvas, cfg, state, scaled(cfg, id, s)),
-            "playtime" => draw_playtime(canvas, cfg, state, scaled(cfg, id, s), playtime_secs),
-            "velocity" => draw_velocity(canvas, cfg, state, scaled(cfg, id, s)),
-            "reach" => draw_reach(canvas, cfg, state, scaled(cfg, id, s)),
-            "item_counter" => draw_item_counter(canvas, cfg, state, scaled(cfg, id, s)),
-            "scoreboard" => draw_scoreboard(canvas, cfg, state, scaled(cfg, id, s)),
-            "staff_list" => draw_staff_list(canvas, cfg, state, scaled(cfg, id, s)),
-            "xp_bar" => draw_xp_bar(canvas, cfg, state, scaled(cfg, id, s)),
-            "food_bar" => draw_food_bar(canvas, cfg, state, scaled(cfg, id, s)),
-            _ => {}
+        let Some(def) = find(id) else {
+            continue;
+        };
+        if cfg.module(id).map(|m| !m.enabled).unwrap_or(true) {
+            continue;
+        }
+        let s = scaled(cfg, id, s);
+        if draw_module(
+            canvas,
+            cfg,
+            input,
+            now,
+            local,
+            state,
+            playtime_secs,
+            id,
+            s,
+        ) {
+            continue;
+        }
+        if placeholders < MAX_PLACEHOLDER_PANELS && draw_placeholder(canvas, cfg, def, s) {
+            placeholders += 1;
         }
     }
 
     if editor {
-        // Modules with no live data drew nothing; give them a box so they stay draggable.
+        // Modules with no live data drew nothing; give them a placeholder panel so they
+        // stay visible and draggable. Placeholders from the main loop already have a box.
         let drawn: Vec<&'static str> = canvas.bounds().iter().map(|b| b.id).collect();
-        let cw = canvas.width() as f32;
-        let ch = canvas.height() as f32;
         for id in ordered_ids(cfg) {
+            if placeholders >= MAX_PLACEHOLDER_PANELS {
+                break;
+            }
             if drawn.contains(&id) {
                 continue;
             }
-            let Some(m) = cfg.module(id).filter(|m| m.enabled) else {
+            let Some(def) = find(id) else {
                 continue;
             };
-            let (w, h) = (140.0, 24.0);
-            let (x, y) = resolve_position(m, w, h, cw, ch);
-            canvas.note_bounds(id, x, y, w, h);
+            if draw_placeholder(canvas, cfg, def, scaled(cfg, id, s)) {
+                placeholders += 1;
+            }
         }
     }
 
     canvas.bounds().to_vec()
+}
+
+/// Dispatches one registry id to its real draw function.
+///
+/// Returns `false` when the id has no draw path (an inert catalog row, or a row the HUD
+/// does not know yet); the caller then draws the placeholder. A `true` return means the
+/// id was handled, even if its draw function chose to paint nothing for lack of data.
+#[allow(clippy::too_many_arguments)]
+fn draw_module(
+    canvas: &mut Canvas,
+    cfg: &Config,
+    input: &mut InputState,
+    now: Instant,
+    local: LocalTime,
+    state: Option<&GameState>,
+    playtime_secs: u64,
+    id: &'static str,
+    s: f32,
+) -> bool {
+    match id {
+        "watermark" => draw_watermark(canvas, cfg, s),
+        "clock" => draw_clock(canvas, cfg, s, local),
+        "cps" => draw_cps(canvas, cfg, input, now, s),
+        "keystrokes" => draw_keystrokes(canvas, cfg, input, now, s),
+        "coordinates" => draw_coordinates(canvas, cfg, state, s),
+        "direction" => draw_direction(canvas, cfg, state, s),
+        "fps" => draw_fps(canvas, cfg, state, s),
+        "ping" => draw_ping(canvas, cfg, state, s),
+        "armor-status" => draw_armor_status(canvas, cfg, state, s),
+        "potion-effects" => draw_potion_effects(canvas, cfg, state, s),
+        "saturation" => draw_saturation(canvas, cfg, state, s),
+        "potion-counter" => draw_potion_counter(canvas, cfg, state, s),
+        "day-counter" => draw_day_counter(canvas, cfg, state, s),
+        "server-address" => draw_server_address(canvas, cfg, state, s),
+        "memory" => draw_memory(canvas, cfg, state, s),
+        "playtime" => draw_playtime(canvas, cfg, state, s, playtime_secs),
+        "velocity" => draw_velocity(canvas, cfg, state, s),
+        "reach" => draw_reach(canvas, cfg, state, s),
+        "item_counter" => draw_item_counter(canvas, cfg, state, s),
+        "scoreboard" => draw_scoreboard(canvas, cfg, state, s),
+        "staff_list" => draw_staff_list(canvas, cfg, state, s),
+        "xp_bar" => draw_xp_bar(canvas, cfg, state, s),
+        "food_bar" => draw_food_bar(canvas, cfg, state, s),
+        _ => return false,
+    }
+    true
+}
+
+/// Compact stand-in panel for a registry row without live content: the module name and
+/// a dim `soon` tag. Uses the module's own anchor, offsets, scale and `background` /
+/// `textShadow` options, so it lays out exactly like a real panel would.
+///
+/// Draws nothing (returns `false`) when the module is disabled or missing from the config.
+fn draw_placeholder(canvas: &mut Canvas, cfg: &Config, def: &ModuleDef, s: f32) -> bool {
+    let Some(m) = enabled_module(cfg, def.id) else {
+        return false;
+    };
+    let theme = &cfg.hud.theme;
+    let name_px = 12.0 * s;
+    let tag_px = 9.0 * s;
+    let pad_x = 8.0 * s;
+    let pad_y = 4.0 * s;
+    let gap = 6.0 * s;
+    let tag = "soon";
+    let tag_w = canvas.text_width(tag, tag_px);
+    let cw = canvas.width() as f32;
+    let ch = canvas.height() as f32;
+    let max_name_w = (cw - pad_x * 2.0 - gap - tag_w).max(0.0);
+    let name = fit_text(canvas, def.name, name_px, max_name_w);
+    let name_w = canvas.text_width(&name, name_px);
+    let line_h = canvas
+        .line_height(name_px)
+        .max(canvas.line_height(tag_px));
+    let w = (pad_x * 2.0 + name_w + gap + tag_w).min(cw);
+    let h = (line_h + pad_y * 2.0).min(ch);
+    let (x, y) = resolve_position(m, w, h, cw, ch);
+    // Pin inside the canvas like the list panel: a huge scale never pushes it off-screen.
+    let x = x.clamp(0.0, (cw - w).max(0.0));
+    let y = y.clamp(0.0, (ch - h).max(0.0));
+    canvas.note_bounds(def.id, x, y, w, h);
+    if m.option_bool("background").unwrap_or(true) {
+        canvas.fill_rounded_rect(x, y, w, h, 5.0 * s, theme.panel);
+        canvas.stroke_rounded_rect(x, y, w, h, 5.0 * s, 1.0, theme.border);
+    }
+    let shadow = m.option_bool("textShadow").unwrap_or(false);
+    let cy = y + h * 0.5;
+    draw_optional_shadow(canvas, x + pad_x, cy, &name, name_px, theme.text, shadow, s);
+    draw_optional_shadow(
+        canvas,
+        x + pad_x + name_w + gap,
+        cy,
+        tag,
+        tag_px,
+        theme.text_dim,
+        shadow,
+        s,
+    );
+    true
 }
 
 fn enabled_module<'a>(cfg: &'a Config, id: &str) -> Option<&'a ModuleConfig> {
@@ -2098,5 +2204,215 @@ mod tests {
             0,
         );
         assert_eq!(count_painted(&canvas), 0, "everything hides outside a world");
+    }
+
+    #[test]
+    fn registry_dispatch_draws_placeholders_for_inert_rows() {
+        let mut canvas = test_canvas();
+        let mut cfg = Config::new();
+        for def in REGISTRY {
+            cfg.modules.get_mut(def.id).unwrap().enabled = def.id == "zoom";
+        }
+        let mut input = InputState::new();
+        let bounds = render(
+            &mut canvas,
+            &cfg,
+            &mut input,
+            Instant::now(),
+            LocalTime::new(0, 0, 0),
+            None,
+            0,
+        );
+        assert_eq!(bounds.iter().filter(|b| b.id == "zoom").count(), 1);
+        assert!(count_painted(&canvas) > 0, "an enabled inert row draws its placeholder");
+
+        cfg.modules.get_mut("zoom").unwrap().enabled = false;
+        let bounds = render(
+            &mut canvas,
+            &cfg,
+            &mut input,
+            Instant::now(),
+            LocalTime::new(0, 0, 0),
+            None,
+            0,
+        );
+        assert!(bounds.is_empty(), "a disabled inert row records no box");
+        assert_eq!(count_painted(&canvas), 0, "a disabled inert row draws nothing");
+    }
+
+    #[test]
+    fn placeholder_uses_the_module_layout_options() {
+        let mut canvas = test_canvas();
+        let mut cfg = Config::new();
+        for def in REGISTRY {
+            cfg.modules.get_mut(def.id).unwrap().enabled = def.id == "zoom";
+        }
+        let mut input = InputState::new();
+        let bounds = render(
+            &mut canvas,
+            &cfg,
+            &mut input,
+            Instant::now(),
+            LocalTime::new(0, 0, 0),
+            None,
+            0,
+        );
+        assert!(bounds[0].x < 10.0 && bounds[0].y < 10.0, "default top-left anchor");
+
+        // The anchor + inward offsets are the same model real modules use.
+        set_lunar_anchor(cfg.modules.get_mut("zoom").unwrap(), LunarAnchor::BottomRight);
+        let bounds = render(
+            &mut canvas,
+            &cfg,
+            &mut input,
+            Instant::now(),
+            LocalTime::new(0, 0, 0),
+            None,
+            0,
+        );
+        assert!(
+            bounds[0].x > 1000.0 && bounds[0].y > 600.0,
+            "bottom-right anchor: {:?}",
+            bounds[0]
+        );
+
+        // background=false keeps the text and drops the panel fill.
+        cfg.modules.get_mut("zoom").unwrap().options.insert(
+            "background".into(),
+            Value::from(true),
+        );
+        render(
+            &mut canvas,
+            &cfg,
+            &mut input,
+            Instant::now(),
+            LocalTime::new(0, 0, 0),
+            None,
+            0,
+        );
+        let with_bg = count_painted(&canvas);
+        cfg.modules.get_mut("zoom").unwrap().options.insert(
+            "background".into(),
+            Value::from(false),
+        );
+        render(
+            &mut canvas,
+            &cfg,
+            &mut input,
+            Instant::now(),
+            LocalTime::new(0, 0, 0),
+            None,
+            0,
+        );
+        let without_bg = count_painted(&canvas);
+        assert!(without_bg > 0, "the name and soon tag still draw");
+        assert!(without_bg < with_bg, "background=false drops the fill ({with_bg} -> {without_bg})");
+    }
+
+    #[test]
+    fn placeholder_panels_are_capped_per_frame() {
+        let mut canvas = test_canvas();
+        let mut cfg = Config::new();
+        let inert: Vec<&str> = REGISTRY
+            .iter()
+            .filter(|d| !d.implemented)
+            .map(|d| d.id)
+            .collect();
+        assert!(inert.len() >= 40, "the catalog declares more rows than the cap");
+        // Exactly 40 enabled placeholders: only the first 32 in draw order may paint.
+        let enabled: Vec<&str> = inert.iter().copied().take(40).collect();
+        for def in REGISTRY {
+            cfg.modules.get_mut(def.id).unwrap().enabled = enabled.contains(&def.id);
+        }
+        let mut input = InputState::new();
+        let bounds = render(
+            &mut canvas,
+            &cfg,
+            &mut input,
+            Instant::now(),
+            LocalTime::new(0, 0, 0),
+            None,
+            0,
+        );
+        let panels = bounds.iter().filter(|b| enabled.contains(&b.id)).count();
+        assert_eq!(panels, MAX_PLACEHOLDER_PANELS);
+        assert_eq!(MAX_PLACEHOLDER_PANELS, 32, "the documented cap");
+        assert_eq!(bounds.len(), MAX_PLACEHOLDER_PANELS, "nothing else is enabled");
+    }
+
+    #[test]
+    fn placeholder_order_follows_panel_index() {
+        let mut canvas = test_canvas();
+        let mut cfg = Config::new();
+        for def in REGISTRY {
+            cfg.modules.get_mut(def.id).unwrap().enabled = matches!(def.id, "2ditems" | "zoom");
+        }
+        set_panel_index(cfg.modules.get_mut("2ditems").unwrap(), 2);
+        set_panel_index(cfg.modules.get_mut("zoom").unwrap(), 1);
+        let mut input = InputState::new();
+        let bounds = render(
+            &mut canvas,
+            &cfg,
+            &mut input,
+            Instant::now(),
+            LocalTime::new(0, 0, 0),
+            None,
+            0,
+        );
+        let ids: Vec<&str> = bounds.iter().map(|b| b.id).collect();
+        assert_eq!(ids, ["zoom", "2ditems"], "panelIndex 1 draws before 2");
+
+        // Unset (0) sorts after explicitly indexed rows, as for real modules.
+        set_panel_index(cfg.modules.get_mut("zoom").unwrap(), 0);
+        let bounds = render(
+            &mut canvas,
+            &cfg,
+            &mut input,
+            Instant::now(),
+            LocalTime::new(0, 0, 0),
+            None,
+            0,
+        );
+        let ids: Vec<&str> = bounds.iter().map(|b| b.id).collect();
+        assert_eq!(ids, ["2ditems", "zoom"]);
+    }
+
+    #[test]
+    fn real_modules_dispatch_to_their_own_draw_path() {
+        let mut canvas = test_canvas();
+        let mut cfg = Config::new();
+        for def in REGISTRY {
+            cfg.modules.get_mut(def.id).unwrap().enabled = def.id == "watermark";
+        }
+        let mut input = InputState::new();
+        let bounds = render(
+            &mut canvas,
+            &cfg,
+            &mut input,
+            Instant::now(),
+            LocalTime::new(0, 0, 0),
+            None,
+            0,
+        );
+        assert_eq!(bounds.len(), 1);
+        assert_eq!(bounds[0].id, "watermark");
+        assert!(count_painted(&canvas) > 0, "the real watermark draws its own content");
+
+        // An implemented row without live data stays blank in normal mode: placeholders
+        // stand in for rows with no draw path, never for a working module.
+        for def in REGISTRY {
+            cfg.modules.get_mut(def.id).unwrap().enabled = def.id == "coordinates";
+        }
+        let bounds = render(
+            &mut canvas,
+            &cfg,
+            &mut input,
+            Instant::now(),
+            LocalTime::new(0, 0, 0),
+            None,
+            0,
+        );
+        assert!(bounds.is_empty(), "no placeholder for a working module without data");
+        assert_eq!(count_painted(&canvas), 0);
     }
 }

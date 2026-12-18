@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use ojbs_core::keys::vk_from_name;
-use ojbs_core::{Config, REGISTRY};
+use ojbs_core::{Category, Config, REGISTRY};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -25,6 +25,8 @@ OPTIONS:
                             (overrides the process/class/title rule; handy for testing)
     --editor                Start with the HUD layout editor open (same as F8)
     --check                 Scan visible windows, print the match and module states, then exit
+    --list-registry         Print every registry module (id, name, category,
+                            implemented, enabled) and exit
     --import-lunar [root]    Import HUD layout from a Lunar install and exit
                             (root defaults to %USERPROFILE%\\.lunarclient)
     --dry-run               With --import-lunar: print the changes, write nothing
@@ -50,6 +52,7 @@ struct Args {
     window_title: Option<String>,
     editor: bool,
     check: bool,
+    list_registry: bool,
     import_lunar: bool,
     lunar_root: Option<PathBuf>,
     dry_run: bool,
@@ -90,6 +93,7 @@ fn parse_args_from<I: Iterator<Item = String> + Clone>(mut it: I) -> Result<Args
             }
             "--dry-run" => args.dry_run = true,
             "--check" => args.check = true,
+            "--list-registry" => args.list_registry = true,
             "--editor" => args.editor = true,
             "--version" | "-V" => args.version = true,
             "--help" | "-h" => args.help = true,
@@ -153,6 +157,43 @@ fn print_modules(cfg: &Config) {
     print!("{}", modules_report(cfg));
 }
 
+/// Lower-case category label for reports; matches the core enum's meaning.
+fn category_name(category: Category) -> &'static str {
+    match category {
+        Category::Hud => "hud",
+        Category::Gameplay => "gameplay",
+        Category::Misc => "misc",
+    }
+}
+
+/// One line per registry row with every field the registry declares, so the whole
+/// surface (implemented and inert) can be inspected without a GUI.
+fn registry_report(cfg: &Config) -> String {
+    use std::fmt::Write as _;
+    let implemented = REGISTRY.iter().filter(|d| d.implemented).count();
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "registry: {} modules ({} implemented, {} planned)",
+        REGISTRY.len(),
+        implemented,
+        REGISTRY.len() - implemented
+    );
+    for def in REGISTRY {
+        let enabled = cfg.module(def.id).map(|m| m.enabled).unwrap_or(false);
+        let _ = writeln!(
+            out,
+            "  {:20} {:8} implemented={:<5} enabled={:<5} {}",
+            def.id,
+            category_name(def.category),
+            def.implemented,
+            enabled,
+            def.name
+        );
+    }
+    out
+}
+
 fn main() -> ExitCode {
     let args = match parse_args() {
         Ok(a) => a,
@@ -185,6 +226,11 @@ fn main() -> ExitCode {
             }
         }
     };
+
+    if args.list_registry {
+        print!("{}", registry_report(&cfg));
+        return ExitCode::SUCCESS;
+    }
 
     if args.import_lunar {
         let root = args
@@ -296,7 +342,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn modules_report_lists_every_registry_module_once() {        let cfg = Config::new();
+    fn modules_report_lists_every_registry_module_once() {
+        let cfg = Config::new();
         let report = modules_report(&cfg);
         let lines: Vec<&str> = report.lines().skip(1).collect();
         assert_eq!(lines.len(), REGISTRY.len());
@@ -306,15 +353,66 @@ mod tests {
         for def in REGISTRY {
             let line = lines
                 .iter()
-                .find(|l| l.trim_start().starts_with(def.id))
+                .find(|l| l.split_whitespace().next() == Some(def.id))
                 .unwrap_or_else(|| panic!("{} missing from the report", def.id));
             let status_on = line.split_whitespace().nth(1) == Some("on");
             assert_eq!(status_on, def.default_enabled, "{} status: {line}", def.id);
             assert!(line.contains(def.name), "{} missing its display name", def.id);
         }
+        // Every id exactly once, implemented HUD rows and inert catalog rows alike.
+        let mut seen = std::collections::HashSet::new();
+        for line in &lines {
+            let id = line.split_whitespace().next().unwrap();
+            assert!(seen.insert(id), "duplicate module {id} in the report");
+        }
+        assert_eq!(seen.len(), REGISTRY.len());
+        assert_eq!(seen.len(), 106);
         // Default hotkeys still resolve to their virtual-key codes.
         assert!(report.contains("[F6"));
         assert!(report.contains("[F7"));
+    }
+
+    #[test]
+    fn registry_report_lists_all_106_rows_once() {
+        let cfg = Config::new();
+        let report = registry_report(&cfg);
+        let implemented = REGISTRY.iter().filter(|d| d.implemented).count();
+        assert!(report.starts_with(&format!(
+            "registry: {} modules ({} implemented, {} planned)",
+            REGISTRY.len(),
+            implemented,
+            REGISTRY.len() - implemented
+        )));
+        assert_eq!(REGISTRY.len(), 106, "the full Lunar catalog surface");
+        let lines: Vec<&str> = report.lines().skip(1).collect();
+        assert_eq!(lines.len(), 106);
+        let ids: Vec<&str> = lines
+            .iter()
+            .map(|l| l.split_whitespace().next().unwrap())
+            .collect();
+        let unique: std::collections::HashSet<&str> = ids.iter().copied().collect();
+        assert_eq!(unique.len(), 106, "every id appears exactly once");
+        for def in REGISTRY {
+            let line = lines
+                .iter()
+                .find(|l| l.split_whitespace().next() == Some(def.id))
+                .unwrap_or_else(|| panic!("{} missing from the registry report", def.id));
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            assert_eq!(fields[1], category_name(def.category), "{} category", def.id);
+            assert_eq!(
+                fields[2],
+                format!("implemented={}", def.implemented),
+                "{} implemented flag",
+                def.id
+            );
+            assert_eq!(
+                fields[3],
+                format!("enabled={}", def.default_enabled),
+                "{} enabled flag",
+                def.id
+            );
+            assert!(line.contains(def.name), "{} missing its display name", def.id);
+        }
     }
 
     fn parse(list: &[&str]) -> Result<Args, String> {
