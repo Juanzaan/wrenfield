@@ -24,8 +24,16 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use ojbs_core::cosmetics::{normalize_uuid, AppearanceSnapshot, ResolvedCosmetic};
-use ojbs_render::gecko::{self, AnimFile, GekDescriptor, GeoModel};
+use ojbs_render::anim_state::{Timeline, TimelineSegment};
+use ojbs_render::cloth::{self, Cloth};
+use ojbs_render::easing::EasingType;
+use ojbs_render::gecko::{
+    self, AnimFile, AnimLoop, BoneChannels, GekDescriptor, GeoModel, KeyframeAxis,
+    SelectionInputs, StateMachine,
+};
 use ojbs_render::molang::MolangContext;
+use ojbs_render::skin::{self, SkinInfluences};
+use serde_json::Value;
 
 /// Ceiling applied to a texture's `.mcmeta` frametime (ticks).
 pub const MAX_FRAMETIME_TICKS: u32 = 1000;
@@ -191,6 +199,8 @@ pub struct LoadedModel {
     pub anims: AnimFile,
     /// Resolved local texture asset path (fed through [`TextureCache`]).
     pub texture_path: PathBuf,
+    /// Per-cube `vw` skin weights when the model ships a weight stream.
+    pub skin: Option<SkinWeights>,
 }
 
 /// Resolve a `lunar:` reference from a `.gek.json`: the Lunar install first (when known),
@@ -214,6 +224,10 @@ fn resolve_model_asset(lunar_root: Option<&Path>, gek_path: &Path, resource: &st
 #[derive(Default)]
 pub struct ModelCache {
     entries: HashMap<PathBuf, Option<Arc<LoadedModel>>>,
+    /// Cloth solver state per cloak attachment, kept across scene builds.
+    cloth: HashMap<ClothKey, ClothTrack>,
+    /// Solver ticks simulated so far (test/diagnostic helper).
+    cloth_ticks: u64,
 }
 
 impl ModelCache {
@@ -243,6 +257,111 @@ impl ModelCache {
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
+
+    /// Solver ticks simulated across every scene build (test/diagnostic helper).
+    pub fn cloth_ticks(&self) -> u64 {
+        self.cloth_ticks
+    }
+}
+
+/// One model's per-cube skin influences: four flattened weight/bone lanes each.
+///
+/// The weight stream is the `.bobj`-style `v` / `vw <bone> <weight>` record text, one `v`
+/// block per cube in `.geo.json` order (the only stable vertex order a Bedrock cube list
+/// has). Missing blocks leave that cube unskinned, and a bone name that does not resolve
+/// loses its lane instead of indexing out of the palette.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SkinWeights {
+    per_cube: Vec<Option<SkinInfluences>>,
+}
+
+impl SkinWeights {
+    /// Parse `text` and resolve bone names against `bones` (model order is the index).
+    pub fn from_text(text: &str, bones: &[gecko::GeoBone]) -> Option<Self> {
+        let weights = skin::parse_weights(text).ok()?;
+        let resolve = |name: &str| -> Option<i32> {
+            bones
+                .iter()
+                .position(|bone| bone.name == name)
+                .and_then(|index| i32::try_from(index).ok())
+        };
+        let per_cube = weights
+            .into_iter()
+            .map(|influences| {
+                let flat = skin::flatten_influences(&skin::finalize_weights(influences), resolve);
+                guard_influences(flat, bones.len())
+            })
+            .collect();
+        Some(Self { per_cube })
+    }
+
+    /// Flattened influences for cube `index`, or `None` when it is unskinned.
+    pub fn influences(&self, index: usize) -> Option<SkinInfluences> {
+        self.per_cube.get(index).copied().flatten()
+    }
+
+    /// True when no cube carries a usable influence (an all-unresolved stream).
+    pub fn is_empty(&self) -> bool {
+        self.per_cube.iter().all(Option::is_none)
+    }
+}
+
+/// Drop every lane that is not a real bone in `0..bone_count`.
+///
+/// [`skin::flatten_influences`] already writes `-1` for unresolved names; this is the second
+/// guard for a weight stream that names an index past the palette, so nothing indexes out of
+/// bounds at skin time. `None` when no lane survives.
+fn guard_influences(mut influences: SkinInfluences, bone_count: usize) -> Option<SkinInfluences> {
+    for lane in 0..skin::MAX_INFLUENCES {
+        let bone = influences.bones[lane];
+        if bone < 0 || usize::try_from(bone).map_or(true, |index| index >= bone_count) {
+            influences.weights[lane] = 0.0;
+            influences.bones[lane] = -1;
+        }
+    }
+    (!influences.is_empty()).then_some(influences)
+}
+
+/// Read the optional `vw` weight stream for one GeckoLib model.
+///
+/// Sources, first hit wins:
+/// 1. a `skin` / `skinWeights` / `skin_weights` / `weights` string in the `.gek.json`
+///    (resolved like any other `lunar:` resource),
+/// 2. `<model stem>.vw` or `<model stem>.skin` next to the `.geo.json`.
+fn load_skin_weights(
+    gek_path: &Path,
+    lunar_root: Option<&Path>,
+    model_path: &Path,
+    model: &GeoModel,
+) -> Option<SkinWeights> {
+    let mut text = None;
+    if let Ok(raw) = std::fs::read_to_string(gek_path) {
+        if let Ok(value) = serde_json::from_str::<Value>(&raw) {
+            for key in ["skin", "skinWeights", "skin_weights", "weights"] {
+                if let Some(resource) = value.get(key).and_then(Value::as_str) {
+                    if let Some(path) = resolve_model_asset(lunar_root, gek_path, resource) {
+                        text = std::fs::read_to_string(path).ok();
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    if text.is_none() {
+        let stem = model_path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .map(|name| name.split(".geo.").next().unwrap_or(name))
+            .unwrap_or_default();
+        for extension in ["vw", "skin"] {
+            let sibling = model_path.with_file_name(format!("{stem}.{extension}"));
+            if sibling.is_file() {
+                text = std::fs::read_to_string(&sibling).ok();
+                break;
+            }
+        }
+    }
+    SkinWeights::from_text(&text?, &model.bones)
 }
 
 fn load_gecko(gek_path: &Path, lunar_root: Option<&Path>) -> Option<LoadedModel> {
@@ -252,12 +371,187 @@ fn load_gecko(gek_path: &Path, lunar_root: Option<&Path>) -> Option<LoadedModel>
     let anim_path = resolve_model_asset(lunar_root, gek_path, &descriptor.animation)?;
     let model = gecko::load_geo(&model_path).ok()?;
     let anims = gecko::load_anim(&anim_path).ok()?;
+    let skin = load_skin_weights(gek_path, lunar_root, &model_path, &model);
     Some(LoadedModel {
         descriptor,
         model,
         anims,
         texture_path,
+        skin,
     })
+}
+
+// ---------------------------------------------------------------------------
+// Cloth cloaks
+// ---------------------------------------------------------------------------
+
+/// Anchor height (blocks above the feet) of the simulated cloak grid.
+pub const CLOTH_ANCHOR_Y: f32 = 1.12;
+/// Solver ticks one scene build may spend across every cloth attachment. Each tick is the
+/// solver's fixed 10 ms step, so a build costs at most this many grid solves.
+pub const CLOTH_TICK_BUDGET_PER_SCENE: u32 = 256;
+/// Solver ticks one attachment may spend per scene build (160 ms of simulation).
+pub const CLOTH_TICKS_PER_ATTACHMENT: u32 = 16;
+/// The solver's fixed step, re-exported for tests.
+pub const CLOTH_STEP_MS: f64 = cloth::CLOTH_STEP_MS;
+
+/// Identity of one simulated cloak: the wearer and the equipped cosmetic.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct ClothKey {
+    uuid: String,
+    cosmetic_id: i64,
+}
+
+/// Persistent solver state for one cloak attachment.
+#[derive(Debug, Clone, PartialEq)]
+struct ClothTrack {
+    cloth: Cloth,
+    last_ms: i64,
+}
+
+impl Default for ClothTrack {
+    fn default() -> Self {
+        Self {
+            cloth: Cloth::new(),
+            last_ms: 0,
+        }
+    }
+}
+
+/// Player motion fed to the cloth solver.
+///
+/// The appearance snapshot carries no entity kinematics, so scene builds use the rest value
+/// ([`ClothMotion::default`]): gravity and the wind cycle still move the cloak, velocity
+/// impulses stay zero. A caller with live motion (tests, a future per-frame hook) fills it.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct ClothMotion {
+    /// Position delta since the previous frame, in blocks.
+    pub delta: [f32; 3],
+    /// Body yaw in degrees.
+    pub yaw: f32,
+    pub crouch: bool,
+}
+
+/// Which cloth atlas `width`x`height` is, if any: `Some(true)` for the 22x17 HD grid,
+/// `Some(false)` for the 64x64 legacy one, `None` for an ordinary image.
+///
+/// Every Lunar cloak ships as the HD atlas (88x68, 176x136, 704x544, ...), so this is what
+/// separates "a cloak" from "any other back item".
+pub fn cloth_atlas(width: u32, height: u32) -> Option<bool> {
+    if width == 0 || height == 0 {
+        return None;
+    }
+    if width == 64 && height == 64 {
+        return Some(false);
+    }
+    if width % 22 == 0 && height % 17 == 0 && width / 22 == height / 17 {
+        Some(true)
+    } else {
+        None
+    }
+}
+
+/// Step one track to `now_ms` in fixed 10 ms solver ticks, spending from `budget`.
+///
+/// At most one 50 ms frame is fed per call, so a long pause cannot become an unbounded
+/// catch-up; the clock always moves to `now_ms` afterwards and unsimulated backlog is
+/// dropped, exactly like the solver's own accumulator guard.
+fn advance_cloth(track: &mut ClothTrack, now_ms: i64, budget: &mut u32) -> u32 {
+    if now_ms <= track.last_ms {
+        return 0;
+    }
+    let mut clock = track.last_ms;
+    let mut ticks = 0u32;
+    // One 50 ms chunk costs at most five 10 ms ticks; stop before a chunk the remaining
+    // budget cannot cover so the total stays inside the budget.
+    let max_chunk_cost = (cloth::CLOTH_MAX_FRAME_MS / cloth::CLOTH_STEP_MS) as u32;
+    while clock < now_ms && *budget >= max_chunk_cost {
+        clock = (clock + cloth::CLOTH_MAX_FRAME_MS as i64).min(now_ms);
+        let spent = track.cloth.advance(clock, clock as f64);
+        ticks = ticks.saturating_add(spent);
+        *budget = budget.saturating_sub(spent);
+    }
+    track.last_ms = now_ms;
+    track.cloth.interpolate(now_ms as f64);
+    ticks
+}
+
+/// Simulate one cloak and return its quads as a drawable model, or `None` when the solver
+/// has nothing to push (the caller then keeps the static flat quad).
+fn cloth_model(
+    models: &mut ModelCache,
+    key: ClothKey,
+    slot: u32,
+    texture_slot: u32,
+    hd: bool,
+    now_ms: i64,
+    budget: &mut u32,
+    motion: ClothMotion,
+) -> Option<SceneModel> {
+    let mut allowance = (*budget).min(CLOTH_TICKS_PER_ATTACHMENT);
+    let (quads, ticks, simulated) = {
+        let track = models.cloth.entry(key).or_default();
+        track
+            .cloth
+            .push_state(motion.delta, motion.yaw, motion.crouch, now_ms);
+        let ticks = advance_cloth(track, now_ms, &mut allowance);
+        let quads: Vec<SceneQuad> = track
+            .cloth
+            .quads(hd)
+            .into_iter()
+            .map(|quad| SceneQuad {
+                corners: quad.corners,
+                uv: quad.uvs,
+            })
+            .collect();
+        // A track that never stepped (no time passed yet, or no budget left) is the
+        // rest grid, not a simulation: keep the static flat quad for it.
+        let simulated = track.cloth.tick_count() > 0;
+        (quads, ticks, simulated)
+    };
+    *budget = budget.saturating_sub(ticks);
+    models.cloth_ticks = models.cloth_ticks.saturating_add(u64::from(ticks));
+    if quads.is_empty() || !simulated {
+        return None;
+    }
+    Some(SceneModel {
+        slot,
+        texture_slot,
+        anchor_y: CLOTH_ANCHOR_Y,
+        quads,
+    })
+}
+
+/// True when a GeckoLib descriptor describes a cloak (the cloth path is worth trying).
+///
+/// Checks the descriptor's own type/bone/model hints and the model's bone names; the
+/// caller still requires a cloth-atlas texture, so a false positive only costs the
+/// simulation attempt and falls back to the posed model.
+fn descriptor_is_cloth(descriptor: &GekDescriptor, model: &GeoModel) -> bool {
+    let kind = descriptor.kind.trim().to_ascii_lowercase();
+    if matches!(kind.as_str(), "cloak" | "cape" | "cloth") {
+        return true;
+    }
+    let bone = descriptor.attached_bone.trim().to_ascii_uppercase();
+    if bone.contains("CLOAK") || bone.contains("CAPE") {
+        return true;
+    }
+    let path = descriptor.model.to_ascii_lowercase();
+    if path.contains("cloth") || path.contains("cape") {
+        return true;
+    }
+    model.bones.iter().any(|bone| {
+        let name = bone.name.to_ascii_lowercase();
+        name.contains("cloth") || name.contains("cape") || name.contains("cloak")
+    })
+}
+
+/// Wall clock for the cloth solver, derived from the scene's monotonic time.
+fn scene_clock_ms(time_seconds: f32) -> i64 {
+    if !time_seconds.is_finite() {
+        return 0;
+    }
+    (f64::from(time_seconds.max(0.0)) * 1000.0) as i64
 }
 
 /// Per-body-part Y nudge for a descriptor's `attached_bone`, in blocks.
@@ -293,7 +587,535 @@ fn corner_is_sane(corner: &[f32; 3]) -> bool {
         .all(|v| v.is_finite() && v.abs() <= MAX_MODEL_EXTENT_BLOCKS)
 }
 
+// ---------------------------------------------------------------------------
+// Animation state machine, easing and skinning
+// ---------------------------------------------------------------------------
+
+/// One animation sampled for a pose, with its own local time and blend weight.
+#[derive(Debug, Clone, PartialEq)]
+struct PoseLayer {
+    anim: String,
+    time: f32,
+    weight: f32,
+}
+
+/// The state machine's pose for one frame: one layer normally, two during a transition.
+#[derive(Debug, Clone, PartialEq)]
+struct AnimationPlan {
+    layers: Vec<PoseLayer>,
+    /// Easing of the animation being blended in.
+    easing: EasingType,
+    /// Eased transition progress (`1` outside a transition).
+    transition: f32,
+}
+
+/// Sample a descriptor's state machine into a pose plan.
+///
+/// Returns `None` when the asset defines no state machine (the caller keeps the plain
+/// [`GekDescriptor::animation_at`] path) or when the selection names no loaded animation.
+/// The state machine's packed [`Timeline`] supplies the transition waits: inside one, the
+/// outgoing animation keeps playing while the incoming one starts, blended by the
+/// incoming state's [`EasingType`].
+fn animation_plan(
+    descriptor: &GekDescriptor,
+    anims: &AnimFile,
+    inputs: SelectionInputs,
+    time: f32,
+    ctx: &mut MolangContext,
+) -> Option<AnimationPlan> {
+    if descriptor.state_machine == StateMachine::None {
+        return None;
+    }
+    let selection = descriptor.selection(inputs, ctx);
+    let specs: Vec<(String, EasingType, Vec<f32>)> = selection
+        .animations
+        .iter()
+        .map(|selected| {
+            let args = selected
+                .transition_args
+                .iter()
+                .map(|value| value.as_f64().unwrap_or(0.0) as f32)
+                .collect();
+            (
+                selected.anim.clone(),
+                EasingType::parse(&selected.transition_easing),
+                args,
+            )
+        })
+        .collect();
+    let primary = specs.first()?.clone();
+    let transition_ticks = selection
+        .primary()
+        .map(|selected| selected.transition_ticks)
+        .unwrap_or(0);
+    let entries: Vec<(String, AnimLoop, f32)> = specs
+        .iter()
+        .filter_map(|(name, _, _)| {
+            anims
+                .animations
+                .get(name)
+                .map(|anim| (name.clone(), anim.looped, anim.animation_length.max(0.0)))
+        })
+        .collect();
+    if entries.is_empty() {
+        return None;
+    }
+    let timeline = Timeline::build(&entries, transition_ticks);
+    let index = timeline.segment_index_for(time)?;
+    let segment = timeline.segments.get(index)?;
+    if !segment.is_wait {
+        let anim = segment.anim.clone()?;
+        return Some(AnimationPlan {
+            layers: vec![PoseLayer {
+                anim,
+                time: local_time(segment, anims, time),
+                weight: 1.0,
+            }],
+            easing: primary.1,
+            transition: 1.0,
+        });
+    }
+    // Transition wait: crossfade the outgoing play into the incoming one.
+    let progress = if segment.duration() > 0.0 {
+        ((time - segment.start) / segment.duration()).clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    let incoming = timeline.segments[index + 1..]
+        .iter()
+        .find(|segment| !segment.is_wait);
+    let (easing, args) = incoming
+        .and_then(|segment| segment.anim.as_deref())
+        .and_then(|name| specs.iter().find(|(spec, _, _)| spec == name))
+        .map(|(_, easing, args)| (*easing, args.as_slice()))
+        .unwrap_or((primary.1, primary.2.as_slice()));
+    let eased = easing.ease(progress, args);
+    let mut layers = Vec::new();
+    if let Some(outgoing) = timeline.segments[..index]
+        .iter()
+        .rev()
+        .find(|segment| !segment.is_wait)
+    {
+        if let Some(name) = &outgoing.anim {
+            layers.push(PoseLayer {
+                anim: name.clone(),
+                time: local_time(outgoing, anims, time),
+                weight: 1.0 - eased,
+            });
+        }
+    }
+    if let Some(incoming) = incoming {
+        if let Some(name) = &incoming.anim {
+            layers.push(PoseLayer {
+                anim: name.clone(),
+                time: local_time(incoming, anims, time),
+                weight: if layers.is_empty() { 1.0 } else { eased },
+            });
+        }
+    }
+    if layers.is_empty() {
+        return None;
+    }
+    Some(AnimationPlan {
+        layers,
+        easing,
+        transition: eased,
+    })
+}
+
+/// Local time of a timeline segment at `time`, honouring the animation's loop mode.
+fn local_time(segment: &TimelineSegment, anims: &AnimFile, time: f32) -> f32 {
+    let raw = (time - segment.start).max(0.0);
+    let Some(name) = &segment.anim else {
+        return 0.0;
+    };
+    match anims.animations.get(name) {
+        Some(anim) if anim.looped == AnimLoop::Loop && anim.animation_length > 0.0 => {
+            raw.rem_euclid(anim.animation_length)
+        }
+        Some(anim) => raw.min(anim.animation_length.max(0.0)),
+        None => raw,
+    }
+}
+
+/// Pose every layer and blend the resulting quads by weight.
+///
+/// The layers share the model's cube/quad topology, so the blend is index-aligned: the
+/// first layer is the base and every following one is mixed in by its share of the total
+/// weight (`acc = acc * (1 - t) + next * t`).
+fn pose_layers(
+    loaded: &LoadedModel,
+    layers: &[PoseLayer],
+    ctx: &mut MolangContext,
+) -> Option<gecko::PosedModel> {
+    let mut out: Option<gecko::PosedModel> = None;
+    let mut total = 0.0f32;
+    for layer in layers {
+        let weight = if layer.weight.is_finite() {
+            layer.weight.max(0.0)
+        } else {
+            0.0
+        };
+        if weight <= 0.0 {
+            continue;
+        }
+        let time = if layer.time.is_finite() {
+            layer.time.max(0.0)
+        } else {
+            0.0
+        };
+        let posed = match loaded.anims.animations.get(&layer.anim) {
+            Some(anim) => gecko::evaluate_pose(&loaded.model, Some(anim), time, ctx).ok()?,
+            // A descriptor naming an animation the file does not have still draws the
+            // rest pose, like the old single-animation path did.
+            None if layers.len() == 1 => {
+                gecko::evaluate_pose(&loaded.model, None, time, ctx).ok()?
+            }
+            None => continue,
+        };
+        total += weight;
+        match &mut out {
+            None => out = Some(posed),
+            Some(acc) => blend_posed(acc, &posed, weight / total),
+        }
+    }
+    out
+}
+
+/// `acc = acc * (1 - t) + next * t` over every quad corner.
+fn blend_posed(acc: &mut gecko::PosedModel, next: &gecko::PosedModel, t: f32) {
+    let t = if t.is_finite() { t.clamp(0.0, 1.0) } else { 0.0 };
+    for (dst_cube, src_cube) in acc.cubes.iter_mut().zip(&next.cubes) {
+        for (dst_quad, src_quad) in dst_cube.quads.iter_mut().zip(&src_cube.quads) {
+            for corner in 0..4 {
+                for axis in 0..3 {
+                    dst_quad.corners[corner][axis] = dst_quad.corners[corner][axis] * (1.0 - t)
+                        + src_quad.corners[corner][axis] * t;
+                }
+            }
+        }
+    }
+}
+
+type Mat4 = [[f32; 4]; 4];
+
+const IDENTITY_MAT: Mat4 = [
+    [1.0, 0.0, 0.0, 0.0],
+    [0.0, 1.0, 0.0, 0.0],
+    [0.0, 0.0, 1.0, 0.0],
+    [0.0, 0.0, 0.0, 1.0],
+];
+
+fn mat_mul(a: &Mat4, b: &Mat4) -> Mat4 {
+    let mut out = [[0.0f32; 4]; 4];
+    for (row, out_row) in out.iter_mut().enumerate() {
+        for (col, cell) in out_row.iter_mut().enumerate() {
+            *cell = (0..4).map(|k| a[row][k] * b[k][col]).sum();
+        }
+    }
+    out
+}
+
+fn mat_translate(p: [f32; 3]) -> Mat4 {
+    let mut m = IDENTITY_MAT;
+    m[0][3] = p[0];
+    m[1][3] = p[1];
+    m[2][3] = p[2];
+    m
+}
+
+fn mat_scale(s: [f32; 3]) -> Mat4 {
+    let mut m = IDENTITY_MAT;
+    m[0][0] = s[0];
+    m[1][1] = s[1];
+    m[2][2] = s[2];
+    m
+}
+
+/// `Rz * Ry * Rx` in radians, the same order as gecko's private helper.
+fn mat_rotate_z_y_x(radians: [f32; 3]) -> Mat4 {
+    let (sx, cx) = radians[0].sin_cos();
+    let (sy, cy) = radians[1].sin_cos();
+    let (sz, cz) = radians[2].sin_cos();
+    let rx = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, cx, -sx, 0.0],
+        [0.0, sx, cx, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    let ry = [
+        [cy, 0.0, sy, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [-sy, 0.0, cy, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    let rz = [
+        [cz, -sz, 0.0, 0.0],
+        [sz, cz, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    mat_mul(&mat_mul(&rz, &ry), &rx)
+}
+
+/// Inverse of an affine 4x4 (rotation/scale block plus translation); `None` when singular.
+fn mat_inverse(m: &Mat4) -> Option<Mat4> {
+    let a = m[0][0];
+    let b = m[0][1];
+    let c = m[0][2];
+    let d = m[1][0];
+    let e = m[1][1];
+    let f = m[1][2];
+    let g = m[2][0];
+    let h = m[2][1];
+    let i = m[2][2];
+    let det = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
+    if !det.is_finite() || det.abs() <= f32::MIN_POSITIVE {
+        return None;
+    }
+    let inv = 1.0 / det;
+    let r = [
+        [(e * i - f * h) * inv, (c * h - b * i) * inv, (b * f - c * e) * inv],
+        [(f * g - d * i) * inv, (a * i - c * g) * inv, (c * d - a * f) * inv],
+        [(d * h - e * g) * inv, (b * g - a * h) * inv, (a * e - b * d) * inv],
+    ];
+    let t = [m[0][3], m[1][3], m[2][3]];
+    let ti = [
+        -(r[0][0] * t[0] + r[0][1] * t[1] + r[0][2] * t[2]),
+        -(r[1][0] * t[0] + r[1][1] * t[1] + r[1][2] * t[2]),
+        -(r[2][0] * t[0] + r[2][1] * t[1] + r[2][2] * t[2]),
+    ];
+    Some([
+        [r[0][0], r[0][1], r[0][2], ti[0]],
+        [r[1][0], r[1][1], r[1][2], ti[1]],
+        [r[2][0], r[2][1], r[2][2], ti[2]],
+        [0.0, 0.0, 0.0, 1.0],
+    ])
+}
+
+/// Which animation channel of a bone to sample.
+#[derive(Clone, Copy)]
+enum Channel {
+    Scale,
+    Rotation,
+    Position,
+}
+
+impl Channel {
+    fn stack(self, channels: &BoneChannels) -> Option<&[KeyframeAxis; 3]> {
+        match self {
+            Self::Scale => channels.scale.as_ref(),
+            Self::Rotation => channels.rotation.as_ref(),
+            Self::Position => channels.position.as_ref(),
+        }
+    }
+}
+
+/// Weighted average of one bone channel across pose layers, sampled at each layer's own
+/// local time (mirrors gecko's private blend).
+fn blended_channel(
+    bone: &gecko::GeoBone,
+    kind: Channel,
+    layers: &[PoseLayer],
+    anims: &AnimFile,
+    ctx: &mut MolangContext,
+) -> Result<Option<[f32; 3]>, gecko::GeckoError> {
+    let mut out = [0.0f32; 3];
+    let mut any = false;
+    for axis in 0..3 {
+        let mut total = 0.0f32;
+        let mut weighted = 0.0f32;
+        for layer in layers {
+            let weight = if layer.weight.is_finite() {
+                layer.weight.max(0.0)
+            } else {
+                0.0
+            };
+            if weight <= 0.0 {
+                continue;
+            }
+            let Some(anim) = anims.animations.get(&layer.anim) else {
+                continue;
+            };
+            let Some(channels) = anim.bones.get(&bone.name) else {
+                continue;
+            };
+            let Some(stack) = kind.stack(channels) else {
+                continue;
+            };
+            ctx.set_query("anim_time", layer.time);
+            if let Some(value) = stack[axis].sample(layer.time, ctx)? {
+                weighted += value * weight;
+                total += weight;
+            }
+        }
+        if total != 0.0 {
+            out[axis] = weighted / total;
+            any = true;
+        }
+    }
+    Ok(any.then_some(out))
+}
+
+/// Global bone transforms for one pose, composed exactly like [`gecko::evaluate_pose`]
+/// (Lunar pivot/rotation conventions, parent chain top-down, channel order scale, rotation,
+/// translation).
+fn bone_matrices(
+    model: &GeoModel,
+    layers: &[PoseLayer],
+    anims: &AnimFile,
+    ctx: &mut MolangContext,
+) -> Result<Vec<Mat4>, gecko::GeckoError> {
+    let index: HashMap<&str, usize> = model
+        .bones
+        .iter()
+        .enumerate()
+        .map(|(i, bone)| (bone.name.as_str(), i))
+        .collect();
+    let mut globals: Vec<Option<Mat4>> = vec![None; model.bones.len()];
+    for start in 0..model.bones.len() {
+        if globals[start].is_some() {
+            continue;
+        }
+        let mut chain = Vec::new();
+        let mut current = start;
+        let mut global = IDENTITY_MAT;
+        loop {
+            if let Some(matrix) = globals[current] {
+                global = matrix;
+                break;
+            }
+            chain.push(current);
+            let Some(parent) = &model.bones[current].parent else {
+                break;
+            };
+            let Some(&next) = index.get(parent.as_str()) else {
+                break;
+            };
+            if chain.len() > model.bones.len() {
+                // A cycle in a hand-built model: fail closed instead of looping.
+                return Err(gecko::GeckoError::Hierarchy(format!(
+                    "cycle through bone {:?}",
+                    model.bones[start].name
+                )));
+            }
+            current = next;
+        }
+        for &bone_index in chain.iter().rev() {
+            let bone = &model.bones[bone_index];
+            let scale = blended_channel(bone, Channel::Scale, layers, anims, ctx)?
+                .unwrap_or([1.0; 3]);
+            let rotation = blended_channel(bone, Channel::Rotation, layers, anims, ctx)?
+                .unwrap_or(bone.rotation);
+            let position = blended_channel(bone, Channel::Position, layers, anims, ctx)?
+                .unwrap_or([0.0; 3]);
+            let pivot = gecko::lunar_pivot(bone.pivot);
+            let local = mat_mul(
+                &mat_mul(
+                    &mat_mul(
+                        &mat_mul(&mat_translate(pivot), &mat_translate(position)),
+                        &mat_scale(scale),
+                    ),
+                    &mat_rotate_z_y_x(gecko::lunar_rotation(rotation)),
+                ),
+                &mat_translate([-pivot[0], -pivot[1], -pivot[2]]),
+            );
+            global = mat_mul(&global, &local);
+            globals[bone_index] = Some(global);
+        }
+    }
+    Ok(globals
+        .into_iter()
+        .map(|matrix| matrix.unwrap_or(IDENTITY_MAT))
+        .collect())
+}
+
+/// Per-bone skin matrices for one posed cube: `pose_i * bind_i^-1 * bind_base * pose_base^-1`,
+/// plus their inverse-transpose normal matrices.
+///
+/// The cube's quads are already `pose_base * corner`, so subtracting the base bone's pose is
+/// what makes skinning compose with [`gecko::evaluate_pose`]: a vertex weighted to its own
+/// bone gets the identity, and only weights to other bones move it (exactly the linear
+/// blend skinning result on the underlying bind-space vertex).
+fn skin_palette(bind: &[Mat4], pose: &[Mat4], base_bone: usize) -> Option<(Vec<Mat4>, Vec<Mat4>)> {
+    let base_pose = mat_inverse(pose.get(base_bone)?)?;
+    let base_bind = *bind.get(base_bone)?;
+    let palette: Vec<Mat4> = pose
+        .iter()
+        .zip(bind)
+        .map(|(posed, rest)| {
+            let inverse_bind = mat_inverse(rest).unwrap_or(IDENTITY_MAT);
+            mat_mul(
+                &mat_mul(&mat_mul(posed, &inverse_bind), &base_bind),
+                &base_pose,
+            )
+        })
+        .collect();
+    let normals: Vec<Mat4> = palette
+        .iter()
+        .map(|matrix| match skin::normal_matrix(matrix) {
+            Some(normal) => [
+                [normal[0][0], normal[0][1], normal[0][2], 0.0],
+                [normal[1][0], normal[1][1], normal[1][2], 0.0],
+                [normal[2][0], normal[2][1], normal[2][2], 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ],
+            None => IDENTITY_MAT,
+        })
+        .collect();
+    Some((palette, normals))
+}
+
+/// Apply four-lane skinning to one posed quad; `None` when the result is not finite.
+fn skin_quad(
+    quad: &gecko::GeoQuad,
+    influences: SkinInfluences,
+    palette: &[Mat4],
+    normals: &[Mat4],
+) -> Option<[[f32; 3]; 4]> {
+    let guarded = guard_influences(influences, palette.len()).unwrap_or_default();
+    // The normal path uses the inverse-transpose palette, so non-uniform bone scale cannot
+    // fold a normal flat; a non-finite result drops the quad instead of uploading garbage.
+    let normal = skin::skin_normal(quad_normal(&quad.corners), guarded, normals);
+    if !normal.iter().all(|value| value.is_finite()) {
+        return None;
+    }
+    let mut corners = [[0.0f32; 3]; 4];
+    for (slot, corner) in quad.corners.iter().enumerate() {
+        let skinned = skin::skin_position(*corner, guarded, palette);
+        if !skinned.iter().all(|value| value.is_finite()) {
+            return None;
+        }
+        corners[slot] = skinned;
+    }
+    Some(corners)
+}
+
+/// Unnormalised quad normal: `(c1 - c0) x (c3 - c0)`.
+fn quad_normal(corners: &[[f32; 3]; 4]) -> [f32; 3] {
+    let a = [
+        corners[1][0] - corners[0][0],
+        corners[1][1] - corners[0][1],
+        corners[1][2] - corners[0][2],
+    ];
+    let b = [
+        corners[3][0] - corners[0][0],
+        corners[3][1] - corners[0][1],
+        corners[3][2] - corners[0][2],
+    ];
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
 /// Pose one model at `time_seconds` and flatten it into bounded, textured quads.
+///
+/// Assets with a state machine go through [`animation_plan`] (transition waits crossfade
+/// with the incoming state's [`EasingType`]); everything else keeps the plain
+/// [`GekDescriptor::animation_at`] selection. Models with `vw` weights are CPU-skinned
+/// before upload; the rest keep the unskinned quads.
 fn pose_model(loaded: &LoadedModel, time_seconds: f32) -> Vec<SceneQuad> {
     let time = if time_seconds.is_finite() {
         time_seconds.max(0.0)
@@ -303,13 +1125,28 @@ fn pose_model(loaded: &LoadedModel, time_seconds: f32) -> Vec<SceneQuad> {
     let mut ctx = MolangContext::new();
     ctx.set_query("life_time", time);
     ctx.set_query("is_in_gui", 0.0);
-    let anim_name = loaded.descriptor.animation_at(&mut ctx);
-    let anim = loaded
-        .anims
-        .animations
-        .get(&anim_name)
-        .or_else(|| loaded.anims.animations.get("main"));
-    let Ok(posed) = gecko::evaluate_pose(&loaded.model, anim, time, &mut ctx) else {
+
+    let layers: Vec<PoseLayer> = match animation_plan(
+        &loaded.descriptor,
+        &loaded.anims,
+        SelectionInputs::default(),
+        time,
+        &mut ctx,
+    ) {
+        Some(plan) => plan.layers,
+        None => {
+            let anim_name = loaded.descriptor.animation_at(&mut ctx);
+            vec![PoseLayer {
+                anim: anim_name,
+                time,
+                weight: 1.0,
+            }]
+        }
+    };
+    if layers.is_empty() {
+        return Vec::new();
+    }
+    let Some(posed) = pose_layers(loaded, &layers, &mut ctx) else {
         return Vec::new();
     };
     let tex_w = posed.texture_width.max(1.0);
@@ -322,28 +1159,77 @@ fn pose_model(loaded: &LoadedModel, time_seconds: f32) -> Vec<SceneQuad> {
         _ => 1.0f32,
     };
     let scale_y = 1.035f32;
+    // Bind and pose bone matrices are only built when the model carries weights; each
+    // base bone's palette is then shared by every cube that bone owns.
+    let skin = loaded.skin.as_ref().and_then(|weights| {
+        if weights.is_empty() {
+            return None;
+        }
+        let mut bind_ctx = MolangContext::new();
+        let bind = bone_matrices(&loaded.model, &[], &loaded.anims, &mut bind_ctx).ok()?;
+        let mut skin_ctx = MolangContext::new();
+        skin_ctx.set_query("life_time", time);
+        skin_ctx.set_query("is_in_gui", 0.0);
+        let pose = bone_matrices(&loaded.model, &layers, &loaded.anims, &mut skin_ctx).ok()?;
+        Some((bind, pose))
+    });
+    let mut palettes: HashMap<usize, (Vec<Mat4>, Vec<Mat4>)> = HashMap::new();
+    if let Some((bind, pose)) = &skin {
+        for (cube_index, cube) in posed.cubes.iter().enumerate() {
+            if loaded
+                .skin
+                .as_ref()
+                .and_then(|weights| weights.influences(cube_index))
+                .is_none()
+            {
+                continue;
+            }
+            palettes.entry(cube.bone).or_insert_with(|| {
+                skin_palette(bind, pose, cube.bone).unwrap_or_else(|| {
+                    (
+                        vec![IDENTITY_MAT; pose.len()],
+                        vec![IDENTITY_MAT; pose.len()],
+                    )
+                })
+            });
+        }
+    }
     let mut quads = Vec::new();
-    for quad in posed.flatten_quads(usize::MAX) {
-        let [u, v, w, h] = quad.uv;
-        if !(u.is_finite() && v.is_finite() && w.is_finite() && h.is_finite()) {
-            continue;
+    for (cube_index, cube) in posed.cubes.iter().enumerate() {
+        let influences = loaded
+            .skin
+            .as_ref()
+            .and_then(|weights| weights.influences(cube_index));
+        for quad in &cube.quads {
+            let [u, v, w, h] = quad.uv;
+            if !(u.is_finite() && v.is_finite() && w.is_finite() && h.is_finite()) {
+                continue;
+            }
+            let u0 = u / tex_w;
+            let v0 = v / tex_h;
+            let u1 = (u + w) / tex_w;
+            let v1 = (v + h) / tex_h;
+            let mut corners = match (influences, palettes.get(&cube.bone)) {
+                (Some(influences), Some((palette, normals))) => {
+                    match skin_quad(quad, influences, palette, normals) {
+                        Some(corners) => corners,
+                        None => continue,
+                    }
+                }
+                _ => quad.corners,
+            };
+            for corner in &mut corners {
+                corner[0] *= scale_x;
+                corner[1] *= scale_y;
+            }
+            if !corners.iter().all(corner_is_sane) {
+                continue;
+            }
+            quads.push(SceneQuad {
+                corners,
+                uv: [[u0, v1], [u1, v1], [u1, v0], [u0, v0]],
+            });
         }
-        let u0 = u / tex_w;
-        let v0 = v / tex_h;
-        let u1 = (u + w) / tex_w;
-        let v1 = (v + h) / tex_h;
-        let mut corners = quad.corners;
-        for corner in &mut corners {
-            corner[0] *= scale_x;
-            corner[1] *= scale_y;
-        }
-        if !corners.iter().all(corner_is_sane) {
-            continue;
-        }
-        quads.push(SceneQuad {
-            corners,
-            uv: [[u0, v1], [u1, v1], [u1, v0], [u0, v0]],
-        });
     }
     quads
 }
@@ -625,12 +1511,51 @@ fn build_scene(
     let lunar_root = snapshot.lunar_root.as_deref().map(Path::new);
     let mut slots = TextureSlots::default();
     let mut attachments: Vec<SceneAttachment> = Vec::new();
+    let mut model_list: Vec<SceneModel> = Vec::new();
+    let now_ms = scene_clock_ms(time_seconds);
+    // Cloth ticks are shared by every attachment in this build, so the total solver cost
+    // stays bounded no matter how many cloaks the scene carries.
+    let mut cloth_budget = CLOTH_TICK_BUDGET_PER_SCENE;
 
-    // Phase 1: flat cloak / wings quads.
+    // Phase 1: flat cloak / wings quads. A cloak whose texture is the cloth atlas is
+    // simulated and pushed as quads; everything else keeps the flat quad.
     for candidate in candidates {
         let Some(slot) = slots.slot_for(&candidate.path, cache) else {
             continue;
         };
+        if candidate.kind == RenderKind::Cloak && cloth_budget > 0 {
+            let atlas = slots
+                .decoded
+                .get(&candidate.path)
+                .and_then(|tex| cloth_atlas(tex.width, tex.height));
+            if let Some(hd) = atlas {
+                let key = ClothKey {
+                    uuid: candidate.uuid.clone(),
+                    cosmetic_id: candidate.cosmetic_id,
+                };
+                let model_slot = model_list.len() as u32;
+                if let Some(model) = cloth_model(
+                    models,
+                    key,
+                    model_slot,
+                    slot,
+                    hd,
+                    now_ms,
+                    &mut cloth_budget,
+                    ClothMotion::default(),
+                ) {
+                    model_list.push(model);
+                    attachments.push(SceneAttachment {
+                        player_uuid: candidate.uuid,
+                        kind: RenderKind::Model,
+                        texture_slot: slot,
+                        model_slot,
+                        cosmetic_id: candidate.cosmetic_id,
+                    });
+                    continue;
+                }
+            }
+        }
         attachments.push(SceneAttachment {
             player_uuid: candidate.uuid,
             kind: candidate.kind,
@@ -641,41 +1566,79 @@ fn build_scene(
     }
 
     // Phase 2: posed GeckoLib models, one model slot per distinct descriptor.
-    let mut model_list: Vec<SceneModel> = Vec::new();
     let mut model_slots: BTreeMap<PathBuf, u32> = BTreeMap::new();
     for candidate in model_candidates {
-        let model_slot = match model_slots.get(&candidate.gek_path) {
-            Some(&slot) => slot,
-            None => {
-                let Some(loaded) = models.load(&candidate.gek_path, lunar_root) else {
-                    continue;
-                };
-                let Some(texture_slot) = slots.slot_for(&loaded.texture_path, cache) else {
-                    continue;
-                };
-                let quads = pose_model(&loaded, time_seconds);
-                if quads.is_empty() {
-                    continue;
-                }
-                let slot = model_list.len() as u32;
-                model_list.push(SceneModel {
-                    slot,
-                    texture_slot,
-                    anchor_y: anchor_y(&loaded.descriptor),
-                    quads,
+        if let Some(&model_slot) = model_slots.get(&candidate.gek_path) {
+            if let Some(model) = model_list.get(model_slot as usize) {
+                attachments.push(SceneAttachment {
+                    player_uuid: candidate.uuid,
+                    kind: RenderKind::Model,
+                    texture_slot: model.texture_slot,
+                    model_slot,
+                    cosmetic_id: candidate.cosmetic_id,
                 });
-                model_slots.insert(candidate.gek_path.clone(), slot);
-                slot
             }
-        };
-        let Some(model) = model_list.get(model_slot as usize) else {
+            continue;
+        }
+        let Some(loaded) = models.load(&candidate.gek_path, lunar_root) else {
             continue;
         };
+        let Some(texture_slot) = slots.slot_for(&loaded.texture_path, cache) else {
+            continue;
+        };
+        // GeckoLib cloth: simulate the grid per attachment instead of drawing the static
+        // posed model. Falls back to the model when the atlas is not cloth or the tick
+        // budget is spent.
+        if cloth_budget > 0 && descriptor_is_cloth(&loaded.descriptor, &loaded.model) {
+            let atlas = slots
+                .decoded
+                .get(&loaded.texture_path)
+                .and_then(|tex| cloth_atlas(tex.width, tex.height));
+            if let Some(hd) = atlas {
+                let key = ClothKey {
+                    uuid: candidate.uuid.clone(),
+                    cosmetic_id: candidate.cosmetic_id,
+                };
+                let model_slot = model_list.len() as u32;
+                if let Some(model) = cloth_model(
+                    models,
+                    key,
+                    model_slot,
+                    texture_slot,
+                    hd,
+                    now_ms,
+                    &mut cloth_budget,
+                    ClothMotion::default(),
+                ) {
+                    model_list.push(model);
+                    attachments.push(SceneAttachment {
+                        player_uuid: candidate.uuid,
+                        kind: RenderKind::Model,
+                        texture_slot,
+                        model_slot,
+                        cosmetic_id: candidate.cosmetic_id,
+                    });
+                    continue;
+                }
+            }
+        }
+        let quads = pose_model(&loaded, time_seconds);
+        if quads.is_empty() {
+            continue;
+        }
+        let slot = model_list.len() as u32;
+        model_list.push(SceneModel {
+            slot,
+            texture_slot,
+            anchor_y: anchor_y(&loaded.descriptor),
+            quads,
+        });
+        model_slots.insert(candidate.gek_path.clone(), slot);
         attachments.push(SceneAttachment {
             player_uuid: candidate.uuid,
             kind: RenderKind::Model,
-            texture_slot: model.texture_slot,
-            model_slot,
+            texture_slot,
+            model_slot: slot,
             cosmetic_id: candidate.cosmetic_id,
         });
     }
@@ -1567,5 +2530,321 @@ mod tests {
         let _ = build_scene(&snap, &mut cache, &mut models, 0.0);
         assert_eq!(models.len(), 1, "second attempt hits the negative cache");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Writes a two-bone rig (root cube + arm cube) with an optional `model.vw` weight
+    /// stream and returns the `.gek.json` path plus the texture path.
+    fn write_rigged_model_set(dir: &Path, weights: Option<&str>) -> (PathBuf, PathBuf) {
+        std::fs::create_dir_all(dir).unwrap();
+        let geo = r#"{"format_version": "1.12.0", "minecraft:geometry": [{
+            "description": {"identifier": "geometry.rig", "texture_width": 16, "texture_height": 16},
+            "bones": [
+                {"name": "root", "pivot": [0, 0, 0], "cubes": [
+                    {"origin": [0, 0, 0], "size": [2, 2, 2], "uv": [0, 0]}]},
+                {"name": "arm", "parent": "root", "pivot": [0, 0, 0], "cubes": [
+                    {"origin": [4, 0, 0], "size": [2, 2, 2], "uv": [0, 0]}]}
+            ]}]}"#;
+        let anim = r#"{"format_version": "1.8.0", "animations": {
+            "main": {"loop": true, "animation_length": 2.0, "bones": {
+                "arm": {"rotation": {"vector": [0, "q.anim_time * 45", 0]}}}}}}"#;
+        let texture = dir.join("model.webp");
+        let gek = "{\"type\": \"backpack\", \"attached_bone\": \"BODY\", \
+            \"model\": \"lunar:cosmetics/models/gek/rig/model.geo.json\", \
+            \"texture\": \"lunar:cosmetics/models/gek/rig/model.webp\", \
+            \"animation\": \"lunar:cosmetics/models/gek/rig/model.anim.json\", \
+            \"state_machine\": {\"name\": \"single\", \"anim\": \"main\", \"transition_tick_length\": 0}}";
+        std::fs::write(dir.join("model.geo.json"), geo).unwrap();
+        std::fs::write(dir.join("model.anim.json"), anim).unwrap();
+        std::fs::write(&texture, b"webp").unwrap();
+        if let Some(weights) = weights {
+            std::fs::write(dir.join("model.vw"), weights).unwrap();
+        }
+        let gek_path = dir.join("model.gek.json");
+        std::fs::write(&gek_path, gek).unwrap();
+        (gek_path, texture)
+    }
+
+    #[test]
+    fn skinning_composes_with_the_pose_and_guards_bone_indices() {
+        let rig = |name: &str, weights: Option<&str>| {
+            let dir = fake_path(name);
+            let _ = std::fs::remove_dir_all(&dir);
+            let (gek, texture) = write_rigged_model_set(&dir, weights);
+            let mut cache = TextureCache::default();
+            cache.insert_test_texture(texture, tex(16, 16, 1));
+            let snap = snapshot(vec![profile(
+                SELF,
+                vec![cosmetic(1, "backpack", "r", gek.to_str(), true)],
+            )]);
+            let mut models = ModelCache::default();
+            let scene = build_scene(&snap, &mut cache, &mut models, 0.5);
+            let _ = std::fs::remove_dir_all(&dir);
+            scene
+        };
+        let plain = rig("skin-plain", None);
+        assert_eq!(plain.models.len(), 1);
+        assert_eq!(plain.models[0].quads.len(), 12, "two cubes -> 12 quads");
+
+        // Weighted to its own bone: the skin matrix is the identity on top of the pose.
+        let own = rig("skin-own", Some("v\nvw root 1\nv\nvw arm 1\n"));
+        assert_eq!(own.models[0].quads.len(), plain.models[0].quads.len());
+        for (a, b) in own.models[0].quads.iter().zip(&plain.models[0].quads) {
+            for corner in 0..4 {
+                for axis in 0..3 {
+                    assert!(
+                        (a.corners[corner][axis] - b.corners[corner][axis]).abs() < 1e-4,
+                        "self influence moved the pose: {:?} vs {:?}",
+                        a.corners,
+                        b.corners
+                    );
+                }
+            }
+        }
+
+        // Cross-weighted: the rotated arm now drives both cubes.
+        let cross = rig("skin-cross", Some("v\nvw arm 1\nv\nvw root 1\n"));
+        assert_eq!(cross.models[0].quads.len(), plain.models[0].quads.len());
+        let mut moved = 0;
+        for (a, b) in cross.models[0].quads.iter().zip(&plain.models[0].quads) {
+            for corner in 0..4 {
+                let distance = ((0..3)
+                    .map(|axis| (a.corners[corner][axis] - b.corners[corner][axis]).powi(2))
+                    .sum::<f32>())
+                .sqrt();
+                if distance > 1e-3 {
+                    moved += 1;
+                }
+            }
+        }
+        assert!(moved > 0, "cross influences move the posed quads");
+
+        // Unknown bone: the lane is dropped and the quad passes through unchanged.
+        let ghost = rig("skin-ghost", Some("v\nvw ghost 1\n"));
+        assert_eq!(ghost.models[0].quads.len(), plain.models[0].quads.len());
+        for (a, b) in ghost.models[0].quads.iter().zip(&plain.models[0].quads) {
+            assert_eq!(a.corners, b.corners);
+        }
+    }
+
+    #[test]
+    fn unweighted_models_keep_the_unskinned_path() {
+        let dir = fake_path("skin-none");
+        let _ = std::fs::remove_dir_all(&dir);
+        let (gek, texture) = write_model_set(&dir, 2);
+        let mut cache = TextureCache::default();
+        cache.insert_test_texture(texture, tex(16, 16, 1));
+        let snap = snapshot(vec![profile(
+            SELF,
+            vec![cosmetic(1, "hat", "r", gek.to_str(), true)],
+        )]);
+        let mut models = ModelCache::default();
+        let scene = build_scene(&snap, &mut cache, &mut models, 0.0);
+        assert_eq!(scene.models.len(), 1);
+        assert_eq!(scene.models[0].quads.len(), 12, "two cubes -> 12 unskinned quads");
+        let loaded = models.load(&gek, None).unwrap();
+        assert!(loaded.skin.is_none(), "no weight stream -> unskinned path");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cloth_atlas_detection() {
+        assert_eq!(cloth_atlas(88, 68), Some(true));
+        assert_eq!(cloth_atlas(176, 136), Some(true));
+        assert_eq!(cloth_atlas(704, 544), Some(true));
+        assert_eq!(cloth_atlas(64, 64), Some(false), "legacy cape atlas");
+        assert_eq!(cloth_atlas(8, 8), None);
+        assert_eq!(cloth_atlas(0, 0), None);
+    }
+
+    #[test]
+    fn cloth_cloak_pushes_the_simulated_grid_and_steps_at_10ms() {
+        let cloak = fake_path("cloth-atlas.webp");
+        let mut cache = TextureCache::default();
+        cache.insert_test_texture(cloak.clone(), tex(88, 68, 1));
+        let snap = snapshot(vec![profile(
+            SELF,
+            vec![cosmetic(
+                77,
+                "cloak",
+                "lunar:cosmetics/cloaks/cloth.webp",
+                cloak.to_str(),
+                false,
+            )],
+        )]);
+        let mut models = ModelCache::default();
+        // First build with time on the clock: the solver takes its first 10 ms steps.
+        let first = build_scene(&snap, &mut cache, &mut models, 0.1);
+        assert_eq!(first.attachments.len(), 1);
+        assert_eq!(first.attachments[0].kind, RenderKind::Model, "cloth replaces the flat quad");
+        assert_eq!(first.models.len(), 1);
+        let model = &first.models[0];
+        assert_eq!(model.quads.len(), 78, "six faces of the 5x8 grid");
+        assert_eq!(model.quads.len() * 4, 312, "78 quads -> 312 grid corners");
+        assert_eq!(
+            cloth::CLOTH_COLS * cloth::CLOTH_ROWS,
+            40,
+            "the solver is the 5x8 grid"
+        );
+        assert!((model.anchor_y - CLOTH_ANCHOR_Y).abs() < 1e-6);
+        assert!(model
+            .quads
+            .iter()
+            .all(|quad| quad.corners.iter().flatten().all(|value| value.is_finite())));
+
+        // One second later the fixed-step solver has run; the grid is still the same size.
+        let second = build_scene(&snap, &mut cache, &mut models, 1.0);
+        assert!(models.cloth_ticks() > 0);
+        assert_eq!(second.models.len(), 1);
+        assert_eq!(second.models[0].quads.len(), 78);
+        // Same clock: no extra ticks.
+        let ticks = models.cloth_ticks();
+        let _ = build_scene(&snap, &mut cache, &mut models, 1.0);
+        assert_eq!(models.cloth_ticks(), ticks);
+        assert_eq!(CLOTH_STEP_MS, 10.0);
+    }
+
+    #[test]
+    fn cloth_falls_back_to_the_flat_quad_without_an_atlas() {
+        let plain = fake_path("plain-cloak.webp");
+        let mut cache = TextureCache::default();
+        cache.insert_test_texture(plain.clone(), tex(8, 8, 1));
+        let snap = snapshot(vec![profile(
+            SELF,
+            vec![cosmetic(
+                1,
+                "cloak",
+                "lunar:cosmetics/cloaks/plain.webp",
+                plain.to_str(),
+                false,
+            )],
+        )]);
+        let mut models = ModelCache::default();
+        let scene = build_scene(&snap, &mut cache, &mut models, 0.0);
+        assert_eq!(scene.attachments.len(), 1);
+        assert_eq!(scene.attachments[0].kind, RenderKind::Cloak);
+        assert!(scene.models.is_empty());
+        assert_eq!(models.cloth_ticks(), 0);
+    }
+
+    #[test]
+    fn cloth_cost_is_bounded_per_build() {
+        let mut cache = TextureCache::default();
+        let mut users = Vec::new();
+        for i in 0..40i64 {
+            let path = fake_path(&format!("cloth-budget-{i}.webp"));
+            cache.insert_test_texture(path.clone(), tex(88, 68, 1));
+            users.push(profile(
+                &format!("{:08x}-0000-0000-0000-000000000000", i + 1),
+                vec![cosmetic(
+                    i + 1,
+                    "cloak",
+                    "lunar:cosmetics/cloaks/budget.webp",
+                    path.to_str(),
+                    false,
+                )],
+            ));
+        }
+        let snap = snapshot(users);
+        let mut models = ModelCache::default();
+        let scene = build_scene(&snap, &mut cache, &mut models, 4.0);
+        assert!(models.cloth_ticks() > 0);
+        assert!(
+            models.cloth_ticks() <= u64::from(CLOTH_TICK_BUDGET_PER_SCENE),
+            "{} ticks over the {} budget",
+            models.cloth_ticks(),
+            CLOTH_TICK_BUDGET_PER_SCENE
+        );
+        assert_eq!(scene.attachments.len(), 40);
+        assert!(!scene.models.is_empty());
+        assert!(
+            scene
+                .attachments
+                .iter()
+                .any(|att| att.kind == RenderKind::Cloak),
+            "attachments past the budget keep the static quad"
+        );
+    }
+
+    #[test]
+    fn state_machine_plan_selects_and_eases_transitions() {
+        let mut ctx = MolangContext::new();
+        let movement_anims = gecko::parse_anim(
+            r#"{"animations":{
+                "idle":{"loop":true,"animation_length":1.0},
+                "walk":{"loop":true,"animation_length":1.0}}}"#,
+        )
+        .unwrap();
+        let movement = gecko::parse_gek(
+            r#"{"state_machine":{"name":"simple_movement",
+                "idle_anim":"idle","move_anim":"walk","transition_tick_length":10}}"#,
+        )
+        .unwrap();
+        let idle = animation_plan(
+            &movement,
+            &movement_anims,
+            SelectionInputs {
+                speed: 0.0,
+                attack_age: None,
+            },
+            1.0,
+            &mut ctx,
+        )
+        .unwrap();
+        assert_eq!(idle.layers.len(), 1);
+        assert_eq!(idle.layers[0].anim, "idle");
+        let walk = animation_plan(
+            &movement,
+            &movement_anims,
+            SelectionInputs {
+                speed: 1.0,
+                attack_age: None,
+            },
+            1.0,
+            &mut ctx,
+        )
+        .unwrap();
+        assert_eq!(walk.layers[0].anim, "walk");
+
+        let chain_anims = gecko::parse_anim(
+            r#"{"animations":{
+                "a":{"loop":true,"animation_length":1.0},
+                "b":{"loop":true,"animation_length":1.0}}}"#,
+        )
+        .unwrap();
+        let chain = gecko::parse_gek(
+            r#"{"state_machine":{"name":"molang","controllers":[
+                {"states":[{"anim":"a","plays_when":"1"}]},
+                {"states":[{"anim":"b","plays_when":"1","transition_easing":"easeInQuad"}]}]}}"#,
+        )
+        .unwrap();
+        // wait 0..0.5, a 0.5..1.5, wait 1.5..2.0, b 2.0..3.0: at 1.75 progress is 0.5.
+        let plan = animation_plan(
+            &chain,
+            &chain_anims,
+            SelectionInputs::default(),
+            1.75,
+            &mut ctx,
+        )
+        .unwrap();
+        assert_eq!(plan.layers.len(), 2);
+        let total: f32 = plan.layers.iter().map(|layer| layer.weight).sum();
+        assert!((total - 1.0).abs() < 1e-5);
+        let b = plan.layers.iter().find(|layer| layer.anim == "b").unwrap();
+        assert!(
+            (b.weight - 0.25).abs() < 1e-5,
+            "easeInQuad(0.5) = 0.25, got {}",
+            b.weight
+        );
+        let a = plan.layers.iter().find(|layer| layer.anim == "a").unwrap();
+        assert!((a.weight - 0.75).abs() < 1e-5);
+        assert_eq!(plan.easing, EasingType::EaseInQuad);
+        assert!((plan.transition - 0.25).abs() < 1e-5);
+
+        // No state machine: the old animation_at path stays.
+        let plain = gecko::parse_gek(r#"{"default_anim":"main"}"#).unwrap();
+        assert!(
+            animation_plan(&plain, &chain_anims, SelectionInputs::default(), 0.0, &mut ctx)
+                .is_none()
+        );
     }
 }
