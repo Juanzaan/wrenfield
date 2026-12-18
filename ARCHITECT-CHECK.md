@@ -193,6 +193,10 @@ identified by shape only.
 `ojbs-decomp stat`: 384 members, 23 classes. Raw zip entries: 23 `com.moonsworth.ichor.merge.*` shim classes
 (AuthlibLegacyFabric, Sodium, IrisShaders, Vulkanmod, … each < 3 KB) plus **361 resources** under
 `META-INF/lunar-inflight-mc/`:
+
+> Corrected: `research/19-lunar-platform-mappings.md` shows 309 of the 384 entries are binary `.kin`
+> mapping payloads (MCP/SRG/obf and merged-runtime names for 1.8.9), not just scope indexes. The
+> bullet list below is the shallow read from this report's date.
 - `<feature>/scope.txt` for ~55 features (`eventchat`, `eventplayer`, `eventrender`, `eventserver`, `eventworld`,
   `extforge`, `extoptifine`, `featureapollo`, `featureapolloserverrule`, `featurecosmetics`, `featurehudcaching`,
   `featurehypixel`, `featureoptimizations`, `featureoptions`, `libcore`, `libbridgeimpl`, …)
@@ -485,3 +489,43 @@ are dropped. The `plan` output gains `heap` and `window` lines naming the source
 ### 10.4 Launcher GUI shell (`crates/ojbs-launch/src/gui/*`, bin `ojbs-launch-gui`)
 - Pure Win32 via cached `windows 0.58` (features: Foundation, Gdi, Dwm, LibraryLoader, HiDpi, Input_KeyboardAndMouse, Shell, WindowsAndMessaging); no new crates. Full design + Lunar profile schema in `research/04-launcher-ux.md`.
 - Implemented Day 1–2 slice: 1120×720 DIP window (min 940×620), PER_MONITOR_AWARE_V2, dark DWM title bar (attrs 20/35/34 best-effort), double-buffered DIB GDI canvas, rail + top bar, Home hero/PLAY/status strip, Settings memory stepper ±256 MB + folder shortcuts, `GuiConfig` JSON at `%APPDATA%\ojbs\launcher.json` with Lunar `launcher.json` read-only defaults; Lunar settings untouched. Smoke-tested via `OJBS_LAUNCHER_GUI_SELFTEST_MS` auto-close (0 stray processes). Day 3–4: worker/log piping/accounts drawer/Profiles/Servers.
+
+## 11. Addendum - post-swarm state (2026-12-18)
+
+Written after a multi-agent swarm moved the repo, so counts and claims above are stale where they
+disagree with this section.
+
+### 11.1 In-game
+- The agent runs in the real 1.8.9 client on Java 8 (`jre-legacy`): HUD, the RSHIFT menu
+  (`OjbsScreen`) and Route A cosmetics display were checked in-game, not only in harnesses.
+- The frame hook embeds `OjbsHelper`/`OjbsScreen`/`OjbsWorld` (major 52) in a child loader and the
+  in-world pass draws cloak/wings quads from `bfk`/`bhc` camera data.
+
+### 11.2 Apollo modules applied
+- `crates/ojbs-agent/src/apollo_modules.rs` keeps live state for beam, border, cooldown,
+  notification, title, team, staff mod, cosmetic and player messages (`apply`/`prune`/`snapshot`),
+  not just waypoints. `apollo:json` is decoded into the same typed messages
+  (`JsonApolloMessage`, `decode_json_message` in `apollo_client.rs`).
+- Rendering that state in-game is the remaining half.
+
+### 11.3 Lunar importers
+- `ojbs-core::lunar_import` parses Lunar HUD/profile JSON (`LunarHud`, `LunarModEntry`,
+  `merge_lunar_hud`, `ImportReport`) and `ojbs-hud` merges it into the 46-entry registry with
+  Lunar anchor/offset/scale. Launch-side Lunar assets and account interop are unchanged.
+
+### 11.4 Skills
+- `.opencode/skills` carries `java-decompile`, `java-remap`, `java-string-deobf`, `lunar-deobf`
+  and `minecraft-189-re`.
+
+### 11.5 RE dossiers
+- `research/19-lunar-platform-mappings.md` … `25-render-pipeline-bible.md` are in the tree
+  (19, 20, 21, 22, 24, 25; the series still has a gap at 23, and at 05 earlier).
+- `19` corrects §3.1 above: the mappings jar is mostly `.kin` name maps.
+
+### 11.6 Tests (this run, not the numbers above)
+`cargo test --workspace --offline` did not complete on 2026-12-18: `ojbs-decomp`'s test build
+fails in `graph_cli.rs` (E0599) and two `ojbs-cosmetics` spray tests fail. Passing counts from the
+same run: `ojbs-accounts` 120, `ojbs-agent` 96, `ojbs-core` 192, `ojbs-hud` 60, `ojbs-launch` 173,
+`ojbs-render` 61 (47 unit + 14 pipeline); `ojbs-cosmetics` ran 49 with 47 passing. `ojbs-decomp`
+was not measured because its test build does not compile. Treat all earlier totals (533, 346,
+per-crate numbers in §10) as superseded.

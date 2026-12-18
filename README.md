@@ -27,14 +27,14 @@ class parser/disassembler used for protocol research and the launcher's native e
 
 | Crate | Binary | What it is |
 |---|---|---|
-| `crates/ojbs-core` | library | Platform-free core: module registry, JSON config (BOM-tolerant, deep-merge, atomic save), CPS/input tracker, key-name → virtual-key table, clock formatting, Apollo protobuf codec (official BSR schemas + fixtures), Route A cosmetics metadata/catalog/asset resolution. |
-| `crates/ojbs-hud` | `ojbs-hud` | Windows external overlay: layered, click-through, top-most window tracking the Minecraft/Lunar client area; software-rendered HUD (watermark, clock, CPS, keystrokes); global hotkeys. |
+| `crates/ojbs-core` | library | Platform-free core: module registry (106 entries), JSON config (BOM-tolerant, deep-merge, atomic save), CPS/input tracker, key-name → virtual-key table, clock formatting, Apollo protobuf codec (official BSR schemas + fixtures) with event bus and applied-module state, Lunar mod specs (`mods_spec`), server mappings, Lunar HUD/profile import (`lunar_import`), Hypixel game data, HUD model/anchors, chat patterns, client command parsing, Route A cosmetics metadata/catalog/asset resolution. |
+| `crates/ojbs-hud` | `ojbs-hud` | Windows external overlay: layered, click-through, top-most window tracking the Minecraft/Lunar client area; software-rendered HUD over the 106-entry registry; Lunar anchor model (`lunar.rs`); in-overlay HUD layout editor (F8, undo/redo); global hotkeys. |
 | `crates/ojbs-accounts` | `ojbs-accounts` | Account importer/switcher: Netscape cookie jars, Localts tokens, Microsoft refresh tokens, Minecraft JWTs, `mcToken` JSON; official auth flows; local account store; Lunar Client `accounts.json` interop. |
 | `crates/ojbs-decomp` | `ojbs-decomp` | JVM class-file parser, 202-opcode disassembler, JSON / Rust emitter and jar reader (pure Rust). Used to inspect jars and by the launcher's native extraction. |
-| `crates/ojbs-launch` | `ojbs-launch`, `ojbs-launch-gui` | Rust launcher for real Minecraft 1.8.9: version manifest rules, library resolution and download, native extraction, asset index/objects, log4j config, Lunar account pickup, `-agentpath:` passthrough, spawn. `ojbs-launch-gui` is the pure-Win32 GUI shell (Home/Settings/rail + config; Day 1–2 slice). |
+| `crates/ojbs-launch` | `ojbs-launch`, `ojbs-launch-gui` | Rust launcher for real Minecraft 1.8.9: version manifest rules, library resolution and download, native extraction, asset index/objects, log4j config, Lunar account pickup, `-agentpath:` passthrough, spawn; packaging (`packaging.rs`), self-update (`updater.rs`) and `ojbs://` deeplink handling (`deeplink.rs`). `ojbs-launch-gui` is the pure-Win32 GUI shell (Home/Profiles/Servers/Logs/Settings rail + config). |
 | `crates/ojbs-cosmetics` | `ojbs-cosmetics` | Route A cosmetics: public `GET /v1/user/{uuid}/appearance` client (no auth, 60 s cache, 429 backoff), cache refresh, local catalogue/asset resolution CLI. |
-| `crates/ojbs-render` | library | Texture pipeline: vendored `image-webp` (VP8L/VP8) → RGBA8 `RgbaImage`, `.mcmeta` parsing and animated vertical-strip slicing (`Texture { frames, frametime }`), decode guards (`MAX_DECODE_PIXELS` 32 Mpx, `MAX_ENCODED_BYTES` 32 MiB, `MAX_FRAMES` 1024); plus a bounded Molang evaluator and GeckoLib/Bedrock `.geo/.anim/.gek` posing to render-ready quads. Smoke-decoded 611/611 WebPs from the local Lunar install and parses every cached GeckoLib asset. |
-| `crates/ojbs-agent` | `ojbs_agent.dll` | Native JVMTI/JNI agent loaded into the 1.8.9 JVM with `-agentpath:`. Hooks class loading, logs/dumps and parses classes with `ojbs-decomp`; runtime breakpoints for chat/payload/tick/`ave.h()` frame hook; Apollo `lunar:apollo` decode + `REGISTER`/`PlayerHandshakeMessage`; embeds the Java 8 in-game helper and pushes Route A appearance strings (`setHudCosmetics`/`setCosmeticsPanel`). |
+| `crates/ojbs-render` | library | Texture pipeline: vendored `image-webp` (VP8L/VP8) → RGBA8 `RgbaImage`, `.mcmeta` parsing and animated vertical-strip slicing (`Texture { frames, frametime }`), decode guards (`MAX_DECODE_PIXELS` 32 Mpx, `MAX_ENCODED_BYTES` 32 MiB, `MAX_FRAMES` 1024); plus a bounded Molang evaluator, GeckoLib/Bedrock `.geo/.anim/.gek` posing, OBJ/BOBJ, atlas, display-model and emote animation (`molang.rs`, `gecko.rs`, `obj.rs`, `bobj.rs`, `atlas.rs`, `display_model.rs`, `emote_anim.rs`). Smoke-decoded 611/611 WebPs from the local Lunar install and parses every cached GeckoLib asset. |
+| `crates/ojbs-agent` | `ojbs_agent.dll` | Native JVMTI/JNI agent loaded into the 1.8.9 JVM with `-agentpath:`. Hooks class loading, logs/dumps and parses classes with `ojbs-decomp`; runtime breakpoints for chat/payload/tick/`ave.h()` frame hook; bounded class-file transformer rules (`transformer.rs`); Apollo `lunar:apollo`/`apollo:json` decode + `REGISTER`/`PlayerHandshakeMessage`; applies Apollo module messages (beam/border/cooldown/notification/title/team/staff/cosmetic/player) to live state; embeds the Java 8 in-game helper and pushes Route A appearance strings (`setHudCosmetics`/`setCosmeticsPanel`) plus the in-world scene. |
 
 Also: `java/ojbs-helper/` (default-package Java 8 helper: `OjbsHelper.onFrame` HUD paint, `OjbsScreen` `axu` menu shell, `OjbsWorld` in-world cloak/wings quad pass, `ojbs.ingame.Boot` loader shim, compiled major-52 classes under `out/`), and `research/` (team dossiers: protocol/cosmetics, render architecture, official Apollo protos + fixtures, launcher UX, lead synthesis).
 
@@ -53,17 +53,18 @@ Binaries land in `target\release\ojbs-hud.exe`, `target\release\ojbs-accounts.ex
 `target\release\ojbs-cosmetics.exe`, `target\release\ojbs-decomp.exe` and
 `target\release\ojbs_agent.dll`.
 
-Test status at the time of writing: 533 tests pass (89 `ojbs-accounts`, 117 `ojbs-core`,
-25 `ojbs-cosmetics`, 37 `ojbs-decomp`, 23 `ojbs-hud`, 132 `ojbs-launch`, 70 `ojbs-agent`,
-40 `ojbs-render`). Live-network auth code is
+Test status at the time of writing (2026-12-18, full workspace run): 837 tests pass
+(120 `ojbs-accounts`, 96 `ojbs-agent`, 211 `ojbs-core`, 49 `ojbs-cosmetics`, 54 `ojbs-decomp`,
+60 `ojbs-hud`, 173 `ojbs-launch`, 74 `ojbs-render` = 60 unit + 14 pipeline). Live-network auth code is
 exercised only through unit tests for response parsing plus a negative test (synthetic token →
 clean error); no real account tokens were rotated during development. The launcher, the agent and
 the runtime hooks were smoke-tested against the real 1.8.9 jar and a default-package hook harness
 on the dev machine (vanilla window booted; agent loaded; tick/chat/payload breakpoints fired;
 `jre-legacy` auto-installed; chat waypoints persisted; the full state snapshot — player, food,
 XP, armor, potion effects, ping, world — read from the harness with the real obfuscated field
-map). See `ROADMAP.md` for the feature-parity checklist and `ARCHITECT-CHECK.md` for the verified
-hook map, telemetry field map and Lunar protocol findings.
+map). The agent has since run live in-game on Java 8 (`jre-legacy`) with the HUD, the menu and
+Route A cosmetics. See `ROADMAP.md` for the feature-parity checklist and `ARCHITECT-CHECK.md`
+for the verified hook map, telemetry field map and Lunar protocol findings.
 
 ---
 
@@ -114,7 +115,7 @@ Client 1.8.9 window (`javaw.exe`, class `LWJGL`, title `Lunar Client 1.8.9 (v2.2
 | `memory` | on | `Mem 512 / 2048 MB` from `Runtime.totalMemory()/freeMemory()/maxMemory()`; hidden until the first heap read. |
 | `playtime` | on | `Playtime H:MM:SS` spent in a world since the HUD started (accumulated from fresh `in_game` snapshots). |
 
-The twelve live modules draw only while the snapshot is fresh and `in_game` is true (fps/ping
+The state-backed modules draw only while the snapshot is fresh and `in_game` is true (fps/ping
 stay visible outside a world while a snapshot exists, memory stays while its figures are non-zero,
 armor/potions/saturation/counters/server/playtime hide). They render nothing when no state file
 has been written yet.
@@ -455,10 +456,10 @@ one module per Minecraft version so the open-source rename doesn't touch them.
   OptiFine integration, mod loader, Ichor classpath handling, etc.). Doing that 1:1 would mean
   unpacking obfuscated proprietary jars — the recon notes record how Lunar is laid out, and
   `lunar-client-qt` shows the offline launch shape if you want to build a native launcher next.
-- HUD coverage is sixteen modules (watermark, clock, CPS, keystrokes, coordinates, direction, FPS,
-  ping, armor status, potion effects, saturation, potion counter, day counter, server address,
-  memory, playtime) backed by the `ojbs-core` registry; the remaining Lunar module surface (reach,
-  velocity, item counters, food/XP, scoreboard, staff/team lists, in-world waypoint markers) is
+- HUD coverage is the 106-entry `ojbs-core` registry (watermark, clock, CPS, keystrokes,
+  coordinates, direction, FPS, ping, armor status, potion effects, saturation, potion counter,
+  day counter, server address, memory, playtime, reach, velocity, scoreboard, …); the remaining
+  Lunar module surface (staff/team lists, item counters, food/XP, in-world waypoint markers) is
   tracked in `ROADMAP.md`.
 - The overlay is external; in-world rendering (waypoint beams/boxes, ESP-style modules) needs
   the agent — the state snapshot already carries position, rotation and dimension for

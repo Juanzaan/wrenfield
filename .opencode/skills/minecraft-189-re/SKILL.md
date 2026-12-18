@@ -42,11 +42,16 @@ Select-String -Path research\mcp\mcp_stable-22-1.8.9\fields.csv -Pattern '^field
 | Player position | `pk.s/t/u` doubles (prev `p/q/r`) |
 | Player motion | `pk.v/w/x` doubles |
 | Player yaw/pitch | `pk.y` / `pk.z` |
-| Camera feet | static `bhc.b/c/d` doubles |
-| Camera yaw/pitch | `bhc.a.h` / `bhc.a.i` |
+| Camera feet | static `bhc.b/c/d` doubles (TileEntityRendererDispatcher) |
+| Camera yaw/pitch | `auz.f` / `auz.g` (ActiveRenderInfo) |
 | Eye height | `wn.bI()` float |
-| ModelBiped pivots | head/body `(0,0,0)`, arms `(±5,2,0)`, legs `(±1.9,12,0)` |
-| RendererLivingEntity offset | `scale(-1,-1,1)` + `translate(0,-1.5078125,0)` |
+| ModelBiped | `bbj` |
+| RenderPlayer | `bln` |
+| RendererLivingEntity | `bjl` |
+| RenderManager | `biu` |
+| GuiIngame / GuiNewChat | `avo` / `avt` |
+| ActiveRenderInfo | `auz` (yaw `f`, pitch-ish `g`) |
+| TileEntityRendererDispatcher | `bhc` (camera x/y/z are its static `b/c/d`) |
 | Held item | `wn.bZ()Lzx;`, name `zx.q()`, count `zx.b` |
 | Scoreboard | `adm.Z()Lauo;`, objective `auo.a(1)`, title `auk.d()`, scores `auo.i(auk)` |
 | Tab list | `bcy.d()` collection of `bdc`, profile `bdc.a()` |

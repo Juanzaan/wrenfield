@@ -1,2 +1,3 @@
 /target/
 *.ojbs.tmp
+/logs/
