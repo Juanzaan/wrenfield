@@ -1,0 +1,200 @@
+﻿kind	class_obf	class_named	member_obf	desc	member_named
+CLASS	net/minecraft/item/Item	net/minecraft/item/Item			
+FIELD	net/minecraft/item/Item	net/minecraft/item/Item	ATTACK_DAMAGE_MODIFIER	Ljava/util/UUID;	itemModifierUUID
+FIELD	net/minecraft/item/Item	net/minecraft/item/Item	BLOCK_TO_ITEM$v1_8	Ljava/util/Map;	BLOCK_TO_ITEM
+FIELD	net/minecraft/item/Item	net/minecraft/item/Item	REGISTRY$v1_8	Lnet/minecraft/util/registry/RegistryNamespaced;	itemRegistry
+FIELD	net/minecraft/item/Item	net/minecraft/item/Item	potionEffect$v1_7	Ljava/lang/String;	potionEffect
+FIELD	net/minecraft/item/Item	net/minecraft/item/Item	translationKey	Ljava/lang/String;	unlocalizedName
+METHOD	net/minecraft/item/Item	net/minecraft/item/Item	addInformation$v1_8	(Lnet/minecraft/item/ItemStack;Lnet/minecraft/entity/player/EntityPlayer;Ljava/util/List;Z)V	addInformation
+METHOD	net/minecraft/item/Item	net/minecraft/item/Item	canHarvestBlock$v1_8	(Lnet/minecraft/block/Block;)Z	canHarvestBlock
+METHOD	net/minecraft/item/Item	net/minecraft/item/Item	getByNameOrId$v1_8	(Ljava/lang/String;)Lnet/minecraft/item/Item;	getByNameOrId
+METHOD	net/minecraft/item/Item	net/minecraft/item/Item	getColorFromItemStack$v1_7	(Lnet/minecraft/item/ItemStack;I)I	getColorFromItemStack
+METHOD	net/minecraft/item/Item	net/minecraft/item/Item	getItemAttributeModifiers$v1_8	()Lcom/google/common/collect/Multimap;	getItemAttributeModifiers
+METHOD	net/minecraft/item/Item	net/minecraft/item/Item	getMaxDamage$v1_8	()I	getMaxDamage
+METHOD	net/minecraft/item/Item	net/minecraft/item/Item	getMovingObjectPositionFromPlayer$v1_7	(Lnet/minecraft/world/World;Lnet/minecraft/entity/player/EntityPlayer;Z)Lnet/minecraft/util/math/RayTraceResult;	getMovingObjectPositionFromPlayer
+METHOD	net/minecraft/item/Item	net/minecraft/item/Item	getPotionEffect$v1_7	(Lnet/minecraft/item/ItemStack;)Ljava/lang/String;	getPotionEffect
+METHOD	net/minecraft/item/Item	net/minecraft/item/Item	getStrVsBlock$v1_7	(Lnet/minecraft/item/ItemStack;Lnet/minecraft/block/Block;)F	getStrVsBlock
+METHOD	net/minecraft/item/Item	net/minecraft/item/Item	getSubItems$v1_8	(Lnet/minecraft/item/Item;Lnet/minecraft/creativetab/CreativeTabs;Ljava/util/List;)V	getSubItems
+METHOD	net/minecraft/item/Item	net/minecraft/item/Item	getUnlocalizedName$v1_7	()Ljava/lang/String;	getUnlocalizedName
+METHOD	net/minecraft/item/Item	net/minecraft/item/Item	getUnlocalizedName$v1_7	(Lnet/minecraft/item/ItemStack;)Ljava/lang/String;	getUnlocalizedName
+METHOD	net/minecraft/item/Item	net/minecraft/item/Item	isItemTool$v1_7	(Lnet/minecraft/item/ItemStack;)Z	isItemTool
+METHOD	net/minecraft/item/Item	net/minecraft/item/Item	isPotionIngredient$v1_7	(Lnet/minecraft/item/ItemStack;)Z	isPotionIngredient
+METHOD	net/minecraft/item/Item	net/minecraft/item/Item	itemInteractionForEntity$v1_7	(Lnet/minecraft/item/ItemStack;Lnet/minecraft/entity/player/EntityPlayer;Lnet/minecraft/entity/EntityLivingBase;)Z	itemInteractionForEntity
+METHOD	net/minecraft/item/Item	net/minecraft/item/Item	onBlockDestroyed$v1_8	(Lnet/minecraft/item/ItemStack;Lnet/minecraft/world/World;Lnet/minecraft/block/Block;Lnet/minecraft/util/math/BlockPos;Lnet/minecraft/entity/EntityLivingBase;)Z	onBlockDestroyed
+METHOD	net/minecraft/item/Item	net/minecraft/item/Item	onItemRightClick$v1_7	(Lnet/minecraft/item/ItemStack;Lnet/minecraft/world/World;Lnet/minecraft/entity/player/EntityPlayer;)Lnet/minecraft/item/ItemStack;	onItemRightClick
+METHOD	net/minecraft/item/Item	net/minecraft/item/Item	onItemUse$v1_8	(Lnet/minecraft/item/ItemStack;Lnet/minecraft/entity/player/EntityPlayer;Lnet/minecraft/world/World;Lnet/minecraft/util/math/BlockPos;Lnet/minecraft/util/EnumFacing;FFF)Z	onItemUse
+METHOD	net/minecraft/item/Item	net/minecraft/item/Item	onItemUseFinish$v1_7	(Lnet/minecraft/item/ItemStack;Lnet/minecraft/world/World;Lnet/minecraft/entity/player/EntityPlayer;)Lnet/minecraft/item/ItemStack;	onItemUseFinish
+METHOD	net/minecraft/item/Item	net/minecraft/item/Item	onPlayerStoppedUsing$v1_7	(Lnet/minecraft/item/ItemStack;Lnet/minecraft/world/World;Lnet/minecraft/entity/player/EntityPlayer;I)V	onPlayerStoppedUsing
+METHOD	net/minecraft/item/Item	net/minecraft/item/Item	registerItem$v1_8	(ILjava/lang/String;Lnet/minecraft/item/Item;)V	registerItem
+METHOD	net/minecraft/item/Item	net/minecraft/item/Item	registerItem$v1_8	(ILnet/minecraft/util/ResourceLocation;Lnet/minecraft/item/Item;)V	registerItem
+METHOD	net/minecraft/item/Item	net/minecraft/item/Item	registerItemBlock$v1_8	(Lnet/minecraft/block/Block;)V	registerItemBlock
+METHOD	net/minecraft/item/Item	net/minecraft/item/Item	registerItemBlock$v1_8	(Lnet/minecraft/block/Block;Lnet/minecraft/item/Item;)V	registerItemBlock
+METHOD	net/minecraft/item/Item	net/minecraft/item/Item	setMaxDamage$v1_8	(I)Lnet/minecraft/item/Item;	setMaxDamage
+METHOD	net/minecraft/item/Item	net/minecraft/item/Item	setPotionEffect$v1_7	(Ljava/lang/String;)Lnet/minecraft/item/Item;	setPotionEffect
+METHOD	net/minecraft/item/Item	net/minecraft/item/Item	setUnlocalizedName$v1_7	(Ljava/lang/String;)Lnet/minecraft/item/Item;	setUnlocalizedName
+METHOD	net/minecraft/item/Item	net/minecraft/item/Item	updateItemStackNBT$v1_8	(Lnet/minecraft/nbt/NBTTagCompound;)Z	updateItemStackNBT
+CLASS	net/minecraft/item/Item$1	net/minecraft/item/Item$1			
+METHOD	net/minecraft/item/Item$1	net/minecraft/item/Item$1	apply$v1_8	(Ljava/lang/Object;)Ljava/lang/Object;	apply
+METHOD	net/minecraft/item/Item$1	net/minecraft/item/Item$1	apply$v1_8	(Lnet/minecraft/item/ItemStack;)Ljava/lang/String;	apply
+CLASS	net/minecraft/item/Item$2	net/minecraft/item/Item$10			
+METHOD	net/minecraft/item/Item$2	net/minecraft/item/Item$10	apply$v1_8	(Ljava/lang/Object;)Ljava/lang/Object;	apply
+CLASS	net/minecraft/item/Item$3	net/minecraft/item/Item$11			
+METHOD	net/minecraft/item/Item$3	net/minecraft/item/Item$11	apply$v1_8	(Ljava/lang/Object;)Ljava/lang/Object;	apply
+CLASS	net/minecraft/item/Item$4	net/minecraft/item/Item$12			
+METHOD	net/minecraft/item/Item$4	net/minecraft/item/Item$12	apply$v1_8	(Ljava/lang/Object;)Ljava/lang/Object;	apply
+CLASS	net/minecraft/item/Item$5	net/minecraft/item/Item$13			
+METHOD	net/minecraft/item/Item$5	net/minecraft/item/Item$13	apply$v1_8	(Ljava/lang/Object;)Ljava/lang/Object;	apply
+CLASS	net/minecraft/item/Item$6	net/minecraft/item/Item$14			
+METHOD	net/minecraft/item/Item$6	net/minecraft/item/Item$14	apply$v1_8	(Ljava/lang/Object;)Ljava/lang/Object;	apply
+CLASS	net/minecraft/item/Item$7	net/minecraft/item/Item$15			
+METHOD	net/minecraft/item/Item$7	net/minecraft/item/Item$15	apply$v1_8	(Ljava/lang/Object;)Ljava/lang/Object;	apply
+CLASS	net/minecraft/item/Item$8	net/minecraft/item/Item$16			
+METHOD	net/minecraft/item/Item$8	net/minecraft/item/Item$16	apply$v1_8	(Ljava/lang/Object;)Ljava/lang/Object;	apply
+CLASS	net/minecraft/item/Item$9	net/minecraft/item/Item$17			
+METHOD	net/minecraft/item/Item$9	net/minecraft/item/Item$17	apply$v1_8	(Ljava/lang/Object;)Ljava/lang/Object;	apply
+CLASS	net/minecraft/item/Item$12	net/minecraft/item/Item$2			
+METHOD	net/minecraft/item/Item$12	net/minecraft/item/Item$2	apply$v1_8	(Ljava/lang/Object;)Ljava/lang/Object;	apply
+METHOD	net/minecraft/item/Item$12	net/minecraft/item/Item$2	apply$v1_8	(Lnet/minecraft/item/ItemStack;)Ljava/lang/String;	apply
+CLASS	net/minecraft/item/Item$15	net/minecraft/item/Item$3			
+METHOD	net/minecraft/item/Item$15	net/minecraft/item/Item$3	apply$v1_8	(Ljava/lang/Object;)Ljava/lang/Object;	apply
+METHOD	net/minecraft/item/Item$15	net/minecraft/item/Item$3	apply$v1_8	(Lnet/minecraft/item/ItemStack;)Ljava/lang/String;	apply
+CLASS	net/minecraft/item/Item$16	net/minecraft/item/Item$4			
+METHOD	net/minecraft/item/Item$16	net/minecraft/item/Item$4	apply$v1_8	(Ljava/lang/Object;)Ljava/lang/Object;	apply
+METHOD	net/minecraft/item/Item$16	net/minecraft/item/Item$4	apply$v1_8	(Lnet/minecraft/item/ItemStack;)Ljava/lang/String;	apply
+CLASS	net/minecraft/item/Item$17	net/minecraft/item/Item$5			
+METHOD	net/minecraft/item/Item$17	net/minecraft/item/Item$5	apply$v1_8	(Ljava/lang/Object;)Ljava/lang/Object;	apply
+CLASS	net/minecraft/item/Item$18	net/minecraft/item/Item$6			
+METHOD	net/minecraft/item/Item$18	net/minecraft/item/Item$6	apply$v1_8	(Ljava/lang/Object;)Ljava/lang/Object;	apply
+CLASS	net/minecraft/item/Item$19	net/minecraft/item/Item$7			
+METHOD	net/minecraft/item/Item$19	net/minecraft/item/Item$7	apply$v1_8	(Ljava/lang/Object;)Ljava/lang/Object;	apply
+CLASS	net/minecraft/item/Item$20	net/minecraft/item/Item$8			
+METHOD	net/minecraft/item/Item$20	net/minecraft/item/Item$8	apply$v1_8	(Ljava/lang/Object;)Ljava/lang/Object;	apply
+CLASS	net/minecraft/item/Item$21	net/minecraft/item/Item$9			
+METHOD	net/minecraft/item/Item$21	net/minecraft/item/Item$9	apply$v1_8	(Ljava/lang/Object;)Ljava/lang/Object;	apply
+CLASS	net/minecraft/item/Item$ToolMaterial	net/minecraft/item/Item$ToolMaterial			
+FIELD	net/minecraft/item/Item$ToolMaterial	net/minecraft/item/Item$ToolMaterial	EMERALD$v1_7	Lnet/minecraft/item/Item$ToolMaterial;	EMERALD
+FIELD	net/minecraft/item/Item$ToolMaterial	net/minecraft/item/Item$ToolMaterial	attackDamage	F	damageVsEntity
+FIELD	net/minecraft/item/Item$ToolMaterial	net/minecraft/item/Item$ToolMaterial	efficiency	F	efficiencyOnProperMaterial
+METHOD	net/minecraft/item/Item$ToolMaterial	net/minecraft/item/Item$ToolMaterial	getDamageVsEntity$v1_7	()F	getDamageVsEntity
+METHOD	net/minecraft/item/Item$ToolMaterial	net/minecraft/item/Item$ToolMaterial	getEfficiencyOnProperMaterial$v1_7	()F	getEfficiencyOnProperMaterial
+METHOD	net/minecraft/item/Item$ToolMaterial	net/minecraft/item/Item$ToolMaterial	getRepairItem$v1_8	()Lnet/minecraft/item/Item;	getRepairItem
+CLASS	net/minecraft/util/Util	net/minecraft/util/Util			
+METHOD	net/minecraft/util/Util	net/minecraft/util/Util	runTask$v1_8	(Ljava/util/concurrent/FutureTask;Lorg/apache/logging/log4j/Logger;)Ljava/lang/Object;	runTask
+CLASS	net/minecraft/init/Items	net/minecraft/init/Items			
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	ACACIA_DOOR$v1_8	Lnet/minecraft/item/Item;	acacia_door
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	APPLE	Lnet/minecraft/item/Item;	apple
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	ARMOR_STAND$v1_8	Lnet/minecraft/item/ItemArmorStand;	armor_stand
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	ARROW	Lnet/minecraft/item/Item;	arrow
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	BAKED_POTATO	Lnet/minecraft/item/Item;	baked_potato
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	BANNER$v1_8	Lnet/minecraft/item/Item;	banner
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	BED	Lnet/minecraft/item/Item;	bed
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	BEEF	Lnet/minecraft/item/Item;	beef
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	BIRCH_DOOR$v1_8	Lnet/minecraft/item/Item;	birch_door
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	BLAZE_POWDER	Lnet/minecraft/item/Item;	blaze_powder
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	BLAZE_ROD	Lnet/minecraft/item/Item;	blaze_rod
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	BOAT	Lnet/minecraft/item/Item;	boat
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	BONE	Lnet/minecraft/item/Item;	bone
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	BOOK	Lnet/minecraft/item/Item;	book
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	BOWL	Lnet/minecraft/item/Item;	bowl
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	BOW	Lnet/minecraft/item/ItemBow;	bow
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	BREAD	Lnet/minecraft/item/Item;	bread
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	BREWING_STAND	Lnet/minecraft/item/Item;	brewing_stand
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	BRICK	Lnet/minecraft/item/Item;	brick
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	BUCKET	Lnet/minecraft/item/Item;	bucket
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	CAKE	Lnet/minecraft/item/Item;	cake
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	CARROT	Lnet/minecraft/item/Item;	carrot
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	CARROT_ON_A_STICK	Lnet/minecraft/item/Item;	carrot_on_a_stick
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	CAULDRON	Lnet/minecraft/item/Item;	cauldron
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	CHAINMAIL_BOOTS	Lnet/minecraft/item/ItemArmor;	chainmail_boots
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	CHAINMAIL_CHESTPLATE	Lnet/minecraft/item/ItemArmor;	chainmail_chestplate
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	CHAINMAIL_HELMET	Lnet/minecraft/item/ItemArmor;	chainmail_helmet
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	CHAINMAIL_LEGGINGS	Lnet/minecraft/item/ItemArmor;	chainmail_leggings
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	CHEST_MINECART	Lnet/minecraft/item/Item;	chest_minecart
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	CHICKEN	Lnet/minecraft/item/Item;	chicken
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	CLAY_BALL	Lnet/minecraft/item/Item;	clay_ball
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	CLOCK	Lnet/minecraft/item/Item;	clock
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	COAL	Lnet/minecraft/item/Item;	coal
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	COMMAND_BLOCK_MINECART	Lnet/minecraft/item/Item;	command_block_minecart
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	COMPARATOR	Lnet/minecraft/item/Item;	comparator
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	COMPASS	Lnet/minecraft/item/Item;	compass
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	COOKED_BEEF	Lnet/minecraft/item/Item;	cooked_beef
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	COOKED_CHICKEN	Lnet/minecraft/item/Item;	cooked_chicken
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	COOKED_MUTTON$v1_8	Lnet/minecraft/item/Item;	cooked_mutton
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	COOKED_PORKCHOP	Lnet/minecraft/item/Item;	cooked_porkchop
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	COOKED_RABBIT$v1_8	Lnet/minecraft/item/Item;	cooked_rabbit
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	COOKIE	Lnet/minecraft/item/Item;	cookie
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	DARK_OAK_DOOR$v1_8	Lnet/minecraft/item/Item;	dark_oak_door
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	DIAMOND	Lnet/minecraft/item/Item;	diamond
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	DIAMOND_AXE	Lnet/minecraft/item/Item;	diamond_axe
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	DIAMOND_BOOTS	Lnet/minecraft/item/ItemArmor;	diamond_boots
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	DIAMOND_CHESTPLATE	Lnet/minecraft/item/ItemArmor;	diamond_chestplate
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	DIAMOND_HELMET	Lnet/minecraft/item/ItemArmor;	diamond_helmet
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	DIAMOND_HOE	Lnet/minecraft/item/Item;	diamond_hoe
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	DIAMOND_HORSE_ARMOR	Lnet/minecraft/item/Item;	diamond_horse_armor
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	DIAMOND_LEGGINGS	Lnet/minecraft/item/ItemArmor;	diamond_leggings
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	DIAMOND_PICKAXE	Lnet/minecraft/item/Item;	diamond_pickaxe
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	DIAMOND_SHOVEL	Lnet/minecraft/item/Item;	diamond_shovel
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	DIAMOND_SWORD	Lnet/minecraft/item/Item;	diamond_sword
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	DYE	Lnet/minecraft/item/Item;	dye
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	EGG	Lnet/minecraft/item/Item;	egg
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	EMERALD	Lnet/minecraft/item/Item;	emerald
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	ENDER_EYE	Lnet/minecraft/item/Item;	ender_eye
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	ENDER_PEARL	Lnet/minecraft/item/Item;	ender_pearl
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	EXPERIENCE_BOTTLE	Lnet/minecraft/item/Item;	experience_bottle
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	FEATHER	Lnet/minecraft/item/Item;	feather
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	FERMENTED_SPIDER_EYE	Lnet/minecraft/item/Item;	fermented_spider_eye
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	FILLED_MAP	Lnet/minecraft/item/ItemMap;	filled_map
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	FIREWORKS	Lnet/minecraft/item/Item;	fireworks
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	FIREWORK_CHARGE	Lnet/minecraft/item/Item;	firework_charge
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	FIRE_CHARGE	Lnet/minecraft/item/Item;	fire_charge
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	FISHING_ROD	Lnet/minecraft/item/ItemFishingRod;	fishing_rod
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	FISH	Lnet/minecraft/item/Item;	fish
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	FLINT	Lnet/minecraft/item/Item;	flint
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	FLINT_AND_STEEL	Lnet/minecraft/item/Item;	flint_and_steel
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	FLOWER_POT	Lnet/minecraft/item/Item;	flower_pot
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	FURNACE_MINECART	Lnet/minecraft/item/Item;	furnace_minecart
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	GHAST_TEAR	Lnet/minecraft/item/Item;	ghast_tear
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	GLASS_BOTTLE	Lnet/minecraft/item/Item;	glass_bottle
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	GLOWSTONE_DUST	Lnet/minecraft/item/Item;	glowstone_dust
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	GOLDEN_APPLE	Lnet/minecraft/item/Item;	golden_apple
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	GOLDEN_AXE	Lnet/minecraft/item/Item;	golden_axe
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	GOLDEN_BOOTS	Lnet/minecraft/item/ItemArmor;	golden_boots
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	GOLDEN_CARROT	Lnet/minecraft/item/Item;	golden_carrot
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	GOLDEN_CHESTPLATE	Lnet/minecraft/item/ItemArmor;	golden_chestplate
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	GOLDEN_HELMET	Lnet/minecraft/item/ItemArmor;	golden_helmet
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	GOLDEN_HOE	Lnet/minecraft/item/Item;	golden_hoe
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	GOLDEN_HORSE_ARMOR	Lnet/minecraft/item/Item;	golden_horse_armor
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	GOLDEN_LEGGINGS	Lnet/minecraft/item/ItemArmor;	golden_leggings
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	GOLDEN_PICKAXE	Lnet/minecraft/item/Item;	golden_pickaxe
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	GOLDEN_SHOVEL	Lnet/minecraft/item/Item;	golden_shovel
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	GOLDEN_SWORD	Lnet/minecraft/item/Item;	golden_sword
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	GOLD_INGOT	Lnet/minecraft/item/Item;	gold_ingot
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	GOLD_NUGGET	Lnet/minecraft/item/Item;	gold_nugget
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	GUNPOWDER	Lnet/minecraft/item/Item;	gunpowder
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	HOPPER_MINECART	Lnet/minecraft/item/Item;	hopper_minecart
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	IRON_AXE	Lnet/minecraft/item/Item;	iron_axe
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	IRON_BOOTS	Lnet/minecraft/item/ItemArmor;	iron_boots
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	IRON_CHESTPLATE	Lnet/minecraft/item/ItemArmor;	iron_chestplate
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	IRON_DOOR	Lnet/minecraft/item/Item;	iron_door
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	IRON_HELMET	Lnet/minecraft/item/ItemArmor;	iron_helmet
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	IRON_HOE	Lnet/minecraft/item/Item;	iron_hoe
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	IRON_HORSE_ARMOR	Lnet/minecraft/item/Item;	iron_horse_armor
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	IRON_INGOT	Lnet/minecraft/item/Item;	iron_ingot
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	IRON_LEGGINGS	Lnet/minecraft/item/ItemArmor;	iron_leggings
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	IRON_PICKAXE	Lnet/minecraft/item/Item;	iron_pickaxe
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	IRON_SHOVEL	Lnet/minecraft/item/Item;	iron_shovel
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	IRON_SWORD	Lnet/minecraft/item/Item;	iron_sword
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	ITEM_FRAME	Lnet/minecraft/item/Item;	item_frame
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	JUNGLE_DOOR$v1_8	Lnet/minecraft/item/Item;	jungle_door
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	LAVA_BUCKET	Lnet/minecraft/item/Item;	lava_bucket
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	LEAD	Lnet/minecraft/item/Item;	lead
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	LEATHER	Lnet/minecraft/item/Item;	leather
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	LEATHER_BOOTS	Lnet/minecraft/item/ItemArmor;	leather_boots
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	LEATHER_CHESTPLATE	Lnet/minecraft/item/ItemArmor;	leather_chestplate
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	LEATHER_HELMET	Lnet/minecraft/item/ItemArmor;	leather_helmet
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	LEATHER_LEGGINGS	Lnet/minecraft/item/ItemArmor;	leather_leggings
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	MAGMA_CREAM	Lnet/minecraft/item/Item;	magma_cream
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	MAP	Lnet/minecraft/item/ItemEmptyMap;	map
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	MELON	Lnet/minecraft/item/Item;	melon
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	MELON_SEEDS	Lnet/minecraft/item/Item;	melon_seeds
+FIELD	net/minecraft/init/Items	net/minecraft/init/Items	MILK_BUCKET	Lnet/minecraft/item/Item;	milk_bucket
