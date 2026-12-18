@@ -25,8 +25,12 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use ojbs_launch::launch::{build_plan, spawn, Account, LaunchRequest};
+use ojbs_launch::launch::{
+    build_plan, display_refresh_hz, merge_jvm_args, spawn, Account, LaunchRequest,
+    LowLatencySettings,
+};
 
+#[derive(Debug)]
 struct Cli {
     command: String,
     version_id: String,
@@ -50,6 +54,16 @@ struct Cli {
     /// `--lunar-menu` (true) / `--no-lunar-menu` (false); None = on when the jars exist.
     lunar_menu: Option<bool>,
     extra_jvm_args: Vec<String>,
+    /// Low-latency overrides; unset fields keep the launcher.json value.
+    low_latency: Option<bool>,
+    fps_cap: Option<u32>,
+    vsync: Option<bool>,
+    pre_rendered_frames: Option<u32>,
+    exclusive_fullscreen: Option<bool>,
+    timer_resolution: Option<bool>,
+    gc_preset: Option<bool>,
+    raw_input: Option<bool>,
+    print_latency_plan: bool,
     server: Option<String>,
     port: Option<u16>,
     dir: Option<PathBuf>,
@@ -80,8 +94,18 @@ fn positive_u32(raw: &str, flag: &str) -> Result<u32, String> {
     Ok(value)
 }
 
+/// Parse a non-negative integer (`--fps-cap 0` means automatic).
+fn non_negative_u32(raw: &str, flag: &str) -> Result<u32, String> {
+    raw.trim()
+        .parse::<u32>()
+        .map_err(|_| format!("{flag} needs a non-negative integer, got '{raw}'"))
+}
+
 fn parse_cli() -> Result<Cli, String> {
-    let mut args = std::env::args().skip(1);
+    parse_args(std::env::args().skip(1))
+}
+
+fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Cli, String> {
     let command = args.next().unwrap_or_else(|| "help".to_string());
     let mut cli = Cli {
         command: command.clone(),
@@ -105,6 +129,15 @@ fn parse_cli() -> Result<Cli, String> {
         refresh_tokens: true,
         lunar_menu: None,
         extra_jvm_args: Vec::new(),
+        low_latency: None,
+        fps_cap: None,
+        vsync: None,
+        pre_rendered_frames: None,
+        exclusive_fullscreen: None,
+        timer_resolution: None,
+        gc_preset: None,
+        raw_input: None,
+        print_latency_plan: false,
         server: None,
         port: None,
         dir: None,
@@ -142,6 +175,28 @@ fn parse_cli() -> Result<Cli, String> {
             "--no-refresh" => cli.refresh_tokens = false,
             "--lunar-menu" => cli.lunar_menu = Some(true),
             "--no-lunar-menu" => cli.lunar_menu = Some(false),
+            "--low-latency" | "--latency" => cli.low_latency = Some(true),
+            "--no-low-latency" => cli.low_latency = Some(false),
+            "--fps-cap" => {
+                cli.fps_cap = Some(non_negative_u32(&value("--fps-cap")?, "--fps-cap")?)
+            }
+            "--vsync" => cli.vsync = Some(true),
+            "--no-vsync" => cli.vsync = Some(false),
+            "--prerendered-frames" | "--pre-rendered-frames" => {
+                cli.pre_rendered_frames = Some(non_negative_u32(
+                    &value("--prerendered-frames")?,
+                    "--prerendered-frames",
+                )?)
+            }
+            "--exclusive-fullscreen" => cli.exclusive_fullscreen = Some(true),
+            "--no-exclusive-fullscreen" => cli.exclusive_fullscreen = Some(false),
+            "--timer-resolution" => cli.timer_resolution = Some(true),
+            "--no-timer-resolution" => cli.timer_resolution = Some(false),
+            "--gc-preset" => cli.gc_preset = Some(true),
+            "--no-gc-preset" => cli.gc_preset = Some(false),
+            "--raw-input" => cli.raw_input = Some(true),
+            "--no-raw-input" => cli.raw_input = Some(false),
+            "--print-latency-plan" => cli.print_latency_plan = true,
             "--jvm-arg" => cli.extra_jvm_args.push(value("--jvm-arg")?),
             "--server" => cli.server = Some(value("--server")?),
             "--port" => {
@@ -170,6 +225,11 @@ fn parse_cli() -> Result<Cli, String> {
             }
             other => return Err(format!("unknown argument: {other}")),
         }
+    }
+    // The flag may be the first token, where the parser would otherwise read it as the
+    // command; `run` handles it before dispatching on the command.
+    if cli.command == "--print-latency-plan" {
+        cli.print_latency_plan = true;
     }
     Ok(cli)
 }
@@ -228,6 +288,97 @@ fn resolve_account(cli: &Cli) -> Result<Account, String> {
     }
 }
 
+/// Persisted low-latency profile from our own `launcher.json` (GUI config), if any.
+/// Reading only: the CLI never creates or rewrites the GUI config file.
+fn persisted_low_latency() -> LowLatencySettings {
+    #[cfg(windows)]
+    {
+        use ojbs_launch::gui::config::{ConfigPaths, GuiConfig};
+        let paths = ConfigPaths::discover();
+        let cfg = GuiConfig::load(&paths.own, &paths.lunar_settings);
+        return LowLatencySettings::from(&cfg.low_latency);
+    }
+    #[cfg(not(windows))]
+    LowLatencySettings::default()
+}
+
+/// CLI flags over the persisted profile: an unset flag keeps the stored value.
+fn resolve_low_latency(cli: &Cli) -> LowLatencySettings {
+    let mut settings = persisted_low_latency();
+    if let Some(on) = cli.low_latency {
+        settings.enabled = on;
+    }
+    if let Some(cap) = cli.fps_cap {
+        settings.fps_cap = cap;
+    }
+    if let Some(on) = cli.vsync {
+        settings.vsync = on;
+    }
+    if let Some(frames) = cli.pre_rendered_frames {
+        settings.pre_rendered_frames = frames;
+    }
+    if let Some(on) = cli.exclusive_fullscreen {
+        settings.exclusive_fullscreen = on;
+    }
+    if let Some(on) = cli.timer_resolution {
+        settings.timer_resolution = on;
+    }
+    if let Some(on) = cli.gc_preset {
+        settings.gc_preset = on;
+    }
+    if let Some(on) = cli.raw_input {
+        settings.raw_input = on;
+    }
+    settings
+}
+
+fn available_cores() -> u32 {
+    std::thread::available_parallelism()
+        .map(|n| n.get() as u32)
+        .unwrap_or(1)
+}
+
+/// `--print-latency-plan`: the resolved profile without launching anything.
+fn print_latency_plan(settings: &LowLatencySettings) {
+    let refresh = display_refresh_hz();
+    println!("refresh     {refresh} Hz");
+    println!("mode        {}", if settings.enabled { "on" } else { "off" });
+    println!(
+        "fps-cap     {}{}",
+        settings.resolved_fps_cap(refresh),
+        if settings.fps_cap > 0 {
+            " (explicit)"
+        } else {
+            " (auto: refresh - headroom)"
+        }
+    );
+    println!("vsync       {}", ojbs_launch::launch::on_off(settings.vsync));
+    println!("prerender   {}", settings.pre_rendered_frames.max(1));
+    println!(
+        "exclusive   {}",
+        ojbs_launch::launch::on_off(settings.exclusive_fullscreen)
+    );
+    println!(
+        "timer-res   {}",
+        ojbs_launch::launch::on_off(settings.timer_resolution)
+    );
+    println!("gc-preset   {}", ojbs_launch::launch::on_off(settings.gc_preset));
+    println!("raw-input   {}", ojbs_launch::launch::on_off(settings.raw_input));
+    println!("cores       {}", available_cores());
+    let args = settings.jvm_args(refresh, available_cores());
+    if args.is_empty() {
+        println!("jvm-args    (none, low-latency mode is off)");
+    } else {
+        for arg in args {
+            println!("jvm-arg     {arg}");
+        }
+    }
+    println!(
+        "game-side   helper must still apply timer resolution, swap interval, raw input and exclusive fullscreen to the game window"
+    );
+}
+
+
 fn usage() -> &'static str {
     "ojbs-launch — Rust launcher for Minecraft 1.8.9\n\
      \n\
@@ -263,6 +414,20 @@ fn usage() -> &'static str {
        --no-refresh            skip the Lunar access-token refresh check before launch\n\
        --lunar-menu            add the Lunar mod-menu jars to the classpath (Java 17+)\n\
        --no-lunar-menu         never add the Lunar mod-menu jars (use the ojbs menu)\n\
+       --low-latency, --latency  enable low-latency mode (default: launcher.json setting, off)\n\
+       --no-low-latency        disable low-latency mode for this launch\n\
+       --fps-cap <n>           frame cap, 0 = auto (refresh - 3; default auto)\n\
+       --prerendered-frames <n> driver pre-render guidance (default 1)\n\
+       --vsync / --no-vsync    vertical sync (default off)\n\
+       --exclusive-fullscreen / --no-exclusive-fullscreen\n\
+                               exclusive fullscreen instead of borderless (default off)\n\
+       --timer-resolution / --no-timer-resolution\n\
+                               1 ms timer resolution in the game process (default on)\n\
+       --gc-preset / --no-gc-preset\n\
+                               tuned G1 flags for 1.8.9 (default on)\n\
+       --raw-input / --no-raw-input\n\
+                               raw mouse input for the game window (default on)\n\
+       --print-latency-plan    print the resolved low-latency settings and exit\n\
        --jvm-arg <arg>         extra JVM argument (repeatable)\n\
        --dir <path>            install root for install/update/deeplink (default %APPDATA%\\ojbs)\n\
        --from <dir>            payload root for install (default: the ojbs-launch exe folder)\n\
@@ -487,6 +652,13 @@ fn run() -> Result<(), String> {
         cli.positional = Some(cli.command.clone());
         cli.command = "deeplink".to_string();
     }
+    // `ojbs-launch plan|launch --print-latency-plan` (or the flag alone): resolve and stop
+    // before any account, file or display work beyond reading the refresh rate.
+    if cli.print_latency_plan || cli.command == "--print-latency-plan" {
+        let settings = resolve_low_latency(&cli);
+        print_latency_plan(&settings);
+        return Ok(());
+    }
     match cli.command.as_str() {
         "help" | "-h" | "--help" => {
             print!("{}", usage());
@@ -529,6 +701,10 @@ fn run() -> Result<(), String> {
     // The Lunar menu switch travels as a JVM property so LaunchRequest stays unchanged for
     // the GUI worker; build_plan reads it back to include or skip the Lunar jars.
     let mut extra_jvm_args = cli.extra_jvm_args.clone();
+    let latency = resolve_low_latency(&cli);
+    let refresh = display_refresh_hz();
+    // User args are already in the list, so merge skips any low-latency flag they set.
+    merge_jvm_args(&mut extra_jvm_args, latency.jvm_args(refresh, available_cores()));
     if let Some(on) = cli.lunar_menu {
         extra_jvm_args.push(format!(
             "-D{}={}",
@@ -593,6 +769,7 @@ fn run() -> Result<(), String> {
     } else if cli.fullscreen {
         println!("window      fullscreen");
     }
+    println!("latency     {}", latency.summary(refresh));
 
     if cli.command == "plan" {
         println!("command     {} {}", plan.java.display(), plan.args.join(" "));
@@ -616,5 +793,143 @@ fn main() -> ExitCode {
             eprintln!("ojbs-launch: {message}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(argv: &[&str]) -> Result<Cli, String> {
+        parse_args(argv.iter().map(|s| s.to_string()))
+    }
+
+    #[test]
+    fn latency_flags_default_to_unset() {
+        let cli = parse(&["plan"]).unwrap();
+        assert_eq!(cli.low_latency, None, "default comes from launcher.json");
+        assert_eq!(cli.fps_cap, None);
+        assert_eq!(cli.vsync, None);
+        assert_eq!(cli.pre_rendered_frames, None);
+        assert_eq!(cli.exclusive_fullscreen, None);
+        assert_eq!(cli.timer_resolution, None);
+        assert_eq!(cli.gc_preset, None);
+        assert_eq!(cli.raw_input, None);
+        assert!(!cli.print_latency_plan);
+    }
+
+    #[test]
+    fn low_latency_flag_and_alias_turn_the_mode_on() {
+        assert_eq!(parse(&["launch", "--low-latency"]).unwrap().low_latency, Some(true));
+        assert_eq!(parse(&["launch", "--latency"]).unwrap().low_latency, Some(true));
+        assert_eq!(
+            parse(&["launch", "--low-latency", "--no-low-latency"])
+                .unwrap()
+                .low_latency,
+            Some(false),
+            "the last flag wins"
+        );
+        assert_eq!(
+            parse(&["launch", "--no-low-latency", "--latency"])
+                .unwrap()
+                .low_latency,
+            Some(true)
+        );
+    }
+
+    #[test]
+    fn latency_sub_options_parse() {
+        let cli = parse(&[
+            "plan",
+            "--low-latency",
+            "--fps-cap",
+            "0",
+            "--prerendered-frames",
+            "2",
+            "--vsync",
+            "--exclusive-fullscreen",
+            "--no-timer-resolution",
+            "--no-gc-preset",
+            "--no-raw-input",
+        ])
+        .unwrap();
+        assert_eq!(cli.low_latency, Some(true));
+        assert_eq!(cli.fps_cap, Some(0), "0 means automatic");
+        assert_eq!(cli.pre_rendered_frames, Some(2));
+        assert_eq!(cli.vsync, Some(true));
+        assert_eq!(cli.exclusive_fullscreen, Some(true));
+        assert_eq!(cli.timer_resolution, Some(false));
+        assert_eq!(cli.gc_preset, Some(false));
+        assert_eq!(cli.raw_input, Some(false));
+
+        let cli = parse(&[
+            "plan",
+            "--no-vsync",
+            "--no-exclusive-fullscreen",
+            "--timer-resolution",
+            "--gc-preset",
+            "--raw-input",
+            "--pre-rendered-frames",
+            "3",
+        ])
+        .unwrap();
+        assert_eq!(cli.vsync, Some(false));
+        assert_eq!(cli.exclusive_fullscreen, Some(false));
+        assert_eq!(cli.timer_resolution, Some(true));
+        assert_eq!(cli.gc_preset, Some(true));
+        assert_eq!(cli.raw_input, Some(true));
+        assert_eq!(cli.pre_rendered_frames, Some(3), "long spelling is an alias");
+    }
+
+    #[test]
+    fn print_latency_plan_flag_is_accepted_alone_or_after_a_command() {
+        assert!(parse(&["--print-latency-plan"]).unwrap().print_latency_plan);
+        assert!(parse(&["plan", "--print-latency-plan"]).unwrap().print_latency_plan);
+        assert!(parse(&["launch", "--print-latency-plan"]).unwrap().print_latency_plan);
+    }
+
+    #[test]
+    fn latency_values_are_validated() {
+        assert!(parse(&["plan", "--fps-cap"]).unwrap_err().contains("needs a value"));
+        assert!(parse(&["plan", "--fps-cap", "-1"])
+            .unwrap_err()
+            .contains("non-negative integer"));
+        assert!(parse(&["plan", "--fps-cap", "fast"])
+            .unwrap_err()
+            .contains("non-negative integer"));
+        assert_eq!(parse(&["plan", "--fps-cap", "144"]).unwrap().fps_cap, Some(144));
+    }
+
+    #[test]
+    fn resolve_applies_cli_over_the_persisted_profile() {
+        let cli = parse(&[
+            "launch",
+            "--low-latency",
+            "--fps-cap",
+            "120",
+            "--vsync",
+        ])
+        .unwrap();
+        let settings = resolve_low_latency(&cli);
+        assert!(settings.enabled);
+        assert_eq!(settings.fps_cap, 120);
+        assert!(settings.vsync);
+        // Untouched fields keep their defaults/persisted values.
+        assert_eq!(settings.pre_rendered_frames, 1);
+        assert!(settings.timer_resolution);
+        assert!(settings.gc_preset);
+        assert!(settings.raw_input);
+    }
+
+    #[test]
+    fn merge_keeps_user_jvm_args_first() {
+        let mut args = vec!["-Dojbs.fpsCap=240".to_string()];
+        let settings = LowLatencySettings {
+            enabled: true,
+            ..Default::default()
+        };
+        merge_jvm_args(&mut args, settings.jvm_args(144, 8));
+        assert_eq!(args.iter().filter(|a| a.starts_with("-Dojbs.fpsCap=")).count(), 1);
+        assert_eq!(args[0], "-Dojbs.fpsCap=240", "the user value wins");
     }
 }

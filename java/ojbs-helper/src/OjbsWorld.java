@@ -14,6 +14,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import org.lwjgl.BufferUtils;
+import org.lwjgl.input.Mouse;
 import org.lwjgl.opengl.GL11;
 
 /**
@@ -40,6 +41,16 @@ import org.lwjgl.opengl.GL11;
  * called from the agent's {@code biu.a(Lpk;DDDFFZ)Z} (RenderManager) breakpoint: it anchors
  * the same attachments on the entity pass and draws a wireframe box per hooked player when
  * {@code -Dojbs.entityDebug=true}.
+ *
+ * The same frame pass also carries the Apollo in-world modules (research/50): hologram
+ * billboards, marker flags, the height-limit plane and HUD box and the vignette overlay,
+ * plus the per-entity glow outline, coloured fire, rainbow-sheep box and TNT countdown in
+ * the entity hook. The agent pushes their data through {@code setHolograms}, {@code
+ * setMarkers}, {@code setNametags}, {@code setGlowColors}, {@code setLimbMasks},
+ * {@code setEntityOverrides}, {@code setHeightLimit}, {@code setTntCountdown} and
+ * {@code setVignette}; the nametag and model hooks read back through {@code
+ * getNametagLines} / {@code getNametagVisibility} and {@code isBodyPartHidden} /
+ * {@code isArmorPieceHidden}. Every store is fixed-size and every setter is null-safe.
  *
  * Verified against 1.8.9.jar (see research/25-render-pipeline-bible.md):
  *   ave.d / ave.e           int display width/height (pixels)
@@ -181,6 +192,138 @@ public final class OjbsWorld {
     // Reused text scratch for "<name> 42m" composition (no per-frame builder allocation).
     private static final StringBuilder textScratch = new StringBuilder(MAX_LABEL_CHARS + 16);
     private static final StringBuilder suffixScratch = new StringBuilder(16);
+
+    // ---- Apollo in-world state -------------------------------------------------------------
+    // Fixed-size parallel stores pushed whole by the agent through the setters further down.
+    // No locks: the push happens on the render thread between frames (same rule as the
+    // waypoint arrays), so the draw pass always sees a complete set. Every getter is
+    // null-safe and every array is bounded.
+
+    /** Holograms kept per push; each is one billboard of up to {@link #MAX_HOLOGRAM_LINES} lines. */
+    private static final int MAX_HOLOGRAMS = 16;
+    private static final int MAX_HOLOGRAM_LINES = 8;
+    private static final int MAX_HOLOGRAM_CHARS = 128;
+    /** Markers kept per push; Lunar's own marker list cap is 12 (research/50 section 3). */
+    private static final int MAX_MARKERS = 12;
+    private static final int MAX_MARKER_CHARS = 96;
+    private static final int MAX_NAMETAG_ENTRIES = 64;
+    private static final int MAX_NAMETAG_LINES = 8;
+    private static final int MAX_GLOW_ENTRIES = 64;
+    private static final int MAX_LIMB_ENTRIES = 64;
+    private static final int MAX_OVERRIDE_ENTRIES = 64;
+    private static final int MAX_TNT_ENTRIES = 16;
+    private static final int MAX_APOLLO_KEY_CHARS = 64;
+    private static final double MAX_WORLD_COORD = 3.0E7;
+
+    /** Hologram text scale: 1.6 * 0.016666668 (research/50 section 2). */
+    private static final float HOLOGRAM_TEXT_SCALE = 0.026666669f;
+    /** Vertical pitch between hologram lines (blocks). */
+    private static final double HOLOGRAM_LINE_PITCH = 0.25;
+    /** Distance beyond which Apollo billboards are not drawn (blocks, squared below). */
+    private static final double APOLLO_MAX_DISTANCE = 128.0;
+    private static final double APOLLO_MAX_DISTANCE_SQ = APOLLO_MAX_DISTANCE * APOLLO_MAX_DISTANCE;
+    /** Marker cull radius in chunks (avh's render distance has no stable readable name). */
+    private static final int MARKER_CULL_CHUNKS = 12;
+    /** Marker distance falloff divisor from research/50 section 3. */
+    private static final float MARKER_DISTANCE_FALLOFF = 325.0f;
+    /** TNT countdown text: the artifact's 0.5 on the shared 2x billboard base. */
+    private static final float TNT_TEXT_SCALE = 0.5f;
+    /** TNT fuse clamp (the artifact's tnt-ticks default). */
+    private static final int TNT_MAX_TICKS = 80;
+    /** Marker flag circumradius for the sqrt(3) triangle (side 8 / sqrt(3)). */
+    private static final float MARKER_TRIANGLE_RADIUS = 4.618802f;
+
+    /** Apollo BodyPart values 1..6 as bits 0..5. */
+    public static final int BODY_PART_HEAD = 1;
+    public static final int BODY_PART_TORSO = 1 << 1;
+    public static final int BODY_PART_LEFT_ARM = 1 << 2;
+    public static final int BODY_PART_RIGHT_ARM = 1 << 3;
+    public static final int BODY_PART_LEFT_LEG = 1 << 4;
+    public static final int BODY_PART_RIGHT_LEG = 1 << 5;
+    /** Apollo ArmorPiece values 1..4 as bits 8..11. */
+    public static final int ARMOR_PIECE_HELMET = 1 << 8;
+    public static final int ARMOR_PIECE_CHESTPLATE = 1 << 9;
+    public static final int ARMOR_PIECE_LEGGINGS = 1 << 10;
+    public static final int ARMOR_PIECE_BOOTS = 1 << 11;
+
+    /** Marker flag styles (Apollo oneof order). */
+    public static final int MARKER_STYLE_NORMAL = 0;
+    public static final int MARKER_STYLE_DANGER = 1;
+    public static final int MARKER_STYLE_INFO = 2;
+    public static final int MARKER_STYLE_INTEREST = 3;
+
+    /** Nametag visibility values (Apollo enum). */
+    public static final int NAMETAG_VISIBILITY_UNSPECIFIED = 0;
+    public static final int NAMETAG_VISIBILITY_NONE = 1;
+    public static final int NAMETAG_VISIBILITY_SHOWN = 2;
+    public static final int NAMETAG_VISIBILITY_HIDDEN = 3;
+
+    /** Entity override kinds for {@link #setEntityOverrides(String[])}. */
+    public static final int ENTITY_OVERRIDE_FIRE = 1;
+    public static final int ENTITY_OVERRIDE_RAINBOW_SHEEP = 2;
+    public static final int ENTITY_OVERRIDE_FLIP = 3;
+
+    // Holograms: one billboard each; lines[0] is the top line.
+    private static final String[] holoId = new String[MAX_HOLOGRAMS];
+    private static final double[] holoX = new double[MAX_HOLOGRAMS];
+    private static final double[] holoY = new double[MAX_HOLOGRAMS];
+    private static final double[] holoZ = new double[MAX_HOLOGRAMS];
+    private static final String[][] holoLines = new String[MAX_HOLOGRAMS][];
+    private static final boolean[] holoThrough = new boolean[MAX_HOLOGRAMS];
+    private static final boolean[] holoBackground = new boolean[MAX_HOLOGRAMS];
+    private static final boolean[] holoShadow = new boolean[MAX_HOLOGRAMS];
+    private static int holoCount;
+
+    // Markers (Lunar cap 12); hover is render-thread only, eased toward the mouse test.
+    private static final String[] markerId = new String[MAX_MARKERS];
+    private static final double[] markerX = new double[MAX_MARKERS];
+    private static final double[] markerY = new double[MAX_MARKERS];
+    private static final double[] markerZ = new double[MAX_MARKERS];
+    private static final int[] markerStyle = new int[MAX_MARKERS];
+    private static final int[] markerColor = new int[MAX_MARKERS];
+    private static final float[] markerScale = new float[MAX_MARKERS];
+    private static final boolean[] markerShowDistance = new boolean[MAX_MARKERS];
+    private static final String[] markerOwner = new String[MAX_MARKERS];
+    private static final String[] markerTitle = new String[MAX_MARKERS];
+    private static final float[] markerHover = new float[MAX_MARKERS];
+    private static int markerCount;
+    // GUI scale for the marker scale formula, recomputed only when the display resizes.
+    private static int cachedGuiScale = 1;
+    private static int cachedGuiScaleWidth = -1;
+    private static int cachedGuiScaleHeight = -1;
+
+    // Nametag overrides: uuid -> replacement lines (+ Apollo visibility enum).
+    private static final String[] nametagUuid = new String[MAX_NAMETAG_ENTRIES];
+    private static final String[][] nametagLines = new String[MAX_NAMETAG_ENTRIES][];
+    private static final int[] nametagVisibility = new int[MAX_NAMETAG_ENTRIES];
+    private static int nametagCount;
+
+    // Glow colours: uuid -> ARGB (Integer.MIN_VALUE = glow on, default colour).
+    private static final String[] glowUuid = new String[MAX_GLOW_ENTRIES];
+    private static final int[] glowColor = new int[MAX_GLOW_ENTRIES];
+    private static int glowCount;
+
+    // Limb masks: player uuid -> body-part / armor bitmask.
+    private static final String[] limbUuid = new String[MAX_LIMB_ENTRIES];
+    private static final int[] limbMask = new int[MAX_LIMB_ENTRIES];
+    private static int limbCount;
+
+    // Entity overrides: uuid + kind -> value (coloured-fire ARGB; unused for sheep/flip).
+    private static final String[] overrideUuid = new String[MAX_OVERRIDE_ENTRIES];
+    private static final int[] overrideKind = new int[MAX_OVERRIDE_ENTRIES];
+    private static final int[] overrideValue = new int[MAX_OVERRIDE_ENTRIES];
+    private static int overrideCount;
+
+    // TNT countdowns: entity uuid -> remaining fuse ticks.
+    private static final String[] tntUuid = new String[MAX_TNT_ENTRIES];
+    private static final int[] tntTicks = new int[MAX_TNT_ENTRIES];
+    private static int tntCount;
+
+    // Height limit (world plane + HUD box) and vignette overlay; the agent resolves per world.
+    private static int heightLimit = Integer.MIN_VALUE;
+    private static String heightLimitName;
+    private static float vignetteOpacity;
+    private static int vignetteColor = 0xFFFFFFFF;
 
     // Render-thread scratch for sorting / projection / box corners (preallocated).
     private static final double[] sortKey = new double[MAX_BEAMS + MAX_LABELS];
@@ -868,7 +1011,7 @@ public final class OjbsWorld {
         boolean hasAttachments = !attachments.isEmpty() && texCount > 0;
         boolean hasWaypoints = beamCount > 0 || borderCount > 0 || highlightCount > 0
                 || labelCount > 0;
-        if (!hasAttachments && !hasWaypoints) {
+        if (!hasAttachments && !hasWaypoints && !hasApolloWorldPass()) {
             return;
         }
         bhc info = bhc.a;
@@ -994,6 +1137,7 @@ public final class OjbsWorld {
 
             drawAttachments(mc, pt, camX, camY, camZ);
             renderWaypoints(mc, dw, dh, fov, camX, camY, camZ, camYaw, camPitch);
+            renderApollo(mc, dw, dh, fov, camX, camY, camZ, camYaw, camPitch);
         } finally {
             GL11.glMatrixMode(GL11.GL_MODELVIEW);
             GL11.glPopMatrix();
@@ -1120,7 +1264,8 @@ public final class OjbsWorld {
      * breakpoint. Runs on the render thread inside the world pass with the camera matrix
      * already applied, so the interpolated camera-relative {@code (x, y, z)} are drawable
      * as-is. Draws the player's attached cosmetics from the same {@link #byUuid} scene data
-     * as the per-frame list pass (which then skips them) and, with
+     * as the per-frame list pass (which then skips them), the Apollo per-entity overlays
+     * (glow outline, coloured fire, rainbow sheep box, TNT countdown) and, with
      * {@code -Dojbs.entityDebug=true}, one wireframe box per hooked player.
      * Never throws; after {@link #MAX_ERRORS} consecutive failures it disables itself.
      */
@@ -1134,13 +1279,11 @@ public final class OjbsWorld {
             if (!isFinite(x) || !isFinite(y) || !isFinite(z)) {
                 return;
             }
-            String uuid = (e instanceof wn) ? uuidOf(e) : null;
-            if (uuid == null) {
-                return;
-            }
-            List<Object[]> list = byUuid.get(uuid);
+            String uuid = uuidOf(e);
+            List<Object[]> list = (uuid != null && e instanceof wn) ? byUuid.get(uuid) : null;
             boolean hasAttachment = list != null && !list.isEmpty() && texCount > 0;
-            if (!hasAttachment && !entityDebug) {
+            boolean hasApollo = uuid != null && hasApolloEntityData(uuid);
+            if (!hasAttachment && !entityDebug && !hasApollo) {
                 return;
             }
             float pt = isFinite(partialTicks) ? partialTicks : 1.0f;
@@ -1162,6 +1305,9 @@ public final class OjbsWorld {
                     GL11.glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
                     drawAttachmentList(list, x, y, z, yaw);
                     rememberDrawn(uuid);
+                }
+                if (hasApollo) {
+                    drawApolloEntityOverlay(uuid, x, y, z);
                 }
                 if (entityDebug) {
                     logEntityOnce(uuid, nameOf(e));
@@ -1414,30 +1560,9 @@ public final class OjbsWorld {
         if (beamCount == 0 && borderCount == 0 && highlightCount == 0 && labelCount == 0) {
             return;
         }
-        if (dw <= 0 || dh <= 0) {
+        if (!beginPass(mc, dw, dh, fov, eyeX, eyeY, eyeZ, yawDeg, pitchDeg)) {
             return;
         }
-        float safeFov = (fov > 1.0f && fov < 179.0f) ? fov : 70.0f;
-        double tanHalf = Math.tan(Math.toRadians(safeFov) * 0.5);
-        if (!(tanHalf > 1.0e-4)) {
-            return;
-        }
-        passEyeX = eyeX;
-        passEyeY = eyeY;
-        passEyeZ = eyeZ;
-        passYaw = yawDeg;
-        passPitch = pitchDeg;
-        passTanHalf = tanHalf;
-        passAspect = (double) dw / (double) dh;
-        passWidth = dw;
-        passHeight = dh;
-        passDimension = currentDimension(mc);
-        double yaw = Math.toRadians(yawDeg);
-        double pitch = Math.toRadians(pitchDeg);
-        passCosT = Math.cos(yaw);
-        passSinT = Math.sin(yaw);
-        passCosP = Math.cos(pitch);
-        passSinP = Math.sin(pitch);
 
         if (intBuf == null) {
             // LWJGL 2 requires 16 elements for glGetInteger regardless of the queried state.
@@ -1955,6 +2080,1290 @@ public final class OjbsWorld {
             sortKey[j + 1] = key;
             sortId[j + 1] = id;
         }
+    }
+
+    // ------------------------------------------------------------------------------------------
+    // Apollo in-world passes (research/50-apollo-render-passes-re.md).
+    //
+    // Pass ownership:
+    //   render()/drawWorld()   holograms, markers, height-limit plane, vignette,
+    //                          height-limit HUD box
+    //   onEntityRender()       glow outline, coloured fire, rainbow sheep, TNT countdown
+    //   model pass (agent)     limb masks through isBodyPartHidden / isArmorPieceHidden
+    //   nametag hook (agent)   nametag lines through getNametagLines / getNametagVisibility
+    //
+    // Every setter replaces a whole bounded set; every getter is null-safe; every draw path
+    // restores the GL state it touches. Nothing here throws.
+    //
+    // Known approximations, all forced by the one-file/5-class contract:
+    //   - glow: an expanded-box outline (no stencil silhouette - the entity model is drawn by
+    //     the game after this hook, so a silhouette cannot be captured from here)
+    //   - coloured fire: a tinted additive billboard at the entity, not a tint of the vanilla
+    //     fire quads
+    //   - rainbow sheep / flip: a hue-cycled box and an exposed flip query; the wool tint and
+    //     the 180-degree pitch are applied by a model hook, which is not in this class
+    //   - limb masks: the mask store + per-part queries; the ModelRenderer skip is applied by
+    //     the agent's model pass
+    //   - nametags: the override map + queries; line replacement happens in the nametag hook
+    // ------------------------------------------------------------------------------------------
+
+    /**
+     * Fills the shared pass parameters used by the waypoint and Apollo world passes.
+     * Returns false when the viewport or FOV cannot produce a usable projection.
+     */
+    private static boolean beginPass(ave mc, int dw, int dh, float fov, double eyeX,
+            double eyeY, double eyeZ, float yawDeg, float pitchDeg) {
+        if (dw <= 0 || dh <= 0) {
+            return false;
+        }
+        float safeFov = (fov > 1.0f && fov < 179.0f) ? fov : 70.0f;
+        double tanHalf = Math.tan(Math.toRadians(safeFov) * 0.5);
+        if (!(tanHalf > 1.0e-4)) {
+            return false;
+        }
+        passEyeX = eyeX;
+        passEyeY = eyeY;
+        passEyeZ = eyeZ;
+        passYaw = yawDeg;
+        passPitch = pitchDeg;
+        passTanHalf = tanHalf;
+        passAspect = (double) dw / (double) dh;
+        passWidth = dw;
+        passHeight = dh;
+        passDimension = currentDimension(mc);
+        double yaw = Math.toRadians(yawDeg);
+        double pitch = Math.toRadians(pitchDeg);
+        passCosT = Math.cos(yaw);
+        passSinT = Math.sin(yaw);
+        passCosP = Math.cos(pitch);
+        passSinP = Math.sin(pitch);
+        return true;
+    }
+
+    /** True when the per-frame world pass has Apollo work to draw. */
+    private static boolean hasApolloWorldPass() {
+        return holoCount > 0 || markerCount > 0 || heightLimit != Integer.MIN_VALUE
+                || vignetteOpacity > 0.0f;
+    }
+
+    // ---- Apollo parsing helpers ------------------------------------------------------------
+
+    /** Trims one pushed text field, strips CR, and caps it; null when nothing is left. */
+    private static String cleanApolloText(String value, int max) {
+        if (value == null) {
+            return null;
+        }
+        String clean = value.replace('\r', ' ').trim();
+        if (clean.isEmpty()) {
+            return null;
+        }
+        return clean.length() > max ? clean.substring(0, max) : clean;
+    }
+
+    /** Field at {@code index} of a split row, or "" when the row is short. */
+    private static String field(String[] fields, int index) {
+        return fields != null && index >= 0 && index < fields.length ? fields[index] : "";
+    }
+
+    private static int parseInt(String value, int fallback) {
+        try {
+            return Integer.parseInt(value.trim());
+        } catch (NumberFormatException nfe) {
+            return fallback;
+        }
+    }
+
+    private static float parseFloat(String value, float fallback) {
+        try {
+            float f = Float.parseFloat(value.trim());
+            return isFinite(f) ? f : fallback;
+        } catch (NumberFormatException nfe) {
+            return fallback;
+        }
+    }
+
+    private static double parseCoord(String value) {
+        try {
+            double d = Double.parseDouble(value.trim());
+            return isFinite(d) ? d : Double.NaN;
+        } catch (NumberFormatException nfe) {
+            return Double.NaN;
+        }
+    }
+
+    private static boolean parseFlag(String value) {
+        if (value == null) {
+            return false;
+        }
+        String v = value.trim();
+        return "true".equalsIgnoreCase(v) || "1".equals(v);
+    }
+
+    private static boolean isWorldCoord(double value) {
+        return isFinite(value) && value >= -MAX_WORLD_COORD && value <= MAX_WORLD_COORD;
+    }
+
+    /** Normalises a pushed UUID / id key; null when blank. */
+    private static String keyOf(String value) {
+        String clean = cleanApolloText(value, MAX_APOLLO_KEY_CHARS);
+        return clean == null ? null : clean.toLowerCase(Locale.ROOT);
+    }
+
+    private static int indexOfKey(String[] keys, int count, String key) {
+        if (key == null) {
+            return -1;
+        }
+        for (int i = 0; i < count; i++) {
+            if (key.equals(keys[i])) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /** Lines after the first '\n' of one entry, cleaned and capped; null when none survive. */
+    private static String[] splitLines(String entry, int firstNewline, int maxLines,
+            int maxChars) {
+        if (entry == null || maxLines <= 0) {
+            return null;
+        }
+        String[] kept = new String[maxLines];
+        int count = 0;
+        int start = firstNewline < 0 ? entry.length() : firstNewline + 1;
+        while (start <= entry.length() && count < maxLines) {
+            int next = entry.indexOf('\n', start);
+            String line = entry.substring(start, next < 0 ? entry.length() : next);
+            String clean = cleanApolloText(line, maxChars);
+            if (clean != null) {
+                kept[count++] = clean;
+            }
+            if (next < 0) {
+                break;
+            }
+            start = next + 1;
+        }
+        if (count == 0) {
+            return null;
+        }
+        String[] out = new String[count];
+        System.arraycopy(kept, 0, out, 0, count);
+        return out;
+    }
+
+    // ---- Apollo setters (the agent-side contract) ------------------------------------------
+
+    /**
+     * Replaces the hologram billboard set. Wire shape, one array element per hologram:
+     * <pre>
+     *   id|x|y|z|flags\nline0\nline1...
+     * </pre>
+     * flags bit0 = show through walls, bit1 = background, bit2 = shadow. Lines are drawn at
+     * {@code y + 1 + i*0.25} with line 0 on top (the artifact draws the first line highest),
+     * scale 0.0266667, centred, optional black 0.25-alpha background.
+     * A null array clears. Capped at {@link #MAX_HOLOGRAMS} entries,
+     * {@link #MAX_HOLOGRAM_LINES} lines each, {@link #MAX_HOLOGRAM_CHARS} chars per line.
+     * Malformed entries (blank id, non-finite or out-of-world coordinates) are dropped.
+     * Never throws.
+     */
+    public static void setHolograms(String[] entries) {
+        holoCount = 0;
+        for (int i = 0; i < MAX_HOLOGRAMS; i++) {
+            holoId[i] = null;
+            holoLines[i] = null;
+        }
+        if (entries == null) {
+            return;
+        }
+        for (int n = 0; n < entries.length && holoCount < MAX_HOLOGRAMS; n++) {
+            String entry = entries[n];
+            if (entry == null) {
+                continue;
+            }
+            int nl = entry.indexOf('\n');
+            String head = nl < 0 ? entry : entry.substring(0, nl);
+            String[] f = head.split("\\|", -1);
+            if (f.length < 5) {
+                continue;
+            }
+            String id = keyOf(f[0]);
+            double x = parseCoord(f[1]);
+            double y = parseCoord(f[2]);
+            double z = parseCoord(f[3]);
+            if (id == null || !isWorldCoord(x) || !isWorldCoord(y) || !isWorldCoord(z)) {
+                continue;
+            }
+            String[] lines = splitLines(entry, nl, MAX_HOLOGRAM_LINES, MAX_HOLOGRAM_CHARS);
+            if (lines == null) {
+                continue;
+            }
+            int flags = parseInt(f[4], 0);
+            int slot = indexOfKey(holoId, holoCount, id);
+            if (slot < 0) {
+                slot = holoCount++;
+            }
+            holoId[slot] = id;
+            holoX[slot] = x;
+            holoY[slot] = y;
+            holoZ[slot] = z;
+            holoLines[slot] = lines;
+            holoThrough[slot] = (flags & 1) != 0;
+            holoBackground[slot] = (flags & 2) != 0;
+            holoShadow[slot] = (flags & 4) != 0;
+        }
+    }
+
+    /**
+     * Replaces the marker billboard set. Wire shape, one element per marker:
+     * <pre>
+     *   id|x|y|z|style|color|scale|showDistance|owner|title
+     * </pre>
+     * style 0 NORMAL, 1 DANGER, 2 INFO, 3 INTEREST; color is decimal ARGB (0 = style
+     * default); scale is clamped to [0.1, 8] (unparsable or <= 0 uses 1); showDistance is
+     * true/1; owner and title are free text. A null array clears. Capped at
+     * {@link #MAX_MARKERS} (Lunar's own list cap) and {@link #MAX_MARKER_CHARS} per text
+     * field. World scale follows Lunar: {@code (scale+0.05)*(1+hover*0.25) - distance/325},
+     * then {@code /guiScale*2}; text alpha is {@code 186 + 69*hover}. Never throws.
+     */
+    public static void setMarkers(String[] entries) {
+        markerCount = 0;
+        for (int i = 0; i < MAX_MARKERS; i++) {
+            markerId[i] = null;
+            markerTitle[i] = null;
+            markerOwner[i] = null;
+            markerHover[i] = 0.0f;
+        }
+        if (entries == null) {
+            return;
+        }
+        for (int n = 0; n < entries.length && markerCount < MAX_MARKERS; n++) {
+            String entry = entries[n];
+            if (entry == null) {
+                continue;
+            }
+            String[] f = entry.split("\\|", -1);
+            if (f.length < 6) {
+                continue;
+            }
+            String id = keyOf(f[0]);
+            double x = parseCoord(f[1]);
+            double y = parseCoord(f[2]);
+            double z = parseCoord(f[3]);
+            if (id == null || !isWorldCoord(x) || !isWorldCoord(y) || !isWorldCoord(z)) {
+                continue;
+            }
+            int style = parseInt(f[4], MARKER_STYLE_NORMAL);
+            if (style < MARKER_STYLE_NORMAL || style > MARKER_STYLE_INTEREST) {
+                style = MARKER_STYLE_NORMAL;
+            }
+            float scale = parseFloat(field(f, 6), 1.0f);
+            if (!isFinite(scale) || scale <= 0.0f) {
+                scale = 1.0f;
+            }
+            if (scale < 0.1f) {
+                scale = 0.1f;
+            } else if (scale > 8.0f) {
+                scale = 8.0f;
+            }
+            int slot = indexOfKey(markerId, markerCount, id);
+            if (slot < 0) {
+                slot = markerCount++;
+            }
+            markerId[slot] = id;
+            markerX[slot] = x;
+            markerY[slot] = y;
+            markerZ[slot] = z;
+            markerStyle[slot] = style;
+            markerColor[slot] = parseInt(f[5], 0);
+            markerScale[slot] = scale;
+            markerShowDistance[slot] = parseFlag(field(f, 7));
+            markerOwner[slot] = cleanApolloText(field(f, 8), MAX_MARKER_CHARS);
+            markerTitle[slot] = cleanApolloText(field(f, 9), MAX_MARKER_CHARS);
+            markerHover[slot] = 0.0f;
+        }
+    }
+
+    /**
+     * Replaces the nametag override map. Wire shape:
+     * <pre>
+     *   uuid|visibility\nline0\nline1...
+     * </pre>
+     * visibility is the Apollo enum value ({@link #NAMETAG_VISIBILITY_UNSPECIFIED},
+     * {@link #NAMETAG_VISIBILITY_NONE}, {@link #NAMETAG_VISIBILITY_SHOWN},
+     * {@link #NAMETAG_VISIBILITY_HIDDEN}); the lines are the replacement nametag lines
+     * (adventure JSON is resolved upstream). A null array clears. Capped at
+     * {@link #MAX_NAMETAG_ENTRIES} players and {@link #MAX_NAMETAG_LINES} lines each. The
+     * 1.8.9 nametag hook consumes {@link #getNametagLines(String)} and
+     * {@link #getNametagVisibility(String)}. Never throws.
+     */
+    public static void setNametags(String[] entries) {
+        nametagCount = 0;
+        for (int i = 0; i < MAX_NAMETAG_ENTRIES; i++) {
+            nametagUuid[i] = null;
+            nametagLines[i] = null;
+            nametagVisibility[i] = NAMETAG_VISIBILITY_UNSPECIFIED;
+        }
+        if (entries == null) {
+            return;
+        }
+        for (int n = 0; n < entries.length && nametagCount < MAX_NAMETAG_ENTRIES; n++) {
+            String entry = entries[n];
+            if (entry == null) {
+                continue;
+            }
+            int nl = entry.indexOf('\n');
+            String head = nl < 0 ? entry : entry.substring(0, nl);
+            String[] f = head.split("\\|", -1);
+            String uuid = keyOf(field(f, 0));
+            if (uuid == null) {
+                continue;
+            }
+            String[] lines = splitLines(entry, nl, MAX_NAMETAG_LINES, MAX_HOLOGRAM_CHARS);
+            int slot = indexOfKey(nametagUuid, nametagCount, uuid);
+            if (slot < 0) {
+                slot = nametagCount++;
+            }
+            nametagUuid[slot] = uuid;
+            nametagLines[slot] = lines;
+            nametagVisibility[slot] = parseInt(field(f, 1), NAMETAG_VISIBILITY_UNSPECIFIED);
+        }
+    }
+
+    /**
+     * Replaces the glow colour map. Wire shape: {@code uuid|color} per element; color is
+     * decimal ARGB and {@link Integer#MIN_VALUE} means "glow on, default colour" (the
+     * artifact's no-colour sentinel). A null array clears. Capped at
+     * {@link #MAX_GLOW_ENTRIES}. The entity hook draws an expanded-box outline for matching
+     * entities; queries: {@link #hasGlow(String)}, {@link #getGlowColor(String)}.
+     * Never throws.
+     */
+    public static void setGlowColors(String[] entries) {
+        glowCount = 0;
+        for (int i = 0; i < MAX_GLOW_ENTRIES; i++) {
+            glowUuid[i] = null;
+        }
+        if (entries == null) {
+            return;
+        }
+        for (int n = 0; n < entries.length && glowCount < MAX_GLOW_ENTRIES; n++) {
+            String entry = entries[n];
+            if (entry == null) {
+                continue;
+            }
+            String[] f = entry.split("\\|", -1);
+            String uuid = keyOf(field(f, 0));
+            if (uuid == null || f.length < 2) {
+                continue;
+            }
+            int slot = indexOfKey(glowUuid, glowCount, uuid);
+            if (slot < 0) {
+                slot = glowCount++;
+            }
+            glowUuid[slot] = uuid;
+            glowColor[slot] = parseInt(f[1], Integer.MIN_VALUE);
+        }
+    }
+
+    /**
+     * Replaces the body-part / armor hide masks. Wire shape: {@code uuid|mask} per element;
+     * mask is decimal, bits 0-5 = Apollo BodyPart 1-6 (HEAD, TORSO, LEFT_ARM, RIGHT_ARM,
+     * LEFT_LEG, RIGHT_LEG), bits 8-11 = Apollo ArmorPiece 1-4 (HELMET, CHESTPLATE, LEGGINGS,
+     * BOOTS). A null array clears. Capped at {@link #MAX_LIMB_ENTRIES}. The agent's model
+     * pass queries {@link #isBodyPartHidden(String, int)} and
+     * {@link #isArmorPieceHidden(String, int)} per part. Never throws.
+     */
+    public static void setLimbMasks(String[] entries) {
+        limbCount = 0;
+        for (int i = 0; i < MAX_LIMB_ENTRIES; i++) {
+            limbUuid[i] = null;
+        }
+        if (entries == null) {
+            return;
+        }
+        for (int n = 0; n < entries.length && limbCount < MAX_LIMB_ENTRIES; n++) {
+            String entry = entries[n];
+            if (entry == null) {
+                continue;
+            }
+            String[] f = entry.split("\\|", -1);
+            String uuid = keyOf(field(f, 0));
+            if (uuid == null || f.length < 2) {
+                continue;
+            }
+            int slot = indexOfKey(limbUuid, limbCount, uuid);
+            if (slot < 0) {
+                slot = limbCount++;
+            }
+            limbUuid[slot] = uuid;
+            limbMask[slot] = parseInt(f[1], 0);
+        }
+    }
+
+    /**
+     * Replaces the entity appearance overrides. Wire shape, one element per override:
+     * <pre>
+     *   fire|uuid|argb
+     *   sheep|uuid|
+     *   flip|uuid|
+     * </pre>
+     * fire stores the coloured-fire tint (0 becomes orange), sheep marks a rainbow sheep,
+     * flip marks the 180-degree pitch flip. A null array clears. Capped at
+     * {@link #MAX_OVERRIDE_ENTRIES}. Queries: {@link #getColoredFire(String)},
+     * {@link #isRainbowSheep(String)}, {@link #isFlipped(String)}. Never throws.
+     */
+    public static void setEntityOverrides(String[] entries) {
+        overrideCount = 0;
+        for (int i = 0; i < MAX_OVERRIDE_ENTRIES; i++) {
+            overrideUuid[i] = null;
+        }
+        if (entries == null) {
+            return;
+        }
+        for (int n = 0; n < entries.length && overrideCount < MAX_OVERRIDE_ENTRIES; n++) {
+            String entry = entries[n];
+            if (entry == null) {
+                continue;
+            }
+            String[] f = entry.split("\\|", -1);
+            String kindName = field(f, 0).trim().toLowerCase(Locale.ROOT);
+            String uuid = keyOf(field(f, 1));
+            if (uuid == null) {
+                continue;
+            }
+            int kind;
+            if ("fire".equals(kindName)) {
+                kind = ENTITY_OVERRIDE_FIRE;
+            } else if ("sheep".equals(kindName)) {
+                kind = ENTITY_OVERRIDE_RAINBOW_SHEEP;
+            } else if ("flip".equals(kindName)) {
+                kind = ENTITY_OVERRIDE_FLIP;
+            } else {
+                continue;
+            }
+            int value = 0;
+            if (kind == ENTITY_OVERRIDE_FIRE) {
+                value = parseInt(field(f, 2), 0);
+                if (value == 0) {
+                    value = 0xFFFF8800;
+                }
+            }
+            int slot = indexOfOverride(uuid, kind);
+            if (slot < 0) {
+                slot = overrideCount++;
+            }
+            overrideUuid[slot] = uuid;
+            overrideKind[slot] = kind;
+            overrideValue[slot] = value;
+        }
+    }
+
+    /**
+     * Sets the active height limit: a translucent world plane at {@code y = limit} plus a
+     * HUD box. {@code Integer.MIN_VALUE} clears; other values are clamped to [-1024, 1024].
+     * {@code displayName} is capped at 64 chars and may be null.
+     */
+    public static void setHeightLimit(int limit) {
+        setHeightLimit(limit, null);
+    }
+
+    /** {@link #setHeightLimit(int)} with a display name shown in the HUD box. */
+    public static void setHeightLimit(int limit, String displayName) {
+        if (limit == Integer.MIN_VALUE) {
+            heightLimit = Integer.MIN_VALUE;
+            heightLimitName = null;
+            return;
+        }
+        int clamped = limit;
+        if (clamped < -1024) {
+            clamped = -1024;
+        } else if (clamped > 1024) {
+            clamped = 1024;
+        }
+        heightLimit = clamped;
+        heightLimitName = cleanApolloText(displayName, MAX_APOLLO_KEY_CHARS);
+    }
+
+    /** Removes the height-limit plane and HUD box. */
+    public static void clearHeightLimit() {
+        heightLimit = Integer.MIN_VALUE;
+        heightLimitName = null;
+    }
+
+    /**
+     * Replaces the TNT fuse countdowns. Wire shape: {@code uuid|ticks} per element; ticks
+     * are clamped to 0..{@link #TNT_MAX_TICKS}. A null array clears. Capped at
+     * {@link #MAX_TNT_ENTRIES}. The entity hook draws the integer above the entity, colour
+     * lerped green to red as the fuse burns down; {@link #getTntCountdown(String)} returns
+     * -1 when absent. Never throws.
+     */
+    public static void setTntCountdown(String[] entries) {
+        tntCount = 0;
+        for (int i = 0; i < MAX_TNT_ENTRIES; i++) {
+            tntUuid[i] = null;
+        }
+        if (entries == null) {
+            return;
+        }
+        for (int n = 0; n < entries.length && tntCount < MAX_TNT_ENTRIES; n++) {
+            String entry = entries[n];
+            if (entry == null) {
+                continue;
+            }
+            String[] f = entry.split("\\|", -1);
+            String uuid = keyOf(field(f, 0));
+            if (uuid == null || f.length < 2) {
+                continue;
+            }
+            int ticks = parseInt(f[1], 0);
+            if (ticks < 0) {
+                ticks = 0;
+            } else if (ticks > TNT_MAX_TICKS) {
+                ticks = TNT_MAX_TICKS;
+            }
+            int slot = indexOfKey(tntUuid, tntCount, uuid);
+            if (slot < 0) {
+                slot = tntCount++;
+            }
+            tntUuid[slot] = uuid;
+            tntTicks[slot] = ticks;
+        }
+    }
+
+    /**
+     * Sets the fullscreen vignette overlay. {@code opacity} is clamped to 0..1 (NaN, 0 or
+     * negative clears); {@code color} is decimal ARGB. The Apollo message's
+     * resource_location is not carried: the 1.8.9 overlay is a solid tinted edge gradient
+     * (four strips), drawn after the world in the 2D sub-pass.
+     */
+    public static void setVignette(float opacity, int color) {
+        if (!(opacity > 0.0f)) {
+            vignetteOpacity = 0.0f;
+            return;
+        }
+        vignetteOpacity = opacity > 1.0f ? 1.0f : opacity;
+        vignetteColor = color;
+    }
+
+    // ---- Apollo queries (consumed by the agent's model / nametag hooks) ---------------------
+
+    public static int getHologramCount() {
+        return holoCount;
+    }
+
+    public static int getMarkerCount() {
+        return markerCount;
+    }
+
+    /** Replacement nametag lines for a player UUID, or null. Do not mutate the result. */
+    public static String[] getNametagLines(String uuid) {
+        int slot = indexOfKey(nametagUuid, nametagCount, keyOf(uuid));
+        return slot < 0 ? null : nametagLines[slot];
+    }
+
+    /** Apollo nametag visibility for a player UUID (0 when absent). */
+    public static int getNametagVisibility(String uuid) {
+        int slot = indexOfKey(nametagUuid, nametagCount, keyOf(uuid));
+        return slot < 0 ? NAMETAG_VISIBILITY_UNSPECIFIED : nametagVisibility[slot];
+    }
+
+    public static boolean hasGlow(String uuid) {
+        return indexOfKey(glowUuid, glowCount, keyOf(uuid)) >= 0;
+    }
+
+    /** Stored glow ARGB, {@link Integer#MIN_VALUE} for default glow, 0 when absent. */
+    public static int getGlowColor(String uuid) {
+        int slot = indexOfKey(glowUuid, glowCount, keyOf(uuid));
+        return slot < 0 ? 0 : glowColor[slot];
+    }
+
+    public static int getLimbMask(String uuid) {
+        int slot = indexOfKey(limbUuid, limbCount, keyOf(uuid));
+        return slot < 0 ? 0 : limbMask[slot];
+    }
+
+    /** True when the Apollo BodyPart (1..6) is hidden for this player. */
+    public static boolean isBodyPartHidden(String uuid, int bodyPart) {
+        if (bodyPart < 1 || bodyPart > 6) {
+            return false;
+        }
+        return (getLimbMask(uuid) & (1 << (bodyPart - 1))) != 0;
+    }
+
+    /** True when the Apollo ArmorPiece (1..4) is hidden for this player. */
+    public static boolean isArmorPieceHidden(String uuid, int armorPiece) {
+        if (armorPiece < 1 || armorPiece > 4) {
+            return false;
+        }
+        return (getLimbMask(uuid) & (1 << (7 + armorPiece))) != 0;
+    }
+
+    /** Coloured-fire ARGB for a UUID, 0 when not overridden. */
+    public static int getColoredFire(String uuid) {
+        int slot = indexOfOverride(keyOf(uuid), ENTITY_OVERRIDE_FIRE);
+        return slot < 0 ? 0 : overrideValue[slot];
+    }
+
+    public static boolean hasColoredFire(String uuid) {
+        return indexOfOverride(keyOf(uuid), ENTITY_OVERRIDE_FIRE) >= 0;
+    }
+
+    public static boolean isRainbowSheep(String uuid) {
+        return indexOfOverride(keyOf(uuid), ENTITY_OVERRIDE_RAINBOW_SHEEP) >= 0;
+    }
+
+    public static boolean isFlipped(String uuid) {
+        return indexOfOverride(keyOf(uuid), ENTITY_OVERRIDE_FLIP) >= 0;
+    }
+
+    /** Remaining TNT fuse ticks for an entity UUID, or -1 when absent. */
+    public static int getTntCountdown(String uuid) {
+        int slot = indexOfKey(tntUuid, tntCount, keyOf(uuid));
+        return slot < 0 ? -1 : tntTicks[slot];
+    }
+
+    /** Active height limit, {@link Integer#MIN_VALUE} when none. */
+    public static int getHeightLimit() {
+        return heightLimit;
+    }
+
+    public static String getHeightLimitName() {
+        return heightLimitName;
+    }
+
+    private static int indexOfOverride(String uuid, int kind) {
+        if (uuid == null) {
+            return -1;
+        }
+        for (int i = 0; i < overrideCount; i++) {
+            if (overrideKind[i] == kind && uuid.equals(overrideUuid[i])) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    // ---- Apollo world pass ----------------------------------------------------------------
+
+    /**
+     * Apollo world-space pass plus its 2D sub-pass. Called from drawWorld() inside the
+     * camera transform; owns and restores every state it changes.
+     */
+    private static void renderApollo(ave mc, int dw, int dh, float fov, double eyeX,
+            double eyeY, double eyeZ, float yawDeg, float pitchDeg) {
+        if (mc == null || mc.k == null) {
+            return;
+        }
+        if (!beginPass(mc, dw, dh, fov, eyeX, eyeY, eyeZ, yawDeg, pitchDeg)) {
+            return;
+        }
+        if (holoCount > 0 || markerCount > 0 || heightLimit != Integer.MIN_VALUE) {
+            GL11.glPushAttrib(GL11.GL_ALL_ATTRIB_BITS);
+            GL11.glMatrixMode(GL11.GL_MODELVIEW);
+            GL11.glPushMatrix();
+            try {
+                drawHolograms(mc);
+                drawMarkers(mc);
+                drawHeightLimitPlane();
+            } finally {
+                GL11.glMatrixMode(GL11.GL_MODELVIEW);
+                GL11.glPopMatrix();
+                GL11.glPopAttrib();
+            }
+        }
+        drawApolloHud(mc, dw, dh);
+    }
+
+    /**
+     * Camera-facing billboard, the same rotation vanilla applies to nametags:
+     * {@code rotate(-playerViewY, Y)} then {@code rotate(playerViewX, X)}. Call with the pass
+     * camera yaw/pitch (world pass) or the active render-info angles (entity hook), with the
+     * modelview already translated to the anchor.
+     */
+    private static void applyBillboard(float yawDeg, float pitchDeg) {
+        GL11.glRotatef(-yawDeg, 0.0f, 1.0f, 0.0f);
+        GL11.glRotatef(pitchDeg, 1.0f, 0.0f, 0.0f);
+    }
+
+    private static void drawHolograms(ave mc) {
+        if (holoCount == 0) {
+            return;
+        }
+        GL11.glDisable(GL11.GL_LIGHTING);
+        GL11.glDisable(GL11.GL_FOG);
+        GL11.glDisable(GL11.GL_ALPHA_TEST);
+        GL11.glDisable(GL11.GL_CULL_FACE);
+        GL11.glEnable(GL11.GL_BLEND);
+        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+        GL11.glDepthMask(false);
+        for (int i = 0; i < holoCount; i++) {
+            String[] lines = holoLines[i];
+            if (lines == null || lines.length == 0) {
+                continue;
+            }
+            double dx = holoX[i] - passEyeX;
+            double dy = holoY[i] - passEyeY;
+            double dz = holoZ[i] - passEyeZ;
+            if (!(dx * dx + dy * dy + dz * dz <= APOLLO_MAX_DISTANCE_SQ)) {
+                continue;
+            }
+            if (holoThrough[i]) {
+                GL11.glDisable(GL11.GL_DEPTH_TEST);
+            } else {
+                GL11.glEnable(GL11.GL_DEPTH_TEST);
+            }
+            int lineTotal = lines.length;
+            for (int li = 0; li < lineTotal; li++) {
+                String line = lines[li];
+                if (line == null || line.isEmpty()) {
+                    continue;
+                }
+                // Line 0 is the top line: line li sits (n-1-li) pitches above the anchor.
+                double lineY = holoY[i] + 1.0 + (lineTotal - 1 - li) * HOLOGRAM_LINE_PITCH;
+                GL11.glPushMatrix();
+                try {
+                    GL11.glTranslated(holoX[i] - passEyeX, lineY - passEyeY, holoZ[i] - passEyeZ);
+                    applyBillboard(passYaw, passPitch);
+                    GL11.glScalef(-HOLOGRAM_TEXT_SCALE, -HOLOGRAM_TEXT_SCALE, HOLOGRAM_TEXT_SCALE);
+                    int width = mc.k.a(line);
+                    if (holoBackground[i]) {
+                        drawTextBackground(width / 2);
+                    }
+                    GL11.glEnable(GL11.GL_TEXTURE_2D);
+                    GL11.glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+                    mc.k.a(line, -width / 2.0f, 0.0f, 0xFFFFFFFF, holoShadow[i]);
+                } finally {
+                    GL11.glPopMatrix();
+                }
+            }
+        }
+        GL11.glEnable(GL11.GL_DEPTH_TEST);
+    }
+
+    /** Black 0.25-alpha backing quad: x in [-w-1, w+1], y in [-1, 8], z = 0.05. */
+    private static void drawTextBackground(int halfWidth) {
+        GL11.glDisable(GL11.GL_TEXTURE_2D);
+        GL11.glColor4f(0.0f, 0.0f, 0.0f, 0.25f);
+        GL11.glBegin(GL11.GL_QUADS);
+        GL11.glVertex3f(-halfWidth - 1, -1.0f, 0.05f);
+        GL11.glVertex3f(-halfWidth - 1, 8.0f, 0.05f);
+        GL11.glVertex3f(halfWidth + 1, 8.0f, 0.05f);
+        GL11.glVertex3f(halfWidth + 1, -1.0f, 0.05f);
+        GL11.glEnd();
+        GL11.glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+    }
+
+    private static void drawMarkers(ave mc) {
+        if (markerCount == 0) {
+            return;
+        }
+        int guiScale = guiScaleOf(mc);
+        for (int i = 0; i < markerCount; i++) {
+            float target = markerHoverTarget(i);
+            markerHover[i] += (target - markerHover[i]) * 0.25f;
+            if (markerHover[i] < 0.0f) {
+                markerHover[i] = 0.0f;
+            } else if (markerHover[i] > 1.0f) {
+                markerHover[i] = 1.0f;
+            }
+            double dx = markerX[i] - passEyeX;
+            double dy = markerY[i] - passEyeY;
+            double dz = markerZ[i] - passEyeZ;
+            sortKey[i] = dx * dx + dy * dy + dz * dz;
+            sortId[i] = i;
+        }
+        sortFarFirst(markerCount);
+        GL11.glDisable(GL11.GL_LIGHTING);
+        GL11.glDisable(GL11.GL_FOG);
+        GL11.glDisable(GL11.GL_ALPHA_TEST);
+        GL11.glDisable(GL11.GL_CULL_FACE);
+        GL11.glEnable(GL11.GL_BLEND);
+        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+        GL11.glEnable(GL11.GL_DEPTH_TEST);
+        GL11.glDepthMask(false);
+        for (int s = 0; s < markerCount; s++) {
+            int i = sortId[s];
+            if (!markerInRange(i)) {
+                continue;
+            }
+            drawMarker(mc, i, guiScale);
+        }
+    }
+
+    /** Hover 0..1 target for one marker: mouse within 10 display px of its projected point. */
+    private static float markerHoverTarget(int i) {
+        int mouseX;
+        int mouseY;
+        try {
+            mouseX = Mouse.getX();
+            mouseY = Mouse.getY();
+        } catch (Throwable t) {
+            return 0.0f;
+        }
+        if (!projectPoint(markerX[i], markerY[i], markerZ[i], passEyeX, passEyeY, passEyeZ,
+                passYaw, passPitch, passTanHalf, passAspect, passWidth, passHeight, projectOut)) {
+            return 0.0f;
+        }
+        double dx = projectOut[0] - mouseX;
+        double dy = projectOut[1] - (passHeight - mouseY);
+        return dx * dx + dy * dy <= 100.0 ? 1.0f : 0.0f;
+    }
+
+    /** Chunk-based cull from research/50 section 3: Chebyshev XZ, plain Y, render distance. */
+    private static boolean markerInRange(int i) {
+        int mcx = (int) Math.floor(markerX[i] / 16.0);
+        int mcy = (int) Math.floor(markerY[i] / 16.0);
+        int mcz = (int) Math.floor(markerZ[i] / 16.0);
+        int pcx = (int) Math.floor(passEyeX / 16.0);
+        int pcy = (int) Math.floor(passEyeY / 16.0);
+        int pcz = (int) Math.floor(passEyeZ / 16.0);
+        int dx = Math.abs(mcx - pcx);
+        int dy = Math.abs(mcy - pcy);
+        int dz = Math.abs(mcz - pcz);
+        return Math.max(dx, dz) <= MARKER_CULL_CHUNKS && dy <= MARKER_CULL_CHUNKS;
+    }
+
+    private static void drawMarker(ave mc, int i, int guiScale) {
+        double dx = markerX[i] - passEyeX;
+        double dy = markerY[i] - passEyeY;
+        double dz = markerZ[i] - passEyeZ;
+        double distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        if (!(distance <= APOLLO_MAX_DISTANCE)) {
+            return;
+        }
+        float hover = markerHover[i];
+        float s = (markerScale[i] + 0.05f) * (1.0f + hover * 0.25f);
+        s -= (float) distance / MARKER_DISTANCE_FALLOFF;
+        s /= guiScale;
+        s *= 2.0f;
+        if (!(s > 0.01f) || s > 64.0f) {
+            return;
+        }
+        int color = markerColor[i];
+        if (color == 0) {
+            color = defaultMarkerColor(markerStyle[i]);
+        }
+        int textAlpha = 186 + (int) (69.0f * hover);
+        if (textAlpha > 255) {
+            textAlpha = 255;
+        }
+        int textColor = (textAlpha << 24) | 0xFFFFFF;
+        GL11.glPushMatrix();
+        try {
+            GL11.glTranslated(dx, dy, dz);
+            applyBillboard(passYaw, passPitch);
+            float f = HOLOGRAM_TEXT_SCALE * s;
+            // Same (-x, -y, +z) scale as the holograms: the billboard leaves the plane facing
+            // away, so the X flip makes the back-view glyphs readable and the Y flip turns
+            // the font's y-down space upright.
+            GL11.glScalef(-f, -f, f);
+            drawMarkerFlag(mc, markerStyle[i], color, hover);
+            GL11.glEnable(GL11.GL_TEXTURE_2D);
+            GL11.glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+            float lineY = 8.0f;
+            String title = markerTitle[i];
+            if (title != null) {
+                int w = mc.k.a(title);
+                mc.k.a(title, -w / 2.0f, lineY, textColor, true);
+                lineY += 10.0f;
+            }
+            if (markerShowDistance[i]) {
+                suffixScratch.setLength(0);
+                suffixScratch.append((int) Math.floor(distance)).append('m');
+                String distanceLine = suffixScratch.toString();
+                int w = mc.k.a(distanceLine);
+                mc.k.a(distanceLine, -w / 2.0f, lineY, textColor, true);
+                lineY += 10.0f;
+            }
+            String owner = markerOwner[i];
+            if (owner != null) {
+                int w = mc.k.a(owner);
+                mc.k.a(owner, -w / 2.0f, lineY, textColor, true);
+            }
+        } finally {
+            GL11.glPopMatrix();
+        }
+    }
+
+    /**
+     * One marker flag in local text space (x right, y down like the font): a diamond for
+     * NORMAL, a sqrt(3)-geometry triangle for DANGER, a 1.25x diamond for INFO, a diamond
+     * for INTEREST, with the "!" / "?" glyph inside.
+     */
+    private static void drawMarkerFlag(ave mc, int style, int color, float hover) {
+        GL11.glDisable(GL11.GL_TEXTURE_2D);
+        float alpha = colorA(color);
+        alpha += (1.0f - alpha) * hover;
+        GL11.glColor4f(colorR(color), colorG(color), colorB(color), alpha);
+        if (style == MARKER_STYLE_DANGER) {
+            GL11.glBegin(GL11.GL_TRIANGLES);
+            GL11.glVertex2f(0.0f, -MARKER_TRIANGLE_RADIUS);
+            GL11.glVertex2f(MARKER_TRIANGLE_RADIUS * 0.8660254f, MARKER_TRIANGLE_RADIUS * 0.5f);
+            GL11.glVertex2f(-MARKER_TRIANGLE_RADIUS * 0.8660254f, MARKER_TRIANGLE_RADIUS * 0.5f);
+            GL11.glEnd();
+        } else if (style == MARKER_STYLE_INFO) {
+            drawDiamond(6.25f);
+        } else {
+            drawDiamond(5.0f);
+        }
+        String glyph = style == MARKER_STYLE_INTEREST ? "?"
+                : (style == MARKER_STYLE_DANGER || style == MARKER_STYLE_INFO ? "!" : null);
+        if (glyph != null) {
+            GL11.glEnable(GL11.GL_TEXTURE_2D);
+            GL11.glColor4f(0.0f, 0.0f, 0.0f, 1.0f);
+            int w = mc.k.a(glyph);
+            mc.k.a(glyph, -w / 2.0f, -3.0f, 0xFF000000, false);
+        }
+        GL11.glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+    }
+
+    private static void drawDiamond(float radius) {
+        GL11.glBegin(GL11.GL_QUADS);
+        GL11.glVertex2f(0.0f, -radius);
+        GL11.glVertex2f(radius, 0.0f);
+        GL11.glVertex2f(0.0f, radius);
+        GL11.glVertex2f(-radius, 0.0f);
+        GL11.glEnd();
+    }
+
+    private static int defaultMarkerColor(int style) {
+        switch (style) {
+            case MARKER_STYLE_DANGER:
+                return 0xFFFF4D4D;
+            case MARKER_STYLE_INFO:
+                return 0xFF4D9EFF;
+            case MARKER_STYLE_INTEREST:
+                return 0xFFFFD24D;
+            case MARKER_STYLE_NORMAL:
+            default:
+                return 0xFFFFFFFF;
+        }
+    }
+
+    /** GUI scale factor from ScaledResolution (1 when unreadable), cached per display size. */
+    private static int guiScaleOf(ave mc) {
+        if (mc.d == cachedGuiScaleWidth && mc.e == cachedGuiScaleHeight) {
+            return cachedGuiScale;
+        }
+        int scale = 1;
+        try {
+            avr scaled = new avr(mc);
+            int value = scaled.e();
+            if (value > 0) {
+                scale = value;
+            }
+        } catch (Throwable ignored) {
+        }
+        cachedGuiScale = scale;
+        cachedGuiScaleWidth = mc.d;
+        cachedGuiScaleHeight = mc.e;
+        return scale;
+    }
+
+    /** Flat tinted plane at the height limit, centred under the camera (bounded 64x64). */
+    private static void drawHeightLimitPlane() {
+        if (heightLimit == Integer.MIN_VALUE) {
+            return;
+        }
+        double y = heightLimit;
+        double radius = 32.0;
+        double cx = passEyeX;
+        double cz = passEyeZ;
+        GL11.glDisable(GL11.GL_TEXTURE_2D);
+        GL11.glDisable(GL11.GL_CULL_FACE);
+        GL11.glDisable(GL11.GL_LIGHTING);
+        GL11.glEnable(GL11.GL_BLEND);
+        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+        GL11.glEnable(GL11.GL_DEPTH_TEST);
+        GL11.glDepthMask(false);
+        GL11.glColor4f(1.0f, 0.25f, 0.25f, 0.10f);
+        GL11.glBegin(GL11.GL_QUADS);
+        GL11.glVertex3d(cx - radius, y, cz - radius);
+        GL11.glVertex3d(cx + radius, y, cz - radius);
+        GL11.glVertex3d(cx + radius, y, cz + radius);
+        GL11.glVertex3d(cx - radius, y, cz + radius);
+        GL11.glEnd();
+        GL11.glLineWidth(1.5f);
+        GL11.glColor4f(1.0f, 0.25f, 0.25f, 0.6f);
+        GL11.glBegin(GL11.GL_LINES);
+        for (int g = -2; g <= 2; g++) {
+            double gx = cx + g * 16.0;
+            double gz = cz + g * 16.0;
+            GL11.glVertex3d(gx, y, cz - radius);
+            GL11.glVertex3d(gx, y, cz + radius);
+            GL11.glVertex3d(cx - radius, y, gz);
+            GL11.glVertex3d(cx + radius, y, gz);
+        }
+        GL11.glEnd();
+        GL11.glLineWidth(1.0f);
+    }
+
+    // ---- Apollo 2D sub-pass ---------------------------------------------------------------
+
+    /** Vignette overlay and height-limit HUD box in an isolated ortho pass. */
+    private static void drawApolloHud(ave mc, int dw, int dh) {
+        boolean vignette = vignetteOpacity > 0.0f;
+        boolean limit = heightLimit != Integer.MIN_VALUE;
+        if (!vignette && !limit) {
+            return;
+        }
+        GL11.glPushAttrib(GL11.GL_ALL_ATTRIB_BITS);
+        GL11.glMatrixMode(GL11.GL_PROJECTION);
+        GL11.glPushMatrix();
+        GL11.glLoadIdentity();
+        GL11.glOrtho(0.0, dw, dh, 0.0, 1000.0, 3000.0);
+        GL11.glMatrixMode(GL11.GL_MODELVIEW);
+        GL11.glPushMatrix();
+        GL11.glLoadIdentity();
+        GL11.glTranslatef(0.0f, 0.0f, -2000.0f);
+        try {
+            if (vignette) {
+                drawVignette(dw, dh);
+            }
+            if (limit) {
+                drawHeightLimitHud(mc);
+            }
+        } finally {
+            GL11.glMatrixMode(GL11.GL_PROJECTION);
+            GL11.glPopMatrix();
+            GL11.glMatrixMode(GL11.GL_MODELVIEW);
+            GL11.glPopMatrix();
+            GL11.glPopAttrib();
+        }
+    }
+
+    /** Four edge gradient strips at the vignette opacity (no texture on this path). */
+    private static void drawVignette(int dw, int dh) {
+        float a = vignetteOpacity;
+        float r = colorR(vignetteColor);
+        float g = colorG(vignetteColor);
+        float b = colorB(vignetteColor);
+        int inset = Math.max(1, Math.min(dw, dh) / 6);
+        GL11.glDisable(GL11.GL_TEXTURE_2D);
+        GL11.glEnable(GL11.GL_BLEND);
+        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+        GL11.glDisable(GL11.GL_DEPTH_TEST);
+        GL11.glShadeModel(GL11.GL_SMOOTH);
+        GL11.glBegin(GL11.GL_QUADS);
+        // Top and bottom.
+        GL11.glColor4f(r, g, b, a);
+        GL11.glVertex2i(0, 0);
+        GL11.glVertex2i(dw, 0);
+        GL11.glColor4f(r, g, b, 0.0f);
+        GL11.glVertex2i(dw, inset);
+        GL11.glVertex2i(0, inset);
+        GL11.glColor4f(r, g, b, 0.0f);
+        GL11.glVertex2i(0, dh - inset);
+        GL11.glVertex2i(dw, dh - inset);
+        GL11.glColor4f(r, g, b, a);
+        GL11.glVertex2i(dw, dh);
+        GL11.glVertex2i(0, dh);
+        // Left and right.
+        GL11.glColor4f(r, g, b, a);
+        GL11.glVertex2i(0, 0);
+        GL11.glVertex2i(0, dh);
+        GL11.glColor4f(r, g, b, 0.0f);
+        GL11.glVertex2i(inset, dh);
+        GL11.glVertex2i(inset, 0);
+        GL11.glColor4f(r, g, b, 0.0f);
+        GL11.glVertex2i(dw - inset, 0);
+        GL11.glVertex2i(dw - inset, dh);
+        GL11.glColor4f(r, g, b, a);
+        GL11.glVertex2i(dw, dh);
+        GL11.glVertex2i(dw, 0);
+        GL11.glEnd();
+        GL11.glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+        GL11.glShadeModel(GL11.GL_FLAT);
+    }
+
+    private static void drawHeightLimitHud(ave mc) {
+        textScratch.setLength(0);
+        textScratch.append("Height Limit: ").append(heightLimit);
+        if (heightLimitName != null && !heightLimitName.isEmpty()) {
+            textScratch.append(" - ").append(heightLimitName);
+        }
+        String label = textScratch.toString();
+        int w = mc.k.a(label);
+        int h = mc.k.a + 4;
+        int x = 4;
+        int y = 4;
+        GL11.glDisable(GL11.GL_TEXTURE_2D);
+        GL11.glEnable(GL11.GL_BLEND);
+        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+        GL11.glDisable(GL11.GL_DEPTH_TEST);
+        GL11.glColor4f(0.0f, 0.0f, 0.0f, 0.55f);
+        GL11.glBegin(GL11.GL_QUADS);
+        GL11.glVertex2i(x, y);
+        GL11.glVertex2i(x, y + h);
+        GL11.glVertex2i(x + w + 6, y + h);
+        GL11.glVertex2i(x + w + 6, y);
+        GL11.glEnd();
+        GL11.glEnable(GL11.GL_TEXTURE_2D);
+        GL11.glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+        mc.k.a(label, x + 3.0f, y + 2.0f, 0xFFFF6666, true);
+    }
+
+    // ---- Apollo per-entity overlays (entity hook) -------------------------------------------
+
+    /** True when any Apollo entity-keyed store has an entry for this UUID. */
+    private static boolean hasApolloEntityData(String uuid) {
+        return (glowCount > 0 && hasGlow(uuid))
+                || (tntCount > 0 && getTntCountdown(uuid) >= 0)
+                || (overrideCount > 0 && (hasColoredFire(uuid) || isRainbowSheep(uuid)
+                        || isFlipped(uuid)));
+    }
+
+    /**
+     * One entity's Apollo overlays, called from {@link #onEntityRender} with the game's world
+     * matrix active and the entity's camera-relative position.
+     */
+    private static void drawApolloEntityOverlay(String uuid, double x, double y, double z) {
+        GL11.glDisable(GL11.GL_LIGHTING);
+        GL11.glDisable(GL11.GL_CULL_FACE);
+        GL11.glEnable(GL11.GL_BLEND);
+        GL11.glDepthMask(false);
+        if (hasGlow(uuid)) {
+            int color = getGlowColor(uuid);
+            if (color == Integer.MIN_VALUE) {
+                color = 0xFFFFFFFF;
+            }
+            drawGlowBox(x, y, z, color);
+        }
+        if (hasColoredFire(uuid)) {
+            drawColoredFire(getColoredFire(uuid), x, y, z);
+        }
+        if (isRainbowSheep(uuid)) {
+            drawRainbowBox(uuid, x, y, z);
+        }
+        drawTntCountdown(uuid, x, y, z);
+        GL11.glDepthMask(true);
+    }
+
+    /**
+     * Expanded-box glow outline. The artifact's stencil silhouette cannot be built from this
+     * hook (the model draws after it), so this is the documented fallback: an inflated box
+     * in the glow colour with additive blending.
+     */
+    private static void drawGlowBox(double x, double y, double z, int color) {
+        GL11.glDisable(GL11.GL_TEXTURE_2D);
+        GL11.glEnable(GL11.GL_DEPTH_TEST);
+        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE);
+        GL11.glLineWidth(2.0f);
+        drawBoxEdges(x - 0.38, y - 0.05, z - 0.38, x + 0.38, y + 1.85, z + 0.38, color);
+        GL11.glLineWidth(1.0f);
+    }
+
+    /** Additive tinted flame billboard (two crossed tapered quads) at the entity's feet. */
+    private static void drawColoredFire(int color, double x, double y, double z) {
+        float r = colorR(color);
+        float g = colorG(color);
+        float b = colorB(color);
+        GL11.glDisable(GL11.GL_TEXTURE_2D);
+        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE);
+        GL11.glBegin(GL11.GL_QUADS);
+        for (int plane = 0; plane < 2; plane++) {
+            double ax = plane == 0 ? 0.35 : 0.0;
+            double az = plane == 0 ? 0.0 : 0.35;
+            GL11.glColor4f(r, g, b, 0.55f);
+            GL11.glVertex3d(x - ax, y, z - az);
+            GL11.glVertex3d(x + ax, y, z + az);
+            GL11.glColor4f(r, g, b, 0.0f);
+            GL11.glVertex3d(x + ax * 0.25, y + 1.1, z + az * 0.25);
+            GL11.glVertex3d(x - ax * 0.25, y + 1.1, z - az * 0.25);
+        }
+        GL11.glEnd();
+        GL11.glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+    }
+
+    /** Hue-cycling box around a rainbow sheep (the wool tint itself is a model-hook job). */
+    private static void drawRainbowBox(String uuid, double x, double y, double z) {
+        int hue = (int) (((System.currentTimeMillis() / 8L) + (uuid.hashCode() & 0xFF)) % 360L);
+        int color = 0xFF000000 | hsvToRgb(hue, 1.0f, 1.0f);
+        GL11.glDisable(GL11.GL_TEXTURE_2D);
+        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+        GL11.glLineWidth(2.0f);
+        drawBoxEdges(x - 0.5, y, z - 0.5, x + 0.5, y + 1.4, z + 0.5, color);
+        GL11.glLineWidth(1.0f);
+    }
+
+    /** Integer fuse count above the entity, billboarded, colour green -> red as it burns. */
+    private static void drawTntCountdown(String uuid, double x, double y, double z) {
+        int ticks = getTntCountdown(uuid);
+        if (ticks < 0) {
+            return;
+        }
+        ave mc = ave.A();
+        if (mc == null || mc.k == null) {
+            return;
+        }
+        String text = Integer.toString(ticks);
+        float t = ticks / (float) TNT_MAX_TICKS;
+        int red = (int) ((1.0f - t) * 255.0f);
+        int green = (int) (t * 255.0f);
+        int color = 0xFF000000 | (red << 16) | (green << 8);
+        float yaw = activeRenderYaw(0.0f);
+        float pitch = activeRenderPitch(0.0f);
+        GL11.glPushMatrix();
+        try {
+            GL11.glTranslated(x, y + 1.5, z);
+            applyBillboard(yaw, pitch);
+            float f = HOLOGRAM_TEXT_SCALE * 2.0f * TNT_TEXT_SCALE;
+            GL11.glScalef(-f, -f, f);
+            GL11.glEnable(GL11.GL_TEXTURE_2D);
+            GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+            GL11.glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+            int w = mc.k.a(text);
+            mc.k.a(text, -w / 2.0f, 0.0f, color, true);
+        } finally {
+            GL11.glPopMatrix();
+        }
+    }
+
+    /** HSV (hue degrees, saturation/value 0..1) to 0x00RRGGBB; no allocation. */
+    private static int hsvToRgb(float hue, float saturation, float value) {
+        float h = (((hue % 360.0f) + 360.0f) % 360.0f) / 60.0f;
+        int sector = ((int) Math.floor(h)) % 6;
+        float frac = h - (float) Math.floor(h);
+        float p = value * (1.0f - saturation);
+        float q = value * (1.0f - saturation * frac);
+        float t = value * (1.0f - saturation * (1.0f - frac));
+        float r;
+        float g;
+        float b;
+        switch (sector) {
+            case 0:
+                r = value;
+                g = t;
+                b = p;
+                break;
+            case 1:
+                r = q;
+                g = value;
+                b = p;
+                break;
+            case 2:
+                r = p;
+                g = value;
+                b = t;
+                break;
+            case 3:
+                r = p;
+                g = q;
+                b = value;
+                break;
+            case 4:
+                r = t;
+                g = p;
+                b = value;
+                break;
+            default:
+                r = value;
+                g = p;
+                b = q;
+                break;
+        }
+        int ri = (int) (r * 255.0f);
+        int gi = (int) (g * 255.0f);
+        int bi = (int) (b * 255.0f);
+        return (ri << 16) | (gi << 8) | bi;
     }
 
     private static float colorR(int argb) {

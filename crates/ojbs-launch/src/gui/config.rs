@@ -111,6 +111,72 @@ impl Default for WindowConfig {
     }
 }
 
+/// Low-latency launch profile persisted with the other settings (Settings tab toggle).
+/// Mirrors [`crate::launch::LowLatencySettings`]; the launch code owns the semantics and
+/// this type only owns the JSON shape and its clamping.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct LowLatencyConfig {
+    pub enabled: bool,
+    /// 0 = automatic (refresh rate minus headroom).
+    pub fps_cap: u32,
+    pub vsync: bool,
+    pub pre_rendered_frames: u32,
+    pub exclusive_fullscreen: bool,
+    pub timer_resolution: bool,
+    pub gc_preset: bool,
+    pub raw_input: bool,
+}
+
+impl Default for LowLatencyConfig {
+    fn default() -> Self {
+        Self::from(&crate::launch::LowLatencySettings::default())
+    }
+}
+
+impl From<&crate::launch::LowLatencySettings> for LowLatencyConfig {
+    fn from(settings: &crate::launch::LowLatencySettings) -> Self {
+        Self {
+            enabled: settings.enabled,
+            fps_cap: settings.fps_cap,
+            vsync: settings.vsync,
+            pre_rendered_frames: settings.pre_rendered_frames,
+            exclusive_fullscreen: settings.exclusive_fullscreen,
+            timer_resolution: settings.timer_resolution,
+            gc_preset: settings.gc_preset,
+            raw_input: settings.raw_input,
+        }
+    }
+}
+
+impl From<&LowLatencyConfig> for crate::launch::LowLatencySettings {
+    fn from(config: &LowLatencyConfig) -> Self {
+        Self {
+            enabled: config.enabled,
+            fps_cap: config.fps_cap,
+            vsync: config.vsync,
+            pre_rendered_frames: config.pre_rendered_frames,
+            exclusive_fullscreen: config.exclusive_fullscreen,
+            timer_resolution: config.timer_resolution,
+            gc_preset: config.gc_preset,
+            raw_input: config.raw_input,
+        }
+    }
+}
+
+impl LowLatencyConfig {
+    /// Clamp the cap and the pre-render guidance into supported ranges.
+    pub fn sanitize(&mut self) {
+        self.fps_cap = self.fps_cap.min(crate::launch::FPS_CAP_MAX);
+        self.pre_rendered_frames = self.pre_rendered_frames.clamp(1, 8);
+    }
+
+    /// One-line state for the Settings caption (`refresh_hz` comes from the monitor).
+    pub fn summary(&self, refresh_hz: u32) -> String {
+        crate::launch::LowLatencySettings::from(self).summary(refresh_hz)
+    }
+}
+
 /// Full GUI configuration document. Unknown keys are rejected on purpose? No: serde ignores
 /// unknown keys by default, so a newer launcher's file still loads on an older build.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -139,6 +205,8 @@ pub struct GuiConfig {
     pub update_channel: String,
     pub mirror_to_lunar: bool,
     pub window: WindowConfig,
+    /// Low-latency launch profile (Settings tab): mode plus its sub-options.
+    pub low_latency: LowLatencyConfig,
     /// Local update manifest (`update --check <manifest.json>` reads the same file).
     pub update_manifest_path: String,
     /// Staged release folder `apply_update` copies verified files from.
@@ -168,6 +236,7 @@ impl Default for GuiConfig {
             update_channel: "stable".to_string(),
             mirror_to_lunar: false,
             window: WindowConfig::default(),
+            low_latency: LowLatencyConfig::default(),
             update_manifest_path: String::new(),
             update_source_dir: String::new(),
             install_dir: String::new(),
@@ -220,6 +289,7 @@ impl GuiConfig {
         }
         self.window.width = self.window.width.clamp(WINDOW_MIN_W, WINDOW_MAX_W);
         self.window.height = self.window.height.clamp(WINDOW_MIN_H, WINDOW_MAX_H);
+        self.low_latency.sanitize();
         if self.version_id.trim().is_empty() {
             self.version_id = "1.8.9".to_string();
         }
@@ -631,5 +701,72 @@ mod tests {
         cfg.resolution.height = 0;
         cfg.resolution.fullscreen = false;
         assert_eq!(cfg.resolution_summary(), "1280Ã—720 windowed");
+    }
+
+    #[test]
+    fn low_latency_defaults_match_the_launch_profile() {
+        let cfg = GuiConfig::default();
+        assert_eq!(cfg.low_latency, LowLatencyConfig::default());
+        assert!(!cfg.low_latency.enabled, "the mode is opt-in");
+        assert_eq!(cfg.low_latency.fps_cap, 0, "0 = auto (refresh - 3)");
+        assert!(!cfg.low_latency.vsync);
+        assert_eq!(cfg.low_latency.pre_rendered_frames, 1);
+        assert!(!cfg.low_latency.exclusive_fullscreen);
+        assert!(cfg.low_latency.timer_resolution);
+        assert!(cfg.low_latency.gc_preset);
+        assert!(cfg.low_latency.raw_input);
+        let mut enabled = cfg.low_latency.clone();
+        enabled.enabled = true;
+        assert!(enabled.summary(144).contains("cap 141"));
+    }
+
+    #[test]
+    fn low_latency_round_trips_through_launcher_json() {
+        let tmp = TempDir::new("lowlatency");
+        let own = tmp.path().join("launcher.json");
+        let mut cfg = GuiConfig::default();
+        cfg.low_latency.enabled = true;
+        cfg.low_latency.fps_cap = 240;
+        cfg.low_latency.vsync = true;
+        cfg.low_latency.pre_rendered_frames = 2;
+        cfg.low_latency.exclusive_fullscreen = true;
+        cfg.low_latency.timer_resolution = false;
+        cfg.low_latency.gc_preset = false;
+        cfg.low_latency.raw_input = false;
+        cfg.save(&own).unwrap();
+
+        let loaded = GuiConfig::load(&own, &tmp.path().join("absent.json"));
+        assert_eq!(loaded.low_latency, cfg.low_latency);
+        let doc: serde_json::Value = serde_json::from_slice(&fs::read(&own).unwrap()).unwrap();
+        assert_eq!(doc["lowLatency"]["enabled"], true);
+        assert_eq!(doc["lowLatency"]["fpsCap"], 240);
+        assert_eq!(doc["lowLatency"]["preRenderedFrames"], 2);
+    }
+
+    #[test]
+    fn low_latency_sanitizes_cap_and_prerender() {
+        let mut cfg = GuiConfig::default();
+        cfg.low_latency.fps_cap = u32::MAX;
+        cfg.low_latency.pre_rendered_frames = 0;
+        cfg.sanitize();
+        assert_eq!(cfg.low_latency.fps_cap, crate::launch::FPS_CAP_MAX);
+        assert_eq!(cfg.low_latency.pre_rendered_frames, 1);
+        cfg.low_latency.pre_rendered_frames = 99;
+        cfg.sanitize();
+        assert_eq!(cfg.low_latency.pre_rendered_frames, 8);
+    }
+
+    #[test]
+    fn older_documents_get_low_latency_defaults() {
+        let tmp = TempDir::new("noll");
+        let own = tmp.path().join("launcher.json");
+        fs::write(&own, br#"{"memoryMb": 3072}"#).unwrap();
+        let cfg = GuiConfig::load(&own, &tmp.path().join("absent.json"));
+        assert_eq!(cfg.low_latency, LowLatencyConfig::default());
+        // Unknown-to-this-build keys from a newer launcher are ignored, not fatal.
+        fs::write(&own, br#"{"lowLatency": {"enabled": true, "futureKnob": 7}}"#).unwrap();
+        let cfg = GuiConfig::load(&own, &tmp.path().join("absent.json"));
+        assert!(cfg.low_latency.enabled);
+        assert_eq!(cfg.low_latency.fps_cap, 0);
     }
 }
