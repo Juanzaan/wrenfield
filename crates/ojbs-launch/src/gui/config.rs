@@ -117,6 +117,8 @@ pub struct GuiConfig {
     pub account: AccountConfig,
     pub java: JavaConfig,
     pub after_launch: String,
+    /// Close button hides to the tray instead of exiting (tray icon exists either way).
+    pub hide_to_tray: bool,
     pub auto_update: bool,
     pub update_channel: String,
     pub mirror_to_lunar: bool,
@@ -136,6 +138,7 @@ impl Default for GuiConfig {
             account: AccountConfig::default(),
             java: JavaConfig::default(),
             after_launch: "hide".to_string(),
+            hide_to_tray: true,
             auto_update: true,
             update_channel: "stable".to_string(),
             mirror_to_lunar: false,
@@ -363,6 +366,7 @@ mod tests {
         assert!(cfg.java.auto_download && cfg.java.agent_enabled);
         assert_eq!(cfg.java.agent_options, "hooks=chat|payload|send");
         assert_eq!(cfg.after_launch, "hide");
+        assert!(cfg.hide_to_tray);
         assert!(cfg.auto_update);
         assert_eq!(cfg.update_channel, "stable");
         assert!(!cfg.mirror_to_lunar);
@@ -473,6 +477,7 @@ mod tests {
         assert_eq!(cfg.profile_name, "Default");
         assert_eq!(cfg.version_id, "1.8.9");
         assert_eq!(cfg.java.agent_options, "hooks=chat|payload|send");
+        assert!(cfg.hide_to_tray, "older documents get the default toggle");
         assert_eq!(cfg.version, CONFIG_VERSION);
     }
 

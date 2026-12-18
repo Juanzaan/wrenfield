@@ -339,6 +339,9 @@ pub struct App {
     pub refresh_lines: VecDeque<String>,
     pub refresh: Option<RefreshHandle>,
     pub refreshing: Option<String>,
+    /// First visible account row in the drawer list (clamped against `accounts_scroll_max`).
+    pub accounts_scroll: usize,
+    accounts_scroll_max: usize,
     // -- Profiles tab --
     pub profiles: Vec<ProfileSummary>,
     pub profiles_error: Option<String>,
@@ -395,6 +398,8 @@ impl App {
             refresh_lines: VecDeque::new(),
             refresh: None,
             refreshing: None,
+            accounts_scroll: 0,
+            accounts_scroll_max: 0,
             profiles: Vec::new(),
             profiles_error: None,
             selected_profile: None,
@@ -586,6 +591,7 @@ impl App {
     fn close_drawer(&mut self) {
         self.drawer_open = false;
         self.accounts_restart_note = None;
+        self.accounts_scroll = 0;
         if self.focus == Some(Field::OfflineName) {
             self.focus = None;
         }
@@ -1261,6 +1267,26 @@ impl App {
                 self.perform(b);
             }
         }
+        true
+    }
+
+    /// Mouse wheel over the Accounts drawer: scroll the list by whole notches.
+    /// Returns true when the offset changed and the frame needs repainting.
+    pub fn on_mouse_wheel(&mut self, wheel_delta: i32) -> bool {
+        const WHEEL_DELTA: i32 = 120;
+        if !self.drawer_open {
+            return false;
+        }
+        let notches = wheel_delta / WHEEL_DELTA;
+        if notches == 0 {
+            return false;
+        }
+        let next = (self.accounts_scroll as i32 - notches)
+            .clamp(0, self.accounts_scroll_max as i32) as usize;
+        if next == self.accounts_scroll {
+            return false;
+        }
+        self.accounts_scroll = next;
         true
     }
 
@@ -3435,21 +3461,40 @@ impl App {
         } else {
             0
         };
-        let rows_limit = (rows_area.bottom() - restart_h).max(rows_area.y);
-        let mut ly = rows_area.y;
+        // Refresh progress lines stay pinned under the list; account rows scroll above them.
+        let refresh_lines: Vec<String> = self.refresh_lines.iter().cloned().collect();
+        let line_h = m.px(16);
+        let list_avail = (rows_area.h - restart_h).max(0);
+        let refresh_h = (refresh_lines.len() as i32 * line_h).min(list_avail);
+        let rows_view = Rect::new(
+            rows_area.x,
+            rows_area.y,
+            rows_area.w,
+            (list_avail - refresh_h).max(0),
+        );
         let row_h = m.px(86);
+        // One clamp per paint: the wheel can only move within what was last laid out, and a
+        // shorter reloaded list snaps back here.
+        let visible_rows = (rows_view.h / row_h) as usize;
+        let scroll_len = if self.accounts_error.is_some() {
+            0
+        } else {
+            self.accounts.len()
+        };
+        self.accounts_scroll = clamp_scroll(self.accounts_scroll, scroll_len, visible_rows);
+        self.accounts_scroll_max = scroll_len.saturating_sub(visible_rows);
         if let Some(err) = self.accounts_error.clone() {
             let h = r.text_block(
                 &err,
-                Rect::new(rows_area.x, ly, rows_area.w, (rows_limit - ly).min(m.px(56)).max(0)),
+                Rect::new(rows_area.x, rows_area.y, rows_area.w, rows_view.h.min(m.px(56)).max(0)),
                 FontRole::Caption,
                 theme::WARNING,
             );
-            ly += h + m.px(4);
-            if ly + m.px(16) <= rows_limit {
+            let next_y = rows_area.y + h + m.px(4);
+            if next_y + m.px(16) <= rows_view.bottom() {
                 r.text_block(
                     "Use offline mode below, or open Lunar Client once to sign in.",
-                    Rect::new(rows_area.x, ly, rows_area.w, (rows_limit - ly).max(0)),
+                    Rect::new(rows_area.x, next_y, rows_area.w, (rows_view.bottom() - next_y).max(0)),
                     FontRole::Caption,
                     theme::TEXT_MUTED,
                 );
@@ -3457,19 +3502,22 @@ impl App {
         } else if self.accounts.is_empty() {
             r.text_block(
                 "No accounts in Lunar's accounts.json yet. Sign in with Lunar Client, then press Reload below.",
-                Rect::new(rows_area.x, ly, rows_area.w, (rows_limit - ly).max(0)),
+                Rect::new(rows_area.x, rows_area.y, rows_area.w, rows_view.h),
                 FontRole::Caption,
                 theme::TEXT_MUTED,
             );
         } else {
             let rows: Vec<(usize, AccountRow)> = self.accounts.iter().cloned().enumerate().collect();
             let now = worker::unix_secs_now();
-            let mut drawn = 0usize;
-            for (i, row) in &rows {
-                if ly + row_h > rows_limit {
-                    break;
-                }
-                let card = Rect::new(rows_area.x, ly, rows_area.w, row_h - m.px(8));
+            let row_w = rows_area.w - if self.accounts_scroll_max > 0 { m.px(8) } else { 0 };
+            for (pos, (i, row)) in rows
+                .iter()
+                .enumerate()
+                .skip(self.accounts_scroll)
+                .take(visible_rows)
+            {
+                let ly = rows_view.y + (pos - self.accounts_scroll) as i32 * row_h;
+                let card = Rect::new(rows_area.x, ly, row_w, row_h - m.px(8));
                 let radius = m.px(theme::RADIUS_BUTTON);
                 r.fill_round_rect(card, radius, theme::RAISED);
                 r.stroke_round_rect(
@@ -3560,37 +3608,45 @@ impl App {
                         Align::Center,
                     );
                 }
-                ly += row_h;
-                drawn += 1;
             }
-            if drawn < rows.len() && ly + m.px(18) <= rows_limit {
-                r.text(
-                    &format!("+{} more account(s) not shown", rows.len() - drawn),
-                    Rect::new(rows_area.x, ly, rows_area.w, m.px(18)),
-                    FontRole::Caption,
+            if self.accounts_scroll_max > 0 {
+                let bar_w = m.px(3);
+                let track = Rect::new(rows_area.right() - bar_w, rows_view.y, bar_w, rows_view.h);
+                r.fill_round_rect(track, bar_w / 2, theme::BORDER);
+                let min_thumb = m.px(24).min(track.h).max(1);
+                let thumb_h = ((track.h as f32 * visible_rows as f32 / rows.len() as f32)
+                    .round() as i32)
+                    .clamp(min_thumb, track.h.max(1));
+                let travel = (track.h - thumb_h).max(0);
+                let thumb_y = track.y
+                    + (travel as f32 * self.accounts_scroll as f32
+                        / self.accounts_scroll_max as f32)
+                        .round() as i32;
+                r.fill_round_rect(
+                    Rect::new(track.x, thumb_y, bar_w, thumb_h),
+                    bar_w / 2,
                     theme::TEXT_MUTED,
-                    Align::Left,
                 );
-                ly += m.px(20);
             }
         }
-        // Refresh progress/result lines.
-        for line in self.refresh_lines.clone() {
-            if ly + m.px(16) > rows_limit {
+        // Refresh progress/result lines (pinned below the scrolling rows).
+        let mut ry = rows_view.bottom();
+        for line in &refresh_lines {
+            if ry + line_h > rows_area.bottom() - restart_h {
                 break;
             }
             r.text(
-                &line,
-                Rect::new(rows_area.x, ly, rows_area.w, m.px(16)),
+                line,
+                Rect::new(rows_area.x, ry, rows_area.w, line_h),
                 FontRole::Caption,
                 theme::TEXT_DIM,
                 Align::Left,
             );
-            ly += m.px(16);
+            ry += line_h;
         }
         // Restart-Lunar warning (reserved strip at the bottom of the list area).
         if let Some(note) = self.accounts_restart_note.clone() {
-            let note_y = rows_limit + m.px(4);
+            let note_y = rows_area.bottom() - restart_h + m.px(4);
             let note_h = (rows_area.bottom() - note_y).max(0);
             if note_h > m.px(10) {
                 r.text_block(
@@ -4021,6 +4077,11 @@ pub fn step_memory(current: u32, delta: i32) -> u32 {
     next.clamp(MEMORY_MIN_MB as i64, MEMORY_MAX_MB as i64) as u32
 }
 
+/// Clamp a list scroll offset to `0..=len - visible` (0 when everything fits).
+pub fn clamp_scroll(offset: usize, len: usize, visible: usize) -> usize {
+    offset.min(len.saturating_sub(visible))
+}
+
 fn tone_color(tone: Tone) -> COLORREF {
     match tone {
         Tone::Idle | Tone::Ok => theme::SUCCESS,
@@ -4239,6 +4300,31 @@ mod tests {
         assert_eq!(step_memory(MEMORY_MIN_MB, -256), MEMORY_MIN_MB);
         assert_eq!(step_memory(MEMORY_MAX_MB, 256), MEMORY_MAX_MB);
         assert_eq!(step_memory(MEMORY_MIN_MB, 0), MEMORY_MIN_MB);
+    }
+
+    #[test]
+    fn accounts_scroll_clamps_and_wheel_moves_by_notches() {
+        assert_eq!(clamp_scroll(0, 8, 4), 0);
+        assert_eq!(clamp_scroll(3, 8, 4), 3);
+        assert_eq!(clamp_scroll(99, 8, 4), 4);
+        assert_eq!(clamp_scroll(5, 3, 4), 0, "everything fits -> no scroll");
+        assert_eq!(clamp_scroll(2, 0, 0), 0);
+
+        let (_root, _paths, mut app) = fresh_app("scroll");
+        assert!(!app.on_mouse_wheel(-120), "drawer closed ignores the wheel");
+        app.perform(Action::AccountChip);
+        app.accounts_scroll_max = 3;
+        assert!(app.on_mouse_wheel(-120), "one notch down");
+        assert_eq!(app.accounts_scroll, 1);
+        assert!(app.on_mouse_wheel(-240), "two notches down");
+        assert_eq!(app.accounts_scroll, 3);
+        assert!(!app.on_mouse_wheel(-120), "clamped at the bottom");
+        assert_eq!(app.accounts_scroll, 3);
+        assert!(app.on_mouse_wheel(120), "one notch up");
+        assert_eq!(app.accounts_scroll, 2);
+        assert!(!app.on_mouse_wheel(60), "partial deltas are ignored");
+        app.perform(Action::CloseDrawer);
+        assert_eq!(app.accounts_scroll, 0, "closing resets the offset");
     }
 
     #[test]
@@ -5278,6 +5364,42 @@ mod tests {
         assert!(app.installed_versions.is_empty());
         assert_eq!(app.versions, vec!["1.8.9"]);
         assert!(app.installed_versions.iter().all(|v| v != "no-json"));
+    }
+
+    #[test]
+    fn accounts_drawer_scrolls_when_rows_overflow() {
+        let (_root, _paths, mut app) = fresh_app("drawer-scroll");
+        app.perform(Action::AccountChip);
+        // Opening the drawer reloads from the (missing) Lunar store; inject the rows after.
+        app.accounts = (0..12)
+            .map(|i| AccountRow {
+                local_id: format!("local-{i:02}"),
+                display_name: format!("Account {i:02}"),
+                username: format!("user{i}"),
+                profile_name: format!("Account {i:02}"),
+                account_type: "Xbox".to_string(),
+                active: i == 0,
+                expiry_unix: None,
+                has_refresh_token: true,
+            })
+            .collect();
+        app.accounts_error = None;
+        let Ok(mut r) = Renderer::new(1120, 720, 96) else {
+            return;
+        };
+        app.paint(&mut r, 1120, 720);
+        assert!(app.accounts_scroll_max > 0, "12 rows must overflow the drawer");
+        assert_eq!(app.accounts_scroll, 0);
+        assert!(app.on_mouse_wheel(-120));
+        app.paint(&mut r, 1120, 720);
+        assert_eq!(app.accounts_scroll, 1);
+        for _ in 0..40 {
+            app.on_mouse_wheel(-120);
+        }
+        assert_eq!(app.accounts_scroll, app.accounts_scroll_max, "wheel clamps at the end");
+        app.paint(&mut r, 1120, 720);
+        assert!(app.on_mouse_wheel(120));
+        assert_eq!(app.accounts_scroll, app.accounts_scroll_max - 1);
     }
 
     #[test]
