@@ -1,5 +1,7 @@
 import org.lwjgl.BufferUtils;
 import org.lwjgl.input.Keyboard;
+import org.lwjgl.input.Mouse;
+import org.lwjgl.opengl.EXTFramebufferObject;
 import org.lwjgl.opengl.GL11;
 
 import java.nio.FloatBuffer;
@@ -164,6 +166,178 @@ public final class OjbsHelper {
 
     private static final StringBuilder STATS = new StringBuilder(32);
 
+    // ---- Lunar HUD framework -------------------------------------------------------------
+    // Port of Lunar's HUD element model (research/56). Every element is drawn inside
+    // push/scale/pop; offsets are stored in GUI units and divided by the element scale at
+    // resolve time; the anchor origin is evaluated in unscaled space, so scaling keeps the
+    // element pinned to its anchor edge. Text is Minecraft's font with a per-element shadow
+    // flag and a hard alpha floor of 4; panels are 4 px rounded rects built from three flat
+    // rects plus four 4-segment quarter discs. All state is parallel arrays: the helper has
+    // a fixed class list and no per-element object exists.
+
+    /** The ten HUD anchors, in Lunar's enum order ({@code pvwphlfjzuztll}). */
+    public static final int HUD_ANCHOR_TOP_LEFT = 0;
+    public static final int HUD_ANCHOR_TOP_CENTER = 1;
+    public static final int HUD_ANCHOR_TOP_RIGHT = 2;
+    public static final int HUD_ANCHOR_MIDDLE_LEFT = 3;
+    public static final int HUD_ANCHOR_MIDDLE_CENTER = 4;
+    public static final int HUD_ANCHOR_MIDDLE_RIGHT = 5;
+    public static final int HUD_ANCHOR_BOTTOM_LEFT = 6;
+    public static final int HUD_ANCHOR_BOTTOM_CENTER_LEFT = 7;
+    public static final int HUD_ANCHOR_BOTTOM_CENTER_RIGHT = 8;
+    public static final int HUD_ANCHOR_BOTTOM_RIGHT = 9;
+
+    /** Anchor count: exactly ten. */
+    public static final int HUD_ANCHOR_COUNT = 10;
+    /** Screen-edge padding for the anchor origin (Lunar {@code PAD}). */
+    public static final float HUD_PAD = 2.0f;
+    /** Horizontal reach of the two bottom-centre anchors around the hotbar centre. */
+    public static final float HUD_BOTTOM_CENTER_REACH = 30.0f;
+    /** Corner radius of a rounded HUD panel (Lunar {@code buflxrwbahuufm}). */
+    public static final float HUD_CORNER_RADIUS = 4.0f;
+    /** Default panel fill. */
+    public static final int HUD_PANEL_COLOR = 0x6F000000;
+    /** Default panel border. */
+    public static final int HUD_BORDER_COLOR = 0x9F000000;
+    /** Default border thickness. */
+    public static final float HUD_BORDER_THICKNESS = 0.5f;
+    /** Default text colour. */
+    public static final int HUD_TEXT_COLOR = -1;
+    /** Scoreboard header and body fill (Lunar {@code 0x50000000}). */
+    public static final int HUD_SCOREBOARD_COLOR = 0x50000000;
+    /** Boss bar tint on 1.8.9: white, the vanilla texture is already coloured. */
+    public static final int HUD_BOSSBAR_COLOR = -1;
+    /** Boss bar tint on old Minecraft, where the bar texture is grey. */
+    public static final int HUD_BOSSBAR_COLOR_OLD_MC = 0xFFF249F2;
+    /** Text alpha is never allowed below this (Lunar {@code omctotdwnnhozj}). */
+    public static final int HUD_TEXT_ALPHA_FLOOR = 4;
+    /** HUD framebuffer redraw floor: at most 20 redraws per second. */
+    public static final long HUD_CACHE_THROTTLE_MILLIS = 50L;
+    /** Number of HUD elements carried by the helper. */
+    public static final int HUD_ELEMENT_COUNT = 23;
+    /** Maximum scoreboard rows Lunar keeps. */
+    public static final int HUD_MAX_SCOREBOARD_ROWS = 15;
+
+    private static final int HUD_MAX_ELEMENT_LINES = 16;
+    private static final int HUD_MAX_POTION_LINES = 12;
+    private static final int HUD_MAX_STAFF_LINES = 12;
+    private static final int HUD_ALIGN_LEFT = 0;
+    private static final int HUD_ALIGN_CENTER = 1;
+    private static final int HUD_ALIGN_RIGHT = 2;
+    private static final int HUD_CHROMA_WAVE = 0;
+    private static final int HUD_CHROMA_SHIFT = 1;
+    private static final int HUD_CLICK_RING = 64;
+
+    private static final String[] hudElementIds = {
+        "watermark", "clock", "cps", "keystrokes", "coordinates", "direction", "fps",
+        "ping", "armor-status", "potion-effects", "saturation", "potion-counter",
+        "day-counter", "server-address", "memory", "playtime", "velocity", "reach",
+        "scoreboard", "staff_list", "item_counter", "xp_bar", "food_bar"
+    };
+    private static final boolean[] hudElementEnabled = new boolean[HUD_ELEMENT_COUNT];
+    private static final int[] hudElementAnchor = new int[HUD_ELEMENT_COUNT];
+    private static final float[] hudElementX = new float[HUD_ELEMENT_COUNT];
+    private static final float[] hudElementY = new float[HUD_ELEMENT_COUNT];
+    private static final float[] hudElementScale = new float[HUD_ELEMENT_COUNT];
+    private static final int[] hudElementAlign = new int[HUD_ELEMENT_COUNT];
+    private static final boolean[] hudElementBackground = new boolean[HUD_ELEMENT_COUNT];
+    private static final boolean[] hudElementBorder = new boolean[HUD_ELEMENT_COUNT];
+    private static final boolean[] hudElementShadow = new boolean[HUD_ELEMENT_COUNT];
+    private static final boolean[] hudElementRounded = new boolean[HUD_ELEMENT_COUNT];
+    private static final boolean[] hudElementChroma = new boolean[HUD_ELEMENT_COUNT];
+    private static final int[] hudElementChromaSpeed = new int[HUD_ELEMENT_COUNT];
+    private static final int[] hudElementChromaType = new int[HUD_ELEMENT_COUNT];
+    private static final int[] hudElementTextColor = new int[HUD_ELEMENT_COUNT];
+    private static final int[] hudElementPanelColor = new int[HUD_ELEMENT_COUNT];
+    private static final int[] hudElementBorderColor = new int[HUD_ELEMENT_COUNT];
+
+    // Per-frame scratch for the element being drawn (render thread only).
+    private static final String[] hudElementLines = new String[HUD_MAX_ELEMENT_LINES];
+    private static final int[] hudElementLineColors = new int[HUD_MAX_ELEMENT_LINES];
+    private static int hudElementLineCount;
+    private static int hudElementContentWidth;
+    private static int hudElementContentHeight;
+    private static boolean hudElementVisible;
+
+    // Scoreboard scratch, copied under one bounded pass.
+    private static final String[] hudScoreboardNames = new String[HUD_MAX_SCOREBOARD_ROWS];
+    private static final int[] hudScoreboardScores = new int[HUD_MAX_SCOREBOARD_ROWS];
+    private static int hudScoreboardRowCount;
+    private static String hudScoreboardTitle;
+
+    private static float hudGuiScale = 1.0f;
+    private static boolean hudUseMinecraftGuiScale;
+    private static boolean hudClock24h;
+    private static long hudSessionStartMillis;
+
+    // Framebuffer cache (research/36 §2): HUD drawn into an FBO at display resolution,
+    // throttled to 50 ms with a dirty flag, then replayed as one fullscreen blit.
+    private static boolean hudCacheEnabled = true;
+    private static int hudFbo;
+    private static int hudFboTexture;
+    private static int hudFboWidth;
+    private static int hudFboHeight;
+    private static boolean hudFboSupported;
+    private static boolean hudFboFailed;
+    private static boolean hudCacheDirty = true;
+    private static long hudCacheLastMillis;
+
+    // Click rings for the CPS element.
+    private static final long[] hudLeftClicks = new long[HUD_CLICK_RING];
+    private static final long[] hudRightClicks = new long[HUD_CLICK_RING];
+    private static int hudLeftClickHead;
+    private static int hudRightClickHead;
+    private static boolean hudLastLeftDown;
+    private static boolean hudLastRightDown;
+
+    // HSB scratch for chroma (no allocation per character).
+    private static float hudHsbHue;
+    private static float hudHsbSaturation;
+    private static float hudHsbBrightness;
+
+    static {
+        for (int i = 0; i < HUD_ELEMENT_COUNT; i++) {
+            hudElementEnabled[i] = true;
+            hudElementScale[i] = 1.0f;
+            hudElementAlign[i] = HUD_ALIGN_LEFT;
+            hudElementBackground[i] = true;
+            hudElementShadow[i] = true;
+            hudElementRounded[i] = true;
+            hudElementChromaSpeed[i] = 40;
+            hudElementChromaType[i] = HUD_CHROMA_WAVE;
+            hudElementTextColor[i] = HUD_TEXT_COLOR;
+            hudElementPanelColor[i] = HUD_PANEL_COLOR;
+            hudElementBorderColor[i] = HUD_BORDER_COLOR;
+        }
+        // Defaults mirror crates/ojbs-core/src/modules.rs: anchor and inward dx/dy.
+        hudApplyDefaults(0, HUD_ANCHOR_TOP_LEFT, 14, 14);
+        hudApplyDefaults(1, HUD_ANCHOR_TOP_LEFT, 14, 50);
+        hudApplyDefaults(2, HUD_ANCHOR_BOTTOM_LEFT, 20, 20);
+        hudApplyDefaults(3, HUD_ANCHOR_BOTTOM_RIGHT, 24, 24);
+        hudApplyDefaults(4, HUD_ANCHOR_TOP_LEFT, 14, 86);
+        hudApplyDefaults(5, HUD_ANCHOR_TOP_LEFT, 14, 122);
+        hudApplyDefaults(6, HUD_ANCHOR_TOP_RIGHT, 14, 14);
+        hudApplyDefaults(7, HUD_ANCHOR_TOP_RIGHT, 14, 50);
+        hudApplyDefaults(8, HUD_ANCHOR_TOP_LEFT, 14, 158);
+        hudApplyDefaults(9, HUD_ANCHOR_TOP_LEFT, 14, 194);
+        hudApplyDefaults(10, HUD_ANCHOR_TOP_LEFT, 14, 250);
+        hudApplyDefaults(11, HUD_ANCHOR_TOP_LEFT, 14, 286);
+        hudApplyDefaults(12, HUD_ANCHOR_TOP_LEFT, 14, 322);
+        hudApplyDefaults(13, HUD_ANCHOR_TOP_RIGHT, 14, 86);
+        hudApplyDefaults(14, HUD_ANCHOR_TOP_RIGHT, 14, 122);
+        hudApplyDefaults(15, HUD_ANCHOR_TOP_RIGHT, 14, 158);
+        hudApplyDefaults(16, HUD_ANCHOR_BOTTOM_LEFT, 20, 56);
+        hudApplyDefaults(17, HUD_ANCHOR_BOTTOM_LEFT, 20, 88);
+        hudApplyDefaults(18, HUD_ANCHOR_TOP_RIGHT, 14, 194);
+        hudApplyDefaults(19, HUD_ANCHOR_BOTTOM_RIGHT, 24, 160);
+        hudApplyDefaults(20, HUD_ANCHOR_BOTTOM_LEFT, 20, 120);
+        hudApplyDefaults(21, HUD_ANCHOR_BOTTOM_LEFT, 20, 152);
+        hudApplyDefaults(22, HUD_ANCHOR_BOTTOM_LEFT, 20, 184);
+        // Scoreboard draws its own header/body panels and text inset.
+        hudElementBackground[18] = false;
+        hudElementShadow[18] = false;
+    }
+
     // Scratch buffers for GL state save/restore. Allocated lazily on the first drawHud call
     // (render thread only), never in <clinit>, so class initialization does not touch LWJGL
     // and the string setters work in a headless VM without LWJGL on the classpath.
@@ -176,6 +350,7 @@ public final class OjbsHelper {
 
     public static void setHudEnabled(boolean enabled) {
         hudEnabled = enabled;
+        hudMarkDirty();
     }
 
     /** Single trimmed line under the watermark; null or blank hides it. Never throws. */
@@ -193,6 +368,7 @@ public final class OjbsHelper {
             value = value.substring(0, 93) + "...";
         }
         hudCosmetics = value;
+        hudMarkDirty();
     }
 
     public static String getHudCosmetics() {
@@ -206,6 +382,7 @@ public final class OjbsHelper {
             return;
         }
         cosmeticsPanel = text.replace("\r\n", "\n").replace('\r', '\n');
+        hudMarkDirty();
     }
 
     public static String getCosmeticsPanel() {
@@ -656,6 +833,7 @@ public final class OjbsHelper {
             cooldownNames[index] = clean;
             cooldownEnds[index] = endMillis;
             cooldownColors[index] = normalizeColor(color);
+            hudMarkDirty();
         }
     }
 
@@ -751,6 +929,7 @@ public final class OjbsHelper {
             notifTitles[slot] = t == null ? "" : t;
             notifDescs[slot] = d == null ? "" : d;
             notifEnds[slot] = end;
+            hudMarkDirty();
         }
     }
 
@@ -821,6 +1000,7 @@ public final class OjbsHelper {
             titleScale = s;
             titleEndMillis = end;
             titleText = value;
+            hudMarkDirty();
         }
     }
 
@@ -829,6 +1009,7 @@ public final class OjbsHelper {
             titleText = "";
             titleEndMillis = 0L;
             titleScale = 1.0f;
+            hudMarkDirty();
         }
     }
 
@@ -1010,6 +1191,7 @@ public final class OjbsHelper {
                 teamNames[i] = null;
             }
             teamCount = n;
+            hudMarkDirty();
         }
     }
 
@@ -1169,6 +1351,1506 @@ public final class OjbsHelper {
         return disabled;
     }
 
+    // ---- Lunar HUD framework: public surface --------------------------------------------
+
+    /** Number of HUD elements carried by the helper. */
+    public static int getHudElementCount() {
+        return HUD_ELEMENT_COUNT;
+    }
+
+    /** Element id at {@code index}, or null when out of range. */
+    public static String getHudElementId(int index) {
+        return index >= 0 && index < HUD_ELEMENT_COUNT ? hudElementIds[index] : null;
+    }
+
+    /** Enables or disables one element by id; unknown ids are ignored. */
+    public static void setHudElementEnabled(String id, boolean enabled) {
+        int i = hudIndexOf(id);
+        if (i < 0) {
+            return;
+        }
+        hudElementEnabled[i] = enabled;
+        hudMarkDirty();
+    }
+
+    public static boolean isHudElementEnabled(String id) {
+        int i = hudIndexOf(id);
+        return i >= 0 && hudElementEnabled[i];
+    }
+
+    /** Anchor id string ({@code topLeft} ... {@code bottomRight}); unknown names are ignored. */
+    public static void setHudElementAnchor(String id, String anchor) {
+        int i = hudIndexOf(id);
+        int a = hudAnchorFromName(anchor);
+        if (i < 0 || a < 0) {
+            return;
+        }
+        hudElementAnchor[i] = a;
+        hudMarkDirty();
+    }
+
+    /** Anchor id string for one element, never null. */
+    public static String getHudElementAnchor(String id) {
+        int i = hudIndexOf(id);
+        return hudAnchorName(i >= 0 ? hudElementAnchor[i] : HUD_ANCHOR_TOP_LEFT);
+    }
+
+    /** Offset in GUI units, applied at {@code 1/scale} exactly like Lunar. */
+    public static void setHudElementOffset(String id, float x, float y) {
+        int i = hudIndexOf(id);
+        if (i < 0) {
+            return;
+        }
+        hudElementX[i] = x;
+        hudElementY[i] = y;
+        hudMarkDirty();
+    }
+
+    public static float getHudElementX(String id) {
+        int i = hudIndexOf(id);
+        return i >= 0 ? hudElementX[i] : 0.0f;
+    }
+
+    public static float getHudElementY(String id) {
+        int i = hudIndexOf(id);
+        return i >= 0 ? hudElementY[i] : 0.0f;
+    }
+
+    /** Per-element scale option, clamped to Lunar's 0.25..5.0 range. */
+    public static void setHudElementScale(String id, float scale) {
+        int i = hudIndexOf(id);
+        if (i < 0) {
+            return;
+        }
+        float s = scale;
+        if (!(s >= 0.25f)) {
+            s = 0.25f;
+        } else if (s > 5.0f) {
+            s = 5.0f;
+        }
+        hudElementScale[i] = s;
+        hudMarkDirty();
+    }
+
+    /** Resolved scale: {@code option / guiScale}, or {@code 1 / guiScale} when locked to MC. */
+    public static float getHudElementScale(String id) {
+        int i = hudIndexOf(id);
+        return i >= 0 ? hudGetScale(i) : 1.0f;
+    }
+
+    /** HUD scale factor Lunar divides the element option by (its own GUI scale). */
+    public static void setHudGuiScale(float scale) {
+        if (scale > 0.0f) {
+            hudGuiScale = scale;
+            hudMarkDirty();
+        }
+    }
+
+    public static float getHudGuiScale() {
+        return hudGuiScale;
+    }
+
+    /** When on, every element uses {@code 1 / minecraftGuiScale} instead of the option. */
+    public static void setHudUseMinecraftGuiScale(boolean use) {
+        hudUseMinecraftGuiScale = use;
+        hudMarkDirty();
+    }
+
+    public static boolean getHudUseMinecraftGuiScale() {
+        return hudUseMinecraftGuiScale;
+    }
+
+    /** Toggles the HUD framebuffer cache; off falls back to direct drawing. */
+    public static void setHudCacheEnabled(boolean enabled) {
+        hudCacheEnabled = enabled;
+        hudMarkDirty();
+    }
+
+    public static boolean isHudCacheEnabled() {
+        return hudCacheEnabled;
+    }
+
+    /** True when the HUD is being replayed from the framebuffer cache. */
+    public static boolean isHudCacheActive() {
+        return hudFboSupported;
+    }
+
+    public static void setHudClock24h(boolean use24h) {
+        hudClock24h = use24h;
+        hudMarkDirty();
+    }
+
+    public static boolean isHudClock24h() {
+        return hudClock24h;
+    }
+
+    public static void setHudElementBackground(String id, boolean background) {
+        int i = hudIndexOf(id);
+        if (i < 0) {
+            return;
+        }
+        hudElementBackground[i] = background;
+        hudMarkDirty();
+    }
+
+    public static boolean isHudElementBackground(String id) {
+        int i = hudIndexOf(id);
+        return i >= 0 && hudElementBackground[i];
+    }
+
+    public static void setHudElementBorder(String id, boolean border) {
+        int i = hudIndexOf(id);
+        if (i < 0) {
+            return;
+        }
+        hudElementBorder[i] = border;
+        hudMarkDirty();
+    }
+
+    public static boolean isHudElementBorder(String id) {
+        int i = hudIndexOf(id);
+        return i >= 0 && hudElementBorder[i];
+    }
+
+    public static void setHudElementTextShadow(String id, boolean shadow) {
+        int i = hudIndexOf(id);
+        if (i < 0) {
+            return;
+        }
+        hudElementShadow[i] = shadow;
+        hudMarkDirty();
+    }
+
+    public static boolean isHudElementTextShadow(String id) {
+        int i = hudIndexOf(id);
+        return i >= 0 && hudElementShadow[i];
+    }
+
+    public static void setHudElementRoundedCorners(String id, boolean rounded) {
+        int i = hudIndexOf(id);
+        if (i < 0) {
+            return;
+        }
+        hudElementRounded[i] = rounded;
+        hudMarkDirty();
+    }
+
+    public static boolean isHudElementRoundedCorners(String id) {
+        int i = hudIndexOf(id);
+        return i >= 0 && hudElementRounded[i];
+    }
+
+    public static void setHudElementChroma(String id, boolean chroma) {
+        int i = hudIndexOf(id);
+        if (i < 0) {
+            return;
+        }
+        hudElementChroma[i] = chroma;
+        hudMarkDirty();
+    }
+
+    public static boolean isHudElementChroma(String id) {
+        int i = hudIndexOf(id);
+        return i >= 0 && hudElementChroma[i];
+    }
+
+    /** Forces the HUD cache to redraw on the next frame. */
+    public static void invalidateHudCache() {
+        hudMarkDirty();
+    }
+
+    // ---- Lunar HUD framework: anchor model ----------------------------------------------
+
+    private static void hudApplyDefaults(int i, int anchor, int dx, int dy) {
+        hudElementAnchor[i] = anchor;
+        hudElementX[i] = hudInwardX(anchor, dx);
+        hudElementY[i] = hudInwardY(anchor, dy);
+    }
+
+    private static float hudInwardX(int anchor, float dx) {
+        return hudIsRightFamily(anchor) ? -dx : dx;
+    }
+
+    private static float hudInwardY(int anchor, float dy) {
+        return hudIsBottomFamily(anchor) ? -dy : dy;
+    }
+
+    private static boolean hudIsLeftFamily(int a) {
+        return a == HUD_ANCHOR_TOP_LEFT || a == HUD_ANCHOR_MIDDLE_LEFT || a == HUD_ANCHOR_BOTTOM_LEFT;
+    }
+
+    private static boolean hudIsCenterFamily(int a) {
+        return a == HUD_ANCHOR_TOP_CENTER || a == HUD_ANCHOR_MIDDLE_CENTER;
+    }
+
+    private static boolean hudIsRightFamily(int a) {
+        return a == HUD_ANCHOR_TOP_RIGHT || a == HUD_ANCHOR_MIDDLE_RIGHT || a == HUD_ANCHOR_BOTTOM_RIGHT;
+    }
+
+    private static boolean hudIsTopFamily(int a) {
+        return a == HUD_ANCHOR_TOP_LEFT || a == HUD_ANCHOR_TOP_CENTER || a == HUD_ANCHOR_TOP_RIGHT;
+    }
+
+    private static boolean hudIsMiddleFamily(int a) {
+        return a == HUD_ANCHOR_MIDDLE_LEFT || a == HUD_ANCHOR_MIDDLE_CENTER
+                || a == HUD_ANCHOR_MIDDLE_RIGHT;
+    }
+
+    private static boolean hudIsBottomFamily(int a) {
+        return a >= HUD_ANCHOR_BOTTOM_LEFT;
+    }
+
+    private static boolean hudIsBottomCenter(int a) {
+        return a == HUD_ANCHOR_BOTTOM_CENTER_LEFT || a == HUD_ANCHOR_BOTTOM_CENTER_RIGHT;
+    }
+
+    /** Lunar {@code pvwphlfjzuztll#anchorOriginX}: origin in unscaled GUI space. */
+    private static float hudAnchorOriginX(int anchor, float width, float elementWidth) {
+        if (anchor == HUD_ANCHOR_BOTTOM_CENTER_LEFT) {
+            return width / 2.0f - elementWidth + HUD_BOTTOM_CENTER_REACH;
+        }
+        if (anchor == HUD_ANCHOR_BOTTOM_CENTER_RIGHT) {
+            return width / 2.0f - HUD_BOTTOM_CENTER_REACH;
+        }
+        if (hudIsLeftFamily(anchor)) {
+            return HUD_PAD;
+        }
+        if (hudIsCenterFamily(anchor)) {
+            return width / 2.0f - elementWidth / 2.0f;
+        }
+        return width - elementWidth - HUD_PAD;
+    }
+
+    /** Lunar {@code pvwphlfjzuztll#anchorOriginY}. */
+    private static float hudAnchorOriginY(int anchor, float height, float elementHeight) {
+        if (hudIsTopFamily(anchor)) {
+            return HUD_PAD;
+        }
+        if (hudIsMiddleFamily(anchor)) {
+            return height / 2.0f - elementHeight / 2.0f;
+        }
+        return height - elementHeight - HUD_PAD;
+    }
+
+    /** Lunar {@code pvwphlfjzuztll#edgeRateX}: how the box grows away from its anchor. */
+    private static float hudEdgeRateX(int anchor, float elementWidth) {
+        if (anchor == HUD_ANCHOR_BOTTOM_CENTER_LEFT) {
+            return HUD_BOTTOM_CENTER_REACH - elementWidth;
+        }
+        if (anchor == HUD_ANCHOR_BOTTOM_CENTER_RIGHT) {
+            return -HUD_BOTTOM_CENTER_REACH;
+        }
+        if (hudIsLeftFamily(anchor)) {
+            return HUD_PAD;
+        }
+        if (hudIsCenterFamily(anchor)) {
+            return -elementWidth / 2.0f;
+        }
+        return -elementWidth - HUD_PAD;
+    }
+
+    /** Lunar {@code pvwphlfjzuztll#edgeRateY}. */
+    private static float hudEdgeRateY(int anchor, float elementHeight) {
+        if (hudIsTopFamily(anchor)) {
+            return HUD_PAD;
+        }
+        if (hudIsMiddleFamily(anchor)) {
+            return -elementHeight / 2.0f;
+        }
+        return -elementHeight - HUD_PAD;
+    }
+
+    /** Lunar {@code scalePivotX = origin - edgeRateX * scale}, used by the editor handle. */
+    public static float getHudAnchorPivotX(int anchor, float origin, float elementWidth, float scale) {
+        if (anchor < 0 || anchor >= HUD_ANCHOR_COUNT) {
+            return origin;
+        }
+        return origin - hudEdgeRateX(anchor, elementWidth) * scale;
+    }
+
+    /** Lunar {@code scalePivotY = origin - edgeRateY * scale}. */
+    public static float getHudAnchorPivotY(int anchor, float origin, float elementHeight, float scale) {
+        if (anchor < 0 || anchor >= HUD_ANCHOR_COUNT) {
+            return origin;
+        }
+        return origin - hudEdgeRateY(anchor, elementHeight) * scale;
+    }
+
+    /** Anchor from a click position: thirds per axis, bottom-middle split at W/3 + W/6. */
+    public static int getHudAnchorFromMouse(float mouseX, float mouseY, float width, float height) {
+        int column;
+        if (mouseX < width / 3.0f) {
+            column = 0;
+        } else if (mouseX < width * 2.0f / 3.0f) {
+            column = 1;
+        } else {
+            column = 2;
+        }
+        int row;
+        if (mouseY < height / 3.0f) {
+            row = 0;
+        } else if (mouseY < height * 2.0f / 3.0f) {
+            row = 1;
+        } else {
+            row = 2;
+        }
+        if (row == 2 && column == 1) {
+            return mouseX < width / 3.0f + width / 6.0f
+                    ? HUD_ANCHOR_BOTTOM_CENTER_LEFT : HUD_ANCHOR_BOTTOM_CENTER_RIGHT;
+        }
+        if (row == 2 && column == 2) {
+            // The bottom row has no plain centre: the pair covers the middle column.
+            return HUD_ANCHOR_BOTTOM_RIGHT;
+        }
+        return row * 3 + column;
+    }
+
+    private static int hudAnchorFromName(String name) {
+        if (name == null) {
+            return -1;
+        }
+        if (name.equals("topLeft")) return HUD_ANCHOR_TOP_LEFT;
+        if (name.equals("topCenter")) return HUD_ANCHOR_TOP_CENTER;
+        if (name.equals("topRight")) return HUD_ANCHOR_TOP_RIGHT;
+        if (name.equals("middleLeft")) return HUD_ANCHOR_MIDDLE_LEFT;
+        if (name.equals("middleCenter")) return HUD_ANCHOR_MIDDLE_CENTER;
+        if (name.equals("middleRight")) return HUD_ANCHOR_MIDDLE_RIGHT;
+        if (name.equals("bottomLeft")) return HUD_ANCHOR_BOTTOM_LEFT;
+        if (name.equals("bottomCenterLeft")) return HUD_ANCHOR_BOTTOM_CENTER_LEFT;
+        if (name.equals("bottomCenterRight")) return HUD_ANCHOR_BOTTOM_CENTER_RIGHT;
+        if (name.equals("bottomRight")) return HUD_ANCHOR_BOTTOM_RIGHT;
+        return -1;
+    }
+
+    private static String hudAnchorName(int anchor) {
+        switch (anchor) {
+            case HUD_ANCHOR_TOP_CENTER: return "topCenter";
+            case HUD_ANCHOR_TOP_RIGHT: return "topRight";
+            case HUD_ANCHOR_MIDDLE_LEFT: return "middleLeft";
+            case HUD_ANCHOR_MIDDLE_CENTER: return "middleCenter";
+            case HUD_ANCHOR_MIDDLE_RIGHT: return "middleRight";
+            case HUD_ANCHOR_BOTTOM_LEFT: return "bottomLeft";
+            case HUD_ANCHOR_BOTTOM_CENTER_LEFT: return "bottomCenterLeft";
+            case HUD_ANCHOR_BOTTOM_CENTER_RIGHT: return "bottomCenterRight";
+            case HUD_ANCHOR_BOTTOM_RIGHT: return "bottomRight";
+            case HUD_ANCHOR_TOP_LEFT:
+            default: return "topLeft";
+        }
+    }
+
+    private static int hudIndexOf(String id) {
+        if (id == null) {
+            return -1;
+        }
+        for (int i = 0; i < HUD_ELEMENT_COUNT; i++) {
+            if (id.equals(hudElementIds[i])) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    // ---- Lunar HUD framework: scale -----------------------------------------------------
+
+    /** Lunar {@code fffhzjqphggrtu#getScale}. */
+    private static float hudGetScale(int i) {
+        float gui = hudUseMinecraftGuiScale ? hudMinecraftGuiScale() : hudGuiScale;
+        if (!(gui > 0.0f)) {
+            gui = 1.0f;
+        }
+        float s = hudUseMinecraftGuiScale ? 1.0f / gui : hudElementScale[i] / gui;
+        return s > 0.0f ? s : 1.0f;
+    }
+
+    /** Minecraft's own GUI scale factor, derived from the scaled resolution. */
+    private static float hudMinecraftGuiScale() {
+        ave mc = ave.A();
+        if (mc == null || mc.d <= 0 || mc.e <= 0) {
+            return 1.0f;
+        }
+        int scaledW = new avr(mc).a();
+        if (scaledW <= 0) {
+            return 1.0f;
+        }
+        float factor = (float) mc.d / (float) scaledW;
+        if (factor < 1.0f) {
+            factor = 1.0f;
+        } else if (factor > 4.0f) {
+            factor = 4.0f;
+        }
+        return factor;
+    }
+
+    // ---- Lunar HUD framework: colour and text -------------------------------------------
+
+    /** Clamps text alpha to Lunar's floor of 4 so transparent text still draws. */
+    private static int hudAlphaFloor(int argb) {
+        int alpha = (argb >>> 24) & 0xFF;
+        if (alpha >= HUD_TEXT_ALPHA_FLOOR) {
+            return argb;
+        }
+        return (argb & 0x00FFFFFF) | (HUD_TEXT_ALPHA_FLOOR << 24);
+    }
+
+    /** Per-character chroma, Lunar {@code t ywpacxvzklnav#ethuxiukrobofk(position)}. */
+    private static int hudChromaColor(int argb, float position, int speed, int type,
+            int width, int height) {
+        int alpha = (argb >>> 24) & 0xFF;
+        hudRgbToHsb(argb & 0xFFFFFF);
+        int s = speed < 1 ? 1 : (speed > 100 ? 100 : speed);
+        double f = (100.1 - s) / 100.0;
+        if (f <= 0.0) {
+            f = 0.001;
+        }
+        double p = (width + height) - position;
+        double nano = System.nanoTime();
+        double hue;
+        if (type == HUD_CHROMA_SHIFT) {
+            hue = (nano / (1.0e10 * f)) % 1.0;
+        } else {
+            hue = ((nano + p * 2.0e7 * f) / (1.0e10 * f)) % 1.0;
+        }
+        if (hue < 0.0) {
+            hue += 1.0;
+        }
+        int rgb = hsbToRgb((float) hue, hudHsbSaturation, hudHsbBrightness) & 0xFFFFFF;
+        return (alpha << 24) | rgb;
+    }
+
+    /** Exact port of {@code java.awt.Color.RGBtoHSB} into scratch fields. */
+    private static void hudRgbToHsb(int rgb) {
+        int r = (rgb >> 16) & 0xFF;
+        int g = (rgb >> 8) & 0xFF;
+        int b = rgb & 0xFF;
+        int cmax = r > g ? r : g;
+        if (b > cmax) {
+            cmax = b;
+        }
+        int cmin = r < g ? r : g;
+        if (b < cmin) {
+            cmin = b;
+        }
+        float brightness = ((float) cmax) / 255.0f;
+        float saturation = cmax != 0 ? ((float) (cmax - cmin)) / ((float) cmax) : 0.0f;
+        float hue;
+        if (saturation == 0.0f) {
+            hue = 0.0f;
+        } else {
+            float redc = ((float) (cmax - r)) / ((float) (cmax - cmin));
+            float greenc = ((float) (cmax - g)) / ((float) (cmax - cmin));
+            float bluec = ((float) (cmax - b)) / ((float) (cmax - cmin));
+            if (r == cmax) {
+                hue = bluec - greenc;
+            } else if (g == cmax) {
+                hue = 2.0f + redc - bluec;
+            } else {
+                hue = 4.0f + greenc - redc;
+            }
+            hue = hue / 6.0f;
+            if (hue < 0.0f) {
+                hue = hue + 1.0f;
+            }
+        }
+        hudHsbHue = hue;
+        hudHsbSaturation = saturation;
+        hudHsbBrightness = brightness;
+    }
+
+    /** Exact port of {@code java.awt.Color.HSBtoRGB}. */
+    private static int hsbToRgb(float hue, float saturation, float brightness) {
+        int r = 0;
+        int g = 0;
+        int b = 0;
+        if (saturation == 0.0f) {
+            r = g = b = (int) (brightness * 255.0f + 0.5f);
+        } else {
+            float h = (hue - (float) Math.floor(hue)) * 6.0f;
+            float f = h - (float) Math.floor(h);
+            float p = brightness * (1.0f - saturation);
+            float q = brightness * (1.0f - saturation * f);
+            float t = brightness * (1.0f - saturation * (1.0f - f));
+            switch ((int) h) {
+                case 0:
+                    r = (int) (brightness * 255.0f + 0.5f);
+                    g = (int) (t * 255.0f + 0.5f);
+                    b = (int) (p * 255.0f + 0.5f);
+                    break;
+                case 1:
+                    r = (int) (q * 255.0f + 0.5f);
+                    g = (int) (brightness * 255.0f + 0.5f);
+                    b = (int) (p * 255.0f + 0.5f);
+                    break;
+                case 2:
+                    r = (int) (p * 255.0f + 0.5f);
+                    g = (int) (brightness * 255.0f + 0.5f);
+                    b = (int) (t * 255.0f + 0.5f);
+                    break;
+                case 3:
+                    r = (int) (p * 255.0f + 0.5f);
+                    g = (int) (q * 255.0f + 0.5f);
+                    b = (int) (brightness * 255.0f + 0.5f);
+                    break;
+                case 4:
+                    r = (int) (t * 255.0f + 0.5f);
+                    g = (int) (p * 255.0f + 0.5f);
+                    b = (int) (brightness * 255.0f + 0.5f);
+                    break;
+                case 5:
+                    r = (int) (brightness * 255.0f + 0.5f);
+                    g = (int) (p * 255.0f + 0.5f);
+                    b = (int) (q * 255.0f + 0.5f);
+                    break;
+                default:
+                    break;
+            }
+        }
+        return 0xFF000000 | (r << 16) | (g << 8) | b;
+    }
+
+    private static String hudStripFormatting(String text) {
+        if (text == null) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder(text.length());
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == '\u00a7') {
+                i++;
+                continue;
+            }
+            sb.append(c);
+        }
+        return sb.toString();
+    }
+
+    /**
+     * One text run with Lunar's text rules: alpha floored at 4, optional shadow, and
+     * per-character chroma evaluated at {@code x + y} when the colour animates.
+     */
+    private static void hudDrawText(avn fr, String text, float x, float y, int argb,
+            boolean shadow, boolean chroma, int chromaSpeed, int chromaType,
+            int width, int height) {
+        if (fr == null || text == null || text.isEmpty()) {
+            return;
+        }
+        int color = hudAlphaFloor(argb);
+        GL11.glEnable(GL11.GL_TEXTURE_2D);
+        try {
+            if (!chroma) {
+                fr.a(text, x, y, color, shadow);
+                return;
+            }
+            String plain = hudStripFormatting(text);
+            float cx = x;
+            for (int i = 0; i < plain.length(); i++) {
+                String ch = plain.substring(i, i + 1);
+                int cc = hudChromaColor(color, cx + y, chromaSpeed, chromaType, width, height);
+                fr.a(ch, cx, y, cc, shadow);
+                cx += fr.a(ch);
+            }
+        } finally {
+            GL11.glDisable(GL11.GL_TEXTURE_2D);
+        }
+    }
+
+    // ---- Lunar HUD framework: element drawing -------------------------------------------
+
+    private static void hudMarkDirty() {
+        hudCacheDirty = true;
+    }
+
+    private static void hudAddLine(String text, int color) {
+        if (text == null || hudElementLineCount >= HUD_MAX_ELEMENT_LINES) {
+            return;
+        }
+        hudElementLines[hudElementLineCount] = text;
+        hudElementLineColors[hudElementLineCount] = color;
+        hudElementLineCount++;
+    }
+
+    /**
+     * Lunar {@code fffhzjqphggrtu#weuzcolpbkacmn}: resolve the anchor in unscaled space,
+     * then push/scale so the whole element (panel, border, text) grows from its pivot.
+     */
+    private static void hudDrawElement(avn fr, ave mc, int i, int sw, int sh) {
+        if (!hudElementEnabled[i]) {
+            return;
+        }
+        float s = hudGetScale(i);
+        hudMeasureElement(fr, mc, i);
+        if (!hudElementVisible) {
+            return;
+        }
+        int w = hudElementBackground[i] ? hudElementContentWidth + 8 : hudElementContentWidth;
+        int h = hudElementBackground[i] ? hudElementContentHeight + 8 : hudElementContentHeight;
+        GL11.glPushMatrix();
+        try {
+            GL11.glScalef(s, s, 1.0f);
+            float unscaledW = sw / s;
+            float unscaledH = sh / s;
+            float x = hudAnchorOriginX(hudElementAnchor[i], unscaledW, w) + hudElementX[i] / s;
+            float y = hudAnchorOriginY(hudElementAnchor[i], unscaledH, h) + hudElementY[i] / s;
+            hudDrawElementBody(fr, mc, i, x, y, w, h);
+        } finally {
+            GL11.glPopMatrix();
+        }
+    }
+
+    private static void hudDrawElementBody(avn fr, ave mc, int i, float x, float y, int w, int h) {
+        boolean standardPanel = i != 18;
+        if (standardPanel && hudElementBackground[i]) {
+            hudRoundedRect(x, y, w, h,
+                    hudElementRounded[i] ? HUD_CORNER_RADIUS : 0.0f, hudElementPanelColor[i]);
+        }
+        if (standardPanel && hudElementBorder[i]) {
+            hudRoundedOutline(x, y, w, h,
+                    hudElementRounded[i] ? HUD_CORNER_RADIUS : 0.0f,
+                    HUD_BORDER_THICKNESS, hudElementBorderColor[i]);
+        }
+        switch (i) {
+            case 3:
+                hudDrawKeystrokes(fr, x, y);
+                break;
+            case 18:
+                hudDrawScoreboard(fr, x, y, w, h);
+                break;
+            case 21:
+                hudDrawXpBar(fr, mc.h, x, y, w, h);
+                break;
+            case 22:
+                hudDrawFoodBar(fr, mc.h, x, y, w, h);
+                break;
+            default:
+                hudDrawLines(fr, i, x, y, w, h);
+                break;
+        }
+    }
+
+    /** Text rows: 4 px inset when a background is present, Lunar's 1.88 baseline. */
+    private static void hudDrawLines(avn fr, int i, float x, float y, int w, int h) {
+        int n = hudElementLineCount;
+        if (n <= 0) {
+            return;
+        }
+        int lineH = fr.a;
+        int total = n * lineH;
+        boolean background = hudElementBackground[i];
+        for (int l = 0; l < n; l++) {
+            String line = hudElementLines[l];
+            if (line == null) {
+                continue;
+            }
+            int textW = fr.a(line);
+            float tx;
+            if (hudElementAlign[i] == HUD_ALIGN_CENTER) {
+                tx = x + w / 2.0f - textW / 2.0f;
+            } else if (hudElementAlign[i] == HUD_ALIGN_RIGHT) {
+                tx = x + w - (background ? 4 : 0) - textW;
+            } else {
+                tx = x + (background ? 4 : 0);
+            }
+            float ty;
+            if (n == 1) {
+                ty = y + h / 1.88f - lineH / 2.0f + 0.5f;
+            } else {
+                ty = y + (h / 2.0f - (total + n) / 2.0f + 1.0f) + l * (lineH + 1);
+            }
+            hudDrawText(fr, line, tx, ty, hudElementLineColors[l], hudElementShadow[i],
+                    hudElementChroma[i], hudElementChromaSpeed[i], hudElementChromaType[i], w, h);
+        }
+    }
+
+    /** Keystrokes: 18 px boxes, 1 px gap, pressed fill 0x6FFFFFFF and black text. */
+    private static void hudDrawKeystrokes(avn fr, float x, float y) {
+        int box = 18;
+        int gap = 1;
+        boolean rounded = hudElementRounded[3];
+        hudKeyBox(fr, x + box + gap, y, box, "W", Keyboard.isKeyDown(Keyboard.KEY_W), rounded);
+        hudKeyBox(fr, x, y + box + gap, box, "A", Keyboard.isKeyDown(Keyboard.KEY_A), rounded);
+        hudKeyBox(fr, x + box + gap, y + box + gap, box, "S",
+                Keyboard.isKeyDown(Keyboard.KEY_S), rounded);
+        hudKeyBox(fr, x + (box + gap) * 2, y + box + gap, box, "D",
+                Keyboard.isKeyDown(Keyboard.KEY_D), rounded);
+        hudKeyBox(fr, x, y + (box + gap) * 2, box, "LMB", hudMouseDown(0), rounded);
+        hudKeyBox(fr, x + box + gap, y + (box + gap) * 2, box, "RMB", hudMouseDown(1), rounded);
+    }
+
+    private static void hudKeyBox(avn fr, float x, float y, int size, String label,
+            boolean pressed, boolean rounded) {
+        float radius = rounded ? HUD_CORNER_RADIUS : 0.0f;
+        hudRoundedRect(x, y, size, size, radius, pressed ? 0x6FFFFFFF : HUD_PANEL_COLOR);
+        hudRoundedOutline(x, y, size, size, radius, 1.0f, HUD_BORDER_COLOR);
+        int textW = fr.a(label);
+        hudDrawText(fr, label, x + size / 2.0f - textW / 2.0f, y + size / 2.0f - 4.0f,
+                pressed ? 0xFF000000 : -1, false, false, 40, HUD_CHROMA_WAVE, size, size);
+    }
+
+    /** XP bar: 80 px track, level label right of it. */
+    private static void hudDrawXpBar(avn fr, bew player, float x, float y, int w, int h) {
+        int barW = 80;
+        int barH = 5;
+        float frac = player == null ? 0.0f : player.bD;
+        if (!(frac >= 0.0f)) {
+            frac = 0.0f;
+        } else if (frac > 1.0f) {
+            frac = 1.0f;
+        }
+        float barY = y + fr.a / 2.0f - barH / 2.0f;
+        hudRoundedRect(x, barY, barW, barH, 0.0f, 0x6F000000);
+        hudRoundedRect(x, barY, barW * frac, barH, 0.0f, 0xA040C040);
+        String level = player == null ? "Lv --" : "Lv " + player.bB;
+        hudDrawText(fr, level, x + barW + 3.0f, y, -1, hudElementShadow[21], false, 40,
+                HUD_CHROMA_WAVE, w, h);
+    }
+
+    /** Food bar: 80 px track, food level fill plus the saturation line. */
+    private static void hudDrawFoodBar(avn fr, bew player, float x, float y, int w, int h) {
+        int barW = 80;
+        int barH = 5;
+        int food = 0;
+        float saturation = 0.0f;
+        if (player != null && player.cl() != null) {
+            xg stats = player.cl();
+            food = stats.a();
+            saturation = stats.e();
+        }
+        if (food < 0) {
+            food = 0;
+        } else if (food > 20) {
+            food = 20;
+        }
+        float barY = y + fr.a / 2.0f - barH / 2.0f;
+        hudRoundedRect(x, barY, barW, barH, 0.0f, 0x6F000000);
+        hudRoundedRect(x, barY, barW * (food / 20.0f), barH, 0.0f, 0xA0C06000);
+        float sat = saturation / 20.0f;
+        if (sat > 1.0f) {
+            sat = 1.0f;
+        }
+        if (sat > 0.0f) {
+            hudRoundedRect(x, barY + barH - 1.0f, barW * sat, 1.0f, 0.0f, 0xA0FFD24A);
+        }
+        String label = "Food " + food + "/20";
+        hudDrawText(fr, label, x + barW + 3.0f, y, -1, hudElementShadow[22], false, 40,
+                HUD_CHROMA_WAVE, w, h);
+    }
+
+    /** Lunar scoreboard: header and body rounded rects, rows from the bottom, 2 px inset. */
+    private static void hudDrawScoreboard(avn fr, float x, float y, int w, int h) {
+        int rows = hudScoreboardRowCount;
+        int fh = fr.a;
+        int bodyTop = h - rows * fh - 1;
+        int headerTop = bodyTop - fh;
+        hudRoundedRect(x, y + headerTop, w, fh, HUD_CORNER_RADIUS, HUD_SCOREBOARD_COLOR);
+        hudRoundedRect(x, y + bodyTop, w, h - fh, HUD_CORNER_RADIUS, HUD_SCOREBOARD_COLOR);
+        if (hudElementBorder[18]) {
+            hudRoundedOutline(x, y, w, h, HUD_CORNER_RADIUS, HUD_BORDER_THICKNESS,
+                    hudElementBorderColor[18]);
+        }
+        boolean shadow = hudElementShadow[18];
+        for (int i = 0; i < rows; i++) {
+            String name = hudScoreboardNames[i];
+            if (name == null) {
+                continue;
+            }
+            float rowY = y + h - (i + 1) * fh;
+            String row = name + ": " + hudScoreboardScores[i];
+            hudDrawText(fr, row, x + 2.0f, rowY, -1, shadow, hudElementChroma[18],
+                    hudElementChromaSpeed[18], hudElementChromaType[18], w, h);
+        }
+        String title = hudScoreboardTitle;
+        if (title != null && !title.isEmpty()) {
+            int titleW = fr.a(title);
+            float lastRowY = y + h - rows * fh;
+            hudDrawText(fr, title, x + 2.0f + (w - 4.0f) / 2.0f - titleW / 2.0f,
+                    lastRowY - fh, -1, shadow, hudElementChroma[18], hudElementChromaSpeed[18],
+                    hudElementChromaType[18], w, h);
+        }
+    }
+
+    // ---- Lunar HUD framework: per-element content ---------------------------------------
+
+    private static void hudMeasureElement(avn fr, ave mc, int i) {
+        hudElementLineCount = 0;
+        hudElementContentWidth = 0;
+        hudElementContentHeight = 0;
+        hudElementVisible = true;
+        bew player = mc.h;
+        switch (i) {
+            case 0:
+                hudAddLine("ojbs", ACCENT);
+                break;
+            case 1:
+                hudAddLine(hudClockText(), hudElementTextColor[1]);
+                break;
+            case 2: {
+                long now = System.currentTimeMillis();
+                int left = hudClicksPerSecond(hudLeftClicks, hudLeftClickHead, now);
+                int right = hudClicksPerSecond(hudRightClicks, hudRightClickHead, now);
+                hudAddLine(right > 0 ? left + " | " + right + " CPS" : left + " CPS",
+                        hudElementTextColor[2]);
+                break;
+            }
+            case 3:
+                hudElementContentWidth = 3 * 18 + 2;
+                hudElementContentHeight = 3 * 18 + 2;
+                return;
+            case 4: {
+                if (player == null) {
+                    hudAddLine("X: --, Y: --, Z: --", hudElementTextColor[4]);
+                    break;
+                }
+                hudAddLine("X: " + hudFixed(player.s) + ", Y: " + hudFixed(player.t)
+                        + ", Z: " + hudFixed(player.u) + ", " + hudCardinal(player.y),
+                        hudElementTextColor[4]);
+                break;
+            }
+            case 5: {
+                if (player == null) {
+                    hudAddLine("--", hudElementTextColor[5]);
+                    break;
+                }
+                hudAddLine(hudCardinal(player.y) + " " + hudFixed1(player.y) + " / "
+                        + hudFixed1(player.z), hudElementTextColor[5]);
+                break;
+            }
+            case 6:
+                hudAddLine(fps + " FPS", hudElementTextColor[6]);
+                break;
+            case 7: {
+                int ping = hudPing(mc);
+                hudAddLine(ping < 0 ? "[--ms]" : "[" + ping + "ms]", hudElementTextColor[7]);
+                break;
+            }
+            case 8:
+                hudArmorLines(player);
+                break;
+            case 9:
+                hudPotionLines(player);
+                break;
+            case 10: {
+                int food = 0;
+                float saturation = 0.0f;
+                if (player != null && player.cl() != null) {
+                    food = player.cl().a();
+                    saturation = player.cl().e();
+                }
+                hudAddLine("Sat: " + hudFixed(saturation) + " Food: " + food,
+                        hudElementTextColor[10]);
+                break;
+            }
+            case 11:
+                hudAddLine("Potions: " + hudPotionCount(player), hudElementTextColor[11]);
+                break;
+            case 12: {
+                long day = 0L;
+                if (mc.f != null) {
+                    day = mc.f.K() / 24000L;
+                }
+                hudAddLine("Day: " + day, hudElementTextColor[12]);
+                break;
+            }
+            case 13: {
+                String address = hudServerAddress(mc);
+                hudAddLine(address, hudElementTextColor[13]);
+                break;
+            }
+            case 14: {
+                Runtime runtime = Runtime.getRuntime();
+                long used = (runtime.totalMemory() - runtime.freeMemory()) >> 20;
+                long max = runtime.maxMemory() >> 20;
+                hudAddLine("Mem: " + used + "/" + max + " MB", hudElementTextColor[14]);
+                break;
+            }
+            case 15:
+                hudAddLine("Playtime: " + hudPlaytime(), hudElementTextColor[15]);
+                break;
+            case 16: {
+                if (player == null) {
+                    hudAddLine("Vel: --", hudElementTextColor[16]);
+                    break;
+                }
+                double speed = Math.sqrt(player.v * player.v + player.x * player.x) * 20.0;
+                hudAddLine("Vel: " + hudFixed(speed), hudElementTextColor[16]);
+                break;
+            }
+            case 17: {
+                String reach = hudReachText(mc, player);
+                hudAddLine(reach, hudElementTextColor[17]);
+                break;
+            }
+            case 18:
+                hudMeasureScoreboard(fr, mc);
+                return;
+            case 19:
+                hudStaffLines(mc);
+                break;
+            case 20: {
+                zx held = player == null ? null : player.bA();
+                if (held == null) {
+                    hudAddLine("--", hudElementTextColor[20]);
+                } else {
+                    hudAddLine(hudShort(held.q()) + " x" + held.b, hudElementTextColor[20]);
+                }
+                break;
+            }
+            case 21:
+                hudElementContentWidth = 80 + 3 + fr.a("Lv 30");
+                hudElementContentHeight = fr.a;
+                return;
+            case 22:
+                hudElementContentWidth = 80 + 3 + fr.a("Food 20/20");
+                hudElementContentHeight = fr.a;
+                return;
+            default:
+                break;
+        }
+        if (hudElementLineCount <= 0) {
+            hudElementVisible = false;
+            return;
+        }
+        int maxWidth = 0;
+        for (int l = 0; l < hudElementLineCount; l++) {
+            if (hudElementLines[l] == null) {
+                continue;
+            }
+            int lineWidth = fr.a(hudElementLines[l]);
+            if (lineWidth > maxWidth) {
+                maxWidth = lineWidth;
+            }
+        }
+        hudElementContentWidth = maxWidth;
+        hudElementContentHeight = hudElementLineCount == 1
+                ? fr.a : hudElementLineCount * fr.a + hudElementLineCount;
+    }
+
+    private static void hudArmorLines(bew player) {
+        int shown = 0;
+        if (player != null && player.bi != null && player.bi.b != null) {
+            for (int slot = 0; slot < player.bi.b.length && slot < 4; slot++) {
+                zx stack = player.bi.b[slot];
+                if (stack == null) {
+                    continue;
+                }
+                int max = stack.j();
+                int damage = stack.h();
+                String pct = max > 0 ? ((max - damage) * 100 / max) + "%" : "?";
+                hudAddLine(hudShort(stack.q()) + " " + pct, hudElementTextColor[8]);
+                shown++;
+            }
+        }
+        if (shown == 0) {
+            hudAddLine("Armor: --", hudElementTextColor[8]);
+        }
+    }
+
+    private static void hudPotionLines(bew player) {
+        if (player == null) {
+            return;
+        }
+        java.util.Collection<?> effects;
+        try {
+            effects = player.bl();
+        } catch (Throwable t) {
+            return;
+        }
+        if (effects == null || effects.isEmpty()) {
+            return;
+        }
+        java.util.Iterator<?> it = effects.iterator();
+        int shown = 0;
+        while (it.hasNext() && shown < HUD_MAX_POTION_LINES) {
+            Object next = it.next();
+            if (!(next instanceof pf)) {
+                continue;
+            }
+            pf effect = (pf) next;
+            String name = effect.g();
+            if (name == null || name.isEmpty()) {
+                name = "Effect";
+            }
+            StringBuilder sb = new StringBuilder(24);
+            sb.append(name);
+            int amplifier = effect.c();
+            if (amplifier > 0) {
+                sb.append(' ').append(amplifier + 1);
+            }
+            sb.append(' ').append(hudDuration(effect.b() / 20));
+            hudAddLine(sb.toString(), hudElementTextColor[9]);
+            shown++;
+        }
+    }
+
+    private static int hudPotionCount(bew player) {
+        if (player == null) {
+            return 0;
+        }
+        try {
+            java.util.Collection<?> effects = player.bl();
+            if (effects == null) {
+                return 0;
+            }
+            int count = effects.size();
+            return count < 0 ? 0 : Math.min(count, 32);
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+
+    private static int hudPing(ave mc) {
+        try {
+            if (mc.u() == null || mc.h == null) {
+                return -1;
+            }
+            bdc info = mc.u().a(mc.h.aK());
+            return info == null ? -1 : info.c();
+        } catch (Throwable t) {
+            return -1;
+        }
+    }
+
+    private static String hudServerAddress(ave mc) {
+        try {
+            bde data = mc.D();
+            if (data == null || data.b == null || data.b.isEmpty()) {
+                return "singleplayer";
+            }
+            return hudShort(data.b);
+        } catch (Throwable t) {
+            return "singleplayer";
+        }
+    }
+
+    private static String hudReachText(ave mc, bew player) {
+        pk target = mc.i;
+        if (player == null || target == null) {
+            return "Reach: --";
+        }
+        double dx = target.s - player.s;
+        double dy = (target.t + target.aS()) - (player.t + player.aS());
+        double dz = target.u - player.u;
+        double distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        // Only a target actually within arm's length is a reach reading, not a memory.
+        if (distance > 6.0) {
+            return "Reach: --";
+        }
+        return "Reach: " + hudFixed(distance);
+    }
+
+    private static void hudStaffLines(ave mc) {
+        hudAddLine("Staff List", 0xFFFFD24A);
+        int shown = 0;
+        int team = getTeamMemberCount();
+        for (int i = 0; i < team && shown < HUD_MAX_STAFF_LINES; i++) {
+            String name = getTeamMember(i);
+            if (name == null) {
+                continue;
+            }
+            hudAddLine(" " + name, hudElementTextColor[19]);
+            shown++;
+        }
+        if (shown == 0 && mc.f != null && mc.f.f != null) {
+            java.util.List<pk> players = mc.f.f;
+            for (int i = 0; i < players.size() && shown < HUD_MAX_STAFF_LINES; i++) {
+                pk other = players.get(i);
+                if (other == null) {
+                    continue;
+                }
+                String name = hudShort(other.e_());
+                if (name.isEmpty()) {
+                    continue;
+                }
+                hudAddLine(" " + name, hudElementTextColor[19]);
+                shown++;
+            }
+        }
+        if (shown == 0) {
+            hudAddLine(" --", hudElementTextColor[19]);
+        }
+    }
+
+    private static void hudMeasureScoreboard(avn fr, ave mc) {
+        hudScoreboardTitle = null;
+        hudScoreboardRowCount = 0;
+        if (mc.f != null) {
+            auo board = mc.f.Z();
+            if (board != null) {
+                auk objective = board.a(1);
+                if (objective != null) {
+                    String title = objective.d();
+                    if (title == null || title.isEmpty()) {
+                        title = objective.b();
+                    }
+                    hudScoreboardTitle = hudShort(title);
+                    java.util.Collection<?> scores = board.i(objective);
+                    if (scores != null) {
+                        java.util.Iterator<?> it = scores.iterator();
+                        while (it.hasNext() && hudScoreboardRowCount < HUD_MAX_SCOREBOARD_ROWS) {
+                            Object next = it.next();
+                            if (!(next instanceof aum)) {
+                                continue;
+                            }
+                            aum score = (aum) next;
+                            String name = score.e();
+                            if (name == null || name.startsWith("#")) {
+                                continue;
+                            }
+                            hudScoreboardNames[hudScoreboardRowCount] = hudShort(name);
+                            hudScoreboardScores[hudScoreboardRowCount] = score.c();
+                            hudScoreboardRowCount++;
+                        }
+                    }
+                }
+            }
+        }
+        int rows = hudScoreboardRowCount;
+        if (hudScoreboardTitle == null && rows == 0) {
+            hudElementVisible = false;
+            return;
+        }
+        int widest = hudScoreboardTitle == null ? 0 : fr.a(hudScoreboardTitle);
+        for (int i = 0; i < rows; i++) {
+            int lineWidth = fr.a(hudScoreboardNames[i]) + fr.a(": ")
+                    + fr.a(Integer.toString(hudScoreboardScores[i]));
+            if (lineWidth > widest) {
+                widest = lineWidth;
+            }
+        }
+        hudElementContentWidth = widest + 4;
+        hudElementContentHeight = rows * fr.a + 10;
+    }
+
+    // ---- Lunar HUD framework: live values ------------------------------------------------
+
+    private static String hudClockText() {
+        java.util.Calendar cal = java.util.Calendar.getInstance();
+        int hour = cal.get(java.util.Calendar.HOUR_OF_DAY);
+        int minute = cal.get(java.util.Calendar.MINUTE);
+        if (hudClock24h) {
+            return hudPad2(hour) + ":" + hudPad2(minute);
+        }
+        int h12 = hour % 12;
+        if (h12 == 0) {
+            h12 = 12;
+        }
+        return h12 + ":" + hudPad2(minute) + " " + (hour < 12 ? "AM" : "PM");
+    }
+
+    private static String hudDuration(int seconds) {
+        int s = seconds < 0 ? 0 : seconds;
+        return (s / 60) + ":" + hudPad2(s % 60);
+    }
+
+    private static String hudPlaytime() {
+        long now = System.currentTimeMillis();
+        if (hudSessionStartMillis == 0L) {
+            hudSessionStartMillis = now;
+        }
+        long elapsed = now - hudSessionStartMillis;
+        if (elapsed < 0L) {
+            elapsed = 0L;
+        }
+        long seconds = elapsed / 1000L;
+        return (seconds / 3600L) + ":" + hudPad2((int) ((seconds / 60L) % 60L)) + ":"
+                + hudPad2((int) (seconds % 60L));
+    }
+
+    private static String hudPad2(int value) {
+        return value < 10 ? "0" + value : Integer.toString(value);
+    }
+
+    private static String hudFixed(double value) {
+        return String.format(java.util.Locale.US, "%.2f", Double.valueOf(value));
+    }
+
+    private static String hudFixed1(double value) {
+        return String.format(java.util.Locale.US, "%.1f", Double.valueOf(value));
+    }
+
+    private static String hudCardinal(float yaw) {
+        float y = yaw % 360.0f;
+        if (y < 0.0f) {
+            y += 360.0f;
+        }
+        if (y < 45.0f || y >= 315.0f) {
+            return "S";
+        }
+        if (y < 135.0f) {
+            return "W";
+        }
+        if (y < 225.0f) {
+            return "N";
+        }
+        return "E";
+    }
+
+    /** Strips section codes and caps a label so an outside string cannot grow the HUD. */
+    private static String hudShort(String text) {
+        String plain = hudStripFormatting(text).trim();
+        if (plain.length() > 24) {
+            plain = plain.substring(0, 23) + "...";
+        }
+        return plain;
+    }
+
+    private static boolean hudMouseDown(int button) {
+        try {
+            return Mouse.isButtonDown(button);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private static void hudPollClicks() {
+        try {
+            long now = System.currentTimeMillis();
+            boolean left = Mouse.isButtonDown(0);
+            boolean right = Mouse.isButtonDown(1);
+            if (left && !hudLastLeftDown) {
+                hudLeftClicks[hudLeftClickHead % HUD_CLICK_RING] = now;
+                hudLeftClickHead++;
+            }
+            if (right && !hudLastRightDown) {
+                hudRightClicks[hudRightClickHead % HUD_CLICK_RING] = now;
+                hudRightClickHead++;
+            }
+            hudLastLeftDown = left;
+            hudLastRightDown = right;
+        } catch (Throwable ignored) {
+            // No mouse on this thread: CPS stays at zero.
+        }
+    }
+
+    private static int hudClicksPerSecond(long[] ring, int head, long now) {
+        int count = 0;
+        int cap = ring.length;
+        for (int i = 0; i < cap; i++) {
+            long stamp = ring[(head - 1 - i + cap * 2) % cap];
+            if (stamp <= 0L || now - stamp > 1000L) {
+                break;
+            }
+            count++;
+        }
+        return count;
+    }
+
+    // ---- Lunar HUD framebuffer cache ----------------------------------------------------
+    // research/36 §2: one framebuffer at display resolution, 50 ms redraw floor, dirty
+    // flag, one fullscreen blit per frame. Falls back to direct drawing when the EXT
+    // framebuffer object is unavailable or incomplete.
+
+    private static boolean hudCacheBegin(int width, int height) {
+        if (!hudCacheEnabled || width <= 0 || height <= 0) {
+            return false;
+        }
+        if (!hudCacheReady(width, height)) {
+            return false;
+        }
+        EXTFramebufferObject.glBindFramebufferEXT(
+                EXTFramebufferObject.GL_FRAMEBUFFER_EXT, hudFbo);
+        return true;
+    }
+
+    private static void hudCacheEnd(int width, int height) {
+        EXTFramebufferObject.glBindFramebufferEXT(
+                EXTFramebufferObject.GL_FRAMEBUFFER_EXT, 0);
+        GL11.glEnable(GL11.GL_TEXTURE_2D);
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, hudFboTexture);
+        GL11.glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+        GL11.glBegin(GL11.GL_QUADS);
+        try {
+            // The FBO texture's v axis points up, the HUD ortho's y axis points down.
+            GL11.glTexCoord2f(0.0f, 1.0f);
+            GL11.glVertex2f(0.0f, 0.0f);
+            GL11.glTexCoord2f(1.0f, 1.0f);
+            GL11.glVertex2f(width, 0.0f);
+            GL11.glTexCoord2f(1.0f, 0.0f);
+            GL11.glVertex2f(width, height);
+            GL11.glTexCoord2f(0.0f, 0.0f);
+            GL11.glVertex2f(0.0f, height);
+        } finally {
+            GL11.glEnd();
+        }
+        GL11.glDisable(GL11.GL_TEXTURE_2D);
+    }
+
+    private static boolean hudCacheReady(int width, int height) {
+        if (hudFboFailed) {
+            return false;
+        }
+        if (hudFboSupported && hudFboWidth == width && hudFboHeight == height) {
+            return true;
+        }
+        hudCacheDelete();
+        try {
+            hudFbo = EXTFramebufferObject.glGenFramebuffersEXT();
+            hudFboTexture = GL11.glGenTextures();
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, hudFboTexture);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER,
+                    GL11.GL_NEAREST);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER,
+                    GL11.GL_NEAREST);
+            GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA, width, height, 0,
+                    GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, (java.nio.ByteBuffer) null);
+            EXTFramebufferObject.glBindFramebufferEXT(
+                    EXTFramebufferObject.GL_FRAMEBUFFER_EXT, hudFbo);
+            EXTFramebufferObject.glFramebufferTexture2DEXT(
+                    EXTFramebufferObject.GL_FRAMEBUFFER_EXT,
+                    EXTFramebufferObject.GL_COLOR_ATTACHMENT0_EXT,
+                    GL11.GL_TEXTURE_2D, hudFboTexture, 0);
+            int status = EXTFramebufferObject.glCheckFramebufferStatusEXT(
+                    EXTFramebufferObject.GL_FRAMEBUFFER_EXT);
+            hudFboSupported = status == EXTFramebufferObject.GL_FRAMEBUFFER_COMPLETE_EXT;
+        } catch (Throwable t) {
+            hudFboSupported = false;
+        } finally {
+            try {
+                EXTFramebufferObject.glBindFramebufferEXT(
+                        EXTFramebufferObject.GL_FRAMEBUFFER_EXT, 0);
+            } catch (Throwable ignored) {
+                // Context without EXT_framebuffer_object: the direct path stays.
+            }
+        }
+        if (!hudFboSupported) {
+            hudCacheDelete();
+            hudFboFailed = true;
+            return false;
+        }
+        hudFboWidth = width;
+        hudFboHeight = height;
+        hudCacheDirty = true;
+        return true;
+    }
+
+    private static void hudCacheDelete() {
+        try {
+            if (hudFbo != 0) {
+                EXTFramebufferObject.glDeleteFramebuffersEXT(hudFbo);
+            }
+        } catch (Throwable ignored) {
+            // Already gone or unsupported.
+        }
+        if (hudFboTexture != 0) {
+            GL11.glDeleteTextures(hudFboTexture);
+        }
+        hudFbo = 0;
+        hudFboTexture = 0;
+        hudFboWidth = 0;
+        hudFboHeight = 0;
+        hudFboSupported = false;
+    }
+
+
+    /** Filled quad; the caller has already set the colour. */
+    private static void hudQuad(float x, float y, float w, float h) {
+        if (w <= 0.0f || h <= 0.0f) {
+            return;
+        }
+        GL11.glBegin(GL11.GL_QUADS);
+        try {
+            GL11.glVertex2f(x, y);
+            GL11.glVertex2f(x + w, y);
+            GL11.glVertex2f(x + w, y + h);
+            GL11.glVertex2f(x, y + h);
+        } finally {
+            GL11.glEnd();
+        }
+    }
+
+    /**
+     * Lunar {@code guqxwzteavxnzn#ltyvxytqqtzvaz}: three flat rects plus four quarter
+     * discs, each a 4-segment cos/sin arc. Radius 0 draws a plain quad.
+     */
+    private static void hudRoundedRect(float x, float y, float w, float h, float radius, int argb) {
+        if (w <= 0.0f || h <= 0.0f) {
+            return;
+        }
+        setColor(argb);
+        float r = radius;
+        if (r > w / 2.0f) {
+            r = w / 2.0f;
+        }
+        if (r > h / 2.0f) {
+            r = h / 2.0f;
+        }
+        if (r <= 0.0f) {
+            hudQuad(x, y, w, h);
+            return;
+        }
+        hudQuad(x + r, y, w - r * 2.0f, r);
+        hudQuad(x, y + r, w, h - r * 2.0f);
+        hudQuad(x + r, y + h - r, w - r * 2.0f, r);
+        hudQuarterDisc(x + r, y + r, r, -1, -1);
+        hudQuarterDisc(x + w - r, y + r, r, 1, -1);
+        hudQuarterDisc(x + w - r, y + h - r, r, 1, 1);
+        hudQuarterDisc(x + r, y + h - r, r, -1, 1);
+    }
+
+    /** Four triangles sweeping {@code k * PI/8}, k = 0..4, the corner arc table. */
+    private static void hudQuarterDisc(float cx, float cy, float r, int sx, int sy) {
+        GL11.glBegin(GL11.GL_TRIANGLE_FAN);
+        try {
+            GL11.glVertex2f(cx, cy);
+            for (int k = 0; k <= 4; k++) {
+                double angle = k * Math.PI / 8.0;
+                GL11.glVertex2f(cx + sx * r * (float) Math.cos(angle),
+                        cy + sy * r * (float) Math.sin(angle));
+            }
+        } finally {
+            GL11.glEnd();
+        }
+    }
+
+    /** Rounded outline over the same path as {@link #hudRoundedRect}, as a line loop. */
+    private static void hudRoundedOutline(float x, float y, float w, float h, float radius,
+            float thickness, int argb) {
+        if (w <= 0.0f || h <= 0.0f) {
+            return;
+        }
+        float r = radius;
+        if (r > w / 2.0f) {
+            r = w / 2.0f;
+        }
+        if (r > h / 2.0f) {
+            r = h / 2.0f;
+        }
+        if (r < 0.0f) {
+            r = 0.0f;
+        }
+        setColor(argb);
+        GL11.glLineWidth(thickness > 0.0f ? thickness : HUD_BORDER_THICKNESS);
+        GL11.glBegin(GL11.GL_LINE_LOOP);
+        try {
+            GL11.glVertex2f(x + r, y);
+            GL11.glVertex2f(x + w - r, y);
+            for (int k = 1; k <= 4; k++) {
+                double a = k * Math.PI / 8.0;
+                GL11.glVertex2f(x + w - r + r * (float) Math.sin(a),
+                        y + r - r * (float) Math.cos(a));
+            }
+            GL11.glVertex2f(x + w, y + h - r);
+            for (int k = 1; k <= 4; k++) {
+                double a = k * Math.PI / 8.0;
+                GL11.glVertex2f(x + w - r + r * (float) Math.cos(a),
+                        y + h - r + r * (float) Math.sin(a));
+            }
+            GL11.glVertex2f(x + r, y + h);
+            for (int k = 1; k <= 4; k++) {
+                double a = k * Math.PI / 8.0;
+                GL11.glVertex2f(x + r - r * (float) Math.sin(a),
+                        y + h - r + r * (float) Math.cos(a));
+            }
+            GL11.glVertex2f(x, y + r);
+            for (int k = 1; k <= 4; k++) {
+                double a = k * Math.PI / 8.0;
+                GL11.glVertex2f(x + r - r * (float) Math.cos(a),
+                        y + r - r * (float) Math.sin(a));
+            }
+        } finally {
+            GL11.glEnd();
+            GL11.glLineWidth(1.0f);
+        }
+    }
+
     /**
      * Per-frame entry point. Must be invoked on the Minecraft render thread with the GL
      * context current (ave.h()V entry). Safe to call with null or a non-ave object.
@@ -1192,6 +2874,7 @@ public final class OjbsHelper {
 
             frameCount++;
             updateFps();
+            hudPollClicks();
 
             // RSHIFT rising edge opens the menu when no screen is open. The held flag stays
             // true until the key is released, so closing the menu with the key still down
@@ -1289,9 +2972,14 @@ public final class OjbsHelper {
         if (fr == null) {
             return;
         }
-        avr sr = new avr(mc);
-        int sw = sr.a();
-        int sh = sr.b();
+        // Lunar's HUD space is display pixels: its cache ortho runs at framebuffer size.
+        int sw = mc.d;
+        int sh = mc.e;
+        if (sw <= 0 || sh <= 0) {
+            avr sr = new avr(mc);
+            sw = sr.a();
+            sh = sr.b();
+        }
         if (sw <= 0 || sh <= 0) {
             return;
         }
@@ -1340,6 +3028,13 @@ public final class OjbsHelper {
         GL11.glGetFloat(GL11.GL_LINE_WIDTH, lineBuf);
         float prevLineWidth = lineBuf.get(0);
 
+        colorBuf.clear();
+        GL11.glGetFloat(GL11.GL_COLOR_CLEAR_VALUE, colorBuf);
+        float prevClearR = colorBuf.get(0);
+        float prevClearG = colorBuf.get(1);
+        float prevClearB = colorBuf.get(2);
+        float prevClearA = colorBuf.get(3);
+
         // --- Minecraft GUI ortho, same shape as bfk.j() (setupOverlayRendering) ----------
         GL11.glMatrixMode(GL11.GL_PROJECTION);
         GL11.glPushMatrix();
@@ -1361,7 +3056,29 @@ public final class OjbsHelper {
             GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
             GL11.glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
 
-            drawHudContent(fr, sw, sh);
+            boolean cacheActive = hudCacheBegin(sw, sh);
+            if (cacheActive) {
+                try {
+                    long now = System.currentTimeMillis();
+                    // Redraw at most every 50 ms, immediately when the HUD is dirty.
+                    if (hudCacheDirty || hudCacheLastMillis == 0L
+                            || now - hudCacheLastMillis >= HUD_CACHE_THROTTLE_MILLIS
+                            || now < hudCacheLastMillis) {
+                        hudCacheDirty = false;
+                        hudCacheLastMillis = now;
+                        GL11.glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+                        GL11.glClear(GL11.GL_COLOR_BUFFER_BIT);
+                        GL11.glEnable(GL11.GL_BLEND);
+                        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+                        drawHudContent(fr, sw, sh);
+                    }
+                } finally {
+                    hudCacheEnd(sw, sh);
+                    GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+                }
+            } else {
+                drawHudContent(fr, sw, sh);
+            }
         } finally {
             GL11.glMatrixMode(GL11.GL_MODELVIEW);
             GL11.glPopMatrix();
@@ -1378,6 +3095,7 @@ public final class OjbsHelper {
             restoreEnabled(GL11.GL_TEXTURE_2D, prevTexture);
             GL11.glBlendFunc(prevBlendSrc, prevBlendDst);
             GL11.glLineWidth(prevLineWidth);
+            GL11.glClearColor(prevClearR, prevClearG, prevClearB, prevClearA);
             GL11.glColor4f(prevR, prevG, prevB, prevA);
             if (prevTextureId != 0) {
                 GL11.glBindTexture(GL11.GL_TEXTURE_2D, prevTextureId);
@@ -1385,45 +3103,17 @@ public final class OjbsHelper {
         }
     }
 
-    private static void drawHudContent(avn fr, int sw, int sh) {        long now = System.currentTimeMillis();
-        STATS.setLength(0);
-        STATS.append(frameCount).append(" | ").append(fps).append(" fps");
-        String stats = STATS.toString();
-        String brand = "ojbs";
-
-        final int inset = 6;
-        final int pad = 4;
-        final int bar = 2;
-        final int gap = 4;
-
-        int brandW = fr.a(brand);
-        int statsW = fr.a(stats);
-        int w = bar + pad + brandW + gap + statsW + pad;
-        int h = pad + fr.a + pad;
-        int x = inset;
-        int y = inset;
-
-        // Translucent dark panel + accent bar, both as plain GL_QUADS.
-        GL11.glBegin(GL11.GL_QUADS);
-        GL11.glColor4f(0.063f, 0.071f, 0.086f, 0.78f);
-        GL11.glVertex2f(x, y);
-        GL11.glVertex2f(x + w, y);
-        GL11.glVertex2f(x + w, y + h);
-        GL11.glVertex2f(x, y + h);
-
-        GL11.glColor4f(0.306f, 0.588f, 1.0f, 1.0f);
-        GL11.glVertex2f(x, y);
-        GL11.glVertex2f(x + bar, y);
-        GL11.glVertex2f(x + bar, y + h);
-        GL11.glVertex2f(x, y + h);
-        GL11.glEnd();
-
-        int tx = x + bar + pad;
-        int ty = y + pad;
-        GL11.glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
-        hudText(fr, brand, (float) tx, (float) ty, ACCENT);
-        hudText(fr, stats, (float) (tx + brandW + gap), (float) ty, TEXT);
-        int nextY = y + h;
+    private static void drawHudContent(avn fr, int sw, int sh) {
+        long now = System.currentTimeMillis();
+        // Every element goes through the Lunar transform: push, scale, anchor resolve,
+        // draw, pop. Draw order is the element table order.
+        ave mc = ave.A();
+        if (mc != null) {
+            for (int i = 0; i < HUD_ELEMENT_COUNT; i++) {
+                hudDrawElement(fr, mc, i, sw, sh);
+            }
+        }
+        int nextY = 34;
 
         // Second compact panel under the watermark: Route A cosmetics summary (single line;
         // multi-line input is reduced to its first line defensively).
@@ -1437,26 +3127,16 @@ public final class OjbsHelper {
                 cosmetics = cosmetics.substring(0, 93) + "...";
             }
             if (cosmetics.length() > 0) {
+                int pad = 4;
+                int bar = 2;
+                int cx = 6;
                 int cy = nextY + 3;
                 int cw = bar + pad + fr.a(cosmetics) + pad;
                 int ch = pad + fr.a + pad;
 
-                GL11.glBegin(GL11.GL_QUADS);
-                GL11.glColor4f(0.063f, 0.071f, 0.086f, 0.78f);
-                GL11.glVertex2f(x, cy);
-                GL11.glVertex2f(x + cw, cy);
-                GL11.glVertex2f(x + cw, cy + ch);
-                GL11.glVertex2f(x, cy + ch);
-
-                GL11.glColor4f(0.306f, 0.588f, 1.0f, 1.0f);
-                GL11.glVertex2f(x, cy);
-                GL11.glVertex2f(x + bar, cy);
-                GL11.glVertex2f(x + bar, cy + ch);
-                GL11.glVertex2f(x, cy + ch);
-                GL11.glEnd();
-
-                GL11.glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
-                hudText(fr, cosmetics, (float) (x + bar + pad), (float) (cy + pad), TEXT);
+                hudRoundedRect(cx, cy, cw, ch, HUD_CORNER_RADIUS, HUD_PANEL_COLOR);
+                hudRoundedRect(cx, cy, bar, ch, HUD_CORNER_RADIUS, ACCENT);
+                hudText(fr, cosmetics, (float) (cx + bar + pad), (float) (cy + pad), TEXT);
                 nextY = cy + ch;
             }
         }
@@ -1465,7 +3145,7 @@ public final class OjbsHelper {
         // something is stored so the normal HUD stays quiet.
         String debug = apolloDebugLineOrNull();
         if (debug != null) {
-            hudText(fr, debug, (float) x, (float) (nextY + 3), 0xFF9AA3B2);
+            hudText(fr, debug, 6.0f, (float) (nextY + 3), 0xFF9AA3B2);
         }
 
         // Server-pushed Apollo panels: cooldowns bottom-right, notifications upper-right,
