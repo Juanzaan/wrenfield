@@ -13,8 +13,10 @@
 //!   [`ProtoError`]; nothing panics and nothing allocates from an unchecked length.
 //!
 //! Field numbers for the messages documented in `research/66` come from that
-//! desk. Numbers marked "inferred" were not recoverable from the notes and are
-//! the shape a local mock and the tests use.
+//! desk; the game-websocket messages were corrected against the harvested Lunar
+//! protos in `research/93` (`research/data/lunar-protocol-protos/`). Numbers
+//! marked "inferred" were not recoverable from the notes and are the shape a
+//! local mock and the tests use.
 
 use std::fmt;
 
@@ -241,6 +243,22 @@ impl ProtoMessage {
         self.varint(number).map(|value| value as i64)
     }
 
+    pub fn int32(&self, number: u32) -> Option<i32> {
+        self.varint(number).map(|value| value as i32)
+    }
+
+    pub fn fixed64(&self, number: u32) -> Option<u64> {
+        match self.get(number) {
+            Some(ProtoValue::Fixed64(bytes)) => Some(u64::from_le_bytes(*bytes)),
+            _ => None,
+        }
+    }
+
+    /// `None` when the field is absent, so proto3 presence survives.
+    pub fn optional_bool(&self, number: u32) -> Option<bool> {
+        self.varint(number).map(|value| value != 0)
+    }
+
     pub fn bytes(&self, number: u32) -> Result<Option<&[u8]>, ProtoError> {
         match self.get(number) {
             None => Ok(None),
@@ -290,6 +308,24 @@ impl ProtoMessage {
             let text = std::str::from_utf8(bytes)
                 .map_err(|_| ProtoError::InvalidUtf8 { field: number })?;
             out.push(text.to_string());
+        }
+        Ok(out)
+    }
+
+    /// Decodes every occurrence of one repeated length-delimited field with a
+    /// message-specific decoder.
+    pub fn repeated_decoded<M>(
+        &self,
+        number: u32,
+        decode: impl Fn(&[u8]) -> Result<M, ProtoError>,
+    ) -> Result<Vec<M>, ProtoError> {
+        let mut out = Vec::new();
+        for value in self.get_all(number) {
+            let bytes = value.as_bytes().ok_or(ProtoError::WrongWireType {
+                field: number,
+                expected: "length-delimited",
+            })?;
+            out.push(decode(bytes)?);
         }
         Ok(out)
     }
@@ -403,6 +439,18 @@ impl ProtoWriter {
         self.varint(number, value as u64)
     }
 
+    /// `int32` is sign-extended to 64 bits on the wire, so negative values are
+    /// always ten-byte varints.
+    pub fn int32(&mut self, number: u32, value: i32) -> &mut Self {
+        self.varint(number, value as i64 as u64)
+    }
+
+    pub fn fixed64(&mut self, number: u32, value: u64) -> &mut Self {
+        write_tag(&mut self.out, number, WireType::Fixed64);
+        self.out.extend_from_slice(&value.to_le_bytes());
+        self
+    }
+
     pub fn bytes(&mut self, number: u32, value: &[u8]) -> &mut Self {
         write_tag(&mut self.out, number, WireType::LengthDelimited);
         write_varint(&mut self.out, value.len() as u64);
@@ -455,6 +503,64 @@ impl UuidAndUsername {
         Ok(Self {
             uuid: message.string(1)?.unwrap_or_default().to_string(),
             username: message.string(2)?.unwrap_or_default().to_string(),
+        })
+    }
+}
+
+/// `lunarclient.common.v1.Uuid{high64, low64}`: two fixed64 words, not text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Uuid {
+    pub high64: u64,
+    pub low64: u64,
+}
+
+impl Uuid {
+    pub fn new(high64: u64, low64: u64) -> Self {
+        Self { high64, low64 }
+    }
+
+    pub fn encode(&self) -> Vec<u8> {
+        let mut w = ProtoWriter::new();
+        w.fixed64(1, self.high64);
+        w.fixed64(2, self.low64);
+        w.finish()
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self, ProtoError> {
+        let message = ProtoMessage::decode(bytes)?;
+        Ok(Self {
+            high64: message.fixed64(1).unwrap_or(0),
+            low64: message.fixed64(2).unwrap_or(0),
+        })
+    }
+}
+
+/// `google.protobuf.Timestamp{seconds, nanos}`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Timestamp {
+    pub seconds: i64,
+    pub nanos: i32,
+}
+
+impl Timestamp {
+    pub fn new(seconds: i64, nanos: i32) -> Self {
+        Self { seconds, nanos }
+    }
+
+    pub fn encode(&self) -> Vec<u8> {
+        let mut w = ProtoWriter::new();
+        w.int64(1, self.seconds);
+        if self.nanos != 0 {
+            w.int32(2, self.nanos);
+        }
+        w.finish()
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self, ProtoError> {
+        let message = ProtoMessage::decode(bytes)?;
+        Ok(Self {
+            seconds: message.int64(1).unwrap_or(0),
+            nanos: message.int32(2).unwrap_or(0),
         })
     }
 }
@@ -547,6 +653,36 @@ impl LauncherVersion {
     }
 }
 
+/// `lunarclient.common.v1.MinecraftSkin{texture_id, model}`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct MinecraftSkin {
+    pub texture_id: String,
+    pub model: u64,
+}
+
+impl MinecraftSkin {
+    pub const MODEL_UNSPECIFIED: u64 = 0;
+    pub const MODEL_CLASSIC: u64 = 1;
+    pub const MODEL_SLIM: u64 = 2;
+
+    pub fn encode(&self) -> Vec<u8> {
+        let mut w = ProtoWriter::new();
+        if !self.texture_id.is_empty() {
+            w.string(1, &self.texture_id);
+        }
+        w.varint(2, self.model);
+        w.finish()
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self, ProtoError> {
+        let message = ProtoMessage::decode(bytes)?;
+        Ok(Self {
+            texture_id: message.string(1)?.unwrap_or_default().to_string(),
+            model: message.varint(2).unwrap_or(0),
+        })
+    }
+}
+
 /// `MinecraftIdentity.type`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum IdentityType {
@@ -578,13 +714,203 @@ impl IdentityType {
 // Asset-server handshake
 // ---------------------------------------------------------------------------
 
-/// `MinecraftIdentity` (fields 1, 2, 3, 8, 10 modelled; the rest stay opaque).
+/// `MinecraftIdentity.TextureState`.
+pub const TEXTURE_STATE_UNSPECIFIED: u64 = 0;
+pub const TEXTURE_STATE_ACTIVE: u64 = 1;
+pub const TEXTURE_STATE_INACTIVE: u64 = 2;
+
+/// `MinecraftIdentity.Skin{id, state, skin}`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct IdentitySkin {
+    pub id: String,
+    pub state: u64,
+    pub skin: Option<MinecraftSkin>,
+}
+
+impl IdentitySkin {
+    pub fn encode(&self) -> Vec<u8> {
+        let mut w = ProtoWriter::new();
+        if !self.id.is_empty() {
+            w.string(1, &self.id);
+        }
+        w.varint(2, self.state);
+        if let Some(skin) = &self.skin {
+            w.message(3, &skin.encode());
+        }
+        w.finish()
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self, ProtoError> {
+        let message = ProtoMessage::decode(bytes)?;
+        Ok(Self {
+            id: message.string(1)?.unwrap_or_default().to_string(),
+            state: message.varint(2).unwrap_or(0),
+            skin: message.decode_field(3, MinecraftSkin::decode)?,
+        })
+    }
+}
+
+/// `MinecraftIdentity.Cape{id, state, texture_id, alias}`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct IdentityCape {
+    pub id: String,
+    pub state: u64,
+    pub texture_id: String,
+    pub alias: String,
+}
+
+impl IdentityCape {
+    pub fn encode(&self) -> Vec<u8> {
+        let mut w = ProtoWriter::new();
+        if !self.id.is_empty() {
+            w.string(1, &self.id);
+        }
+        w.varint(2, self.state);
+        if !self.texture_id.is_empty() {
+            w.string(3, &self.texture_id);
+        }
+        if !self.alias.is_empty() {
+            w.string(4, &self.alias);
+        }
+        w.finish()
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self, ProtoError> {
+        let message = ProtoMessage::decode(bytes)?;
+        Ok(Self {
+            id: message.string(1)?.unwrap_or_default().to_string(),
+            state: message.varint(2).unwrap_or(0),
+            texture_id: message.string(3)?.unwrap_or_default().to_string(),
+            alias: message.string(4)?.unwrap_or_default().to_string(),
+        })
+    }
+}
+
+/// `Attributes.BannedScope.Type`.
+pub const BANNED_SCOPE_TYPE_UNSPECIFIED: u64 = 0;
+pub const BANNED_SCOPE_TYPE_MULTIPLAYER: u64 = 1;
+
+/// `MinecraftIdentity.Attributes.BannedScope{type, ban_id, expires, reason, reason_message}`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct BannedScope {
+    /// Field 1 `type`.
+    pub scope_type: u64,
+    pub ban_id: String,
+    pub expires: Option<Timestamp>,
+    pub reason: String,
+    pub reason_message: String,
+}
+
+impl BannedScope {
+    pub fn encode(&self) -> Vec<u8> {
+        let mut w = ProtoWriter::new();
+        w.varint(1, self.scope_type);
+        if !self.ban_id.is_empty() {
+            w.string(2, &self.ban_id);
+        }
+        if let Some(expires) = &self.expires {
+            w.message(3, &expires.encode());
+        }
+        if !self.reason.is_empty() {
+            w.string(4, &self.reason);
+        }
+        if !self.reason_message.is_empty() {
+            w.string(5, &self.reason_message);
+        }
+        w.finish()
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self, ProtoError> {
+        let message = ProtoMessage::decode(bytes)?;
+        Ok(Self {
+            scope_type: message.varint(1).unwrap_or(0),
+            ban_id: message.string(2)?.unwrap_or_default().to_string(),
+            expires: message.decode_field(3, Timestamp::decode)?,
+            reason: message.string(4)?.unwrap_or_default().to_string(),
+            reason_message: message.string(5)?.unwrap_or_default().to_string(),
+        })
+    }
+}
+
+/// `MinecraftIdentity.Attributes`: chat/multiplayer/telemetry privileges.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct IdentityAttributes {
+    /// Field names keep the schema's spelling (`priviledge_*`).
+    pub privilege_online_chat: bool,
+    pub privilege_multiplayer_server: bool,
+    pub privilege_multiplayer_realms: bool,
+    pub privilege_telemetry: bool,
+    pub privilege_optional_telemetry: bool,
+    pub profanity_filter_realms: bool,
+    pub banned_scopes: Vec<BannedScope>,
+}
+
+impl IdentityAttributes {
+    pub fn encode(&self) -> Vec<u8> {
+        let mut w = ProtoWriter::new();
+        w.bool(1, self.privilege_online_chat);
+        w.bool(2, self.privilege_multiplayer_server);
+        w.bool(3, self.privilege_multiplayer_realms);
+        w.bool(4, self.privilege_telemetry);
+        w.bool(5, self.privilege_optional_telemetry);
+        w.bool(6, self.profanity_filter_realms);
+        for scope in &self.banned_scopes {
+            w.message(7, &scope.encode());
+        }
+        w.finish()
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self, ProtoError> {
+        let message = ProtoMessage::decode(bytes)?;
+        Ok(Self {
+            privilege_online_chat: message.bool(1),
+            privilege_multiplayer_server: message.bool(2),
+            privilege_multiplayer_realms: message.bool(3),
+            privilege_telemetry: message.bool(4),
+            privilege_optional_telemetry: message.bool(5),
+            profanity_filter_realms: message.bool(6),
+            banned_scopes: message.repeated_decoded(7, BannedScope::decode)?,
+        })
+    }
+}
+
+/// `MinecraftIdentity.NameChange{last_changed_at, allowed}`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct NameChange {
+    pub last_changed_at: Option<Timestamp>,
+    pub allowed: bool,
+}
+
+impl NameChange {
+    pub fn encode(&self) -> Vec<u8> {
+        let mut w = ProtoWriter::new();
+        if let Some(last_changed_at) = &self.last_changed_at {
+            w.message(1, &last_changed_at.encode());
+        }
+        w.bool(2, self.allowed);
+        w.finish()
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self, ProtoError> {
+        let message = ProtoMessage::decode(bytes)?;
+        Ok(Self {
+            last_changed_at: message.decode_field(1, Timestamp::decode)?,
+            allowed: message.bool(2),
+        })
+    }
+}
+
+/// `MinecraftIdentity`: fields 1-6 and 8-10 of the harvested schema.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct MinecraftIdentity {
     pub player: UuidAndUsername,
     pub identity_type: IdentityType,
     pub authenticator_jwt: String,
-    pub created_at: Option<i64>,
+    pub skins: Vec<IdentitySkin>,
+    pub capes: Vec<IdentityCape>,
+    pub attributes: Option<IdentityAttributes>,
+    pub created_at: Option<Timestamp>,
+    pub name_change: Option<NameChange>,
     pub owns_bedrock_edition: Option<bool>,
 }
 
@@ -596,8 +922,20 @@ impl MinecraftIdentity {
         if !self.authenticator_jwt.is_empty() {
             w.string(3, &self.authenticator_jwt);
         }
-        if let Some(created_at) = self.created_at {
-            w.int64(8, created_at);
+        for skin in &self.skins {
+            w.message(4, &skin.encode());
+        }
+        for cape in &self.capes {
+            w.message(5, &cape.encode());
+        }
+        if let Some(attributes) = &self.attributes {
+            w.message(6, &attributes.encode());
+        }
+        if let Some(created_at) = &self.created_at {
+            w.message(8, &created_at.encode());
+        }
+        if let Some(name_change) = &self.name_change {
+            w.message(9, &name_change.encode());
         }
         if let Some(owns) = self.owns_bedrock_edition {
             w.bool(10, owns);
@@ -613,9 +951,446 @@ impl MinecraftIdentity {
                 .unwrap_or_default(),
             identity_type: IdentityType::from_enum(message.varint(2).unwrap_or(0)),
             authenticator_jwt: message.string(3)?.unwrap_or_default().to_string(),
-            created_at: message.int64(8),
-            owns_bedrock_edition: message.get(10).map(|value| value.as_varint().unwrap_or(0) != 0),
+            skins: message.repeated_decoded(4, IdentitySkin::decode)?,
+            capes: message.repeated_decoded(5, IdentityCape::decode)?,
+            attributes: message.decode_field(6, IdentityAttributes::decode)?,
+            created_at: message.decode_field(8, Timestamp::decode)?,
+            name_change: message.decode_field(9, NameChange::decode)?,
+            owns_bedrock_edition: message.optional_bool(10),
         })
+    }
+}
+
+/// `InstalledMod.Type`.
+pub const INSTALLED_MOD_TYPE_UNSPECIFIED: u64 = 0;
+pub const INSTALLED_MOD_TYPE_FABRIC_INTERNAL: u64 = 1;
+pub const INSTALLED_MOD_TYPE_FABRIC_EXTERNAL: u64 = 2;
+pub const INSTALLED_MOD_TYPE_FORGE_INTERNAL: u64 = 3;
+pub const INSTALLED_MOD_TYPE_FORGE_EXTERNAL: u64 = 4;
+
+/// `InstalledMod{id, name, version, type}`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct InstalledMod {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    /// Field 4 `type`; see the `INSTALLED_MOD_TYPE_*` constants.
+    pub mod_type: u64,
+}
+
+impl InstalledMod {
+    pub fn encode(&self) -> Vec<u8> {
+        let mut w = ProtoWriter::new();
+        if !self.id.is_empty() {
+            w.string(1, &self.id);
+        }
+        if !self.name.is_empty() {
+            w.string(2, &self.name);
+        }
+        if !self.version.is_empty() {
+            w.string(3, &self.version);
+        }
+        w.varint(4, self.mod_type);
+        w.finish()
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self, ProtoError> {
+        let message = ProtoMessage::decode(bytes)?;
+        Ok(Self {
+            id: message.string(1)?.unwrap_or_default().to_string(),
+            name: message.string(2)?.unwrap_or_default().to_string(),
+            version: message.string(3)?.unwrap_or_default().to_string(),
+            mod_type: message.varint(4).unwrap_or(0),
+        })
+    }
+}
+
+/// `lunarclient.common.v1.PlayerModpack`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PlayerModpack {
+    pub modrinth_id: String,
+    pub name: String,
+    pub icon_url: String,
+    pub modrinth_version_id: String,
+    pub curseforge_id: String,
+    pub curseforge_file_id: String,
+}
+
+impl PlayerModpack {
+    pub fn encode(&self) -> Vec<u8> {
+        let mut w = ProtoWriter::new();
+        for (number, value) in [
+            (1, &self.modrinth_id),
+            (2, &self.name),
+            (3, &self.icon_url),
+            (4, &self.modrinth_version_id),
+            (5, &self.curseforge_id),
+            (6, &self.curseforge_file_id),
+        ] {
+            if !value.is_empty() {
+                w.string(number, value);
+            }
+        }
+        w.finish()
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self, ProtoError> {
+        let message = ProtoMessage::decode(bytes)?;
+        Ok(Self {
+            modrinth_id: message.string(1)?.unwrap_or_default().to_string(),
+            name: message.string(2)?.unwrap_or_default().to_string(),
+            icon_url: message.string(3)?.unwrap_or_default().to_string(),
+            modrinth_version_id: message.string(4)?.unwrap_or_default().to_string(),
+            curseforge_id: message.string(5)?.unwrap_or_default().to_string(),
+            curseforge_file_id: message.string(6)?.unwrap_or_default().to_string(),
+        })
+    }
+}
+
+/// `NvidiaGpuMemory{dedicated_vram_kb, total_available_memory_kb}`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct NvidiaGpuMemory {
+    pub dedicated_vram_kb: i32,
+    pub total_available_memory_kb: i32,
+}
+
+impl NvidiaGpuMemory {
+    pub fn encode(&self) -> Vec<u8> {
+        let mut w = ProtoWriter::new();
+        w.int32(1, self.dedicated_vram_kb);
+        w.int32(2, self.total_available_memory_kb);
+        w.finish()
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self, ProtoError> {
+        let message = ProtoMessage::decode(bytes)?;
+        Ok(Self {
+            dedicated_vram_kb: message.int32(1).unwrap_or(0),
+            total_available_memory_kb: message.int32(2).unwrap_or(0),
+        })
+    }
+}
+
+/// `MesaGpuMemory{total_vram_mb, unified_memory}`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct MesaGpuMemory {
+    pub total_vram_mb: i32,
+    pub unified_memory: bool,
+}
+
+impl MesaGpuMemory {
+    pub fn encode(&self) -> Vec<u8> {
+        let mut w = ProtoWriter::new();
+        w.int32(1, self.total_vram_mb);
+        w.bool(2, self.unified_memory);
+        w.finish()
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self, ProtoError> {
+        let message = ProtoMessage::decode(bytes)?;
+        Ok(Self {
+            total_vram_mb: message.int32(1).unwrap_or(0),
+            unified_memory: message.bool(2),
+        })
+    }
+}
+
+/// `GameHandshake.gpu_memory` oneof: 9 `nvidia_memory` / 10 `mesa_memory`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GpuMemory {
+    Nvidia(NvidiaGpuMemory),
+    Mesa(MesaGpuMemory),
+}
+
+/// `setting.v1.ClientSetting` and `setting.v1.LauncherSetting` share one shape.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Setting {
+    pub id: String,
+    pub value: Option<AnyMessage>,
+    pub changed_value: bool,
+    pub default_value: bool,
+}
+
+pub type ClientSetting = Setting;
+pub type LauncherSetting = Setting;
+
+impl Setting {
+    pub fn encode(&self) -> Vec<u8> {
+        let mut w = ProtoWriter::new();
+        if !self.id.is_empty() {
+            w.string(1, &self.id);
+        }
+        if let Some(value) = &self.value {
+            w.message(2, &value.encode());
+        }
+        w.bool(3, self.changed_value);
+        w.bool(4, self.default_value);
+        w.finish()
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self, ProtoError> {
+        let message = ProtoMessage::decode(bytes)?;
+        Ok(Self {
+            id: message.string(1)?.unwrap_or_default().to_string(),
+            value: message.decode_field(2, AnyMessage::decode)?,
+            changed_value: message.bool(3),
+            default_value: message.bool(4),
+        })
+    }
+}
+
+/// `lunarclient.common.v1.LunarClientUiVersion{git_branch, git_commit}`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct LunarClientUiVersion {
+    pub git_branch: String,
+    pub git_commit: String,
+}
+
+impl LunarClientUiVersion {
+    pub fn encode(&self) -> Vec<u8> {
+        let mut w = ProtoWriter::new();
+        if !self.git_branch.is_empty() {
+            w.string(1, &self.git_branch);
+        }
+        if !self.git_commit.is_empty() {
+            w.string(2, &self.git_commit);
+        }
+        w.finish()
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self, ProtoError> {
+        let message = ProtoMessage::decode(bytes)?;
+        Ok(Self {
+            git_branch: message.string(1)?.unwrap_or_default().to_string(),
+            git_commit: message.string(2)?.unwrap_or_default().to_string(),
+        })
+    }
+}
+
+/// `lunarclient.common.v1.ServerRichStatus`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ServerRichStatus {
+    pub game_name: String,
+    pub game_state: String,
+    pub player_state: String,
+    pub map_name: String,
+    pub sub_server: String,
+    pub team_current_size: i32,
+    pub team_max_size: i32,
+    pub source: u64,
+    pub game_variant_name: String,
+}
+
+impl ServerRichStatus {
+    pub const SOURCE_UNSPECIFIED: u64 = 0;
+    pub const SOURCE_APOLLO: u64 = 1;
+    pub const SOURCE_LUNAR_CLIENT_PARSED: u64 = 2;
+
+    pub fn encode(&self) -> Vec<u8> {
+        let mut w = ProtoWriter::new();
+        for (number, value) in [
+            (1, &self.game_name),
+            (2, &self.game_state),
+            (3, &self.player_state),
+            (4, &self.map_name),
+            (5, &self.sub_server),
+        ] {
+            if !value.is_empty() {
+                w.string(number, value);
+            }
+        }
+        w.int32(6, self.team_current_size);
+        w.int32(7, self.team_max_size);
+        w.varint(8, self.source);
+        if !self.game_variant_name.is_empty() {
+            w.string(9, &self.game_variant_name);
+        }
+        w.finish()
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self, ProtoError> {
+        let message = ProtoMessage::decode(bytes)?;
+        Ok(Self {
+            game_name: message.string(1)?.unwrap_or_default().to_string(),
+            game_state: message.string(2)?.unwrap_or_default().to_string(),
+            player_state: message.string(3)?.unwrap_or_default().to_string(),
+            map_name: message.string(4)?.unwrap_or_default().to_string(),
+            sub_server: message.string(5)?.unwrap_or_default().to_string(),
+            team_current_size: message.int32(6).unwrap_or(0),
+            team_max_size: message.int32(7).unwrap_or(0),
+            source: message.varint(8).unwrap_or(0),
+            game_variant_name: message.string(9)?.unwrap_or_default().to_string(),
+        })
+    }
+}
+
+/// `InboundServer{server_ip, rich_status}`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct InboundServer {
+    pub server_ip: String,
+    pub rich_status: Option<ServerRichStatus>,
+}
+
+impl InboundServer {
+    pub fn encode(&self) -> Vec<u8> {
+        let mut w = ProtoWriter::new();
+        if !self.server_ip.is_empty() {
+            w.string(1, &self.server_ip);
+        }
+        if let Some(status) = &self.rich_status {
+            w.message(2, &status.encode());
+        }
+        w.finish()
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self, ProtoError> {
+        let message = ProtoMessage::decode(bytes)?;
+        Ok(Self {
+            server_ip: message.string(1)?.unwrap_or_default().to_string(),
+            rich_status: message.decode_field(2, ServerRichStatus::decode)?,
+        })
+    }
+}
+
+/// `InboundHostedWorld{world_host}`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct InboundHostedWorld {
+    pub world_host: Uuid,
+}
+
+impl InboundHostedWorld {
+    pub fn encode(&self) -> Vec<u8> {
+        let mut w = ProtoWriter::new();
+        w.message(1, &self.world_host.encode());
+        w.finish()
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self, ProtoError> {
+        let message = ProtoMessage::decode(bytes)?;
+        Ok(Self {
+            world_host: message
+                .decode_field(1, Uuid::decode)?
+                .unwrap_or_default(),
+        })
+    }
+}
+
+/// `InboundInGame{minecraft_version, is_launch, modpack, is_badlion}`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct InboundInGame {
+    pub minecraft_version: MinecraftVersion,
+    pub is_launch: bool,
+    pub modpack: Option<PlayerModpack>,
+    pub is_badlion: bool,
+}
+
+impl InboundInGame {
+    pub fn encode(&self) -> Vec<u8> {
+        let mut w = ProtoWriter::new();
+        w.message(1, &self.minecraft_version.encode());
+        w.bool(2, self.is_launch);
+        if let Some(modpack) = &self.modpack {
+            w.message(3, &modpack.encode());
+        }
+        w.bool(4, self.is_badlion);
+        w.finish()
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self, ProtoError> {
+        let message = ProtoMessage::decode(bytes)?;
+        Ok(Self {
+            minecraft_version: message
+                .decode_field(1, MinecraftVersion::decode)?
+                .unwrap_or_default(),
+            is_launch: message.bool(2),
+            modpack: message.decode_field(3, PlayerModpack::decode)?,
+            is_badlion: message.bool(4),
+        })
+    }
+}
+
+/// `InboundRewindWorld{type}`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct InboundRewindWorld {
+    pub rewind_type: u64,
+}
+
+impl InboundRewindWorld {
+    pub const TYPE_UNSPECIFIED: u64 = 0;
+    pub const TYPE_PROJECT: u64 = 1;
+    pub const TYPE_PREVIEW: u64 = 2;
+
+    pub fn encode(&self) -> Vec<u8> {
+        let mut w = ProtoWriter::new();
+        w.varint(1, self.rewind_type);
+        w.finish()
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self, ProtoError> {
+        let message = ProtoMessage::decode(bytes)?;
+        Ok(Self { rewind_type: message.varint(1).unwrap_or(0) })
+    }
+}
+
+/// `lunarclient.common.v1.InboundLocation`: who the game says it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InboundLocation {
+    Server(InboundServer),
+    SinglePlayer,
+    MinecraftRealms,
+    InMenus,
+    InLauncher,
+    HostedWorld(InboundHostedWorld),
+    ReplayWorld,
+    InGame(InboundInGame),
+    RewindWorld(InboundRewindWorld),
+}
+
+impl InboundLocation {
+    pub fn encode(&self) -> Vec<u8> {
+        let mut w = ProtoWriter::new();
+        match self {
+            InboundLocation::Server(server) => w.message(1, &server.encode()),
+            InboundLocation::SinglePlayer => w.message(2, &[]),
+            InboundLocation::MinecraftRealms => w.message(3, &[]),
+            InboundLocation::InMenus => w.message(4, &[]),
+            InboundLocation::InLauncher => w.message(5, &[]),
+            InboundLocation::HostedWorld(world) => w.message(6, &world.encode()),
+            InboundLocation::ReplayWorld => w.message(7, &[]),
+            InboundLocation::InGame(game) => w.message(8, &game.encode()),
+            InboundLocation::RewindWorld(rewind) => w.message(9, &rewind.encode()),
+        };
+        w.finish()
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self, ProtoError> {
+        let message = ProtoMessage::decode(bytes)?;
+        if let Some(server) = message.decode_field(1, InboundServer::decode)? {
+            return Ok(InboundLocation::Server(server));
+        }
+        for (number, variant) in [
+            (2, InboundLocation::SinglePlayer),
+            (3, InboundLocation::MinecraftRealms),
+            (4, InboundLocation::InMenus),
+            (5, InboundLocation::InLauncher),
+        ] {
+            if message.bytes(number)?.is_some() {
+                return Ok(variant);
+            }
+        }
+        if let Some(world) = message.decode_field(6, InboundHostedWorld::decode)? {
+            return Ok(InboundLocation::HostedWorld(world));
+        }
+        if message.bytes(7)?.is_some() {
+            return Ok(InboundLocation::ReplayWorld);
+        }
+        if let Some(game) = message.decode_field(8, InboundInGame::decode)? {
+            return Ok(InboundLocation::InGame(game));
+        }
+        if let Some(rewind) = message.decode_field(9, InboundRewindWorld::decode)? {
+            return Ok(InboundLocation::RewindWorld(rewind));
+        }
+        Err(ProtoError::WrongWireType { field: 1, expected: "an InboundLocation variant" })
     }
 }
 
@@ -624,10 +1399,19 @@ impl MinecraftIdentity {
 pub struct GameHandshake {
     pub minecraft_version: MinecraftVersion,
     pub lunar_client_version: LunarClientVersion,
+    pub location: Option<InboundLocation>,
     pub ichor_modules: Vec<String>,
+    pub installed_mods: Vec<InstalledMod>,
+    pub modpack: Option<PlayerModpack>,
     pub gl_extensions: Vec<String>,
     pub launch_id: String,
+    /// Oneof `gpu_memory`: field 9 `nvidia_memory` or field 10 `mesa_memory`.
+    pub gpu_memory: Option<GpuMemory>,
+    pub settings: Vec<ClientSetting>,
+    pub lunar_client_ui_version: Option<LunarClientUiVersion>,
+    /// Field 13: from our older notes; absent from the harvested dump.
     pub gpu_name: String,
+    /// Field 14: from our older notes; absent from the harvested dump.
     pub processor_name: String,
 }
 
@@ -636,14 +1420,39 @@ impl GameHandshake {
         let mut w = ProtoWriter::new();
         w.message(1, &self.minecraft_version.encode());
         w.message(2, &self.lunar_client_version.encode());
+        if let Some(location) = &self.location {
+            w.message(3, &location.encode());
+        }
         for module in &self.ichor_modules {
             w.string(4, module);
+        }
+        for installed in &self.installed_mods {
+            w.message(5, &installed.encode());
+        }
+        if let Some(modpack) = &self.modpack {
+            w.message(6, &modpack.encode());
         }
         for extension in &self.gl_extensions {
             w.string(7, extension);
         }
         if !self.launch_id.is_empty() {
             w.string(8, &self.launch_id);
+        }
+        if let Some(memory) = &self.gpu_memory {
+            match memory {
+                GpuMemory::Nvidia(memory) => {
+                    w.message(9, &memory.encode());
+                }
+                GpuMemory::Mesa(memory) => {
+                    w.message(10, &memory.encode());
+                }
+            }
+        }
+        for setting in &self.settings {
+            w.message(11, &setting.encode());
+        }
+        if let Some(version) = &self.lunar_client_ui_version {
+            w.message(12, &version.encode());
         }
         if !self.gpu_name.is_empty() {
             w.string(13, &self.gpu_name);
@@ -656,6 +1465,11 @@ impl GameHandshake {
 
     pub fn decode(bytes: &[u8]) -> Result<Self, ProtoError> {
         let message = ProtoMessage::decode(bytes)?;
+        let gpu_memory = if let Some(memory) = message.decode_field(9, NvidiaGpuMemory::decode)? {
+            Some(GpuMemory::Nvidia(memory))
+        } else {
+            message.decode_field(10, MesaGpuMemory::decode)?.map(GpuMemory::Mesa)
+        };
         Ok(Self {
             minecraft_version: message
                 .decode_field(1, MinecraftVersion::decode)?
@@ -663,25 +1477,237 @@ impl GameHandshake {
             lunar_client_version: message
                 .decode_field(2, LunarClientVersion::decode)?
                 .unwrap_or_default(),
+            location: message.decode_field(3, InboundLocation::decode)?,
             ichor_modules: message.repeated_strings(4)?,
+            installed_mods: message.repeated_decoded(5, InstalledMod::decode)?,
+            modpack: message.decode_field(6, PlayerModpack::decode)?,
             gl_extensions: message.repeated_strings(7)?,
             launch_id: message.string(8)?.unwrap_or_default().to_string(),
+            gpu_memory,
+            settings: message.repeated_decoded(11, Setting::decode)?,
+            lunar_client_ui_version: message.decode_field(12, LunarClientUiVersion::decode)?,
             gpu_name: message.string(13)?.unwrap_or_default().to_string(),
             processor_name: message.string(14)?.unwrap_or_default().to_string(),
         })
     }
 }
 
-/// `LauncherHandshake` (launcher-only state; a subset is modelled).
+/// One `map<string, string>` entry: `InboundRadioTrack.CustomMetadataEntry`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct CustomMetadataEntry {
+    pub key: String,
+    pub value: String,
+}
+
+impl CustomMetadataEntry {
+    pub fn encode(&self) -> Vec<u8> {
+        let mut w = ProtoWriter::new();
+        if !self.key.is_empty() {
+            w.string(1, &self.key);
+        }
+        if !self.value.is_empty() {
+            w.string(2, &self.value);
+        }
+        w.finish()
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self, ProtoError> {
+        let message = ProtoMessage::decode(bytes)?;
+        Ok(Self {
+            key: message.string(1)?.unwrap_or_default().to_string(),
+            value: message.string(2)?.unwrap_or_default().to_string(),
+        })
+    }
+}
+
+/// `lunarclient.websocket.radio.v1.InboundRadioTrack`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct InboundRadioTrack {
+    pub title: String,
+    pub track_id: i32,
+    pub asset_id: i32,
+    pub liked: bool,
+    pub artist_names: Vec<String>,
+    pub duration: i32,
+    pub progress: i32,
+    pub position: i32,
+    pub paused: bool,
+    pub image_url: String,
+    pub custom_metadata: Vec<CustomMetadataEntry>,
+    pub album_name: String,
+    pub royalty_free_usage_report_id: String,
+}
+
+impl InboundRadioTrack {
+    pub fn encode(&self) -> Vec<u8> {
+        let mut w = ProtoWriter::new();
+        if !self.title.is_empty() {
+            w.string(1, &self.title);
+        }
+        w.int32(2, self.track_id);
+        w.int32(3, self.asset_id);
+        w.bool(4, self.liked);
+        for artist in &self.artist_names {
+            w.string(5, artist);
+        }
+        w.int32(7, self.duration);
+        w.int32(8, self.progress);
+        w.int32(9, self.position);
+        w.bool(10, self.paused);
+        if !self.image_url.is_empty() {
+            w.string(11, &self.image_url);
+        }
+        for entry in &self.custom_metadata {
+            w.message(12, &entry.encode());
+        }
+        if !self.album_name.is_empty() {
+            w.string(13, &self.album_name);
+        }
+        if !self.royalty_free_usage_report_id.is_empty() {
+            w.string(14, &self.royalty_free_usage_report_id);
+        }
+        w.finish()
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self, ProtoError> {
+        let message = ProtoMessage::decode(bytes)?;
+        Ok(Self {
+            title: message.string(1)?.unwrap_or_default().to_string(),
+            track_id: message.int32(2).unwrap_or(0),
+            asset_id: message.int32(3).unwrap_or(0),
+            liked: message.bool(4),
+            artist_names: message.repeated_strings(5)?,
+            duration: message.int32(7).unwrap_or(0),
+            progress: message.int32(8).unwrap_or(0),
+            position: message.int32(9).unwrap_or(0),
+            paused: message.bool(10),
+            image_url: message.string(11)?.unwrap_or_default().to_string(),
+            custom_metadata: message.repeated_decoded(12, CustomMetadataEntry::decode)?,
+            album_name: message.string(13)?.unwrap_or_default().to_string(),
+            royalty_free_usage_report_id: message.string(14)?.unwrap_or_default().to_string(),
+        })
+    }
+}
+
+/// `InboundRadioStation.StationType` / `MonetizationType`.
+pub const RADIO_STATION_TYPE_UNSPECIFIED: u64 = 0;
+pub const RADIO_STATION_TYPE_LICENSED: u64 = 1;
+pub const RADIO_STATION_TYPE_ROYALTY_FREE: u64 = 2;
+pub const RADIO_MONETIZATION_TYPE_UNSPECIFIED: u64 = 0;
+pub const RADIO_MONETIZATION_TYPE_INTERNAL_AD_FUNDED: u64 = 1;
+pub const RADIO_MONETIZATION_TYPE_EXTERNAL_AD_FUNDED: u64 = 2;
+pub const RADIO_MONETIZATION_TYPE_PREMIUM: u64 = 3;
+
+/// `lunarclient.websocket.radio.v1.InboundRadioStation`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct InboundRadioStation {
+    pub name: String,
+    pub description: String,
+    pub station_id: String,
+    pub track_count: i32,
+    pub station_type: u64,
+    pub monetization_type: u64,
+    pub duration: i32,
+    pub licensed_session_id: String,
+    pub image_url: String,
+}
+
+impl InboundRadioStation {
+    pub fn encode(&self) -> Vec<u8> {
+        let mut w = ProtoWriter::new();
+        if !self.name.is_empty() {
+            w.string(1, &self.name);
+        }
+        if !self.description.is_empty() {
+            w.string(2, &self.description);
+        }
+        if !self.station_id.is_empty() {
+            w.string(3, &self.station_id);
+        }
+        w.int32(4, self.track_count);
+        w.varint(5, self.station_type);
+        w.varint(6, self.monetization_type);
+        w.int32(7, self.duration);
+        if !self.licensed_session_id.is_empty() {
+            w.string(8, &self.licensed_session_id);
+        }
+        if !self.image_url.is_empty() {
+            w.string(9, &self.image_url);
+        }
+        w.finish()
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self, ProtoError> {
+        let message = ProtoMessage::decode(bytes)?;
+        Ok(Self {
+            name: message.string(1)?.unwrap_or_default().to_string(),
+            description: message.string(2)?.unwrap_or_default().to_string(),
+            station_id: message.string(3)?.unwrap_or_default().to_string(),
+            track_count: message.int32(4).unwrap_or(0),
+            station_type: message.varint(5).unwrap_or(0),
+            monetization_type: message.varint(6).unwrap_or(0),
+            duration: message.int32(7).unwrap_or(0),
+            licensed_session_id: message.string(8)?.unwrap_or_default().to_string(),
+            image_url: message.string(9)?.unwrap_or_default().to_string(),
+        })
+    }
+}
+
+/// `InboundRadioInfo{track, station}`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct InboundRadioInfo {
+    pub track: Option<InboundRadioTrack>,
+    pub station: Option<InboundRadioStation>,
+}
+
+impl InboundRadioInfo {
+    pub fn encode(&self) -> Vec<u8> {
+        let mut w = ProtoWriter::new();
+        if let Some(track) = &self.track {
+            w.message(1, &track.encode());
+        }
+        if let Some(station) = &self.station {
+            w.message(2, &station.encode());
+        }
+        w.finish()
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self, ProtoError> {
+        let message = ProtoMessage::decode(bytes)?;
+        Ok(Self {
+            track: message.decode_field(1, InboundRadioTrack::decode)?,
+            station: message.decode_field(2, InboundRadioStation::decode)?,
+        })
+    }
+}
+
+/// `LauncherHandshake.ElectronBinariesType`.
+pub const ELECTRON_BINARIES_TYPE_UNSPECIFIED: u64 = 0;
+pub const ELECTRON_BINARIES_TYPE_OVERWOLF_OW_ELECTRON: u64 = 1;
+pub const ELECTRON_BINARIES_TYPE_ELECTRON: u64 = 2;
+
+/// `LauncherHandshake` (launcher-only state).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct LauncherHandshake {
     pub environment: String,
     pub session_id: String,
+    pub updater_stream: String,
+    /// Field 4; see the `ELECTRON_BINARIES_TYPE_*` constants.
+    pub electron_binaries_type: u64,
     pub elevated: bool,
     pub silent_start: bool,
-    pub build_number: String,
+    pub uptime_since_start: i32,
+    pub started_at: Option<Timestamp>,
+    /// Field 9 is `int32` in the schema.
+    pub build_number: i32,
     pub git_commit_hash: String,
     pub git_short_commit_hash: String,
+    pub radio_info: Option<InboundRadioInfo>,
+    pub optimized_ads: bool,
+    pub analytics: bool,
+    pub owahe: bool,
+    pub settings: Vec<LauncherSetting>,
+    pub safe_storage: bool,
 }
 
 impl LauncherHandshake {
@@ -693,17 +1719,33 @@ impl LauncherHandshake {
         if !self.session_id.is_empty() {
             w.string(2, &self.session_id);
         }
+        if !self.updater_stream.is_empty() {
+            w.string(3, &self.updater_stream);
+        }
+        w.varint(4, self.electron_binaries_type);
         w.bool(5, self.elevated);
         w.bool(6, self.silent_start);
-        if !self.build_number.is_empty() {
-            w.string(9, &self.build_number);
+        w.int32(7, self.uptime_since_start);
+        if let Some(started_at) = &self.started_at {
+            w.message(8, &started_at.encode());
         }
+        w.int32(9, self.build_number);
         if !self.git_commit_hash.is_empty() {
             w.string(10, &self.git_commit_hash);
         }
         if !self.git_short_commit_hash.is_empty() {
             w.string(11, &self.git_short_commit_hash);
         }
+        if let Some(radio) = &self.radio_info {
+            w.message(12, &radio.encode());
+        }
+        w.bool(13, self.optimized_ads);
+        w.bool(14, self.analytics);
+        w.bool(15, self.owahe);
+        for setting in &self.settings {
+            w.message(16, &setting.encode());
+        }
+        w.bool(17, self.safe_storage);
         w.finish()
     }
 
@@ -712,11 +1754,21 @@ impl LauncherHandshake {
         Ok(Self {
             environment: message.string(1)?.unwrap_or_default().to_string(),
             session_id: message.string(2)?.unwrap_or_default().to_string(),
+            updater_stream: message.string(3)?.unwrap_or_default().to_string(),
+            electron_binaries_type: message.varint(4).unwrap_or(0),
             elevated: message.bool(5),
             silent_start: message.bool(6),
-            build_number: message.string(9)?.unwrap_or_default().to_string(),
+            uptime_since_start: message.int32(7).unwrap_or(0),
+            started_at: message.decode_field(8, Timestamp::decode)?,
+            build_number: message.int32(9).unwrap_or(0),
             git_commit_hash: message.string(10)?.unwrap_or_default().to_string(),
             git_short_commit_hash: message.string(11)?.unwrap_or_default().to_string(),
+            radio_info: message.decode_field(12, InboundRadioInfo::decode)?,
+            optimized_ads: message.bool(13),
+            analytics: message.bool(14),
+            owahe: message.bool(15),
+            settings: message.repeated_decoded(16, Setting::decode)?,
+            safe_storage: message.bool(17),
         })
     }
 }
@@ -818,23 +1870,55 @@ impl SessionIdentifyPush {
     }
 }
 
-/// `GameHeartbeatRequest` has no fields; an empty frame is the full message.
+/// One entry of `GameHeartbeatRequest.mods` (`map<string, bool>`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ModsEntry {
+    pub key: String,
+    pub value: bool,
+}
+
+impl ModsEntry {
+    pub fn encode(&self) -> Vec<u8> {
+        let mut w = ProtoWriter::new();
+        if !self.key.is_empty() {
+            w.string(1, &self.key);
+        }
+        w.bool(2, self.value);
+        w.finish()
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self, ProtoError> {
+        let message = ProtoMessage::decode(bytes)?;
+        Ok(Self {
+            key: message.string(1)?.unwrap_or_default().to_string(),
+            value: message.bool(2),
+        })
+    }
+}
+
+/// `GameHeartbeatRequest{map<string, bool> mods}`.
+///
+/// The harvested `heartbeat/v1/service.proto` kept only the generated
+/// `ModsEntry{1:key, 2:value}` nested type: the field that carries the map was
+/// lost in extraction, so its field number is **not confirmed**. Do not guess
+/// it: capture one GameHeartbeat frame and read the tag before adding `mods`
+/// here ([`GameHeartbeatRequest::MODS_FIELD_CANDIDATE`] is a guess, not a fact).
+/// A map is encoded as repeated `ModsEntry` messages, one per key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct GameHeartbeatRequest;
 
 impl GameHeartbeatRequest {
+    /// Unconfirmed: the field number a capture still has to prove.
+    pub const MODS_FIELD_CANDIDATE: u32 = 1;
+
     pub fn encode(&self) -> Vec<u8> {
         Vec::new()
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Self, ProtoError> {
-        let message = ProtoMessage::decode(bytes)?;
-        if message.is_empty() {
-            Ok(Self)
-        } else {
-            // Unknown fields are forward-compatible; accept them.
-            Ok(Self)
-        }
+        // Unknown fields (including the unconfirmed mods map) are forward-compatible.
+        let _message = ProtoMessage::decode(bytes)?;
+        Ok(Self)
     }
 }
 
@@ -843,6 +1927,10 @@ impl GameHeartbeatRequest {
 // ---------------------------------------------------------------------------
 
 /// `ServerboundWebSocketMessage{request_id, service, method, input}`.
+///
+/// `request_id` is `bytes` in the schema. It stays text here because every id
+/// this client emits is an ASCII counter or UUID: encode/decode go through the
+/// bytes accessors (identical wire form for text) and reject non-UTF-8 ids.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct RpcRequest {
     pub request_id: String,
@@ -852,9 +1940,13 @@ pub struct RpcRequest {
 }
 
 impl RpcRequest {
+    pub fn request_id_bytes(&self) -> &[u8] {
+        self.request_id.as_bytes()
+    }
+
     pub fn encode(&self) -> Vec<u8> {
         let mut w = ProtoWriter::new();
-        w.string(1, &self.request_id);
+        w.bytes(1, self.request_id.as_bytes());
         w.string(2, &self.service);
         w.string(3, &self.method);
         w.bytes(4, &self.input);
@@ -864,7 +1956,7 @@ impl RpcRequest {
     pub fn decode(bytes: &[u8]) -> Result<Self, ProtoError> {
         let message = ProtoMessage::decode(bytes)?;
         Ok(Self {
-            request_id: message.string(1)?.unwrap_or_default().to_string(),
+            request_id: request_id_from_bytes(message.bytes(1)?)?,
             service: message.string(2)?.unwrap_or_default().to_string(),
             method: message.string(3)?.unwrap_or_default().to_string(),
             input: message.bytes(4)?.unwrap_or_default().to_vec(),
@@ -872,7 +1964,7 @@ impl RpcRequest {
     }
 }
 
-/// `WebSocketRpcResponse{request_id, output}`.
+/// `WebSocketRpcResponse{request_id, output}` with `request_id` as `bytes`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct RpcResponse {
     pub request_id: String,
@@ -880,9 +1972,13 @@ pub struct RpcResponse {
 }
 
 impl RpcResponse {
+    pub fn request_id_bytes(&self) -> &[u8] {
+        self.request_id.as_bytes()
+    }
+
     pub fn encode(&self) -> Vec<u8> {
         let mut w = ProtoWriter::new();
-        w.string(1, &self.request_id);
+        w.bytes(1, self.request_id.as_bytes());
         w.bytes(2, &self.output);
         w.finish()
     }
@@ -890,9 +1986,19 @@ impl RpcResponse {
     pub fn decode(bytes: &[u8]) -> Result<Self, ProtoError> {
         let message = ProtoMessage::decode(bytes)?;
         Ok(Self {
-            request_id: message.string(1)?.unwrap_or_default().to_string(),
+            request_id: request_id_from_bytes(message.bytes(1)?)?,
             output: message.bytes(2)?.unwrap_or_default().to_vec(),
         })
+    }
+}
+
+/// `request_id` is a protobuf `bytes` field; our ids are text.
+fn request_id_from_bytes(bytes: Option<&[u8]>) -> Result<String, ProtoError> {
+    match bytes {
+        None => Ok(String::new()),
+        Some(bytes) => std::str::from_utf8(bytes)
+            .map(str::to_string)
+            .map_err(|_| ProtoError::InvalidUtf8 { field: 1 }),
     }
 }
 
@@ -957,25 +2063,30 @@ impl ClientboundMessage {
     }
 }
 
-/// `WebSocketRichClosePush`: server-pinned reconnect delay and optional JWT.
-/// Field numbers are inferred; both sides of this crate share them.
+/// `WebSocketRichClosePush`: server-pinned reconnect delay, reason and JWT.
+///
+/// Schema: `1:reconnect_delay` (enum), `2:reason`, `3:reconnect_authenticator_jwt`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct RichClosePush {
-    /// 0 unspecified, 1 normal, 2 immediate.
+    /// 0 unspecified, 1 immediate, 2 normal.
     pub reconnect_delay: u64,
+    pub reason: String,
     pub reconnect_authenticator_jwt: String,
 }
 
 impl RichClosePush {
     pub const DELAY_UNSPECIFIED: u64 = 0;
-    pub const DELAY_NORMAL: u64 = 1;
-    pub const DELAY_IMMEDIATE: u64 = 2;
+    pub const DELAY_IMMEDIATE: u64 = 1;
+    pub const DELAY_NORMAL: u64 = 2;
 
     pub fn encode(&self) -> Vec<u8> {
         let mut w = ProtoWriter::new();
         w.varint(1, self.reconnect_delay);
+        if !self.reason.is_empty() {
+            w.string(2, &self.reason);
+        }
         if !self.reconnect_authenticator_jwt.is_empty() {
-            w.string(2, &self.reconnect_authenticator_jwt);
+            w.string(3, &self.reconnect_authenticator_jwt);
         }
         w.finish()
     }
@@ -984,7 +2095,8 @@ impl RichClosePush {
         let message = ProtoMessage::decode(bytes)?;
         Ok(Self {
             reconnect_delay: message.varint(1).unwrap_or(0),
-            reconnect_authenticator_jwt: message.string(2)?.unwrap_or_default().to_string(),
+            reason: message.string(2)?.unwrap_or_default().to_string(),
+            reconnect_authenticator_jwt: message.string(3)?.unwrap_or_default().to_string(),
         })
     }
 }
@@ -1248,7 +2360,40 @@ mod tests {
                 player: UuidAndUsername::new("0123456789abcdef0123456789abcdef", "Steve"),
                 identity_type: IdentityType::Microsoft,
                 authenticator_jwt: "jwt.value.sig".to_string(),
-                created_at: Some(1_700_000_000),
+                skins: vec![IdentitySkin {
+                    id: "skin-id".to_string(),
+                    state: TEXTURE_STATE_ACTIVE,
+                    skin: Some(MinecraftSkin {
+                        texture_id: "skin-texture".to_string(),
+                        model: MinecraftSkin::MODEL_SLIM,
+                    }),
+                }],
+                capes: vec![IdentityCape {
+                    id: "cape-id".to_string(),
+                    state: TEXTURE_STATE_INACTIVE,
+                    texture_id: "cape-texture".to_string(),
+                    alias: "cape-alias".to_string(),
+                }],
+                attributes: Some(IdentityAttributes {
+                    privilege_online_chat: true,
+                    privilege_multiplayer_server: true,
+                    privilege_multiplayer_realms: false,
+                    privilege_telemetry: true,
+                    privilege_optional_telemetry: false,
+                    profanity_filter_realms: true,
+                    banned_scopes: vec![BannedScope {
+                        scope_type: BANNED_SCOPE_TYPE_MULTIPLAYER,
+                        ban_id: "ban-id".to_string(),
+                        expires: Some(Timestamp::new(1_800_000_000, 0)),
+                        reason: "reason".to_string(),
+                        reason_message: "reason message".to_string(),
+                    }],
+                }),
+                created_at: Some(Timestamp::new(1_700_000_000, 123)),
+                name_change: Some(NameChange {
+                    last_changed_at: Some(Timestamp::new(1_690_000_000, 0)),
+                    allowed: true,
+                }),
                 owns_bedrock_edition: Some(true),
             }),
             launcher_version: Some(LauncherVersion { semver: "3.6.3".to_string() }),
@@ -1264,20 +2409,96 @@ mod tests {
                     git_commit: "deadbeef".to_string(),
                     semver: "3.6.3".to_string(),
                 },
+                location: Some(InboundLocation::InGame(InboundInGame {
+                    minecraft_version: MinecraftVersion::new(47),
+                    is_launch: true,
+                    modpack: Some(PlayerModpack {
+                        name: "pack".to_string(),
+                        ..Default::default()
+                    }),
+                    is_badlion: false,
+                })),
                 ichor_modules: vec!["ichor".to_string(), "legacy".to_string()],
+                installed_mods: vec![InstalledMod {
+                    id: "sodium".to_string(),
+                    name: "Sodium".to_string(),
+                    version: "0.5.8".to_string(),
+                    mod_type: INSTALLED_MOD_TYPE_FABRIC_EXTERNAL,
+                }],
+                modpack: Some(PlayerModpack {
+                    modrinth_id: "modrinth-id".to_string(),
+                    name: "pack".to_string(),
+                    icon_url: "https://icon".to_string(),
+                    modrinth_version_id: "version-id".to_string(),
+                    curseforge_id: "curseforge-id".to_string(),
+                    curseforge_file_id: "file-id".to_string(),
+                }),
                 gl_extensions: vec!["GL_ARB".to_string()],
                 launch_id: "launch".to_string(),
+                gpu_memory: Some(GpuMemory::Nvidia(NvidiaGpuMemory {
+                    dedicated_vram_kb: 8192,
+                    total_available_memory_kb: 16384,
+                })),
+                settings: vec![Setting {
+                    id: "client-setting".to_string(),
+                    value: Some(AnyMessage {
+                        type_url: "type.googleapis.com/google.protobuf.BoolValue".to_string(),
+                        value: vec![1],
+                    }),
+                    changed_value: true,
+                    default_value: false,
+                }],
+                lunar_client_ui_version: Some(LunarClientUiVersion {
+                    git_branch: "main".to_string(),
+                    git_commit: "abcdef".to_string(),
+                }),
                 gpu_name: "GPU".to_string(),
                 processor_name: "CPU".to_string(),
             }),
             launcher_handshake: Some(LauncherHandshake {
                 environment: "production".to_string(),
                 session_id: "session".to_string(),
+                updater_stream: "stable".to_string(),
+                electron_binaries_type: ELECTRON_BINARIES_TYPE_ELECTRON,
                 elevated: false,
                 silent_start: true,
-                build_number: "123".to_string(),
+                uptime_since_start: 1234,
+                started_at: Some(Timestamp::new(1_700_000_000, 0)),
+                build_number: 123,
                 git_commit_hash: "abcdef".to_string(),
                 git_short_commit_hash: "abc".to_string(),
+                radio_info: Some(InboundRadioInfo {
+                    track: Some(InboundRadioTrack {
+                        title: "song".to_string(),
+                        track_id: 7,
+                        asset_id: 8,
+                        liked: true,
+                        artist_names: vec!["artist".to_string()],
+                        duration: 200,
+                        progress: 30,
+                        position: 1,
+                        paused: false,
+                        image_url: "https://image".to_string(),
+                        custom_metadata: vec![CustomMetadataEntry {
+                            key: "key".to_string(),
+                            value: "value".to_string(),
+                        }],
+                        album_name: "album".to_string(),
+                        royalty_free_usage_report_id: "report".to_string(),
+                    }),
+                    station: Some(InboundRadioStation {
+                        name: "station".to_string(),
+                        ..Default::default()
+                    }),
+                }),
+                optimized_ads: true,
+                analytics: true,
+                owahe: false,
+                settings: vec![Setting {
+                    id: "launcher-setting".to_string(),
+                    ..Default::default()
+                }],
+                safe_storage: true,
             }),
             canary_token: "canary".to_string(),
             operating_system_release: "10.0.26100".to_string(),
@@ -1285,6 +2506,66 @@ mod tests {
         };
         let bytes = handshake.encode();
         assert_eq!(Handshake::decode(&bytes).unwrap(), handshake);
+    }
+
+    #[test]
+    fn inbound_location_variants_round_trip() {
+        let locations = [
+            InboundLocation::Server(InboundServer {
+                server_ip: "mc.example.net".to_string(),
+                rich_status: Some(ServerRichStatus {
+                    game_name: "Game".to_string(),
+                    source: ServerRichStatus::SOURCE_APOLLO,
+                    ..Default::default()
+                }),
+            }),
+            InboundLocation::SinglePlayer,
+            InboundLocation::MinecraftRealms,
+            InboundLocation::InMenus,
+            InboundLocation::InLauncher,
+            InboundLocation::HostedWorld(InboundHostedWorld {
+                world_host: Uuid::new(1, 2),
+            }),
+            InboundLocation::ReplayWorld,
+            InboundLocation::InGame(InboundInGame {
+                minecraft_version: MinecraftVersion::new(47),
+                is_launch: true,
+                modpack: None,
+                is_badlion: false,
+            }),
+            InboundLocation::RewindWorld(InboundRewindWorld {
+                rewind_type: InboundRewindWorld::TYPE_PREVIEW,
+            }),
+        ];
+        for location in locations {
+            assert_eq!(InboundLocation::decode(&location.encode()).unwrap(), location);
+        }
+    }
+
+    #[test]
+    fn gpu_memory_oneof_uses_field_nine_or_ten() {
+        let nvidia = GameHandshake {
+            gpu_memory: Some(GpuMemory::Nvidia(NvidiaGpuMemory {
+                dedicated_vram_kb: 1,
+                total_available_memory_kb: 2,
+            })),
+            ..Default::default()
+        };
+        let message = ProtoMessage::decode(&nvidia.encode()).unwrap();
+        assert!(message.get(9).is_some());
+        assert!(message.get(10).is_none());
+
+        let mesa = GameHandshake {
+            gpu_memory: Some(GpuMemory::Mesa(MesaGpuMemory {
+                total_vram_mb: 3,
+                unified_memory: true,
+            })),
+            ..Default::default()
+        };
+        let message = ProtoMessage::decode(&mesa.encode()).unwrap();
+        assert!(message.get(9).is_none());
+        assert!(message.get(10).is_some());
+        assert_eq!(GameHandshake::decode(&mesa.encode()).unwrap(), mesa);
     }
 
     #[test]
@@ -1337,12 +2618,117 @@ mod tests {
     }
 
     #[test]
-    fn rich_close_round_trips() {
+    fn rich_close_matches_the_schema() {
+        assert_eq!(RichClosePush::DELAY_IMMEDIATE, 1);
+        assert_eq!(RichClosePush::DELAY_NORMAL, 2);
+
         let push = RichClosePush {
             reconnect_delay: RichClosePush::DELAY_IMMEDIATE,
+            reason: "bye".to_string(),
             reconnect_authenticator_jwt: "a.b.c".to_string(),
         };
-        assert_eq!(RichClosePush::decode(&push.encode()).unwrap(), push);
+        let golden = [
+            0x08, 0x01, // 1: reconnect_delay = IMMEDIATE
+            0x12, 0x03, b'b', b'y', b'e', // 2: reason
+            0x1a, 0x05, b'a', b'.', b'b', b'.', b'c', // 3: reconnect_authenticator_jwt
+        ];
+        assert_eq!(push.encode(), golden.to_vec());
+        assert_eq!(RichClosePush::decode(&golden).unwrap(), push);
+    }
+
+    #[test]
+    fn rich_close_does_not_read_a_field_two_payload_as_the_jwt() {
+        // The old shape put the JWT at field 2; field 2 is now `reason`.
+        let old = [0x08, 0x02, 0x12, 0x01, b'x'];
+        let decoded = RichClosePush::decode(&old).unwrap();
+        assert_eq!(decoded.reconnect_delay, RichClosePush::DELAY_NORMAL);
+        assert_eq!(decoded.reason, "x");
+        assert_eq!(decoded.reconnect_authenticator_jwt, "");
+    }
+
+    #[test]
+    fn request_ids_are_encoded_as_bytes() {
+        let request = RpcRequest {
+            request_id: "7".to_string(),
+            service: "s".to_string(),
+            method: "m".to_string(),
+            input: vec![1, 2],
+        };
+        let golden = [
+            0x0a, 0x01, b'7', // 1: request_id bytes
+            0x12, 0x01, b's', // 2: service
+            0x1a, 0x01, b'm', // 3: method
+            0x22, 0x02, 0x01, 0x02, // 4: input
+        ];
+        assert_eq!(request.encode(), golden.to_vec());
+        assert_eq!(RpcRequest::decode(&golden).unwrap(), request);
+        assert_eq!(request.request_id_bytes(), b"7");
+
+        let response = RpcResponse { request_id: "2".to_string(), output: vec![9, 8] };
+        let golden = [0x0a, 0x01, b'2', 0x12, 0x02, 9, 8];
+        assert_eq!(response.encode(), golden.to_vec());
+        assert_eq!(RpcResponse::decode(&golden).unwrap(), response);
+
+        // Non-UTF-8 bytes are legal protobuf but not a usable text id.
+        assert_eq!(
+            RpcRequest::decode(&[0x0a, 0x01, 0xff]),
+            Err(ProtoError::InvalidUtf8 { field: 1 })
+        );
+    }
+
+    #[test]
+    fn timestamp_and_uuid_golden_bytes() {
+        let timestamp = Timestamp::new(1, 2);
+        assert_eq!(timestamp.encode(), vec![0x08, 0x01, 0x10, 0x02]);
+        assert_eq!(Timestamp::decode(&[0x08, 0x01, 0x10, 0x02]).unwrap(), timestamp);
+
+        let uuid = Uuid::new(0x0102_0304_0506_0708, 0x1112_1314_1516_1718);
+        let bytes = uuid.encode();
+        assert_eq!(&bytes[..1], &[0x09]); // 1: fixed64
+        assert_eq!(&bytes[1..9], &0x0102_0304_0506_0708u64.to_le_bytes());
+        assert_eq!(&bytes[9..10], &[0x11]); // 2: fixed64
+        assert_eq!(Uuid::decode(&bytes).unwrap(), uuid);
+    }
+
+    #[test]
+    fn negative_int32_is_sign_extended() {
+        let mut w = ProtoWriter::new();
+        w.int32(1, -1);
+        let bytes = w.finish();
+        assert_eq!(bytes.len(), 11); // one tag byte + a ten-byte varint
+        assert_eq!(ProtoMessage::decode(&bytes).unwrap().int32(1), Some(-1));
+    }
+
+    #[test]
+    fn unknown_fields_are_skipped_and_preserved() {
+        let mut w = ProtoWriter::new();
+        w.string(1, "known").varint(99, 7).bytes(100, b"opaque");
+        let bytes = w.finish();
+        let message = ProtoMessage::decode(&bytes).unwrap();
+        assert_eq!(message.string(1).unwrap(), Some("known"));
+        assert_eq!(message.varint(99), Some(7));
+        assert_eq!(message.encode(), bytes);
+
+        // A typed decoder ignores fields it does not know.
+        let mut w = ProtoWriter::new();
+        w.bytes(1, b"7").varint(99, 7);
+        assert_eq!(RpcRequest::decode(&w.finish()).unwrap().request_id, "7");
+    }
+
+    #[test]
+    fn game_heartbeat_does_not_guess_the_mods_field() {
+        // The harvested proto kept ModsEntry but lost the map field itself, so
+        // the field number is unconfirmed and the request stays opaque.
+        let entry = ModsEntry { key: "fps".to_string(), value: true };
+        let encoded = entry.encode();
+        assert_eq!(ModsEntry::decode(&encoded).unwrap(), entry);
+
+        let mut w = ProtoWriter::new();
+        w.message(GameHeartbeatRequest::MODS_FIELD_CANDIDATE, &encoded);
+        assert_eq!(
+            GameHeartbeatRequest::decode(&w.finish()),
+            Ok(GameHeartbeatRequest)
+        );
     }
 
     #[test]

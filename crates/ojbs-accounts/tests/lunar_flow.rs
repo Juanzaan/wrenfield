@@ -19,7 +19,7 @@ use ojbs_accounts::lunar_net::proto::{
     AnyMessage, AuthClientbound, AuthSuccessMessage, ClientboundMessage, EncryptionRequestMessage,
     GameHandshake, GameHeartbeatRequest, Handshake, IdentityType, LunarClientVersion,
     MinecraftIdentity, MinecraftVersion, RpcRequest, RpcResponse, SessionIdentifyPush,
-    UuidAndUsername,
+    Timestamp, UuidAndUsername,
 };
 use ojbs_accounts::lunar_net::reconnect::{
     CloseAction, CloseSequence, Heartbeat, ReconnectState,
@@ -88,8 +88,9 @@ fn mock_transport_drives_the_full_lunar_state_machine() {
             player: UuidAndUsername::new(UUID, "Steve"),
             identity_type: IdentityType::Microsoft,
             authenticator_jwt: "authenticator.jwt.value".to_string(),
-            created_at: Some(1_700_000_000),
+            created_at: Some(Timestamp::new(1_700_000_000, 0)),
             owns_bedrock_edition: Some(true),
+            ..Default::default()
         }),
         installation_id: "installation".to_string(),
         hwid: "hwid".to_string(),

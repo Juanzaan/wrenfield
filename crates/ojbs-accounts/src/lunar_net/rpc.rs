@@ -116,6 +116,7 @@ impl RichClose {
         RichClosePush {
             reconnect_delay: self.delay.as_proto(),
             reconnect_authenticator_jwt: self.authenticator_jwt.clone(),
+            ..Default::default()
         }
         .encode()
     }
@@ -492,8 +493,8 @@ mod tests {
     #[test]
     fn reconnect_delay_maps_the_proto_enum() {
         assert_eq!(ReconnectDelay::from_proto(0), ReconnectDelay::Unspecified);
-        assert_eq!(ReconnectDelay::from_proto(1), ReconnectDelay::Normal);
-        assert_eq!(ReconnectDelay::from_proto(2), ReconnectDelay::Immediate);
+        assert_eq!(ReconnectDelay::from_proto(1), ReconnectDelay::Immediate);
+        assert_eq!(ReconnectDelay::from_proto(2), ReconnectDelay::Normal);
         assert_eq!(ReconnectDelay::from_proto(99), ReconnectDelay::Unspecified);
         for delay in [ReconnectDelay::Unspecified, ReconnectDelay::Normal, ReconnectDelay::Immediate] {
             assert_eq!(ReconnectDelay::from_proto(delay.as_proto()), delay);
