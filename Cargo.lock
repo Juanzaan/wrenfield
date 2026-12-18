@@ -356,14 +356,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "native-bench"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "jvmti-bindings",
+]
+
+[[package]]
 name = "ojbs-accounts"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "ring",
+ "rustls",
  "serde",
  "serde_json",
  "ureq",
  "uuid",
+ "webpki-roots 0.26.11",
+ "zeroize",
 ]
 
 [[package]]

@@ -11,6 +11,7 @@ members = [
     "crates/ojbs-render",
     "crates/ojbs-proto",
     "crates/ojbs-apollo-mock",
+    "tools/native-bench",
 ]
 exclude = [
     "vendor/image-webp",

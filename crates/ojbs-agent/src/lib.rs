@@ -92,6 +92,7 @@ mod apollo_client;
 mod apollo_modules;
 mod appearance_display;
 mod hooks;
+mod native;
 mod render;
 mod render_scene;
 mod transformer;
