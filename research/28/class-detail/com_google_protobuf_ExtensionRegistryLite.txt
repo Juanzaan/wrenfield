@@ -1,0 +1,80 @@
+class: com.google.protobuf.ExtensionRegistryLite
+interface: false
+super: java.lang.Object
+super_chain: java.lang.Object
+interfaces: 
+transitive_subclasses: 1
+subclasses: com.google.protobuf.ExtensionRegistry
+distinct_referrers: 2946
+referrers: com.google.protobuf.AbstractMessage$Builder, com.google.protobuf.AbstractMessageLite$Builder, com.google.protobuf.AbstractParser, com.google.protobuf.Any, com.google.protobuf.Any$1, com.google.protobuf.Any$Builder, com.google.protobuf.AnyProto, com.google.protobuf.Api, com.google.protobuf.Api$1, com.google.protobuf.Api$Builder, com.google.protobuf.ApiProto, com.google.protobuf.ArrayDecoders, com.google.protobuf.ArrayDecoders$Registers, com.google.protobuf.BoolValue, com.google.protobuf.BoolValue$1, com.google.protobuf.BoolValue$Builder, com.google.protobuf.BytesValue, com.google.protobuf.BytesValue$1, com.google.protobuf.BytesValue$Builder, com.google.protobuf.CodedInputStream, com.google.protobuf.CodedInputStream$ArrayDecoder, com.google.protobuf.CodedInputStream$StreamDecoder, com.google.protobuf.CodedInputStreamReader, com.google.protobuf.DescriptorProtos, com.google.protobuf.DescriptorProtos$DescriptorProto, com.google.protobuf.DescriptorProtos$DescriptorProto$1, com.google.protobuf.DescriptorProtos$DescriptorProto$Builder, com.google.protobuf.DescriptorProtos$DescriptorProto$ExtensionRange, com.google.protobuf.DescriptorProtos$DescriptorProto$ExtensionRange$1, com.google.protobuf.DescriptorProtos$DescriptorProto$ExtensionRange$Builder, com.google.protobuf.DescriptorProtos$DescriptorProto$ReservedRange, com.google.protobuf.DescriptorProtos$DescriptorProto$ReservedRange$1, com.google.protobuf.DescriptorProtos$DescriptorProto$ReservedRange$Builder, com.google.protobuf.DescriptorProtos$EnumDescriptorProto, com.google.protobuf.DescriptorProtos$EnumDescriptorProto$1, com.google.protobuf.DescriptorProtos$EnumDescriptorProto$Builder, com.google.protobuf.DescriptorProtos$EnumDescriptorProto$EnumReservedRange, com.google.protobuf.DescriptorProtos$EnumDescriptorProto$EnumReservedRange$1, com.google.protobuf.DescriptorProtos$EnumDescriptorProto$EnumReservedRange$Builder, com.google.protobuf.DescriptorProtos$EnumOptions, com.google.protobuf.DescriptorProtos$EnumOptions$1, com.google.protobuf.DescriptorProtos$EnumOptions$Builder, com.google.protobuf.DescriptorProtos$EnumValueDescriptorProto, com.google.protobuf.DescriptorProtos$EnumValueDescriptorProto$1, com.google.protobuf.DescriptorProtos$EnumValueDescriptorProto$Builder, com.google.protobuf.DescriptorProtos$EnumValueOptions, com.google.protobuf.DescriptorProtos$EnumValueOptions$1, com.google.protobuf.DescriptorProtos$EnumValueOptions$Builder, com.google.protobuf.DescriptorProtos$ExtensionRangeOptions, com.google.protobuf.DescriptorProtos$ExtensionRangeOptions$1, com.google.protobuf.DescriptorProtos$ExtensionRangeOptions$Builder, com.google.protobuf.DescriptorProtos$ExtensionRangeOptions$Declaration, com.google.protobuf.DescriptorProtos$ExtensionRangeOptions$Declaration$1, com.google.protobuf.DescriptorProtos$ExtensionRangeOptions$Declaration$Builder, com.google.protobuf.DescriptorProtos$FeatureSet, com.google.protobuf.DescriptorProtos$FeatureSet$1, com.google.protobuf.DescriptorProtos$FeatureSet$Builder, com.google.protobuf.DescriptorProtos$FeatureSet$ProtoLimitsFeature, com.google.protobuf.DescriptorProtos$FeatureSet$ProtoLimitsFeature$1, com.google.protobuf.DescriptorProtos$FeatureSet$ProtoLimitsFeature$Builder, com.google.protobuf.DescriptorProtos$FeatureSet$VisibilityFeature, com.google.protobuf.DescriptorProtos$FeatureSet$VisibilityFeature$1, com.google.protobuf.DescriptorProtos$FeatureSet$VisibilityFeature$Builder, com.google.protobuf.DescriptorProtos$FeatureSetDefaults, com.google.protobuf.DescriptorProtos$FeatureSetDefaults$1, com.google.protobuf.DescriptorProtos$FeatureSetDefaults$Builder, com.google.protobuf.DescriptorProtos$FeatureSetDefaults$FeatureSetEditionDefault, com.google.protobuf.DescriptorProtos$FeatureSetDefaults$FeatureSetEditionDefault$1, com.google.protobuf.DescriptorProtos$FeatureSetDefaults$FeatureSetEditionDefault$Builder, com.google.protobuf.DescriptorProtos$FieldDescriptorProto, com.google.protobuf.DescriptorProtos$FieldDescriptorProto$1, com.google.protobuf.DescriptorProtos$FieldDescriptorProto$Builder, com.google.protobuf.DescriptorProtos$FieldOptions, com.google.protobuf.DescriptorProtos$FieldOptions$2, com.google.protobuf.DescriptorProtos$FieldOptions$Builder, com.google.protobuf.DescriptorProtos$FieldOptions$EditionDefault, com.google.protobuf.DescriptorProtos$FieldOptions$EditionDefault$1, com.google.protobuf.DescriptorProtos$FieldOptions$EditionDefault$Builder, com.google.protobuf.DescriptorProtos$FieldOptions$FeatureSupport, com.google.protobuf.DescriptorProtos$FieldOptions$FeatureSupport$1
+methods (15):
+  setLazyExtensionMode (Lcom/google/protobuf/ExtensionRegistryLite$LazyExtensionMode;)V
+  getLazyExtensionMode ()Lcom/google/protobuf/ExtensionRegistryLite$LazyExtensionMode;
+  lazyExtensionEnabled ()Z
+  isEagerlyParseMessageSets ()Z
+  setEagerlyParseMessageSets (Z)V
+  newInstance ()Lcom/google/protobuf/ExtensionRegistryLite;
+  getEmptyRegistry ()Lcom/google/protobuf/ExtensionRegistryLite;
+  getUnmodifiable ()Lcom/google/protobuf/ExtensionRegistryLite;
+  findLiteExtensionByNumber (Lcom/google/protobuf/MessageLite;I)Lcom/google/protobuf/GeneratedMessageLite$GeneratedExtension;
+  add (Lcom/google/protobuf/GeneratedMessageLite$GeneratedExtension;)V
+  add (Lcom/google/protobuf/ExtensionLite;)V
+  <init> ()V
+  <init> (Lcom/google/protobuf/ExtensionRegistryLite;)V
+  <init> (Z)V
+  <clinit> ()V
+fields (6):
+  eagerlyParseMessageSets Z
+  lazyExtensionMode Lcom/google/protobuf/ExtensionRegistryLite$LazyExtensionMode;
+  EXTENSION_CLASS_NAME Ljava/lang/String;
+  emptyRegistry Lcom/google/protobuf/ExtensionRegistryLite;
+  EMPTY_REGISTRY_LITE Lcom/google/protobuf/ExtensionRegistryLite;
+  extensionsByNumber Ljava/util/Map;
+string_constants (3):
+  Could not invoke ExtensionRegistry#add for %s
+  add
+  com.google.protobuf.Extension
+class_refs (18):
+  com/google/protobuf/Android
+  com/google/protobuf/ExtensionRegistryFactory
+  com/google/protobuf/ExtensionRegistryLite
+  com/google/protobuf/ExtensionRegistryLite$ExtensionClassHolder
+  com/google/protobuf/ExtensionRegistryLite$LazyExtensionMode
+  com/google/protobuf/ExtensionRegistryLite$ObjectIntPair
+  com/google/protobuf/GeneratedMessageLite
+  com/google/protobuf/GeneratedMessageLite$GeneratedExtension
+  java/lang/Class
+  java/lang/Exception
+  java/lang/IllegalArgumentException
+  java/lang/Object
+  java/lang/String
+  java/lang/Throwable
+  java/lang/reflect/Method
+  java/util/Collections
+  java/util/HashMap
+  java/util/Map
+member_names_referenced (28):
+  <init>
+  EAGER
+  EMPTY_REGISTRY_LITE
+  INSTANCE
+  LAZY_VERIFY_ON_ACCESS
+  add
+  assumeLiteRuntime
+  create
+  createEmpty
+  eagerlyParseMessageSets
+  emptyMap
+  emptyRegistry
+  extensionsByNumber
+  format
+  get
+  getClass
+  getContainingTypeDefaultInstance
+  getMethod
+  getNumber
+  invoke
+  isFullRegistry
+  lazyExtensionMode
+  put
+  unmodifiableMap

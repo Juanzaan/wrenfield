@@ -1,0 +1,42 @@
+class: com.google.protobuf.UninitializedMessageException
+interface: false
+super: java.lang.RuntimeException
+super_chain: java.lang.RuntimeException
+interfaces: 
+transitive_subclasses: 0
+subclasses: 
+distinct_referrers: 1811
+referrers: com.google.protobuf.AbstractMessage, com.google.protobuf.AbstractMessage$Builder, com.google.protobuf.AbstractMessageLite, com.google.protobuf.AbstractMessageLite$Builder, com.google.protobuf.AbstractParser, com.google.protobuf.Any$1, com.google.protobuf.Any$Builder, com.google.protobuf.Api$1, com.google.protobuf.Api$Builder, com.google.protobuf.BoolValue$1, com.google.protobuf.BoolValue$Builder, com.google.protobuf.BytesValue$1, com.google.protobuf.BytesValue$Builder, com.google.protobuf.DescriptorProtos$DescriptorProto$1, com.google.protobuf.DescriptorProtos$DescriptorProto$Builder, com.google.protobuf.DescriptorProtos$DescriptorProto$ExtensionRange$1, com.google.protobuf.DescriptorProtos$DescriptorProto$ExtensionRange$Builder, com.google.protobuf.DescriptorProtos$DescriptorProto$ReservedRange$1, com.google.protobuf.DescriptorProtos$DescriptorProto$ReservedRange$Builder, com.google.protobuf.DescriptorProtos$EnumDescriptorProto$1, com.google.protobuf.DescriptorProtos$EnumDescriptorProto$Builder, com.google.protobuf.DescriptorProtos$EnumDescriptorProto$EnumReservedRange$1, com.google.protobuf.DescriptorProtos$EnumDescriptorProto$EnumReservedRange$Builder, com.google.protobuf.DescriptorProtos$EnumOptions$1, com.google.protobuf.DescriptorProtos$EnumOptions$Builder, com.google.protobuf.DescriptorProtos$EnumValueDescriptorProto$1, com.google.protobuf.DescriptorProtos$EnumValueDescriptorProto$Builder, com.google.protobuf.DescriptorProtos$EnumValueOptions$1, com.google.protobuf.DescriptorProtos$EnumValueOptions$Builder, com.google.protobuf.DescriptorProtos$ExtensionRangeOptions$1, com.google.protobuf.DescriptorProtos$ExtensionRangeOptions$Builder, com.google.protobuf.DescriptorProtos$ExtensionRangeOptions$Declaration$1, com.google.protobuf.DescriptorProtos$ExtensionRangeOptions$Declaration$Builder, com.google.protobuf.DescriptorProtos$FeatureSet$1, com.google.protobuf.DescriptorProtos$FeatureSet$Builder, com.google.protobuf.DescriptorProtos$FeatureSet$ProtoLimitsFeature$1, com.google.protobuf.DescriptorProtos$FeatureSet$ProtoLimitsFeature$Builder, com.google.protobuf.DescriptorProtos$FeatureSet$VisibilityFeature$1, com.google.protobuf.DescriptorProtos$FeatureSet$VisibilityFeature$Builder, com.google.protobuf.DescriptorProtos$FeatureSetDefaults$1, com.google.protobuf.DescriptorProtos$FeatureSetDefaults$Builder, com.google.protobuf.DescriptorProtos$FeatureSetDefaults$FeatureSetEditionDefault$1, com.google.protobuf.DescriptorProtos$FeatureSetDefaults$FeatureSetEditionDefault$Builder, com.google.protobuf.DescriptorProtos$FieldDescriptorProto$1, com.google.protobuf.DescriptorProtos$FieldDescriptorProto$Builder, com.google.protobuf.DescriptorProtos$FieldOptions$2, com.google.protobuf.DescriptorProtos$FieldOptions$Builder, com.google.protobuf.DescriptorProtos$FieldOptions$EditionDefault$1, com.google.protobuf.DescriptorProtos$FieldOptions$EditionDefault$Builder, com.google.protobuf.DescriptorProtos$FieldOptions$FeatureSupport$1, com.google.protobuf.DescriptorProtos$FieldOptions$FeatureSupport$Builder, com.google.protobuf.DescriptorProtos$FileDescriptorProto$1, com.google.protobuf.DescriptorProtos$FileDescriptorProto$Builder, com.google.protobuf.DescriptorProtos$FileDescriptorSet$1, com.google.protobuf.DescriptorProtos$FileDescriptorSet$Builder, com.google.protobuf.DescriptorProtos$FileOptions$1, com.google.protobuf.DescriptorProtos$FileOptions$Builder, com.google.protobuf.DescriptorProtos$GeneratedCodeInfo$1, com.google.protobuf.DescriptorProtos$GeneratedCodeInfo$Annotation$1, com.google.protobuf.DescriptorProtos$GeneratedCodeInfo$Annotation$Builder, com.google.protobuf.DescriptorProtos$GeneratedCodeInfo$Builder, com.google.protobuf.DescriptorProtos$MessageOptions$1, com.google.protobuf.DescriptorProtos$MessageOptions$Builder, com.google.protobuf.DescriptorProtos$MethodDescriptorProto$1, com.google.protobuf.DescriptorProtos$MethodDescriptorProto$Builder, com.google.protobuf.DescriptorProtos$MethodOptions$1, com.google.protobuf.DescriptorProtos$MethodOptions$Builder, com.google.protobuf.DescriptorProtos$OneofDescriptorProto$1, com.google.protobuf.DescriptorProtos$OneofDescriptorProto$Builder, com.google.protobuf.DescriptorProtos$OneofOptions$1, com.google.protobuf.DescriptorProtos$OneofOptions$Builder, com.google.protobuf.DescriptorProtos$ServiceDescriptorProto$1, com.google.protobuf.DescriptorProtos$ServiceDescriptorProto$Builder, com.google.protobuf.DescriptorProtos$ServiceOptions$1, com.google.protobuf.DescriptorProtos$ServiceOptions$Builder, com.google.protobuf.DescriptorProtos$SourceCodeInfo$1, com.google.protobuf.DescriptorProtos$SourceCodeInfo$Builder, com.google.protobuf.DescriptorProtos$SourceCodeInfo$Location$1, com.google.protobuf.DescriptorProtos$SourceCodeInfo$Location$Builder, com.google.protobuf.DescriptorProtos$UninterpretedOption$1
+methods (5):
+  <init> (Lcom/google/protobuf/MessageLite;)V
+  <init> (Ljava/util/List;)V
+  getMissingFields ()Ljava/util/List;
+  asInvalidProtocolBufferException ()Lcom/google/protobuf/InvalidProtocolBufferException;
+  buildDescription (Ljava/util/List;)Ljava/lang/String;
+fields (2):
+  serialVersionUID J
+  missingFields Ljava/util/List;
+string_constants (3):
+  , 
+  Message missing required fields: 
+  Message was missing required fields.  (Lite runtime could not determine which fields were missing).
+class_refs (8):
+  com/google/protobuf/InvalidProtocolBufferException
+  com/google/protobuf/UninitializedMessageException
+  java/lang/RuntimeException
+  java/lang/String
+  java/lang/StringBuilder
+  java/util/Collections
+  java/util/Iterator
+  java/util/List
+member_names_referenced (10):
+  <init>
+  append
+  buildDescription
+  getMessage
+  hasNext
+  iterator
+  missingFields
+  next
+  toString
+  unmodifiableList

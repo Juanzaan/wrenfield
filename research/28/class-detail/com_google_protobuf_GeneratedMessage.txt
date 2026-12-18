@@ -1,0 +1,292 @@
+class: com.google.protobuf.GeneratedMessage
+interface: false
+super: com.google.protobuf.AbstractMessage
+super_chain: com.google.protobuf.AbstractMessage -> com.google.protobuf.AbstractMessageLite -> java.lang.Object
+interfaces: java.io.Serializable
+transitive_subclasses: 904
+subclasses: com.google.protobuf.Any, com.google.protobuf.Api, com.google.protobuf.BoolValue, com.google.protobuf.BytesValue, com.google.protobuf.DescriptorProtos$DescriptorProto, com.google.protobuf.DescriptorProtos$DescriptorProto$ExtensionRange, com.google.protobuf.DescriptorProtos$DescriptorProto$ReservedRange, com.google.protobuf.DescriptorProtos$EnumDescriptorProto, com.google.protobuf.DescriptorProtos$EnumDescriptorProto$EnumReservedRange, com.google.protobuf.DescriptorProtos$EnumOptions, com.google.protobuf.DescriptorProtos$EnumValueDescriptorProto, com.google.protobuf.DescriptorProtos$EnumValueOptions, com.google.protobuf.DescriptorProtos$ExtensionRangeOptions, com.google.protobuf.DescriptorProtos$ExtensionRangeOptions$Declaration, com.google.protobuf.DescriptorProtos$FeatureSet, com.google.protobuf.DescriptorProtos$FeatureSet$ProtoLimitsFeature, com.google.protobuf.DescriptorProtos$FeatureSet$VisibilityFeature, com.google.protobuf.DescriptorProtos$FeatureSetDefaults, com.google.protobuf.DescriptorProtos$FeatureSetDefaults$FeatureSetEditionDefault, com.google.protobuf.DescriptorProtos$FieldDescriptorProto, com.google.protobuf.DescriptorProtos$FieldOptions, com.google.protobuf.DescriptorProtos$FieldOptions$EditionDefault, com.google.protobuf.DescriptorProtos$FieldOptions$FeatureSupport, com.google.protobuf.DescriptorProtos$FileDescriptorProto, com.google.protobuf.DescriptorProtos$FileDescriptorSet, com.google.protobuf.DescriptorProtos$FileOptions, com.google.protobuf.DescriptorProtos$GeneratedCodeInfo, com.google.protobuf.DescriptorProtos$GeneratedCodeInfo$Annotation, com.google.protobuf.DescriptorProtos$MessageOptions, com.google.protobuf.DescriptorProtos$MethodDescriptorProto, com.google.protobuf.DescriptorProtos$MethodOptions, com.google.protobuf.DescriptorProtos$OneofDescriptorProto, com.google.protobuf.DescriptorProtos$OneofOptions, com.google.protobuf.DescriptorProtos$ServiceDescriptorProto, com.google.protobuf.DescriptorProtos$ServiceOptions, com.google.protobuf.DescriptorProtos$SourceCodeInfo, com.google.protobuf.DescriptorProtos$SourceCodeInfo$Location, com.google.protobuf.DescriptorProtos$UninterpretedOption, com.google.protobuf.DescriptorProtos$UninterpretedOption$NamePart, com.google.protobuf.DoubleValue, com.google.protobuf.Duration, com.google.protobuf.Empty, com.google.protobuf.Enum, com.google.protobuf.EnumValue, com.google.protobuf.Field, com.google.protobuf.FieldMask, com.google.protobuf.FloatValue, com.google.protobuf.GeneratedMessage$ExtendableMessage, com.google.protobuf.GeneratedMessageV3, com.google.protobuf.GeneratedMessageV3$ExtendableMessage, com.google.protobuf.Int32Value, com.google.protobuf.Int64Value, com.google.protobuf.JavaFeaturesProto$JavaFeatures, com.google.protobuf.JavaFeaturesProto$JavaFeatures$NestInFileClassFeature, com.google.protobuf.ListValue, com.google.protobuf.Method, com.google.protobuf.Mixin, com.google.protobuf.Option, com.google.protobuf.SourceContext, com.google.protobuf.StringValue, com.google.protobuf.Struct, com.google.protobuf.Timestamp, com.google.protobuf.Type, com.google.protobuf.UInt32Value, com.google.protobuf.UInt64Value, com.google.protobuf.Value, com.google.protobuf.compiler.PluginProtos$CodeGeneratorRequest, com.google.protobuf.compiler.PluginProtos$CodeGeneratorResponse, com.google.protobuf.compiler.PluginProtos$CodeGeneratorResponse$File, com.google.protobuf.compiler.PluginProtos$Version, com.lunarclient.apollo.beam.v1.DisplayBeaconBeamMessage, com.lunarclient.apollo.beam.v1.RemoveBeaconBeamMessage, com.lunarclient.apollo.beam.v1.ResetBeaconBeamsMessage, com.lunarclient.apollo.border.v1.DisplayBorderMessage, com.lunarclient.apollo.border.v1.RemoveBorderMessage, com.lunarclient.apollo.border.v1.ResetBordersMessage, com.lunarclient.apollo.button.v1.Button, com.lunarclient.apollo.button.v1.ButtonContent, com.lunarclient.apollo.button.v1.ButtonContentPart, com.lunarclient.apollo.button.v1.ButtonSize, com.lunarclient.apollo.button.v1.ButtonTooltip, com.lunarclient.apollo.button.v1.ButtonUpdate, com.lunarclient.apollo.button.v1.SelectChatTabAction, com.lunarclient.apollo.chat.v1.ChatButton, com.lunarclient.apollo.chat.v1.ChatPopup, com.lunarclient.apollo.chat.v1.ChatPopupOption, com.lunarclient.apollo.chat.v1.ChatPopupResponseMessage, com.lunarclient.apollo.chat.v1.ChatTab, com.lunarclient.apollo.chat.v1.DisplayChatButtonsMessage, com.lunarclient.apollo.chat.v1.DisplayChatPopupMessage, com.lunarclient.apollo.chat.v1.DisplayChatTabsMessage, com.lunarclient.apollo.chat.v1.DisplayLiveChatMessageMessage, com.lunarclient.apollo.chat.v1.RemoveChatButtonMessage, com.lunarclient.apollo.chat.v1.RemoveChatPopupMessage, com.lunarclient.apollo.chat.v1.RemoveChatTabMessage, com.lunarclient.apollo.chat.v1.RemoveLiveChatMessageMessage, com.lunarclient.apollo.chat.v1.ResetChatButtonsMessage, com.lunarclient.apollo.chat.v1.ResetChatPopupsMessage, com.lunarclient.apollo.chat.v1.ResetChatTabsMessage, com.lunarclient.apollo.chat.v1.UpdateChatButtonMessage, com.lunarclient.apollo.chat.v1.UpdateChatTabMessage, com.lunarclient.apollo.coloredfire.v1.OverrideColoredFireMessage, com.lunarclient.apollo.coloredfire.v1.ResetColoredFireMessage, com.lunarclient.apollo.coloredfire.v1.ResetColoredFiresMessage, com.lunarclient.apollo.common.v1.AdvancedResourceLocationIcon, com.lunarclient.apollo.common.v1.BlockLocation, com.lunarclient.apollo.common.v1.Color, com.lunarclient.apollo.common.v1.Component, com.lunarclient.apollo.common.v1.Cuboid2D, com.lunarclient.apollo.common.v1.Cuboid3D, com.lunarclient.apollo.common.v1.CustomModelData, com.lunarclient.apollo.common.v1.EntityId, com.lunarclient.apollo.common.v1.Icon, com.lunarclient.apollo.common.v1.ItemStackIcon, com.lunarclient.apollo.common.v1.Location, com.lunarclient.apollo.common.v1.LunarClientVersion, com.lunarclient.apollo.common.v1.MinecraftVersion, com.lunarclient.apollo.common.v1.PlayerLocation, com.lunarclient.apollo.common.v1.Profile, com.lunarclient.apollo.common.v1.ResourceLocationIcon
+distinct_referrers: 1302
+referrers: com.google.protobuf.Any, com.google.protobuf.Any$Builder, com.google.protobuf.AnyProto, com.google.protobuf.Api, com.google.protobuf.Api$Builder, com.google.protobuf.ApiProto, com.google.protobuf.BoolValue, com.google.protobuf.BoolValue$Builder, com.google.protobuf.BytesValue, com.google.protobuf.BytesValue$Builder, com.google.protobuf.DescriptorProtos, com.google.protobuf.DescriptorProtos$DescriptorProto, com.google.protobuf.DescriptorProtos$DescriptorProto$Builder, com.google.protobuf.DescriptorProtos$DescriptorProto$ExtensionRange, com.google.protobuf.DescriptorProtos$DescriptorProto$ExtensionRange$Builder, com.google.protobuf.DescriptorProtos$DescriptorProto$ReservedRange, com.google.protobuf.DescriptorProtos$DescriptorProto$ReservedRange$Builder, com.google.protobuf.DescriptorProtos$EnumDescriptorProto, com.google.protobuf.DescriptorProtos$EnumDescriptorProto$Builder, com.google.protobuf.DescriptorProtos$EnumDescriptorProto$EnumReservedRange, com.google.protobuf.DescriptorProtos$EnumDescriptorProto$EnumReservedRange$Builder, com.google.protobuf.DescriptorProtos$EnumOptions, com.google.protobuf.DescriptorProtos$EnumOptions$Builder, com.google.protobuf.DescriptorProtos$EnumOptionsOrBuilder, com.google.protobuf.DescriptorProtos$EnumValueDescriptorProto, com.google.protobuf.DescriptorProtos$EnumValueDescriptorProto$Builder, com.google.protobuf.DescriptorProtos$EnumValueOptions, com.google.protobuf.DescriptorProtos$EnumValueOptions$Builder, com.google.protobuf.DescriptorProtos$EnumValueOptionsOrBuilder, com.google.protobuf.DescriptorProtos$ExtensionRangeOptions, com.google.protobuf.DescriptorProtos$ExtensionRangeOptions$Builder, com.google.protobuf.DescriptorProtos$ExtensionRangeOptions$Declaration, com.google.protobuf.DescriptorProtos$ExtensionRangeOptions$Declaration$Builder, com.google.protobuf.DescriptorProtos$ExtensionRangeOptionsOrBuilder, com.google.protobuf.DescriptorProtos$FeatureSet, com.google.protobuf.DescriptorProtos$FeatureSet$Builder, com.google.protobuf.DescriptorProtos$FeatureSet$ProtoLimitsFeature, com.google.protobuf.DescriptorProtos$FeatureSet$ProtoLimitsFeature$Builder, com.google.protobuf.DescriptorProtos$FeatureSet$VisibilityFeature, com.google.protobuf.DescriptorProtos$FeatureSet$VisibilityFeature$Builder, com.google.protobuf.DescriptorProtos$FeatureSetDefaults, com.google.protobuf.DescriptorProtos$FeatureSetDefaults$Builder, com.google.protobuf.DescriptorProtos$FeatureSetDefaults$FeatureSetEditionDefault, com.google.protobuf.DescriptorProtos$FeatureSetDefaults$FeatureSetEditionDefault$Builder, com.google.protobuf.DescriptorProtos$FeatureSetOrBuilder, com.google.protobuf.DescriptorProtos$FieldDescriptorProto, com.google.protobuf.DescriptorProtos$FieldDescriptorProto$Builder, com.google.protobuf.DescriptorProtos$FieldOptions, com.google.protobuf.DescriptorProtos$FieldOptions$Builder, com.google.protobuf.DescriptorProtos$FieldOptions$EditionDefault, com.google.protobuf.DescriptorProtos$FieldOptions$EditionDefault$Builder, com.google.protobuf.DescriptorProtos$FieldOptions$FeatureSupport, com.google.protobuf.DescriptorProtos$FieldOptions$FeatureSupport$Builder, com.google.protobuf.DescriptorProtos$FieldOptionsOrBuilder, com.google.protobuf.DescriptorProtos$FileDescriptorProto, com.google.protobuf.DescriptorProtos$FileDescriptorProto$Builder, com.google.protobuf.DescriptorProtos$FileDescriptorSet, com.google.protobuf.DescriptorProtos$FileDescriptorSet$Builder, com.google.protobuf.DescriptorProtos$FileDescriptorSetOrBuilder, com.google.protobuf.DescriptorProtos$FileOptions, com.google.protobuf.DescriptorProtos$FileOptions$Builder, com.google.protobuf.DescriptorProtos$FileOptionsOrBuilder, com.google.protobuf.DescriptorProtos$GeneratedCodeInfo, com.google.protobuf.DescriptorProtos$GeneratedCodeInfo$Annotation, com.google.protobuf.DescriptorProtos$GeneratedCodeInfo$Annotation$Builder, com.google.protobuf.DescriptorProtos$GeneratedCodeInfo$Builder, com.google.protobuf.DescriptorProtos$MessageOptions, com.google.protobuf.DescriptorProtos$MessageOptions$Builder, com.google.protobuf.DescriptorProtos$MessageOptionsOrBuilder, com.google.protobuf.DescriptorProtos$MethodDescriptorProto, com.google.protobuf.DescriptorProtos$MethodDescriptorProto$Builder, com.google.protobuf.DescriptorProtos$MethodOptions, com.google.protobuf.DescriptorProtos$MethodOptions$Builder, com.google.protobuf.DescriptorProtos$MethodOptionsOrBuilder, com.google.protobuf.DescriptorProtos$OneofDescriptorProto, com.google.protobuf.DescriptorProtos$OneofDescriptorProto$Builder, com.google.protobuf.DescriptorProtos$OneofOptions, com.google.protobuf.DescriptorProtos$OneofOptions$Builder, com.google.protobuf.DescriptorProtos$OneofOptionsOrBuilder, com.google.protobuf.DescriptorProtos$ServiceDescriptorProto
+methods (66):
+  <init> ()V
+  <init> (Lcom/google/protobuf/GeneratedMessage$Builder;)V
+  getParserForType ()Lcom/google/protobuf/Parser;
+  enableAlwaysUseFieldBuildersForTesting ()V
+  setAlwaysUseFieldBuildersForTesting (Z)V
+  internalGetFieldAccessorTable ()Lcom/google/protobuf/GeneratedMessage$FieldAccessorTable;
+  getDescriptorForType ()Lcom/google/protobuf/Descriptors$Descriptor;
+  getAllFieldsMutable (Z)Ljava/util/Map;
+  isInitialized ()Z
+  getAllFields ()Ljava/util/Map;
+  getAllFieldsRaw ()Ljava/util/Map;
+  hasOneof (Lcom/google/protobuf/Descriptors$OneofDescriptor;)Z
+  getOneofFieldDescriptor (Lcom/google/protobuf/Descriptors$OneofDescriptor;)Lcom/google/protobuf/Descriptors$FieldDescriptor;
+  hasField (Lcom/google/protobuf/Descriptors$FieldDescriptor;)Z
+  getField (Lcom/google/protobuf/Descriptors$FieldDescriptor;)Ljava/lang/Object;
+  getFieldRaw (Lcom/google/protobuf/Descriptors$FieldDescriptor;)Ljava/lang/Object;
+  getRepeatedFieldCount (Lcom/google/protobuf/Descriptors$FieldDescriptor;)I
+  getRepeatedField (Lcom/google/protobuf/Descriptors$FieldDescriptor;I)Ljava/lang/Object;
+  getUnknownFields ()Lcom/google/protobuf/UnknownFieldSet;
+  setUnknownFields (Lcom/google/protobuf/UnknownFieldSet;)V
+  parseUnknownField (Lcom/google/protobuf/CodedInputStream;Lcom/google/protobuf/UnknownFieldSet$Builder;Lcom/google/protobuf/ExtensionRegistryLite;I)Z
+  parseUnknownFieldProto3 (Lcom/google/protobuf/CodedInputStream;Lcom/google/protobuf/UnknownFieldSet$Builder;Lcom/google/protobuf/ExtensionRegistryLite;I)Z
+  parseWithIOException (Lcom/google/protobuf/Parser;Ljava/io/InputStream;)Lcom/google/protobuf/Message;
+  parseWithIOException (Lcom/google/protobuf/Parser;Ljava/io/InputStream;Lcom/google/protobuf/ExtensionRegistryLite;)Lcom/google/protobuf/Message;
+  parseWithIOException (Lcom/google/protobuf/Parser;Lcom/google/protobuf/CodedInputStream;)Lcom/google/protobuf/Message;
+  parseWithIOException (Lcom/google/protobuf/Parser;Lcom/google/protobuf/CodedInputStream;Lcom/google/protobuf/ExtensionRegistryLite;)Lcom/google/protobuf/Message;
+  parseDelimitedWithIOException (Lcom/google/protobuf/Parser;Ljava/io/InputStream;)Lcom/google/protobuf/Message;
+  parseDelimitedWithIOException (Lcom/google/protobuf/Parser;Ljava/io/InputStream;Lcom/google/protobuf/ExtensionRegistryLite;)Lcom/google/protobuf/Message;
+  emptyIntList ()Lcom/google/protobuf/Internal$IntList;
+  warnPre22Gencode (Ljava/lang/Class;)V
+  makeExtensionsImmutable ()V
+  emptyLongList ()Lcom/google/protobuf/Internal$LongList;
+  emptyFloatList ()Lcom/google/protobuf/Internal$FloatList;
+  emptyDoubleList ()Lcom/google/protobuf/Internal$DoubleList;
+  emptyBooleanList ()Lcom/google/protobuf/Internal$BooleanList;
+  makeMutableCopy (Lcom/google/protobuf/Internal$ProtobufList;)Lcom/google/protobuf/Internal$ProtobufList;
+  makeMutableCopy (Lcom/google/protobuf/Internal$ProtobufList;I)Lcom/google/protobuf/Internal$ProtobufList;
+  emptyList (Ljava/lang/Class;)Lcom/google/protobuf/Internal$ProtobufList;
+  writeTo (Lcom/google/protobuf/CodedOutputStream;)V
+  getSerializedSize ()I
+  newInstance (Lcom/google/protobuf/GeneratedMessage$UnusedPrivateParameter;)Ljava/lang/Object;
+  newMessageScopedGeneratedExtension (Lcom/google/protobuf/Message;ILjava/lang/Class;Lcom/google/protobuf/Message;)Lcom/google/protobuf/GeneratedMessage$GeneratedExtension;
+  newFileScopedGeneratedExtension (Ljava/lang/Class;Lcom/google/protobuf/Message;)Lcom/google/protobuf/GeneratedMessage$GeneratedExtension;
+  getMethodOrDie (Ljava/lang/Class;Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;
+  invokeOrDie (Ljava/lang/reflect/Method;Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;
+  internalGetMapFieldReflection (I)Lcom/google/protobuf/MapFieldReflectionAccessor;
+  internalGetMapField (I)Lcom/google/protobuf/MapField;
+  writeReplace ()Ljava/lang/Object;
+  checkNotLite (Lcom/google/protobuf/ExtensionLite;)Lcom/google/protobuf/Extension;
+  isStringEmpty (Ljava/lang/Object;)Z
+  computeStringSize (ILjava/lang/Object;)I
+  computeStringSizeNoTag (Ljava/lang/Object;)I
+  writeString (Lcom/google/protobuf/CodedOutputStream;ILjava/lang/Object;)V
+  writeStringNoTag (Lcom/google/protobuf/CodedOutputStream;Ljava/lang/Object;)V
+  serializeIntegerMapTo (Lcom/google/protobuf/CodedOutputStream;Lcom/google/protobuf/MapField;Lcom/google/protobuf/MapEntry;I)V
+  serializeLongMapTo (Lcom/google/protobuf/CodedOutputStream;Lcom/google/protobuf/MapField;Lcom/google/protobuf/MapEntry;I)V
+  serializeStringMapTo (Lcom/google/protobuf/CodedOutputStream;Lcom/google/protobuf/MapField;Lcom/google/protobuf/MapEntry;I)V
+  serializeBooleanMapTo (Lcom/google/protobuf/CodedOutputStream;Lcom/google/protobuf/MapField;Lcom/google/protobuf/MapEntry;I)V
+  maybeSerializeBooleanEntryTo (Lcom/google/protobuf/CodedOutputStream;Ljava/util/Map;Lcom/google/protobuf/MapEntry;IZ)V
+  serializeMapTo (Lcom/google/protobuf/CodedOutputStream;Ljava/util/Map;Lcom/google/protobuf/MapEntry;I)V
+  serializeMapFieldEntryTo (Lcom/google/protobuf/CodedOutputStream;Lcom/google/protobuf/MapEntry;ILjava/lang/Object;Ljava/lang/Object;)V
+  access$600 (Lcom/google/protobuf/ExtensionLite;)Lcom/google/protobuf/Extension;
+  access$900 (Lcom/google/protobuf/GeneratedMessage;Z)Ljava/util/Map;
+  access$1200 (Ljava/lang/Class;Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;
+  access$1300 (Ljava/lang/reflect/Method;Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;
+  <clinit> ()V
+fields (8):
+  serialVersionUID J
+  logger Ljava/util/logging/Logger;
+  alwaysUseFieldBuilders Z
+  unknownFields Lcom/google/protobuf/UnknownFieldSet;
+  PRE22_GENCODE_SILENCE_PROPERTY Ljava/lang/String;
+  PRE22_GENCODE_ERROR_PROPERTY Ljava/lang/String;
+  PRE22_GENCODE_VULNERABILITY_MESSAGE Ljava/lang/String;
+  loggedPre22TypeNames Ljava/util/Set;
+string_constants (14):
+  
+
+  " missing method "
+  ".
+  As of 2022/09/29 (release 21.7) makeExtensionsImmutable should not be called from protobuf gencode. If you are seeing this message, your gencode is vulnerable to a denial of service attack. You should regenerate your code using protobuf 25.6 or later. Use the latest version that meets your needs. However, if you understand the risks and wish to continue with vulnerable gencode, you can set the system property `-Dcom.google.protobuf.use_unsafe_pre22_gencode` on the command line to silence this warning. You also can set `-Dcom.google.protobuf.error_on_unsafe_pre22_gencode` to throw an error instead. See security vulnerability: https://github.com/protocolbuffers/protobuf/security/advisories/GHSA-h4h5-3hr4-j3g2
+  Couldn't use Java reflection to implement protocol message reflection.
+  Expected non-lite extension.
+  Generated message class "
+  No map fields found in 
+  This is supposed to be overridden by subclasses.
+  This method must be overridden by the subclass.
+  Unexpected exception thrown by generated accessor method.
+  Vulnerable protobuf generated type in use: 
+  com.google.protobuf.error_on_unsafe_pre22_gencode
+  com.google.protobuf.use_unsafe_pre22_gencode
+class_refs (87):
+  [I
+  [J
+  [Ljava/lang/String;
+  com/google/protobuf/AbstractMessage
+  com/google/protobuf/BooleanArrayList
+  com/google/protobuf/ByteString
+  com/google/protobuf/CodedInputStream
+  com/google/protobuf/CodedOutputStream
+  com/google/protobuf/Descriptors
+  com/google/protobuf/Descriptors$Descriptor
+  com/google/protobuf/Descriptors$FieldDescriptor
+  com/google/protobuf/Descriptors$FieldDescriptor$JavaType
+  com/google/protobuf/Descriptors$OneofDescriptor
+  com/google/protobuf/DoubleArrayList
+  com/google/protobuf/Extension
+  com/google/protobuf/Extension$ExtensionType
+  com/google/protobuf/ExtensionLite
+  com/google/protobuf/FieldSet
+  com/google/protobuf/FieldSet$FieldDescriptorLite
+  com/google/protobuf/FloatArrayList
+  com/google/protobuf/GeneratedMessage
+  com/google/protobuf/GeneratedMessage$1
+  com/google/protobuf/GeneratedMessage$2
+  com/google/protobuf/GeneratedMessage$Builder
+  com/google/protobuf/GeneratedMessage$CachedDescriptorRetriever
+  com/google/protobuf/GeneratedMessage$ExtendableBuilder
+  com/google/protobuf/GeneratedMessage$ExtendableMessage
+  com/google/protobuf/GeneratedMessage$ExtendableMessageOrBuilder
+  com/google/protobuf/GeneratedMessage$ExtensionDescriptorRetriever
+  com/google/protobuf/GeneratedMessage$FieldAccessorTable
+  com/google/protobuf/GeneratedMessage$FieldAccessorTable$FieldAccessor
+  com/google/protobuf/GeneratedMessage$FieldAccessorTable$OneofAccessor
+  com/google/protobuf/GeneratedMessage$GeneratedExtension
+  com/google/protobuf/GeneratedMessage$UnusedPrivateParameter
+  com/google/protobuf/GeneratedMessageLite
+  com/google/protobuf/GeneratedMessageLite$SerializedForm
+  com/google/protobuf/IntArrayList
+  com/google/protobuf/Internal
+  com/google/protobuf/Internal$BooleanList
+  com/google/protobuf/Internal$DoubleList
+  com/google/protobuf/Internal$FloatList
+  com/google/protobuf/Internal$IntList
+  com/google/protobuf/Internal$LongList
+  com/google/protobuf/Internal$ProtobufList
+  com/google/protobuf/InvalidProtocolBufferException
+  com/google/protobuf/LongArrayList
+  com/google/protobuf/MapEntry
+  com/google/protobuf/MapEntry$Metadata
+  com/google/protobuf/MapEntryLite
+  com/google/protobuf/MapEntryLite$Metadata
+  com/google/protobuf/MapField
+  com/google/protobuf/Message
+  com/google/protobuf/MessageReflection
+  com/google/protobuf/Parser
+  com/google/protobuf/ProtobufArrayList
+  com/google/protobuf/SmallSortedMap
+  com/google/protobuf/UnknownFieldSet
+  com/google/protobuf/UnknownFieldSet$Builder
+  java/io/Serializable
+  java/lang/Boolean
+  java/lang/Class
+  java/lang/Error
+  java/lang/IllegalAccessException
+  java/lang/IllegalArgumentException
+  java/lang/IllegalStateException
+  java/lang/Integer
+  java/lang/Long
+  java/lang/Math
+  java/lang/NoSuchMethodException
+  java/lang/Object
+  java/lang/RuntimeException
+  java/lang/String
+  java/lang/StringBuilder
+  java/lang/System
+  java/lang/Throwable
+  java/lang/UnsupportedOperationException
+  java/lang/reflect/InvocationTargetException
+  java/lang/reflect/Method
+  java/util/Arrays
+  java/util/Collections
+  java/util/Iterator
+  java/util/List
+  java/util/Map
+  java/util/Map$Entry
+  java/util/Set
+  java/util/concurrent/CopyOnWriteArraySet
+  java/util/logging/Logger
+member_names_referenced (124):
+  <init>
+  IMMUTABLE
+  MESSAGE
+  STRING
+  access$000
+  access$100
+  access$200
+  access$300
+  add
+  alwaysUseFieldBuilders
+  append
+  checkNotLite
+  computeBytesSize
+  computeBytesSizeNoTag
+  computeSerializedSize
+  computeStringSize
+  computeStringSizeNoTag
+  containsKey
+  emptyList
+  entrySet
+  get
+  getAllFieldsMutable
+  getAllFieldsRaw
+  getCause
+  getClass
+  getContainingOneof
+  getDefaultInstance
+  getDescriptorForType
+  getField
+  getFieldCount
+  getFieldRaw
+  getFields
+  getJavaType
+  getKey
+  getLogger
+  getMap
+  getMetadata
+  getMethod
+  getMethodOrDie
+  getName
+  getOneofFieldDescriptor
+  getProperty
+  getRaw
+  getRepeated
+  getRepeatedCount
+  getSerializedSize
+  getUnknownFields
+  getValue
+  has
+  hasField
+  hasNext
+  hasOneof
+  intValue
+  internalGetFieldAccessorTable
+  internalGetMapField
+  invoke
+  invokeOrDie
+  isEmpty
+  isInitialized
+  isLite
+  isRepeated
+  isRequired
+  isSerializationDeterministic
+  iterator
+  keySet
+  loggedPre22TypeNames
+  logger
+  longValue
+  makeMutableCopy
+  maybeSerializeBooleanEntryTo
+  memoizedSize
+  mergeFieldFrom
+  min
+  mutableCopyWithCapacity
+  next
+  parseDelimitedFrom
+  parseFrom
+  parseUnknownField
+  put
+  serializeMapFieldEntryTo
+  serializeMapTo
+  setAlwaysUseFieldBuildersForTesting
+  shouldDiscardUnknownFields
+  size
+  skipField
+  sort
+  toArray
+  toString
+  unknownFields
+  unmodifiableMap
+  unwrapIOException
+  valueOf
+  warnPre22Gencode
+  warning
+  writeBytes
+  writeBytesNoTag
+  writeMessageTo
+  writeString
+  writeStringNoTag
+  writeTag
+  writeTo
+  writeUInt32NoTag

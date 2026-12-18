@@ -1,0 +1,56 @@
+class: com.google.protobuf.InvalidProtocolBufferException
+interface: false
+super: java.io.IOException
+super_chain: java.io.IOException
+interfaces: 
+transitive_subclasses: 1
+subclasses: com.google.protobuf.InvalidProtocolBufferException$InvalidWireTypeException
+distinct_referrers: 1855
+referrers: com.google.protobuf.AbstractMessageLite$Builder, com.google.protobuf.AbstractParser, com.google.protobuf.Any, com.google.protobuf.Any$1, com.google.protobuf.Any$Builder, com.google.protobuf.Api$1, com.google.protobuf.Api$Builder, com.google.protobuf.ArrayDecoders, com.google.protobuf.BoolValue$1, com.google.protobuf.BoolValue$Builder, com.google.protobuf.ByteString, com.google.protobuf.BytesValue$1, com.google.protobuf.BytesValue$Builder, com.google.protobuf.CodedInputStream, com.google.protobuf.CodedInputStream$ArrayDecoder, com.google.protobuf.CodedInputStream$StreamDecoder, com.google.protobuf.CodedInputStreamReader, com.google.protobuf.DescriptorProtos$DescriptorProto$1, com.google.protobuf.DescriptorProtos$DescriptorProto$Builder, com.google.protobuf.DescriptorProtos$DescriptorProto$ExtensionRange$1, com.google.protobuf.DescriptorProtos$DescriptorProto$ExtensionRange$Builder, com.google.protobuf.DescriptorProtos$DescriptorProto$ReservedRange$1, com.google.protobuf.DescriptorProtos$DescriptorProto$ReservedRange$Builder, com.google.protobuf.DescriptorProtos$EnumDescriptorProto$1, com.google.protobuf.DescriptorProtos$EnumDescriptorProto$Builder, com.google.protobuf.DescriptorProtos$EnumDescriptorProto$EnumReservedRange$1, com.google.protobuf.DescriptorProtos$EnumDescriptorProto$EnumReservedRange$Builder, com.google.protobuf.DescriptorProtos$EnumOptions$1, com.google.protobuf.DescriptorProtos$EnumOptions$Builder, com.google.protobuf.DescriptorProtos$EnumValueDescriptorProto$1, com.google.protobuf.DescriptorProtos$EnumValueDescriptorProto$Builder, com.google.protobuf.DescriptorProtos$EnumValueOptions$1, com.google.protobuf.DescriptorProtos$EnumValueOptions$Builder, com.google.protobuf.DescriptorProtos$ExtensionRangeOptions$1, com.google.protobuf.DescriptorProtos$ExtensionRangeOptions$Builder, com.google.protobuf.DescriptorProtos$ExtensionRangeOptions$Declaration$1, com.google.protobuf.DescriptorProtos$ExtensionRangeOptions$Declaration$Builder, com.google.protobuf.DescriptorProtos$FeatureSet$1, com.google.protobuf.DescriptorProtos$FeatureSet$Builder, com.google.protobuf.DescriptorProtos$FeatureSet$ProtoLimitsFeature$1, com.google.protobuf.DescriptorProtos$FeatureSet$ProtoLimitsFeature$Builder, com.google.protobuf.DescriptorProtos$FeatureSet$VisibilityFeature$1, com.google.protobuf.DescriptorProtos$FeatureSet$VisibilityFeature$Builder, com.google.protobuf.DescriptorProtos$FeatureSetDefaults$1, com.google.protobuf.DescriptorProtos$FeatureSetDefaults$Builder, com.google.protobuf.DescriptorProtos$FeatureSetDefaults$FeatureSetEditionDefault$1, com.google.protobuf.DescriptorProtos$FeatureSetDefaults$FeatureSetEditionDefault$Builder, com.google.protobuf.DescriptorProtos$FieldDescriptorProto$1, com.google.protobuf.DescriptorProtos$FieldDescriptorProto$Builder, com.google.protobuf.DescriptorProtos$FieldOptions$2, com.google.protobuf.DescriptorProtos$FieldOptions$Builder, com.google.protobuf.DescriptorProtos$FieldOptions$EditionDefault$1, com.google.protobuf.DescriptorProtos$FieldOptions$EditionDefault$Builder, com.google.protobuf.DescriptorProtos$FieldOptions$FeatureSupport$1, com.google.protobuf.DescriptorProtos$FieldOptions$FeatureSupport$Builder, com.google.protobuf.DescriptorProtos$FileDescriptorProto$1, com.google.protobuf.DescriptorProtos$FileDescriptorProto$Builder, com.google.protobuf.DescriptorProtos$FileDescriptorSet$1, com.google.protobuf.DescriptorProtos$FileDescriptorSet$Builder, com.google.protobuf.DescriptorProtos$FileOptions$1, com.google.protobuf.DescriptorProtos$FileOptions$Builder, com.google.protobuf.DescriptorProtos$GeneratedCodeInfo$1, com.google.protobuf.DescriptorProtos$GeneratedCodeInfo$Annotation$1, com.google.protobuf.DescriptorProtos$GeneratedCodeInfo$Annotation$Builder, com.google.protobuf.DescriptorProtos$GeneratedCodeInfo$Builder, com.google.protobuf.DescriptorProtos$MessageOptions$1, com.google.protobuf.DescriptorProtos$MessageOptions$Builder, com.google.protobuf.DescriptorProtos$MethodDescriptorProto$1, com.google.protobuf.DescriptorProtos$MethodDescriptorProto$Builder, com.google.protobuf.DescriptorProtos$MethodOptions$1, com.google.protobuf.DescriptorProtos$MethodOptions$Builder, com.google.protobuf.DescriptorProtos$OneofDescriptorProto$1, com.google.protobuf.DescriptorProtos$OneofDescriptorProto$Builder, com.google.protobuf.DescriptorProtos$OneofOptions$1, com.google.protobuf.DescriptorProtos$OneofOptions$Builder, com.google.protobuf.DescriptorProtos$ServiceDescriptorProto$1, com.google.protobuf.DescriptorProtos$ServiceDescriptorProto$Builder, com.google.protobuf.DescriptorProtos$ServiceOptions$1, com.google.protobuf.DescriptorProtos$ServiceOptions$Builder, com.google.protobuf.DescriptorProtos$SourceCodeInfo$1
+methods (20):
+  <init> (Ljava/lang/String;)V
+  <init> (Ljava/lang/Exception;)V
+  <init> (Ljava/lang/String;Ljava/lang/Exception;)V
+  <init> (Ljava/io/IOException;)V
+  <init> (Ljava/lang/String;Ljava/io/IOException;)V
+  setUnfinishedMessage (Lcom/google/protobuf/MessageLite;)Lcom/google/protobuf/InvalidProtocolBufferException;
+  getUnfinishedMessage ()Lcom/google/protobuf/MessageLite;
+  setThrownFromInputStream ()V
+  getThrownFromInputStream ()Z
+  unwrapIOException ()Ljava/io/IOException;
+  truncatedMessage ()Lcom/google/protobuf/InvalidProtocolBufferException;
+  negativeSize ()Lcom/google/protobuf/InvalidProtocolBufferException;
+  malformedVarint ()Lcom/google/protobuf/InvalidProtocolBufferException;
+  invalidTag ()Lcom/google/protobuf/InvalidProtocolBufferException;
+  invalidEndTag ()Lcom/google/protobuf/InvalidProtocolBufferException;
+  invalidWireType ()Lcom/google/protobuf/InvalidProtocolBufferException$InvalidWireTypeException;
+  recursionLimitExceeded ()Lcom/google/protobuf/InvalidProtocolBufferException;
+  sizeLimitExceeded ()Lcom/google/protobuf/InvalidProtocolBufferException;
+  parseFailure ()Lcom/google/protobuf/InvalidProtocolBufferException;
+  invalidUtf8 ()Lcom/google/protobuf/InvalidProtocolBufferException;
+fields (3):
+  serialVersionUID J
+  unfinishedMessage Lcom/google/protobuf/MessageLite;
+  wasThrownFromInputStream Z
+string_constants (10):
+  CodedInputStream encountered a malformed varint.
+  CodedInputStream encountered an embedded string or message which claimed to have negative size.
+  Failed to parse the message.
+  Protocol message contained an invalid tag (zero).
+  Protocol message end-group tag did not match expected tag.
+  Protocol message had invalid UTF-8.
+  Protocol message had too many levels of nesting.  May be malicious.  Use setRecursionLimit() to increase the recursion depth limit.
+  Protocol message tag had invalid wire type.
+  Protocol message was too large.  May be malicious.  Use CodedInputStream.setSizeLimit() to increase the size limit. If reading multiple messages, consider resetting the counter between each message using CodedInputStream.resetSizeCounter().
+  While parsing a protocol message, the input ended unexpectedly in the middle of a field.  This could mean either that the input has been truncated or that an embedded message misreported its own length.
+class_refs (4):
+  com/google/protobuf/InvalidProtocolBufferException
+  com/google/protobuf/InvalidProtocolBufferException$InvalidWireTypeException
+  java/io/IOException
+  java/lang/Exception
+member_names_referenced (6):
+  <init>
+  getCause
+  getMessage
+  unfinishedMessage
+  wasThrownFromInputStream

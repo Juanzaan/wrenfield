@@ -1,0 +1,224 @@
+class: com.google.protobuf.ByteString
+interface: false
+super: java.lang.Object
+super_chain: java.lang.Object
+interfaces: java.lang.Iterable, java.io.Serializable
+transitive_subclasses: 4
+subclasses: com.google.protobuf.ByteString$BoundedByteString, com.google.protobuf.ByteString$LeafByteString, com.google.protobuf.ByteString$LiteralByteString, com.google.protobuf.RopeByteString
+distinct_referrers: 1556
+referrers: com.google.protobuf.AbstractMessage, com.google.protobuf.AbstractMessage$Builder, com.google.protobuf.AbstractMessageLite, com.google.protobuf.AbstractMessageLite$Builder, com.google.protobuf.AbstractParser, com.google.protobuf.Any, com.google.protobuf.Any$Builder, com.google.protobuf.AnyOrBuilder, com.google.protobuf.Api, com.google.protobuf.Api$Builder, com.google.protobuf.ApiOrBuilder, com.google.protobuf.ArrayDecoders, com.google.protobuf.BoolValue, com.google.protobuf.ByteString$1, com.google.protobuf.ByteString$2, com.google.protobuf.ByteString$AbstractByteIterator, com.google.protobuf.ByteString$ArraysByteArrayCopier, com.google.protobuf.ByteString$BoundedByteString, com.google.protobuf.ByteString$ByteArrayCopier, com.google.protobuf.ByteString$ByteIterator, com.google.protobuf.ByteString$CodedBuilder, com.google.protobuf.ByteString$LeafByteString, com.google.protobuf.ByteString$LiteralByteString, com.google.protobuf.ByteString$Output, com.google.protobuf.ByteString$SystemByteArrayCopier, com.google.protobuf.BytesValue, com.google.protobuf.BytesValue$Builder, com.google.protobuf.BytesValueOrBuilder, com.google.protobuf.CodedInputStream, com.google.protobuf.CodedInputStream$ArrayDecoder, com.google.protobuf.CodedInputStream$StreamDecoder, com.google.protobuf.CodedInputStreamReader, com.google.protobuf.CodedOutputStream, com.google.protobuf.CodedOutputStream$ArrayEncoder, com.google.protobuf.CodedOutputStream$DirectNioEncoder, com.google.protobuf.CodedOutputStream$OutputStreamEncoder, com.google.protobuf.CodedOutputStreamWriter, com.google.protobuf.DescriptorProtos$DescriptorProto, com.google.protobuf.DescriptorProtos$DescriptorProto$Builder, com.google.protobuf.DescriptorProtos$DescriptorProto$ExtensionRange, com.google.protobuf.DescriptorProtos$DescriptorProto$ReservedRange, com.google.protobuf.DescriptorProtos$DescriptorProtoOrBuilder, com.google.protobuf.DescriptorProtos$EnumDescriptorProto, com.google.protobuf.DescriptorProtos$EnumDescriptorProto$Builder, com.google.protobuf.DescriptorProtos$EnumDescriptorProto$EnumReservedRange, com.google.protobuf.DescriptorProtos$EnumDescriptorProtoOrBuilder, com.google.protobuf.DescriptorProtos$EnumOptions, com.google.protobuf.DescriptorProtos$EnumValueDescriptorProto, com.google.protobuf.DescriptorProtos$EnumValueDescriptorProto$Builder, com.google.protobuf.DescriptorProtos$EnumValueDescriptorProtoOrBuilder, com.google.protobuf.DescriptorProtos$EnumValueOptions, com.google.protobuf.DescriptorProtos$ExtensionRangeOptions, com.google.protobuf.DescriptorProtos$ExtensionRangeOptions$Declaration, com.google.protobuf.DescriptorProtos$ExtensionRangeOptions$Declaration$Builder, com.google.protobuf.DescriptorProtos$ExtensionRangeOptions$DeclarationOrBuilder, com.google.protobuf.DescriptorProtos$FeatureSet, com.google.protobuf.DescriptorProtos$FeatureSet$ProtoLimitsFeature, com.google.protobuf.DescriptorProtos$FeatureSet$VisibilityFeature, com.google.protobuf.DescriptorProtos$FeatureSetDefaults, com.google.protobuf.DescriptorProtos$FeatureSetDefaults$FeatureSetEditionDefault, com.google.protobuf.DescriptorProtos$FieldDescriptorProto, com.google.protobuf.DescriptorProtos$FieldDescriptorProto$Builder, com.google.protobuf.DescriptorProtos$FieldDescriptorProtoOrBuilder, com.google.protobuf.DescriptorProtos$FieldOptions, com.google.protobuf.DescriptorProtos$FieldOptions$EditionDefault, com.google.protobuf.DescriptorProtos$FieldOptions$EditionDefault$Builder, com.google.protobuf.DescriptorProtos$FieldOptions$EditionDefaultOrBuilder, com.google.protobuf.DescriptorProtos$FieldOptions$FeatureSupport, com.google.protobuf.DescriptorProtos$FieldOptions$FeatureSupport$Builder, com.google.protobuf.DescriptorProtos$FieldOptions$FeatureSupportOrBuilder, com.google.protobuf.DescriptorProtos$FileDescriptorProto, com.google.protobuf.DescriptorProtos$FileDescriptorProto$Builder, com.google.protobuf.DescriptorProtos$FileDescriptorProtoOrBuilder, com.google.protobuf.DescriptorProtos$FileDescriptorSet, com.google.protobuf.DescriptorProtos$FileOptions, com.google.protobuf.DescriptorProtos$FileOptions$Builder, com.google.protobuf.DescriptorProtos$FileOptionsOrBuilder, com.google.protobuf.DescriptorProtos$GeneratedCodeInfo, com.google.protobuf.DescriptorProtos$GeneratedCodeInfo$Annotation, com.google.protobuf.DescriptorProtos$GeneratedCodeInfo$Annotation$Builder
+methods (77):
+  <init> ()V
+  byteAt (I)B
+  internalByteAt (I)B
+  iterator ()Lcom/google/protobuf/ByteString$ByteIterator;
+  size ()I
+  isEmpty ()Z
+  empty ()Lcom/google/protobuf/ByteString;
+  toInt (B)I
+  hexDigit (C)I
+  extractHexDigit (Ljava/lang/String;I)I
+  unsignedLexicographicalComparator ()Ljava/util/Comparator;
+  substring (I)Lcom/google/protobuf/ByteString;
+  substring (II)Lcom/google/protobuf/ByteString;
+  substringNoCopy (I)Lcom/google/protobuf/ByteString;
+  substringNoCopy (II)Lcom/google/protobuf/ByteString;
+  startsWith (Lcom/google/protobuf/ByteString;)Z
+  endsWith (Lcom/google/protobuf/ByteString;)Z
+  fromHex (Ljava/lang/String;)Lcom/google/protobuf/ByteString;
+  copyFrom ([BII)Lcom/google/protobuf/ByteString;
+  copyFrom ([BIIZ)Lcom/google/protobuf/ByteString;
+  copyFrom ([B)Lcom/google/protobuf/ByteString;
+  wrap (Ljava/nio/ByteBuffer;)Lcom/google/protobuf/ByteString;
+  wrap (Ljava/nio/ByteBuffer;Z)Lcom/google/protobuf/ByteString;
+  wrap ([B)Lcom/google/protobuf/ByteString;
+  wrap ([BZ)Lcom/google/protobuf/ByteString;
+  wrap ([BII)Lcom/google/protobuf/ByteString;
+  wrap ([BIIZ)Lcom/google/protobuf/ByteString;
+  copyFrom (Ljava/nio/ByteBuffer;I)Lcom/google/protobuf/ByteString;
+  copyFrom (Ljava/nio/ByteBuffer;)Lcom/google/protobuf/ByteString;
+  copyFrom (Ljava/lang/String;Ljava/lang/String;)Lcom/google/protobuf/ByteString;
+  copyFrom (Ljava/lang/String;Ljava/nio/charset/Charset;)Lcom/google/protobuf/ByteString;
+  copyFromUtf8 (Ljava/lang/String;)Lcom/google/protobuf/ByteString;
+  readFrom (Ljava/io/InputStream;)Lcom/google/protobuf/ByteString;
+  readFrom (Ljava/io/InputStream;I)Lcom/google/protobuf/ByteString;
+  readFrom (Ljava/io/InputStream;II)Lcom/google/protobuf/ByteString;
+  readChunk (Ljava/io/InputStream;I)Lcom/google/protobuf/ByteString;
+  concat (Lcom/google/protobuf/ByteString;)Lcom/google/protobuf/ByteString;
+  copyFrom (Ljava/lang/Iterable;)Lcom/google/protobuf/ByteString;
+  balancedConcat (Ljava/util/Iterator;I)Lcom/google/protobuf/ByteString;
+  copyTo ([BI)V
+  copyTo ([BIII)V
+  copyToInternal ([BIII)V
+  copyTo (Ljava/nio/ByteBuffer;)V
+  toByteArray ()[B
+  writeTo (Ljava/io/OutputStream;)V
+  writeTo (Ljava/io/OutputStream;II)V
+  writeToInternal (Ljava/io/OutputStream;II)V
+  writeTo (Lcom/google/protobuf/ByteOutput;)V
+  writeToReverse (Lcom/google/protobuf/ByteOutput;)V
+  asReadOnlyByteBuffer ()Ljava/nio/ByteBuffer;
+  asReadOnlyByteBufferList ()Ljava/util/List;
+  toString (Ljava/lang/String;)Ljava/lang/String;
+  toString (Ljava/nio/charset/Charset;)Ljava/lang/String;
+  toStringInternal (Ljava/nio/charset/Charset;)Ljava/lang/String;
+  toStringUtf8 ()Ljava/lang/String;
+  isValidUtf8 ()Z
+  equals (Ljava/lang/Object;)Z
+  equalsInternal (Lcom/google/protobuf/ByteString;)Z
+  hashCode ()I
+  newInput ()Ljava/io/InputStream;
+  newCodedInput ()Lcom/google/protobuf/CodedInputStream;
+  newOutput (I)Lcom/google/protobuf/ByteString$Output;
+  newOutput ()Lcom/google/protobuf/ByteString$Output;
+  newCodedBuilder (I)Lcom/google/protobuf/ByteString$CodedBuilder;
+  getTreeDepth ()I
+  isBalanced ()Z
+  peekCachedHashCode ()I
+  partialHash (III)I
+  checkIndex (II)V
+  checkRange (III)I
+  toString ()Ljava/lang/String;
+  truncateAndEscapeForDisplay ()Ljava/lang/String;
+  subArrayEquals ([BI[BII)Z
+  iterator ()Ljava/util/Iterator;
+  access$200 (B)I
+  access$500 ([BI[BII)Z
+  <clinit> ()V
+fields (9):
+  serialVersionUID J
+  CONCATENATE_BY_COPY_SIZE I
+  MIN_READ_FROM_CHUNK_SIZE I
+  MAX_READ_FROM_CHUNK_SIZE I
+  EMPTY Lcom/google/protobuf/ByteString;
+  byteArrayCopier Lcom/google/protobuf/ByteString$ByteArrayCopier;
+  hash I
+  UNSIGNED_BYTE_MASK I
+  UNSIGNED_LEXICOGRAPHICAL_COMPARATOR Ljava/util/Comparator;
+string_constants (20):
+  
+   < 0
+   >= 
+   at index 
+   must be even.
+   must only contain [0-9a-fA-F] but contained 
+   of length 
+  +
+  , 
+  ...
+  <ByteString@%s size=%d contents="%s">
+  Beginning index larger than ending index: 
+  Beginning index: 
+  ByteString would be too long: 
+  End index: 
+  Expected no InvalidProtocolBufferException as data UTF8 validity is not checked.
+  Index < 0: 
+  Index > length: 
+  Invalid hexString 
+  length (%s) must be >= 1
+class_refs (43):
+  [B
+  com/google/protobuf/Android
+  com/google/protobuf/ByteString
+  com/google/protobuf/ByteString$1
+  com/google/protobuf/ByteString$2
+  com/google/protobuf/ByteString$AbstractByteIterator
+  com/google/protobuf/ByteString$ArraysByteArrayCopier
+  com/google/protobuf/ByteString$BoundedByteString
+  com/google/protobuf/ByteString$ByteArrayCopier
+  com/google/protobuf/ByteString$ByteIterator
+  com/google/protobuf/ByteString$CodedBuilder
+  com/google/protobuf/ByteString$LeafByteString
+  com/google/protobuf/ByteString$LiteralByteString
+  com/google/protobuf/ByteString$Output
+  com/google/protobuf/ByteString$SystemByteArrayCopier
+  com/google/protobuf/Internal
+  com/google/protobuf/InvalidProtocolBufferException
+  com/google/protobuf/RopeByteString
+  com/google/protobuf/TextFormatEscaper
+  com/google/protobuf/Utf8
+  java/io/InputStream
+  java/io/Serializable
+  java/io/UnsupportedEncodingException
+  java/lang/ArrayIndexOutOfBoundsException
+  java/lang/AssertionError
+  java/lang/IllegalArgumentException
+  java/lang/IndexOutOfBoundsException
+  java/lang/Integer
+  java/lang/Iterable
+  java/lang/Math
+  java/lang/NumberFormatException
+  java/lang/Object
+  java/lang/String
+  java/lang/StringBuilder
+  java/lang/System
+  java/nio/ByteBuffer
+  java/nio/charset/Charset
+  java/nio/charset/StandardCharsets
+  java/nio/charset/UnsupportedCharsetException
+  java/util/ArrayList
+  java/util/Collection
+  java/util/Iterator
+  java/util/Locale
+member_names_referenced (84):
+  <init>
+  EMPTY
+  EMPTY_BYTE_ARRAY
+  ROOT
+  UNSIGNED_LEXICOGRAPHICAL_COMPARATOR
+  UTF_8
+  add
+  append
+  array
+  arrayOffset
+  balancedConcat
+  byteArrayCopier
+  charAt
+  checkRange
+  concat
+  concatenate
+  copyFrom
+  copyTo
+  copyToInternal
+  equals
+  equalsInternal
+  escapeBytes
+  extractHexDigit
+  forName
+  format
+  get
+  getBytes
+  hasArray
+  hasNext
+  hash
+  hexDigit
+  identityHashCode
+  initCause
+  invalidUtf8
+  isEmpty
+  isOnAndroidDevice
+  isValidUtf8
+  iterator
+  length
+  min
+  next
+  partialHash
+  peekCachedHashCode
+  position
+  read
+  readChunk
+  readFrom
+  remaining
+  size
+  slice
+  subArrayEquals
+  substring
+  substringNoCopy
+  toHexString
+  toInt
+  toString
+  toStringInternal
+  truncateAndEscapeForDisplay
+  valueOf
+  wrap
+  writeToInternal

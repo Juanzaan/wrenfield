@@ -1,0 +1,162 @@
+class: com.moonsworth.lunar.dqzijtbjmcqnnv.kqsgbmqrcnszsl.kewlwgzrxblseh
+interface: true
+super: java.lang.Object
+super_chain: java.lang.Object
+interfaces: 
+transitive_subclasses: 0
+subclasses: 
+distinct_referrers: 753
+referrers: com.moonsworth.lunar.client.bhpewoijxhvutg.agyhunptwpmisi, com.moonsworth.lunar.client.bhpewoijxhvutg.ambxgbwmktoiiy.ihprdlpxbuanbj, com.moonsworth.lunar.client.bhpewoijxhvutg.aoguqwmhrespzu.tkdyjmmlwwoxkb, com.moonsworth.lunar.client.bhpewoijxhvutg.ehuqvhoquryacd.nodypidvkpdryf, com.moonsworth.lunar.client.bhpewoijxhvutg.ezofsdowhlhgkk, com.moonsworth.lunar.client.bhpewoijxhvutg.hwkaxficuoyrqs.azclvnykshjxqx, com.moonsworth.lunar.client.bhpewoijxhvutg.jafxuskdkojvuo.pwwvczjvnmylyf, com.moonsworth.lunar.client.bhpewoijxhvutg.jerkmdnjhrjkte.acxpejxooarfcg, com.moonsworth.lunar.client.bhpewoijxhvutg.jerkmdnjhrjkte.dsplnkhucshlpu, com.moonsworth.lunar.client.bhpewoijxhvutg.jerkmdnjhrjkte.fptvuzeilaqkvu.ecksewrmckjmtr.iasgcicycwyyyh, com.moonsworth.lunar.client.bhpewoijxhvutg.jerkmdnjhrjkte.fptvuzeilaqkvu.ecksewrmckjmtr.jozjkghvsdqvwj, com.moonsworth.lunar.client.bhpewoijxhvutg.jerkmdnjhrjkte.fptvuzeilaqkvu.kaxusyracckuji.eelzakuzjycudv, com.moonsworth.lunar.client.bhpewoijxhvutg.jerkmdnjhrjkte.fptvuzeilaqkvu.kqtzwpaftqaocc, com.moonsworth.lunar.client.bhpewoijxhvutg.jerkmdnjhrjkte.fptvuzeilaqkvu.uwehowwacsuslz.nhejktyiesrgjk, com.moonsworth.lunar.client.bhpewoijxhvutg.jerkmdnjhrjkte.fptvuzeilaqkvu.wgzlycmwstkmau, com.moonsworth.lunar.client.bhpewoijxhvutg.jerkmdnjhrjkte.fptvuzeilaqkvu.yiusbtwrqzmqrg, com.moonsworth.lunar.client.bhpewoijxhvutg.jerkmdnjhrjkte.onqgcrwiwomgxr, com.moonsworth.lunar.client.bhpewoijxhvutg.jerkmdnjhrjkte.pltktombssqvfr.bnzbxwasjbhsbc, com.moonsworth.lunar.client.bhpewoijxhvutg.jerkmdnjhrjkte.pltktombssqvfr.bqhqcoxmobyyfg, com.moonsworth.lunar.client.bhpewoijxhvutg.jerkmdnjhrjkte.pltktombssqvfr.fcygzljaobejqy, com.moonsworth.lunar.client.bhpewoijxhvutg.jerkmdnjhrjkte.pltktombssqvfr.gqpitialipyvxm, com.moonsworth.lunar.client.bhpewoijxhvutg.jerkmdnjhrjkte.pltktombssqvfr.jgvjufufbfwnfs, com.moonsworth.lunar.client.bhpewoijxhvutg.jerkmdnjhrjkte.ryivuivwmkclpb, com.moonsworth.lunar.client.bhpewoijxhvutg.jerkmdnjhrjkte.yinisaxwlseqyh.nelvhugjtbeosi, com.moonsworth.lunar.client.bhpewoijxhvutg.jerkmdnjhrjkte.yinisaxwlseqyh.puvgbcstzksfxn, com.moonsworth.lunar.client.bhpewoijxhvutg.jerkmdnjhrjkte.zgwgfzqpddrsea, com.moonsworth.lunar.client.bhpewoijxhvutg.nlyfevfhpjbfgo.zukxqbcgtkwgft, com.moonsworth.lunar.client.bhpewoijxhvutg.qzccivjzzflgzg.hblryuzrcuopez.bxqmrbymfyrtov.tpsrxsarvphqvy, com.moonsworth.lunar.client.bhpewoijxhvutg.qzccivjzzflgzg.hblryuzrcuopez.dykyhzwcbyeqzz, com.moonsworth.lunar.client.bhpewoijxhvutg.qzccivjzzflgzg.hblryuzrcuopez.ifirnvugklvfem, com.moonsworth.lunar.client.bhpewoijxhvutg.qzccivjzzflgzg.rgdjrleycmnizx, com.moonsworth.lunar.client.bhpewoijxhvutg.qzccivjzzflgzg.sexwudjluyhhpl, com.moonsworth.lunar.client.bhpewoijxhvutg.qzccivjzzflgzg.vahllbxkllsmdw.fjhwqdwpadgqzi, com.moonsworth.lunar.client.bhpewoijxhvutg.qzccivjzzflgzg.vahllbxkllsmdw.ipmwnevqkatseb, com.moonsworth.lunar.client.bhpewoijxhvutg.qzmwfojdxldbqb.qrqxczmjrulwhu, com.moonsworth.lunar.client.bhpewoijxhvutg.rxytddzcxmgitg.gcohccaeupkzvx, com.moonsworth.lunar.client.bhpewoijxhvutg.rxytddzcxmgitg.kobjapvpocvhut, com.moonsworth.lunar.client.bhpewoijxhvutg.tzrytpbucmgzuy, com.moonsworth.lunar.client.bhpewoijxhvutg.ubtagthjidcbcf.wbdlkkrfxfqobi, com.moonsworth.lunar.client.bhpewoijxhvutg.ubtagthjidcbcf.zxxwzbiqzbvcce, com.moonsworth.lunar.client.bhpewoijxhvutg.ukksqzlmwgxgzr.hficphvjemkuho, com.moonsworth.lunar.client.bhpewoijxhvutg.yfbsjidcqxzexi.oysoywalorekzy, com.moonsworth.lunar.client.bxsnzbdupcdlde.ivkaurthiagujx.bmhjjtqifzftvw.qopovzkhlnvrri, com.moonsworth.lunar.client.bxsnzbdupcdlde.ivkaurthiagujx.budgueduqtyaab.ktbrnqiuqdzcmq, com.moonsworth.lunar.client.bxsnzbdupcdlde.ivkaurthiagujx.nmqvdnitcdvjmw.atmkqejldwehou, com.moonsworth.lunar.client.bxsnzbdupcdlde.ivkaurthiagujx.nmqvdnitcdvjmw.ezvdycctocufau, com.moonsworth.lunar.client.bxsnzbdupcdlde.ivkaurthiagujx.nruqsjeekeasag.ooipbkmmecdeef.zorfvydxphvted, com.moonsworth.lunar.client.bxsnzbdupcdlde.ivkaurthiagujx.sbbpwufovebdax.landwslgtzodkc, com.moonsworth.lunar.client.davigbfagmmsdp.oeofmtxubvhjbs, com.moonsworth.lunar.client.davigbfagmmsdp.qbuigfjzpvwzgm, com.moonsworth.lunar.client.evqflwofafcnaq.vmkyrcheazfjay.ujdurxcclzweyn.dzaxtqcwyuocmi, com.moonsworth.lunar.client.fezrnkshcocqyz.aslpscklzmktov.ouofmjkcmftszd, com.moonsworth.lunar.client.fezrnkshcocqyz.aslpscklzmktov.xtzdrikyhabogn, com.moonsworth.lunar.client.fezrnkshcocqyz.hwdscavertvvwl.qccdxpqhmqnydm, com.moonsworth.lunar.client.fezrnkshcocqyz.osmvesajtisgci.rrzovzabpvliul, com.moonsworth.lunar.client.fezrnkshcocqyz.ptqluowbnpxkso.cshcrrpvgblxcz, com.moonsworth.lunar.client.fezrnkshcocqyz.ptqluowbnpxkso.dxktbwzgbadhdt, com.moonsworth.lunar.client.fezrnkshcocqyz.ptqluowbnpxkso.frvqqgjarzsqdw.utzzaawyvulqyh.jfdghqoxcsvmzz, com.moonsworth.lunar.client.fezrnkshcocqyz.ptqluowbnpxkso.hhjehjqlbghphn, com.moonsworth.lunar.client.fezrnkshcocqyz.ptqluowbnpxkso.ijltcgwgasxxpe, com.moonsworth.lunar.client.fezrnkshcocqyz.ptqluowbnpxkso.jdqsdivcadrhqo, com.moonsworth.lunar.client.fezrnkshcocqyz.ptqluowbnpxkso.jlkohsdiqsrhla.iykcrwnistoosb.pdcmbspquepcml.hsopvlbmhxmqcy, com.moonsworth.lunar.client.fezrnkshcocqyz.ptqluowbnpxkso.jlkohsdiqsrhla.iykcrwnistoosb.vwryidppgsrpid.scheweomteewgp, com.moonsworth.lunar.client.fezrnkshcocqyz.ptqluowbnpxkso.jlkohsdiqsrhla.iykcrwnistoosb.vwryidppgsrpid.vtdayxlyublvvt, com.moonsworth.lunar.client.fezrnkshcocqyz.ptqluowbnpxkso.jlkohsdiqsrhla.jnxcmwvzuwdeza.agmjgzplzbqzui, com.moonsworth.lunar.client.fezrnkshcocqyz.ptqluowbnpxkso.jlkohsdiqsrhla.pwyndyfosddguc, com.moonsworth.lunar.client.fezrnkshcocqyz.ptqluowbnpxkso.jlkohsdiqsrhla.zeirmrubvoykfx.qmalntzsufsfbq, com.moonsworth.lunar.client.fezrnkshcocqyz.ptqluowbnpxkso.jmkmslxjuxulpd, com.moonsworth.lunar.client.fezrnkshcocqyz.ptqluowbnpxkso.lavnmlgddrkuba, com.moonsworth.lunar.client.fezrnkshcocqyz.ptqluowbnpxkso.milowmzucvzuhw, com.moonsworth.lunar.client.fezrnkshcocqyz.ptqluowbnpxkso.pujjcdwcanomqa, com.moonsworth.lunar.client.fezrnkshcocqyz.ptqluowbnpxkso.qgmefvskbvfaed, com.moonsworth.lunar.client.fezrnkshcocqyz.ptqluowbnpxkso.qjiwccushmvpvl, com.moonsworth.lunar.client.fezrnkshcocqyz.ptqluowbnpxkso.rhwcgqgjthjkep, com.moonsworth.lunar.client.fezrnkshcocqyz.ptqluowbnpxkso.seypqcxzpncmde, com.moonsworth.lunar.client.fezrnkshcocqyz.ptqluowbnpxkso.srombggdcvsrrz, com.moonsworth.lunar.client.fezrnkshcocqyz.ptqluowbnpxkso.ttrufsuggxdfjj, com.moonsworth.lunar.client.fezrnkshcocqyz.ptqluowbnpxkso.uamwahtjxsovzt, com.moonsworth.lunar.client.fezrnkshcocqyz.ptqluowbnpxkso.unlyjennzomsux.uxibiwmefcuctj, com.moonsworth.lunar.client.fezrnkshcocqyz.ptqluowbnpxkso.vgbngfozmzpbfk
+methods (140):
+  bridge$getPlayer ()Lcom/moonsworth/lunar/dqzijtbjmcqnnv/kqsgbmqrcnszsl/mljnklabgciqvy/qmfgfkqskgpxvf;
+  bridge$setPlayer (Lcom/moonsworth/lunar/dqzijtbjmcqnnv/kqsgbmqrcnszsl/mljnklabgciqvy/qmfgfkqskgpxvf;)V
+  bridge$getPlayerController ()Lcom/moonsworth/lunar/dqzijtbjmcqnnv/kqsgbmqrcnszsl/wnbulamlzdofdx/zdkuawtyxsmtrn;
+  bridge$getWorld ()Lcom/moonsworth/lunar/dqzijtbjmcqnnv/kqsgbmqrcnszsl/wnbulamlzdofdx/yioztkwwmvhbcd;
+  bridge$getPointedEntity ()Ljava/util/Optional;
+  bridge$getClientPacketListener ()Lcom/moonsworth/lunar/dqzijtbjmcqnnv/kqsgbmqrcnszsl/bvrkmolmfoqsuw/jbpbzxcvjlmnbp;
+  bridge$getCurrentScreen ()Lcom/moonsworth/lunar/dqzijtbjmcqnnv/kqsgbmqrcnszsl/rkpqyrmmjgnvwb/unvfyvqjemomyl;
+  bridge$getCurrentScreenClass ()Ljava/lang/Class;
+  bridge$getCurrentScreenOrRewind ()Lcom/moonsworth/lunar/dqzijtbjmcqnnv/kqsgbmqrcnszsl/rkpqyrmmjgnvwb/unvfyvqjemomyl;
+  bridge$getFontRenderer ()Lcom/moonsworth/lunar/dqzijtbjmcqnnv/kqsgbmqrcnszsl/rkpqyrmmjgnvwb/eomtonnmmiwwjc;
+  bridge$getResourceManager ()Lcom/moonsworth/lunar/dqzijtbjmcqnnv/kqsgbmqrcnszsl/lzlnuixfrxfqsq/jjjnqorkurijzq;
+  bridge$getMcDefaultResourcePack ()Lcom/moonsworth/lunar/dqzijtbjmcqnnv/kqsgbmqrcnszsl/lzlnuixfrxfqsq/yrkettheddfemd;
+  bridge$getTextureManager ()Lcom/moonsworth/lunar/dqzijtbjmcqnnv/kqsgbmqrcnszsl/tlvrtqfpxbycdb/usxbcbtqlefeok/cwhvusmysrterc;
+  bridge$getSession ()Lcom/moonsworth/lunar/dqzijtbjmcqnnv/ghqtkprcdbowtf/lxaewevwrnmfde;
+  bridge$getProfileProperties ()Lcom/mojang/authlib/properties/PropertyMap;
+  bridge$getSessionService ()Lcom/moonsworth/lunar/dqzijtbjmcqnnv/xcspehwlquigpb/vwetpqnptfdqrr;
+  bridge$getGameRenderer ()Lcom/moonsworth/lunar/dqzijtbjmcqnnv/kqsgbmqrcnszsl/tlvrtqfpxbycdb/aqcpomurybsblm/ckqjwlpzkujktu;
+  bridge$getCurrentServerData ()Lcom/moonsworth/lunar/dqzijtbjmcqnnv/kqsgbmqrcnszsl/wnbulamlzdofdx/dswasrvdbotaxy;
+  bridge$getRenderItem ()Lcom/moonsworth/lunar/dqzijtbjmcqnnv/kqsgbmqrcnszsl/tlvrtqfpxbycdb/aqcpomurybsblm/pujrczwwviejmy;
+  bridge$getSoundHandler ()Lcom/moonsworth/lunar/dqzijtbjmcqnnv/kqsgbmqrcnszsl/zpnuotlbwouptv/hbjquauvumqety;
+  bridge$getShaderManager ()Lcom/moonsworth/lunar/dqzijtbjmcqnnv/kqsgbmqrcnszsl/tlvrtqfpxbycdb/jskgsvccwoelyt;
+  bridge$setSession (Lcom/moonsworth/lunar/dqzijtbjmcqnnv/ghqtkprcdbowtf/lxaewevwrnmfde;)V
+  bridge$prefetchProfile (Ljava/util/UUID;)Ljava/util/concurrent/CompletableFuture;
+  bridge$discardPrefetchedProfile ()V
+  bridge$getMcDataDir ()Ljava/io/File;
+  bridge$displayScreen (Lcom/moonsworth/lunar/dqzijtbjmcqnnv/kqsgbmqrcnszsl/rkpqyrmmjgnvwb/unvfyvqjemomyl;)V
+  bridge$setCurrentScreenSilent (Lcom/moonsworth/lunar/dqzijtbjmcqnnv/kqsgbmqrcnszsl/rkpqyrmmjgnvwb/unvfyvqjemomyl;)V
+  bridge$openChat (Ljava/lang/String;)V
+  bridge$openChat ()Lcom/moonsworth/lunar/dqzijtbjmcqnnv/kqsgbmqrcnszsl/rkpqyrmmjgnvwb/ntvqapeqbmmokb;
+  bridge$displayWidth ()I
+  bridge$setDisplayWidth (I)V
+  bridge$displayHeight ()I
+  bridge$setDisplayHeight (I)V
+  bridge$logicalWidth ()I
+  bridge$logicalHeight ()I
+  bridge$unicode ()Z
+  bridge$getGuiScale ()I
+  bridge$setGuiScale (I)V
+  bridge$setRawGuiScale (I)V
+  bridge$updateFramebufferSize ()V
+  bridge$loadWorld (Lcom/moonsworth/lunar/dqzijtbjmcqnnv/kqsgbmqrcnszsl/wnbulamlzdofdx/yioztkwwmvhbcd;)V
+  bridge$setWorldDirect (Lcom/moonsworth/lunar/dqzijtbjmcqnnv/kqsgbmqrcnszsl/wnbulamlzdofdx/yioztkwwmvhbcd;)V
+  bridge$refreshResources ()V
+  mbawaryvgbtazz ()V
+  bridge$shutdown ()V
+  bridge$getGameSettings ()Lcom/moonsworth/lunar/dqzijtbjmcqnnv/kqsgbmqrcnszsl/rrvzcuthhyqrov/iizkhcotniljfe;
+  bridge$getWindowId ()J
+  bridge$getWindow ()Lcom/moonsworth/lunar/dqzijtbjmcqnnv/etvgfrwkhqrlth/savazxksgddrzp/uohwjjaugtumyr;
+  bridge$focusWindow ()V
+  bridge$getEntityRenderDispatcher ()Lcom/moonsworth/lunar/dqzijtbjmcqnnv/kqsgbmqrcnszsl/tlvrtqfpxbycdb/aqcpomurybsblm/ciclyxmgdfdiwx;
+  bridge$getBlockEntityRenderDispatcher ()Lcom/moonsworth/lunar/dqzijtbjmcqnnv/kqsgbmqrcnszsl/tlvrtqfpxbycdb/esrmefscexhikr/pvrtwwviohpjbv;
+  bridge$getSystemTime ()J
+  bridge$getRealSystemTime ()J
+  bridge$getTimer ()Lcom/moonsworth/lunar/dqzijtbjmcqnnv/ghqtkprcdbowtf/wphgjqmrykjdns;
+  bridge$getGuiIngame ()Lcom/moonsworth/lunar/dqzijtbjmcqnnv/kqsgbmqrcnszsl/rkpqyrmmjgnvwb/hbikqjaabknuyk;
+  bridge$getDebugFPS ()I
+  bridge$getFrametime ()F
+  bridge$getGpuUtilization ()F
+  bridge$enableGpuProfiling (Ljava/lang/Object;)V
+  bridge$disableGpuProfiling (Ljava/lang/Object;)V
+  bridge$getMainRenderTarget ()Lcom/moonsworth/lunar/dqzijtbjmcqnnv/kqsgbmqrcnszsl/uqtstmopgpenpy/stwcjpgcgoklcu;
+  bridge$setMainRenderTarget (Lcom/moonsworth/lunar/dqzijtbjmcqnnv/kqsgbmqrcnszsl/uqtstmopgpenpy/stwcjpgcgoklcu;)V
+  bridge$getRenderViewEntity ()Lcom/moonsworth/lunar/dqzijtbjmcqnnv/tvqqutzvidhlqq/khrvhptadvehie;
+  bridge$setRenderViewEntity (Lcom/moonsworth/lunar/dqzijtbjmcqnnv/tvqqutzvidhlqq/khrvhptadvehie;)V
+  bridge$getLevelRenderer ()Lcom/moonsworth/lunar/dqzijtbjmcqnnv/kqsgbmqrcnszsl/tlvrtqfpxbycdb/lwtfbvuwgxuqdv;
+  bridge$hasInGameFocus ()Z
+  bridge$setInGameFocus (Z)V
+  bridge$getTextureMap ()Lcom/moonsworth/lunar/dqzijtbjmcqnnv/kqsgbmqrcnszsl/tlvrtqfpxbycdb/usxbcbtqlefeok/gnkmpdzocmmszu;
+  bridge$getTextureMapById (Lcom/moonsworth/lunar/dqzijtbjmcqnnv/ghqtkprcdbowtf/fqdfmzespimhyp;)Lcom/moonsworth/lunar/dqzijtbjmcqnnv/kqsgbmqrcnszsl/tlvrtqfpxbycdb/usxbcbtqlefeok/gnkmpdzocmmszu;
+  bridge$isFullScreen ()Z
+  bridge$toggleFullscreen ()V
+  bridge$reapplyFullscreen ()V
+  bridge$getEffectRenderer ()Lcom/moonsworth/lunar/dqzijtbjmcqnnv/kqsgbmqrcnszsl/tcuqiebyklvwzi/nrewkngwwwbvut;
+  bridge$getObjectMouseOver ()Lcom/moonsworth/lunar/dqzijtbjmcqnnv/ghqtkprcdbowtf/rwzeatimcheufh;
+  bridge$submit (Ljava/lang/Runnable;)V
+  bridge$schedule (Ljava/lang/Runnable;)V
+  bridge$getItemRenderer ()Lcom/moonsworth/lunar/dqzijtbjmcqnnv/kqsgbmqrcnszsl/tlvrtqfpxbycdb/rzjzcdjpafdrlo/hswbblyrdtiuel;
+  bridge$isGamePaused ()Z
+  bridge$getGamePartialTick ()F
+  bridge$isDisplayCreated ()Z
+  bridge$isDisplayActive ()Z
+  bridge$setDisplayTitle (Ljava/lang/String;)V
+  bridge$setRepeatEventsEnabled (Z)V
+  bridge$lastServerData ()Lcom/moonsworth/lunar/dqzijtbjmcqnnv/kqsgbmqrcnszsl/wnbulamlzdofdx/dswasrvdbotaxy;
+  bridge$getRenderBuffers ()Lcom/moonsworth/lunar/dqzijtbjmcqnnv/kqsgbmqrcnszsl/tlvrtqfpxbycdb/fkwiitgmifkjmp;
+  bridge$xrayBlocks ()Ljava/util/Set;
+  bridge$getSelectedResourcePack ()Lcom/moonsworth/lunar/dqzijtbjmcqnnv/kqsgbmqrcnszsl/lzlnuixfrxfqsq/yrkettheddfemd;
+  bridge$getAllSelectedPacks ()Ljava/util/List;
+  bridge$getClientResourcePacksFiles ()Ljava/util/List;
+  bridge$getServerResourcePacksFiles ()Ljava/util/List;
+  bridge$getAllBuiltInPacksFiles ()Ljava/util/List;
+  bridge$getBuiltInPackName (Ljava/lang/String;)Ljava/lang/String;
+  bridge$resolveAddress (Ljava/lang/String;)Ljava/util/Optional;
+  bridge$connect (Lcom/moonsworth/lunar/dqzijtbjmcqnnv/kqsgbmqrcnszsl/wnbulamlzdofdx/dswasrvdbotaxy;Lcom/moonsworth/lunar/dqzijtbjmcqnnv/kqsgbmqrcnszsl/rkpqyrmmjgnvwb/unvfyvqjemomyl;)V
+  bridge$isConnectedToRealms ()Z
+  bridge$updateDisplay ()V
+  bridge$prepareWindowSurface ()V
+  bridge$prepareSplashUniforms ()V
+  bridge$isWindowFocused ()Z
+  bridge$crashLater (Ljava/lang/Throwable;Ljava/lang/String;)V
+  bridge$isFpsLimited ()Z
+  bridge$getSkinManager ()Lcom/moonsworth/lunar/dqzijtbjmcqnnv/kqsgbmqrcnszsl/lzlnuixfrxfqsq/pmsblpvlyjcanr;
+  bridge$renderChunkBorder ()Z
+  bridge$setRenderChunkBorder (Z)V
+  bridge$setCurrentServer (Lcom/moonsworth/lunar/dqzijtbjmcqnnv/kqsgbmqrcnszsl/wnbulamlzdofdx/dswasrvdbotaxy;)V
+  bridge$getIntegratedServer ()Lcom/moonsworth/lunar/dqzijtbjmcqnnv/nsrttqsoscyzdh/quygxfrqsuxyig;
+  bridge$recreateLoadingScreen ()V
+  bridge$isDigAndUseAllowed ()Z
+  bridge$isRunning ()Z
+  bridge$pause ()V
+  bridge$displayTitleScreen ()V
+  bridge$connectToServer (Ljava/lang/String;I)V
+  bridge$areResourcesLoaded ()Z
+  bridge$hasOverlay ()Z
+  bridge$processKeyboardAndMouse ()V
+  bridge$getCreativeTab ()I
+  bridge$isKeyboardInput ()Z
+  bridge$setCreativeTab (I)V
+  bridge$clearLevel ()V
+  bridge$getLanguageManager ()Lcom/moonsworth/lunar/dqzijtbjmcqnnv/kqsgbmqrcnszsl/lzlnuixfrxfqsq/wkqqxzioawaxcl;
+  bridge$processRewindTick ()V
+  bridge$resizeDisplay ()V
+  bridge$pickBlock ()V
+  bridge$waitOnAllChunksRendering ()V
+  wfzjroewztosnx (Lcom/moonsworth/lunar/dqzijtbjmcqnnv/kqsgbmqrcnszsl/uqtstmopgpenpy/stwcjpgcgoklcu;Z)V
+  bridge$overrideMainRenderTarget (Lcom/moonsworth/lunar/dqzijtbjmcqnnv/kqsgbmqrcnszsl/uqtstmopgpenpy/stwcjpgcgoklcu;ZZ)V
+  bridge$makePanorama (Ljava/io/File;II)V
+  bridge$takeScreenshot (Ljava/io/File;Ljava/util/function/Consumer;)V
+  bridge$setIngameFocus (Z)V
+  bridge$getProtocolVersion ()I
+  bridge$getSpectatedEntity ()Lcom/moonsworth/lunar/dqzijtbjmcqnnv/tvqqutzvidhlqq/khrvhptadvehie;
+  bridge$setSpectatedEntity (Lcom/moonsworth/lunar/dqzijtbjmcqnnv/tvqqutzvidhlqq/khrvhptadvehie;)V
+  bridge$joinWorld (Ljava/lang/String;Ljava/lang/String;Lcom/moonsworth/lunar/dqzijtbjmcqnnv/ykqptalcavcebx/xvhnljmrggnqzg;Ljava/lang/Runnable;)V
+  bridge$deleteWorld (Ljava/lang/String;)Z
+  bridge$getPieChartResults ()Ljava/util/List;
+  bridge$isReducedDebugInfo ()Z
+  bridge$isMouseButtonDown (I)Z
+  bridge$isRepositoryReloadManual ()Z
+  bridge$onTextInputFocusChange (Ljava/lang/Object;Z)V
+  bridge$getMinecraftVersionId ()Ljava/lang/String;
+fields (0):
+string_constants (1):
+  bridge$getWindowId() can only be called in Modern!
+class_refs (4):
+  com/moonsworth/lunar/dqzijtbjmcqnnv/kqsgbmqrcnszsl/kewlwgzrxblseh
+  com/moonsworth/lunar/dqzijtbjmcqnnv/zsedfkyflbbjtg/sfyildseuzwaow/erlzqrdodiamyc
+  java/lang/Object
+  java/lang/RuntimeException
+member_names_referenced (4):
+  <init>
+  bridge$overrideMainRenderTarget
+  bridge$shutdown

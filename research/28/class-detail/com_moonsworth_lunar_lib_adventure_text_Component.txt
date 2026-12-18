@@ -1,0 +1,470 @@
+class: com.moonsworth.lunar.lib.adventure.text.Component
+interface: true
+super: java.lang.Object
+super_chain: java.lang.Object
+interfaces: com.moonsworth.lunar.lib.adventure.text.ComponentBuilderApplicable, com.moonsworth.lunar.lib.adventure.text.ComponentLike, net.kyori.examination.Examinable, com.moonsworth.lunar.lib.adventure.text.event.HoverEventSource, com.moonsworth.lunar.lib.adventure.text.format.StyleGetter, com.moonsworth.lunar.lib.adventure.text.format.StyleSetter
+transitive_subclasses: 28
+subclasses: com.lunarclient.adventure.transform.transformable.WrappedTransformable, com.moonsworth.lunar.dqzijtbjmcqnnv.nsbvgqissshbat.eprthwjlvcqkmp, com.moonsworth.lunar.dqzijtbjmcqnnv.nsbvgqissshbat.havnhehowrdimk, com.moonsworth.lunar.lib.adventure.text.AbstractComponent, com.moonsworth.lunar.lib.adventure.text.BlockNBTComponent, com.moonsworth.lunar.lib.adventure.text.BlockNBTComponentImpl, com.moonsworth.lunar.lib.adventure.text.BuildableComponent, com.moonsworth.lunar.lib.adventure.text.EntityNBTComponent, com.moonsworth.lunar.lib.adventure.text.EntityNBTComponentImpl, com.moonsworth.lunar.lib.adventure.text.KeybindComponent, com.moonsworth.lunar.lib.adventure.text.KeybindComponentImpl, com.moonsworth.lunar.lib.adventure.text.NBTComponent, com.moonsworth.lunar.lib.adventure.text.NBTComponentImpl, com.moonsworth.lunar.lib.adventure.text.ObjectComponent, com.moonsworth.lunar.lib.adventure.text.ObjectComponentImpl, com.moonsworth.lunar.lib.adventure.text.ScopedComponent, com.moonsworth.lunar.lib.adventure.text.ScoreComponent, com.moonsworth.lunar.lib.adventure.text.ScoreComponentImpl, com.moonsworth.lunar.lib.adventure.text.SelectorComponent, com.moonsworth.lunar.lib.adventure.text.SelectorComponentImpl, com.moonsworth.lunar.lib.adventure.text.StorageNBTComponent, com.moonsworth.lunar.lib.adventure.text.StorageNBTComponentImpl, com.moonsworth.lunar.lib.adventure.text.TextComponent, com.moonsworth.lunar.lib.adventure.text.TextComponentImpl, com.moonsworth.lunar.lib.adventure.text.TranslatableComponent, com.moonsworth.lunar.lib.adventure.text.TranslatableComponentImpl, com.moonsworth.lunar.lib.adventure.text.VirtualComponent, com.moonsworth.lunar.lib.adventure.text.VirtualComponentImpl
+distinct_referrers: 622
+referrers: com.lunarclient.adventure.matcher.ComponentMatchPerformer, com.lunarclient.adventure.matcher.ComponentMatchPerformerImpl, com.lunarclient.adventure.matcher.ComponentMatcher, com.lunarclient.adventure.matcher.ComponentMatcherImpl, com.lunarclient.adventure.pattern.ComponentPattern, com.lunarclient.adventure.pattern.ComponentPatternImpl, com.lunarclient.adventure.text.ContentResolver, com.lunarclient.adventure.text.StyledRuns, com.lunarclient.adventure.text.StyledRuns$FlatCollector, com.lunarclient.adventure.text.StyledText, com.lunarclient.adventure.text.StyledText$Walker, com.lunarclient.adventure.transform.ComponentTransform, com.lunarclient.adventure.transform.ComponentTransform$Builder, com.lunarclient.adventure.transform.ComponentTransformer, com.lunarclient.adventure.transform.renderer.ComponentTransformRenderer, com.lunarclient.adventure.transform.renderer.ComponentTransformRenderer$TransformableResult, com.lunarclient.adventure.transform.renderer.ComponentTransformRendererImpl, com.lunarclient.adventure.transform.transformable.ComponentTransformable, com.lunarclient.adventure.transform.transformable.WrappedTransformable, com.lunarclient.adventure.transform.transformation.PatternTransformation, com.lunarclient.adventure.transform.transformation.Transformation, com.lunarclient.adventure.transform.transformation.TransformationAdd, com.lunarclient.adventure.utils.AdventureMixins, com.lunarclient.adventure.viewer.ComponentCarry, com.lunarclient.adventure.viewer.ComponentGraphViewer, com.lunarclient.adventure.viewer.ComponentGraphViewer$VisualComponent, com.lunarclient.apollo.command.AbstractApolloCommand, com.lunarclient.apollo.command.type.ApolloCommand, com.lunarclient.apollo.common.ApolloComponent, com.lunarclient.apollo.common.button.ApolloButtonTooltip, com.lunarclient.apollo.common.button.content.ApolloButtonContent$Builder, com.lunarclient.apollo.common.button.content.ApolloButtonContentPart, com.lunarclient.apollo.common.button.content.ComponentPart, com.lunarclient.apollo.module.button.ApolloButtonSerializer, com.lunarclient.apollo.module.chat.ChatModule, com.lunarclient.apollo.module.chat.ChatModuleImpl, com.lunarclient.apollo.module.heightlimit.HeightLimit, com.lunarclient.apollo.module.heightlimit.HeightLimit$HeightLimitBuilder, com.lunarclient.apollo.module.heightlimit.HeightLimitModule, com.lunarclient.apollo.module.heightlimit.HeightLimitModuleImpl, com.lunarclient.apollo.module.heightlimit.HeightLimitModuleImpl$HeightLimitSerializer, com.lunarclient.apollo.module.hologram.HologramModuleImpl, com.lunarclient.apollo.module.inventory.InventoryModule, com.lunarclient.apollo.module.nametag.NametagModuleImpl, com.lunarclient.apollo.module.notification.Notification, com.lunarclient.apollo.module.notification.Notification$NotificationBuilder, com.lunarclient.apollo.module.notification.NotificationModuleImpl, com.lunarclient.apollo.module.serverlink.ServerLink, com.lunarclient.apollo.module.serverlink.ServerLink$ServerLinkBuilder, com.lunarclient.apollo.module.serverlink.ServerLinkModuleImpl, com.lunarclient.apollo.module.stopwatch.StopwatchModuleImpl, com.lunarclient.apollo.module.stopwatch.Timer, com.lunarclient.apollo.module.stopwatch.Timer$TimerBuilder, com.lunarclient.apollo.module.team.TeamMember, com.lunarclient.apollo.module.team.TeamMember$TeamMemberBuilder, com.lunarclient.apollo.module.team.TeamModuleImpl, com.lunarclient.apollo.module.title.Title, com.lunarclient.apollo.module.title.Title$TitleBuilder, com.lunarclient.apollo.module.title.TitleModuleImpl, com.lunarclient.apollo.network.ButtonNetworkTypes, com.lunarclient.apollo.version.ApolloVersionManager, com.moonsworth.lunar.client.abthrhplkmxjsy.keddiussqqnazd, com.moonsworth.lunar.client.bxsnzbdupcdlde.ivkaurthiagujx.bmhjjtqifzftvw.lzlvizhlugwphj, com.moonsworth.lunar.client.bxsnzbdupcdlde.ivkaurthiagujx.sbbpwufovebdax.cptptlbsogfgoo, com.moonsworth.lunar.client.bxsnzbdupcdlde.ivkaurthiagujx.sbbpwufovebdax.xpdtudgjotemjt, com.moonsworth.lunar.client.bxsnzbdupcdlde.ivkaurthiagujx.vrldqrpikcsfii.hgvhjlwjymzsce, com.moonsworth.lunar.client.bxsnzbdupcdlde.ivkaurthiagujx.vrldqrpikcsfii.hgvhjlwjymzsce$ggfoyevpgpcwuy, com.moonsworth.lunar.client.bxsnzbdupcdlde.ivkaurthiagujx.vrldqrpikcsfii.hgvhjlwjymzsce$kbvgkfulqebwbb, com.moonsworth.lunar.client.bxsnzbdupcdlde.ivkaurthiagujx.vrldqrpikcsfii.hgvhjlwjymzsce$munsgchhirnsvf, com.moonsworth.lunar.client.bxsnzbdupcdlde.ivkaurthiagujx.vrldqrpikcsfii.xvatlcziyqajhy, com.moonsworth.lunar.client.bxsnzbdupcdlde.ivkaurthiagujx.vxnamlsmmajwuk.fapcfqxkcxvcym$jsnzmgkjwuggaj, com.moonsworth.lunar.client.bxsnzbdupcdlde.ivkaurthiagujx.vxnamlsmmajwuk.rxwokxqylhvcll, com.moonsworth.lunar.client.evqflwofafcnaq.vmkyrcheazfjay.nrjcxouczwydkh, com.moonsworth.lunar.client.evqflwofafcnaq.vmkyrcheazfjay.ujdurxcclzweyn.dycvixxoeinuct, com.moonsworth.lunar.client.evqflwofafcnaq.vmkyrcheazfjay.ujdurxcclzweyn.dzaxtqcwyuocmi, com.moonsworth.lunar.client.evqflwofafcnaq.vmkyrcheazfjay.ujdurxcclzweyn.kvscusttmjbabz, com.moonsworth.lunar.client.evqflwofafcnaq.vmkyrcheazfjay.ujdurxcclzweyn.oobiyzdnmmayis, com.moonsworth.lunar.client.evqflwofafcnaq.vmkyrcheazfjay.ujdurxcclzweyn.tedpwpidggnaes, com.moonsworth.lunar.client.evqflwofafcnaq.vmkyrcheazfjay.ujdurxcclzweyn.xatkvnsysquexc, com.moonsworth.lunar.client.fezrnkshcocqyz.ptqluowbnpxkso.bgnhlvwkcllkej
+methods (228):
+  empty ()Lcom/moonsworth/lunar/lib/adventure/text/TextComponent;
+  newline ()Lcom/moonsworth/lunar/lib/adventure/text/TextComponent;
+  space ()Lcom/moonsworth/lunar/lib/adventure/text/TextComponent;
+  join (Lcom/moonsworth/lunar/lib/adventure/text/ComponentLike;[Lcom/moonsworth/lunar/lib/adventure/text/ComponentLike;)Lcom/moonsworth/lunar/lib/adventure/text/TextComponent;
+  join (Lcom/moonsworth/lunar/lib/adventure/text/ComponentLike;Ljava/lang/Iterable;)Lcom/moonsworth/lunar/lib/adventure/text/TextComponent;
+  join (Lcom/moonsworth/lunar/lib/adventure/text/JoinConfiguration$Builder;[Lcom/moonsworth/lunar/lib/adventure/text/ComponentLike;)Lcom/moonsworth/lunar/lib/adventure/text/Component;
+  join (Lcom/moonsworth/lunar/lib/adventure/text/JoinConfiguration$Builder;Ljava/lang/Iterable;)Lcom/moonsworth/lunar/lib/adventure/text/Component;
+  join (Lcom/moonsworth/lunar/lib/adventure/text/JoinConfiguration;[Lcom/moonsworth/lunar/lib/adventure/text/ComponentLike;)Lcom/moonsworth/lunar/lib/adventure/text/Component;
+  join (Lcom/moonsworth/lunar/lib/adventure/text/JoinConfiguration;Ljava/lang/Iterable;)Lcom/moonsworth/lunar/lib/adventure/text/Component;
+  toComponent ()Ljava/util/stream/Collector;
+  toComponent (Lcom/moonsworth/lunar/lib/adventure/text/Component;)Ljava/util/stream/Collector;
+  blockNBT ()Lcom/moonsworth/lunar/lib/adventure/text/BlockNBTComponent$Builder;
+  blockNBT (Ljava/util/function/Consumer;)Lcom/moonsworth/lunar/lib/adventure/text/BlockNBTComponent;
+  blockNBT (Ljava/lang/String;Lcom/moonsworth/lunar/lib/adventure/text/BlockNBTComponent$Pos;)Lcom/moonsworth/lunar/lib/adventure/text/BlockNBTComponent;
+  blockNBT (Ljava/lang/String;ZLcom/moonsworth/lunar/lib/adventure/text/BlockNBTComponent$Pos;)Lcom/moonsworth/lunar/lib/adventure/text/BlockNBTComponent;
+  blockNBT (Ljava/lang/String;ZLcom/moonsworth/lunar/lib/adventure/text/ComponentLike;Lcom/moonsworth/lunar/lib/adventure/text/BlockNBTComponent$Pos;)Lcom/moonsworth/lunar/lib/adventure/text/BlockNBTComponent;
+  entityNBT ()Lcom/moonsworth/lunar/lib/adventure/text/EntityNBTComponent$Builder;
+  entityNBT (Ljava/util/function/Consumer;)Lcom/moonsworth/lunar/lib/adventure/text/EntityNBTComponent;
+  entityNBT (Ljava/lang/String;Ljava/lang/String;)Lcom/moonsworth/lunar/lib/adventure/text/EntityNBTComponent;
+  keybind ()Lcom/moonsworth/lunar/lib/adventure/text/KeybindComponent$Builder;
+  keybind (Ljava/util/function/Consumer;)Lcom/moonsworth/lunar/lib/adventure/text/KeybindComponent;
+  keybind (Ljava/lang/String;)Lcom/moonsworth/lunar/lib/adventure/text/KeybindComponent;
+  keybind (Lcom/moonsworth/lunar/lib/adventure/text/KeybindComponent$KeybindLike;)Lcom/moonsworth/lunar/lib/adventure/text/KeybindComponent;
+  keybind (Ljava/lang/String;Lcom/moonsworth/lunar/lib/adventure/text/format/Style;)Lcom/moonsworth/lunar/lib/adventure/text/KeybindComponent;
+  keybind (Lcom/moonsworth/lunar/lib/adventure/text/KeybindComponent$KeybindLike;Lcom/moonsworth/lunar/lib/adventure/text/format/Style;)Lcom/moonsworth/lunar/lib/adventure/text/KeybindComponent;
+  keybind (Ljava/lang/String;Lcom/moonsworth/lunar/lib/adventure/text/format/TextColor;)Lcom/moonsworth/lunar/lib/adventure/text/KeybindComponent;
+  keybind (Lcom/moonsworth/lunar/lib/adventure/text/KeybindComponent$KeybindLike;Lcom/moonsworth/lunar/lib/adventure/text/format/TextColor;)Lcom/moonsworth/lunar/lib/adventure/text/KeybindComponent;
+  keybind (Ljava/lang/String;Lcom/moonsworth/lunar/lib/adventure/text/format/TextColor;[Lcom/moonsworth/lunar/lib/adventure/text/format/TextDecoration;)Lcom/moonsworth/lunar/lib/adventure/text/KeybindComponent;
+  keybind (Lcom/moonsworth/lunar/lib/adventure/text/KeybindComponent$KeybindLike;Lcom/moonsworth/lunar/lib/adventure/text/format/TextColor;[Lcom/moonsworth/lunar/lib/adventure/text/format/TextDecoration;)Lcom/moonsworth/lunar/lib/adventure/text/KeybindComponent;
+  keybind (Ljava/lang/String;Lcom/moonsworth/lunar/lib/adventure/text/format/TextColor;Ljava/util/Set;)Lcom/moonsworth/lunar/lib/adventure/text/KeybindComponent;
+  keybind (Lcom/moonsworth/lunar/lib/adventure/text/KeybindComponent$KeybindLike;Lcom/moonsworth/lunar/lib/adventure/text/format/TextColor;Ljava/util/Set;)Lcom/moonsworth/lunar/lib/adventure/text/KeybindComponent;
+  object ()Lcom/moonsworth/lunar/lib/adventure/text/ObjectComponent$Builder;
+  object (Ljava/util/function/Consumer;)Lcom/moonsworth/lunar/lib/adventure/text/ObjectComponent;
+  object (Lcom/moonsworth/lunar/lib/adventure/text/object/ObjectContents;)Lcom/moonsworth/lunar/lib/adventure/text/ObjectComponent;
+  score ()Lcom/moonsworth/lunar/lib/adventure/text/ScoreComponent$Builder;
+  score (Ljava/util/function/Consumer;)Lcom/moonsworth/lunar/lib/adventure/text/ScoreComponent;
+  score (Ljava/lang/String;Ljava/lang/String;)Lcom/moonsworth/lunar/lib/adventure/text/ScoreComponent;
+  score (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lcom/moonsworth/lunar/lib/adventure/text/ScoreComponent;
+  selector ()Lcom/moonsworth/lunar/lib/adventure/text/SelectorComponent$Builder;
+  selector (Ljava/util/function/Consumer;)Lcom/moonsworth/lunar/lib/adventure/text/SelectorComponent;
+  selector (Ljava/lang/String;)Lcom/moonsworth/lunar/lib/adventure/text/SelectorComponent;
+  selector (Ljava/lang/String;Lcom/moonsworth/lunar/lib/adventure/text/ComponentLike;)Lcom/moonsworth/lunar/lib/adventure/text/SelectorComponent;
+  storageNBT ()Lcom/moonsworth/lunar/lib/adventure/text/StorageNBTComponent$Builder;
+  storageNBT (Ljava/util/function/Consumer;)Lcom/moonsworth/lunar/lib/adventure/text/StorageNBTComponent;
+  storageNBT (Ljava/lang/String;Lcom/moonsworth/lunar/lib/adventure/key/Key;)Lcom/moonsworth/lunar/lib/adventure/text/StorageNBTComponent;
+  storageNBT (Ljava/lang/String;ZLcom/moonsworth/lunar/lib/adventure/key/Key;)Lcom/moonsworth/lunar/lib/adventure/text/StorageNBTComponent;
+  storageNBT (Ljava/lang/String;ZLcom/moonsworth/lunar/lib/adventure/text/ComponentLike;Lcom/moonsworth/lunar/lib/adventure/key/Key;)Lcom/moonsworth/lunar/lib/adventure/text/StorageNBTComponent;
+  text ()Lcom/moonsworth/lunar/lib/adventure/text/TextComponent$Builder;
+  textOfChildren ([Lcom/moonsworth/lunar/lib/adventure/text/ComponentLike;)Lcom/moonsworth/lunar/lib/adventure/text/TextComponent;
+  text (Ljava/util/function/Consumer;)Lcom/moonsworth/lunar/lib/adventure/text/TextComponent;
+  text (Ljava/lang/String;)Lcom/moonsworth/lunar/lib/adventure/text/TextComponent;
+  text (Ljava/lang/String;Lcom/moonsworth/lunar/lib/adventure/text/format/Style;)Lcom/moonsworth/lunar/lib/adventure/text/TextComponent;
+  text (Ljava/lang/String;Lcom/moonsworth/lunar/lib/adventure/text/format/TextColor;)Lcom/moonsworth/lunar/lib/adventure/text/TextComponent;
+  text (Ljava/lang/String;Lcom/moonsworth/lunar/lib/adventure/text/format/TextColor;[Lcom/moonsworth/lunar/lib/adventure/text/format/TextDecoration;)Lcom/moonsworth/lunar/lib/adventure/text/TextComponent;
+  text (Ljava/lang/String;Lcom/moonsworth/lunar/lib/adventure/text/format/TextColor;Ljava/util/Set;)Lcom/moonsworth/lunar/lib/adventure/text/TextComponent;
+  text (Z)Lcom/moonsworth/lunar/lib/adventure/text/TextComponent;
+  text (ZLcom/moonsworth/lunar/lib/adventure/text/format/Style;)Lcom/moonsworth/lunar/lib/adventure/text/TextComponent;
+  text (ZLcom/moonsworth/lunar/lib/adventure/text/format/TextColor;)Lcom/moonsworth/lunar/lib/adventure/text/TextComponent;
+  text (ZLcom/moonsworth/lunar/lib/adventure/text/format/TextColor;[Lcom/moonsworth/lunar/lib/adventure/text/format/TextDecoration;)Lcom/moonsworth/lunar/lib/adventure/text/TextComponent;
+  text (ZLcom/moonsworth/lunar/lib/adventure/text/format/TextColor;Ljava/util/Set;)Lcom/moonsworth/lunar/lib/adventure/text/TextComponent;
+  text (C)Lcom/moonsworth/lunar/lib/adventure/text/TextComponent;
+  text (CLcom/moonsworth/lunar/lib/adventure/text/format/Style;)Lcom/moonsworth/lunar/lib/adventure/text/TextComponent;
+  text (CLcom/moonsworth/lunar/lib/adventure/text/format/TextColor;)Lcom/moonsworth/lunar/lib/adventure/text/TextComponent;
+  text (CLcom/moonsworth/lunar/lib/adventure/text/format/TextColor;[Lcom/moonsworth/lunar/lib/adventure/text/format/TextDecoration;)Lcom/moonsworth/lunar/lib/adventure/text/TextComponent;
+  text (CLcom/moonsworth/lunar/lib/adventure/text/format/TextColor;Ljava/util/Set;)Lcom/moonsworth/lunar/lib/adventure/text/TextComponent;
+  text (D)Lcom/moonsworth/lunar/lib/adventure/text/TextComponent;
+  text (DLcom/moonsworth/lunar/lib/adventure/text/format/Style;)Lcom/moonsworth/lunar/lib/adventure/text/TextComponent;
+  text (DLcom/moonsworth/lunar/lib/adventure/text/format/TextColor;)Lcom/moonsworth/lunar/lib/adventure/text/TextComponent;
+  text (DLcom/moonsworth/lunar/lib/adventure/text/format/TextColor;[Lcom/moonsworth/lunar/lib/adventure/text/format/TextDecoration;)Lcom/moonsworth/lunar/lib/adventure/text/TextComponent;
+  text (DLcom/moonsworth/lunar/lib/adventure/text/format/TextColor;Ljava/util/Set;)Lcom/moonsworth/lunar/lib/adventure/text/TextComponent;
+  text (F)Lcom/moonsworth/lunar/lib/adventure/text/TextComponent;
+  text (FLcom/moonsworth/lunar/lib/adventure/text/format/Style;)Lcom/moonsworth/lunar/lib/adventure/text/TextComponent;
+  text (FLcom/moonsworth/lunar/lib/adventure/text/format/TextColor;)Lcom/moonsworth/lunar/lib/adventure/text/TextComponent;
+  text (FLcom/moonsworth/lunar/lib/adventure/text/format/TextColor;[Lcom/moonsworth/lunar/lib/adventure/text/format/TextDecoration;)Lcom/moonsworth/lunar/lib/adventure/text/TextComponent;
+  text (FLcom/moonsworth/lunar/lib/adventure/text/format/TextColor;Ljava/util/Set;)Lcom/moonsworth/lunar/lib/adventure/text/TextComponent;
+  text (I)Lcom/moonsworth/lunar/lib/adventure/text/TextComponent;
+  text (ILcom/moonsworth/lunar/lib/adventure/text/format/Style;)Lcom/moonsworth/lunar/lib/adventure/text/TextComponent;
+  text (ILcom/moonsworth/lunar/lib/adventure/text/format/TextColor;)Lcom/moonsworth/lunar/lib/adventure/text/TextComponent;
+  text (ILcom/moonsworth/lunar/lib/adventure/text/format/TextColor;[Lcom/moonsworth/lunar/lib/adventure/text/format/TextDecoration;)Lcom/moonsworth/lunar/lib/adventure/text/TextComponent;
+  text (ILcom/moonsworth/lunar/lib/adventure/text/format/TextColor;Ljava/util/Set;)Lcom/moonsworth/lunar/lib/adventure/text/TextComponent;
+  text (J)Lcom/moonsworth/lunar/lib/adventure/text/TextComponent;
+  text (JLcom/moonsworth/lunar/lib/adventure/text/format/Style;)Lcom/moonsworth/lunar/lib/adventure/text/TextComponent;
+  text (JLcom/moonsworth/lunar/lib/adventure/text/format/TextColor;)Lcom/moonsworth/lunar/lib/adventure/text/TextComponent;
+  text (JLcom/moonsworth/lunar/lib/adventure/text/format/TextColor;[Lcom/moonsworth/lunar/lib/adventure/text/format/TextDecoration;)Lcom/moonsworth/lunar/lib/adventure/text/TextComponent;
+  text (JLcom/moonsworth/lunar/lib/adventure/text/format/TextColor;Ljava/util/Set;)Lcom/moonsworth/lunar/lib/adventure/text/TextComponent;
+  virtual (Ljava/lang/Class;Lcom/moonsworth/lunar/lib/adventure/text/VirtualComponentRenderer;)Lcom/moonsworth/lunar/lib/adventure/text/VirtualComponent;
+  virtual (Ljava/lang/Class;Lcom/moonsworth/lunar/lib/adventure/text/VirtualComponentRenderer;Lcom/moonsworth/lunar/lib/adventure/text/format/Style;)Lcom/moonsworth/lunar/lib/adventure/text/VirtualComponent;
+  virtual (Ljava/lang/Class;Lcom/moonsworth/lunar/lib/adventure/text/VirtualComponentRenderer;[Lcom/moonsworth/lunar/lib/adventure/text/format/StyleBuilderApplicable;)Lcom/moonsworth/lunar/lib/adventure/text/VirtualComponent;
+  virtual (Ljava/lang/Class;Lcom/moonsworth/lunar/lib/adventure/text/VirtualComponentRenderer;Ljava/lang/Iterable;)Lcom/moonsworth/lunar/lib/adventure/text/VirtualComponent;
+  translatable ()Lcom/moonsworth/lunar/lib/adventure/text/TranslatableComponent$Builder;
+  translatable (Ljava/util/function/Consumer;)Lcom/moonsworth/lunar/lib/adventure/text/TranslatableComponent;
+  translatable (Ljava/lang/String;)Lcom/moonsworth/lunar/lib/adventure/text/TranslatableComponent;
+  translatable (Lcom/moonsworth/lunar/lib/adventure/translation/Translatable;)Lcom/moonsworth/lunar/lib/adventure/text/TranslatableComponent;
+  translatable (Ljava/lang/String;Ljava/lang/String;)Lcom/moonsworth/lunar/lib/adventure/text/TranslatableComponent;
+  translatable (Lcom/moonsworth/lunar/lib/adventure/translation/Translatable;Ljava/lang/String;)Lcom/moonsworth/lunar/lib/adventure/text/TranslatableComponent;
+  translatable (Ljava/lang/String;Lcom/moonsworth/lunar/lib/adventure/text/format/Style;)Lcom/moonsworth/lunar/lib/adventure/text/TranslatableComponent;
+  translatable (Lcom/moonsworth/lunar/lib/adventure/translation/Translatable;Lcom/moonsworth/lunar/lib/adventure/text/format/Style;)Lcom/moonsworth/lunar/lib/adventure/text/TranslatableComponent;
+  translatable (Ljava/lang/String;Ljava/lang/String;Lcom/moonsworth/lunar/lib/adventure/text/format/Style;)Lcom/moonsworth/lunar/lib/adventure/text/TranslatableComponent;
+  translatable (Lcom/moonsworth/lunar/lib/adventure/translation/Translatable;Ljava/lang/String;Lcom/moonsworth/lunar/lib/adventure/text/format/Style;)Lcom/moonsworth/lunar/lib/adventure/text/TranslatableComponent;
+  translatable (Ljava/lang/String;Ljava/lang/String;[Lcom/moonsworth/lunar/lib/adventure/text/format/StyleBuilderApplicable;)Lcom/moonsworth/lunar/lib/adventure/text/TranslatableComponent;
+  translatable (Lcom/moonsworth/lunar/lib/adventure/translation/Translatable;Ljava/lang/String;Ljava/lang/Iterable;)Lcom/moonsworth/lunar/lib/adventure/text/TranslatableComponent;
+  translatable (Ljava/lang/String;Ljava/lang/String;[Lcom/moonsworth/lunar/lib/adventure/text/ComponentLike;)Lcom/moonsworth/lunar/lib/adventure/text/TranslatableComponent;
+  translatable (Lcom/moonsworth/lunar/lib/adventure/translation/Translatable;Ljava/lang/String;[Lcom/moonsworth/lunar/lib/adventure/text/ComponentLike;)Lcom/moonsworth/lunar/lib/adventure/text/TranslatableComponent;
+  translatable (Ljava/lang/String;Ljava/lang/String;Lcom/moonsworth/lunar/lib/adventure/text/format/Style;[Lcom/moonsworth/lunar/lib/adventure/text/ComponentLike;)Lcom/moonsworth/lunar/lib/adventure/text/TranslatableComponent;
+  translatable (Lcom/moonsworth/lunar/lib/adventure/translation/Translatable;Ljava/lang/String;Lcom/moonsworth/lunar/lib/adventure/text/format/Style;[Lcom/moonsworth/lunar/lib/adventure/text/ComponentLike;)Lcom/moonsworth/lunar/lib/adventure/text/TranslatableComponent;
+  translatable (Ljava/lang/String;Ljava/lang/String;Lcom/moonsworth/lunar/lib/adventure/text/format/Style;Ljava/util/List;)Lcom/moonsworth/lunar/lib/adventure/text/TranslatableComponent;
+  translatable (Lcom/moonsworth/lunar/lib/adventure/translation/Translatable;Ljava/lang/String;Lcom/moonsworth/lunar/lib/adventure/text/format/Style;Ljava/util/List;)Lcom/moonsworth/lunar/lib/adventure/text/TranslatableComponent;
+  translatable (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/lang/Iterable;)Lcom/moonsworth/lunar/lib/adventure/text/TranslatableComponent;
+  translatable (Lcom/moonsworth/lunar/lib/adventure/translation/Translatable;Ljava/lang/String;Ljava/util/List;Ljava/lang/Iterable;)Lcom/moonsworth/lunar/lib/adventure/text/TranslatableComponent;
+  translatable (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;[Lcom/moonsworth/lunar/lib/adventure/text/format/StyleBuilderApplicable;)Lcom/moonsworth/lunar/lib/adventure/text/TranslatableComponent;
+  translatable (Lcom/moonsworth/lunar/lib/adventure/translation/Translatable;Ljava/lang/String;Ljava/util/List;[Lcom/moonsworth/lunar/lib/adventure/text/format/StyleBuilderApplicable;)Lcom/moonsworth/lunar/lib/adventure/text/TranslatableComponent;
+  translatable (Ljava/lang/String;Lcom/moonsworth/lunar/lib/adventure/text/format/TextColor;)Lcom/moonsworth/lunar/lib/adventure/text/TranslatableComponent;
+  translatable (Lcom/moonsworth/lunar/lib/adventure/translation/Translatable;Lcom/moonsworth/lunar/lib/adventure/text/format/TextColor;)Lcom/moonsworth/lunar/lib/adventure/text/TranslatableComponent;
+  translatable (Ljava/lang/String;Lcom/moonsworth/lunar/lib/adventure/text/format/TextColor;[Lcom/moonsworth/lunar/lib/adventure/text/format/TextDecoration;)Lcom/moonsworth/lunar/lib/adventure/text/TranslatableComponent;
+  translatable (Lcom/moonsworth/lunar/lib/adventure/translation/Translatable;Lcom/moonsworth/lunar/lib/adventure/text/format/TextColor;[Lcom/moonsworth/lunar/lib/adventure/text/format/TextDecoration;)Lcom/moonsworth/lunar/lib/adventure/text/TranslatableComponent;
+  translatable (Ljava/lang/String;Lcom/moonsworth/lunar/lib/adventure/text/format/TextColor;Ljava/util/Set;)Lcom/moonsworth/lunar/lib/adventure/text/TranslatableComponent;
+  translatable (Lcom/moonsworth/lunar/lib/adventure/translation/Translatable;Lcom/moonsworth/lunar/lib/adventure/text/format/TextColor;Ljava/util/Set;)Lcom/moonsworth/lunar/lib/adventure/text/TranslatableComponent;
+  translatable (Ljava/lang/String;[Lcom/moonsworth/lunar/lib/adventure/text/ComponentLike;)Lcom/moonsworth/lunar/lib/adventure/text/TranslatableComponent;
+  translatable (Lcom/moonsworth/lunar/lib/adventure/translation/Translatable;[Lcom/moonsworth/lunar/lib/adventure/text/ComponentLike;)Lcom/moonsworth/lunar/lib/adventure/text/TranslatableComponent;
+  translatable (Ljava/lang/String;Lcom/moonsworth/lunar/lib/adventure/text/format/Style;[Lcom/moonsworth/lunar/lib/adventure/text/ComponentLike;)Lcom/moonsworth/lunar/lib/adventure/text/TranslatableComponent;
+  translatable (Lcom/moonsworth/lunar/lib/adventure/translation/Translatable;Lcom/moonsworth/lunar/lib/adventure/text/format/Style;[Lcom/moonsworth/lunar/lib/adventure/text/ComponentLike;)Lcom/moonsworth/lunar/lib/adventure/text/TranslatableComponent;
+  translatable (Ljava/lang/String;Lcom/moonsworth/lunar/lib/adventure/text/format/TextColor;[Lcom/moonsworth/lunar/lib/adventure/text/ComponentLike;)Lcom/moonsworth/lunar/lib/adventure/text/TranslatableComponent;
+  translatable (Lcom/moonsworth/lunar/lib/adventure/translation/Translatable;Lcom/moonsworth/lunar/lib/adventure/text/format/TextColor;[Lcom/moonsworth/lunar/lib/adventure/text/ComponentLike;)Lcom/moonsworth/lunar/lib/adventure/text/TranslatableComponent;
+  translatable (Ljava/lang/String;Lcom/moonsworth/lunar/lib/adventure/text/format/TextColor;Ljava/util/Set;[Lcom/moonsworth/lunar/lib/adventure/text/ComponentLike;)Lcom/moonsworth/lunar/lib/adventure/text/TranslatableComponent;
+  translatable (Lcom/moonsworth/lunar/lib/adventure/translation/Translatable;Lcom/moonsworth/lunar/lib/adventure/text/format/TextColor;Ljava/util/Set;[Lcom/moonsworth/lunar/lib/adventure/text/ComponentLike;)Lcom/moonsworth/lunar/lib/adventure/text/TranslatableComponent;
+  translatable (Ljava/lang/String;Ljava/util/List;)Lcom/moonsworth/lunar/lib/adventure/text/TranslatableComponent;
+  translatable (Lcom/moonsworth/lunar/lib/adventure/translation/Translatable;Ljava/util/List;)Lcom/moonsworth/lunar/lib/adventure/text/TranslatableComponent;
+  translatable (Ljava/lang/String;Lcom/moonsworth/lunar/lib/adventure/text/format/Style;Ljava/util/List;)Lcom/moonsworth/lunar/lib/adventure/text/TranslatableComponent;
+  translatable (Lcom/moonsworth/lunar/lib/adventure/translation/Translatable;Lcom/moonsworth/lunar/lib/adventure/text/format/Style;Ljava/util/List;)Lcom/moonsworth/lunar/lib/adventure/text/TranslatableComponent;
+  translatable (Ljava/lang/String;Lcom/moonsworth/lunar/lib/adventure/text/format/TextColor;Ljava/util/List;)Lcom/moonsworth/lunar/lib/adventure/text/TranslatableComponent;
+  translatable (Lcom/moonsworth/lunar/lib/adventure/translation/Translatable;Lcom/moonsworth/lunar/lib/adventure/text/format/TextColor;Ljava/util/List;)Lcom/moonsworth/lunar/lib/adventure/text/TranslatableComponent;
+  translatable (Ljava/lang/String;Lcom/moonsworth/lunar/lib/adventure/text/format/TextColor;Ljava/util/Set;Ljava/util/List;)Lcom/moonsworth/lunar/lib/adventure/text/TranslatableComponent;
+  translatable (Lcom/moonsworth/lunar/lib/adventure/translation/Translatable;Lcom/moonsworth/lunar/lib/adventure/text/format/TextColor;Ljava/util/Set;Ljava/util/List;)Lcom/moonsworth/lunar/lib/adventure/text/TranslatableComponent;
+  children ()Ljava/util/List;
+  children (Ljava/util/List;)Lcom/moonsworth/lunar/lib/adventure/text/Component;
+  contains (Lcom/moonsworth/lunar/lib/adventure/text/Component;)Z
+  contains (Lcom/moonsworth/lunar/lib/adventure/text/Component;Ljava/util/function/BiPredicate;)Z
+  detectCycle (Lcom/moonsworth/lunar/lib/adventure/text/Component;)V
+  append (Lcom/moonsworth/lunar/lib/adventure/text/Component;)Lcom/moonsworth/lunar/lib/adventure/text/Component;
+  append (Lcom/moonsworth/lunar/lib/adventure/text/ComponentLike;)Lcom/moonsworth/lunar/lib/adventure/text/Component;
+  append (Lcom/moonsworth/lunar/lib/adventure/text/ComponentBuilder;)Lcom/moonsworth/lunar/lib/adventure/text/Component;
+  appendNewline ()Lcom/moonsworth/lunar/lib/adventure/text/Component;
+  appendSpace ()Lcom/moonsworth/lunar/lib/adventure/text/Component;
+  append ([Lcom/moonsworth/lunar/lib/adventure/text/ComponentLike;)Lcom/moonsworth/lunar/lib/adventure/text/Component;
+  append (Ljava/util/List;)Lcom/moonsworth/lunar/lib/adventure/text/Component;
+  applyFallbackStyle (Lcom/moonsworth/lunar/lib/adventure/text/format/Style;)Lcom/moonsworth/lunar/lib/adventure/text/Component;
+  applyFallbackStyle ([Lcom/moonsworth/lunar/lib/adventure/text/format/StyleBuilderApplicable;)Lcom/moonsworth/lunar/lib/adventure/text/Component;
+  style ()Lcom/moonsworth/lunar/lib/adventure/text/format/Style;
+  style (Lcom/moonsworth/lunar/lib/adventure/text/format/Style;)Lcom/moonsworth/lunar/lib/adventure/text/Component;
+  style (Ljava/util/function/Consumer;)Lcom/moonsworth/lunar/lib/adventure/text/Component;
+  style (Ljava/util/function/Consumer;Lcom/moonsworth/lunar/lib/adventure/text/format/Style$Merge$Strategy;)Lcom/moonsworth/lunar/lib/adventure/text/Component;
+  style (Lcom/moonsworth/lunar/lib/adventure/text/format/Style$Builder;)Lcom/moonsworth/lunar/lib/adventure/text/Component;
+  mergeStyle (Lcom/moonsworth/lunar/lib/adventure/text/Component;)Lcom/moonsworth/lunar/lib/adventure/text/Component;
+  mergeStyle (Lcom/moonsworth/lunar/lib/adventure/text/Component;[Lcom/moonsworth/lunar/lib/adventure/text/format/Style$Merge;)Lcom/moonsworth/lunar/lib/adventure/text/Component;
+  mergeStyle (Lcom/moonsworth/lunar/lib/adventure/text/Component;Ljava/util/Set;)Lcom/moonsworth/lunar/lib/adventure/text/Component;
+  font ()Lcom/moonsworth/lunar/lib/adventure/key/Key;
+  font (Lcom/moonsworth/lunar/lib/adventure/key/Key;)Lcom/moonsworth/lunar/lib/adventure/text/Component;
+  color ()Lcom/moonsworth/lunar/lib/adventure/text/format/TextColor;
+  shadowColor ()Lcom/moonsworth/lunar/lib/adventure/text/format/ShadowColor;
+  color (Lcom/moonsworth/lunar/lib/adventure/text/format/TextColor;)Lcom/moonsworth/lunar/lib/adventure/text/Component;
+  colorIfAbsent (Lcom/moonsworth/lunar/lib/adventure/text/format/TextColor;)Lcom/moonsworth/lunar/lib/adventure/text/Component;
+  shadowColor (Lcom/moonsworth/lunar/lib/adventure/util/ARGBLike;)Lcom/moonsworth/lunar/lib/adventure/text/Component;
+  shadowColorIfAbsent (Lcom/moonsworth/lunar/lib/adventure/util/ARGBLike;)Lcom/moonsworth/lunar/lib/adventure/text/Component;
+  hasDecoration (Lcom/moonsworth/lunar/lib/adventure/text/format/TextDecoration;)Z
+  decorate (Lcom/moonsworth/lunar/lib/adventure/text/format/TextDecoration;)Lcom/moonsworth/lunar/lib/adventure/text/Component;
+  decoration (Lcom/moonsworth/lunar/lib/adventure/text/format/TextDecoration;)Lcom/moonsworth/lunar/lib/adventure/text/format/TextDecoration$State;
+  decoration (Lcom/moonsworth/lunar/lib/adventure/text/format/TextDecoration;Z)Lcom/moonsworth/lunar/lib/adventure/text/Component;
+  decoration (Lcom/moonsworth/lunar/lib/adventure/text/format/TextDecoration;Lcom/moonsworth/lunar/lib/adventure/text/format/TextDecoration$State;)Lcom/moonsworth/lunar/lib/adventure/text/Component;
+  decorationIfAbsent (Lcom/moonsworth/lunar/lib/adventure/text/format/TextDecoration;Lcom/moonsworth/lunar/lib/adventure/text/format/TextDecoration$State;)Lcom/moonsworth/lunar/lib/adventure/text/Component;
+  decorations ()Ljava/util/Map;
+  decorations (Ljava/util/Map;)Lcom/moonsworth/lunar/lib/adventure/text/Component;
+  clickEvent ()Lcom/moonsworth/lunar/lib/adventure/text/event/ClickEvent;
+  clickEvent (Lcom/moonsworth/lunar/lib/adventure/text/event/ClickEvent;)Lcom/moonsworth/lunar/lib/adventure/text/Component;
+  hoverEvent ()Lcom/moonsworth/lunar/lib/adventure/text/event/HoverEvent;
+  hoverEvent (Lcom/moonsworth/lunar/lib/adventure/text/event/HoverEventSource;)Lcom/moonsworth/lunar/lib/adventure/text/Component;
+  insertion ()Ljava/lang/String;
+  insertion (Ljava/lang/String;)Lcom/moonsworth/lunar/lib/adventure/text/Component;
+  hasStyling ()Z
+  replaceText (Ljava/util/function/Consumer;)Lcom/moonsworth/lunar/lib/adventure/text/Component;
+  replaceText (Lcom/moonsworth/lunar/lib/adventure/text/TextReplacementConfig;)Lcom/moonsworth/lunar/lib/adventure/text/Component;
+  compact ()Lcom/moonsworth/lunar/lib/adventure/text/Component;
+  compact (Lcom/moonsworth/lunar/lib/adventure/text/format/Style;)Lcom/moonsworth/lunar/lib/adventure/text/Component;
+  iterable (Lcom/moonsworth/lunar/lib/adventure/text/ComponentIteratorType;[Lcom/moonsworth/lunar/lib/adventure/text/ComponentIteratorFlag;)Ljava/lang/Iterable;
+  iterable (Lcom/moonsworth/lunar/lib/adventure/text/ComponentIteratorType;Ljava/util/Set;)Ljava/lang/Iterable;
+  iterator (Lcom/moonsworth/lunar/lib/adventure/text/ComponentIteratorType;[Lcom/moonsworth/lunar/lib/adventure/text/ComponentIteratorFlag;)Ljava/util/Iterator;
+  iterator (Lcom/moonsworth/lunar/lib/adventure/text/ComponentIteratorType;Ljava/util/Set;)Ljava/util/Iterator;
+  spliterator (Lcom/moonsworth/lunar/lib/adventure/text/ComponentIteratorType;[Lcom/moonsworth/lunar/lib/adventure/text/ComponentIteratorFlag;)Ljava/util/Spliterator;
+  spliterator (Lcom/moonsworth/lunar/lib/adventure/text/ComponentIteratorType;Ljava/util/Set;)Ljava/util/Spliterator;
+  replaceText (Ljava/lang/String;Lcom/moonsworth/lunar/lib/adventure/text/ComponentLike;)Lcom/moonsworth/lunar/lib/adventure/text/Component;
+  replaceText (Ljava/util/regex/Pattern;Ljava/util/function/Function;)Lcom/moonsworth/lunar/lib/adventure/text/Component;
+  replaceFirstText (Ljava/lang/String;Lcom/moonsworth/lunar/lib/adventure/text/ComponentLike;)Lcom/moonsworth/lunar/lib/adventure/text/Component;
+  replaceFirstText (Ljava/util/regex/Pattern;Ljava/util/function/Function;)Lcom/moonsworth/lunar/lib/adventure/text/Component;
+  replaceText (Ljava/lang/String;Lcom/moonsworth/lunar/lib/adventure/text/ComponentLike;I)Lcom/moonsworth/lunar/lib/adventure/text/Component;
+  replaceText (Ljava/util/regex/Pattern;Ljava/util/function/Function;I)Lcom/moonsworth/lunar/lib/adventure/text/Component;
+  replaceText (Ljava/lang/String;Lcom/moonsworth/lunar/lib/adventure/text/ComponentLike;Lcom/moonsworth/lunar/lib/adventure/util/IntFunction2;)Lcom/moonsworth/lunar/lib/adventure/text/Component;
+  replaceText (Ljava/util/regex/Pattern;Ljava/util/function/Function;Lcom/moonsworth/lunar/lib/adventure/util/IntFunction2;)Lcom/moonsworth/lunar/lib/adventure/text/Component;
+  componentBuilderApply (Lcom/moonsworth/lunar/lib/adventure/text/ComponentBuilder;)V
+  asComponent ()Lcom/moonsworth/lunar/lib/adventure/text/Component;
+  asHoverEvent (Ljava/util/function/UnaryOperator;)Lcom/moonsworth/lunar/lib/adventure/text/event/HoverEvent;
+  examinableProperties ()Ljava/util/stream/Stream;
+  insertion (Ljava/lang/String;)Lcom/moonsworth/lunar/lib/adventure/text/format/StyleSetter;
+  hoverEvent (Lcom/moonsworth/lunar/lib/adventure/text/event/HoverEventSource;)Lcom/moonsworth/lunar/lib/adventure/text/format/StyleSetter;
+  clickEvent (Lcom/moonsworth/lunar/lib/adventure/text/event/ClickEvent;)Lcom/moonsworth/lunar/lib/adventure/text/format/StyleSetter;
+  decorations (Ljava/util/Map;)Lcom/moonsworth/lunar/lib/adventure/text/format/StyleSetter;
+  decorationIfAbsent (Lcom/moonsworth/lunar/lib/adventure/text/format/TextDecoration;Lcom/moonsworth/lunar/lib/adventure/text/format/TextDecoration$State;)Lcom/moonsworth/lunar/lib/adventure/text/format/StyleSetter;
+  decoration (Lcom/moonsworth/lunar/lib/adventure/text/format/TextDecoration;Lcom/moonsworth/lunar/lib/adventure/text/format/TextDecoration$State;)Lcom/moonsworth/lunar/lib/adventure/text/format/StyleSetter;
+  decoration (Lcom/moonsworth/lunar/lib/adventure/text/format/TextDecoration;Z)Lcom/moonsworth/lunar/lib/adventure/text/format/StyleSetter;
+  decorate (Lcom/moonsworth/lunar/lib/adventure/text/format/TextDecoration;)Lcom/moonsworth/lunar/lib/adventure/text/format/StyleSetter;
+  shadowColorIfAbsent (Lcom/moonsworth/lunar/lib/adventure/util/ARGBLike;)Lcom/moonsworth/lunar/lib/adventure/text/format/StyleSetter;
+  shadowColor (Lcom/moonsworth/lunar/lib/adventure/util/ARGBLike;)Lcom/moonsworth/lunar/lib/adventure/text/format/StyleSetter;
+  colorIfAbsent (Lcom/moonsworth/lunar/lib/adventure/text/format/TextColor;)Lcom/moonsworth/lunar/lib/adventure/text/format/StyleSetter;
+  color (Lcom/moonsworth/lunar/lib/adventure/text/format/TextColor;)Lcom/moonsworth/lunar/lib/adventure/text/format/StyleSetter;
+  font (Lcom/moonsworth/lunar/lib/adventure/key/Key;)Lcom/moonsworth/lunar/lib/adventure/text/format/StyleSetter;
+  lambda$replaceText$13 (Ljava/util/regex/Pattern;Ljava/util/function/Function;Lcom/moonsworth/lunar/lib/adventure/util/IntFunction2;Lcom/moonsworth/lunar/lib/adventure/text/TextReplacementConfig$Builder;)V
+  lambda$replaceText$12 (Ljava/lang/String;Lcom/moonsworth/lunar/lib/adventure/text/ComponentLike;Lcom/moonsworth/lunar/lib/adventure/util/IntFunction2;Lcom/moonsworth/lunar/lib/adventure/text/TextReplacementConfig$Builder;)V
+  lambda$replaceText$11 (Ljava/util/regex/Pattern;ILjava/util/function/Function;Lcom/moonsworth/lunar/lib/adventure/text/TextReplacementConfig$Builder;)V
+  lambda$replaceText$10 (Ljava/lang/String;ILcom/moonsworth/lunar/lib/adventure/text/ComponentLike;Lcom/moonsworth/lunar/lib/adventure/text/TextReplacementConfig$Builder;)V
+  lambda$replaceFirstText$9 (Ljava/util/regex/Pattern;Ljava/util/function/Function;Lcom/moonsworth/lunar/lib/adventure/text/TextReplacementConfig$Builder;)V
+  lambda$replaceFirstText$8 (Ljava/lang/String;Lcom/moonsworth/lunar/lib/adventure/text/ComponentLike;Lcom/moonsworth/lunar/lib/adventure/text/TextReplacementConfig$Builder;)V
+  lambda$replaceText$7 (Ljava/util/regex/Pattern;Ljava/util/function/Function;Lcom/moonsworth/lunar/lib/adventure/text/TextReplacementConfig$Builder;)V
+  lambda$replaceText$6 (Ljava/lang/String;Lcom/moonsworth/lunar/lib/adventure/text/ComponentLike;Lcom/moonsworth/lunar/lib/adventure/text/TextReplacementConfig$Builder;)V
+  lambda$iterable$5 (Lcom/moonsworth/lunar/lib/adventure/text/ComponentIteratorType;Ljava/util/Set;)Ljava/util/Spliterator;
+  lambda$iterable$4 (Lcom/moonsworth/lunar/lib/adventure/text/ComponentIteratorType;Ljava/util/Set;)Ljava/util/Iterator;
+  lambda$toComponent$3 (Lcom/moonsworth/lunar/lib/adventure/text/Component;Lcom/moonsworth/lunar/lib/adventure/text/TextComponent$Builder;Lcom/moonsworth/lunar/lib/adventure/text/TextComponent$Builder;)Lcom/moonsworth/lunar/lib/adventure/text/TextComponent$Builder;
+  lambda$toComponent$2 (Lcom/moonsworth/lunar/lib/adventure/text/Component;Lcom/moonsworth/lunar/lib/adventure/text/TextComponent$Builder;Lcom/moonsworth/lunar/lib/adventure/text/Component;)V
+  lambda$static$1 (Lcom/moonsworth/lunar/lib/adventure/text/Component;)Z
+  lambda$static$0 (Lcom/moonsworth/lunar/lib/adventure/text/Component;Lcom/moonsworth/lunar/lib/adventure/text/Component;)Z
+  <clinit> ()V
+fields (3):
+  EQUALS Ljava/util/function/BiPredicate;
+  EQUALS_IDENTITY Ljava/util/function/BiPredicate;
+  IS_NOT_EMPTY Ljava/util/function/Predicate;
+string_constants (19):
+  
+   and 
+  Component cycle detected between 
+  Provided replacement was a custom TextReplacementConfig implementation, which is not supported.
+  args
+  children
+  component
+  configurer
+  context type
+  flags
+  key
+  keybind
+  like
+  renderer
+  replacement
+  state
+  style
+  translatable
+  type
+class_refs (98):
+  [Lcom/moonsworth/lunar/lib/adventure/text/ComponentIteratorFlag;
+  [Lcom/moonsworth/lunar/lib/adventure/text/ComponentLike;
+  com/moonsworth/lunar/lib/adventure/builder/AbstractBuilder
+  com/moonsworth/lunar/lib/adventure/text/BlockNBTComponent
+  com/moonsworth/lunar/lib/adventure/text/BlockNBTComponent$Builder
+  com/moonsworth/lunar/lib/adventure/text/BlockNBTComponent$Pos
+  com/moonsworth/lunar/lib/adventure/text/BlockNBTComponentImpl
+  com/moonsworth/lunar/lib/adventure/text/BlockNBTComponentImpl$BuilderImpl
+  com/moonsworth/lunar/lib/adventure/text/Component
+  com/moonsworth/lunar/lib/adventure/text/ComponentBuilder
+  com/moonsworth/lunar/lib/adventure/text/ComponentBuilderApplicable
+  com/moonsworth/lunar/lib/adventure/text/ComponentCompaction
+  com/moonsworth/lunar/lib/adventure/text/ComponentIterator
+  com/moonsworth/lunar/lib/adventure/text/ComponentIteratorFlag
+  com/moonsworth/lunar/lib/adventure/text/ComponentIteratorType
+  com/moonsworth/lunar/lib/adventure/text/ComponentLike
+  com/moonsworth/lunar/lib/adventure/text/EntityNBTComponent
+  com/moonsworth/lunar/lib/adventure/text/EntityNBTComponent$Builder
+  com/moonsworth/lunar/lib/adventure/text/EntityNBTComponentImpl
+  com/moonsworth/lunar/lib/adventure/text/EntityNBTComponentImpl$BuilderImpl
+  com/moonsworth/lunar/lib/adventure/text/JoinConfiguration
+  com/moonsworth/lunar/lib/adventure/text/JoinConfiguration$Builder
+  com/moonsworth/lunar/lib/adventure/text/JoinConfigurationImpl
+  com/moonsworth/lunar/lib/adventure/text/KeybindComponent
+  com/moonsworth/lunar/lib/adventure/text/KeybindComponent$Builder
+  com/moonsworth/lunar/lib/adventure/text/KeybindComponent$KeybindLike
+  com/moonsworth/lunar/lib/adventure/text/KeybindComponentImpl
+  com/moonsworth/lunar/lib/adventure/text/KeybindComponentImpl$BuilderImpl
+  com/moonsworth/lunar/lib/adventure/text/ObjectComponent
+  com/moonsworth/lunar/lib/adventure/text/ObjectComponent$Builder
+  com/moonsworth/lunar/lib/adventure/text/ObjectComponentImpl
+  com/moonsworth/lunar/lib/adventure/text/ObjectComponentImpl$BuilderImpl
+  com/moonsworth/lunar/lib/adventure/text/ScoreComponent
+  com/moonsworth/lunar/lib/adventure/text/ScoreComponent$Builder
+  com/moonsworth/lunar/lib/adventure/text/ScoreComponentImpl
+  com/moonsworth/lunar/lib/adventure/text/ScoreComponentImpl$BuilderImpl
+  com/moonsworth/lunar/lib/adventure/text/SelectorComponent
+  com/moonsworth/lunar/lib/adventure/text/SelectorComponent$Builder
+  com/moonsworth/lunar/lib/adventure/text/SelectorComponentImpl
+  com/moonsworth/lunar/lib/adventure/text/SelectorComponentImpl$BuilderImpl
+  com/moonsworth/lunar/lib/adventure/text/StorageNBTComponent
+  com/moonsworth/lunar/lib/adventure/text/StorageNBTComponent$Builder
+  com/moonsworth/lunar/lib/adventure/text/StorageNBTComponentImpl
+  com/moonsworth/lunar/lib/adventure/text/StorageNBTComponentImpl$BuilderImpl
+  com/moonsworth/lunar/lib/adventure/text/TextComponent
+  com/moonsworth/lunar/lib/adventure/text/TextComponent$Builder
+  com/moonsworth/lunar/lib/adventure/text/TextComponentImpl
+  com/moonsworth/lunar/lib/adventure/text/TextComponentImpl$BuilderImpl
+  com/moonsworth/lunar/lib/adventure/text/TextReplacementConfig
+  com/moonsworth/lunar/lib/adventure/text/TextReplacementConfig$Builder
+  com/moonsworth/lunar/lib/adventure/text/TextReplacementConfigImpl
+  com/moonsworth/lunar/lib/adventure/text/TextReplacementRenderer
+  com/moonsworth/lunar/lib/adventure/text/TextReplacementRenderer$State
+  com/moonsworth/lunar/lib/adventure/text/TranslatableComponent
+  com/moonsworth/lunar/lib/adventure/text/TranslatableComponent$Builder
+  com/moonsworth/lunar/lib/adventure/text/TranslatableComponentImpl
+  com/moonsworth/lunar/lib/adventure/text/TranslatableComponentImpl$BuilderImpl
+  com/moonsworth/lunar/lib/adventure/text/VirtualComponentImpl
+  com/moonsworth/lunar/lib/adventure/text/event/HoverEvent
+  com/moonsworth/lunar/lib/adventure/text/event/HoverEvent$ShowEntity
+  com/moonsworth/lunar/lib/adventure/text/event/HoverEventSource
+  com/moonsworth/lunar/lib/adventure/text/format/Style
+  com/moonsworth/lunar/lib/adventure/text/format/Style$Builder
+  com/moonsworth/lunar/lib/adventure/text/format/Style$Merge
+  com/moonsworth/lunar/lib/adventure/text/format/Style$Merge$Strategy
+  com/moonsworth/lunar/lib/adventure/text/format/StyleGetter
+  com/moonsworth/lunar/lib/adventure/text/format/StyleSetter
+  com/moonsworth/lunar/lib/adventure/text/format/TextDecoration
+  com/moonsworth/lunar/lib/adventure/text/format/TextDecoration$State
+  com/moonsworth/lunar/lib/adventure/translation/Translatable
+  com/moonsworth/lunar/lib/adventure/util/ForwardingIterator
+  com/moonsworth/lunar/lib/adventure/util/MonkeyBars
+  java/lang/IllegalArgumentException
+  java/lang/IllegalStateException
+  java/lang/Object
+  java/lang/String
+  java/lang/StringBuilder
+  java/lang/invoke/LambdaMetafactory
+  java/lang/invoke/MethodHandles
+  java/lang/invoke/MethodHandles$Lookup
+  java/util/ArrayList
+  java/util/Arrays
+  java/util/Collections
+  java/util/Iterator
+  java/util/List
+  java/util/Objects
+  java/util/Set
+  java/util/Spliterators
+  java/util/function/BiPredicate
+  java/util/function/UnaryOperator
+  java/util/stream/Collector
+  java/util/stream/Collector$Characteristics
+  java/util/stream/Stream
+  net/kyori/examination/Examinable
+  net/kyori/examination/ExaminableProperty
+  org/jetbrains/annotations/ApiStatus
+  org/jetbrains/annotations/ApiStatus$NonExtendable
+  org/jetbrains/annotations/ApiStatus$ScheduledForRemoval
+member_names_referenced (214):
+  <init>
+  EMPTY
+  EQUALS
+  EQUALS_IDENTITY
+  IF_ABSENT_ON_TARGET
+  INSTANCE
+  IS_NOT_EMPTY
+  NEWLINE
+  NOT_SET
+  SPACE
+  accept
+  addAll
+  addOne
+  all
+  append
+  apply
+  applyFallbackStyle
+  asComponent
+  asKeybind
+  asList
+  blockNBT
+  build
+  builder
+  children
+  clickEvent
+  color
+  colorIfAbsent
+  compact
+  condition
+  configureAndBuild
+  contains
+  create
+  createState
+  createVirtual
+  decorate
+  decoration
+  decorationIfAbsent
+  decorations
+  edit
+  empty
+  emptyList
+  emptySet
+  entityNBT
+  enumSet
+  equals
+  font
+  get
+  hasDecoration
+  hasNext
+  hoverEvent
+  insertion
+  isEmpty
+  iterable
+  iterator
+  join
+  keybind
+  lambda$iterable$4
+  lambda$iterable$5
+  lambda$replaceFirstText$8
+  lambda$replaceFirstText$9
+  lambda$replaceText$10
+  lambda$replaceText$11
+  lambda$replaceText$12
+  lambda$replaceText$13
+  lambda$replaceText$6
+  lambda$replaceText$7
+  lambda$static$0
+  lambda$static$1
+  lambda$toComponent$2
+  lambda$toComponent$3
+  match
+  matchLiteral
+  merge
+  mergeStyle
+  merges
+  metafactory
+  name
+  nbtPath
+  newline
+  next
+  object
+  of
+  once
+  render
+  replaceText
+  replacement
+  requireNonNull
+  score
+  selector
+  separator
+  shadowColor
+  shadowColorIfAbsent
+  showText
+  size
+  space
+  spliterator
+  spliteratorUnknownSize
+  storageNBT
+  style
+  test
+  text
+  times
+  toComponent
+  toString
+  translatable
+  translationKey
+  value
+  valueOf

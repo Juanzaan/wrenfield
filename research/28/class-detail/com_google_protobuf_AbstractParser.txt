@@ -1,0 +1,102 @@
+class: com.google.protobuf.AbstractParser
+interface: false
+super: java.lang.Object
+super_chain: java.lang.Object
+interfaces: com.google.protobuf.Parser
+transitive_subclasses: 906
+subclasses: com.google.protobuf.Any$1, com.google.protobuf.Api$1, com.google.protobuf.BoolValue$1, com.google.protobuf.BytesValue$1, com.google.protobuf.DescriptorProtos$DescriptorProto$1, com.google.protobuf.DescriptorProtos$DescriptorProto$ExtensionRange$1, com.google.protobuf.DescriptorProtos$DescriptorProto$ReservedRange$1, com.google.protobuf.DescriptorProtos$EnumDescriptorProto$1, com.google.protobuf.DescriptorProtos$EnumDescriptorProto$EnumReservedRange$1, com.google.protobuf.DescriptorProtos$EnumOptions$1, com.google.protobuf.DescriptorProtos$EnumValueDescriptorProto$1, com.google.protobuf.DescriptorProtos$EnumValueOptions$1, com.google.protobuf.DescriptorProtos$ExtensionRangeOptions$1, com.google.protobuf.DescriptorProtos$ExtensionRangeOptions$Declaration$1, com.google.protobuf.DescriptorProtos$FeatureSet$1, com.google.protobuf.DescriptorProtos$FeatureSet$ProtoLimitsFeature$1, com.google.protobuf.DescriptorProtos$FeatureSet$VisibilityFeature$1, com.google.protobuf.DescriptorProtos$FeatureSetDefaults$1, com.google.protobuf.DescriptorProtos$FeatureSetDefaults$FeatureSetEditionDefault$1, com.google.protobuf.DescriptorProtos$FieldDescriptorProto$1, com.google.protobuf.DescriptorProtos$FieldOptions$2, com.google.protobuf.DescriptorProtos$FieldOptions$EditionDefault$1, com.google.protobuf.DescriptorProtos$FieldOptions$FeatureSupport$1, com.google.protobuf.DescriptorProtos$FileDescriptorProto$1, com.google.protobuf.DescriptorProtos$FileDescriptorSet$1, com.google.protobuf.DescriptorProtos$FileOptions$1, com.google.protobuf.DescriptorProtos$GeneratedCodeInfo$1, com.google.protobuf.DescriptorProtos$GeneratedCodeInfo$Annotation$1, com.google.protobuf.DescriptorProtos$MessageOptions$1, com.google.protobuf.DescriptorProtos$MethodDescriptorProto$1, com.google.protobuf.DescriptorProtos$MethodOptions$1, com.google.protobuf.DescriptorProtos$OneofDescriptorProto$1, com.google.protobuf.DescriptorProtos$OneofOptions$1, com.google.protobuf.DescriptorProtos$ServiceDescriptorProto$1, com.google.protobuf.DescriptorProtos$ServiceOptions$1, com.google.protobuf.DescriptorProtos$SourceCodeInfo$1, com.google.protobuf.DescriptorProtos$SourceCodeInfo$Location$1, com.google.protobuf.DescriptorProtos$UninterpretedOption$1, com.google.protobuf.DescriptorProtos$UninterpretedOption$NamePart$1, com.google.protobuf.DiscardUnknownFieldsParser$1, com.google.protobuf.DoubleValue$1, com.google.protobuf.Duration$1, com.google.protobuf.DynamicMessage$1, com.google.protobuf.Empty$1, com.google.protobuf.Enum$1, com.google.protobuf.EnumValue$1, com.google.protobuf.Field$1, com.google.protobuf.FieldMask$1, com.google.protobuf.FloatValue$1, com.google.protobuf.GeneratedMessageLite$DefaultInstanceBasedParser, com.google.protobuf.Int32Value$1, com.google.protobuf.Int64Value$1, com.google.protobuf.JavaFeaturesProto$JavaFeatures$1, com.google.protobuf.JavaFeaturesProto$JavaFeatures$NestInFileClassFeature$1, com.google.protobuf.ListValue$1, com.google.protobuf.MapEntry$Metadata$1, com.google.protobuf.Method$1, com.google.protobuf.Mixin$1, com.google.protobuf.Option$1, com.google.protobuf.SourceContext$1, com.google.protobuf.StringValue$1, com.google.protobuf.Struct$1, com.google.protobuf.Timestamp$1, com.google.protobuf.Type$1, com.google.protobuf.UInt32Value$1, com.google.protobuf.UInt64Value$1, com.google.protobuf.UnknownFieldSet$Parser, com.google.protobuf.Value$1, com.google.protobuf.compiler.PluginProtos$CodeGeneratorRequest$1, com.google.protobuf.compiler.PluginProtos$CodeGeneratorResponse$1, com.google.protobuf.compiler.PluginProtos$CodeGeneratorResponse$File$1, com.google.protobuf.compiler.PluginProtos$Version$1, com.lunarclient.apollo.beam.v1.DisplayBeaconBeamMessage$1, com.lunarclient.apollo.beam.v1.RemoveBeaconBeamMessage$1, com.lunarclient.apollo.beam.v1.ResetBeaconBeamsMessage$1, com.lunarclient.apollo.border.v1.DisplayBorderMessage$1, com.lunarclient.apollo.border.v1.RemoveBorderMessage$1, com.lunarclient.apollo.border.v1.ResetBordersMessage$1, com.lunarclient.apollo.button.v1.Button$1, com.lunarclient.apollo.button.v1.ButtonContent$1, com.lunarclient.apollo.button.v1.ButtonContentPart$1, com.lunarclient.apollo.button.v1.ButtonSize$1, com.lunarclient.apollo.button.v1.ButtonTooltip$1, com.lunarclient.apollo.button.v1.ButtonUpdate$1, com.lunarclient.apollo.button.v1.SelectChatTabAction$1, com.lunarclient.apollo.chat.v1.ChatButton$1, com.lunarclient.apollo.chat.v1.ChatPopup$1, com.lunarclient.apollo.chat.v1.ChatPopupOption$1, com.lunarclient.apollo.chat.v1.ChatPopupResponseMessage$1, com.lunarclient.apollo.chat.v1.ChatTab$1, com.lunarclient.apollo.chat.v1.DisplayChatButtonsMessage$1, com.lunarclient.apollo.chat.v1.DisplayChatPopupMessage$1, com.lunarclient.apollo.chat.v1.DisplayChatTabsMessage$1, com.lunarclient.apollo.chat.v1.DisplayLiveChatMessageMessage$1, com.lunarclient.apollo.chat.v1.RemoveChatButtonMessage$1, com.lunarclient.apollo.chat.v1.RemoveChatPopupMessage$1, com.lunarclient.apollo.chat.v1.RemoveChatTabMessage$1, com.lunarclient.apollo.chat.v1.RemoveLiveChatMessageMessage$1, com.lunarclient.apollo.chat.v1.ResetChatButtonsMessage$1, com.lunarclient.apollo.chat.v1.ResetChatPopupsMessage$1, com.lunarclient.apollo.chat.v1.ResetChatTabsMessage$1, com.lunarclient.apollo.chat.v1.UpdateChatButtonMessage$1, com.lunarclient.apollo.chat.v1.UpdateChatTabMessage$1, com.lunarclient.apollo.coloredfire.v1.OverrideColoredFireMessage$1, com.lunarclient.apollo.coloredfire.v1.ResetColoredFireMessage$1, com.lunarclient.apollo.coloredfire.v1.ResetColoredFiresMessage$1, com.lunarclient.apollo.common.v1.AdvancedResourceLocationIcon$1, com.lunarclient.apollo.common.v1.BlockLocation$1, com.lunarclient.apollo.common.v1.Color$1, com.lunarclient.apollo.common.v1.Component$2, com.lunarclient.apollo.common.v1.Cuboid2D$1, com.lunarclient.apollo.common.v1.Cuboid3D$1, com.lunarclient.apollo.common.v1.CustomModelData$1, com.lunarclient.apollo.common.v1.EntityId$1, com.lunarclient.apollo.common.v1.Icon$1, com.lunarclient.apollo.common.v1.ItemStackIcon$1, com.lunarclient.apollo.common.v1.Location$1, com.lunarclient.apollo.common.v1.LunarClientVersion$1, com.lunarclient.apollo.common.v1.MinecraftVersion$1, com.lunarclient.apollo.common.v1.PlayerLocation$1
+distinct_referrers: 906
+referrers: com.google.protobuf.Any$1, com.google.protobuf.Api$1, com.google.protobuf.BoolValue$1, com.google.protobuf.BytesValue$1, com.google.protobuf.DescriptorProtos$DescriptorProto$1, com.google.protobuf.DescriptorProtos$DescriptorProto$ExtensionRange$1, com.google.protobuf.DescriptorProtos$DescriptorProto$ReservedRange$1, com.google.protobuf.DescriptorProtos$EnumDescriptorProto$1, com.google.protobuf.DescriptorProtos$EnumDescriptorProto$EnumReservedRange$1, com.google.protobuf.DescriptorProtos$EnumOptions$1, com.google.protobuf.DescriptorProtos$EnumValueDescriptorProto$1, com.google.protobuf.DescriptorProtos$EnumValueOptions$1, com.google.protobuf.DescriptorProtos$ExtensionRangeOptions$1, com.google.protobuf.DescriptorProtos$ExtensionRangeOptions$Declaration$1, com.google.protobuf.DescriptorProtos$FeatureSet$1, com.google.protobuf.DescriptorProtos$FeatureSet$ProtoLimitsFeature$1, com.google.protobuf.DescriptorProtos$FeatureSet$VisibilityFeature$1, com.google.protobuf.DescriptorProtos$FeatureSetDefaults$1, com.google.protobuf.DescriptorProtos$FeatureSetDefaults$FeatureSetEditionDefault$1, com.google.protobuf.DescriptorProtos$FieldDescriptorProto$1, com.google.protobuf.DescriptorProtos$FieldOptions$2, com.google.protobuf.DescriptorProtos$FieldOptions$EditionDefault$1, com.google.protobuf.DescriptorProtos$FieldOptions$FeatureSupport$1, com.google.protobuf.DescriptorProtos$FileDescriptorProto$1, com.google.protobuf.DescriptorProtos$FileDescriptorSet$1, com.google.protobuf.DescriptorProtos$FileOptions$1, com.google.protobuf.DescriptorProtos$GeneratedCodeInfo$1, com.google.protobuf.DescriptorProtos$GeneratedCodeInfo$Annotation$1, com.google.protobuf.DescriptorProtos$MessageOptions$1, com.google.protobuf.DescriptorProtos$MethodDescriptorProto$1, com.google.protobuf.DescriptorProtos$MethodOptions$1, com.google.protobuf.DescriptorProtos$OneofDescriptorProto$1, com.google.protobuf.DescriptorProtos$OneofOptions$1, com.google.protobuf.DescriptorProtos$ServiceDescriptorProto$1, com.google.protobuf.DescriptorProtos$ServiceOptions$1, com.google.protobuf.DescriptorProtos$SourceCodeInfo$1, com.google.protobuf.DescriptorProtos$SourceCodeInfo$Location$1, com.google.protobuf.DescriptorProtos$UninterpretedOption$1, com.google.protobuf.DescriptorProtos$UninterpretedOption$NamePart$1, com.google.protobuf.DiscardUnknownFieldsParser$1, com.google.protobuf.DoubleValue$1, com.google.protobuf.Duration$1, com.google.protobuf.DynamicMessage$1, com.google.protobuf.Empty$1, com.google.protobuf.Enum$1, com.google.protobuf.EnumValue$1, com.google.protobuf.Field$1, com.google.protobuf.FieldMask$1, com.google.protobuf.FloatValue$1, com.google.protobuf.GeneratedMessageLite$DefaultInstanceBasedParser, com.google.protobuf.Int32Value$1, com.google.protobuf.Int64Value$1, com.google.protobuf.JavaFeaturesProto$JavaFeatures$1, com.google.protobuf.JavaFeaturesProto$JavaFeatures$NestInFileClassFeature$1, com.google.protobuf.ListValue$1, com.google.protobuf.MapEntry$Metadata$1, com.google.protobuf.Method$1, com.google.protobuf.Mixin$1, com.google.protobuf.Option$1, com.google.protobuf.SourceContext$1, com.google.protobuf.StringValue$1, com.google.protobuf.Struct$1, com.google.protobuf.Timestamp$1, com.google.protobuf.Type$1, com.google.protobuf.UInt32Value$1, com.google.protobuf.UInt64Value$1, com.google.protobuf.UnknownFieldSet$Parser, com.google.protobuf.Value$1, com.google.protobuf.compiler.PluginProtos$CodeGeneratorRequest$1, com.google.protobuf.compiler.PluginProtos$CodeGeneratorResponse$1, com.google.protobuf.compiler.PluginProtos$CodeGeneratorResponse$File$1, com.google.protobuf.compiler.PluginProtos$Version$1, com.lunarclient.apollo.beam.v1.DisplayBeaconBeamMessage$1, com.lunarclient.apollo.beam.v1.RemoveBeaconBeamMessage$1, com.lunarclient.apollo.beam.v1.ResetBeaconBeamsMessage$1, com.lunarclient.apollo.border.v1.DisplayBorderMessage$1, com.lunarclient.apollo.border.v1.RemoveBorderMessage$1, com.lunarclient.apollo.border.v1.ResetBordersMessage$1, com.lunarclient.apollo.button.v1.Button$1, com.lunarclient.apollo.button.v1.ButtonContent$1
+methods (54):
+  <init> ()V
+  newUninitializedMessageException (Lcom/google/protobuf/MessageLite;)Lcom/google/protobuf/UninitializedMessageException;
+  checkMessageInitialized (Lcom/google/protobuf/MessageLite;)Lcom/google/protobuf/MessageLite;
+  parsePartialFrom (Lcom/google/protobuf/CodedInputStream;)Lcom/google/protobuf/MessageLite;
+  parseFrom (Lcom/google/protobuf/CodedInputStream;Lcom/google/protobuf/ExtensionRegistryLite;)Lcom/google/protobuf/MessageLite;
+  parseFrom (Lcom/google/protobuf/CodedInputStream;)Lcom/google/protobuf/MessageLite;
+  parsePartialFrom (Lcom/google/protobuf/ByteString;Lcom/google/protobuf/ExtensionRegistryLite;)Lcom/google/protobuf/MessageLite;
+  parsePartialFrom (Lcom/google/protobuf/ByteString;)Lcom/google/protobuf/MessageLite;
+  parseFrom (Lcom/google/protobuf/ByteString;Lcom/google/protobuf/ExtensionRegistryLite;)Lcom/google/protobuf/MessageLite;
+  parseFrom (Lcom/google/protobuf/ByteString;)Lcom/google/protobuf/MessageLite;
+  parseFrom (Ljava/nio/ByteBuffer;Lcom/google/protobuf/ExtensionRegistryLite;)Lcom/google/protobuf/MessageLite;
+  parseFrom (Ljava/nio/ByteBuffer;)Lcom/google/protobuf/MessageLite;
+  parsePartialFrom ([BIILcom/google/protobuf/ExtensionRegistryLite;)Lcom/google/protobuf/MessageLite;
+  parsePartialFrom ([BII)Lcom/google/protobuf/MessageLite;
+  parsePartialFrom ([BLcom/google/protobuf/ExtensionRegistryLite;)Lcom/google/protobuf/MessageLite;
+  parsePartialFrom ([B)Lcom/google/protobuf/MessageLite;
+  parseFrom ([BIILcom/google/protobuf/ExtensionRegistryLite;)Lcom/google/protobuf/MessageLite;
+  parseFrom ([BII)Lcom/google/protobuf/MessageLite;
+  parseFrom ([BLcom/google/protobuf/ExtensionRegistryLite;)Lcom/google/protobuf/MessageLite;
+  parseFrom ([B)Lcom/google/protobuf/MessageLite;
+  parsePartialFrom (Ljava/io/InputStream;Lcom/google/protobuf/ExtensionRegistryLite;)Lcom/google/protobuf/MessageLite;
+  parsePartialFrom (Ljava/io/InputStream;)Lcom/google/protobuf/MessageLite;
+  parseFrom (Ljava/io/InputStream;Lcom/google/protobuf/ExtensionRegistryLite;)Lcom/google/protobuf/MessageLite;
+  parseFrom (Ljava/io/InputStream;)Lcom/google/protobuf/MessageLite;
+  parsePartialDelimitedFrom (Ljava/io/InputStream;Lcom/google/protobuf/ExtensionRegistryLite;)Lcom/google/protobuf/MessageLite;
+  parsePartialDelimitedFrom (Ljava/io/InputStream;)Lcom/google/protobuf/MessageLite;
+  parseDelimitedFrom (Ljava/io/InputStream;Lcom/google/protobuf/ExtensionRegistryLite;)Lcom/google/protobuf/MessageLite;
+  parseDelimitedFrom (Ljava/io/InputStream;)Lcom/google/protobuf/MessageLite;
+  parsePartialDelimitedFrom (Ljava/io/InputStream;Lcom/google/protobuf/ExtensionRegistryLite;)Ljava/lang/Object;
+  parsePartialDelimitedFrom (Ljava/io/InputStream;)Ljava/lang/Object;
+  parseDelimitedFrom (Ljava/io/InputStream;Lcom/google/protobuf/ExtensionRegistryLite;)Ljava/lang/Object;
+  parseDelimitedFrom (Ljava/io/InputStream;)Ljava/lang/Object;
+  parsePartialFrom (Ljava/io/InputStream;Lcom/google/protobuf/ExtensionRegistryLite;)Ljava/lang/Object;
+  parsePartialFrom (Ljava/io/InputStream;)Ljava/lang/Object;
+  parseFrom (Ljava/io/InputStream;Lcom/google/protobuf/ExtensionRegistryLite;)Ljava/lang/Object;
+  parseFrom (Ljava/io/InputStream;)Ljava/lang/Object;
+  parsePartialFrom ([BLcom/google/protobuf/ExtensionRegistryLite;)Ljava/lang/Object;
+  parsePartialFrom ([B)Ljava/lang/Object;
+  parsePartialFrom ([BIILcom/google/protobuf/ExtensionRegistryLite;)Ljava/lang/Object;
+  parsePartialFrom ([BII)Ljava/lang/Object;
+  parseFrom ([BLcom/google/protobuf/ExtensionRegistryLite;)Ljava/lang/Object;
+  parseFrom ([B)Ljava/lang/Object;
+  parseFrom ([BIILcom/google/protobuf/ExtensionRegistryLite;)Ljava/lang/Object;
+  parseFrom ([BII)Ljava/lang/Object;
+  parsePartialFrom (Lcom/google/protobuf/ByteString;Lcom/google/protobuf/ExtensionRegistryLite;)Ljava/lang/Object;
+  parsePartialFrom (Lcom/google/protobuf/ByteString;)Ljava/lang/Object;
+  parseFrom (Lcom/google/protobuf/ByteString;Lcom/google/protobuf/ExtensionRegistryLite;)Ljava/lang/Object;
+  parseFrom (Lcom/google/protobuf/ByteString;)Ljava/lang/Object;
+  parseFrom (Ljava/nio/ByteBuffer;Lcom/google/protobuf/ExtensionRegistryLite;)Ljava/lang/Object;
+  parseFrom (Ljava/nio/ByteBuffer;)Ljava/lang/Object;
+  parsePartialFrom (Lcom/google/protobuf/CodedInputStream;)Ljava/lang/Object;
+  parseFrom (Lcom/google/protobuf/CodedInputStream;Lcom/google/protobuf/ExtensionRegistryLite;)Ljava/lang/Object;
+  parseFrom (Lcom/google/protobuf/CodedInputStream;)Ljava/lang/Object;
+  <clinit> ()V
+fields (1):
+  EMPTY_REGISTRY Lcom/google/protobuf/ExtensionRegistryLite;
+string_constants (0):
+class_refs (16):
+  [B
+  com/google/protobuf/AbstractMessageLite
+  com/google/protobuf/AbstractMessageLite$Builder
+  com/google/protobuf/AbstractMessageLite$Builder$LimitedInputStream
+  com/google/protobuf/AbstractParser
+  com/google/protobuf/ByteString
+  com/google/protobuf/CodedInputStream
+  com/google/protobuf/ExtensionRegistryLite
+  com/google/protobuf/InvalidProtocolBufferException
+  com/google/protobuf/MessageLite
+  com/google/protobuf/Parser
+  com/google/protobuf/UninitializedMessageException
+  java/io/IOException
+  java/io/InputStream
+  java/lang/Object
+  java/nio/ByteBuffer
+member_names_referenced (45):
+  <init>
+  EMPTY_REGISTRY
+  asInvalidProtocolBufferException
+  checkLastTagWas
+  checkMessageInitialized
+  getEmptyRegistry
+  isInitialized
+  newCodedInput
+  newInstance
+  newUninitializedMessageException
+  parseDelimitedFrom
+  parseFrom
+  parsePartialDelimitedFrom
+  parsePartialFrom
+  read
+  readRawVarint32
+  setUnfinishedMessage

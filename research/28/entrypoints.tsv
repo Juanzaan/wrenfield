@@ -1,0 +1,8 @@
+notch	mcp	srg_maps_to	class_present	transitive_subclasses	subclasses	name_matches
+ave	Minecraft	net/minecraft/client/Minecraft	false	0		com.lunarclient.apollo.client.version.MinecraftVersion,com.lunarclient.apollo.common.v1.MinecraftVersion,com.lunarclient.apollo.common.v1.MinecraftVersion$1,com.lunarclient.apollo.common.v1.MinecraftVersion$Builder,com.lunarclient.apollo.common.v1.MinecraftVersionOrBuilder,com.lunarclient.common.v1.InboundMinecraftRealms,com.lunarclient.common.v1.InboundMinecraftRealms$1,com.lunarclient.common.v1.InboundMinecraftRealms$Builder,com.lunarclient.common.v1.InboundMinecraftRealmsOrBuilder,com.lunarclient.common.v1.MinecraftRealms$1
+axu	GuiScreen	net/minecraft/client/gui/GuiScreen	false	0		
+bfk	EntityRenderer	net/minecraft/client/renderer/EntityRenderer	false	0		
+bop	RenderPlayer		false	0		
+bhm	ModelBiped		false	0		
+bcy	NetHandlerPlayClient	net/minecraft/client/network/NetHandlerPlayClient	false	0		
+avt	GuiIngame	net/minecraft/client/gui/GuiNewChat	false	0		

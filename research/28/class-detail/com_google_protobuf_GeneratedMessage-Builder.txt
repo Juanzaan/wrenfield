@@ -1,0 +1,192 @@
+class: com.google.protobuf.GeneratedMessage$Builder
+interface: false
+super: com.google.protobuf.AbstractMessage$Builder
+super_chain: com.google.protobuf.AbstractMessage$Builder -> com.google.protobuf.AbstractMessageLite$Builder -> java.lang.Object
+interfaces: 
+transitive_subclasses: 904
+subclasses: com.google.protobuf.Any$Builder, com.google.protobuf.Api$Builder, com.google.protobuf.BoolValue$Builder, com.google.protobuf.BytesValue$Builder, com.google.protobuf.DescriptorProtos$DescriptorProto$Builder, com.google.protobuf.DescriptorProtos$DescriptorProto$ExtensionRange$Builder, com.google.protobuf.DescriptorProtos$DescriptorProto$ReservedRange$Builder, com.google.protobuf.DescriptorProtos$EnumDescriptorProto$Builder, com.google.protobuf.DescriptorProtos$EnumDescriptorProto$EnumReservedRange$Builder, com.google.protobuf.DescriptorProtos$EnumOptions$Builder, com.google.protobuf.DescriptorProtos$EnumValueDescriptorProto$Builder, com.google.protobuf.DescriptorProtos$EnumValueOptions$Builder, com.google.protobuf.DescriptorProtos$ExtensionRangeOptions$Builder, com.google.protobuf.DescriptorProtos$ExtensionRangeOptions$Declaration$Builder, com.google.protobuf.DescriptorProtos$FeatureSet$Builder, com.google.protobuf.DescriptorProtos$FeatureSet$ProtoLimitsFeature$Builder, com.google.protobuf.DescriptorProtos$FeatureSet$VisibilityFeature$Builder, com.google.protobuf.DescriptorProtos$FeatureSetDefaults$Builder, com.google.protobuf.DescriptorProtos$FeatureSetDefaults$FeatureSetEditionDefault$Builder, com.google.protobuf.DescriptorProtos$FieldDescriptorProto$Builder, com.google.protobuf.DescriptorProtos$FieldOptions$Builder, com.google.protobuf.DescriptorProtos$FieldOptions$EditionDefault$Builder, com.google.protobuf.DescriptorProtos$FieldOptions$FeatureSupport$Builder, com.google.protobuf.DescriptorProtos$FileDescriptorProto$Builder, com.google.protobuf.DescriptorProtos$FileDescriptorSet$Builder, com.google.protobuf.DescriptorProtos$FileOptions$Builder, com.google.protobuf.DescriptorProtos$GeneratedCodeInfo$Annotation$Builder, com.google.protobuf.DescriptorProtos$GeneratedCodeInfo$Builder, com.google.protobuf.DescriptorProtos$MessageOptions$Builder, com.google.protobuf.DescriptorProtos$MethodDescriptorProto$Builder, com.google.protobuf.DescriptorProtos$MethodOptions$Builder, com.google.protobuf.DescriptorProtos$OneofDescriptorProto$Builder, com.google.protobuf.DescriptorProtos$OneofOptions$Builder, com.google.protobuf.DescriptorProtos$ServiceDescriptorProto$Builder, com.google.protobuf.DescriptorProtos$ServiceOptions$Builder, com.google.protobuf.DescriptorProtos$SourceCodeInfo$Builder, com.google.protobuf.DescriptorProtos$SourceCodeInfo$Location$Builder, com.google.protobuf.DescriptorProtos$UninterpretedOption$Builder, com.google.protobuf.DescriptorProtos$UninterpretedOption$NamePart$Builder, com.google.protobuf.DoubleValue$Builder, com.google.protobuf.Duration$Builder, com.google.protobuf.Empty$Builder, com.google.protobuf.Enum$Builder, com.google.protobuf.EnumValue$Builder, com.google.protobuf.Field$Builder, com.google.protobuf.FieldMask$Builder, com.google.protobuf.FloatValue$Builder, com.google.protobuf.GeneratedMessage$ExtendableBuilder, com.google.protobuf.GeneratedMessageV3$Builder, com.google.protobuf.GeneratedMessageV3$ExtendableBuilder, com.google.protobuf.Int32Value$Builder, com.google.protobuf.Int64Value$Builder, com.google.protobuf.JavaFeaturesProto$JavaFeatures$Builder, com.google.protobuf.JavaFeaturesProto$JavaFeatures$NestInFileClassFeature$Builder, com.google.protobuf.ListValue$Builder, com.google.protobuf.Method$Builder, com.google.protobuf.Mixin$Builder, com.google.protobuf.Option$Builder, com.google.protobuf.SourceContext$Builder, com.google.protobuf.StringValue$Builder, com.google.protobuf.Struct$Builder, com.google.protobuf.Timestamp$Builder, com.google.protobuf.Type$Builder, com.google.protobuf.UInt32Value$Builder, com.google.protobuf.UInt64Value$Builder, com.google.protobuf.Value$Builder, com.google.protobuf.compiler.PluginProtos$CodeGeneratorRequest$Builder, com.google.protobuf.compiler.PluginProtos$CodeGeneratorResponse$Builder, com.google.protobuf.compiler.PluginProtos$CodeGeneratorResponse$File$Builder, com.google.protobuf.compiler.PluginProtos$Version$Builder, com.lunarclient.apollo.beam.v1.DisplayBeaconBeamMessage$Builder, com.lunarclient.apollo.beam.v1.RemoveBeaconBeamMessage$Builder, com.lunarclient.apollo.beam.v1.ResetBeaconBeamsMessage$Builder, com.lunarclient.apollo.border.v1.DisplayBorderMessage$Builder, com.lunarclient.apollo.border.v1.RemoveBorderMessage$Builder, com.lunarclient.apollo.border.v1.ResetBordersMessage$Builder, com.lunarclient.apollo.button.v1.Button$Builder, com.lunarclient.apollo.button.v1.ButtonContent$Builder, com.lunarclient.apollo.button.v1.ButtonContentPart$Builder, com.lunarclient.apollo.button.v1.ButtonSize$Builder, com.lunarclient.apollo.button.v1.ButtonTooltip$Builder, com.lunarclient.apollo.button.v1.ButtonUpdate$Builder, com.lunarclient.apollo.button.v1.SelectChatTabAction$Builder, com.lunarclient.apollo.chat.v1.ChatButton$Builder, com.lunarclient.apollo.chat.v1.ChatPopup$Builder, com.lunarclient.apollo.chat.v1.ChatPopupOption$Builder, com.lunarclient.apollo.chat.v1.ChatPopupResponseMessage$Builder, com.lunarclient.apollo.chat.v1.ChatTab$Builder, com.lunarclient.apollo.chat.v1.DisplayChatButtonsMessage$Builder, com.lunarclient.apollo.chat.v1.DisplayChatPopupMessage$Builder, com.lunarclient.apollo.chat.v1.DisplayChatTabsMessage$Builder, com.lunarclient.apollo.chat.v1.DisplayLiveChatMessageMessage$Builder, com.lunarclient.apollo.chat.v1.RemoveChatButtonMessage$Builder, com.lunarclient.apollo.chat.v1.RemoveChatPopupMessage$Builder, com.lunarclient.apollo.chat.v1.RemoveChatTabMessage$Builder, com.lunarclient.apollo.chat.v1.RemoveLiveChatMessageMessage$Builder, com.lunarclient.apollo.chat.v1.ResetChatButtonsMessage$Builder, com.lunarclient.apollo.chat.v1.ResetChatPopupsMessage$Builder, com.lunarclient.apollo.chat.v1.ResetChatTabsMessage$Builder, com.lunarclient.apollo.chat.v1.UpdateChatButtonMessage$Builder, com.lunarclient.apollo.chat.v1.UpdateChatTabMessage$Builder, com.lunarclient.apollo.coloredfire.v1.OverrideColoredFireMessage$Builder, com.lunarclient.apollo.coloredfire.v1.ResetColoredFireMessage$Builder, com.lunarclient.apollo.coloredfire.v1.ResetColoredFiresMessage$Builder, com.lunarclient.apollo.common.v1.AdvancedResourceLocationIcon$Builder, com.lunarclient.apollo.common.v1.BlockLocation$Builder, com.lunarclient.apollo.common.v1.Color$Builder, com.lunarclient.apollo.common.v1.Component$Builder, com.lunarclient.apollo.common.v1.Cuboid2D$Builder, com.lunarclient.apollo.common.v1.Cuboid3D$Builder, com.lunarclient.apollo.common.v1.CustomModelData$Builder, com.lunarclient.apollo.common.v1.EntityId$Builder, com.lunarclient.apollo.common.v1.Icon$Builder, com.lunarclient.apollo.common.v1.ItemStackIcon$Builder, com.lunarclient.apollo.common.v1.Location$Builder, com.lunarclient.apollo.common.v1.LunarClientVersion$Builder, com.lunarclient.apollo.common.v1.MinecraftVersion$Builder, com.lunarclient.apollo.common.v1.PlayerLocation$Builder, com.lunarclient.apollo.common.v1.Profile$Builder, com.lunarclient.apollo.common.v1.ResourceLocationIcon$Builder
+distinct_referrers: 1157
+referrers: com.google.protobuf.Any, com.google.protobuf.Any$Builder, com.google.protobuf.Api, com.google.protobuf.Api$Builder, com.google.protobuf.BoolValue, com.google.protobuf.BoolValue$Builder, com.google.protobuf.BytesValue, com.google.protobuf.BytesValue$Builder, com.google.protobuf.DescriptorProtos$DescriptorProto, com.google.protobuf.DescriptorProtos$DescriptorProto$Builder, com.google.protobuf.DescriptorProtos$DescriptorProto$ExtensionRange, com.google.protobuf.DescriptorProtos$DescriptorProto$ExtensionRange$Builder, com.google.protobuf.DescriptorProtos$DescriptorProto$ReservedRange, com.google.protobuf.DescriptorProtos$DescriptorProto$ReservedRange$Builder, com.google.protobuf.DescriptorProtos$EnumDescriptorProto, com.google.protobuf.DescriptorProtos$EnumDescriptorProto$Builder, com.google.protobuf.DescriptorProtos$EnumDescriptorProto$EnumReservedRange, com.google.protobuf.DescriptorProtos$EnumDescriptorProto$EnumReservedRange$Builder, com.google.protobuf.DescriptorProtos$EnumOptions$Builder, com.google.protobuf.DescriptorProtos$EnumValueDescriptorProto, com.google.protobuf.DescriptorProtos$EnumValueDescriptorProto$Builder, com.google.protobuf.DescriptorProtos$EnumValueOptions$Builder, com.google.protobuf.DescriptorProtos$ExtensionRangeOptions$Builder, com.google.protobuf.DescriptorProtos$ExtensionRangeOptions$Declaration, com.google.protobuf.DescriptorProtos$ExtensionRangeOptions$Declaration$Builder, com.google.protobuf.DescriptorProtos$FeatureSet$Builder, com.google.protobuf.DescriptorProtos$FeatureSet$ProtoLimitsFeature, com.google.protobuf.DescriptorProtos$FeatureSet$ProtoLimitsFeature$Builder, com.google.protobuf.DescriptorProtos$FeatureSet$VisibilityFeature, com.google.protobuf.DescriptorProtos$FeatureSet$VisibilityFeature$Builder, com.google.protobuf.DescriptorProtos$FeatureSetDefaults, com.google.protobuf.DescriptorProtos$FeatureSetDefaults$Builder, com.google.protobuf.DescriptorProtos$FeatureSetDefaults$FeatureSetEditionDefault, com.google.protobuf.DescriptorProtos$FeatureSetDefaults$FeatureSetEditionDefault$Builder, com.google.protobuf.DescriptorProtos$FieldDescriptorProto, com.google.protobuf.DescriptorProtos$FieldDescriptorProto$Builder, com.google.protobuf.DescriptorProtos$FieldOptions$Builder, com.google.protobuf.DescriptorProtos$FieldOptions$EditionDefault, com.google.protobuf.DescriptorProtos$FieldOptions$EditionDefault$Builder, com.google.protobuf.DescriptorProtos$FieldOptions$FeatureSupport, com.google.protobuf.DescriptorProtos$FieldOptions$FeatureSupport$Builder, com.google.protobuf.DescriptorProtos$FileDescriptorProto, com.google.protobuf.DescriptorProtos$FileDescriptorProto$Builder, com.google.protobuf.DescriptorProtos$FileDescriptorSet$Builder, com.google.protobuf.DescriptorProtos$FileOptions$Builder, com.google.protobuf.DescriptorProtos$GeneratedCodeInfo, com.google.protobuf.DescriptorProtos$GeneratedCodeInfo$Annotation, com.google.protobuf.DescriptorProtos$GeneratedCodeInfo$Annotation$Builder, com.google.protobuf.DescriptorProtos$GeneratedCodeInfo$Builder, com.google.protobuf.DescriptorProtos$MessageOptions$Builder, com.google.protobuf.DescriptorProtos$MethodDescriptorProto, com.google.protobuf.DescriptorProtos$MethodDescriptorProto$Builder, com.google.protobuf.DescriptorProtos$MethodOptions$Builder, com.google.protobuf.DescriptorProtos$OneofDescriptorProto, com.google.protobuf.DescriptorProtos$OneofDescriptorProto$Builder, com.google.protobuf.DescriptorProtos$OneofOptions$Builder, com.google.protobuf.DescriptorProtos$ServiceDescriptorProto, com.google.protobuf.DescriptorProtos$ServiceDescriptorProto$Builder, com.google.protobuf.DescriptorProtos$ServiceOptions$Builder, com.google.protobuf.DescriptorProtos$SourceCodeInfo$Builder, com.google.protobuf.DescriptorProtos$SourceCodeInfo$Location, com.google.protobuf.DescriptorProtos$SourceCodeInfo$Location$Builder, com.google.protobuf.DescriptorProtos$UninterpretedOption, com.google.protobuf.DescriptorProtos$UninterpretedOption$Builder, com.google.protobuf.DescriptorProtos$UninterpretedOption$NamePart, com.google.protobuf.DescriptorProtos$UninterpretedOption$NamePart$Builder, com.google.protobuf.DoubleValue, com.google.protobuf.DoubleValue$Builder, com.google.protobuf.Duration, com.google.protobuf.Duration$Builder, com.google.protobuf.Empty, com.google.protobuf.Empty$Builder, com.google.protobuf.Enum, com.google.protobuf.Enum$Builder, com.google.protobuf.EnumValue, com.google.protobuf.EnumValue$Builder, com.google.protobuf.Field, com.google.protobuf.Field$Builder, com.google.protobuf.FieldMask, com.google.protobuf.FieldMask$Builder
+methods (61):
+  <init> ()V
+  <init> (Lcom/google/protobuf/AbstractMessage$BuilderParent;)V
+  dispose ()V
+  onBuilt ()V
+  markClean ()V
+  isClean ()Z
+  clone ()Lcom/google/protobuf/GeneratedMessage$Builder;
+  clear ()Lcom/google/protobuf/GeneratedMessage$Builder;
+  internalGetFieldAccessorTable ()Lcom/google/protobuf/GeneratedMessage$FieldAccessorTable;
+  getDescriptorForType ()Lcom/google/protobuf/Descriptors$Descriptor;
+  getAllFields ()Ljava/util/Map;
+  getAllFieldsMutable ()Ljava/util/Map;
+  newBuilderForField (Lcom/google/protobuf/Descriptors$FieldDescriptor;)Lcom/google/protobuf/Message$Builder;
+  getFieldBuilder (Lcom/google/protobuf/Descriptors$FieldDescriptor;)Lcom/google/protobuf/Message$Builder;
+  getRepeatedFieldBuilder (Lcom/google/protobuf/Descriptors$FieldDescriptor;I)Lcom/google/protobuf/Message$Builder;
+  hasOneof (Lcom/google/protobuf/Descriptors$OneofDescriptor;)Z
+  getOneofFieldDescriptor (Lcom/google/protobuf/Descriptors$OneofDescriptor;)Lcom/google/protobuf/Descriptors$FieldDescriptor;
+  hasField (Lcom/google/protobuf/Descriptors$FieldDescriptor;)Z
+  getField (Lcom/google/protobuf/Descriptors$FieldDescriptor;)Ljava/lang/Object;
+  setField (Lcom/google/protobuf/Descriptors$FieldDescriptor;Ljava/lang/Object;)Lcom/google/protobuf/GeneratedMessage$Builder;
+  clearField (Lcom/google/protobuf/Descriptors$FieldDescriptor;)Lcom/google/protobuf/GeneratedMessage$Builder;
+  clearOneof (Lcom/google/protobuf/Descriptors$OneofDescriptor;)Lcom/google/protobuf/GeneratedMessage$Builder;
+  getRepeatedFieldCount (Lcom/google/protobuf/Descriptors$FieldDescriptor;)I
+  getRepeatedField (Lcom/google/protobuf/Descriptors$FieldDescriptor;I)Ljava/lang/Object;
+  setRepeatedField (Lcom/google/protobuf/Descriptors$FieldDescriptor;ILjava/lang/Object;)Lcom/google/protobuf/GeneratedMessage$Builder;
+  addRepeatedField (Lcom/google/protobuf/Descriptors$FieldDescriptor;Ljava/lang/Object;)Lcom/google/protobuf/GeneratedMessage$Builder;
+  setUnknownFieldsInternal (Lcom/google/protobuf/UnknownFieldSet;)Lcom/google/protobuf/GeneratedMessage$Builder;
+  setUnknownFields (Lcom/google/protobuf/UnknownFieldSet;)Lcom/google/protobuf/GeneratedMessage$Builder;
+  setUnknownFieldsProto3 (Lcom/google/protobuf/UnknownFieldSet;)Lcom/google/protobuf/GeneratedMessage$Builder;
+  mergeUnknownFields (Lcom/google/protobuf/UnknownFieldSet;)Lcom/google/protobuf/GeneratedMessage$Builder;
+  isInitialized ()Z
+  getUnknownFields ()Lcom/google/protobuf/UnknownFieldSet;
+  parseUnknownField (Lcom/google/protobuf/CodedInputStream;Lcom/google/protobuf/ExtensionRegistryLite;I)Z
+  mergeUnknownLengthDelimitedField (ILcom/google/protobuf/ByteString;)V
+  mergeUnknownVarintField (II)V
+  getUnknownFieldSetBuilder ()Lcom/google/protobuf/UnknownFieldSet$Builder;
+  setUnknownFieldSetBuilder (Lcom/google/protobuf/UnknownFieldSet$Builder;)V
+  getParentForChildren ()Lcom/google/protobuf/AbstractMessage$BuilderParent;
+  onChanged ()V
+  internalGetMapFieldReflection (I)Lcom/google/protobuf/MapFieldReflectionAccessor;
+  internalGetMapField (I)Lcom/google/protobuf/MapField;
+  internalGetMutableMapFieldReflection (I)Lcom/google/protobuf/MapFieldReflectionAccessor;
+  internalGetMutableMapField (I)Lcom/google/protobuf/MapField;
+  mergeUnknownFields (Lcom/google/protobuf/UnknownFieldSet;)Lcom/google/protobuf/AbstractMessage$Builder;
+  clear ()Lcom/google/protobuf/AbstractMessage$Builder;
+  clearOneof (Lcom/google/protobuf/Descriptors$OneofDescriptor;)Lcom/google/protobuf/AbstractMessage$Builder;
+  clone ()Lcom/google/protobuf/AbstractMessage$Builder;
+  mergeUnknownFields (Lcom/google/protobuf/UnknownFieldSet;)Lcom/google/protobuf/Message$Builder;
+  setUnknownFields (Lcom/google/protobuf/UnknownFieldSet;)Lcom/google/protobuf/Message$Builder;
+  addRepeatedField (Lcom/google/protobuf/Descriptors$FieldDescriptor;Ljava/lang/Object;)Lcom/google/protobuf/Message$Builder;
+  setRepeatedField (Lcom/google/protobuf/Descriptors$FieldDescriptor;ILjava/lang/Object;)Lcom/google/protobuf/Message$Builder;
+  clearOneof (Lcom/google/protobuf/Descriptors$OneofDescriptor;)Lcom/google/protobuf/Message$Builder;
+  clearField (Lcom/google/protobuf/Descriptors$FieldDescriptor;)Lcom/google/protobuf/Message$Builder;
+  setField (Lcom/google/protobuf/Descriptors$FieldDescriptor;Ljava/lang/Object;)Lcom/google/protobuf/Message$Builder;
+  clone ()Lcom/google/protobuf/Message$Builder;
+  clear ()Lcom/google/protobuf/Message$Builder;
+  clone ()Lcom/google/protobuf/MessageLite$Builder;
+  clear ()Lcom/google/protobuf/MessageLite$Builder;
+  clone ()Lcom/google/protobuf/AbstractMessageLite$Builder;
+  clone ()Ljava/lang/Object;
+  access$1000 (Lcom/google/protobuf/GeneratedMessage$Builder;)Ljava/util/Map;
+fields (4):
+  builderParent Lcom/google/protobuf/AbstractMessage$BuilderParent;
+  meAsParent Lcom/google/protobuf/GeneratedMessage$Builder$BuilderParentImpl;
+  isClean Z
+  unknownFieldsOrBuilder Ljava/lang/Object;
+string_constants (1):
+  No map fields found in 
+class_refs (36):
+  com/google/protobuf/AbstractMessage
+  com/google/protobuf/AbstractMessage$Builder
+  com/google/protobuf/AbstractMessage$BuilderParent
+  com/google/protobuf/AbstractMessageLite
+  com/google/protobuf/AbstractMessageLite$Builder
+  com/google/protobuf/CodedInputStream
+  com/google/protobuf/Descriptors
+  com/google/protobuf/Descriptors$Descriptor
+  com/google/protobuf/Descriptors$FieldDescriptor
+  com/google/protobuf/Descriptors$FieldDescriptor$JavaType
+  com/google/protobuf/Descriptors$OneofDescriptor
+  com/google/protobuf/FieldSet
+  com/google/protobuf/FieldSet$FieldDescriptorLite
+  com/google/protobuf/GeneratedMessage
+  com/google/protobuf/GeneratedMessage$1
+  com/google/protobuf/GeneratedMessage$Builder
+  com/google/protobuf/GeneratedMessage$Builder$BuilderParentImpl
+  com/google/protobuf/GeneratedMessage$FieldAccessorTable
+  com/google/protobuf/GeneratedMessage$FieldAccessorTable$FieldAccessor
+  com/google/protobuf/GeneratedMessage$FieldAccessorTable$OneofAccessor
+  com/google/protobuf/LazyField
+  com/google/protobuf/Message
+  com/google/protobuf/Message$Builder
+  com/google/protobuf/MessageLite
+  com/google/protobuf/MessageLite$Builder
+  com/google/protobuf/SmallSortedMap
+  com/google/protobuf/UnknownFieldSet
+  com/google/protobuf/UnknownFieldSet$Builder
+  java/lang/Class
+  java/lang/IllegalArgumentException
+  java/lang/Math
+  java/lang/Object
+  java/lang/StringBuilder
+  java/util/Collections
+  java/util/Iterator
+  java/util/List
+member_names_referenced (84):
+  <init>
+  MESSAGE
+  access$000
+  access$100
+  access$200
+  access$300
+  addRepeated
+  addRepeatedField
+  append
+  buildPartial
+  builderParent
+  clear
+  clearField
+  clearOneof
+  clone
+  equals
+  get
+  getAllFieldsMutable
+  getBuilder
+  getClass
+  getContainingOneof
+  getDefaultInstance
+  getDefaultInstanceForType
+  getDescriptorForType
+  getField
+  getFieldCount
+  getFields
+  getJavaType
+  getName
+  getOneofFieldDescriptor
+  getRepeated
+  getRepeatedBuilder
+  getRepeatedCount
+  getUnknownFieldSetBuilder
+  getValue
+  has
+  hasField
+  hasNext
+  hasOneof
+  internalGetFieldAccessorTable
+  internalGetMapField
+  internalGetMutableMapField
+  isClean
+  isEmpty
+  isInitialized
+  isRepeated
+  isRequired
+  iterator
+  markClean
+  markDirty
+  meAsParent
+  mergeFieldFrom
+  mergeFrom
+  mergeLengthDelimitedField
+  mergeUnknownFields
+  mergeVarintField
+  min
+  newBuilder
+  newBuilderForType
+  next
+  onChanged
+  put
+  set
+  setField
+  setRepeated
+  setRepeatedField
+  setUnknownFields
+  setUnknownFieldsInternal
+  shouldDiscardUnknownFields
+  size
+  skipField
+  toBuilder
+  toString
+  unknownFieldsOrBuilder
+  unmodifiableList
+  unmodifiableMap

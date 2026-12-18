@@ -1,0 +1,186 @@
+class: com.google.protobuf.CodedInputStream
+interface: false
+super: java.lang.Object
+super_chain: java.lang.Object
+interfaces: 
+transitive_subclasses: 5
+subclasses: com.google.protobuf.CodedInputStream$ArrayDecoder, com.google.protobuf.CodedInputStream$ArrayDecoderNewVarintAllCases, com.google.protobuf.CodedInputStream$ArrayDecoderNewVarintTagsLengthsOnly, com.google.protobuf.CodedInputStream$ArrayDecoderOldVarint, com.google.protobuf.CodedInputStream$StreamDecoder
+distinct_referrers: 2752
+referrers: com.google.protobuf.AbstractMessage$Builder, com.google.protobuf.AbstractMessageLite$Builder, com.google.protobuf.AbstractParser, com.google.protobuf.Any, com.google.protobuf.Any$1, com.google.protobuf.Any$Builder, com.google.protobuf.Api, com.google.protobuf.Api$1, com.google.protobuf.Api$Builder, com.google.protobuf.ArrayDecoders, com.google.protobuf.BoolValue, com.google.protobuf.BoolValue$1, com.google.protobuf.BoolValue$Builder, com.google.protobuf.ByteString, com.google.protobuf.ByteString$BoundedByteString, com.google.protobuf.ByteString$LiteralByteString, com.google.protobuf.BytesValue, com.google.protobuf.BytesValue$1, com.google.protobuf.BytesValue$Builder, com.google.protobuf.CodedInputStream$1, com.google.protobuf.CodedInputStream$ArrayDecoder, com.google.protobuf.CodedInputStream$ArrayDecoderNewVarintAllCases, com.google.protobuf.CodedInputStream$ArrayDecoderNewVarintTagsLengthsOnly, com.google.protobuf.CodedInputStream$ArrayDecoderOldVarint, com.google.protobuf.CodedInputStream$StreamDecoder, com.google.protobuf.CodedInputStream$StreamDecoder$RefillCallback, com.google.protobuf.CodedInputStream$StreamDecoder$SkippedDataSink, com.google.protobuf.CodedInputStream$VarintExperiment, com.google.protobuf.CodedInputStreamReader, com.google.protobuf.DescriptorProtos$DescriptorProto, com.google.protobuf.DescriptorProtos$DescriptorProto$1, com.google.protobuf.DescriptorProtos$DescriptorProto$Builder, com.google.protobuf.DescriptorProtos$DescriptorProto$ExtensionRange, com.google.protobuf.DescriptorProtos$DescriptorProto$ExtensionRange$1, com.google.protobuf.DescriptorProtos$DescriptorProto$ExtensionRange$Builder, com.google.protobuf.DescriptorProtos$DescriptorProto$ReservedRange, com.google.protobuf.DescriptorProtos$DescriptorProto$ReservedRange$1, com.google.protobuf.DescriptorProtos$DescriptorProto$ReservedRange$Builder, com.google.protobuf.DescriptorProtos$EnumDescriptorProto, com.google.protobuf.DescriptorProtos$EnumDescriptorProto$1, com.google.protobuf.DescriptorProtos$EnumDescriptorProto$Builder, com.google.protobuf.DescriptorProtos$EnumDescriptorProto$EnumReservedRange, com.google.protobuf.DescriptorProtos$EnumDescriptorProto$EnumReservedRange$1, com.google.protobuf.DescriptorProtos$EnumDescriptorProto$EnumReservedRange$Builder, com.google.protobuf.DescriptorProtos$EnumOptions, com.google.protobuf.DescriptorProtos$EnumOptions$1, com.google.protobuf.DescriptorProtos$EnumOptions$Builder, com.google.protobuf.DescriptorProtos$EnumValueDescriptorProto, com.google.protobuf.DescriptorProtos$EnumValueDescriptorProto$1, com.google.protobuf.DescriptorProtos$EnumValueDescriptorProto$Builder, com.google.protobuf.DescriptorProtos$EnumValueOptions, com.google.protobuf.DescriptorProtos$EnumValueOptions$1, com.google.protobuf.DescriptorProtos$EnumValueOptions$Builder, com.google.protobuf.DescriptorProtos$ExtensionRangeOptions, com.google.protobuf.DescriptorProtos$ExtensionRangeOptions$1, com.google.protobuf.DescriptorProtos$ExtensionRangeOptions$Builder, com.google.protobuf.DescriptorProtos$ExtensionRangeOptions$Declaration, com.google.protobuf.DescriptorProtos$ExtensionRangeOptions$Declaration$1, com.google.protobuf.DescriptorProtos$ExtensionRangeOptions$Declaration$Builder, com.google.protobuf.DescriptorProtos$FeatureSet, com.google.protobuf.DescriptorProtos$FeatureSet$1, com.google.protobuf.DescriptorProtos$FeatureSet$Builder, com.google.protobuf.DescriptorProtos$FeatureSet$ProtoLimitsFeature, com.google.protobuf.DescriptorProtos$FeatureSet$ProtoLimitsFeature$1, com.google.protobuf.DescriptorProtos$FeatureSet$ProtoLimitsFeature$Builder, com.google.protobuf.DescriptorProtos$FeatureSet$VisibilityFeature, com.google.protobuf.DescriptorProtos$FeatureSet$VisibilityFeature$1, com.google.protobuf.DescriptorProtos$FeatureSet$VisibilityFeature$Builder, com.google.protobuf.DescriptorProtos$FeatureSetDefaults, com.google.protobuf.DescriptorProtos$FeatureSetDefaults$1, com.google.protobuf.DescriptorProtos$FeatureSetDefaults$Builder, com.google.protobuf.DescriptorProtos$FeatureSetDefaults$FeatureSetEditionDefault, com.google.protobuf.DescriptorProtos$FeatureSetDefaults$FeatureSetEditionDefault$1, com.google.protobuf.DescriptorProtos$FeatureSetDefaults$FeatureSetEditionDefault$Builder, com.google.protobuf.DescriptorProtos$FieldDescriptorProto, com.google.protobuf.DescriptorProtos$FieldDescriptorProto$1, com.google.protobuf.DescriptorProtos$FieldDescriptorProto$Builder, com.google.protobuf.DescriptorProtos$FieldOptions, com.google.protobuf.DescriptorProtos$FieldOptions$2, com.google.protobuf.DescriptorProtos$FieldOptions$Builder
+methods (75):
+  newInstance (Ljava/io/InputStream;)Lcom/google/protobuf/CodedInputStream;
+  newInstance (Ljava/io/InputStream;I)Lcom/google/protobuf/CodedInputStream;
+  newInstance (Ljava/lang/Iterable;)Lcom/google/protobuf/CodedInputStream;
+  newInstance (Ljava/lang/Iterable;Z)Lcom/google/protobuf/CodedInputStream;
+  newInstance ([B)Lcom/google/protobuf/CodedInputStream;
+  newInstance ([BII)Lcom/google/protobuf/CodedInputStream;
+  setVarintExperiment (Lcom/google/protobuf/CodedInputStream$VarintExperiment;)V
+  newInstance ([BIIZ)Lcom/google/protobuf/CodedInputStream;
+  newInstance (Ljava/nio/ByteBuffer;)Lcom/google/protobuf/CodedInputStream;
+  newInstance (Ljava/nio/ByteBuffer;Z)Lcom/google/protobuf/CodedInputStream;
+  checkRecursionLimit ()V
+  checkValidEndTag ()V
+  <init> ()V
+  readTag ()I
+  checkLastTagWas (I)V
+  getLastTag ()I
+  skipField (I)Z
+  skipField (ILcom/google/protobuf/CodedOutputStream;)Z
+  skipMessage ()V
+  skipMessage (Lcom/google/protobuf/CodedOutputStream;)V
+  readDouble ()D
+  readFloat ()F
+  readUInt64 ()J
+  readInt64 ()J
+  readInt32 ()I
+  readFixed64 ()J
+  readFixed32 ()I
+  readBool ()Z
+  readString ()Ljava/lang/String;
+  readString (Lcom/google/protobuf/WireFormat$Utf8Validation;)Ljava/lang/Object;
+  readPrimitiveField (Lcom/google/protobuf/WireFormat$FieldType;Lcom/google/protobuf/WireFormat$Utf8Validation;)Ljava/lang/Object;
+  readStringRequireUtf8 ()Ljava/lang/String;
+  readGroup (ILcom/google/protobuf/MessageLite$Builder;Lcom/google/protobuf/ExtensionRegistryLite;)V
+  readGroup (ILcom/google/protobuf/Parser;Lcom/google/protobuf/ExtensionRegistryLite;)Lcom/google/protobuf/MessageLite;
+  readUnknownGroup (ILcom/google/protobuf/MessageLite$Builder;)V
+  readMessage (Lcom/google/protobuf/MessageLite$Builder;Lcom/google/protobuf/ExtensionRegistryLite;)V
+  readMessage (Lcom/google/protobuf/Parser;Lcom/google/protobuf/ExtensionRegistryLite;)Lcom/google/protobuf/MessageLite;
+  readBytes ()Lcom/google/protobuf/ByteString;
+  readByteArray ()[B
+  readByteBuffer ()Ljava/nio/ByteBuffer;
+  readUInt32 ()I
+  readEnum ()I
+  readSFixed32 ()I
+  readSFixed64 ()J
+  readSInt32 ()I
+  readSInt64 ()J
+  readRawVarint32 ()I
+  readRawVarint64 ()J
+  readRawVarint64SlowPath ()J
+  readRawLittleEndian32 ()I
+  readRawLittleEndian64 ()J
+  enableAliasing (Z)V
+  setRecursionLimit (I)I
+  setSizeLimit (I)I
+  discardUnknownFields ()V
+  unsetDiscardUnknownFields ()V
+  shouldDiscardUnknownFields ()Z
+  resetSizeCounter ()V
+  pushLimit (I)I
+  popLimit (I)V
+  getBytesUntilLimit ()I
+  isAtEnd ()Z
+  getTotalBytesRead ()I
+  readRawByte ()B
+  readRawBytes (I)[B
+  streamRawBytes ([BII)I
+  checkStreamingReadArgs ([BII)V
+  skipRawBytes (I)V
+  decodeZigZag32 (I)I
+  decodeZigZag64 (J)J
+  readRawVarint32 (ILjava/io/InputStream;)I
+  readRawVarint32 (Ljava/io/InputStream;)I
+  <init> (Lcom/google/protobuf/CodedInputStream$1;)V
+  access$600 ([BII)V
+  <clinit> ()V
+fields (10):
+  DEFAULT_BUFFER_SIZE I
+  DEFAULT_SIZE_LIMIT I
+  defaultRecursionLimit I
+  messageDepth I
+  groupDepth I
+  recursionLimit I
+  sizeLimit I
+  wrapper Ljava/lang/Object;
+  varintExperiment Lcom/google/protobuf/CodedInputStream$VarintExperiment;
+  shouldDiscardUnknownFields Z
+string_constants (8):
+  Recursion limit cannot be negative: 
+  Size limit cannot be negative: 
+  Unknown UTF8 validation: 
+  Unknown field type: 
+  bufferSize must be > 0
+  readPrimitiveField() cannot handle embedded messages.
+  readPrimitiveField() cannot handle enums.
+  readPrimitiveField() cannot handle nested groups.
+class_refs (28):
+  com/google/protobuf/CodedInputStream
+  com/google/protobuf/CodedInputStream$1
+  com/google/protobuf/CodedInputStream$ArrayDecoder
+  com/google/protobuf/CodedInputStream$ArrayDecoderNewVarintAllCases
+  com/google/protobuf/CodedInputStream$ArrayDecoderNewVarintTagsLengthsOnly
+  com/google/protobuf/CodedInputStream$ArrayDecoderOldVarint
+  com/google/protobuf/CodedInputStream$StreamDecoder
+  com/google/protobuf/CodedInputStream$VarintExperiment
+  com/google/protobuf/Internal
+  com/google/protobuf/InvalidProtocolBufferException
+  com/google/protobuf/IterableByteBufferInputStream
+  com/google/protobuf/MessageLite
+  com/google/protobuf/MessageLite$Builder
+  com/google/protobuf/WireFormat
+  com/google/protobuf/WireFormat$FieldType
+  com/google/protobuf/WireFormat$Utf8Validation
+  java/io/InputStream
+  java/lang/Boolean
+  java/lang/Double
+  java/lang/Float
+  java/lang/IllegalArgumentException
+  java/lang/IllegalStateException
+  java/lang/IndexOutOfBoundsException
+  java/lang/Integer
+  java/lang/Long
+  java/lang/Object
+  java/lang/StringBuilder
+  java/nio/ByteBuffer
+member_names_referenced (70):
+  $SwitchMap$com$google$protobuf$WireFormat$FieldType
+  $SwitchMap$com$google$protobuf$WireFormat$Utf8Validation
+  <init>
+  CONTROL
+  EMPTY_BYTE_ARRAY
+  append
+  array
+  arrayOffset
+  checkLastTagWas
+  checkRecursionLimit
+  checkStreamingReadArgs
+  defaultRecursionLimit
+  duplicate
+  get
+  groupDepth
+  hasArray
+  malformedVarint
+  messageDepth
+  newInstance
+  ordinal
+  position
+  pushLimit
+  read
+  readBool
+  readBytes
+  readDouble
+  readFixed32
+  readFixed64
+  readFloat
+  readInt32
+  readInt64
+  readRawVarint32
+  readSFixed32
+  readSFixed64
+  readSInt32
+  readSInt64
+  readString
+  readStringRequireUtf8
+  readTag
+  readUInt32
+  readUInt64
+  recursionLimit
+  recursionLimitExceeded
+  remaining
+  shouldDiscardUnknownFields
+  sizeLimit
+  skipField
+  toString
+  truncatedMessage
+  valueOf
+  varintExperiment
