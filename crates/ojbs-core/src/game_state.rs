@@ -121,6 +121,38 @@ pub fn roman(mut n: u32) -> String {
     out
 }
 
+/// Maximum characters kept from a display string before it is truncated with `...`.
+pub const MAX_SIDEBAR_TITLE_CHARS: usize = 64;
+/// Maximum scoreboard sidebar lines carried in a snapshot (vanilla sidebar limit is 15).
+pub const MAX_SIDEBAR_LINES: usize = 15;
+/// Maximum characters kept per scoreboard sidebar line.
+pub const MAX_SIDEBAR_LINE_CHARS: usize = 128;
+/// Maximum visible tab-list entries shown by the HUD (the agent may send more).
+pub const MAX_TAB_PLAYERS: usize = 20;
+/// Maximum characters kept per tab-list entry.
+pub const MAX_TAB_PLAYER_CHARS: usize = 48;
+/// Maximum characters kept from a held item's display name.
+pub const MAX_HELD_ITEM_CHARS: usize = 64;
+/// Upper bound on a displayed item stack count; larger values clamp here.
+pub const MAX_HELD_COUNT: i32 = 9999;
+
+/// Replace control characters with spaces, trim, and cap at `max_chars` characters
+/// (truncated strings get a trailing `...`). Pure, so the HUD and tests share one rule.
+pub fn clean_display_text(raw: &str, max_chars: usize) -> String {
+    let cleaned: String = raw
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let trimmed = cleaned.trim();
+    if trimmed.chars().count() <= max_chars {
+        return trimmed.to_string();
+    }
+    let mut out: String = trimmed.chars().take(max_chars).collect();
+    out.truncate(out.trim_end().len());
+    out.push_str("...");
+    out
+}
+
 /// Snapshot of the local player's world. `in_game` is false while the player is on a menu or
 /// the world is unloading; the remaining fields keep their last values.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -162,6 +194,36 @@ pub struct GameState {
     pub memory_used_mb: u32,
     /// JVM heap ceiling, MB (`Runtime.maxMemory()`, falling back to `totalMemory()`).
     pub memory_total_mb: u32,
+    /// Player velocity X in blocks per tick (`thePlayer.motionX` from the agent tick hook;
+    /// 0.0 when unknown or standing still). Multiply by 20 for blocks per second — displayed
+    /// speed is bounded to 0..=100 blocks/s.
+    pub motion_x: f64,
+    /// Player velocity Y in blocks per tick (`thePlayer.motionY`; negative when falling).
+    pub motion_y: f64,
+    /// Player velocity Z in blocks per tick (`thePlayer.motionZ`).
+    pub motion_z: f64,
+    /// Last outgoing attack reach in blocks (`playerController.getBlockReachDistance()` plus
+    /// the entity hit distance recorded on the last `attackEntity` call). 0.0 = unknown;
+    /// values outside 0..=16 are treated as unknown/out of range for display.
+    pub reach: f32,
+    /// Scoreboard sidebar title (`scoreboard.getObjectiveInDisplaySlot(1).getDisplayName()`),
+    /// stripped of formatting by the agent; empty when no sidebar. Display-capped at
+    /// `MAX_SIDEBAR_TITLE_CHARS`, control characters replaced.
+    pub sidebar_title: String,
+    /// Scoreboard sidebar display lines top to bottom (team prefix + player + suffix), plain
+    /// text; empty when no sidebar. Display-capped at `MAX_SIDEBAR_LINES` lines of
+    /// `MAX_SIDEBAR_LINE_CHARS` characters each.
+    pub sidebar_lines: Vec<String>,
+    /// Visible tab-list player entries (the `NetHandlerPlayClient` player-info map, names or
+    /// display names in list order); empty when the tab list is closed. Display-capped at
+    /// `MAX_TAB_PLAYERS` entries of `MAX_TAB_PLAYER_CHARS` characters each.
+    pub tab_players: Vec<String>,
+    /// Held item display name (`heldItem.getDisplayName()`); empty when the hand is empty.
+    /// Display-capped at `MAX_HELD_ITEM_CHARS`, control characters replaced.
+    pub held_item: String,
+    /// Held item stack size (`heldItem.stackSize`); 0 or 1 renders the name alone, values
+    /// above 1 render ` xN`, clamped to `MAX_HELD_COUNT`.
+    pub held_count: i32,
     pub updated_ms: u64,
 }
 
@@ -190,6 +252,15 @@ impl Default for GameState {
             day: 0,
             memory_used_mb: 0,
             memory_total_mb: 0,
+            motion_x: 0.0,
+            motion_y: 0.0,
+            motion_z: 0.0,
+            reach: 0.0,
+            sidebar_title: String::new(),
+            sidebar_lines: Vec::new(),
+            tab_players: Vec::new(),
+            held_item: String::new(),
+            held_count: 0,
             updated_ms: 0,
         }
     }
@@ -280,6 +351,15 @@ mod tests {
             day: 42,
             memory_used_mb: 512,
             memory_total_mb: 2048,
+            motion_x: 0.25,
+            motion_y: -0.08,
+            motion_z: -0.31,
+            reach: 3.0,
+            sidebar_title: "OJBS".into(),
+            sidebar_lines: vec!["Online: 12".into(), "Queue: 3".into()],
+            tab_players: vec!["killywilly".into(), "olliE".into()],
+            held_item: "Diamond Sword".into(),
+            held_count: 1,
             updated_ms: 1_700_000_000_000,
         };
         state.save(&path).unwrap();
@@ -302,6 +382,53 @@ mod tests {
         assert_eq!(state.day, 0);
         assert_eq!(state.memory_used_mb, 0);
         assert_eq!(state.memory_total_mb, 0);
+        assert_eq!(state.motion_x, 0.0);
+        assert_eq!(state.motion_y, 0.0);
+        assert_eq!(state.motion_z, 0.0);
+        assert_eq!(state.reach, 0.0);
+        assert!(state.sidebar_title.is_empty());
+        assert!(state.sidebar_lines.is_empty());
+        assert!(state.tab_players.is_empty());
+        assert!(state.held_item.is_empty());
+        assert_eq!(state.held_count, 0);
+    }
+
+    #[test]
+    fn parity_fields_round_trip_and_partial_json_fills_them() {
+        let state = GameState {
+            in_game: true,
+            motion_x: 0.25,
+            motion_y: -0.08,
+            motion_z: 0.4,
+            reach: 3.0,
+            sidebar_title: "OJBS".into(),
+            sidebar_lines: vec!["Line one".into()],
+            tab_players: vec!["killywilly".into()],
+            held_item: "Diamond Sword".into(),
+            held_count: 1,
+            ..Default::default()
+        };
+        let json = serde_json::to_string(&state).unwrap();
+        let back: GameState = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, state);
+
+        let partial: GameState = serde_json::from_str(r#"{"motion_x":0.5,"reach":2.5}"#).unwrap();
+        assert_eq!(partial.motion_x, 0.5);
+        assert_eq!(partial.motion_z, 0.0);
+        assert_eq!(partial.reach, 2.5);
+        assert!(partial.sidebar_lines.is_empty());
+        assert_eq!(partial.held_count, 0);
+    }
+
+    #[test]
+    fn clean_display_text_sanitizes_and_caps() {
+        assert_eq!(clean_display_text("  Speed II\t1:23\n", 64), "Speed II 1:23");
+        assert_eq!(clean_display_text("a\u{0007}b", 64), "a b");
+        assert_eq!(clean_display_text("abc", 3), "abc");
+        assert_eq!(clean_display_text("abcdef", 3), "abc...");
+        assert_eq!(clean_display_text("   ", 8), "");
+        let long = "x".repeat(200);
+        assert_eq!(clean_display_text(&long, 8), "xxxxxxxx...");
     }
 
     #[test]

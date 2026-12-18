@@ -59,7 +59,7 @@ impl Canvas {
         }
     }
 
-    #[cfg(test)]
+    /// Height of one line box at `px`. HUD panels use it to space rows before drawing.
     pub fn line_height(&self, px: f32) -> f32 {
         let (a, d) = self.line(px);
         a + d

@@ -16,6 +16,9 @@ const VK_S: u16 = 0x53;
 const VK_D: u16 = 0x44;
 const VK_SPACE: u16 = 0x20;
 
+/// Longest list-panel title kept from config before it is truncated with `...`.
+const MAX_LIST_TITLE_CHARS: usize = 64;
+
 /// Fixed draw order (back to front).
 #[allow(clippy::too_many_arguments)]
 pub fn render(
@@ -45,6 +48,13 @@ pub fn render(
     draw_server_address(canvas, cfg, state, s);
     draw_memory(canvas, cfg, state, s);
     draw_playtime(canvas, cfg, state, s, playtime_secs);
+    draw_velocity(canvas, cfg, state, s);
+    draw_reach(canvas, cfg, state, s);
+    draw_item_counter(canvas, cfg, state, s);
+    draw_scoreboard(canvas, cfg, state, s);
+    draw_staff_list(canvas, cfg, state, s);
+    draw_xp_bar(canvas, cfg, state, s);
+    draw_food_bar(canvas, cfg, state, s);
 }
 
 fn enabled_module<'a>(cfg: &'a Config, id: &str) -> Option<&'a ModuleConfig> {
@@ -457,6 +467,325 @@ fn draw_potion_effects(canvas: &mut Canvas, cfg: &Config, state: Option<&GameSta
     }
 }
 
+/// Horizontal speed in blocks per second from the tick motion vector, clamped to 0..=100
+/// (motion fields are blocks per tick; one tick is 50 ms, so 20 ticks per second).
+pub fn format_velocity(mx: f64, my: f64, mz: f64) -> String {
+    // A corrupt snapshot can carry NaN/inf; treat those as standing still.
+    let mx = if mx.is_finite() { mx } else { 0.0 };
+    let my = if my.is_finite() { my } else { 0.0 };
+    let mz = if mz.is_finite() { mz } else { 0.0 };
+    let bps = ((mx * mx + mz * mz).sqrt() * 20.0).clamp(0.0, 100.0);
+    let vertical = (my * 20.0).clamp(-100.0, 100.0);
+    format!("Speed {bps:.1} b/s  vert {vertical:+.1}")
+}
+
+/// Reach in blocks with two decimals; `--` when nothing valid was recorded (0 or > 16).
+pub fn format_reach(reach: f32) -> String {
+    if reach.is_finite() && reach > 0.0 && reach <= 16.0 {
+        format!("Reach {reach:.2}")
+    } else {
+        "Reach --".to_string()
+    }
+}
+
+/// Held item line: empty when nothing is held, `Name xN` when the stack has more than one.
+pub fn format_held_item(name: &str, count: i32) -> String {
+    let name = ojbs_core::game_state::clean_display_text(name, ojbs_core::game_state::MAX_HELD_ITEM_CHARS);
+    if name.is_empty() {
+        return String::new();
+    }
+    let count = count.clamp(0, ojbs_core::game_state::MAX_HELD_COUNT);
+    if count > 1 {
+        format!("{name} x{count}")
+    } else {
+        name
+    }
+}
+
+fn draw_velocity(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, s: f32) {
+    let Some(m) = enabled_module(cfg, "velocity") else {
+        return;
+    };
+    let Some(state) = state.filter(|st| st.in_game) else {
+        return;
+    };
+    let text = format_velocity(state.motion_x, state.motion_y, state.motion_z);
+    draw_status_panel(canvas, &cfg.hud.theme, m, &text, s);
+}
+
+fn draw_reach(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, s: f32) {
+    let Some(m) = enabled_module(cfg, "reach") else {
+        return;
+    };
+    let Some(state) = state.filter(|st| st.in_game) else {
+        return;
+    };
+    let text = format_reach(state.reach);
+    draw_status_panel(canvas, &cfg.hud.theme, m, &text, s);
+}
+
+fn draw_item_counter(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, s: f32) {
+    let Some(m) = enabled_module(cfg, "item_counter") else {
+        return;
+    };
+    let Some(state) = state.filter(|st| st.in_game) else {
+        return;
+    };
+    let text = format_held_item(&state.held_item, state.held_count);
+    if text.is_empty() {
+        return;
+    }
+    draw_status_panel(canvas, &cfg.hud.theme, m, &text, s);
+}
+
+/// Truncates `text` with a trailing `...` until it fits `max_w` at `px`. Used so a hostile
+/// or oversized snapshot can never push a panel line past the canvas edge.
+fn fit_text(canvas: &Canvas, text: &str, px: f32, max_w: f32) -> String {
+    if canvas.text_width(text, px) <= max_w {
+        return text.to_string();
+    }
+    let ell_w = canvas.text_width("...", px);
+    if max_w <= ell_w {
+        return String::new();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    // Longest prefix whose width plus the ellipsis still fits (prefix width is monotonic).
+    let (mut lo, mut hi) = (0usize, chars.len());
+    while lo < hi {
+        let mid = (lo + hi + 1) / 2;
+        let prefix: String = chars[..mid].iter().collect();
+        if canvas.text_width(&prefix, px) + ell_w <= max_w {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    let mut out: String = chars[..lo].iter().collect();
+    out.truncate(out.trim_end().len());
+    out.push_str("...");
+    out
+}
+
+/// Draws `text` centered on `cy`; when `shadow` is set, a dark offset copy goes underneath.
+#[allow(clippy::too_many_arguments)]
+fn draw_optional_shadow(
+    canvas: &mut Canvas,
+    x: f32,
+    cy: f32,
+    text: &str,
+    px: f32,
+    color: [u8; 4],
+    shadow: bool,
+    s: f32,
+) {
+    if shadow {
+        canvas.draw_text_vcenter(x + s, cy + s, text, px, [0, 0, 0, 160]);
+    }
+    canvas.draw_text_vcenter(x, cy, text, px, color);
+}
+
+/// Draws a multi-line panel (title + rows) at the module's anchor. The panel is pinned inside
+/// the canvas and its rows are capped to the canvas height, so oversized sidebar/tab data can
+/// make it huge but never throw it off-screen. Shared by the scoreboard and staff-list modules.
+#[allow(clippy::too_many_arguments)]
+fn draw_list_panel(
+    canvas: &mut Canvas,
+    theme: &Theme,
+    m: &ModuleConfig,
+    title: &str,
+    rows: &[String],
+    s: f32,
+) {
+    if rows.is_empty() && title.is_empty() {
+        return;
+    }
+    let px = 12.0 * s;
+    let pad_x = 8.0 * s;
+    let pad_y = 5.0 * s;
+    let row_h = (canvas.line_height(px) + 4.0 * s).max(1.0);
+    let cw = canvas.width() as f32;
+    let ch = canvas.height() as f32;
+
+    // Keep only the rows that fit vertically; the title always keeps its row.
+    let title_row = usize::from(!title.is_empty());
+    let max_lines = (((ch - pad_y * 2.0) / row_h).floor().max(1.0)) as usize;
+    let rows = &rows[..rows.len().min(max_lines.saturating_sub(title_row))];
+    if rows.is_empty() && title.is_empty() {
+        return;
+    }
+
+    // Longest line decides the panel width; nothing is allowed to exceed the canvas.
+    let max_text_w = (cw - pad_x * 2.0).max(0.0);
+    let title = fit_text(canvas, title, px, max_text_w);
+    let rows: Vec<String> = rows
+        .iter()
+        .map(|row| fit_text(canvas, row, px, max_text_w))
+        .collect();
+    let mut widest = if title.is_empty() {
+        0.0f32
+    } else {
+        canvas.text_width(&title, px)
+    };
+    for row in &rows {
+        widest = widest.max(canvas.text_width(row, px));
+    }
+    let w = (widest + pad_x * 2.0).min(cw);
+    let lines = rows.len() + usize::from(!title.is_empty());
+    let h = lines as f32 * row_h + pad_y * 2.0;
+    let (x, y) = resolve_position(m, w, h, cw, ch);
+    // Pin inside the canvas: oversized panels hug the top-left instead of running off it.
+    let x = x.clamp(0.0, (cw - w).max(0.0));
+    let y = y.clamp(0.0, (ch - h).max(0.0));
+    if m.option_bool("background").unwrap_or(true) {
+        canvas.fill_rounded_rect(x, y, w, h, 6.0 * s, theme.panel);
+        canvas.stroke_rounded_rect(x, y, w, h, 6.0 * s, 1.0, theme.border);
+    }
+    let shadow = m.option_bool("textShadow").unwrap_or(false);
+    let mut cy = y + pad_y + row_h * 0.5;
+    if !title.is_empty() {
+        draw_optional_shadow(canvas, x + pad_x, cy, &title, px, theme.accent, shadow, s);
+        cy += row_h;
+    }
+    for row in &rows {
+        draw_optional_shadow(canvas, x + pad_x, cy, row, px, theme.text, shadow, s);
+        cy += row_h;
+    }
+}
+
+fn draw_scoreboard(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, s: f32) {
+    let Some(m) = enabled_module(cfg, "scoreboard") else {
+        return;
+    };
+    let Some(state) = state.filter(|st| st.in_game) else {
+        return;
+    };
+    let title = ojbs_core::game_state::clean_display_text(
+        &state.sidebar_title,
+        ojbs_core::game_state::MAX_SIDEBAR_TITLE_CHARS,
+    );
+    let rows: Vec<String> = state
+        .sidebar_lines
+        .iter()
+        .take(ojbs_core::game_state::MAX_SIDEBAR_LINES)
+        .map(|line| {
+            ojbs_core::game_state::clean_display_text(
+                line,
+                ojbs_core::game_state::MAX_SIDEBAR_LINE_CHARS,
+            )
+        })
+        .filter(|line| !line.is_empty())
+        .collect();
+    if rows.is_empty() {
+        return;
+    }
+    draw_list_panel(canvas, &cfg.hud.theme, m, &title, &rows, s);
+}
+
+fn draw_staff_list(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, s: f32) {
+    let Some(m) = enabled_module(cfg, "staff_list") else {
+        return;
+    };
+    let Some(state) = state.filter(|st| st.in_game) else {
+        return;
+    };
+    let title = ojbs_core::game_state::clean_display_text(
+        m.option_str("title").unwrap_or("Staff List"),
+        MAX_LIST_TITLE_CHARS,
+    );
+    let rows: Vec<String> = state
+        .tab_players
+        .iter()
+        .take(ojbs_core::game_state::MAX_TAB_PLAYERS)
+        .map(|name| {
+            ojbs_core::game_state::clean_display_text(
+                name,
+                ojbs_core::game_state::MAX_TAB_PLAYER_CHARS,
+            )
+        })
+        .filter(|name| !name.is_empty())
+        .collect();
+    if rows.is_empty() {
+        return;
+    }
+    draw_list_panel(canvas, &cfg.hud.theme, m, &title, &rows, s);
+}
+
+/// Filled fraction bar (background track + accent fill) used by the XP and food modules.
+fn draw_progress_bar(
+    canvas: &mut Canvas,
+    theme: &Theme,
+    m: &ModuleConfig,
+    label: &str,
+    fraction: f32,
+    s: f32,
+) {
+    let fraction = if fraction.is_finite() {
+        fraction.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let px = 12.0 * s;
+    let pad_x = 8.0 * s;
+    let pad_y = 5.0 * s;
+    let bar_h = 7.0 * s;
+    let label_h = canvas.line_height(px);
+    let w = 140.0 * s;
+    let h = label_h + bar_h + pad_y * 2.0 + 3.0 * s;
+    let (x, y) = resolve_position(m, w, h, canvas.width() as f32, canvas.height() as f32);
+    if m.option_bool("background").unwrap_or(true) {
+        canvas.fill_rounded_rect(x, y, w, h, 6.0 * s, theme.panel);
+        canvas.stroke_rounded_rect(x, y, w, h, 6.0 * s, 1.0, theme.border);
+    }
+    let label = fit_text(canvas, label, px, (w - pad_x * 2.0).max(0.0));
+    canvas.draw_text(x + pad_x, y + pad_y, &label, px, theme.text);
+    let track_y = y + pad_y + label_h + 3.0 * s;
+    let track_w = w - pad_x * 2.0;
+    canvas.fill_rounded_rect(x + pad_x, track_y, track_w, bar_h, bar_h * 0.5, theme.border);
+    if fraction > 0.0 {
+        canvas.fill_rounded_rect(
+            x + pad_x,
+            track_y,
+            track_w * fraction,
+            bar_h,
+            bar_h * 0.5,
+            theme.accent,
+        );
+    }
+}
+
+fn draw_xp_bar(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, s: f32) {
+    let Some(m) = enabled_module(cfg, "xp_bar") else {
+        return;
+    };
+    let Some(state) = state.filter(|st| st.in_game) else {
+        return;
+    };
+    let next_level = state.xp_level.saturating_mul(10).saturating_add(10);
+    let label = format!("XP {} ({}/{})", state.xp_level, state.xp_total, next_level);
+    draw_progress_bar(canvas, &cfg.hud.theme, m, &label, state.xp_progress, s);
+}
+
+fn draw_food_bar(canvas: &mut Canvas, cfg: &Config, state: Option<&GameState>, s: f32) {
+    let Some(m) = enabled_module(cfg, "food_bar") else {
+        return;
+    };
+    let Some(state) = state.filter(|st| st.in_game) else {
+        return;
+    };
+    let food = if state.food.is_finite() {
+        state.food.clamp(0.0, 20.0)
+    } else {
+        0.0
+    };
+    let saturation = if state.saturation.is_finite() {
+        state.saturation.max(0.0)
+    } else {
+        0.0
+    };
+    let label = format!("Food {food:.0}/20  Sat {saturation:.1}");
+    draw_progress_bar(canvas, &cfg.hud.theme, m, &label, food / 20.0, s);
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw_key(
     canvas: &mut Canvas,
@@ -867,6 +1196,110 @@ mod tests {
     }
 
     #[test]
+    fn parity_helpers_format_and_clamp() {
+        assert_eq!(format_velocity(0.0, 0.0, 0.0), "Speed 0.0 b/s  vert +0.0");
+        assert_eq!(format_velocity(0.3, -0.08, 0.4), "Speed 10.0 b/s  vert -1.6");
+        // Absurd values clamp instead of printing metres of digits.
+        assert_eq!(format_velocity(10.0, 10.0, 10.0), "Speed 100.0 b/s  vert +100.0");
+        // Non-finite motion from a corrupt snapshot reads as standing still.
+        assert_eq!(
+            format_velocity(f64::NAN, f64::INFINITY, f64::NEG_INFINITY),
+            "Speed 0.0 b/s  vert +0.0"
+        );
+
+        assert_eq!(format_reach(0.0), "Reach --");
+        assert_eq!(format_reach(-1.0), "Reach --");
+        assert_eq!(format_reach(40.0), "Reach --");
+        assert_eq!(format_reach(f32::NAN), "Reach --");
+        assert_eq!(format_reach(f32::INFINITY), "Reach --");
+        assert_eq!(format_reach(3.0), "Reach 3.00");
+        assert_eq!(format_reach(2.954), "Reach 2.95");
+
+        assert_eq!(format_held_item("", 1), "");
+        assert_eq!(format_held_item("  ", 3), "");
+        assert_eq!(format_held_item("Diamond Sword", 1), "Diamond Sword");
+        assert_eq!(format_held_item("Diamond Sword", 0), "Diamond Sword");
+        assert_eq!(format_held_item("Golden Apple", 12), "Golden Apple x12");
+        assert_eq!(format_held_item("Stone\tTab", 2), "Stone Tab x2");
+        let long = "x".repeat(200);
+        let clipped = format_held_item(&long, 1);
+        assert!(clipped.ends_with("..."));
+        assert!(clipped.chars().count() <= ojbs_core::game_state::MAX_HELD_ITEM_CHARS + 3);
+        assert_eq!(
+            format_held_item("Arrow", i32::MAX),
+            format!("Arrow x{}", ojbs_core::game_state::MAX_HELD_COUNT)
+        );
+    }
+
+    #[test]
+    fn parity_modules_render_and_hide() {
+        let mut canvas = test_canvas();
+        let mut cfg = Config::new();
+        for def in ojbs_core::REGISTRY {
+            cfg.modules.get_mut(def.id).unwrap().enabled = matches!(
+                def.id,
+                "velocity" | "reach" | "item_counter" | "scoreboard" | "staff_list" | "xp_bar" | "food_bar"
+            );
+        }
+        let mut input = InputState::new();
+        fn painted(canvas: &Canvas, x0: usize, y0: usize, x1: usize, y1: usize) -> usize {
+            let mut n = 0;
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    if canvas.pixels()[y * 1280 + x] != 0 {
+                        n += 1;
+                    }
+                }
+            }
+            n
+        }
+        let state = GameState {
+            in_game: true,
+            motion_x: 0.3,
+            motion_y: -0.08,
+            motion_z: 0.4,
+            reach: 3.0,
+            sidebar_title: "OJBS".into(),
+            sidebar_lines: vec!["Online: 12".into(), "Queue: 3".into()],
+            tab_players: vec!["killywilly".into(), "olliE".into()],
+            held_item: "Diamond Sword".into(),
+            held_count: 1,
+            xp_level: 12,
+            xp_total: 340,
+            xp_progress: 0.4,
+            food: 14.0,
+            saturation: 3.5,
+            ..Default::default()
+        };
+        render(
+            &mut canvas,
+            &cfg,
+            &mut input,
+            Instant::now(),
+            LocalTime::new(0, 0, 0),
+            Some(&state),
+            0,
+        );
+        // velocity/reach/item sit in the bottom-left column, the scoreboard top-right, the
+        // staff list bottom-right, and both bars above the left column.
+        assert!(painted(&canvas, 0, 560, 400, 690) > 300, "velocity/reach/item paint bottom-left");
+        assert!(painted(&canvas, 900, 150, 1280, 300) > 300, "scoreboard paints top-right");
+        assert!(painted(&canvas, 900, 500, 1280, 720) > 300, "staff list paints bottom-right");
+        assert!(painted(&canvas, 0, 480, 400, 560) > 100, "xp and food bars paint above the column");
+
+        // Empty data hides the panels; in_game=false hides everything.
+        let bare = GameState { in_game: true, ..Default::default() };
+        render(&mut canvas, &cfg, &mut input, Instant::now(), LocalTime::new(0, 0, 0), Some(&bare), 0);
+        assert_eq!(painted(&canvas, 900, 150, 1280, 300), 0, "empty scoreboard draws nothing");
+        assert_eq!(painted(&canvas, 900, 500, 1280, 720), 0, "empty staff list draws nothing");
+
+        let mut outside = state.clone();
+        outside.in_game = false;
+        render(&mut canvas, &cfg, &mut input, Instant::now(), LocalTime::new(0, 0, 0), Some(&outside), 0);
+        assert_eq!(count_painted(&canvas), 0);
+    }
+
+    #[test]
     fn scale_change_grows_the_painted_area() {
         let mut canvas = test_canvas();
         let mut cfg = Config::new();
@@ -880,5 +1313,267 @@ mod tests {
         render(&mut canvas, &cfg, &mut input, Instant::now(), LocalTime::new(1, 2, 3), None, 0);
         let big = count_painted(&canvas);
         assert!(big > small * 2, "2x scale should roughly quadruple area ({small} -> {big})");
+    }
+
+    fn painted_in(canvas: &Canvas, x0: usize, y0: usize, x1: usize, y1: usize) -> usize {
+        let mut n = 0;
+        for y in y0..y1.min(canvas.height() as usize) {
+            for x in x0..x1.min(canvas.width() as usize) {
+                if canvas.pixels()[y * canvas.width() as usize + x] != 0 {
+                    n += 1;
+                }
+            }
+        }
+        n
+    }
+
+    #[test]
+    fn legacy_config_without_new_module_keys_loads_defaults() {
+        // A hud.json written before the parity modules existed: only old ids and a partial
+        // options block. The registry merge must fill the seven new modules with defaults.
+        let cfg = Config::from_json_str(
+            r#"{
+                "modules": {
+                    "watermark": { "options": { "text": "old" } },
+                    "clock": { "enabled": false }
+                },
+                "hud": { "scale": 1.25 }
+            }"#,
+        )
+        .unwrap();
+        for id in [
+            "velocity",
+            "reach",
+            "scoreboard",
+            "staff_list",
+            "item_counter",
+            "xp_bar",
+            "food_bar",
+        ] {
+            let def = ojbs_core::find(id).unwrap();
+            let m = cfg.module(id).unwrap_or_else(|| panic!("{id} missing after legacy merge"));
+            assert_eq!(m.anchor, def.default_anchor, "{id} anchor");
+            assert_eq!((m.dx, m.dy), (def.default_dx, def.default_dy), "{id} offsets");
+            assert!(m.enabled, "{id} defaults to enabled");
+        }
+        assert_eq!(cfg.module("staff_list").unwrap().option_str("title"), Some("Staff List"));
+        assert_eq!(cfg.module("scoreboard").unwrap().option_bool("background"), Some(true));
+        assert_eq!(cfg.module("scoreboard").unwrap().option_bool("textShadow"), Some(true));
+        // Legacy entries keep what the file said.
+        assert_eq!(cfg.module("watermark").unwrap().option_str("text"), Some("old"));
+        assert!(!cfg.module("clock").unwrap().enabled);
+        assert_eq!(cfg.hud.scale, 1.25);
+    }
+
+    #[test]
+    fn background_option_controls_the_panel_fill() {
+        let mut canvas = test_canvas();
+        let mut cfg = Config::new();
+        for def in ojbs_core::REGISTRY {
+            cfg.modules.get_mut(def.id).unwrap().enabled = def.id == "coordinates";
+        }
+        let state = GameState {
+            in_game: true,
+            x: 1.0,
+            y: 64.0,
+            z: 3.0,
+            ..Default::default()
+        };
+        let mut input = InputState::new();
+        render(
+            &mut canvas,
+            &cfg,
+            &mut input,
+            Instant::now(),
+            LocalTime::new(0, 0, 0),
+            Some(&state),
+            0,
+        );
+        // Coordinates anchor at (14, 86) with a 24 px tall panel; (16, 98) is inside the
+        // fill but left of the first glyph.
+        assert_ne!(canvas.pixels()[98 * 1280 + 16], 0, "background=true paints the panel");
+
+        cfg.modules.get_mut("coordinates").unwrap().options.insert(
+            "background".into(),
+            serde_json::Value::String("false".into()),
+        );
+        render(
+            &mut canvas,
+            &cfg,
+            &mut input,
+            Instant::now(),
+            LocalTime::new(0, 0, 0),
+            Some(&state),
+            0,
+        );
+        assert_eq!(
+            canvas.pixels()[98 * 1280 + 16],
+            0,
+            "background=false leaves the fill off"
+        );
+        assert!(count_painted(&canvas) > 0, "text still draws without a background");
+    }
+
+    #[test]
+    fn staff_list_title_option_drives_the_panel() {
+        let mut canvas = test_canvas();
+        let mut cfg = Config::new();
+        for def in ojbs_core::REGISTRY {
+            cfg.modules.get_mut(def.id).unwrap().enabled = def.id == "staff_list";
+        }
+        let state = GameState {
+            in_game: true,
+            tab_players: vec!["x".into()],
+            ..Default::default()
+        };
+        let mut input = InputState::new();
+        fn render_staff(
+            canvas: &mut Canvas,
+            cfg: &mut Config,
+            input: &mut InputState,
+            state: &GameState,
+            title: &str,
+        ) -> usize {
+            cfg.modules.get_mut("staff_list").unwrap().options.insert(
+                "title".into(),
+                serde_json::Value::String(title.into()),
+            );
+            render(
+                canvas,
+                cfg,
+                input,
+                Instant::now(),
+                LocalTime::new(0, 0, 0),
+                Some(state),
+                0,
+            );
+            canvas.pixels().iter().filter(|&&p| p != 0).count()
+        }
+        let empty = render_staff(&mut canvas, &mut cfg, &mut input, &state, "");
+        let short = render_staff(&mut canvas, &mut cfg, &mut input, &state, "A");
+        let full = render_staff(&mut canvas, &mut cfg, &mut input, &state, "Staff List");
+        assert!(short > empty, "a title adds a row ({empty} -> {short})");
+        assert!(full > short, "a longer title widens the panel ({short} -> {full})");
+    }
+
+    #[test]
+    fn text_shadow_option_adds_a_dark_offset_copy() {
+        let mut canvas = test_canvas();
+        let mut cfg = Config::new();
+        for def in ojbs_core::REGISTRY {
+            cfg.modules.get_mut(def.id).unwrap().enabled = def.id == "scoreboard";
+        }
+        let state = GameState {
+            in_game: true,
+            sidebar_title: "OJBS".into(),
+            sidebar_lines: vec!["Online: 12".into()],
+            ..Default::default()
+        };
+        let mut input = InputState::new();
+        let set_shadow = |cfg: &mut Config, on: bool| {
+            cfg.modules.get_mut("scoreboard").unwrap().options.insert(
+                "textShadow".into(),
+                serde_json::Value::String(if on { "true" } else { "false" }.into()),
+            );
+        };
+        set_shadow(&mut cfg, false);
+        render(
+            &mut canvas,
+            &cfg,
+            &mut input,
+            Instant::now(),
+            LocalTime::new(0, 0, 0),
+            Some(&state),
+            0,
+        );
+        let flat = canvas.pixels().to_vec();
+        set_shadow(&mut cfg, true);
+        render(
+            &mut canvas,
+            &cfg,
+            &mut input,
+            Instant::now(),
+            LocalTime::new(0, 0, 0),
+            Some(&state),
+            0,
+        );
+        let shadowed = canvas.pixels().to_vec();
+        let lum = |p: u32| ((p >> 16) & 0xff) + ((p >> 8) & 0xff) + (p & 0xff);
+        let differing = flat.iter().zip(&shadowed).filter(|(a, b)| a != b).count();
+        let darker = flat
+            .iter()
+            .zip(&shadowed)
+            .filter(|(a, b)| lum(**b) + 3 < lum(**a))
+            .count();
+        assert!(flat.iter().any(|&p| p != 0), "scoreboard draws without a shadow");
+        assert!(differing > 0, "textShadow=true changes the render");
+        assert!(darker > 0, "the offset copy is darker than the plain text");
+    }
+
+    #[test]
+    fn oversized_sidebar_tab_and_item_data_stays_on_canvas() {
+        let mut canvas = test_canvas();
+        let mut cfg = Config::new();
+        cfg.hud.scale = 4.0;
+        for def in ojbs_core::REGISTRY {
+            cfg.modules.get_mut(def.id).unwrap().enabled = matches!(
+                def.id,
+                "scoreboard"
+                    | "staff_list"
+                    | "item_counter"
+                    | "velocity"
+                    | "reach"
+                    | "xp_bar"
+                    | "food_bar"
+            );
+        }
+        let mut state = GameState {
+            in_game: true,
+            // Corrupt numbers come from a truncated or hand-edited snapshot.
+            motion_x: f64::NAN,
+            motion_y: f64::INFINITY,
+            motion_z: f64::NEG_INFINITY,
+            reach: f32::NAN,
+            sidebar_title: "T".repeat(10_000),
+            sidebar_lines: (0..40).map(|i| format!("{i} {}", "x".repeat(5_000))).collect(),
+            tab_players: (0..100).map(|i| format!("p{i}\n{}", "y".repeat(5_000))).collect(),
+            held_item: "z".repeat(100_000),
+            held_count: i32::MAX,
+            xp_level: i32::MAX,
+            xp_total: i32::MIN,
+            xp_progress: f32::NAN,
+            food: f32::NAN,
+            saturation: f32::NEG_INFINITY,
+            ..Default::default()
+        };
+        let mut input = InputState::new();
+        render(
+            &mut canvas,
+            &cfg,
+            &mut input,
+            Instant::now(),
+            LocalTime::new(0, 0, 0),
+            Some(&state),
+            0,
+        );
+        assert!(count_painted(&canvas) > 0);
+        // Panels too large for the canvas are pinned to the origin instead of running off
+        // the top-left, so their titles stay visible.
+        assert!(
+            painted_in(&canvas, 0, 0, 400, 80) > 0,
+            "oversized panels hug the canvas origin"
+        );
+
+        state.in_game = false;
+        render(
+            &mut canvas,
+            &cfg,
+            &mut input,
+            Instant::now(),
+            LocalTime::new(0, 0, 0),
+            Some(&state),
+            0,
+        );
+        assert_eq!(count_painted(&canvas), 0, "everything hides outside a world");
     }
 }

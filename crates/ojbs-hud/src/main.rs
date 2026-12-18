@@ -91,8 +91,10 @@ fn default_state_path() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("ojbs-state.json"))
 }
 
-fn print_modules(cfg: &Config) {
-    println!("modules:");
+fn modules_report(cfg: &Config) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::new();
+    let _ = writeln!(out, "modules:");
     for def in REGISTRY {
         let m = cfg.module(def.id);
         let enabled = m.map(|x| x.enabled).unwrap_or(false);
@@ -101,7 +103,8 @@ fn print_modules(cfg: &Config) {
             Some(vk) if !keybind.is_empty() => format!(" [{keybind} = 0x{vk:02X}]"),
             _ => String::new(),
         };
-        println!(
+        let _ = writeln!(
+            out,
             "  {:14} {:<3} {} - {}{}",
             def.id,
             if enabled { "on" } else { "off" },
@@ -110,6 +113,11 @@ fn print_modules(cfg: &Config) {
             key
         );
     }
+    out
+}
+
+fn print_modules(cfg: &Config) {
+    print!("{}", modules_report(cfg));
 }
 
 fn main() -> ExitCode {
@@ -195,5 +203,30 @@ fn main() -> ExitCode {
             eprintln!("ojbs-hud: {e}");
             ExitCode::from(1)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn modules_report_lists_every_registry_module_once() {
+        let cfg = Config::new();
+        let report = modules_report(&cfg);
+        let lines: Vec<&str> = report.lines().skip(1).collect();
+        assert_eq!(lines.len(), REGISTRY.len());
+        assert_eq!(REGISTRY.len(), 23, "16 original modules plus 7 parity additions");
+        for def in REGISTRY {
+            let line = lines
+                .iter()
+                .find(|l| l.trim_start().starts_with(def.id))
+                .unwrap_or_else(|| panic!("{} missing from the report", def.id));
+            assert!(line.contains(" on "), "{} should default to on: {line}", def.id);
+            assert!(line.contains(def.name), "{} missing its display name", def.id);
+        }
+        // Default hotkeys still resolve to their virtual-key codes.
+        assert!(report.contains("[F6"));
+        assert!(report.contains("[F7"));
     }
 }

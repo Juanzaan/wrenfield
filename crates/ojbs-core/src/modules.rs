@@ -230,6 +230,90 @@ pub const REGISTRY: &[ModuleDef] = &[
         default_dy: 158,
         default_options: &[("background", "true")],
     },
+    ModuleDef {
+        id: "velocity",
+        name: "Velocity",
+        description: "Horizontal speed in blocks per second from the player's motion.",
+        category: Category::Hud,
+        default_enabled: true,
+        default_keybind: "",
+        default_anchor: Anchor::BottomLeft,
+        default_dx: 20,
+        default_dy: 56,
+        default_options: &[("background", "true")],
+    },
+    ModuleDef {
+        id: "reach",
+        name: "Reach",
+        description: "Last attack reach in blocks, or -- when no hit was recorded.",
+        category: Category::Hud,
+        default_enabled: true,
+        default_keybind: "",
+        default_anchor: Anchor::BottomLeft,
+        default_dx: 20,
+        default_dy: 88,
+        default_options: &[("background", "true")],
+    },
+    ModuleDef {
+        id: "scoreboard",
+        name: "Scoreboard",
+        description: "Server scoreboard sidebar title and lines.",
+        category: Category::Hud,
+        default_enabled: true,
+        default_keybind: "",
+        default_anchor: Anchor::TopRight,
+        default_dx: 14,
+        default_dy: 194,
+        default_options: &[("background", "true"), ("textShadow", "true")],
+    },
+    ModuleDef {
+        id: "staff_list",
+        name: "Staff List",
+        description: "Visible tab-list players with a configurable panel title.",
+        category: Category::Hud,
+        default_enabled: true,
+        default_keybind: "",
+        default_anchor: Anchor::BottomRight,
+        default_dx: 24,
+        default_dy: 160,
+        default_options: &[("background", "true"), ("title", "Staff List")],
+    },
+    ModuleDef {
+        id: "item_counter",
+        name: "Item Counter",
+        description: "Held item display name and stack size.",
+        category: Category::Hud,
+        default_enabled: true,
+        default_keybind: "",
+        default_anchor: Anchor::BottomLeft,
+        default_dx: 20,
+        default_dy: 120,
+        default_options: &[("background", "true")],
+    },
+    ModuleDef {
+        id: "xp_bar",
+        name: "XP Bar",
+        description: "Experience progress bar with the current level.",
+        category: Category::Hud,
+        default_enabled: true,
+        default_keybind: "",
+        default_anchor: Anchor::BottomLeft,
+        default_dx: 20,
+        default_dy: 152,
+        default_options: &[("background", "true")],
+    },
+    ModuleDef {
+        id: "food_bar",
+        name: "Food Bar",
+        description: "Food level bar from the live game state.",
+        category: Category::Hud,
+        default_enabled: true,
+        default_keybind: "",
+        default_anchor: Anchor::BottomLeft,
+        default_dx: 20,
+        default_dy: 184,
+        default_options: &[("background", "true")],
+    },
 ];
 
 pub fn find(id: &str) -> Option<&'static ModuleDef> {
@@ -270,5 +354,27 @@ mod tests {
         assert_eq!(json, "\"bottom-right\"");
         let back: Anchor = serde_json::from_str(&json).unwrap();
         assert_eq!(back, Anchor::BottomRight);
+    }
+
+    #[test]
+    fn parity_modules_are_registered() {
+        for id in [
+            "velocity",
+            "reach",
+            "scoreboard",
+            "staff_list",
+            "item_counter",
+            "xp_bar",
+            "food_bar",
+        ] {
+            let def = find(id).unwrap_or_else(|| panic!("missing module {id}"));
+            assert_eq!(def.category, Category::Hud);
+            assert!(!def.name.is_empty());
+            assert!(!def.default_options.is_empty() || def.default_keybind.is_empty());
+        }
+        // 16 original modules plus the seven parity additions.
+        assert_eq!(REGISTRY.len(), 23);
+        let hud_modules = REGISTRY.iter().filter(|d| d.category == Category::Hud).count();
+        assert_eq!(hud_modules, 23);
     }
 }
