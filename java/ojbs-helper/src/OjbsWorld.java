@@ -68,6 +68,9 @@ import org.lwjgl.opengl.GL11;
  *   wn.bI()                 eye height
  *   pk.p/q/r prev pos, pk.s/t/u current pos, pk.y/A yaw, pk.z/B pitch, pk.aK() UUID
  *   pr.aI/aJ                render yaw offset current/previous
+ *   pr.aK/aL                rotationYawHead (head yaw) current/previous
+ *   bet.l()                 AbstractClientPlayer skin type ("slim" = Alex model)
+ *   bmz.b(UUID)             default skin type for a player UUID
  *   wn.cd()                 GameProfile (UUID fallback)
  */
 public final class OjbsWorld {
@@ -216,6 +219,12 @@ public final class OjbsWorld {
 
     /** Hologram text scale: 1.6 * 0.016666668 (research/50 section 2). */
     private static final float HOLOGRAM_TEXT_SCALE = 0.026666669f;
+    /** Vanilla nametag text scale: 1.6 * 0.016666668 (RendererLivingEntity.renderName). */
+    private static final float NAMETAG_TEXT_SCALE = 0.02666667f;
+    /** Vanilla nametag line pitch in local text space (font height 9 + 1). */
+    private static final float NAMETAG_LINE_PITCH = 10.0f;
+    /** Vanilla sneaking nametag extra Y in local text space (post-scale, so downward). */
+    private static final float NAMETAG_SNEAK_OFFSET = 9.374999f;
     /** Vertical pitch between hologram lines (blocks). */
     private static final double HOLOGRAM_LINE_PITCH = 0.25;
     /** Distance beyond which Apollo billboards are not drawn (blocks, squared below). */
@@ -391,6 +400,16 @@ public final class OjbsWorld {
     private static boolean auzReflectionTried;
     private static Field auzYawField;
     private static Field auzPitchField;
+    // Entity pose inputs (head yaw/pitch, slim skin); every handle is optional.
+    private static boolean poseHandlesTried;
+    private static Field headYawField;
+    private static Field prevHeadYawField;
+    private static Field renderYawOffsetField;
+    private static Field prevRenderYawOffsetField;
+    private static Field headPitchField;
+    private static Field prevHeadPitchField;
+    private static Method skinTypeMethod;
+    private static Method defaultSkinTypeMethod;
 
     // Render-thread scratch buffers (lazy; never allocated in <clinit>).
     private static IntBuffer intBuf;
@@ -2958,13 +2977,18 @@ public final class OjbsWorld {
 
     /** Black 0.25-alpha backing quad: x in [-w-1, w+1], y in [-1, 8], z = 0.05. */
     private static void drawTextBackground(int halfWidth) {
+        drawTextBackground(halfWidth, 0.0f);
+    }
+
+    /** {@link #drawTextBackground(int)} shifted down by {@code yOffset} (nametag lines). */
+    private static void drawTextBackground(int halfWidth, float yOffset) {
         GL11.glDisable(GL11.GL_TEXTURE_2D);
         GL11.glColor4f(0.0f, 0.0f, 0.0f, 0.25f);
         GL11.glBegin(GL11.GL_QUADS);
-        GL11.glVertex3f(-halfWidth - 1, -1.0f, 0.05f);
-        GL11.glVertex3f(-halfWidth - 1, 8.0f, 0.05f);
-        GL11.glVertex3f(halfWidth + 1, 8.0f, 0.05f);
-        GL11.glVertex3f(halfWidth + 1, -1.0f, 0.05f);
+        GL11.glVertex3f(-halfWidth - 1, yOffset - 1.0f, 0.05f);
+        GL11.glVertex3f(-halfWidth - 1, yOffset + 8.0f, 0.05f);
+        GL11.glVertex3f(halfWidth + 1, yOffset + 8.0f, 0.05f);
+        GL11.glVertex3f(halfWidth + 1, yOffset - 1.0f, 0.05f);
         GL11.glEnd();
         GL11.glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
     }
@@ -3574,6 +3598,180 @@ public final class OjbsWorld {
     // two-argument forms (applyLimbMasks(model), restoreLimbMasks(model)) are the
     // limb-only subset if the full pair is not wanted.
 
+    /**
+     * Resolves the 1.8.9 pose reflection handles once: {@code pr.aK/aL} (head yaw
+     * current/previous), {@code pr.aI/aJ} (render yaw offset current/previous),
+     * {@code pk.z/B} (head pitch current/previous), {@code bet.l()} (player skin type) and
+     * {@code bmz.b(UUID)} (default skin type). Every handle fails independently; a missing
+     * one leaves its getter on the fail-closed default.
+     */
+    private static void resolvePoseHandles() {
+        if (poseHandlesTried) {
+            return;
+        }
+        poseHandlesTried = true;
+        headYawField = fieldOrNull(pr.class, "aK");
+        prevHeadYawField = fieldOrNull(pr.class, "aL");
+        renderYawOffsetField = fieldOrNull(pr.class, "aI");
+        prevRenderYawOffsetField = fieldOrNull(pr.class, "aJ");
+        headPitchField = fieldOrNull(pk.class, "z");
+        prevHeadPitchField = fieldOrNull(pk.class, "B");
+        skinTypeMethod = methodOrNull(bet.class, "l");
+        defaultSkinTypeMethod = methodOrNull(bmz.class, "b", UUID.class);
+    }
+
+    private static Field fieldOrNull(Class<?> owner, String name) {
+        try {
+            Field field = owner.getDeclaredField(name);
+            field.setAccessible(true);
+            return field;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static Method methodOrNull(Class<?> owner, String name, Class<?>... params) {
+        try {
+            Method method = owner.getDeclaredMethod(name, params);
+            method.setAccessible(true);
+            return method;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** One float field read; the fallback when the handle is missing or the read fails. */
+    private static float readFloat(Field field, Object target, float fallback) {
+        if (field == null || target == null) {
+            return fallback;
+        }
+        try {
+            float value = field.getFloat(target);
+            return isFinite(value) ? value : fallback;
+        } catch (Throwable t) {
+            return fallback;
+        }
+    }
+
+    /** Vanilla RendererLivingEntity.interpolateRotation: shortest-arc lerp in degrees. */
+    private static float interpolateRotation(float prev, float current, float partialTicks) {
+        float delta = current - prev;
+        while (delta < -180.0f) {
+            delta += 360.0f;
+        }
+        while (delta >= 180.0f) {
+            delta -= 360.0f;
+        }
+        return prev + partialTicks * delta;
+    }
+
+    /**
+     * Net head yaw in degrees for the head model: interpolated
+     * {@code rotationYawHead - renderYawOffset}, wrapped to -180..180. This is vanilla's
+     * {@code netHeadYaw} (ModelBiped's head {@code rotateAngleY}) and the {@code head_yaw}
+     * of the agent's {@code render_scene::ModelPoseInputs}. Returns 0 for non-living
+     * entities or when the reflected fields are unreadable.
+     */
+    public static float getHeadYaw(Object entity) {
+        return getHeadYaw(entity, 1.0f);
+    }
+
+    /** {@link #getHeadYaw(Object)} interpolated by partial ticks, like the model render. */
+    public static float getHeadYaw(Object entity, float partialTicks) {
+        if (!(entity instanceof pr)) {
+            return 0.0f;
+        }
+        resolvePoseHandles();
+        float pt = isFinite(partialTicks) ? clamp(partialTicks, 0.0f, 1.0f) : 1.0f;
+        float head = interpolateRotation(readFloat(prevHeadYawField, entity, 0.0f),
+                readFloat(headYawField, entity, 0.0f), pt);
+        float body = interpolateRotation(readFloat(prevRenderYawOffsetField, entity, 0.0f),
+                readFloat(renderYawOffsetField, entity, 0.0f), pt);
+        float net = head - body;
+        net = net % 360.0f;
+        if (net >= 180.0f) {
+            net -= 360.0f;
+        } else if (net < -180.0f) {
+            net += 360.0f;
+        }
+        return isFinite(net) ? net : 0.0f;
+    }
+
+    /**
+     * Head pitch in degrees (positive looks down), clamped to -90..90: the interpolated
+     * {@code rotationPitch}, vanilla's {@code headPitch} and the {@code head_pitch} of the
+     * agent's {@code ModelPoseInputs}. Returns 0 when unreadable.
+     */
+    public static float getHeadPitch(Object entity) {
+        return getHeadPitch(entity, 1.0f);
+    }
+
+    /** {@link #getHeadPitch(Object)} interpolated by partial ticks. */
+    public static float getHeadPitch(Object entity, float partialTicks) {
+        if (!(entity instanceof pk)) {
+            return 0.0f;
+        }
+        resolvePoseHandles();
+        float pt = isFinite(partialTicks) ? clamp(partialTicks, 0.0f, 1.0f) : 1.0f;
+        float prev = readFloat(prevHeadPitchField, entity, 0.0f);
+        float current = readFloat(headPitchField, entity, 0.0f);
+        float pitch = prev + (current - prev) * pt;
+        if (!isFinite(pitch)) {
+            return 0.0f;
+        }
+        return pitch < -90.0f ? -90.0f : (pitch > 90.0f ? 90.0f : pitch);
+    }
+
+    /**
+     * True when the player entity carries a slim (Alex, 3-pixel arm) skin: the live
+     * {@code AbstractClientPlayer} skin type, falling back to the UUID default skin.
+     * The agent surfaces this as {@code ModelPoseInputs::slim} / {@code query.is_slim_model}.
+     */
+    public static boolean isSlimModel(Object entity) {
+        resolvePoseHandles();
+        if (skinTypeMethod != null && entity instanceof bet) {
+            try {
+                Object value = skinTypeMethod.invoke(entity);
+                if (value instanceof String) {
+                    return "slim".equalsIgnoreCase(((String) value).trim());
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        if (defaultSkinTypeMethod != null && entity instanceof pk) {
+            String uuid = uuidOf((pk) entity);
+            if (uuid != null) {
+                try {
+                    Object value = defaultSkinTypeMethod.invoke(null, UUID.fromString(uuid));
+                    if (value instanceof String) {
+                        return "slim".equalsIgnoreCase(((String) value).trim());
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Entity pose inputs in one call, the Java side of the agent's
+     * {@code render_scene::ModelPoseInputs}: index 0 = head yaw degrees (-180..180),
+     * index 1 = head pitch degrees (-90..90, positive down), index 2 = 1 when slim.
+     * One 3-element array per call; the caller owns it. Never throws.
+     */
+    public static float[] getModelPoseInputs(Object entity) {
+        return getModelPoseInputs(entity, 1.0f);
+    }
+
+    /** {@link #getModelPoseInputs(Object)} with partial-tick interpolation. */
+    public static float[] getModelPoseInputs(Object entity, float partialTicks) {
+        return new float[] {
+            getHeadYaw(entity, partialTicks),
+            getHeadPitch(entity, partialTicks),
+            isSlimModel(entity) ? 1.0f : 0.0f
+        };
+    }
+
     /** Entity whose model is being rendered; refreshed by the entity hook and applyModelRender. */
     private static Object modelEntity;
 
@@ -4001,15 +4199,38 @@ public final class OjbsWorld {
     /**
      * Nametag override for the agent's nametag hook. Call at the head of
      * {@code bjl#b(Lpr;DDD)V} (RendererLivingEntity.renderName) with {@code cancellable=true}
-     * and return its value: true cancels the vanilla nametag. When the UUID has replacement
-     * lines this draws them itself (same translate/billboard/scale as vanilla, line 0 on
-     * top); NONE/HIDDEN cancels without drawing; an unknown UUID returns false and vanilla
+     * and return its value: true cancels the vanilla nametag. The UUID is resolved from the
+     * player's GameProfile first (Apollo addresses player_uuid), then the entity's unique
+     * id, and only canonical UUIDs are accepted. When the UUID has replacement lines this
+     * draws them itself exactly like vanilla: same anchor (child and sneak offsets
+     * included), camera billboard, 0.02666667 scale, one 0.25-alpha background quad per
+     * line, the through-walls 0x20FFFFFF pass with depth off and the white pass with depth
+     * on. NONE/HIDDEN cancels without drawing; an unknown UUID returns false and vanilla
      * keeps its line. The renderer overload matches the {@code this=true} callback shape.
      * Never throws.
      */
     public static boolean renderNametagOverride(Object entity, double x, double y, double z) {
         try {
-            return entity instanceof pr && drawNametagOverride((pr) entity, x, y, z);
+            if (!(entity instanceof pk) || !isFinite(x) || !isFinite(y) || !isFinite(z)) {
+                return false;
+            }
+            pk e = (pk) entity;
+            ave mc = ave.A();
+            // Minecraft.isGuiEnabled() plus the checks canRenderName already made: let
+            // vanilla own the decision (and draw nothing) when any of them fails.
+            if (mc == null || mc.k == null || mc.m != null) {
+                return false;
+            }
+            if (mc.t != null && mc.t.aA) {
+                return false;
+            }
+            if (e.ax()) {
+                return false;
+            }
+            if (mc.h != null && e == mc.h) {
+                return false;
+            }
+            return drawNametagOverride(e, x, y, z);
         } catch (Throwable t) {
             return false;
         }
@@ -4021,8 +4242,78 @@ public final class OjbsWorld {
         return renderNametagOverride(entity, x, y, z);
     }
 
-    private static boolean drawNametagOverride(pr entity, double x, double y, double z) {
-        String uuid = uuidOf(entity);
+    /**
+     * Player identity key for a nametag entry, resolved in order: the GameProfile id
+     * (what Apollo's player_uuid addresses), the entity's unique id, then a UUID or UUID
+     * string passed directly. The value is validated and lowercased; unreadable input
+     * returns null, which leaves the vanilla nametag in place.
+     */
+    private static String nametagUuidOf(Object entity) {
+        if (entity == null) {
+            return null;
+        }
+        if (entity instanceof UUID) {
+            return normalizeUuid(((UUID) entity).toString());
+        }
+        if (entity instanceof pk) {
+            pk e = (pk) entity;
+            String key = uuidFromProfile(profileOf(e));
+            if (key != null) {
+                return key;
+            }
+            try {
+                UUID id = e.aK();
+                if (id != null) {
+                    return normalizeUuid(id.toString());
+                }
+            } catch (Throwable ignored) {
+            }
+            return null;
+        }
+        if (entity instanceof String) {
+            return normalizeUuid((String) entity);
+        }
+        return uuidFromProfile(entity);
+    }
+
+    private static String uuidFromProfile(Object profile) {
+        if (profile == null) {
+            return null;
+        }
+        resolveProfileHandles();
+        if (profileGetId == null || !profileGetId.getDeclaringClass().isInstance(profile)) {
+            return null;
+        }
+        try {
+            Object id = profileGetId.invoke(profile);
+            return id instanceof UUID ? normalizeUuid(((UUID) id).toString()) : null;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** Canonical lowercase UUID string, or null when the value is not one (bounded). */
+    private static String normalizeUuid(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        if (trimmed.length() < 32 || trimmed.length() > 36) {
+            return null;
+        }
+        try {
+            UUID id = UUID.fromString(trimmed);
+            if (!id.toString().equalsIgnoreCase(trimmed)) {
+                return null;
+            }
+            return id.toString().toLowerCase(Locale.ROOT);
+        } catch (IllegalArgumentException iae) {
+            return null;
+        }
+    }
+
+    private static boolean drawNametagOverride(pk entity, double x, double y, double z) {
+        String uuid = nametagUuidOf(entity);
         if (uuid == null) {
             return false;
         }
@@ -4033,7 +4324,7 @@ public final class OjbsWorld {
         if (!hide && lines == null) {
             return false;
         }
-        if (hide || lines.length == 0) {
+        if (hide || lines == null || lines.length == 0) {
             return true;
         }
         double range = entity.av() ? 32.0 : 64.0;
@@ -4046,6 +4337,14 @@ public final class OjbsWorld {
         }
         float yaw = activeRenderYaw(0.0f);
         float pitch = activeRenderPitch(0.0f);
+        boolean sneaking = entity.av();
+        float height = entity.K;
+        if (!(height > 0.0f) || height > 8.0f) {
+            height = 1.8f;
+        }
+        // Vanilla anchor: y + height + 0.5, minus half the height for child entities.
+        boolean child = entity instanceof pr && ((pr) entity).j_();
+        double anchorY = y + height + 0.5 - (child ? height / 2.0 : 0.0);
         GL11.glPushAttrib(GL11.GL_ALL_ATTRIB_BITS);
         ensureBuffers();
         intBuf.clear();
@@ -4054,42 +4353,48 @@ public final class OjbsWorld {
         GL11.glMatrixMode(GL11.GL_MODELVIEW);
         GL11.glPushMatrix();
         try {
-            float height = entity.K;
-            GL11.glTranslatef((float) x,
-                    (float) (y + height + 0.5 - (entity.av() ? height / 2.0 : 0.0)),
-                    (float) z);
+            GL11.glTranslated(x, anchorY, z);
             applyBillboard(yaw, pitch);
-            float f = 0.02666667f;
-            GL11.glScalef(-f, -f, f);
+            GL11.glScalef(-NAMETAG_TEXT_SCALE, -NAMETAG_TEXT_SCALE, NAMETAG_TEXT_SCALE);
+            if (sneaking) {
+                // The sneak branch of renderName shifts the tag down a quarter block.
+                GL11.glTranslatef(0.0f, NAMETAG_SNEAK_OFFSET, 0.0f);
+            }
             GL11.glDisable(GL11.GL_LIGHTING);
+            GL11.glDisable(GL11.GL_DEPTH_TEST);
             GL11.glDepthMask(false);
             GL11.glEnable(GL11.GL_BLEND);
             GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
-            GL11.glDisable(GL11.GL_TEXTURE_2D);
+            GL11.glAlphaFunc(GL11.GL_GREATER, 0.1f);
+            // Background quads, one per line, exactly the vanilla extents.
             for (int i = 0; i < lines.length; i++) {
                 String line = lines[i];
-                if (line == null) {
+                if (line == null || line.isEmpty()) {
                     continue;
                 }
-                int w = mc.k.a(line);
-                float top = i * 10.0f;
-                GL11.glColor4f(0.0f, 0.0f, 0.0f, 0.25f);
-                GL11.glBegin(GL11.GL_QUADS);
-                GL11.glVertex2f(-w / 2.0f - 1.0f, top - 1.0f);
-                GL11.glVertex2f(-w / 2.0f - 1.0f, top + 8.0f);
-                GL11.glVertex2f(w / 2.0f + 1.0f, top + 8.0f);
-                GL11.glVertex2f(w / 2.0f + 1.0f, top - 1.0f);
-                GL11.glEnd();
+                drawTextBackground(mc.k.a(line) / 2, i * NAMETAG_LINE_PITCH);
             }
+            // Through-walls pass: vanilla draws the text at 0x20FFFFFF with the depth
+            // test off, then enables depth and draws it again in white.
             GL11.glEnable(GL11.GL_TEXTURE_2D);
             GL11.glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
             for (int i = 0; i < lines.length; i++) {
                 String line = lines[i];
-                if (line == null) {
+                if (line == null || line.isEmpty()) {
                     continue;
                 }
                 int w = mc.k.a(line);
-                mc.k.a(line, -w / 2.0f, i * 10.0f, 0xFFFFFFFF, true);
+                mc.k.a(line, -w / 2.0f, i * NAMETAG_LINE_PITCH, 0x20FFFFFF, false);
+            }
+            GL11.glEnable(GL11.GL_DEPTH_TEST);
+            GL11.glDepthMask(true);
+            for (int i = 0; i < lines.length; i++) {
+                String line = lines[i];
+                if (line == null || line.isEmpty()) {
+                    continue;
+                }
+                int w = mc.k.a(line);
+                mc.k.a(line, -w / 2.0f, i * NAMETAG_LINE_PITCH, 0xFFFFFFFF, false);
             }
         } finally {
             GL11.glMatrixMode(GL11.GL_MODELVIEW);

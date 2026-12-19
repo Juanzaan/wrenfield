@@ -9,6 +9,7 @@ use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::TryRecvError;
+use std::sync::OnceLock;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -71,6 +72,13 @@ pub enum Screen {
     Logs,
     Settings,
 }
+
+/// Quick links shown under the Home hero, in Lunar's home order.
+pub const HOME_QUICK_LINKS: [Screen; 3] = [Screen::Servers, Screen::Profiles, Screen::Settings];
+/// Secondary Home card row height (DIPs); the hero takes the rest.
+const HOME_CARDS_H: i32 = 168;
+/// Minimum hero height before the Home cards are dropped to keep the launch band.
+const HOME_HERO_MIN_H: i32 = 220;
 
 impl Screen {
     pub const TOP: [Screen; 4] = [Screen::Home, Screen::Profiles, Screen::Servers, Screen::Logs];
@@ -230,6 +238,8 @@ pub enum Action {
     SelectVersion(usize),
     VersionPrev,
     VersionNext,
+    ProfileChip,
+    DismissProfileMenu,
     AccountChip,
     CloseDrawer,
     DrawerDismiss,
@@ -777,6 +787,57 @@ struct Layout {
     inner: Rect,
 }
 
+/// Vertical split of the Home page below an optional deep-link banner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct HomeBands {
+    hero: Rect,
+    /// Secondary card row; `None` when the window is too short for both bands.
+    cards: Option<Rect>,
+    footer: Rect,
+}
+
+/// Lay out Home's hero, card row and status footer without painting.
+///
+/// The hero always wins the space contest: when the card row would leave it under
+/// [`HOME_HERO_MIN_H`], cards are dropped rather than squeezing the launch action.
+fn home_bands(inner: Rect, top: i32, m: Metrics) -> Option<HomeBands> {
+    if inner.w < m.px(320) || inner.h < m.px(220) {
+        return None;
+    }
+    let gap = m.px(theme::CARD_GAP);
+    let avail_h = (inner.bottom() - top).max(0);
+    if avail_h < m.px(160) {
+        return None;
+    }
+    let footer_h = m.px(92).min((avail_h / 3).max(m.px(64)));
+    let footer = Rect::new(inner.x, inner.bottom() - footer_h, inner.w, footer_h);
+    let body_h = (footer.y - gap - top).max(0);
+    let mut cards_h = m.px(HOME_CARDS_H).min(body_h / 3);
+    let mut hero_h = body_h - cards_h - gap;
+    if hero_h < m.px(HOME_HERO_MIN_H) {
+        cards_h = 0;
+        hero_h = body_h;
+    }
+    if hero_h < m.px(120) {
+        return None;
+    }
+    let hero = Rect::new(inner.x, top, inner.w, hero_h);
+    let cards = (cards_h > 0).then(|| Rect::new(inner.x, hero.bottom() + gap, inner.w, cards_h));
+    Some(HomeBands {
+        hero,
+        cards,
+        footer,
+    })
+}
+
+/// Existing navigation action behind one Home quick link.
+fn home_quick_link_action(screen: Screen) -> Action {
+    match screen {
+        Screen::Settings => Action::GoSettings,
+        other => Action::Nav(other),
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ButtonKind {
     Primary,
@@ -874,6 +935,9 @@ pub struct App {
     pub installed_versions: Vec<String>,
     pub versions: Vec<String>,
     pub version_menu_open: bool,
+    /// Home profile selector, opened by the chip beside the version chip.
+    profile_menu_open: bool,
+    profile_chip_rect: Option<Rect>,
     // -- Settings search / scroll --
     /// Search text over the Settings rows (transient; values persist, the query does not).
     pub settings_search: String,
@@ -963,6 +1027,8 @@ impl App {
             installed_versions: Vec::new(),
             versions: Vec::new(),
             version_menu_open: false,
+            profile_menu_open: false,
+            profile_chip_rect: None,
             settings_search: String::new(),
             settings_scroll: 0,
             settings_scroll_max: 0,
@@ -1163,6 +1229,7 @@ impl App {
         };
         self.screen = Screen::Home;
         self.version_menu_open = false;
+        self.profile_menu_open = false;
         self.deeplink_notice = Some((tone, message.clone()));
         self.push_log(LogKind::Launcher, format!("[deeplink] {message}"));
         self.set_status("Deep link", message, tone);
@@ -1314,6 +1381,81 @@ impl App {
         } else {
             "Guest".to_string()
         }
+    }
+
+    /// Avatar glyph for the Home account widget, taken from the active Lunar row (or the
+    /// offline name). Lunar's `accounts.json` carries no skin texture, so the glyph plus the
+    /// extracted auth icon is the closest local avatar source.
+    fn home_avatar_glyph(&self) -> String {
+        if self.config.account.mode.trim().eq_ignore_ascii_case("offline") {
+            return self
+                .config
+                .account
+                .offline_name
+                .trim()
+                .chars()
+                .next()
+                .map(|c| c.to_uppercase().collect::<String>())
+                .unwrap_or_else(|| "?".to_string());
+        }
+        self.accounts
+            .iter()
+            .find(|a| a.active)
+            .map(AccountRow::avatar_glyph)
+            .unwrap_or_else(|| "?".to_string())
+    }
+
+    /// Rank-like tier for the Home account widget. Lunar's `accounts.json` has no rank field;
+    /// the Xbox/account type is the only tier it carries, with explicit offline/guest states.
+    fn home_account_rank(&self) -> String {
+        if self.config.account.mode.trim().eq_ignore_ascii_case("offline") {
+            return "OFFLINE".to_string();
+        }
+        if let Some(active) = self.accounts.iter().find(|a| a.active) {
+            let ty = active.account_type.trim();
+            return if ty.is_empty() {
+                "LUNAR".to_string()
+            } else {
+                ty.to_uppercase()
+            };
+        }
+        "GUEST".to_string()
+    }
+
+    /// News/ticker lines for Home: live saved-server MOTDs when a ping is cached, otherwise
+    /// an explicitly labelled static preview. Returns `(live, lines)`.
+    fn home_news_lines(&self) -> (bool, Vec<String>) {
+        let mut live = Vec::new();
+        for entry in &self.servers {
+            if let PingState::Online(status) = self.ping_cache.state(entry) {
+                let motd = status.motd_first_line().trim();
+                live.push(format!(
+                    "{} · {} · {}",
+                    entry.name,
+                    if motd.is_empty() { "online" } else { motd },
+                    status.players_label()
+                ));
+                if live.len() == 2 {
+                    break;
+                }
+            }
+        }
+        if !live.is_empty() {
+            return (true, live);
+        }
+        let saved = self.servers.len();
+        let first = match &self.servers_error {
+            Some(error) => format!("Server feed unavailable · {error}"),
+            None if saved == 0 => "No saved servers yet.".to_string(),
+            None => format!("Live server feed idle · {saved} saved server(s)."),
+        };
+        (
+            false,
+            vec![
+                first,
+                "Ping from the Servers tab to fill this ticker.".to_string(),
+            ],
+        )
     }
 
     // -- refresh worker plumbing ---------------------------------------------
@@ -2511,6 +2653,7 @@ impl App {
                 self.hover = None;
                 self.pressed = None;
                 self.version_menu_open = false;
+                self.profile_menu_open = false;
                 if matches!(screen, Screen::Home | Screen::Settings) {
                     self.rescan_versions();
                 }
@@ -2523,6 +2666,7 @@ impl App {
                 self.hover = None;
                 self.pressed = None;
                 self.version_menu_open = false;
+                self.profile_menu_open = false;
                 self.rescan_versions();
             }
             Action::Play => self.start_launch_job(self.quickplay_args()),
@@ -2539,9 +2683,17 @@ impl App {
             Action::VersionChip => {
                 self.rescan_versions();
                 self.version_menu_open = !self.version_menu_open;
+                self.profile_menu_open = false;
                 self.focus = None;
             }
             Action::DismissVersionMenu => self.version_menu_open = false,
+            Action::ProfileChip => {
+                self.reload_profiles();
+                self.profile_menu_open = !self.profile_menu_open;
+                self.version_menu_open = false;
+                self.focus = None;
+            }
+            Action::DismissProfileMenu => self.profile_menu_open = false,
             Action::SelectVersion(index) => {
                 if let Some(version) = self.versions.get(index).cloned() {
                     self.set_version(version);
@@ -2563,6 +2715,7 @@ impl App {
                 } else {
                     self.drawer_open = true;
                     self.version_menu_open = false;
+                    self.profile_menu_open = false;
                     self.reload_accounts();
                     self.accounts_restart_note = None;
                     self.focus = None;
@@ -2628,7 +2781,10 @@ impl App {
                 };
                 self.set_status("Profiles", msg, tone);
             }
-            Action::UseProfile(index) => self.do_use_profile(index),
+            Action::UseProfile(index) => {
+                self.profile_menu_open = false;
+                self.do_use_profile(index);
+            }
             Action::OpenProfileFolder(index) => self.do_open_profile_folder(index),
             Action::CreateProfile => self.do_create_profile(),
             Action::DuplicateProfile(index) => self.do_duplicate_profile(index),
@@ -3740,6 +3896,7 @@ impl App {
     pub fn paint(&mut self, r: &mut Renderer, w: i32, h: i32) {
         self.hits.clear();
         self.version_chip_rect = None;
+        self.profile_chip_rect = None;
         r.clear(theme::BG);
         let layout = self.compute_layout(r, w, h);
         self.paint_top_bar(r, &layout);
@@ -3755,6 +3912,9 @@ impl App {
         r.pop_clip(saved);
         if self.version_menu_open && self.screen == Screen::Home {
             self.paint_version_menu(r, &layout);
+        }
+        if self.profile_menu_open && self.screen == Screen::Home {
+            self.paint_profile_menu(r, &layout);
         }
         if self.drawer_open {
             self.paint_accounts_drawer(r, &layout);
@@ -4215,9 +4375,6 @@ impl App {
     fn paint_home(&mut self, r: &mut Renderer, l: &Layout) {
         let m = l.m;
         let inner = l.inner;
-        if inner.w < m.px(320) || inner.h < m.px(220) {
-            return;
-        }
 
         // ---- deep-link banner (one line; click dismisses) -------------------
         let mut top = inner.y;
@@ -4260,43 +4417,65 @@ impl App {
             top = banner.bottom() + m.px(10);
         }
 
-        // ---- vertical split: hero, secondary cards, footer ------------------
-        let gap = m.px(theme::CARD_GAP);
-        let avail_h = (inner.bottom() - top).max(0);
-        let footer_h = m.px(92).min((avail_h / 3).max(m.px(64)));
-        let footer = Rect::new(inner.x, inner.bottom() - footer_h, inner.w, footer_h);
-        let body_h = (footer.y - gap - top).max(0);
-        let mut cards_h = m.px(150).min(body_h / 3);
-        let mut hero_h = body_h - cards_h - gap;
-        if hero_h < m.px(220) {
-            cards_h = 0;
-            hero_h = body_h;
+        let Some(bands) = home_bands(inner, top, m) else {
+            return;
+        };
+        if bands.hero.h >= m.px(120) {
+            self.paint_home_hero(r, l, bands.hero);
         }
-        let hero = Rect::new(inner.x, top, inner.w, hero_h.max(0));
-        if hero.h >= m.px(120) {
-            self.paint_home_hero(r, l, hero);
-        }
-        if cards_h > 0 {
-            let cards = Rect::new(inner.x, hero.bottom() + gap, inner.w, cards_h);
+        if let Some(cards) = bands.cards {
             if matches!(self.launch, LaunchState::Failed { .. }) {
                 self.paint_failure_card(r, cards);
-            } else {
-                let half = (inner.w - gap) / 2;
-                self.paint_servers_card(r, Rect::new(cards.x, cards.y, half, cards.h));
+            } else if cards.w >= m.px(480) {
+                let gap = m.px(theme::CARD_GAP);
+                let card_w = (cards.w - gap * 2) / 3;
+                self.paint_news_card(r, Rect::new(cards.x, cards.y, card_w, cards.h));
+                self.paint_servers_card(
+                    r,
+                    Rect::new(cards.x + card_w + gap, cards.y, card_w, cards.h),
+                );
                 self.paint_profiles_card(
                     r,
-                    Rect::new(cards.x + half + gap, cards.y, inner.w - half - gap, cards.h),
+                    Rect::new(
+                        cards.x + (card_w + gap) * 2,
+                        cards.y,
+                        cards.w - (card_w + gap) * 2,
+                        cards.h,
+                    ),
+                );
+            } else {
+                let half = (cards.w - m.px(theme::CARD_GAP)) / 2;
+                self.paint_news_card(r, Rect::new(cards.x, cards.y, half, cards.h));
+                self.paint_servers_card(
+                    r,
+                    Rect::new(
+                        cards.x + half + m.px(theme::CARD_GAP),
+                        cards.y,
+                        cards.w - half - m.px(theme::CARD_GAP),
+                        cards.h,
+                    ),
                 );
             }
         }
-        self.paint_home_footer(r, l, footer);
+        self.paint_home_footer(r, l, bands.footer);
     }
 
-    /// Hero card: account name, profile facts and the launch action row.
+    /// Lunar-style hero: splash/panorama art, account widget, launch action and quick links.
     fn paint_home_hero(&mut self, r: &mut Renderer, l: &Layout, hero: Rect) {
         let m = l.m;
-        let pad = m.px(theme::CARD_PAD);
-        self.paint_card(r, hero);
+        let pad = m.px(24);
+        let radius = m.px(theme::RADIUS_LARGE);
+
+        r.fill_round_rect(hero, radius, theme::LUNAR_TEAL);
+        if let Some(art) = home_backdrop() {
+            let saved = r.push_clip(hero);
+            r.draw_rgba(art, hero, RgbaFit::Cover);
+            r.pop_clip(saved);
+            r.fill_rect_alpha(hero, theme::BG, 140);
+            let lower = Rect::new(hero.x, hero.y + hero.h / 3, hero.w, hero.h - hero.h / 3);
+            r.fill_rect_alpha(lower, theme::PANEL, 110);
+        }
+        r.stroke_round_rect(hero, radius, theme::BORDER, 1);
 
         let version = self.config.version_id.clone();
         let profile = self.config.profile_name.clone();
@@ -4310,7 +4489,8 @@ impl App {
         let resolution = self.config.resolution_summary();
         let quickplay = self.quickplay.as_ref().map(|s| s.label());
         let (pill_text, pill_dot) = self.state_pill();
-        let (can_play, busy, cancelled) = (self.can_play(), self.launch_is_busy(), self.cancel_requested);
+        let (can_play, busy, cancelled) =
+            (self.can_play(), self.launch_is_busy(), self.cancel_requested);
         let running = matches!(
             self.launch,
             LaunchState::Running { .. } | LaunchState::Exiting { .. }
@@ -4321,220 +4501,329 @@ impl App {
             _ => "PLAY",
         };
 
-        let mut y = hero.y + pad;
-        let eyebrow_h = m.px(16);
         let assets = lunar_assets::ui();
-        let mut eyebrow_x = hero.x + pad;
-        if let Some(star) = &assets.star_icon {
-            let s = m.px(12);
-            if r.draw_rgba_tinted(
-                star,
-                Rect::new(eyebrow_x, y + (eyebrow_h - s) / 2, s, s),
-                RgbaFit::Contain,
-                theme::LUNAR_GOLD,
-                255,
-            ) {
-                eyebrow_x += s + m.px(6);
+        let top = hero.y + pad;
+        let eyebrow_h = m.px(16);
+        let account_h = m.px(46);
+        let account_w = m.px(270).min((hero.w - pad * 2).max(0));
+        let account = Rect::new(hero.right() - pad - account_w, top, account_w, account_h);
+        let show_account = account_w >= m.px(180) && hero.h >= m.px(190);
+        if show_account {
+            self.paint_home_account_widget(r, account);
+        }
+        let eyebrow_w = if show_account {
+            (account.x - m.px(12) - (hero.x + pad)).max(0)
+        } else {
+            (hero.w - pad * 2).max(0)
+        };
+        self.paint_eyebrow(
+            r,
+            Rect::new(hero.x + pad, top, eyebrow_w, eyebrow_h),
+            "WELCOME BACK",
+            assets.star_icon.as_ref(),
+        );
+
+        // Bottom-anchored launch band: action row, then quick links + state pill.
+        let quick_h = m.px(26);
+        let btn_h = m.px(52);
+        let bottom_pad = m.px(18);
+        let quick_y = hero.bottom() - bottom_pad - quick_h;
+        let action_y = quick_y - m.px(10) - btn_h;
+
+        let mut y = top + account_h + m.px(14);
+        let title_h = m.px(40);
+        if y + title_h <= action_y - m.px(6) {
+            r.text(
+                "Ready to play",
+                Rect::new(hero.x + pad, y, hero.w - pad * 2, title_h),
+                FontRole::Title,
+                theme::TEXT,
+                Align::Left,
+            );
+            y += title_h + m.px(2);
+            let line_h = m.px(20);
+            if y + line_h <= action_y - m.px(4) {
+                r.text(
+                    &format!("{name}  ·  Profile {profile}  ·  Minecraft {version}  ·  {agent}"),
+                    Rect::new(hero.x + pad, y, hero.w - pad * 2, line_h),
+                    FontRole::Body,
+                    theme::TEXT_DIM,
+                    Align::Left,
+                );
+                y += line_h + m.px(2);
+            }
+            let mut meta = format!("Heap {memory} MB  ·  {resolution}");
+            if let Some(server) = &quickplay {
+                meta.push_str("  ·  quickplay ");
+                meta.push_str(server);
+            }
+            if y + m.px(18) <= action_y - m.px(4) {
+                r.text(
+                    &meta,
+                    Rect::new(hero.x + pad, y, hero.w - pad * 2, m.px(18)),
+                    FontRole::Caption,
+                    theme::TEXT_MUTED,
+                    Align::Left,
+                );
             }
         }
-        r.text(
-            "WELCOME BACK",
-            Rect::new(eyebrow_x, y, (hero.w / 2 - (eyebrow_x - hero.x)).max(0), eyebrow_h),
-            FontRole::CaptionSemibold,
-            theme::ACCENT,
-            Align::Left,
-        );
-        let pill_h = m.px(24);
-        let pill_w = m.px(36) + r.text_width(pill_text, FontRole::CaptionSemibold);
-        let pill = Rect::new(hero.right() - pad - pill_w, y - m.px(2), pill_w, pill_h);
-        r.round_rect(pill, pill_h / 2, theme::RAISED, Some(theme::BORDER));
-        let dot_r = m.px(4);
-        let dot_cx = pill.x + m.px(12) + dot_r;
-        r.fill_circle(dot_cx, pill.y + pill.h / 2, dot_r, pill_dot);
-        r.text(
-            pill_text,
-            Rect::new(dot_cx + dot_r + m.px(6), pill.y, pill.w, pill.h),
-            FontRole::CaptionSemibold,
-            theme::TEXT_DIM,
-            Align::Left,
-        );
-        y += eyebrow_h + m.px(6);
 
-        // The account name is the hero's big line, with the Lunar mark on the right.
-        let title_h = m.px(42);
-        let mark_size = m.px(30);
-        let title_w = if assets.logo_mark.is_some() {
-            (hero.w - pad * 2 - mark_size - m.px(12)).max(0)
-        } else {
-            hero.w - pad * 2
-        };
+        if action_y >= top {
+            let play = Rect::new(hero.x + pad, action_y, m.px(220), btn_h);
+            if can_play {
+                self.button(
+                    r,
+                    play,
+                    play_label,
+                    ButtonKind::Primary,
+                    FontRole::Brand,
+                    Action::Play,
+                );
+                if let Some(icon) = &assets.play_icon {
+                    let s = m.px(15);
+                    r.draw_rgba_tinted(
+                        icon,
+                        Rect::new(play.x + m.px(24), play.y + (play.h - s) / 2, s, s),
+                        RgbaFit::Contain,
+                        theme::BG,
+                        255,
+                    );
+                }
+            } else {
+                self.paint_disabled_button(r, play, play_label, FontRole::Brand);
+            }
+
+            let mut next_x = play.right() + m.px(10);
+            if busy {
+                let stop_w = m.px(116).min((hero.right() - pad - next_x).max(0));
+                if stop_w >= m.px(84) {
+                    let stop = Rect::new(next_x, action_y, stop_w, btn_h);
+                    if cancelled {
+                        self.paint_disabled_button(r, stop, "STOPPING…", FontRole::BodySemibold);
+                    } else if running {
+                        self.button(
+                            r,
+                            stop,
+                            "STOP",
+                            ButtonKind::Secondary,
+                            FontRole::BodySemibold,
+                            Action::CancelLaunch,
+                        );
+                    } else {
+                        self.button(
+                            r,
+                            stop,
+                            "CANCEL",
+                            ButtonKind::Secondary,
+                            FontRole::BodySemibold,
+                            Action::CancelLaunch,
+                        );
+                    }
+                    next_x = stop.right() + m.px(10);
+                }
+            }
+
+            let chip_w = m.px(132).min((hero.right() - pad - next_x).max(0));
+            if chip_w >= m.px(90) {
+                let chip = Rect::new(next_x, action_y, chip_w, btn_h);
+                self.button(
+                    r,
+                    chip,
+                    &format!("{version}  ▾"),
+                    ButtonKind::Secondary,
+                    FontRole::BodySemibold,
+                    Action::VersionChip,
+                );
+                self.version_chip_rect = Some(chip);
+                next_x = chip.right() + m.px(10);
+            }
+            let profile_w = m.px(152).min((hero.right() - pad - next_x).max(0));
+            if profile_w >= m.px(100) {
+                let chip = Rect::new(next_x, action_y, profile_w, btn_h);
+                self.button(
+                    r,
+                    chip,
+                    &format!("{profile}  ▾"),
+                    ButtonKind::Secondary,
+                    FontRole::BodySemibold,
+                    Action::ProfileChip,
+                );
+                self.profile_chip_rect = Some(chip);
+            }
+        }
+
+        if quick_y >= top {
+            let mut qx = hero.x + pad;
+            for screen in HOME_QUICK_LINKS {
+                let label = screen.label();
+                let w = (r.text_width(label, FontRole::BodySemibold) + m.px(28)).max(m.px(70));
+                if qx + w > hero.right() - pad {
+                    break;
+                }
+                self.chip_button(
+                    r,
+                    Rect::new(qx, quick_y, w, quick_h),
+                    label,
+                    false,
+                    home_quick_link_action(screen),
+                );
+                qx += w + m.px(8);
+            }
+            let pill_w = m.px(36) + r.text_width(pill_text, FontRole::CaptionSemibold);
+            let pill_x = hero.right() - pad - pill_w;
+            if pill_x > qx + m.px(8) {
+                let pill = Rect::new(pill_x, quick_y, pill_w, quick_h);
+                r.round_rect(pill, quick_h / 2, theme::RAISED, Some(theme::BORDER));
+                let dot_r = m.px(4);
+                let dot_cx = pill.x + m.px(12) + dot_r;
+                r.fill_circle(dot_cx, pill.y + pill.h / 2, dot_r, pill_dot);
+                r.text(
+                    pill_text,
+                    Rect::new(dot_cx + dot_r + m.px(6), pill.y, pill.w, pill.h),
+                    FontRole::CaptionSemibold,
+                    theme::TEXT_DIM,
+                    Align::Left,
+                );
+            }
+        }
+    }
+
+    /// Account widget inside the hero: glyph avatar, Lunar display name and the account tier
+    /// available in `accounts.json` (Xbox), with offline/guest states named explicitly.
+    fn paint_home_account_widget(&mut self, r: &mut Renderer, rect: Rect) {
+        let m = r.metrics();
+        let action = Action::AccountChip;
+        let (hovered, pressed) = self.button_state(&action);
+        let bg = r.interactive_fill(theme::PANEL, theme::HOVER, theme::HOVER, hovered, pressed);
+        r.round_rect(rect, m.px(theme::RADIUS_BUTTON), bg, Some(theme::BORDER));
+
+        let avatar = m.px(32);
+        let avatar_rect = Rect::new(
+            rect.x + m.px(8),
+            rect.y + (rect.h - avatar) / 2,
+            avatar,
+            avatar,
+        );
+        r.fill_circle(
+            avatar_rect.x + avatar / 2,
+            avatar_rect.y + avatar / 2,
+            avatar / 2,
+            theme::ACCENT_SOFT,
+        );
         r.text(
-            &name,
-            Rect::new(hero.x + pad, y, title_w, title_h),
-            FontRole::Title,
+            &self.home_avatar_glyph(),
+            avatar_rect,
+            FontRole::BodySemibold,
+            theme::ACCENT,
+            Align::Center,
+        );
+        if let Some(icon) = &lunar_assets::ui().account_icon {
+            let badge = m.px(14);
+            let badge_rect = Rect::new(
+                avatar_rect.right() - badge,
+                avatar_rect.bottom() - badge,
+                badge,
+                badge,
+            );
+            r.fill_circle(
+                badge_rect.x + badge / 2,
+                badge_rect.y + badge / 2,
+                badge / 2,
+                theme::RAISED,
+            );
+            r.draw_rgba_tinted(
+                icon,
+                badge_rect.inset(m.px(2), m.px(2)),
+                RgbaFit::Contain,
+                theme::TEXT,
+                255,
+            );
+        }
+
+        let rank = self.home_account_rank();
+        let rank_color = match rank.as_str() {
+            "GUEST" | "OFFLINE" => theme::TEXT_MUTED,
+            _ => theme::LUNAR_GOLD,
+        };
+        let text_x = avatar_rect.right() + m.px(10);
+        let text_w = (rect.right() - m.px(28) - text_x).max(0);
+        r.text(
+            &self.active_account_label(),
+            Rect::new(text_x, rect.y + m.px(7), text_w, m.px(18)),
+            FontRole::BodySemibold,
             theme::TEXT,
             Align::Left,
         );
-        if let Some(mark) = &assets.logo_mark {
-            r.draw_rgba_tinted(
-                mark,
-                Rect::new(
-                    hero.right() - pad - mark_size,
-                    y + (title_h - mark_size) / 2,
-                    mark_size,
-                    mark_size,
-                ),
-                RgbaFit::Contain,
-                theme::TEXT,
-                210,
-            );
-        }
-        y += title_h + m.px(2);
-
-        let line_h = m.px(20);
         r.text(
-            &format!("Profile {profile}  ·  Minecraft {version}  ·  {agent}"),
-            Rect::new(hero.x + pad, y, hero.w - pad * 2, line_h),
-            FontRole::Body,
-            theme::TEXT_DIM,
+            &rank,
+            Rect::new(text_x, rect.y + m.px(24), text_w, m.px(14)),
+            FontRole::CaptionSemibold,
+            rank_color,
             Align::Left,
         );
-        y += line_h + m.px(2);
+        let cx = rect.right() - m.px(16);
+        let cy = rect.y + rect.h / 2;
+        let arm = m.px(4);
+        let drop = m.px(2);
+        r.line(cx - arm, cy - drop, cx, cy + drop, theme::TEXT_DIM);
+        r.line(cx, cy + drop, cx + arm, cy - drop, theme::TEXT_DIM);
+        self.register(rect, action);
+    }
 
-        let mut meta = format!("Heap {memory} MB  ·  {resolution}");
-        if let Some(server) = &quickplay {
-            meta.push_str("  ·  quickplay ");
-            meta.push_str(server);
-        }
-        r.text(
-            &meta,
-            Rect::new(hero.x + pad, y, hero.w - pad * 2, m.px(18)),
-            FontRole::Caption,
-            theme::TEXT_MUTED,
-            Align::Left,
+    /// News/ticker card: live saved-server MOTDs when a ping exists, otherwise a clearly
+    /// labelled static preview (Lunar's layout metadata is not fetched by this launcher).
+    fn paint_news_card(&mut self, r: &mut Renderer, rect: Rect) {
+        let m = r.metrics();
+        let pad = m.px(16);
+        self.paint_card(r, rect);
+        let x = rect.x + pad;
+        let w = (rect.w - pad * 2).max(0);
+        let mut y = rect.y + pad;
+
+        let eyebrow_h = m.px(16);
+        self.paint_eyebrow(
+            r,
+            Rect::new(x, y, (w - m.px(84)).max(0), eyebrow_h),
+            "SERVER NEWS",
+            nav_asset(Screen::Servers),
         );
-        y += m.px(18) + m.px(10);
+        let (live, lines) = self.home_news_lines();
+        let tag = if live { "LIVE" } else { "STATIC PREVIEW" };
+        let tag_w = r.text_width(tag, FontRole::Micro);
+        r.text(
+            tag,
+            Rect::new(x + w - tag_w, y, tag_w + m.px(2), eyebrow_h),
+            FontRole::Micro,
+            if live { theme::SUCCESS } else { theme::TEXT_MUTED },
+            Align::Right,
+        );
+        y += eyebrow_h + m.px(7);
 
-        // Action row: Play, Stop/Cancel, version chip, Settings.
-        let btn_h = m.px(48);
-        let btn_y = y;
-        let play = Rect::new(hero.x + pad, btn_y, m.px(208), btn_h);
-        if can_play {
-            self.button(
-                r,
-                play,
-                play_label,
-                ButtonKind::Primary,
-                FontRole::Brand,
-                Action::Play,
-            );
-        } else {
-            self.paint_disabled_button(r, play, play_label, FontRole::Brand);
-        }
-        if can_play && play_label == "PLAY" {
-            if let Some(icon) = &assets.play_icon {
-                let s = m.px(14);
-                r.draw_rgba_tinted(
-                    icon,
-                    Rect::new(play.x + m.px(22), play.y + (play.h - s) / 2, s, s),
-                    RgbaFit::Contain,
-                    theme::BG,
-                    255,
-                );
+        let line_h = m.px(18);
+        for line in lines.iter().take(2) {
+            if y + line_h > rect.bottom() - pad - m.px(24) {
+                break;
             }
-        }
-        let mut next_x = play.right() + m.px(10);
-        if busy {
-            let stop = Rect::new(next_x, btn_y, m.px(124), btn_h);
-            if cancelled {
-                self.paint_disabled_button(r, stop, "STOPPING…", FontRole::BodySemibold);
-            } else if running {
-                self.button(
-                    r,
-                    stop,
-                    "STOP",
-                    ButtonKind::Secondary,
-                    FontRole::BodySemibold,
-                    Action::CancelLaunch,
-                );
-            } else {
-                self.button(
-                    r,
-                    stop,
-                    "CANCEL",
-                    ButtonKind::Secondary,
-                    FontRole::BodySemibold,
-                    Action::CancelLaunch,
-                );
-            }
-            next_x = stop.right() + m.px(10);
-        }
-        // Version chip stays reachable; Settings folds away on narrow windows.
-        let chip_w = m.px(128).min((hero.right() - pad - next_x).max(0));
-        if chip_w >= m.px(84) {
-            let chip = Rect::new(next_x, btn_y, chip_w, btn_h);
-            self.button(
-                r,
-                chip,
-                &format!("{version}  ▾"),
-                ButtonKind::Secondary,
-                FontRole::BodySemibold,
-                Action::VersionChip,
+            let cut = r.ellipsize(line, w, FontRole::Caption);
+            r.text(
+                &cut,
+                Rect::new(x, y, w, line_h),
+                FontRole::Caption,
+                if live { theme::TEXT_DIM } else { theme::TEXT_MUTED },
+                Align::Left,
             );
-            self.version_chip_rect = Some(chip);
-            next_x = chip.right() + m.px(10);
-        }
-        let settings_w = m.px(112);
-        if next_x + settings_w <= hero.right() - pad {
-            self.button(
-                r,
-                Rect::new(next_x, btn_y, settings_w, btn_h),
-                "Settings",
-                ButtonKind::Ghost,
-                FontRole::BodySemibold,
-                Action::GoSettings,
-            );
+            y += line_h;
         }
 
-        // Art band fills whatever is left under the action row: the Lunar splash
-        // when extracted, else the legacy home container BMP.
-        let band_top = btn_y + btn_h + m.px(10);
-        let band_h = (hero.bottom() - pad - band_top)
-            .clamp(0, m.px(96))
-            .max(0);
-        if band_h >= m.px(40) {
-            let band = Rect::new(
-                hero.x + pad,
-                hero.bottom() - pad - band_h,
-                hero.w - pad * 2,
-                band_h,
-            );
-            let mut drew = false;
-            if let Some(splash) = &assets.splash {
-                if r.draw_rgba(splash, band, RgbaFit::Cover) {
-                    r.fill_rect_alpha(band, theme::BG, 96);
-                    r.stroke_round_rect(
-                        band,
-                        m.px(theme::RADIUS_SMALL),
-                        theme::LUNAR_GOLD,
-                        1,
-                    );
-                    drew = true;
-                }
-            }
-            if !drew {
-                if let Some(path) = lunar_assets::hero_image() {
-                    if r.bitmap_cover(&path, band) {
-                        r.stroke_round_rect(
-                            band,
-                            m.px(theme::RADIUS_SMALL),
-                            theme::BORDER_SOFT,
-                            1,
-                        );
-                    }
-                }
-            }
-        }
+        let open = Rect::new(x, rect.bottom() - pad - m.px(24), m.px(108), m.px(24));
+        self.button(
+            r,
+            open,
+            "Open servers",
+            ButtonKind::Ghost,
+            FontRole::CaptionSemibold,
+            Action::Nav(Screen::Servers),
+        );
     }
 
     /// Secondary card: saved servers with a one-click quickplay join.
@@ -5230,6 +5519,121 @@ impl App {
                 r.line(cx - a, cy, cx - m.px(1), cy + m.px(4), theme::ACCENT);
                 r.line(cx - m.px(1), cy + m.px(4), cx + a, cy - m.px(4), theme::ACCENT);
             }
+            self.register(row, action);
+            iy += item_h;
+        }
+    }
+
+    /// Dropdown from the Home profile chip; rows reuse [`Action::UseProfile`] so the chip and
+    /// the Profiles tab commit through one path.
+    fn paint_profile_menu(&mut self, r: &mut Renderer, l: &Layout) {
+        let m = l.m;
+        self.register(Rect::new(0, 0, l.w, l.h), Action::DismissProfileMenu);
+        let Some(anchor) = self.profile_chip_rect else {
+            return;
+        };
+        let items = self.profiles.clone();
+        let pad = m.px(6);
+        let item_h = m.px(34);
+        let rows = items.len().max(1);
+        let text_w = items
+            .iter()
+            .map(|p| r.text_width(&p.entry.display_name, FontRole::BodySemibold))
+            .max()
+            .unwrap_or(0);
+        let menu_w = anchor
+            .w
+            .max(text_w + m.px(96))
+            .min(m.px(320));
+        let menu_h = pad * 2 + item_h * rows as i32;
+        let x = anchor
+            .x
+            .clamp(m.px(8), (l.w - menu_w - m.px(8)).max(m.px(8)));
+        let mut y = anchor.bottom() + m.px(4);
+        if y + menu_h > l.h - m.px(8) {
+            y = (anchor.y - menu_h - m.px(4)).max(m.px(8));
+        }
+        let menu = Rect::new(x, y, menu_w, menu_h);
+        r.round_rect(
+            menu,
+            m.px(theme::RADIUS_BUTTON),
+            theme::RAISED,
+            Some(theme::BORDER),
+        );
+
+        if items.is_empty() {
+            let row = Rect::new(menu.x + m.px(4), menu.y + pad, menu.w - m.px(8), item_h);
+            r.text(
+                "Manage profiles",
+                Rect::new(row.x + m.px(10), row.y, row.w - m.px(20), row.h),
+                FontRole::Body,
+                theme::TEXT_DIM,
+                Align::Left,
+            );
+            self.register(row, Action::Nav(Screen::Profiles));
+            return;
+        }
+
+        let icon_slugs: Vec<String> = items.iter().map(|p| p.entry.icon_name.clone()).collect();
+        let mut iy = menu.y + pad;
+        for (i, profile) in items.iter().enumerate() {
+            let row = Rect::new(menu.x + m.px(4), iy, menu.w - m.px(8), item_h);
+            let current = profile.entry.name == self.config.profile_name;
+            let action = Action::UseProfile(i);
+            let (hovered, pressed) = self.button_state(&action);
+            if current || hovered || pressed {
+                r.fill_round_rect(
+                    row,
+                    m.px(6),
+                    if pressed {
+                        theme::PANEL
+                    } else if hovered {
+                        theme::HOVER
+                    } else {
+                        theme::PANEL
+                    },
+                );
+            }
+            let dot_x = row.x + m.px(12);
+            let dot_y = row.y + row.h / 2;
+            let icon = lunar_assets::ui().profile_icon(&icon_slugs[i]);
+            let drew = icon
+                .map(|img| {
+                    let s = m.px(16);
+                    r.draw_rgba_tinted(
+                        img,
+                        Rect::new(dot_x - s / 2, dot_y - s / 2, s, s),
+                        RgbaFit::Contain,
+                        if current { theme::ACCENT } else { theme::TEXT_DIM },
+                        255,
+                    )
+                })
+                .unwrap_or(false);
+            if !drew {
+                r.fill_circle(
+                    dot_x,
+                    dot_y,
+                    m.px(3),
+                    if current { theme::ACCENT } else { theme::TEXT_MUTED },
+                );
+            }
+            let tx = dot_x + m.px(12);
+            let status = profile.entry.status_label();
+            let status_w = r.text_width(&status, FontRole::Micro);
+            r.text(
+                &profile.entry.display_name,
+                Rect::new(tx, row.y, (row.right() - m.px(10) - status_w - tx).max(0), row.h),
+                FontRole::BodySemibold,
+                if current { theme::ACCENT } else { theme::TEXT },
+                Align::Left,
+            );
+            r.text(
+                &status,
+                Rect::new(row.right() - m.px(8) - status_w, row.y, status_w + m.px(2), row.h),
+                FontRole::Micro,
+                theme::TEXT_MUTED,
+                Align::Right,
+            );
             self.register(row, action);
             iy += item_h;
         }
@@ -7871,6 +8275,22 @@ fn paint_nav_icon(r: &mut Renderer, screen: Screen, rect: Rect, color: COLORREF)
     }
 }
 
+/// Hero art: the extracted Lunar splash, or the first panorama face when only that exists.
+/// Decoded once per process; a missing asset folder simply leaves the vector teal fill.
+fn home_backdrop() -> Option<&'static RgbaImage> {
+    let ui = lunar_assets::ui();
+    if let Some(splash) = ui.splash.as_ref() {
+        return Some(splash);
+    }
+    static PANORAMA: OnceLock<Option<RgbaImage>> = OnceLock::new();
+    PANORAMA
+        .get_or_init(|| {
+            let root = lunar_assets::root()?;
+            lunar_assets::load_image(&root.join("backgrounds").join("panorama_0.png")).ok()
+        })
+        .as_ref()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -10170,5 +10590,161 @@ mod tests {
         // Hero keeps the version chip anchor and the Play action.
         assert!(app.version_chip_rect.is_some());
         assert!(app.hits.iter().any(|h| h.action == Action::Play));
+    }
+
+    #[test]
+    fn home_bands_keep_hero_cards_and_footer_ordered() {
+        let m = Metrics::new(96);
+        let inner = Rect::new(0, 0, 864, 628);
+        let full = home_bands(inner, 0, m).expect("default Home lays out");
+        assert_eq!(full.hero, Rect::new(0, 0, 864, 336));
+        let cards = full.cards.expect("default Home has the card row");
+        assert_eq!(cards.y, full.hero.bottom() + m.px(theme::CARD_GAP));
+        assert!(full.footer.y >= cards.bottom() + m.px(theme::CARD_GAP));
+        assert_eq!(full.footer.bottom(), inner.bottom());
+
+        // The 940x620 floor keeps both bands, just shorter.
+        let small = home_bands(Rect::new(0, 0, 684, 528), 0, m).expect("small Home lays out");
+        assert_eq!(small.hero.h, 264);
+        assert!(small.cards.is_some());
+
+        // A short window drops the cards instead of squeezing the launch hero.
+        let tight = home_bands(Rect::new(0, 0, 400, 220), 0, m).expect("tight Home keeps hero");
+        assert!(tight.cards.is_none());
+        assert_eq!(tight.hero.h, 131);
+
+        // Degenerate sizes paint nothing.
+        assert!(home_bands(Rect::new(0, 0, 319, 300), 0, m).is_none());
+        assert!(home_bands(Rect::new(0, 0, 400, 219), 0, m).is_none());
+    }
+
+    #[test]
+    fn home_quick_links_map_to_existing_navigation_actions() {
+        assert_eq!(
+            HOME_QUICK_LINKS,
+            [Screen::Servers, Screen::Profiles, Screen::Settings]
+        );
+        assert_eq!(
+            home_quick_link_action(Screen::Servers),
+            Action::Nav(Screen::Servers)
+        );
+        assert_eq!(
+            home_quick_link_action(Screen::Profiles),
+            Action::Nav(Screen::Profiles)
+        );
+        assert_eq!(home_quick_link_action(Screen::Settings), Action::GoSettings);
+    }
+
+    #[test]
+    fn home_hero_registers_account_play_and_both_selector_chips() {
+        let (_root, _paths, mut app) = fresh_app("home-lunar-hero");
+        let Ok(mut r) = Renderer::new(1120, 720, 96) else {
+            return;
+        };
+        app.paint(&mut r, 1120, 720);
+        assert!(app.version_chip_rect.is_some(), "version chip anchored");
+        assert!(app.profile_chip_rect.is_some(), "profile chip anchored");
+        for expected in [
+            Action::Play,
+            Action::VersionChip,
+            Action::ProfileChip,
+            Action::AccountChip,
+            Action::Nav(Screen::Servers),
+            Action::Nav(Screen::Profiles),
+            Action::GoSettings,
+        ] {
+            assert!(
+                app.hits.iter().any(|h| h.action == expected),
+                "missing {expected:?}"
+            );
+        }
+        // The account widget and the top-right chip both open the drawer.
+        assert!(app.hits.iter().filter(|h| h.action == Action::AccountChip).count() >= 2);
+    }
+
+    #[test]
+    fn home_profile_chip_opens_a_selector_that_commits_through_use_profile() {
+        let root = TempRoot::new("home-profile-menu");
+        let paths = test_paths(&root.0);
+        let game = profiles::game_settings_dir(&paths.lunar_dir);
+        std::fs::create_dir_all(game.join("Default")).unwrap();
+        std::fs::create_dir_all(game.join("Arena PvP")).unwrap();
+        std::fs::write(
+            game.join("profile_manager.json"),
+            serde_json::to_vec(&serde_json::json!([
+                {"name": "Default", "displayName": "Default", "default": true, "active": true},
+                {"name": "Arena PvP", "displayName": "Arena PvP", "iconName": "crossed-swords"}
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+        let mut app = App::new(GuiConfig::load(&paths.own, &paths.lunar_settings), paths.clone());
+        let Ok(mut r) = Renderer::new(1120, 720, 96) else {
+            return;
+        };
+        app.paint(&mut r, 1120, 720);
+        app.perform(Action::ProfileChip);
+        assert!(app.profile_menu_open);
+        app.paint(&mut r, 1120, 720);
+        let row = app
+            .hits
+            .iter()
+            .rev()
+            .find(|h| h.action == Action::UseProfile(1))
+            .map(|h| (h.rect.x + h.rect.w / 2, h.rect.y + h.rect.h / 2));
+        let (x, y) = row.expect("profile menu lists Arena PvP");
+        assert_eq!(app.action_at(x, y), Some(Action::UseProfile(1)));
+        app.perform(Action::UseProfile(1));
+        assert_eq!(app.config.profile_name, "Arena PvP");
+        assert!(!app.profile_menu_open, "choosing a profile closes the menu");
+    }
+
+    #[test]
+    fn home_news_is_live_from_ping_cache_and_clearly_static_without_it() {
+        let (_root, _paths, mut app) = fresh_app("home-news");
+        let (live, lines) = app.home_news_lines();
+        assert!(!live);
+        assert!(lines[0].contains("Live server feed idle"), "{lines:?}");
+        assert!(lines[1].contains("Ping from the Servers tab"));
+
+        let entry = app.servers[0].clone();
+        app.ping_cache.store(
+            &entry,
+            Ok(ServerStatus {
+                motd: "Welcome home".to_string(),
+                players_online: 12,
+                players_max: 100,
+                latency_ms: 42,
+                ..Default::default()
+            }),
+        );
+        let (live, lines) = app.home_news_lines();
+        assert!(live);
+        assert!(lines[0].contains("Welcome home"), "{lines:?}");
+        assert!(lines[0].contains("12/100"), "{lines:?}");
+    }
+
+    #[test]
+    fn home_account_widget_uses_lunar_row_name_type_and_offline_state() {
+        let (_root, _paths, mut app) = fresh_app("home-account-widget");
+        app.config.account.mode = "offline".to_string();
+        app.config.account.offline_name = "steve".to_string();
+        assert_eq!(app.home_account_rank(), "OFFLINE");
+        assert_eq!(app.home_avatar_glyph(), "S");
+
+        app.config.account.mode = "lunar".to_string();
+        app.accounts = vec![AccountRow {
+            local_id: "local-1".to_string(),
+            display_name: "Tester".to_string(),
+            username: "Tester".to_string(),
+            profile_name: "Tester".to_string(),
+            account_type: "Xbox".to_string(),
+            active: true,
+            expiry_unix: None,
+            has_refresh_token: true,
+        }];
+        assert_eq!(app.home_account_rank(), "XBOX");
+        assert_eq!(app.home_avatar_glyph(), "T");
+        assert_eq!(app.active_account_label(), "Tester");
     }
 }
