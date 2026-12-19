@@ -16,6 +16,7 @@ pub mod easing;
 pub mod emote_anim;
 pub mod font;
 pub mod gecko;
+pub mod hud_raster;
 mod image;
 pub mod model_parts;
 pub mod molang;
