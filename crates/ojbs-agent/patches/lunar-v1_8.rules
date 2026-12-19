@@ -229,3 +229,31 @@ member=bew#interface:ojbs/EntityPlayerSPBridge
 # bpx - net/minecraft/client/audio/SoundManager  (research/59 L124)
 # =====================================================================
 member=bpx#interface:ojbs/SoundManagerBridge
+
+# =====================================================================
+# Lunar platform bootstrap and the Minecraft bridge - no rule added
+# =====================================================================
+# Evidence: javap of legacy-0.1.0-SNAPSHOT-all-nomappings.jar and lunar.jar.
+#   vbnshjtpctuvun.lunar$main -> fahpcbegjwhcpj.ymgswctanvtsev(new weaqwstgosdgnx())
+#   dwrslqcdyzcpxy (@Mixin net.minecraft.client.Minecraft, priority -10000)
+#       interfaces added: net/minecraft/util/IThreadListener,
+#                          net/minecraft/profiler/ISnooperInfo,
+#                          com/moonsworth/lunar/dqzijtbjmcqnnv/kqsgbmqrcnszsl/kewlwgzrxblseh
+#       methods: one injected method lunar$run(CallbackInfo) at run() HEAD ->
+#                fahpcbegjwhcpj.kejlmnkgfsfhbq((kewlwgzrxblseh) this)
+# The 140 bridge$* bodies come from the other mixins of
+# mixins.lunar_lib-bridge-impl_legacy.json (the main one is
+# reimsblmtiwyxu.vjvnnsijimzsze), which implement them as casts of vanilla fields.
+#
+# Not written as rules, deliberately:
+#   member=ave#interface:com/moonsworth/lunar/.../kewlwgzrxblseh
+# would arm (the arming check only validates interfaces prefixed ojbs/), but ave is
+# loaded on every run, including Java 8 runs where the launcher skips Lunar's jars -
+# the interface would fail to resolve and kill the game at class load. And
+#   member=ave#method:bridge$getWorld()...:ojbs.Hooks.bridgeGetWorld
+# cannot work: MemberRule always emits ACC_PUBLIC|ACC_STATIC methods
+# (transformer.rs MemberRule::parse, access 0x0009), and a static method never
+# satisfies an invokeinterface lookup, so ave would still throw
+# AbstractMethodError for every method the interface declares abstract.
+# Boot therefore installs proxies of the handle and the bridge instead
+# (Boot.lunarBootstrap; Hooks.handleDispatch / Hooks.bridgeDispatch).

@@ -1332,6 +1332,272 @@ public final class Hooks {
     }
 
     // ------------------------------------------------------------------
+    // Lunar Minecraft bridge - Boot's proxy handler calls bridgeDispatch
+    // ------------------------------------------------------------------
+
+    /** Cap on distinct bridge method names logged (per-release names are open-ended). */
+    private static final int MAX_BRIDGE_LOGGED = 64;
+    /** Distinct bridge method names already logged; bounded by {@link #MAX_BRIDGE_LOGGED}. */
+    private static final java.util.Set<String> bridgeLogged = new java.util.HashSet<String>();
+    /** Distinct platform-handle method names already logged (same bound). */
+    private static final java.util.Set<String> handleLogged = new java.util.HashSet<String>();
+
+    /**
+     * Answers one method of Lunar's {@code kewlwgzrxblseh} Minecraft bridge. Boot installs a
+     * {@link java.lang.reflect.Proxy} of that interface through
+     * {@code fahpcbegjwhcpj.kejlmnkgfsfhbq} and routes every call here
+     * ({@code Boot.newLunarBridgeProxy}).
+     *
+     * <p>This exists because the bridge's real implementation in Lunar is a set of mixins
+     * merged into {@code net.minecraft.client.Minecraft} itself (mixin
+     * {@code reimsblmtiwyxu.vjvnnsijimzsze} implements the 140 methods by casting vanilla
+     * fields to Lunar interfaces). Our agent can merge interfaces but only add
+     * {@code ACC_STATIC} methods, which never satisfy an interface method, so the proxy is
+     * the only shape that keeps the Lunar call sites working.
+     *
+     * <p>Each method is answered from the vanilla object where cheap and from a typed zero
+     * otherwise; every distinct name is logged once so the next live run names exactly what
+     * Lunar asks for. Never throws: a proxy method that throws breaks the Lunar caller.
+     */
+    public static Object bridgeDispatch(Object minecraft, Method method, Object[] args) {
+        if (method == null) {
+            return null;
+        }
+        String name = method.getName();
+        Object value = bridgeValue(minecraft, name, args);
+        logBridgeCall(name, value);
+        return bridgeCoerce(method.getReturnType(), value);
+    }
+
+    /**
+     * The value behind one bridge method name. Only the methods with a cheap, verifiable
+     * vanilla source are answered; everything else falls through to null and the coercion's
+     * typed zero.
+     */
+    private static Object bridgeValue(Object minecraft, String name, Object[] args) {
+        try {
+            if ("bridge$getWorld".equals(name)) {
+                return namedField(minecraft, "f");
+            }
+            if ("bridge$getPlayer".equals(name)) {
+                return namedField(minecraft, "h");
+            }
+            if ("bridge$displayWidth".equals(name)) {
+                return Integer.valueOf(namedInt(minecraft, "d", 0));
+            }
+            if ("bridge$displayHeight".equals(name)) {
+                return Integer.valueOf(namedInt(minecraft, "e", 0));
+            }
+            if ("bridge$getGuiScale".equals(name)) {
+                // avh.aL is GameSettings.guiScale (0 = auto); the interface never returns 0.
+                int scale = namedInt(namedField(minecraft, "t"), "aL", 1);
+                return Integer.valueOf(scale <= 0 ? 1 : scale);
+            }
+            if ("bridge$getGamePartialTick".equals(name)) {
+                return Float.valueOf(partialTicks);
+            }
+            if ("bridge$getSystemTime".equals(name) || "bridge$getRealSystemTime".equals(name)) {
+                return Long.valueOf(System.nanoTime() / 1000000L);
+            }
+            if ("bridge$getCurrentScreen".equals(name)
+                    || "bridge$getCurrentScreenOrRewind".equals(name)) {
+                return readField(minecraft, screenField(minecraft));
+            }
+            if ("bridge$getCurrentScreenClass".equals(name)) {
+                Object screen = readField(minecraft, screenField(minecraft));
+                return screen == null ? null : screen.getClass();
+            }
+            if ("bridge$submit".equals(name) || "bridge$schedule".equals(name)) {
+                if (args != null && args.length == 1 && args[0] instanceof Runnable) {
+                    runTask(minecraft, (Runnable) args[0]);
+                }
+                return null;
+            }
+            if ("bridge$displayScreen".equals(name)) {
+                if (args != null && args.length == 1) {
+                    displayScreen(minecraft, args[0]);
+                }
+                return null;
+            }
+            if ("bridge$isGamePaused".equals(name)) {
+                return Boolean.FALSE;
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    /**
+     * Answers one method of Lunar's {@code hgdaycbdwtbxyh} platform handle. Boot installs a
+     * proxy of that interface through {@code fahpcbegjwhcpj.ymgswctanvtsev}: the real 1.8.9
+     * handle ({@code weaqwstgosdgnx}) cannot be constructed before Lunar's remapper has run
+     * (its interface signatures name MCP-mapped game types such as
+     * {@code net/minecraft/network/INetHandler}).
+     *
+     * <p>The only handle method answered with real data is
+     * {@code frkilymuphofvf()} (the current Lunar screen), which maps to the vanilla current
+     * screen field. Every other call is logged once and gets the return type's zero. Never
+     * throws.
+     */
+    public static Object handleDispatch(Object minecraft, Method method, Object[] args) {
+        if (method == null) {
+            return null;
+        }
+        String name = method.getName();
+        Object value = null;
+        try {
+            if ("frkilymuphofvf".equals(name)) {
+                value = readField(minecraft, screenField(minecraft));
+            }
+        } catch (Throwable ignored) {
+        }
+        logHandleCall(name, value);
+        return bridgeCoerce(method.getReturnType(), value);
+    }
+
+    /** One line per distinct handle method (bounded); repeats stay silent. */
+    private static void logHandleCall(String name, Object value) {
+        if (name == null || handleLogged.contains(name)
+                || handleLogged.size() >= MAX_BRIDGE_LOGGED) {
+            return;
+        }
+        handleLogged.add(name);
+        System.err.println("[ojbs-hooks] handle " + name + " -> "
+                + (value == null ? "null" : value.getClass().getName()));
+    }
+
+    /** One line per distinct bridge method (bounded); repeats stay silent. */
+    private static void logBridgeCall(String name, Object value) {
+        if (name == null || bridgeLogged.contains(name)
+                || bridgeLogged.size() >= MAX_BRIDGE_LOGGED) {
+            return;
+        }
+        bridgeLogged.add(name);
+        System.err.println("[ojbs-hooks] bridge " + name + " -> "
+                + (value == null ? "null" : value.getClass().getName()));
+    }
+
+    /**
+     * Fits {@code value} to the interface method's return type: proxies throw
+     * {@code IllegalArgumentException} when the handler returns a value the caller cannot
+     * cast, so a mismatched reference becomes null and a missing primitive its zero.
+     */
+    private static Object bridgeCoerce(Class<?> type, Object value) {
+        if (type == null || type == void.class) {
+            return null;
+        }
+        if (type.isPrimitive()) {
+            if (type == boolean.class) {
+                return value instanceof Boolean ? value : Boolean.FALSE;
+            }
+            if (type == char.class) {
+                return value instanceof Character ? value : Character.valueOf('\0');
+            }
+            if (value instanceof Number) {
+                Number number = (Number) value;
+                if (type == int.class) {
+                    return Integer.valueOf(number.intValue());
+                }
+                if (type == long.class) {
+                    return Long.valueOf(number.longValue());
+                }
+                if (type == float.class) {
+                    return Float.valueOf(number.floatValue());
+                }
+                if (type == double.class) {
+                    return Double.valueOf(number.doubleValue());
+                }
+                if (type == short.class) {
+                    return Short.valueOf(number.shortValue());
+                }
+                if (type == byte.class) {
+                    return Byte.valueOf(number.byteValue());
+                }
+            }
+            if (type == int.class) {
+                return Integer.valueOf(0);
+            }
+            if (type == long.class) {
+                return Long.valueOf(0L);
+            }
+            if (type == float.class) {
+                return Float.valueOf(0.0f);
+            }
+            if (type == double.class) {
+                return Double.valueOf(0.0d);
+            }
+            if (type == short.class) {
+                return Short.valueOf((short) 0);
+            }
+            if (type == byte.class) {
+                return Byte.valueOf((byte) 0);
+            }
+            return null;
+        }
+        return value != null && type.isInstance(value) ? value : null;
+    }
+
+    /** Field by exact name, walking the superclass chain; null when absent or unreadable. */
+    private static Object namedField(Object owner, String name) {
+        if (owner == null || name == null) {
+            return null;
+        }
+        try {
+            Class<?> type = owner.getClass();
+            while (type != null && type != Object.class) {
+                try {
+                    Field field = type.getDeclaredField(name);
+                    field.setAccessible(true);
+                    return field.get(owner);
+                } catch (NoSuchFieldException missing) {
+                    type = type.getSuperclass();
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    /** Int field by name, or {@code fallback} when absent or not a number. */
+    private static int namedInt(Object owner, String name, int fallback) {
+        Object value = namedField(owner, name);
+        return value instanceof Number ? ((Number) value).intValue() : fallback;
+    }
+
+    /** Runs a bridge-scheduled task through Minecraft's own {@code addScheduledTask}. */
+    private static void runTask(Object minecraft, Runnable task) {
+        try {
+            Method[] methods = minecraft.getClass().getMethods();
+            for (int i = 0; i < methods.length; i++) {
+                Class<?>[] params = methods[i].getParameterTypes();
+                if (params.length == 1 && params[0] == Runnable.class) {
+                    methods[i].invoke(minecraft, task);
+                    return;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** bridge$displayScreen: the adapter is a GuiScreen, so vanilla displayGuiScreen takes it. */
+    private static void displayScreen(Object minecraft, Object screen) {
+        if (!(screen instanceof axu)) {
+            return;
+        }
+        try {
+            Method[] methods = minecraft.getClass().getMethods();
+            for (int i = 0; i < methods.length; i++) {
+                Class<?>[] params = methods[i].getParameterTypes();
+                if (params.length == 1 && params[0] == axu.class) {
+                    methods[i].invoke(minecraft, screen);
+                    return;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    // ------------------------------------------------------------------
     // Reflection helpers - guarded, never throw
     // ------------------------------------------------------------------
 
