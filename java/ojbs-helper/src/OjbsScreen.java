@@ -169,7 +169,7 @@ public class OjbsScreen extends axu {
     private static final int MAX_SEARCH = 32;
     private static final int MAX_ERRORS = 5;
     private static final int MAX_QUERY_WORDS = 8;
-    private static final int APOLLO_SECTIONS = 6;
+    private static final int APOLLO_SECTIONS = 8;
 
     // ---- Lunar root geometry (research/52 section 3.2) -----------------------------------
     /** Reference panel; the screen falls back to the full screen below 320x180. */
@@ -299,8 +299,18 @@ public class OjbsScreen extends axu {
     /** Radial wheel sectors (matches Lunar's 8-slot emote wheel). */
     private static final int EMOTE_SECTORS = 8;
     private static final int EMOTE_CELL_MIN_H = 14;
-    private static final int WHEEL_MAX_RADIUS = 64;
-    private static final int WHEEL_DEAD_ZONE = 10;
+    /**
+     * Wheel design constants from research/78 section 5 (wheel.js): the reference wheel is
+     * 480x480 with outer radius 240, hole radius 97, 8 segments of 45 degrees starting at
+     * -112.5 degrees (0 degrees points right, positive turns clockwise on screen).
+     */
+    private static final int WHEEL_DESIGN_SIZE = 480;
+    private static final int WHEEL_DESIGN_OUTER = 240;
+    private static final int WHEEL_DESIGN_HOLE = 97;
+    /** Number label radius (210), emote preview centre radius (75) of the reference. */
+    private static final int WHEEL_LABEL_RADIUS = 210;
+    private static final int WHEEL_PREVIEW_RADIUS = 75;
+    private static final int WHEEL_SLOTS = 8;
     private static final int MAX_EMOTE_NAME = 48;
     private static final int MAX_EMOTE_ID = 32;
 
@@ -428,14 +438,17 @@ public class OjbsScreen extends axu {
      * containers - GENERAL / PERFORMANCE / CONTROLS - not the 26-value SettingsPage enum,
      * which is the shared section taxonomy behind mods and per-mod pages.
      */
-    private static final String[] SETTINGS_CATS = {"GENERAL", "PERFORMANCE", "CONTROLS"};
+    private static final String[] SETTINGS_CATS = {"GENERAL", "PERFORMANCE", "CONTROLS", "CHAT"};
     /**
      * Option source ids per page. Lunar persists each page as its own file
      * ({@code general.json}, {@code performance.json}, {@code controls.json}); the agent
      * pushes the equivalent options under mod ids, so the screen matches an exact id first,
      * then {@code settings-<id>} / {@code <prefix>/<id>}, then the display name.
+     * The CHAT page is the exception: it is this screen's own table over the helper's chat
+     * getters/setters (research/65 section 1.7, research/95 section 5), never a pushed table.
      */
-    private static final String[] SETTINGS_PAGE_IDS = {"general", "performance", "controls"};
+    private static final String[] SETTINGS_PAGE_IDS = {"general", "performance", "controls", "chat"};
+    private static final int SETTINGS_CHAT = 3;
     /** Nested settings shell: 32 px header, tabs 16 high at y+8, close 16x16 at (w-24, 8). */
     private static final int SETTINGS_HEADER_H = 32;
     private static final int SETTINGS_TAB_TOP = 8;
@@ -456,6 +469,157 @@ public class OjbsScreen extends axu {
     /** Bounded keybind text length (Lunar's ids are far shorter). */
     private static final int MAX_BIND_LENGTH = 32;
 
+    // ---- CHAT settings page (research/65 section 1.7, research/95 section 5) -------------
+    // The page is this screen's own option table over the helper's chat getters/setters.
+    // Row grammar: {@code key|type|min|max|label|choices|default}
+    //   '#'  first field -> section header row (label = field 1)
+    //   '!'  key prefix -> inert row (Lunar option with no helper path yet)
+    // Types are the shared widget types plus "action" (a clickable chip, no value).
+    private static final int CHAT_PAGE_OPTIONS = 0;
+    private static final int CHAT_PAGE_TABS = 1;
+    private static final int CHAT_SUB_COUNT = 2;
+    private static final String[] CHAT_SUB_LABELS = {"OPTIONS", "TABS"};
+    /** Tab-editor row height and the action bar under it. */
+    private static final int CHAT_TAB_ROW_H = 22;
+    private static final int CHAT_TAB_BAR_H = 14;
+    private static final int CHAT_TAB_BTN_COUNT = 7;
+    private static final String[] CHAT_TAB_BTN_LABELS = {
+        "Add", "Rename", "Kind", "Up", "Down", "Select", "Delete"
+    };
+    /** Editable per-tab fields, in click order. */
+    private static final int CHAT_TAB_FIELD_NAME = 0;
+    private static final int CHAT_TAB_FIELD_PREFIX = 1;
+    private static final int CHAT_TAB_FIELD_PATTERNS = 2;
+    private static final int CHAT_TAB_NAME_MAX = 24;
+    private static final int CHAT_TAB_PREFIX_MAX = 48;
+    private static final int CHAT_TAB_PATTERNS_MAX = 128;
+    private static final String[] CHAT_TAB_KIND_LABELS = {"ALL", "PM", "PLAYER", "CUSTOM"};
+
+    /**
+     * Every chat option, in Lunar's page order. Live values come from
+     * {@link #chatOptionValue(String)} and writes go through
+     * {@link #applyChatOption(int, String, String)}; {@code '!'} rows are the Lunar options
+     * the helper exposes no path for yet and draw disabled.
+     */
+    private static final String[] CHAT_PAGE_ROWS = {
+        "#|General",
+        "overlay|boolean|0|1|Chat Overlay||true",
+        "persist|boolean|0|1|Persist Chat Options||true",
+        "unlimitedChat|boolean|0|1|Unlimited Chat||true",
+        "modernChatLengthHypixel|boolean|0|1|Modern Length (Hypixel)||false",
+        "longChatSingleplayer|boolean|0|1|Long Chat (Singleplayer)||false",
+        "stackMessages|boolean|0|1|Stack Messages||false",
+        "stackMessagesTimeBased|boolean|0|1|Time-Based Stacking||true",
+        "stackWindow|int|1|60|Stack Window (s)||10",
+        "chatStackIgnoreBlank|boolean|0|1|Ignore Blank Lines||false",
+        "chatStackIgnoreBreak|boolean|0|1|Ignore Separators||false",
+        "chatHeight|boolean|0|1|Lift Chat 12 px||false",
+        "chatShadow|boolean|0|1|Text Shadow||true",
+        "disableChat|boolean|0|1|Disable Incoming Chat||false",
+        "noCloseMyChat|boolean|0|1|Keep Chat On Clear||true",
+        "chatPingSound|boolean|0|1|Mention Sound||true",
+        "chatPingExactMatch|boolean|0|1|Exact Mention Match||false",
+        "chatHeads|boolean|0|1|Chat Heads||false",
+        "chatHeadsFetchUnknown|boolean|0|1|Fetch Unknown Heads||false",
+        "smoothChat|boolean|0|1|Smooth Chat||true",
+        "smoothChatSpeed|int|1|10|Smooth Speed||3",
+        "previewLine|action|0|0|Preview chat line|Send|",
+        "clearChat|action|0|0|Clear chat|Clear|",
+
+        "#|visibilityOptions",
+        "chatVisibility|boolean|0|1|Chat Visibility||true",
+        "chatPeek|boolean|0|1|Peek Held||false",
+        "chatBackgroundOpacity|float|0|1|Background Opacity||1",
+        "inputFieldOpacity|int|0|10|Input Opacity||5",
+        "chatOpacity|float|0|1|Chat Opacity||1",
+        "chatScale|float|0.25|2|Chat Scale||1",
+        "chatWidth|float|0|1|Chat Width||1",
+        "chatHeightFocused|float|0|1|Height Focused||1",
+        "chatHeightUnfocused|float|0|1|Height Unfocused||0.5",
+        "chatMaxLines|int|0|64|Max Lines (0=auto)||0",
+
+        "#|nameHighlightingOptions",
+        "chatNameColor|color|0|0|Name Colour||#FFFFFFFF",
+        "chatNameBold|boolean|0|1|Bold||false",
+        "chatNameItalic|boolean|0|1|Italic||false",
+        "chatNameUnderline|boolean|0|1|Underline||false",
+        "chatNameStrikethrough|boolean|0|1|Strikethrough||false",
+        "chatNameObfuscated|boolean|0|1|Obfuscated||false",
+
+        "#|timestampOptions",
+        "chatTimestamps|boolean|0|1|Timestamps||false",
+        "timestampColor|color|0|0|Timestamp Colour||#FFAAAAAA",
+        "showBrackets|boolean|0|1|Show Brackets||true",
+        "bracketsColor|color|0|0|Brackets Colour||#FFAAAAAA",
+        "twelveHourClock|boolean|0|1|12-Hour Clock||true",
+        "showAmPm|boolean|0|1|Show AM/PM||false",
+        "showSeconds|boolean|0|1|Show Seconds||false",
+        "timestampItalics|boolean|0|1|Italics||true",
+        "timestampBold|boolean|0|1|Bold||false",
+
+        "#|filterOptions",
+        "profanity|enum|0|3|Profanity|OFF,NORMAL,HIGH,CUSTOM|OFF",
+        "stopProfane|boolean|0|1|Stop Profane Messages||false",
+        "filterAdd|text|0|0|Add filter word||",
+        "filterClear|action|0|0|Custom filter|Clear|",
+        "!openFilter|action|0|0|Open filter file|Open|",
+        "!reloadFilter|action|0|0|Reload filter|Reload|",
+
+        "#|Channels",
+        "channel0|boolean|0|1|Short channel names||false",
+        "channel1|boolean|0|1|Remove lobby statuses||false",
+        "channel2|boolean|0|1|Hide team chat||false",
+        "channel3|boolean|0|1|Hide guild chat||false",
+        "channel4|boolean|0|1|Hide party chat||false",
+        "channel5|boolean|0|1|Hide shout||false",
+        "channel6|boolean|0|1|Hide spectator chat||false",
+        "channel7|boolean|0|1|Hide join messages||false",
+        "channel8|boolean|0|1|Hide leave messages||false",
+        "channel9|boolean|0|1|Hide private messages||false",
+
+        "#|copyOptions",
+        "copyChat|boolean|0|1|Copy Chat||false",
+        "copyChatRightClick|boolean|0|1|Right-Click Cancels||true",
+        "!copyChatBind|text|0|0|Copy Keybind|LCTRL|",
+        "!copyChatDebugBind|text|0|0|Debug Keybind|NONE|",
+
+        "#|imageOptions",
+        "hoverImagePreview|boolean|0|1|Hover Image Preview||false",
+        "!fullscreenImage|boolean|0|1|Fullscreen Image||true",
+        "!minImageSize|int|0|100|Min Image Size||0",
+        "!maxImageSize|int|0|100|Max Image Size||30",
+        "!customWhitelistedDomains|text|0|0|Whitelisted Domains||",
+
+        "#|Tabs",
+        "tabsActive|boolean|0|1|Chat Tabs||true",
+        "showTabOutsideChat|boolean|0|1|Show Outside Chat||true",
+        "tabsRemember|boolean|0|1|Remember Tab||true",
+        "tabCloseOnSwitch|boolean|0|1|Close On Switch||false",
+        "tabLockRecipient|boolean|0|1|Lock Recipient||true",
+        "!tabsSwitchKeybind|text|0|0|Switch Keybind|TAB|",
+        "!tabsSwitchOutsideChat|boolean|0|1|Switch Outside Chat||true",
+        "!tabsSwitchOnCommand|boolean|0|1|Switch On Command||true",
+        "manageTabs|action|0|0|Chat tabs|Manage|",
+
+        "#|Popups",
+        "popupsPosition|enum|0|4|Popup Position|topCenter,topLeft,topRight,bottomLeft,bottomRight|topCenter",
+        "popupsMaxShown|int|1|10|Popups Shown||5",
+        "popupsOverrideDuration|boolean|0|1|Override Duration||true",
+        "popupsDuration|int|5|60|Popup Seconds||15",
+        "!popupsHideMessage|boolean|0|1|Hide Message||false",
+        "!popupsSound|text|0|0|Popup Sound|orb|",
+        "!popupsKeybinds|text|0|0|Option Keys|Y / N / NONE|",
+
+        "#|Emoji",
+        "chatEmoji|boolean|0|1|Emoji||true",
+        "chatEmojiUnicodeOnly|boolean|0|1|Unicode Only||false",
+        "chatEmojiConvertShortcodes|boolean|0|1|Convert Shortcodes||true",
+        "!chatEmojiSendShortcodes|boolean|0|1|Send Shortcodes||false",
+        "!chatEmojiPickerButton|boolean|0|1|Picker Button||true",
+        "!chatEmojiPickerSide|enum|0|1|Picker Side|LEFT,RIGHT|RIGHT",
+        "!chatEmojiPickerAutoOpen|boolean|0|1|Picker Auto-Open||false"
+    };
+
     private static final int TYPE_BOOLEAN = 0;
     private static final int TYPE_INT = 1;
     private static final int TYPE_FLOAT = 2;
@@ -465,6 +629,8 @@ public class OjbsScreen extends axu {
      *  the value survives, so the widget is chosen from the value's shape. */
     private static final int TYPE_TEXT = 5;
     private static final int TYPE_KEYBIND = 6;
+    /** A clickable chip row with no value: actions like "Manage tabs" or "Clear chat". */
+    private static final int TYPE_ACTION = 7;
 
     private static final int AREA_TABS = 0;
     private static final int AREA_SEARCH = 1;
@@ -648,6 +814,34 @@ public class OjbsScreen extends axu {
     private int settingsMenuTop = -1;
     private int settingsResolvedRevision = -1;
     private int settingsResolvedPage = -1;
+
+    // ---- CHAT settings page state -------------------------------------------------------
+    // chatPage 0 is the option table (CHAT_PAGE_ROWS), 1 is the tab editor. The tab editor
+    // works through the helper's tab API only (add/remove/select); rename and reorder are a
+    // bounded rebuild: read every tab, remove 1..n-1 from the top down, re-add in order.
+    private int chatPage;
+    private int hoverChatSub = -1;
+    private final int[] chatSubX = new int[CHAT_SUB_COUNT];
+    private final int[] chatSubW = new int[CHAT_SUB_COUNT];
+    private int chatSubY;
+    private final boolean[] optHeader = new boolean[OjbsHelper.MAX_OPTION_SPECS];
+    private final boolean[] optKeep = new boolean[OjbsHelper.MAX_OPTION_SPECS];
+    private int chatTabSel;
+    private int chatTabEditField = -1;
+    private String chatTabEditBuffer = "";
+    private final String[] chatTabScratchNames = new String[OjbsHelper.CHAT_MAX_TABS];
+    private final int[] chatTabScratchKinds = new int[OjbsHelper.CHAT_MAX_TABS];
+    private final String[] chatTabScratchPrefix = new String[OjbsHelper.CHAT_MAX_TABS];
+    private final String[] chatTabScratchPatterns = new String[OjbsHelper.CHAT_MAX_TABS];
+    private final int[] chatTabRowY = new int[OjbsHelper.CHAT_MAX_TABS];
+    private int chatTabScroll;
+    private int chatTabHover = -1;
+    private int chatTabListTop = -1;
+    private int chatTabListBottom = -1;
+    private int chatTabBarY;
+    private int chatTabBarX;
+    private final int[] chatTabBtnX = new int[CHAT_TAB_BTN_COUNT];
+    private final int[] chatTabBtnW = new int[CHAT_TAB_BTN_COUNT];
     /** Option rows recovered as inert reference rows (no pushed table behind them). */
     private final boolean[] optInert = new boolean[OjbsHelper.MAX_OPTION_SPECS];
     /** Option rows whose keybind clashes with another keybind. */
@@ -781,8 +975,21 @@ public class OjbsScreen extends axu {
     private int wheelCenterX;
     private int wheelCenterY;
     private int wheelRadius;
+    private int wheelHoleRadius;
     private int wheelRowLo;
     private int wheelRowHi;
+    /**
+     * Equipped wheel slots, keyed by emote id so a re-pushed table never scrambles them.
+     * Page 0 of the wheel shows these eight; pages 1..n browse the table 8 at a time.
+     * There is no helper-side equipped model, so the slots live with this screen and every
+     * change is also queued as {@code emote|slot<N>|id} for Rust to drain.
+     */
+    private final String[] wheelSlotIds = new String[WHEEL_SLOTS];
+    private boolean wheelSlotsSeeded;
+    private int wheelPage;
+    private int wheelDragFrom = -1;
+    private int wheelDragTo = -1;
+    private boolean wheelClicked;
     private int lastMouseX;
     private int lastMouseY;
 
@@ -1214,6 +1421,8 @@ public class OjbsScreen extends axu {
         textOption = -1;
         profileEditing = false;
         profileEditIndex = -1;
+        chatTabEditField = -1;
+        OjbsHelper.setChatPeekHeld(false);
         hudDragging = false;
         hudDragArmed = false;
         hudPressMod = -1;
@@ -2348,6 +2557,18 @@ public class OjbsScreen extends axu {
         }
         int x = optCellX[i];
         int w = optCellW[i];
+        if (optHeader[i]) {
+            // Section header: letter-spaced accent label with a hairline running to the edge.
+            int midY = y + (OPTION_ROW_H - this.q.a) / 2;
+            String label = letterSpace(optLabel[i].toUpperCase(java.util.Locale.ROOT));
+            String shown = fit(label, Math.max(1, w - DETAIL_INDENT * 2));
+            this.q.a(shown, x + DETAIL_INDENT, midY, ACCENT_LIGHT);
+            int lineX = x + DETAIL_INDENT + this.q.a(shown) + 6;
+            if (lineX < x + w - 8) {
+                fill(lineX, y + OPTION_ROW_H / 2, x + w - 8 - lineX, 1, 0x30FFFFFF);
+            }
+            return;
+        }
         boolean inert = optInert[i];
         boolean focused = !inert && focusArea == AREA_DETAIL && i == optCursor;
         if (!inert && (i == hoverOption || focused)) {
@@ -2413,6 +2634,17 @@ public class OjbsScreen extends axu {
                     ? textOptionBuffer + ((tick / 10) % 2 == 0 ? "_" : "") : optValue[i];
             this.q.a(fit(shown, optWidgetW[i] - 6), optWidgetX[i] + 3, midY,
                     inert ? TEXT_DISABLED : TEXT);
+        } else if (optType[i] == TYPE_ACTION) {
+            // A plain chip: the value field carries the button caption.
+            String caption = fit(optValue[i] == null ? "" : optValue[i], optWidgetW[i] - 8);
+            roundRect(optWidgetX[i], y + 4, optWidgetW[i], OPTION_ROW_H - 8, RADIUS_CHIP,
+                    inert ? 0x10FFFFFF : ACCENT_DARK);
+            if (!inert) {
+                roundedOutline(optWidgetX[i], y + 4, optWidgetW[i], OPTION_ROW_H - 8,
+                        RADIUS_CHIP, ACCENT_LIGHT);
+            }
+            this.q.a(caption, optWidgetX[i] + (optWidgetW[i] - this.q.a(caption)) / 2, midY,
+                    inert ? TEXT_DISABLED : WHITE);
         } else {
             int ty = y + OPTION_ROW_H / 2;
             int filled = valueToTrack(i, optTrackW[i]);
@@ -4454,10 +4686,33 @@ public class OjbsScreen extends axu {
     // Apollo tab
     // ======================================================================================
 
+    private static final String[] APOLLO_SECTION_LABELS = {
+        "Summary", "Cooldowns", "Notifications", "Titles", "Beams", "Borders", "Team", "Waypoints"
+    };
+    /** Module ids written to the edit ring when a family toggle flips. */
+    private static final String[] APOLLO_MODULE_IDS = {
+        "summary", "cooldowns", "notifications", "titles", "beams", "borders", "team", "waypoints"
+    };
+    private static final int APOLLO_ROW_H = 14;
+    private static final int APOLLO_ROW_CAP = APOLLO_SECTIONS + 2;
+    private static final int APOLLO_VALUE_CAP = 8;
+
+    private final boolean[] apolloModuleOn = {true, true, true, true, true, true, true, true};
+    /** Row kinds: 0..7 a module family, 8 the HUD gate, 9 the chat overlay gate. */
+    private final int[] apolloRowKind = new int[APOLLO_ROW_CAP];
+    private final int[] apolloRowY = new int[APOLLO_ROW_CAP];
+    private int apolloRowCount;
+    private int apolloRowToggleX;
+    private int apolloRowToggleW;
+    private int apolloActionX;
+    private int apolloActionY;
+    private int apolloActionW;
+    private int apolloActionH;
+    private boolean apolloActionVisible;
+
     private void drawRailApollo() {
         int y = railY + PAD;
         this.q.a("Stores", railX + PAD, y, TEXT_DIM);
-        String[] labels = {"Summary", "Cooldowns", "Notifications", "Beams", "Borders", "Team"};
         for (int i = 0; i < APOLLO_SECTIONS; i++) {
             int ry = apolloRowY(i);
             boolean selected = i == apolloSection;
@@ -4465,7 +4720,7 @@ public class OjbsScreen extends axu {
                 roundRect(railX + PAD, ry, railW - PAD * 2, 14, RADIUS_ROW, TAB_BG_SELECTED);
                 roundRect(railX + PAD, ry, 2, 14, 1, ACCENT);
             }
-            this.q.a(fit(labels[i], railW - PAD * 2 - 20), railX + PAD + 6, ry + 3,
+            this.q.a(fit(APOLLO_SECTION_LABELS[i], railW - PAD * 2 - 20), railX + PAD + 6, ry + 3,
                     selected ? TEXT : TEXT_DIM);
             String count = String.valueOf(apolloCount(i));
             this.q.a(count, railX + railW - PAD - 4 - this.q.a(count), ry + 3, TEXT_DISABLED);
@@ -4480,32 +4735,83 @@ public class OjbsScreen extends axu {
         switch (section) {
             case 0:
                 return OjbsHelper.getCooldownCount() + OjbsHelper.getNotificationCount()
-                        + OjbsHelper.getBeamCount() + OjbsHelper.getBorderCount()
-                        + OjbsHelper.getTeamMemberCount();
+                        + apolloCount(3) + OjbsHelper.getBeamCount()
+                        + OjbsHelper.getBorderCount() + OjbsHelper.getTeamMemberCount()
+                        + OjbsWorld.getMarkerCount();
             case 1:
                 return OjbsHelper.getCooldownCount();
             case 2:
                 return OjbsHelper.getNotificationCount();
             case 3:
-                return OjbsHelper.getBeamCount();
+                return OjbsHelper.getTitleText() != null && OjbsHelper.getTitleText().length() > 0
+                        && OjbsHelper.getTitleEndMillis() > System.currentTimeMillis() ? 1 : 0;
             case 4:
-                return OjbsHelper.getBorderCount();
+                return OjbsHelper.getBeamCount();
             case 5:
+                return OjbsHelper.getBorderCount();
+            case 6:
                 return OjbsHelper.getTeamMemberCount();
+            case 7:
+                return OjbsWorld.getMarkerCount();
             default:
                 return 0;
         }
     }
 
-    private String apolloSectionName(int section) {
-        switch (section) {
-            case 1: return "Cooldowns";
-            case 2: return "Notifications";
-            case 3: return "Beams";
-            case 4: return "Borders";
-            case 5: return "Team";
-            default: return "Summary";
+    /**
+     * Row rects for the content pane. Summary lists every family plus the two live render
+     * gates; a family page has one header row (with the toggle) and, where the family has a
+     * clear helper, an action chip at the bottom.
+     */
+    private void layoutApolloContent() {
+        int x = contentX;
+        int w = contentW;
+        int y = contentY + this.q.a + 10;
+        apolloRowCount = 0;
+        apolloRowToggleX = x + w - 30;
+        apolloRowToggleW = 26;
+        apolloActionVisible = false;
+        if (apolloSection == 0) {
+            for (int i = 0; i < APOLLO_SECTIONS && apolloRowCount < APOLLO_ROW_CAP; i++) {
+                apolloRowKind[apolloRowCount] = i;
+                apolloRowY[apolloRowCount] = y;
+                apolloRowCount++;
+                y += APOLLO_ROW_H;
+            }
+            if (apolloRowCount < APOLLO_ROW_CAP) {
+                apolloRowKind[apolloRowCount] = 8;
+                apolloRowY[apolloRowCount++] = y;
+                y += APOLLO_ROW_H;
+            }
+            if (apolloRowCount < APOLLO_ROW_CAP) {
+                apolloRowKind[apolloRowCount] = 9;
+                apolloRowY[apolloRowCount++] = y;
+            }
+        } else {
+            apolloRowKind[0] = apolloSection;
+            apolloRowY[0] = y;
+            apolloRowCount = 1;
+            apolloActionX = x + 4;
+            apolloActionW = 44;
+            apolloActionH = 12;
+            apolloActionY = contentY + contentH - 14;
+            apolloActionVisible = apolloHasAction(apolloSection);
         }
+    }
+
+    private boolean apolloHasAction(int section) {
+        return section == 1 || section == 2 || section == 3 || section == 4
+                || section == 5 || section == 7;
+    }
+
+    private boolean apolloRowOn(int kind) {
+        if (kind >= 0 && kind < APOLLO_SECTIONS) {
+            return apolloModuleOn[kind];
+        }
+        if (kind == 8) {
+            return OjbsHelper.hudEnabled;
+        }
+        return OjbsHelper.isChatOverlayEnabled();
     }
 
     private void drawApolloContent() {
@@ -4518,30 +4824,76 @@ public class OjbsScreen extends axu {
         y += fh + 4;
         fill(x, y, w, 1, PANEL_DIVIDER);
         y += 6;
+        layoutApolloContent();
         if (apolloSection == 0) {
-            for (int i = 1; i < APOLLO_SECTIONS; i++) {
-                String label = apolloSectionName(i);
-                int count = apolloCount(i);
-                this.q.a(label, x + 4, y, TEXT_DIM);
-                String value = String.valueOf(count);
-                this.q.a(value, x + w - 8 - this.q.a(value), y, count > 0 ? TEXT : TEXT_DISABLED);
-                y += 14;
+            for (int i = 0; i < apolloRowCount; i++) {
+                int kind = apolloRowKind[i];
+                int ry = apolloRowY[i];
+                String label = kind < APOLLO_SECTIONS ? APOLLO_SECTION_LABELS[kind]
+                        : (kind == 8 ? "HUD" : "Chat overlay");
+                this.q.a(fit(label, w - 90), x + 4, ry + 2, TEXT_DIM);
+                String value = kind < APOLLO_SECTIONS ? String.valueOf(apolloCount(kind))
+                        : (apolloRowOn(kind) ? "on" : "off");
+                this.q.a(value, apolloRowToggleX - 6 - this.q.a(value), ry + 2,
+                        "0".equals(value) || "off".equals(value) ? TEXT_DISABLED : TEXT);
+                drawSwitch(apolloRowToggleX + 4, ry + 3, apolloRowOn(kind));
             }
         } else {
+            int ry = apolloRowY[0];
             int count = apolloCount(apolloSection);
-            int shown = Math.min(8, count);
-            for (int i = 0; i < shown; i++) {
-                String value = apolloValue(apolloSection, i);
-                this.q.a(fit(value, w - 8), x + 4, y, TEXT_DIM);
-                y += 11;
+            this.q.a(APOLLO_SECTION_LABELS[apolloSection], x + 4, ry + 2, TEXT);
+            drawSwitch(apolloRowToggleX + 4, ry + 3, apolloRowOn(apolloSection));
+            int vy = ry + APOLLO_ROW_H + 2;
+            if (apolloSection == 3) {
+                String title = OjbsHelper.getTitleText();
+                if (title == null || title.length() == 0) {
+                    this.q.a("no title", x + 6, vy, TEXT_DISABLED);
+                    vy += 10;
+                } else {
+                    String[] lines = title.split("\n", -1);
+                    for (int i = 0; i < lines.length && i < 3; i++) {
+                        this.q.a(fit(lines[i], w - 12), x + 6, vy,
+                                i == 0 ? TEXT : TEXT_DIM);
+                        vy += 10;
+                    }
+                }
+                long left = Math.max(0L, OjbsHelper.getTitleEndMillis()
+                        - System.currentTimeMillis());
+                this.q.a("scale " + formatFloat(OjbsHelper.getTitleScale())
+                        + " - " + (left / 1000L) + "s left", x + 6, vy, TEXT_DISABLED);
+            } else if (apolloSection == 7) {
+                this.q.a("markers " + OjbsWorld.getMarkerCount(), x + 6, vy, TEXT_DIM);
+                vy += 10;
+                this.q.a("holograms " + OjbsWorld.getHologramCount(), x + 6, vy, TEXT_DIM);
+                vy += 10;
+                this.q.a("3D waypoint pass is Rust-owned; Clear drops the queued primitives.",
+                        x + 6, vy, TEXT_DISABLED);
+            } else {
+                int shown = Math.min(APOLLO_VALUE_CAP, count);
+                for (int i = 0; i < shown; i++) {
+                    this.q.a(fit(apolloValue(apolloSection, i), w - 12), x + 6, vy, TEXT_DIM);
+                    vy += 10;
+                }
+                if (count == 0) {
+                    this.q.a("empty", x + 6, vy, TEXT_DISABLED);
+                } else if (count > shown) {
+                    this.q.a("... (+" + (count - shown) + " more)", x + 6, vy, TEXT_DISABLED);
+                }
             }
-            if (count == 0) {
-                this.q.a("empty", x + 4, y, TEXT_DISABLED);
-            } else if (count > shown) {
-                this.q.a("... (+" + (count - shown) + " more)", x + 4, y, TEXT_DISABLED);
+            if (apolloActionVisible) {
+                boolean hover = inRect(lastMouseX, lastMouseY, apolloActionX, apolloActionY,
+                        apolloActionW, apolloActionH);
+                roundRect(apolloActionX, apolloActionY, apolloActionW, apolloActionH,
+                        RADIUS_CHIP, hover ? ACCENT_DARK : TAB_BG);
+                String caption = "Clear";
+                this.q.a(caption, apolloActionX + (apolloActionW - this.q.a(caption)) / 2,
+                        apolloActionY + 2, hover ? WHITE : TEXT_DIM);
             }
         }
-        this.q.a("read-only stores", x, contentY + contentH - 10, TEXT_DISABLED);
+        if (apolloSection == 0) {
+            this.q.a("toggles queue apollo edits; counts are live", x,
+                    contentY + contentH - 10, TEXT_DISABLED);
+        }
     }
 
     private String apolloValue(int section, int index) {
@@ -4549,12 +4901,60 @@ public class OjbsScreen extends axu {
         switch (section) {
             case 1: value = OjbsHelper.getCooldownName(index); break;
             case 2: value = OjbsHelper.getNotificationTitle(index); break;
-            case 3: value = OjbsHelper.getBeamId(index); break;
-            case 4: value = OjbsHelper.getBorderId(index); break;
-            case 5: value = OjbsHelper.getTeamMember(index); break;
+            case 4: value = OjbsHelper.getBeamId(index); break;
+            case 5: value = OjbsHelper.getBorderId(index); break;
+            case 6: value = OjbsHelper.getTeamMember(index); break;
             default: break;
         }
         return value == null ? "-" : value;
+    }
+
+    /** Content-pane click: module toggles, the HUD/chat gates, or a family clear chip. */
+    private boolean apolloContentClick(int mouseX, int mouseY) {
+        layoutApolloContent();
+        for (int i = 0; i < apolloRowCount; i++) {
+            if (inRect(mouseX, mouseY, apolloRowToggleX, apolloRowY[i],
+                    apolloRowToggleW + 4, APOLLO_ROW_H - 2)) {
+                int kind = apolloRowKind[i];
+                if (kind >= 0 && kind < APOLLO_SECTIONS) {
+                    apolloSetModule(kind, !apolloModuleOn[kind]);
+                } else if (kind == 8) {
+                    OjbsHelper.setHudEnabled(!OjbsHelper.hudEnabled);
+                } else {
+                    OjbsHelper.setChatOverlayEnabled(!OjbsHelper.isChatOverlayEnabled());
+                }
+                return true;
+            }
+        }
+        if (apolloActionVisible && inRect(mouseX, mouseY, apolloActionX, apolloActionY,
+                apolloActionW, apolloActionH)) {
+            apolloRunAction();
+            return true;
+        }
+        return false;
+    }
+
+    private void apolloSetModule(int index, boolean on) {
+        if (index < 0 || index >= APOLLO_SECTIONS) {
+            return;
+        }
+        apolloModuleOn[index] = on;
+        // No helper setter exists for an Apollo module state, so the toggle travels the
+        // same edit ring every other menu edit uses (Rust owns ApolloModuleState).
+        OjbsHelper.addModEdit("apollo", APOLLO_MODULE_IDS[index], String.valueOf(on));
+        toast(APOLLO_SECTION_LABELS[index] + (on ? " enabled" : " disabled"));
+    }
+
+    private void apolloRunAction() {
+        switch (apolloSection) {
+            case 1: OjbsHelper.clearCooldowns(); toast("Cooldowns cleared"); break;
+            case 2: OjbsHelper.clearNotifications(); toast("Notifications cleared"); break;
+            case 3: OjbsHelper.clearTitle(); toast("Title cleared"); break;
+            case 4: OjbsHelper.clearBeams(); toast("Beams cleared"); break;
+            case 5: OjbsHelper.clearBorders(); toast("Borders cleared"); break;
+            case 7: OjbsWorld.clearWaypoints(); toast("Waypoints cleared"); break;
+            default: break;
+        }
     }
 
     // ======================================================================================
@@ -4673,15 +5073,31 @@ public class OjbsScreen extends axu {
                 ? SETTINGS_CATS[settingsChip] : "";
         String spaced = letterSpace(title);
         this.q.a(spaced, x + 6, y + 2, TEXT);
-        String source = settingsPagePushed
-                ? "pushed - " + settingsSourceModId
-                : "not pushed - reference rows";
+        String source;
+        if (settingsChip == SETTINGS_CHAT) {
+            source = chatPage == CHAT_PAGE_TABS ? "tab editor" : "helper chat API";
+        } else if (settingsPagePushed) {
+            source = "pushed - " + settingsSourceModId;
+        } else {
+            source = "not pushed - reference rows";
+        }
         int sourceX = x + 6 + this.q.a(spaced) + 8;
         if (sourceX + this.q.a(source) < optSearchX - 4) {
             this.q.a(source, sourceX, y + 3, TEXT_DISABLED);
         }
-        drawOptionSearch();
-        drawOptions(x, settingsOptionsTop, w, settingsOptionsBottom);
+        if (settingsChip != SETTINGS_CHAT || chatPage == CHAT_PAGE_OPTIONS) {
+            drawOptionSearch();
+        }
+        if (settingsChip == SETTINGS_CHAT) {
+            drawChatSubChips();
+            if (chatPage == CHAT_PAGE_TABS) {
+                drawChatTabEditor(x, w);
+            } else {
+                drawOptions(x, settingsOptionsTop, w, settingsOptionsBottom);
+            }
+        } else {
+            drawOptions(x, settingsOptionsTop, w, settingsOptionsBottom);
+        }
         if (settingsChip == 2) {
             drawVanillaConflicts(x + 6, settingsOptionsBottom + 4, w - 12);
         }
@@ -4689,7 +5105,11 @@ public class OjbsScreen extends axu {
             drawMenuSettings(x, w);
         }
         String note;
-        if (settingsPagePushed) {
+        if (settingsChip == SETTINGS_CHAT) {
+            note = chatPage == CHAT_PAGE_TABS
+                    ? "RMB deletes; patterns: ; rules, - negate, * ? wildcards"
+                    : "Writes go through the helper's chat setters; grey = no setter";
+        } else if (settingsPagePushed) {
             note = "Edits and resets use the shared mod edit ring.";
         } else if (settingsChip == 1) {
             note = "Push performance.json options to edit them here.";
@@ -4702,6 +5122,289 @@ public class OjbsScreen extends axu {
             // General has the menu-local note under its four rows instead.
             this.q.a(fit(note, w - 12), x + 6, contentY + contentH - 10, TEXT_DISABLED);
         }
+    }
+
+    /** OPTIONS / TABS sub-chips of the chat page, on the second header row. */
+    private void drawChatSubChips() {
+        for (int i = 0; i < CHAT_SUB_COUNT; i++) {
+            boolean on = i == chatPage;
+            boolean hover = i == hoverChatSub;
+            roundRect(chatSubX[i], chatSubY, chatSubW[i], CHIP_H, RADIUS_CHIP,
+                    on ? CHIP_BG_ON : (hover ? ROW_HOVER : CHIP_BG));
+            if (on) {
+                fill(chatSubX[i] + 4, chatSubY + CHIP_H - 2, Math.max(1, chatSubW[i] - 8), 1, ACCENT);
+            }
+            String label = fit(CHAT_SUB_LABELS[i], chatSubW[i] - 8);
+            this.q.a(label, chatSubX[i] + (chatSubW[i] - this.q.a(label)) / 2, chatSubY + 3,
+                    on ? WHITE : TEXT_DIM);
+        }
+    }
+
+    /** Tab editor: one row per tab (name/kind/unread, then prefix and patterns). */
+    private void drawChatTabEditor(int x, int w) {
+        int count = OjbsHelper.getChatTabCount();
+        int active = OjbsHelper.getChatActiveTab();
+        for (int i = 0; i < count && i < chatTabRowY.length; i++) {
+            int ry = chatTabRowY[i];
+            if (ry < 0) {
+                continue;
+            }
+            boolean selected = i == chatTabSel;
+            boolean hover = i == chatTabHover;
+            roundRect(x + 2, ry, w - 8, CHAT_TAB_ROW_H - 2, RADIUS_ROW,
+                    selected ? ROW_SELECTED : (hover ? ROW_HOVER : ROW_BG));
+            if (i == active) {
+                roundRect(x + 2, ry, 2, CHAT_TAB_ROW_H - 2, 1, ACCENT);
+            }
+            int kind = OjbsHelper.getChatTabKind(i);
+            String name = OjbsHelper.getChatTabName(i);
+            if (name == null) {
+                name = "-";
+            }
+            int textX = x + 8;
+            int line2 = ry + 11;
+            if (chatTabEditField == CHAT_TAB_FIELD_NAME && selected) {
+                String shown = chatTabEditBuffer + ((tick / 10) % 2 == 0 ? "_" : "");
+                fill(textX - 2, ry + 1, Math.max(10, w - 80), 10, FIELD_BG);
+                this.q.a(fit(shown, Math.max(1, w - 86)), textX, ry + 2, WHITE);
+            } else {
+                this.q.a(fit(name, Math.max(1, w - 100)), textX, ry + 2,
+                        selected ? WHITE : TEXT);
+            }
+            String kindLabel = CHAT_TAB_KIND_LABELS[clampInt(kind, 0, CHAT_TAB_KIND_LABELS.length - 1)];
+            int kindW = this.q.a(kindLabel);
+            this.q.a(kindLabel, x + w - 12 - kindW, ry + 2, BADGE_COLORS[kind % BADGE_COLORS.length]);
+            int unread = OjbsHelper.getChatTabUnread(i);
+            if (unread > 0) {
+                String badge = String.valueOf(unread);
+                int bx = x + w - 16 - kindW - this.q.a(badge);
+                fill(bx - 3, ry + 3, 3, 3, 0xFFED4245);
+                this.q.a(badge, bx, ry + 2, 0xFFED4245);
+            }
+            String prefix = OjbsHelper.getChatTabPrefix(i);
+            String patterns = OjbsHelper.getChatTabPatterns(i);
+            if (chatTabEditField == CHAT_TAB_FIELD_PREFIX && selected) {
+                drawTabField(x + 8, line2, w - 16, chatTabEditBuffer, "prefix");
+            } else if (chatTabEditField == CHAT_TAB_FIELD_PATTERNS && selected) {
+                drawTabField(x + 8, line2, w - 16, chatTabEditBuffer, "patterns");
+            } else {
+                String line = (prefix == null || prefix.length() == 0 ? "" : prefix)
+                        + (patterns == null || patterns.length() == 0 ? "" : "  " + patterns);
+                if (line.length() == 0) {
+                    line = i == 0 ? "every message" : "no prefix or patterns";
+                }
+                this.q.a(fit(line, w - 16), x + 8, line2, TEXT_DISABLED);
+            }
+        }
+        if (count == 0) {
+            this.q.a("no tabs", x + 8, chatTabListTop + 2, TEXT_DIM);
+        }
+        for (int i = 0; i < CHAT_TAB_BTN_COUNT; i++) {
+            boolean enabled = chatTabButtonEnabled(i);
+            boolean hover = enabled && inRect(lastMouseX, lastMouseY, chatTabBtnX[i],
+                    chatTabBarY, chatTabBtnW[i], CHAT_TAB_BAR_H - 2);
+            roundRect(chatTabBtnX[i], chatTabBarY, chatTabBtnW[i], CHAT_TAB_BAR_H - 2,
+                    RADIUS_CHIP, enabled ? (hover ? ACCENT_DARK : TAB_BG) : 0x08FFFFFF);
+            String label = fit(CHAT_TAB_BTN_LABELS[i], chatTabBtnW[i] - 4);
+            this.q.a(label, chatTabBtnX[i] + (chatTabBtnW[i] - this.q.a(label)) / 2,
+                    chatTabBarY + 2, enabled ? (hover ? WHITE : TEXT_DIM) : TEXT_DISABLED);
+        }
+    }
+
+    private void drawTabField(int x, int y, int w, String value, String hint) {
+        fill(x - 2, y - 1, w, 10, FIELD_BG);
+        roundedOutline(x - 2, y - 1, w, 10, 2, ACCENT);
+        String shown = value == null || value.length() == 0 ? hint : value;
+        String caret = (tick / 10) % 2 == 0 ? "_" : "";
+        this.q.a(fit(shown + caret, w - 4), x, y, value == null || value.length() == 0
+                ? TEXT_DISABLED : WHITE);
+    }
+
+    private boolean chatTabButtonEnabled(int button) {
+        int count = OjbsHelper.getChatTabCount();
+        switch (button) {
+            case 0: return count < OjbsHelper.CHAT_MAX_TABS;
+            case 1: return chatTabSel > 0 && chatTabSel < count;
+            case 2: return chatTabSel > 0 && chatTabSel < count;
+            case 3: return chatTabSel > 1 && chatTabSel < count;
+            case 4: return chatTabSel > 0 && chatTabSel + 1 < count;
+            case 5: return chatTabSel >= 0 && chatTabSel < count;
+            case 6: return chatTabSel > 0 && chatTabSel < count;
+            default: return false;
+        }
+    }
+
+    private void chatTabButton(int button) {
+        if (!chatTabButtonEnabled(button)) {
+            return;
+        }
+        if (chatTabEditField >= 0 && button != 1) {
+            chatTabCommitEdit();
+        }
+        switch (button) {
+            case 0: {
+                int at = OjbsHelper.addChatTab("Tab " + (OjbsHelper.getChatTabCount() + 1),
+                        OjbsHelper.CHAT_TAB_CUSTOM, "", "*");
+                if (at >= 0) {
+                    chatTabSel = at;
+                    toast("Tab added");
+                } else {
+                    toast("Tab list full");
+                }
+                break;
+            }
+            case 1:
+                chatTabBeginEdit(CHAT_TAB_FIELD_NAME);
+                break;
+            case 2:
+                chatTabCycleKind();
+                break;
+            case 3:
+                chatTabMove(-1);
+                break;
+            case 4:
+                chatTabMove(1);
+                break;
+            case 5:
+                OjbsHelper.chatSelectTab(chatTabSel);
+                break;
+            case 6:
+                OjbsHelper.removeChatTab(chatTabSel);
+                chatTabSel = clampInt(chatTabSel, 0, Math.max(0, OjbsHelper.getChatTabCount() - 1));
+                break;
+            default:
+                break;
+        }
+    }
+
+    private void chatTabBeginEdit(int field) {
+        int count = OjbsHelper.getChatTabCount();
+        if (chatTabSel < 0 || chatTabSel >= count) {
+            return;
+        }
+        if (field == CHAT_TAB_FIELD_NAME && chatTabSel == 0) {
+            return;   // the ALL tab is fixed
+        }
+        chatTabEditField = field;
+        if (field == CHAT_TAB_FIELD_NAME) {
+            chatTabEditBuffer = OjbsHelper.getChatTabName(chatTabSel);
+        } else if (field == CHAT_TAB_FIELD_PREFIX) {
+            chatTabEditBuffer = OjbsHelper.getChatTabPrefix(chatTabSel);
+        } else {
+            chatTabEditBuffer = OjbsHelper.getChatTabPatterns(chatTabSel);
+        }
+        if (chatTabEditBuffer == null) {
+            chatTabEditBuffer = "";
+        }
+    }
+
+    private void chatTabEditKey(char typedChar, int keyCode) {
+        if (keyCode == KEY_ENTER) {
+            chatTabCommitEdit();
+            return;
+        }
+        if (keyCode == KEY_ESCAPE) {
+            chatTabEditField = -1;
+            return;
+        }
+        if (keyCode == KEY_BACK) {
+            if (chatTabEditBuffer.length() > 0) {
+                chatTabEditBuffer = chatTabEditBuffer.substring(0,
+                        chatTabEditBuffer.length() - 1);
+            }
+            return;
+        }
+        int max = chatTabEditField == CHAT_TAB_FIELD_NAME ? CHAT_TAB_NAME_MAX
+                : (chatTabEditField == CHAT_TAB_FIELD_PREFIX ? CHAT_TAB_PREFIX_MAX
+                        : CHAT_TAB_PATTERNS_MAX);
+        if (typedChar >= 32 && typedChar != 127 && chatTabEditBuffer.length() < max) {
+            chatTabEditBuffer += typedChar;
+        }
+    }
+
+    /** Reads every tab into the scratch arrays before a rebuild. */
+    private void chatTabReadAll() {
+        int count = Math.min(OjbsHelper.getChatTabCount(), OjbsHelper.CHAT_MAX_TABS);
+        for (int i = 0; i < count; i++) {
+            chatTabScratchNames[i] = OjbsHelper.getChatTabName(i);
+            chatTabScratchKinds[i] = OjbsHelper.getChatTabKind(i);
+            chatTabScratchPrefix[i] = OjbsHelper.getChatTabPrefix(i);
+            chatTabScratchPatterns[i] = OjbsHelper.getChatTabPatterns(i);
+        }
+    }
+
+    /**
+     * Rebuilds tabs 1..n from the scratch arrays. The helper only exposes append and
+     * remove-by-index, so a rename or reorder is remove-from-the-top then re-add in order.
+     * Tab 0 (ALL) is never touched and the active tab is restored afterwards.
+     */
+    private void chatTabRebuild(int select) {
+        int count = OjbsHelper.getChatTabCount();
+        int active = OjbsHelper.getChatActiveTab();
+        for (int i = count - 1; i >= 1; i--) {
+            OjbsHelper.removeChatTab(i);
+        }
+        for (int i = 1; i < count; i++) {
+            String name = chatTabScratchNames[i] == null || chatTabScratchNames[i].length() == 0
+                    ? "Tab " + (i + 1) : chatTabScratchNames[i];
+            OjbsHelper.addChatTab(name, chatTabScratchKinds[i],
+                    chatTabScratchPrefix[i], chatTabScratchPatterns[i]);
+        }
+        OjbsHelper.chatSelectTab(clampInt(active, 0, Math.max(0, OjbsHelper.getChatTabCount() - 1)));
+        chatTabSel = clampInt(select, 0, Math.max(0, OjbsHelper.getChatTabCount() - 1));
+    }
+
+    private void chatTabCommitEdit() {
+        int field = chatTabEditField;
+        chatTabEditField = -1;
+        if (field < 0 || chatTabSel <= 0 || chatTabSel >= OjbsHelper.getChatTabCount()) {
+            return;
+        }
+        String value = chatTabEditBuffer == null ? "" : chatTabEditBuffer.trim();
+        chatTabReadAll();
+        if (field == CHAT_TAB_FIELD_NAME) {
+            if (value.length() > 0) {
+                chatTabScratchNames[chatTabSel] = value;
+            }
+        } else if (field == CHAT_TAB_FIELD_PREFIX) {
+            chatTabScratchPrefix[chatTabSel] = value;
+        } else {
+            chatTabScratchPatterns[chatTabSel] = value;
+        }
+        chatTabRebuild(chatTabSel);
+    }
+
+    private void chatTabMove(int direction) {
+        if (chatTabSel + direction < 1 || chatTabSel + direction >= OjbsHelper.getChatTabCount()) {
+            return;
+        }
+        chatTabReadAll();
+        int other = chatTabSel + direction;
+        String name = chatTabScratchNames[chatTabSel];
+        chatTabScratchNames[chatTabSel] = chatTabScratchNames[other];
+        chatTabScratchNames[other] = name;
+        int kind = chatTabScratchKinds[chatTabSel];
+        chatTabScratchKinds[chatTabSel] = chatTabScratchKinds[other];
+        chatTabScratchKinds[other] = kind;
+        String prefix = chatTabScratchPrefix[chatTabSel];
+        chatTabScratchPrefix[chatTabSel] = chatTabScratchPrefix[other];
+        chatTabScratchPrefix[other] = prefix;
+        String patterns = chatTabScratchPatterns[chatTabSel];
+        chatTabScratchPatterns[chatTabSel] = chatTabScratchPatterns[other];
+        chatTabScratchPatterns[other] = patterns;
+        chatTabRebuild(other);
+    }
+
+    private void chatTabCycleKind() {
+        if (chatTabSel <= 0 || chatTabSel >= OjbsHelper.getChatTabCount()) {
+            return;
+        }
+        chatTabReadAll();
+        int kind = chatTabScratchKinds[chatTabSel];
+        // PM(1) -> PLAYER(2) -> CUSTOM(3) -> PM(1); ALL stays on tab 0 only.
+        chatTabScratchKinds[chatTabSel] = kind >= OjbsHelper.CHAT_TAB_CUSTOM
+                ? OjbsHelper.CHAT_TAB_PM : kind + 1;
+        chatTabRebuild(chatTabSel);
     }
 
     /** The four menu-local settings stay on the General page, below the option table. */
@@ -5245,6 +5948,11 @@ public class OjbsScreen extends axu {
         settingsResolvedPage = settingsChip;
         settingsSourceModId = "";
         settingsPagePushed = false;
+        if (settingsChip == SETTINGS_CHAT) {
+            // The chat page is this screen's own table over the helper's chat API.
+            settingsSourceModId = "chat";
+            return;
+        }
         if (settingsChip < 0 || settingsChip >= SETTINGS_PAGE_IDS.length) {
             return;
         }
@@ -5318,22 +6026,31 @@ public class OjbsScreen extends axu {
         resolveSettingsPageSource();
         String cacheId = "settings:" + settingsChip + ":" + settingsSourceModId
                 + ":" + (settingsPagePushed ? 1 : 0);
+        if (settingsChip == SETTINGS_CHAT) {
+            cacheId += ":chat" + chatPage;
+        }
         int revision = OjbsHelper.getOptionRevision();
         if (revision == loadedOptionRevision && cacheId.equals(loadedOptionModId)) {
             return;
         }
         loadedOptionRevision = revision;
         loadedOptionModId = cacheId;
-        String[] specs = settingsPagePushed
-                ? OjbsHelper.getOptionSpec(settingsSourceModId)
-                : inertPageSpecs(settingsChip);
-        optCount = Math.min(specs.length, OjbsHelper.MAX_OPTION_SPECS);
-        for (int i = 0; i < optCount; i++) {
-            parseOptionSpec(i, specs[i]);
-            optInert[i] = !settingsPagePushed;
+        if (settingsChip == SETTINGS_CHAT) {
+            buildChatOptions();
+        } else {
+            String[] specs = settingsPagePushed
+                    ? OjbsHelper.getOptionSpec(settingsSourceModId)
+                    : inertPageSpecs(settingsChip);
+            optCount = Math.min(specs.length, OjbsHelper.MAX_OPTION_SPECS);
+            for (int i = 0; i < optCount; i++) {
+                parseOptionSpec(i, specs[i]);
+                optInert[i] = !settingsPagePushed;
+                optHeader[i] = false;
+            }
         }
         for (int i = optCount; i < OjbsHelper.MAX_OPTION_SPECS; i++) {
             optInert[i] = false;
+            optHeader[i] = false;
             optClash[i] = false;
             optClashWith[i] = "";
         }
@@ -5345,6 +6062,315 @@ public class OjbsScreen extends axu {
         pickerOption = -1;
         pickerDrag = 0;
         computeSettingsClashes();
+    }
+
+    // ---- CHAT page: option table over the helper's chat API ------------------------------
+
+    private static final String[] CHAT_PROFANITY_LEVELS = {"OFF", "NORMAL", "HIGH", "CUSTOM"};
+    private static final String[] CHAT_POPUP_POSITIONS = {
+        "topCenter", "topLeft", "topRight", "bottomLeft", "bottomRight"
+    };
+
+    /** Fills the option arrays from {@link #CHAT_PAGE_ROWS} with live helper values. */
+    private void buildChatOptions() {
+        optCount = 0;
+        if (chatPage != CHAT_PAGE_OPTIONS) {
+            return;
+        }
+        for (int i = 0; i < CHAT_PAGE_ROWS.length && i < OjbsHelper.MAX_OPTION_SPECS; i++) {
+            String[] f = CHAT_PAGE_ROWS[i].split("\\|", -1);
+            optCount = i + 1;
+            optClash[i] = false;
+            optClashWith[i] = "";
+            if (f.length > 0 && f[0].startsWith("#")) {
+                optHeader[i] = true;
+                optKey[i] = "#section";
+                optLabel[i] = field(f, 1, "");
+                optType[i] = TYPE_TEXT;
+                optValue[i] = "";
+                optDefault[i] = "";
+                optMin[i] = "0";
+                optMax[i] = "0";
+                optInert[i] = true;
+                continue;
+            }
+            boolean inert = f[0].startsWith("!");
+            String key = inert ? f[0].substring(1) : f[0];
+            optHeader[i] = false;
+            optKey[i] = key;
+            optType[i] = chatWidgetType(field(f, 1, "boolean"));
+            optMin[i] = field(f, 2, "0");
+            optMax[i] = field(f, 3, "1");
+            optLabel[i] = field(f, 4, key);
+            String choices = field(f, 5, "");
+            String def = field(f, 6, "");
+            if (optType[i] == TYPE_ENUM) {
+                // The enum choices live in the default field, exactly as in a pushed spec.
+                optDefault[i] = choices;
+            } else {
+                optDefault[i] = def;
+            }
+            if (inert) {
+                optValue[i] = optType[i] == TYPE_ENUM
+                        ? (def.length() > 0 ? def : chatFirstChoice(choices)) : def;
+            } else {
+                optValue[i] = chatOptionValue(key);
+            }
+            optInert[i] = inert;
+        }
+    }
+
+    private static int chatWidgetType(String type) {
+        if ("int".equals(type) || "integer".equals(type)) {
+            return TYPE_INT;
+        }
+        if ("float".equals(type) || "double".equals(type) || "number".equals(type)) {
+            return TYPE_FLOAT;
+        }
+        if ("enum".equals(type) || "choice".equals(type)) {
+            return TYPE_ENUM;
+        }
+        if ("color".equals(type) || "colour".equals(type)) {
+            return TYPE_COLOR;
+        }
+        if ("text".equals(type)) {
+            return TYPE_TEXT;
+        }
+        if ("action".equals(type)) {
+            return TYPE_ACTION;
+        }
+        return TYPE_BOOLEAN;
+    }
+
+    private static String chatFirstChoice(String choices) {
+        if (choices == null || choices.length() == 0) {
+            return "";
+        }
+        int comma = choices.indexOf(',');
+        return (comma < 0 ? choices : choices.substring(0, comma)).trim();
+    }
+
+    private static int chatChoiceIndex(String[] choices, String value) {
+        if (choices == null || value == null) {
+            return -1;
+        }
+        for (int i = 0; i < choices.length; i++) {
+            if (choices[i].equalsIgnoreCase(value.trim())) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private static String bool(boolean value) {
+        return value ? "true" : "false";
+    }
+
+    /** Live value of one chat option, read straight from the helper. */
+    private static String chatOptionValue(String key) {
+        switch (key) {
+            case "overlay": return bool(OjbsHelper.isChatOverlayEnabled());
+            case "persist": return bool(OjbsHelper.isChatPersistOptions());
+            case "unlimitedChat": return bool(OjbsHelper.isChatUnlimited());
+            case "modernChatLengthHypixel": return bool(OjbsHelper.isChatModernLengthHypixel());
+            case "longChatSingleplayer": return bool(OjbsHelper.isChatLongSingleplayer());
+            case "stackMessages": return bool(OjbsHelper.isChatStackMessages());
+            case "stackMessagesTimeBased": return bool(OjbsHelper.isChatStackTimeBased());
+            case "stackWindow": return String.valueOf(OjbsHelper.getChatStackWindowSeconds());
+            case "chatStackIgnoreBlank": return bool(OjbsHelper.isChatStackIgnoreBlank());
+            case "chatStackIgnoreBreak": return bool(OjbsHelper.isChatStackIgnoreBreak());
+            case "chatHeight": return bool(OjbsHelper.isChatLift());
+            case "chatShadow": return bool(OjbsHelper.isChatShadow());
+            case "disableChat": return bool(OjbsHelper.isChatDisabled());
+            case "noCloseMyChat": return bool(OjbsHelper.isChatNoClose());
+            case "chatPingSound": return bool(OjbsHelper.isChatPingSound());
+            case "chatPingExactMatch": return bool(OjbsHelper.isChatPingExact());
+            case "chatHeads": return bool(OjbsHelper.isChatHeads());
+            case "chatHeadsFetchUnknown": return bool(OjbsHelper.isChatHeadsFetchUnknown());
+            case "smoothChat": return bool(OjbsHelper.isChatSmooth());
+            case "smoothChatSpeed": return String.valueOf(OjbsHelper.getChatSmoothSpeed());
+            case "previewLine": return "Send";
+            case "clearChat": return "Clear";
+            case "chatVisibility": return bool(!OjbsHelper.isChatHidden());
+            case "chatPeek": return bool(OjbsHelper.isChatPeekHeld());
+            case "chatBackgroundOpacity":
+                return formatFloat(OjbsHelper.getChatBackgroundOpacity());
+            case "inputFieldOpacity": return String.valueOf(OjbsHelper.getChatInputOpacity());
+            case "chatOpacity": return formatFloat(OjbsHelper.getChatOpacity());
+            case "chatScale": return formatFloat(OjbsHelper.getChatScale());
+            case "chatWidth": return formatFloat(OjbsHelper.getChatWidth());
+            case "chatHeightFocused": return formatFloat(OjbsHelper.getChatHeightFocused());
+            case "chatHeightUnfocused": return formatFloat(OjbsHelper.getChatHeightUnfocused());
+            case "chatMaxLines": return String.valueOf(OjbsHelper.getChatMaxLines());
+            case "chatNameColor": return formatColorHex(OjbsHelper.getChatNameColor());
+            case "chatNameBold": return bool(OjbsHelper.isChatNameBold());
+            case "chatNameItalic": return bool(OjbsHelper.isChatNameItalic());
+            case "chatNameUnderline": return bool(OjbsHelper.isChatNameUnderline());
+            case "chatNameStrikethrough": return bool(OjbsHelper.isChatNameStrikethrough());
+            case "chatNameObfuscated": return bool(OjbsHelper.isChatNameObfuscated());
+            case "chatTimestamps": return bool(OjbsHelper.isChatTimestamps());
+            case "timestampColor": return formatColorHex(OjbsHelper.getChatTimestampColor());
+            case "showBrackets": return bool(OjbsHelper.isChatTimestampBrackets());
+            case "bracketsColor": return formatColorHex(OjbsHelper.getChatBracketsColor());
+            case "twelveHourClock": return bool(OjbsHelper.isChatTimestamp12h());
+            case "showAmPm": return bool(OjbsHelper.isChatTimestampAmPm());
+            case "showSeconds": return bool(OjbsHelper.isChatTimestampSeconds());
+            case "timestampItalics": return bool(OjbsHelper.isChatTimestampItalic());
+            case "timestampBold": return bool(OjbsHelper.isChatTimestampBold());
+            case "profanity":
+                return CHAT_PROFANITY_LEVELS[clampInt(OjbsHelper.getChatProfanityLevel(),
+                        0, CHAT_PROFANITY_LEVELS.length - 1)];
+            case "stopProfane": return bool(OjbsHelper.isChatStopProfane());
+            case "filterAdd": return "";
+            case "filterClear": return "Clear";
+            case "copyChat": return bool(OjbsHelper.isChatCopy());
+            case "copyChatRightClick": return bool(OjbsHelper.isChatCopyRightClick());
+            case "hoverImagePreview": return bool(OjbsHelper.isChatHoverImagePreview());
+            case "tabsActive": return bool(OjbsHelper.isChatTabsActive());
+            case "showTabOutsideChat": return bool(OjbsHelper.isChatShowTabOutsideChat());
+            case "tabsRemember": return bool(OjbsHelper.isChatTabsRemember());
+            case "tabCloseOnSwitch": return bool(OjbsHelper.isChatTabCloseOnSwitch());
+            case "tabLockRecipient": return bool(OjbsHelper.isChatTabLockRecipient());
+            case "manageTabs": return "Manage";
+            case "popupsPosition":
+                return CHAT_POPUP_POSITIONS[clampInt(OjbsHelper.getChatPopupsPosition(),
+                        0, CHAT_POPUP_POSITIONS.length - 1)];
+            case "popupsMaxShown": return String.valueOf(OjbsHelper.getChatPopupsMaxShown());
+            case "popupsOverrideDuration": return bool(OjbsHelper.isChatPopupsOverrideDuration());
+            case "popupsDuration": return String.valueOf(OjbsHelper.getChatPopupsDurationSeconds());
+            case "chatEmoji": return bool(OjbsHelper.isChatEmoji());
+            case "chatEmojiUnicodeOnly": return bool(OjbsHelper.isChatEmojiUnicodeOnly());
+            case "chatEmojiConvertShortcodes":
+                return bool(OjbsHelper.isChatEmojiConvertShortcodes());
+            case "channel0": case "channel1": case "channel2": case "channel3": case "channel4":
+            case "channel5": case "channel6": case "channel7": case "channel8": case "channel9":
+                return bool(OjbsHelper.getChatChannelFilter(key.charAt(7) - '0'));
+            default:
+                return "";
+        }
+    }
+
+    /**
+     * Writes one chat option through its helper setter, then re-reads the value so the row
+     * always shows what the helper actually stores (clamped ranges included).
+     */
+    private void applyChatOption(int index, String key, String value) {
+        boolean b = "true".equals(value);
+        int iv = (int) Math.round(parseDouble(value, 0.0));
+        float fv = (float) parseDouble(value, 0.0);
+        int argb = parseColor(value, 0xFFFFFFFF);
+        switch (key) {
+            case "overlay": OjbsHelper.setChatOverlayEnabled(b); break;
+            case "persist": OjbsHelper.setChatPersistOptions(b); break;
+            case "unlimitedChat": OjbsHelper.setChatUnlimited(b); break;
+            case "modernChatLengthHypixel": OjbsHelper.setChatModernLengthHypixel(b); break;
+            case "longChatSingleplayer": OjbsHelper.setChatLongSingleplayer(b); break;
+            case "stackMessages": OjbsHelper.setChatStackMessages(b); break;
+            case "stackMessagesTimeBased": OjbsHelper.setChatStackTimeBased(b); break;
+            case "stackWindow": OjbsHelper.setChatStackWindowSeconds(iv); break;
+            case "chatStackIgnoreBlank": OjbsHelper.setChatStackIgnoreBlank(b); break;
+            case "chatStackIgnoreBreak": OjbsHelper.setChatStackIgnoreBreak(b); break;
+            case "chatHeight": OjbsHelper.setChatLift(b); break;
+            case "chatShadow": OjbsHelper.setChatShadow(b); break;
+            case "disableChat": OjbsHelper.setChatDisabled(b); break;
+            case "noCloseMyChat": OjbsHelper.setChatNoClose(b); break;
+            case "chatPingSound": OjbsHelper.setChatPingSound(b); break;
+            case "chatPingExactMatch": OjbsHelper.setChatPingExact(b); break;
+            case "chatHeads": OjbsHelper.setChatHeads(b); break;
+            case "chatHeadsFetchUnknown": OjbsHelper.setChatHeadsFetchUnknown(b); break;
+            case "smoothChat": OjbsHelper.setChatSmooth(b); break;
+            case "smoothChatSpeed": OjbsHelper.setChatSmoothSpeed(iv); break;
+            case "previewLine":
+                OjbsHelper.addChatMessage("\u00a7b[Preview] \u00a7fChat line from the settings page");
+                toast("Preview line sent");
+                break;
+            case "clearChat":
+                OjbsHelper.clearChatMessages(true);
+                toast("Chat cleared");
+                break;
+            case "chatVisibility":
+                // The row shows the visible state; the helper stores the hidden one.
+                if (b == OjbsHelper.isChatHidden()) {
+                    OjbsHelper.toggleChatVisibility();
+                }
+                break;
+            case "chatPeek": OjbsHelper.setChatPeekHeld(b); break;
+            case "chatBackgroundOpacity": OjbsHelper.setChatBackgroundOpacity(fv); break;
+            case "inputFieldOpacity": OjbsHelper.setChatInputOpacity(iv); break;
+            case "chatOpacity": OjbsHelper.setChatOpacity(fv); break;
+            case "chatScale": OjbsHelper.setChatScale(fv); break;
+            case "chatWidth": OjbsHelper.setChatWidth(fv); break;
+            case "chatHeightFocused": OjbsHelper.setChatHeightFocused(fv); break;
+            case "chatHeightUnfocused": OjbsHelper.setChatHeightUnfocused(fv); break;
+            case "chatMaxLines": OjbsHelper.setChatMaxLines(iv); break;
+            case "chatNameColor": OjbsHelper.setChatNameColor(argb); break;
+            case "chatNameBold": OjbsHelper.setChatNameBold(b); break;
+            case "chatNameItalic": OjbsHelper.setChatNameItalic(b); break;
+            case "chatNameUnderline": OjbsHelper.setChatNameUnderline(b); break;
+            case "chatNameStrikethrough": OjbsHelper.setChatNameStrikethrough(b); break;
+            case "chatNameObfuscated": OjbsHelper.setChatNameObfuscated(b); break;
+            case "chatTimestamps": OjbsHelper.setChatTimestamps(b); break;
+            case "timestampColor": OjbsHelper.setChatTimestampColor(argb); break;
+            case "showBrackets": OjbsHelper.setChatTimestampBrackets(b); break;
+            case "bracketsColor": OjbsHelper.setChatBracketsColor(argb); break;
+            case "twelveHourClock": OjbsHelper.setChatTimestamp12h(b); break;
+            case "showAmPm": OjbsHelper.setChatTimestampAmPm(b); break;
+            case "showSeconds": OjbsHelper.setChatTimestampSeconds(b); break;
+            case "timestampItalics": OjbsHelper.setChatTimestampItalic(b); break;
+            case "timestampBold": OjbsHelper.setChatTimestampBold(b); break;
+            case "profanity": {
+                int level = chatChoiceIndex(CHAT_PROFANITY_LEVELS, value);
+                if (level >= 0) {
+                    OjbsHelper.setChatProfanityLevel(level);
+                }
+                break;
+            }
+            case "stopProfane": OjbsHelper.setChatStopProfane(b); break;
+            case "filterAdd":
+                if (value != null && value.length() > 0) {
+                    toast(OjbsHelper.addChatFilterWord(value)
+                            ? "Filter word added" : "Filter list full or word invalid");
+                }
+                break;
+            case "filterClear":
+                OjbsHelper.clearChatFilterWords();
+                toast("Custom filter cleared");
+                break;
+            case "channel0": case "channel1": case "channel2": case "channel3": case "channel4":
+            case "channel5": case "channel6": case "channel7": case "channel8": case "channel9":
+                OjbsHelper.setChatChannelFilter(key.charAt(7) - '0', b);
+                break;
+            case "copyChat": OjbsHelper.setChatCopy(b); break;
+            case "copyChatRightClick": OjbsHelper.setChatCopyRightClick(b); break;
+            case "hoverImagePreview": OjbsHelper.setChatHoverImagePreview(b); break;
+            case "tabsActive": OjbsHelper.setChatTabsActive(b); break;
+            case "showTabOutsideChat": OjbsHelper.setChatShowTabOutsideChat(b); break;
+            case "tabsRemember": OjbsHelper.setChatTabsRemember(b); break;
+            case "tabCloseOnSwitch": OjbsHelper.setChatTabCloseOnSwitch(b); break;
+            case "tabLockRecipient": OjbsHelper.setChatTabLockRecipient(b); break;
+            case "manageTabs":
+                chatPage = CHAT_PAGE_TABS;
+                loadedOptionModId = "";
+                break;
+            case "popupsPosition": {
+                int position = chatChoiceIndex(CHAT_POPUP_POSITIONS, value);
+                if (position >= 0) {
+                    OjbsHelper.setChatPopupsPosition(position);
+                }
+                break;
+            }
+            case "popupsMaxShown": OjbsHelper.setChatPopupsMaxShown(iv); break;
+            case "popupsOverrideDuration": OjbsHelper.setChatPopupsOverrideDuration(b); break;
+            case "popupsDuration": OjbsHelper.setChatPopupsDurationSeconds(iv); break;
+            case "chatEmoji": OjbsHelper.setChatEmoji(b); break;
+            case "chatEmojiUnicodeOnly": OjbsHelper.setChatEmojiUnicodeOnly(b); break;
+            case "chatEmojiConvertShortcodes": OjbsHelper.setChatEmojiConvertShortcodes(b); break;
+            default:
+                return;
+        }
+        if (index >= 0 && index < optCount && !optHeader[index]) {
+            optValue[index] = "filterAdd".equals(key) ? "" : chatOptionValue(key);
+        }
     }
 
     /** Small red warning mark in front of a clashing key chip. */
@@ -5544,8 +6570,10 @@ public class OjbsScreen extends axu {
     /**
      * Radial emote wheel. Drawn on top of the menu while V is held: an annulus built row by
      * row from avp runs (integer maths only), eight separators, per-sector names and the
-     * selected name in the hub. The selected wedge is filled by clipping each ring run to
-     * the sector's angular interval.
+     * selected name in the hub. Geometry follows Lunar's 480 px wheel (research/78 section 5):
+     * outer 240, hole 97, 8 x 45 degrees from -112.5. Page 0 shows the eight equipped slots;
+     * later pages browse the table 8 at a time. The hovered wedge is filled by clipping each
+     * ring run to the sector's angular interval; the drag target gets a second, lighter pass.
      */
     private void drawEmoteWheel() {
         if (this.q == null) {
@@ -5554,38 +6582,27 @@ public class OjbsScreen extends axu {
         int cx = wheelCenterX;
         int cy = wheelCenterY;
         int r = wheelRadius;
-        if (r < 8) {
+        int ri = wheelHoleRadius;
+        if (r < 8 || ri >= r) {
             return;
         }
         fill(0, 0, this.l, this.m, 0x99101418);
-        int ri = Math.max(6, r * 55 / 100);
         int base = 0xE0181C24;
         int selectedFill = 0xC05788D2;
+        int dragFill = 0x50FFFFFF;
         for (int dy = -r; dy <= r; dy++) {
             int wo = isqrt(r * r - dy * dy);
-            int wi = 0;
-            if (dy >= -ri && dy <= ri) {
-                wi = isqrt(ri * ri - dy * dy);
-            }
+            int wi = Math.abs(dy) <= ri ? isqrt(ri * ri - dy * dy) : 0;
             if (wo <= wi) {
                 continue;
             }
             fill(cx - wo, cy + dy, wo - wi, 1, base);
             fill(cx + wi, cy + dy, wo - wi, 1, base);
             if (wheelSector >= 0 && wheelSector < EMOTE_SECTORS) {
-                computeWheelRow(wheelSector, dy);
-                if (wheelRowHi > wheelRowLo) {
-                    int a = Math.max(cx - wo, wheelRowLo);
-                    int b = Math.min(cx - wi, wheelRowHi);
-                    if (b > a) {
-                        fill(a, cy + dy, b - a, 1, selectedFill);
-                    }
-                    a = Math.max(cx + wi, wheelRowLo);
-                    b = Math.min(cx + wo, wheelRowHi);
-                    if (b > a) {
-                        fill(a, cy + dy, b - a, 1, selectedFill);
-                    }
-                }
+                drawWheelWedgeRow(wheelSector, dy, cx, cy, wo, wi, selectedFill);
+            }
+            if (wheelDragTo >= 0 && wheelDragTo != wheelSector && wheelDragTo < EMOTE_SECTORS) {
+                drawWheelWedgeRow(wheelDragTo, dy, cx, cy, wo, wi, dragFill);
             }
         }
         for (int k = 0; k < EMOTE_SECTORS; k++) {
@@ -5598,22 +6615,60 @@ public class OjbsScreen extends axu {
             }
         }
         int fh = this.q.a;
+        int labelR = r * WHEEL_LABEL_RADIUS / WHEEL_DESIGN_OUTER;
+        int nameR = Math.max(ri + 2, r * 62 / 100);
+        int maxLabel = Math.max(8, (int) (Math.toRadians(45.0) * nameR) - 2);
+        int hovered = -1;
         for (int k = 0; k < EMOTE_SECTORS; k++) {
+            int emote = wheelPageEmote(k);
             double phi = Math.toRadians(k * 45.0 - 90.0);
-            int rr = (ri + r) / 2;
-            int lx = cx + (int) Math.round(rr * Math.cos(phi));
-            int ly = cy + (int) Math.round(rr * Math.sin(phi));
-            String name = k < emoteCount && emoteNames[k] != null ? emoteNames[k] : "-";
-            int maxLabel = Math.max(8, (int) (Math.toRadians(45.0) * rr) - 2);
+            int nx = cx + (int) Math.round(labelR * Math.cos(phi));
+            int ny = cy + (int) Math.round(labelR * Math.sin(phi));
+            String number = String.valueOf(k + 1);
+            this.q.a(number, nx - this.q.a(number) / 2, ny - fh / 2,
+                    k == wheelSector ? WHITE : TEXT_DISABLED);
+            if (emote >= 0 && wheelIsEquipped(emote)) {
+                fill(nx + 5, ny - 1, 3, 3, ACCENT_LIGHT);
+            }
+            String name = emote >= 0 && emoteNames[emote] != null ? emoteNames[emote] : "-";
+            int lx = cx + (int) Math.round(nameR * Math.cos(phi));
+            int ly = cy + (int) Math.round(nameR * Math.sin(phi));
             String label = fit(name, maxLabel);
             this.q.a(label, lx - this.q.a(label) / 2, ly - fh / 2,
-                    k == wheelSector ? WHITE : TEXT_DIM);
+                    emote < 0 ? TEXT_DISABLED : (k == wheelSector ? WHITE : TEXT_DIM));
+            if (k == wheelSector) {
+                hovered = emote;
+            }
         }
-        String hub = wheelSector >= 0 && wheelSector < emoteCount && emoteNames[wheelSector] != null
-                ? emoteNames[wheelSector] : "Hold V";
-        String hubFit = fit(hub, Math.max(8, ri * 2 - 8));
-        this.q.a(hubFit, cx - this.q.a(hubFit) / 2, cy - fh / 2,
-                wheelSector >= 0 ? TEXT : TEXT_DISABLED);
+        String hubName = hovered >= 0 && emoteNames[hovered] != null
+                ? emoteNames[hovered] : "Hold V";
+        int hubW = Math.max(8, ri * 2 - 10);
+        String hub = fit(hubName, hubW);
+        this.q.a(hub, cx - this.q.a(hub) / 2, cy - fh - 1,
+                hovered >= 0 ? TEXT : TEXT_DISABLED);
+        String page = fit("Page " + (wheelPage + 1) + "/" + wheelPageCount(), hubW);
+        this.q.a(page, cx - this.q.a(page) / 2, cy + 1, TEXT_DIM);
+        String hint = fit(wheelPage == 0 ? "click play - drag swap" : "click equip", hubW);
+        this.q.a(hint, cx - this.q.a(hint) / 2, cy + fh + 3, TEXT_DISABLED);
+    }
+
+    /** Fills one ring row of a wedge; {@code wo}/{@code wi} are the outer/inner half-widths. */
+    private void drawWheelWedgeRow(int sector, int dy, int cx, int cy, int wo, int wi,
+            int argb) {
+        computeWheelRow(sector, dy);
+        if (wheelRowHi <= wheelRowLo) {
+            return;
+        }
+        int a = Math.max(cx - wo, wheelRowLo);
+        int b = Math.min(cx - wi, wheelRowHi);
+        if (b > a) {
+            fill(a, cy + dy, b - a, 1, argb);
+        }
+        a = Math.max(cx + wi, wheelRowLo);
+        b = Math.min(cx + wo, wheelRowHi);
+        if (b > a) {
+            fill(a, cy + dy, b - a, 1, argb);
+        }
     }
 
     /**
@@ -5674,33 +6729,172 @@ public class OjbsScreen extends axu {
         lastMouseY = mouseY;
         boolean searchFocused = focusArea == AREA_SEARCH
                 && (selectedTab == TAB_MODS || selectedTab == TAB_HUD);
-        boolean canHold = !failed && !capturingKey && !searchFocused;
+        boolean canHold = !failed && !capturingKey && !searchFocused && !optionSearchFocused
+                && !profileEditing && !pickerHexEditing
+                && textOption < 0 && dropdownOption < 0 && chatTabEditField < 0;
         boolean held = canHold && Keyboard.isKeyDown(KEY_V);
         if (held) {
             if (!wheelActive) {
                 wheelActive = true;
                 wheelSector = -1;
+                wheelPage = 0;
+                wheelDragFrom = -1;
+                wheelDragTo = -1;
+                wheelClicked = false;
             }
             wheelSector = wheelSectorAt(mouseX, mouseY);
         } else if (wheelActive) {
             int sector = wheelSector;
             wheelActive = false;
             wheelSector = -1;
-            if (sector >= 0 && sector < emoteCount && emoteIds[sector] != null) {
-                OjbsHelper.addModEdit("emote", "wheel", emoteIds[sector]);
+            wheelDragFrom = -1;
+            wheelDragTo = -1;
+            // Lunar plays the hovered slot when the wheel key is released; a click during
+            // the hold already played, so only the plain release path fires here.
+            if (!wheelClicked && wheelPage == 0 && sector >= 0) {
+                playWheelEmote(wheelPageEmote(sector));
             }
         }
     }
 
-    /** Sector under the mouse: 0 is up, then clockwise; -1 inside the dead zone. */
+    /** Emote index shown in one wheel segment for the current page, or -1 when empty. */
+    private int wheelPageEmote(int segment) {
+        if (segment < 0 || segment >= WHEEL_SLOTS) {
+            return -1;
+        }
+        if (wheelPage == 0) {
+            return emoteIndexById(wheelSlotIds[segment]);
+        }
+        int index = (wheelPage - 1) * WHEEL_SLOTS + segment;
+        return index < emoteCount ? index : -1;
+    }
+
+    private int wheelPageCount() {
+        if (emoteCount <= 0) {
+            return 1;
+        }
+        return 1 + (emoteCount + WHEEL_SLOTS - 1) / WHEEL_SLOTS;
+    }
+
+    private void wheelPageStep(int direction) {
+        wheelPage = clampInt(wheelPage + direction, 0, Math.max(0, wheelPageCount() - 1));
+    }
+
+    private int emoteIndexById(String id) {
+        if (id == null) {
+            return -1;
+        }
+        for (int i = 0; i < emoteCount; i++) {
+            if (id.equals(emoteIds[i])) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private int wheelSlotOfId(String id) {
+        if (id == null) {
+            return -1;
+        }
+        for (int i = 0; i < WHEEL_SLOTS; i++) {
+            if (id.equals(wheelSlotIds[i])) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private boolean wheelIsEquipped(int emote) {
+        return emote >= 0 && emote < emoteCount && wheelSlotOfId(emoteIds[emote]) >= 0;
+    }
+
+    /** Plays through the edit ring path the Rust side already drains. */
+    private void playWheelEmote(int emote) {
+        if (emote < 0 || emote >= emoteCount || emoteIds[emote] == null) {
+            return;
+        }
+        OjbsHelper.addModEdit("emote", "wheel", emoteIds[emote]);
+        toast("Playing " + (emoteNames[emote] == null ? emoteIds[emote] : emoteNames[emote]));
+    }
+
+    /** Puts an emote in a slot, swapping with the slot the emote already occupied. */
+    private void equipWheelSlot(int slot, int emote) {
+        if (slot < 0 || slot >= WHEEL_SLOTS || emote < 0 || emote >= emoteCount
+                || emoteIds[emote] == null) {
+            return;
+        }
+        String id = emoteIds[emote];
+        int existing = wheelSlotOfId(id);
+        String previous = wheelSlotIds[slot];
+        wheelSlotIds[slot] = id;
+        if (existing >= 0 && existing != slot) {
+            wheelSlotIds[existing] = previous;
+            if (previous != null) {
+                OjbsHelper.addModEdit("emote", "slot" + (existing + 1), previous);
+            }
+        }
+        OjbsHelper.addModEdit("emote", "slot" + (slot + 1), id);
+        toast("Slot " + (slot + 1) + ": "
+                + (emoteNames[emote] == null ? id : emoteNames[emote]));
+    }
+
+    private void swapWheelSlots(int a, int b) {
+        if (a < 0 || b < 0 || a >= WHEEL_SLOTS || b >= WHEEL_SLOTS || a == b) {
+            return;
+        }
+        String tmp = wheelSlotIds[a];
+        wheelSlotIds[a] = wheelSlotIds[b];
+        wheelSlotIds[b] = tmp;
+        if (wheelSlotIds[a] != null) {
+            OjbsHelper.addModEdit("emote", "slot" + (a + 1), wheelSlotIds[a]);
+        }
+        if (wheelSlotIds[b] != null) {
+            OjbsHelper.addModEdit("emote", "slot" + (b + 1), wheelSlotIds[b]);
+        }
+    }
+
+    private void wheelMousePress(int mouseX, int mouseY, int mouseButton) {
+        if (mouseButton != 0) {
+            return;
+        }
+        int segment = wheelSectorAt(mouseX, mouseY);
+        wheelClicked = segment >= 0;
+        wheelDragFrom = segment;
+        wheelDragTo = segment;
+    }
+
+    private void wheelMouseRelease(int mouseX, int mouseY) {
+        int from = wheelDragFrom;
+        wheelDragFrom = -1;
+        wheelDragTo = -1;
+        if (from < 0) {
+            return;
+        }
+        int to = wheelSectorAt(mouseX, mouseY);
+        if (to < 0) {
+            return;
+        }
+        if (wheelPage == 0) {
+            if (from == to) {
+                playWheelEmote(wheelPageEmote(from));
+            } else {
+                swapWheelSlots(from, to);
+            }
+        } else {
+            equipWheelSlot(to, wheelPageEmote(from));
+        }
+    }
+
+    /** Sector under the mouse: 0 is up, then clockwise; -1 inside the hole or outside. */
     private int wheelSectorAt(int mouseX, int mouseY) {
         if (wheelRadius <= 0) {
             return -1;
         }
         int dx = mouseX - wheelCenterX;
         int dy = mouseY - wheelCenterY;
-        if ((long) dx * dx + (long) dy * dy
-                < (long) WHEEL_DEAD_ZONE * WHEEL_DEAD_ZONE) {
+        long distSq = (long) dx * dx + (long) dy * dy;
+        if (distSq < (long) wheelHoleRadius * wheelHoleRadius
+                || distSq > (long) wheelRadius * wheelRadius) {
             return -1;
         }
         double deg = Math.toDegrees(Math.atan2(dy, dx));
@@ -6156,7 +7350,20 @@ public class OjbsScreen extends axu {
         optSearchW = Math.min(OPT_SEARCH_W, Math.max(0, w - 12));
         optSearchX = x + w - 6 - optSearchW;
         optSearchY = pageTop + 1;
+        if (settingsChip == SETTINGS_CHAT) {
+            // Two sub-chips (OPTIONS / TABS) on a second header row, under the title.
+            chatSubY = pageTop + SETTINGS_TITLE_H;
+            int sx = x + 6;
+            for (int i = 0; i < CHAT_SUB_COUNT; i++) {
+                chatSubW[i] = this.q.a(CHAT_SUB_LABELS[i]) + 10;
+                chatSubX[i] = sx;
+                sx += chatSubW[i] + 4;
+            }
+        }
         settingsOptionsTop = pageTop + SETTINGS_TITLE_H + 4;
+        if (settingsChip == SETTINGS_CHAT) {
+            settingsOptionsTop = chatSubY + CHIP_H + 4;
+        }
         int reserve = 12; // source note at the bottom
         if (settingsChip == 0) {
             reserve += 12 + (OjbsHelper.SETTING_COUNT + 1) / 2 * OPTION_ROW_H;
@@ -6166,9 +7373,15 @@ public class OjbsScreen extends axu {
             int rows = vanillaAvailable ? Math.min(5, vanillaBindCount) : 1;
             reserve += 11 + rows * 9;
         }
+        if (settingsChip == SETTINGS_CHAT && chatPage == CHAT_PAGE_TABS) {
+            reserve += CHAT_TAB_BAR_H + 4;
+        }
         settingsOptionsBottom = y + h - reserve;
         if (settingsOptionsBottom < settingsOptionsTop) {
             settingsOptionsBottom = settingsOptionsTop;
+        }
+        if (settingsChip == SETTINGS_CHAT) {
+            layoutChatTabEditor(x, w);
         }
         settingsMenuTop = settingsOptionsBottom + 4;
         // The four menu-local settings stay on the General page, two columns.
@@ -6185,6 +7398,53 @@ public class OjbsScreen extends axu {
             settingY[i] = settingsMenuTop + 10 + row * OPTION_ROW_H;
             settingW[i] = w / 2;
         }
+    }
+
+    /** Tab-editor rows inside the settings viewport plus the six-button action bar. */
+    private void layoutChatTabEditor(int x, int w) {
+        if (this.q == null) {
+            return;
+        }
+        chatTabListTop = settingsOptionsTop;
+        chatTabListBottom = settingsOptionsBottom;
+        int count = OjbsHelper.getChatTabCount();
+        chatTabSel = clampInt(chatTabSel, 0, Math.max(0, count - 1));
+        int rows = Math.max(1, (chatTabListBottom - chatTabListTop) / CHAT_TAB_ROW_H);
+        chatTabScroll = clampInt(chatTabScroll, 0, Math.max(0, count - rows));
+        if (chatTabSel < chatTabScroll) {
+            chatTabScroll = chatTabSel;
+        } else if (chatTabSel >= chatTabScroll + rows) {
+            chatTabScroll = chatTabSel - rows + 1;
+        }
+        for (int i = 0; i < OjbsHelper.CHAT_MAX_TABS; i++) {
+            chatTabRowY[i] = -1;
+        }
+        for (int r = 0; r < rows; r++) {
+            int index = chatTabScroll + r;
+            if (index >= count) {
+                break;
+            }
+            chatTabRowY[index] = chatTabListTop + r * CHAT_TAB_ROW_H;
+        }
+        chatTabBarY = settingsOptionsBottom + 2;
+        int gap = 3;
+        int total = gap * (CHAT_TAB_BTN_COUNT - 1);
+        for (int i = 0; i < CHAT_TAB_BTN_COUNT; i++) {
+            chatTabBtnW[i] = this.q.a(CHAT_TAB_BTN_LABELS[i]) + 8;
+            total += chatTabBtnW[i];
+        }
+        int available = Math.max(1, w - 12);
+        if (total > available && total > 0) {
+            for (int i = 0; i < CHAT_TAB_BTN_COUNT; i++) {
+                chatTabBtnW[i] = Math.max(8, chatTabBtnW[i] * available / total);
+            }
+        }
+        int bx = x + 6;
+        for (int i = 0; i < CHAT_TAB_BTN_COUNT; i++) {
+            chatTabBtnX[i] = bx;
+            bx += chatTabBtnW[i] + gap;
+        }
+        chatTabBarX = x + 6;
     }
 
     private void layoutLists() {
@@ -6317,8 +7577,8 @@ public class OjbsScreen extends axu {
         optScroll = clampInt(optScroll, 0, Math.max(0, optPackRowCount - optVisibleRows));
         if (optFilterCount == 0) {
             optCursor = 0;
-        } else if (!isFiltered(optCursor)) {
-            optCursor = optFilter[0];
+        } else if (!isFiltered(optCursor) || optHeader[optCursor]) {
+            optCursor = optFilter[nearestSelectable(0)];
         }
         for (int i = 0; i < optCount; i++) {
             optRowY[i] = -1;
@@ -6382,10 +7642,28 @@ public class OjbsScreen extends axu {
         }
         optFilterDirty = false;
         optFilterCount = 0;
+        if (optionQuery.length() == 0) {
+            for (int i = 0; i < optCount && optFilterCount < optFilter.length; i++) {
+                optFilter[optFilterCount++] = i;
+            }
+            return;
+        }
+        // Mark matches, then keep a section header only when its section has one.
+        for (int i = 0; i < optCount; i++) {
+            optKeep[i] = !optHeader[i] && (containsIgnoreCase(optLabel[i], optionQuery)
+                    || containsIgnoreCase(optKey[i], optionQuery));
+        }
+        boolean sectionHit = false;
+        for (int i = optCount - 1; i >= 0; i--) {
+            if (optHeader[i]) {
+                optKeep[i] = sectionHit;
+                sectionHit = false;
+            } else if (optKeep[i]) {
+                sectionHit = true;
+            }
+        }
         for (int i = 0; i < optCount && optFilterCount < optFilter.length; i++) {
-            if (optionQuery.length() == 0
-                    || containsIgnoreCase(optLabel[i], optionQuery)
-                    || containsIgnoreCase(optKey[i], optionQuery)) {
+            if (optKeep[i]) {
                 optFilter[optFilterCount++] = i;
             }
         }
@@ -6463,14 +7741,13 @@ public class OjbsScreen extends axu {
             }
         }
 
-        wheelCenterX = panelX + panelW / 2;
-        wheelCenterY = panelY + panelH / 2;
-        int span = Math.min(panelW, panelH);
-        wheelRadius = Math.min(WHEEL_MAX_RADIUS, Math.max(8, span / 5));
-        int limit = Math.max(0, span / 2 - 4);
-        if (wheelRadius > limit) {
-            wheelRadius = limit;
-        }
+        // 480 px reference wheel scaled to the screen; the hole keeps its 97/240 ratio.
+        wheelCenterX = this.l / 2;
+        wheelCenterY = this.m / 2;
+        int span = Math.min(this.l, this.m);
+        int design = Math.max(24, Math.min(WHEEL_DESIGN_SIZE, span - 12));
+        wheelRadius = Math.max(8, design * WHEEL_DESIGN_OUTER / WHEEL_DESIGN_SIZE);
+        wheelHoleRadius = Math.max(4, design * WHEEL_DESIGN_HOLE / WHEEL_DESIGN_SIZE);
     }
 
     private void layoutOptionWidget(int i, int x, int y, int w) {
@@ -6504,6 +7781,12 @@ public class OjbsScreen extends axu {
             optTrackW[i] = 0;
         } else if (optType[i] == TYPE_TEXT) {
             int bw = Math.min(110, Math.max(30, w / 2));
+            optWidgetX[i] = right - bw;
+            optWidgetW[i] = bw;
+            optTrackW[i] = 0;
+        } else if (optType[i] == TYPE_ACTION) {
+            // Button chip: caption plus padding, right-aligned like the enum box.
+            int bw = Math.min(64, Math.max(24, w / 3));
             optWidgetX[i] = right - bw;
             optWidgetW[i] = bw;
             optTrackW[i] = 0;
@@ -6599,6 +7882,23 @@ public class OjbsScreen extends axu {
             for (int i = 0; i < chipActiveCount; i++) {
                 if (inRect(mouseX, mouseY, chipX[i], chipY[i], chipW[i], CHIP_H)) {
                     hoverSettingsChip = i;
+                }
+            }
+        }
+        hoverChatSub = -1;
+        chatTabHover = -1;
+        if (selectedTab == TAB_SETTINGS && settingsChip == SETTINGS_CHAT) {
+            for (int i = 0; i < CHAT_SUB_COUNT; i++) {
+                if (inRect(mouseX, mouseY, chatSubX[i], chatSubY, chatSubW[i], CHIP_H)) {
+                    hoverChatSub = i;
+                }
+            }
+            if (chatPage == CHAT_PAGE_TABS) {
+                for (int i = 0; i < OjbsHelper.getChatTabCount(); i++) {
+                    if (chatTabRowY[i] >= 0 && inRect(mouseX, mouseY, contentX + 2,
+                            chatTabRowY[i], contentW - 8, CHAT_TAB_ROW_H - 2)) {
+                        chatTabHover = i;
+                    }
                 }
             }
         }
@@ -6985,6 +8285,13 @@ public class OjbsScreen extends axu {
             emoteIds[i] = null;
             emoteDurations[i] = null;
         }
+        if (!wheelSlotsSeeded && emoteCount > 0) {
+            // First table: fill the eight wheel slots with the first eight emotes.
+            for (int i = 0; i < WHEEL_SLOTS; i++) {
+                wheelSlotIds[i] = i < emoteCount ? emoteIds[i] : null;
+            }
+            wheelSlotsSeeded = true;
+        }
         emoteClamp();
     }
 
@@ -7166,9 +8473,18 @@ public class OjbsScreen extends axu {
             setOptionValue(textOption, textOptionBuffer);
             textOption = -1;
         }
+        if (index < 0 || index >= optCount || optHeader[index]) {
+            return;
+        }
         optionSearchFocused = false;
         optCursor = index;
         focusArea = AREA_DETAIL;
+        if (optType[index] == TYPE_ACTION) {
+            if (settingsChip == SETTINGS_CHAT) {
+                applyChatOption(index, optKey[index], optValue[index]);
+            }
+            return;
+        }
         if (button != 0) {
             resetOption(index);
             return;
@@ -7342,6 +8658,11 @@ public class OjbsScreen extends axu {
         }
         optValue[index] = stored;
         if (selectedTab == TAB_SETTINGS) {
+            if (settingsChip == SETTINGS_CHAT) {
+                applyChatOption(index, optKey[index], stored);
+                computeSettingsClashes();
+                return;
+            }
             // Same edit ring as mod options; the page source is the mod id Rust knows.
             if (settingsPagePushed && settingsSourceModId.length() > 0) {
                 OjbsHelper.addModEdit(settingsSourceModId, optKey[index], stored);
@@ -7517,7 +8838,7 @@ public class OjbsScreen extends axu {
                 break;
             }
         }
-        position = clampInt(position + delta, 0, optFilterCount - 1);
+        position = nearestSelectable(clampInt(position + delta, 0, optFilterCount - 1));
         optCursor = optFilter[position];
         int row = optRowIndex[optCursor] >= 0 ? optRowIndex[optCursor] : position;
         if (row < optScroll) {
@@ -7529,12 +8850,27 @@ public class OjbsScreen extends axu {
         clampScroll();
     }
 
+    /** Nearest non-header entry at or after {@code position}, else before it. */
+    private int nearestSelectable(int position) {
+        for (int k = position; k < optFilterCount; k++) {
+            if (!optHeader[optFilter[k]]) {
+                return k;
+            }
+        }
+        for (int k = position - 1; k >= 0; k--) {
+            if (!optHeader[optFilter[k]]) {
+                return k;
+            }
+        }
+        return position;
+    }
+
     private void adjustCursorOption(int direction) {
         if (optFilterCount == 0) {
             return;
         }
         int i = optCursor;
-        if (i < 0 || i >= optCount || optInert[i]) {
+        if (i < 0 || i >= optCount || optInert[i] || optHeader[i]) {
             return;
         }
         if (optType[i] == TYPE_BOOLEAN) {
@@ -7568,7 +8904,13 @@ public class OjbsScreen extends axu {
             return;
         }
         int i = optCursor;
-        if (i < 0 || i >= optCount || optInert[i]) {
+        if (i < 0 || i >= optCount || optInert[i] || optHeader[i]) {
+            return;
+        }
+        if (optType[i] == TYPE_ACTION) {
+            if (settingsChip == SETTINGS_CHAT) {
+                applyChatOption(i, optKey[i], optValue[i]);
+            }
             return;
         }
         if (optType[i] == TYPE_BOOLEAN) {
@@ -9119,6 +10461,16 @@ public class OjbsScreen extends axu {
             pickerHexEditing = false;
             return;
         }
+        if (wheelActive) {
+            if (keyCode == KEY_LEFT) {
+                wheelPageStep(-1);
+            } else if (keyCode == KEY_RIGHT) {
+                wheelPageStep(1);
+            } else if (keyCode == KEY_ENTER || keyCode == KEY_SPACE) {
+                playWheelEmote(wheelPageEmote(wheelSector));
+            }
+            return;
+        }
         boolean shift = Keyboard.isKeyDown(KEY_LSHIFT) || Keyboard.isKeyDown(KEY_RSHIFT);
         boolean ctrl = Keyboard.isKeyDown(KEY_LCTRL) || Keyboard.isKeyDown(KEY_RCTRL);
         if (selectedTab == TAB_HUD && hudEditMode && ctrl && !optionSearchFocused
@@ -9411,6 +10763,11 @@ public class OjbsScreen extends axu {
         if (optionSearchKey(typedChar, keyCode)) {
             return;
         }
+        if (settingsChip == SETTINGS_CHAT && chatPage == CHAT_PAGE_TABS
+                && chatTabEditField >= 0) {
+            chatTabEditKey(typedChar, keyCode);
+            return;
+        }
         if (focusArea == AREA_CHIPS) {
             int count = Math.max(1, chipActiveCount);
             if (keyCode == KEY_LEFT) {
@@ -9433,6 +10790,19 @@ public class OjbsScreen extends axu {
             return;
         }
         if (focusArea == AREA_DETAIL) {
+            if (settingsChip == SETTINGS_CHAT && chatPage == CHAT_PAGE_TABS) {
+                int count = OjbsHelper.getChatTabCount();
+                if (keyCode == KEY_UP) {
+                    chatTabSel = clampInt(chatTabSel - 1, 0, Math.max(0, count - 1));
+                } else if (keyCode == KEY_DOWN) {
+                    chatTabSel = clampInt(chatTabSel + 1, 0, Math.max(0, count - 1));
+                } else if (keyCode == KEY_ENTER || keyCode == KEY_SPACE) {
+                    chatTabButton(5);
+                } else if (keyCode == KEY_DELETE) {
+                    chatTabButton(6);
+                }
+                return;
+            }
             if (typedChar == '/' && !capturingKey) {
                 optionSearchFocused = true;
             } else if (keyCode == KEY_UP) {
@@ -9560,6 +10930,7 @@ public class OjbsScreen extends axu {
         hudDragging = false;
         hudDragArmed = false;
         hudPressMod = -1;
+        chatTabEditField = -1;
         optScroll = 0;
         optCursor = 0;
         layout();
@@ -9574,6 +10945,10 @@ public class OjbsScreen extends axu {
     }
 
     private void handleEscape() {
+        if (chatTabEditField >= 0) {
+            chatTabEditField = -1;
+            return;
+        }
         if (capturingKey) {
             capturingKey = false;
             captureOption = -1;
@@ -9658,6 +11033,10 @@ public class OjbsScreen extends axu {
         layoutOptions();
         layoutEmotes();
 
+        if (wheelActive) {
+            wheelMousePress(mouseX, mouseY, mouseButton);
+            return;
+        }
         if (capturingKey) {
             if (mouseButton == 0) {
                 // Lunar: left click while armed clears to KEY_NONE.
@@ -9709,6 +11088,7 @@ public class OjbsScreen extends axu {
                         return;
                     }
                 }
+                apolloContentClick(mouseX, mouseY);
                 break;
             default:
                 break;
@@ -9972,7 +11352,13 @@ public class OjbsScreen extends axu {
                 return;
             }
         }
-        if (inRect(mouseX, mouseY, optSearchX, optSearchY, optSearchW, optSearchH)) {
+        if (settingsChip == SETTINGS_CHAT) {
+            if (mouseChatPage(mouseX, mouseY, mouseButton)) {
+                return;
+            }
+        }
+        if ((settingsChip != SETTINGS_CHAT || chatPage == CHAT_PAGE_OPTIONS)
+                && inRect(mouseX, mouseY, optSearchX, optSearchY, optSearchW, optSearchH)) {
             optionSearchFocused = true;
             focusArea = AREA_DETAIL;
             return;
@@ -10008,6 +11394,64 @@ public class OjbsScreen extends axu {
         focusArea = AREA_DETAIL;
     }
 
+    /** Chat page clicks: OPTIONS/TABS chips, tab rows (edit zones) and the tab action bar. */
+    private boolean mouseChatPage(int mouseX, int mouseY, int mouseButton) {
+        for (int i = 0; i < CHAT_SUB_COUNT; i++) {
+            if (inRect(mouseX, mouseY, chatSubX[i], chatSubY, chatSubW[i], CHIP_H)) {
+                chatPage = i;
+                chatTabEditField = -1;
+                dropdownOption = -1;
+                pickerOption = -1;
+                optionSearchFocused = false;
+                loadedOptionModId = "";
+                optScroll = 0;
+                optCursor = 0;
+                layoutSettingsTab();
+                return true;
+            }
+        }
+        if (chatPage != CHAT_PAGE_TABS) {
+            return false;
+        }
+        if (chatTabEditField >= 0) {
+            chatTabCommitEdit();
+        }
+        for (int i = 0; i < OjbsHelper.getChatTabCount(); i++) {
+            int ry = chatTabRowY[i];
+            if (ry < 0 || !inRect(mouseX, mouseY, contentX + 2, ry, contentW - 8,
+                    CHAT_TAB_ROW_H - 2)) {
+                continue;
+            }
+            if (mouseButton == 1) {
+                if (i > 0) {
+                    OjbsHelper.removeChatTab(i);
+                    chatTabSel = clampInt(chatTabSel, 0,
+                            Math.max(0, OjbsHelper.getChatTabCount() - 1));
+                }
+                return true;
+            }
+            chatTabSel = i;
+            if (mouseY - ry < 11) {
+                if (i > 0) {
+                    chatTabBeginEdit(CHAT_TAB_FIELD_NAME);
+                }
+            } else if (mouseX < contentX + contentW / 2) {
+                chatTabBeginEdit(CHAT_TAB_FIELD_PREFIX);
+            } else {
+                chatTabBeginEdit(CHAT_TAB_FIELD_PATTERNS);
+            }
+            return true;
+        }
+        for (int i = 0; i < CHAT_TAB_BTN_COUNT; i++) {
+            if (inRect(mouseX, mouseY, chatTabBtnX[i], chatTabBarY, chatTabBtnW[i],
+                    CHAT_TAB_BAR_H - 2)) {
+                chatTabButton(i);
+                return true;
+            }
+        }
+        return true;
+    }
+
     /** Shared option-row click for the mod detail pane and the settings pages. */
     private boolean mouseOptionRow(int mouseX, int mouseY, int mouseButton) {
         for (int r = 0; r < optVisibleRows; r++) {
@@ -10023,8 +11467,13 @@ public class OjbsScreen extends axu {
                 if (!inRect(mouseX, mouseY, optCellX[i], optRowY[i], optCellW[i], OPTION_ROW_H)) {
                     continue;
                 }
+                if (optHeader[i]) {
+                    return true;
+                }
                 if (optInert[i]) {
-                    toast("Reference row - option table not pushed");
+                    toast(settingsChip == SETTINGS_CHAT
+                            ? "Not exposed by the helper yet"
+                            : "Reference row - option table not pushed");
                     return true;
                 }
                 if (optType[i] == TYPE_KEYBIND && mouseButton == 0) {
@@ -10081,6 +11530,11 @@ public class OjbsScreen extends axu {
     @Override
     protected void b(int mouseX, int mouseY, int mouseButton) {
         try {
+            if (wheelActive && wheelDragFrom >= 0) {
+                wheelMouseRelease(mouseX, mouseY);
+                consecutiveErrors = 0;
+                return;
+            }
             if (resetHoldOption >= 0) {
                 if (!resetHoldFired) {
                     resetOption(resetHoldOption);
@@ -10108,6 +11562,13 @@ public class OjbsScreen extends axu {
     @Override
     protected void a(int mouseX, int mouseY, int mouseButton, long timeSinceLastClick) {
         try {
+            if (wheelActive && wheelDragFrom >= 0) {
+                layout();
+                layoutEmotes();
+                wheelDragTo = wheelSectorAt(mouseX, mouseY);
+                consecutiveErrors = 0;
+                return;
+            }
             if (hudDragArmed || hudDragging || hudScaleDrag) {
                 layout();
                 syncMods();
@@ -10159,6 +11620,12 @@ public class OjbsScreen extends axu {
 
             int mouseX = Mouse.getEventX() * this.l / Math.max(1, this.j.d);
             int mouseY = this.m - Mouse.getEventY() * this.m / Math.max(1, this.j.e) - 1;
+            if (wheelActive) {
+                // Radial wheel is modal over the menu: scroll pages through the slots.
+                wheelPageStep(wheel > 0 ? -1 : 1);
+                consecutiveErrors = 0;
+                return;
+            }
             int step = wheel > 0 ? -3 : 3;
             if (selectedTab == TAB_MODS) {
                 if (dropdownOption >= 0) {
@@ -10194,7 +11661,13 @@ public class OjbsScreen extends axu {
                             Math.max(0, optPackRowCount - optVisibleRows));
                 }
             } else if (selectedTab == TAB_SETTINGS) {
-                if (dropdownOption >= 0) {
+                if (settingsChip == SETTINGS_CHAT && chatPage == CHAT_PAGE_TABS
+                        && chatTabListTop >= 0 && inRect(mouseX, mouseY, contentX,
+                                chatTabListTop, contentW,
+                                Math.max(0, chatTabListBottom - chatTabListTop))) {
+                    chatTabScroll = clampInt(chatTabScroll + (wheel > 0 ? -1 : 1), 0,
+                            Math.max(0, OjbsHelper.getChatTabCount() - 1));
+                } else if (dropdownOption >= 0) {
                     String[] choices = optChoices(dropdownOption);
                     dropdownHover = clampInt(dropdownHover + (wheel > 0 ? -1 : 1),
                             0, Math.max(0, choices.length - 1));
