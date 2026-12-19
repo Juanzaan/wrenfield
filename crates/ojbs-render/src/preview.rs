@@ -39,6 +39,10 @@ use crate::gecko::{self, AnimFile, GeoModel, GeckoError};
 use crate::model_parts::{self, BodyPart, Mat3, Mat4, PartError, PartRig, MODEL_SCALE};
 use crate::molang::MolangContext;
 
+pub use crate::model_parts::{
+    ArmorLayer, ArmorSlot, ModelBox, ModelError, ModelQuad, ModelVariant,
+};
+
 /// Lunar's hologram preset scale factor (`HologramCameraPresetLegacy`).
 pub const PRESET_SCALE_FACTOR: f32 = 3.833_333_3;
 /// The Locker's 3D preview widget zoom (`zoom:.65` on the dummy instances).
@@ -478,6 +482,8 @@ pub enum PreviewError {
     Part(PartError),
     /// The requested animation is not in the animation file.
     MissingAnimation(String),
+    /// Model-variant geometry failed (for example an invalid texture size).
+    Model(ModelError),
 }
 
 impl std::fmt::Display for PreviewError {
@@ -486,6 +492,7 @@ impl std::fmt::Display for PreviewError {
             Self::Gecko(err) => write!(f, "gecko: {err}"),
             Self::Part(err) => write!(f, "part: {err}"),
             Self::MissingAnimation(name) => write!(f, "missing animation {name:?}"),
+            Self::Model(err) => write!(f, "model: {err}"),
         }
     }
 }
@@ -496,6 +503,7 @@ impl std::error::Error for PreviewError {
             Self::Gecko(err) => Some(err),
             Self::Part(err) => Some(err),
             Self::MissingAnimation(_) => None,
+            Self::Model(err) => Some(err),
         }
     }
 }
@@ -509,6 +517,12 @@ impl From<GeckoError> for PreviewError {
 impl From<PartError> for PreviewError {
     fn from(err: PartError) -> Self {
         Self::Part(err)
+    }
+}
+
+impl From<ModelError> for PreviewError {
+    fn from(err: ModelError) -> Self {
+        Self::Model(err)
     }
 }
 
@@ -648,13 +662,15 @@ pub struct PreviewAsset {
     pub source: PreviewSource,
 }
 
-/// The two preview sources.
+/// The preview sources.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PreviewSource {
     /// A GeckoLib `.geo/.anim/.gek` model.
     Geckolib(Box<GeckolibAsset>),
     /// A flat cloak/wings texture.
     Flat(FlatAsset),
+    /// A 1.8.9 player/entity model variant with vanilla box geometry.
+    Model(ModelVariant),
 }
 
 /// Paths for one GeckoLib cosmetic.
@@ -738,6 +754,23 @@ pub fn flat_preview(
         texture_size,
         rig: PartRig::new(),
         source: PreviewSource::Flat(flat),
+    }
+}
+
+/// Assemble a 1.8.9 model-variant preview with the variant's vanilla rig.
+///
+/// Texture dimensions are validated when [`build_preview`] runs; invalid sizes
+/// fail closed with [`PreviewError::Model`].
+pub fn model_preview(
+    variant: ModelVariant,
+    texture: impl Into<String>,
+    texture_size: [f32; 2],
+) -> PreviewAsset {
+    PreviewAsset {
+        texture: texture.into(),
+        texture_size,
+        rig: variant.rig(),
+        source: PreviewSource::Model(variant),
     }
 }
 
@@ -833,6 +866,39 @@ pub fn build_preview(
                     ) {
                         quads.push(preview);
                     }
+                }
+            }
+        }
+        PreviewSource::Model(variant) => {
+            let texture_size = variant.validate_texture_size(asset.texture_size)?;
+            let geometry = variant.geometry(texture_size)?;
+            let matrices = asset.rig.matrices()?;
+            for quad in geometry {
+                if !asset.rig.is_visible(quad.part) {
+                    continue;
+                }
+                let matrix = &matrices[quad.part.index()];
+                let mut corners = [[0.0f32; 3]; 4];
+                for (slot, corner) in corners.iter_mut().zip(quad.corners.iter()) {
+                    *slot = model_parts::transform_point(
+                        matrix,
+                        [
+                            corner[0] * MODEL_SCALE,
+                            corner[1] * MODEL_SCALE,
+                            corner[2] * MODEL_SCALE,
+                        ],
+                    );
+                }
+                let uvs = uv_corners(quad.uv, texture_size);
+                if let Some(preview) = make_quad(
+                    corners,
+                    uvs,
+                    &view,
+                    &normal_transform,
+                    quad.part,
+                    QuadKind::Model,
+                ) {
+                    quads.push(preview);
                 }
             }
         }
@@ -1420,5 +1486,108 @@ mod tests {
             .flat_map(|quad| quad.uvs.iter())
             .flatten()
             .all(|value| value.is_finite()));
+    }
+
+    #[test]
+    fn model_variants_build_preview_scenes() {
+        let camera = PreviewCamera::new(CameraPreset::Dummy);
+        let asset = model_preview(ModelVariant::PlayerClassic, "test/skin.png", [64.0, 64.0]);
+        let scene = build_preview(&asset, 0.0, &camera).unwrap();
+        assert_eq!(scene.quads.len(), 72);
+        assert_eq!(scene.texture, "test/skin.png");
+        assert_eq!(scene.texture_size, [64.0, 64.0]);
+        assert_eq!(scene.preset, CameraPreset::Dummy);
+        assert!(scene.quads.windows(2).all(|pair| pair[0].depth <= pair[1].depth));
+        assert_eq!(
+            scene.quads.iter().map(|quad| quad.order).collect::<Vec<_>>(),
+            (0..scene.quads.len()).collect::<Vec<_>>()
+        );
+        assert!(scene.quads.iter().all(|quad| quad.kind == QuadKind::Model));
+        assert!(scene
+            .quads
+            .iter()
+            .all(|quad| (quad.normal.iter().map(|v| v * v).sum::<f32>().sqrt() - 1.0).abs() < 1e-4));
+        assert!(scene
+            .quads
+            .iter()
+            .flat_map(|quad| quad.uvs.iter())
+            .all(|uv| (0.0..=1.0).contains(&uv[0]) && (0.0..=1.0).contains(&uv[1])));
+        for part in crate::model_parts::ALL_PARTS {
+            assert!(scene.quads.iter().any(|quad| quad.part == part), "{part:?}");
+        }
+
+        // Visibility on the variant rig filters geometry.
+        let mut hidden = model_preview(ModelVariant::PlayerClassic, "test/skin.png", [64.0, 64.0]);
+        hidden.rig.right_arm.set_visible(false);
+        assert_eq!(build_preview(&hidden, 0.0, &camera).unwrap().quads.len(), 60);
+
+        let slim = model_preview(ModelVariant::PlayerSlim, "test/skin.png", [64.0, 64.0]);
+        assert_eq!(build_preview(&slim, 0.0, &camera).unwrap().quads.len(), 72);
+    }
+
+    #[test]
+    fn model_preview_legacy_64x32_and_invalid_sizes() {
+        let camera = PreviewCamera::new(CameraPreset::Front);
+        let legacy = model_preview(ModelVariant::PlayerClassic, "test/legacy.png", [64.0, 32.0]);
+        let scene = build_preview(&legacy, 0.0, &camera).unwrap();
+        assert_eq!(scene.texture_size, [64.0, 32.0]);
+        assert_eq!(scene.quads.len(), 42);
+        assert!(scene
+            .quads
+            .iter()
+            .flat_map(|quad| quad.uvs.iter())
+            .all(|uv| (0.0..=1.0).contains(&uv[0]) && (0.0..=1.0).contains(&uv[1])));
+
+        // Invalid dimensions fail closed instead of sanitizing to 1x1.
+        for (variant, size) in [
+            (ModelVariant::PlayerClassic, [32.0, 32.0]),
+            (ModelVariant::Skeleton, [64.0, 64.0]),
+            (ModelVariant::IronGolem, [64.0, 64.0]),
+            (ModelVariant::PlayerSlim, [64.0, f32::NAN]),
+        ] {
+            let asset = model_preview(variant, "test/bad.png", size);
+            assert!(
+                matches!(
+                    build_preview(&asset, 0.0, &camera),
+                    Err(PreviewError::Model(ModelError::InvalidTextureSize { .. }))
+                ),
+                "{variant:?} {size:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn every_model_variant_builds_through_preset_camera() {
+        let camera = PreviewCamera::new(CameraPreset::Front);
+        let variants = [
+            ModelVariant::Zombie,
+            ModelVariant::Skeleton,
+            ModelVariant::Villager,
+            ModelVariant::Enderman,
+            ModelVariant::IronGolem,
+            ModelVariant::Sheep,
+            ModelVariant::SheepWool,
+            ModelVariant::Armor(ArmorLayer::Helmet),
+            ModelVariant::Armor(ArmorLayer::Chestplate),
+            ModelVariant::Armor(ArmorLayer::Leggings),
+            ModelVariant::Armor(ArmorLayer::Boots),
+        ];
+        for variant in variants {
+            let asset = model_preview(variant, "test/model.png", variant.texture_size());
+            let scene = build_preview(&asset, 0.0, &camera).unwrap();
+            assert!(!scene.quads.is_empty(), "{variant:?}");
+            assert_eq!(scene.texture_size, variant.texture_size());
+            assert!(scene
+                .quads
+                .iter()
+                .flat_map(|quad| quad.positions.iter())
+                .flatten()
+                .all(|value| value.is_finite()));
+            assert!(scene
+                .quads
+                .iter()
+                .flat_map(|quad| quad.uvs.iter())
+                .all(|uv| (0.0..=1.0).contains(&uv[0]) && (0.0..=1.0).contains(&uv[1])));
+        }
     }
 }

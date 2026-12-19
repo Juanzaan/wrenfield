@@ -954,6 +954,526 @@ fn transform_quad(
     }
 }
 
+/// Why model-variant geometry could not be produced.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ModelError {
+    /// The texture dimensions do not match any size the variant accepts.
+    InvalidTextureSize { variant: ModelVariant, size: [f32; 2] },
+}
+
+impl fmt::Display for ModelError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidTextureSize { variant, size } => write!(
+                f,
+                "invalid texture size {}x{} for {variant:?}",
+                size[0], size[1]
+            ),
+        }
+    }
+}
+
+impl std::error::Error for ModelError {}
+
+/// Armor piece on a biped armor model (`LayerBipedArmor`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ArmorLayer {
+    Helmet,
+    Chestplate,
+    Leggings,
+    Boots,
+}
+
+/// Alias matching vanilla's armor slot naming.
+pub type ArmorSlot = ArmorLayer;
+
+/// 1.8.9 model variant selectable in the Locker preview.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ModelVariant {
+    PlayerClassic,
+    PlayerSlim,
+    Zombie,
+    Skeleton,
+    Villager,
+    Enderman,
+    IronGolem,
+    Sheep,
+    /// Sheep wool overlay (`ModelSheep1`).
+    SheepWool,
+    /// Expanded biped armor layer (`LayerBipedArmor`).
+    Armor(ArmorLayer),
+}
+
+impl ModelVariant {
+    pub const PLAYER_CLASSIC: Self = Self::PlayerClassic;
+    pub const PLAYER_SLIM: Self = Self::PlayerSlim;
+    pub const ARMOR_HELMET: Self = Self::Armor(ArmorLayer::Helmet);
+    pub const ARMOR_CHESTPLATE: Self = Self::Armor(ArmorLayer::Chestplate);
+    pub const ARMOR_LEGGINGS: Self = Self::Armor(ArmorLayer::Leggings);
+    pub const ARMOR_BOOTS: Self = Self::Armor(ArmorLayer::Boots);
+
+    /// Every non-armor variant, in table order.
+    pub const ALL: [ModelVariant; 9] = [
+        Self::PlayerClassic,
+        Self::PlayerSlim,
+        Self::Zombie,
+        Self::Skeleton,
+        Self::Villager,
+        Self::Enderman,
+        Self::IronGolem,
+        Self::Sheep,
+        Self::SheepWool,
+    ];
+
+    /// Build an armor layer variant.
+    pub const fn armor(layer: ArmorLayer) -> Self {
+        Self::Armor(layer)
+    }
+
+    /// Canonical texture size for the variant (64x64 for modern player skins).
+    pub const fn texture_size(self) -> [f32; 2] {
+        match self {
+            Self::PlayerClassic
+            | Self::PlayerSlim
+            | Self::Zombie
+            | Self::Villager => [64.0, 64.0],
+            Self::Skeleton
+            | Self::Enderman
+            | Self::Sheep
+            | Self::SheepWool
+            | Self::Armor(_) => [64.0, 32.0],
+            Self::IronGolem => [128.0, 128.0],
+        }
+    }
+
+    /// Texture sizes the variant accepts. Anything else fails closed.
+    pub const fn allowed_texture_sizes(self) -> &'static [[f32; 2]] {
+        const SKIN: &[[f32; 2]] = &[[64.0, 64.0], [64.0, 32.0]];
+        const LEGACY: &[[f32; 2]] = &[[64.0, 32.0]];
+        const MODERN: &[[f32; 2]] = &[[64.0, 64.0]];
+        const GOLEM: &[[f32; 2]] = &[[128.0, 128.0]];
+        match self {
+            Self::PlayerClassic | Self::PlayerSlim | Self::Zombie => SKIN,
+            Self::Skeleton
+            | Self::Enderman
+            | Self::Sheep
+            | Self::SheepWool
+            | Self::Armor(_) => LEGACY,
+            Self::Villager => MODERN,
+            Self::IronGolem => GOLEM,
+        }
+    }
+
+    /// Validate texture dimensions, returning them unchanged or failing closed.
+    pub fn validate_texture_size(self, size: [f32; 2]) -> Result<[f32; 2], ModelError> {
+        if size.iter().all(|value| value.is_finite())
+            && self
+                .allowed_texture_sizes()
+                .iter()
+                .any(|allowed| allowed[0] == size[0] && allowed[1] == size[1])
+        {
+            Ok(size)
+        } else {
+            Err(ModelError::InvalidTextureSize { variant: self, size })
+        }
+    }
+
+    /// Whether the variant uses the legacy 64x32 skin layout.
+    pub fn is_legacy_skin(self, size: [f32; 2]) -> bool {
+        matches!(
+            self,
+            Self::PlayerClassic | Self::PlayerSlim | Self::Zombie
+        ) && size == [64.0, 32.0]
+    }
+
+    /// Vanilla rest-pose pivots and hierarchy for this variant.
+    pub fn rig(self) -> PartRig {
+        let mut rig = PartRig::new();
+        match self {
+            Self::PlayerSlim => {
+                rig.right_arm.set_pivot([-5.0, 2.5, 0.0]);
+                rig.left_arm.set_pivot([5.0, 2.5, 0.0]);
+            }
+            Self::Skeleton => {
+                rig.right_leg.set_pivot([-2.0, 12.0, 0.0]);
+                rig.left_leg.set_pivot([2.0, 12.0, 0.0]);
+            }
+            Self::Villager => {
+                rig.right_arm.set_pivot([0.0, 2.0, 0.0]);
+                rig.left_arm.set_pivot([0.0, 2.0, 0.0]);
+                rig.right_leg.set_pivot([-2.0, 12.0, 0.0]);
+                rig.left_leg.set_pivot([2.0, 12.0, 0.0]);
+            }
+            Self::Enderman => {
+                // Rest values after ModelEnderman.setRotationAngles.
+                rig.head.set_pivot([0.0, -13.0, 0.0]);
+                rig.headwear.set_pivot([0.0, -13.0, 0.0]);
+                rig.body.set_pivot([0.0, -14.0, 0.0]);
+                rig.right_arm.set_pivot([-3.0, -12.0, 0.0]);
+                rig.left_arm.set_pivot([5.0, -12.0, 0.0]);
+                rig.right_leg.set_pivot([-2.0, -5.0, 0.0]);
+                rig.left_leg.set_pivot([2.0, -5.0, 0.0]);
+                // Non-zero body pivot: vanilla renders these as roots.
+                rig.head.parent = None;
+                rig.headwear.parent = None;
+                rig.right_arm.parent = None;
+                rig.left_arm.parent = None;
+            }
+            Self::IronGolem => {
+                rig.head.set_pivot([0.0, -7.0, -2.0]);
+                rig.headwear.set_pivot([0.0, -7.0, -2.0]);
+                rig.body.set_pivot([0.0, -7.0, 0.0]);
+                rig.right_arm.set_pivot([0.0, -7.0, 0.0]);
+                rig.left_arm.set_pivot([0.0, -7.0, 0.0]);
+                rig.right_leg.set_pivot([5.0, 11.0, 0.0]);
+                rig.left_leg.set_pivot([-4.0, 11.0, 0.0]);
+                rig.head.parent = None;
+                rig.headwear.parent = None;
+                rig.right_arm.parent = None;
+                rig.left_arm.parent = None;
+            }
+            Self::Sheep | Self::SheepWool => {
+                rig.head.set_pivot([0.0, 6.0, -8.0]);
+                rig.headwear.set_pivot([0.0, 6.0, -8.0]);
+                rig.body.set_pivot([0.0, 5.0, 2.0]);
+                // ModelQuadruped.setRotationAngles always lays the body flat.
+                rig.body
+                    .set_rotate_angle_x(std::f32::consts::FRAC_PI_2);
+                rig.right_leg.set_pivot([-3.0, 12.0, 7.0]);
+                rig.left_leg.set_pivot([3.0, 12.0, 7.0]);
+                rig.head.parent = None;
+                rig.headwear.parent = None;
+                rig.right_arm.parent = None;
+                rig.left_arm.parent = None;
+            }
+            Self::PlayerClassic | Self::Zombie | Self::Armor(_) => {}
+        }
+        rig
+    }
+
+    /// Local quads for this variant against `texture_size`.
+    ///
+    /// Corner coordinates are model units relative to each part's pivot
+    /// (vanilla `ModelRenderer.addBox` space); UVs are signed pixel rects
+    /// `[u, v, w, h]` matching [`PartQuad::uv`]. Invalid texture dimensions
+    /// fail closed.
+    pub fn geometry(self, texture_size: [f32; 2]) -> Result<Vec<ModelQuad>, ModelError> {
+        let size = self.validate_texture_size(texture_size)?;
+        let mut out = Vec::new();
+        match self {
+            Self::PlayerClassic | Self::PlayerSlim => {
+                let slim = self == Self::PlayerSlim;
+                if self.is_legacy_skin(size) {
+                    push_biped_legacy(&mut out, slim);
+                } else {
+                    push_player_modern(&mut out, slim);
+                }
+            }
+            Self::Zombie => push_biped_base(&mut out, 0.0, true),
+            Self::Skeleton => push_skeleton(&mut out),
+            Self::Villager => push_villager(&mut out),
+            Self::Enderman => push_enderman(&mut out),
+            Self::IronGolem => push_iron_golem(&mut out),
+            Self::Sheep => push_sheep(&mut out, false),
+            Self::SheepWool => push_sheep(&mut out, true),
+            Self::Armor(layer) => push_armor(&mut out, layer),
+        }
+        Ok(out)
+    }
+
+    /// Alias for [`Self::geometry`].
+    pub fn quads(self, texture_size: [f32; 2]) -> Result<Vec<ModelQuad>, ModelError> {
+        self.geometry(texture_size)
+    }
+}
+
+/// One vanilla `ModelBox` definition: texture offset, box origin/size,
+/// expansion and mirroring.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ModelBox {
+    pub texture_offset: [i32; 2],
+    pub origin: [f32; 3],
+    pub size: [f32; 3],
+    pub inflate: f32,
+    pub mirror: bool,
+}
+
+impl ModelBox {
+    pub const fn new(
+        texture_offset: [i32; 2],
+        origin: [f32; 3],
+        size: [f32; 3],
+    ) -> Self {
+        Self {
+            texture_offset,
+            origin,
+            size,
+            inflate: 0.0,
+            mirror: false,
+        }
+    }
+
+    pub const fn with_inflate(mut self, inflate: f32) -> Self {
+        self.inflate = inflate;
+        self
+    }
+
+    pub const fn with_mirror(mut self, mirror: bool) -> Self {
+        self.mirror = mirror;
+        self
+    }
+
+    /// Six outward quads with vanilla `ModelBox` UV layout.
+    pub fn quads(&self, part: BodyPart) -> [ModelQuad; 6] {
+        let [tx, ty] = [self.texture_offset[0] as f32, self.texture_offset[1] as f32];
+        let [w, h, d] = self.size;
+        let inflate = if self.inflate.is_finite() {
+            self.inflate
+        } else {
+            0.0
+        };
+        let mut x1 = self.origin[0] - inflate;
+        let mut x2 = self.origin[0] + w + inflate;
+        let y1 = self.origin[1] - inflate;
+        let y2 = self.origin[1] + h + inflate;
+        let z1 = self.origin[2] - inflate;
+        let z2 = self.origin[2] + d + inflate;
+        if self.mirror {
+            std::mem::swap(&mut x1, &mut x2);
+        }
+        let p = [
+            [x1, y1, z1],
+            [x2, y1, z1],
+            [x2, y2, z1],
+            [x1, y2, z1],
+            [x1, y1, z2],
+            [x2, y1, z2],
+            [x2, y2, z2],
+            [x1, y2, z2],
+        ];
+        // Vertex indices and signed UV rects, in vanilla quadList order:
+        // 0 +X, 1 -X, 2 -Y, 3 +Y, 4 -Z, 5 +Z.
+        let faces: [([usize; 4], [f32; 4]); 6] = [
+            ([5, 1, 2, 6], [tx + d + w + d, ty + d, -d, h]),
+            ([0, 4, 7, 3], [tx + d, ty + d, -d, h]),
+            ([5, 4, 0, 1], [tx + d + w, ty, -w, d]),
+            ([2, 3, 7, 6], [tx + d + w + w, ty + d, -w, -d]),
+            ([1, 0, 3, 2], [tx + d + w, ty + d, -w, h]),
+            ([4, 5, 6, 7], [tx + d + w + d + w, ty + d, -w, h]),
+        ];
+        let mut out = [ModelQuad {
+            part,
+            corners: [[0.0; 3]; 4],
+            normal: [0.0, 0.0, 1.0],
+            uv: [0.0; 4],
+        }; 6];
+        for (slot, (indices, rect)) in faces.iter().enumerate() {
+            let mut corners = [
+                p[indices[0]],
+                p[indices[1]],
+                p[indices[2]],
+                p[indices[3]],
+            ];
+            let mut uv = *rect;
+            if self.mirror {
+                // flipFace() reverses winding; rotate so the rect convention
+                // still maps corner-for-corner.
+                corners = [corners[3], corners[2], corners[1], corners[0]];
+                uv = [uv[0], uv[1] + uv[3], uv[2], -uv[3]];
+            }
+            let normal = quad_normal(&corners);
+            out[slot] = ModelQuad {
+                part,
+                corners,
+                normal,
+                uv,
+            };
+        }
+        out
+    }
+}
+
+/// One local variant quad: model-unit corners relative to its part pivot,
+/// model-space normal and a signed pixel UV rect.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ModelQuad {
+    pub part: BodyPart,
+    pub corners: [[f32; 3]; 4],
+    pub normal: [f32; 3],
+    /// Signed UV rect `[u, v, w, h]` in texture pixels.
+    pub uv: [f32; 4],
+}
+
+impl ModelQuad {
+    pub fn positions(&self) -> &[[f32; 3]; 4] {
+        &self.corners
+    }
+}
+
+fn push_box(out: &mut Vec<ModelQuad>, part: BodyPart, b: ModelBox) {
+    out.extend(b.quads(part));
+}
+
+fn push_biped_base(out: &mut Vec<ModelQuad>, inflate: f32, mirror_left: bool) {
+    push_box(out, BodyPart::Head, ModelBox::new([0, 0], [-4.0, -8.0, -4.0], [8.0, 8.0, 8.0]).with_inflate(inflate));
+    push_box(out, BodyPart::Headwear, ModelBox::new([32, 0], [-4.0, -8.0, -4.0], [8.0, 8.0, 8.0]).with_inflate(inflate + 0.5));
+    push_box(out, BodyPart::Body, ModelBox::new([16, 16], [-4.0, 0.0, -2.0], [8.0, 12.0, 4.0]).with_inflate(inflate));
+    push_box(out, BodyPart::RightArm, ModelBox::new([40, 16], [-3.0, -2.0, -2.0], [4.0, 12.0, 4.0]).with_inflate(inflate));
+    push_box(out, BodyPart::LeftArm, ModelBox::new([40, 16], [-1.0, -2.0, -2.0], [4.0, 12.0, 4.0]).with_inflate(inflate).with_mirror(mirror_left));
+    push_box(out, BodyPart::RightLeg, ModelBox::new([0, 16], [-2.0, 0.0, -2.0], [4.0, 12.0, 4.0]).with_inflate(inflate));
+    push_box(out, BodyPart::LeftLeg, ModelBox::new([0, 16], [-2.0, 0.0, -2.0], [4.0, 12.0, 4.0]).with_inflate(inflate).with_mirror(mirror_left));
+}
+
+fn push_biped_legacy(out: &mut Vec<ModelQuad>, slim: bool) {
+    if !slim {
+        push_biped_base(out, 0.0, true);
+        return;
+    }
+    // Legacy 64x32 layout with slim (3-wide) arms.
+    push_box(out, BodyPart::Head, ModelBox::new([0, 0], [-4.0, -8.0, -4.0], [8.0, 8.0, 8.0]));
+    push_box(out, BodyPart::Headwear, ModelBox::new([32, 0], [-4.0, -8.0, -4.0], [8.0, 8.0, 8.0]).with_inflate(0.5));
+    push_box(out, BodyPart::Body, ModelBox::new([16, 16], [-4.0, 0.0, -2.0], [8.0, 12.0, 4.0]));
+    push_box(out, BodyPart::RightArm, ModelBox::new([40, 16], [-2.0, -2.0, -2.0], [3.0, 12.0, 4.0]));
+    push_box(out, BodyPart::LeftArm, ModelBox::new([40, 16], [-1.0, -2.0, -2.0], [3.0, 12.0, 4.0]).with_mirror(true));
+    push_box(out, BodyPart::RightLeg, ModelBox::new([0, 16], [-2.0, 0.0, -2.0], [4.0, 12.0, 4.0]));
+    push_box(out, BodyPart::LeftLeg, ModelBox::new([0, 16], [-2.0, 0.0, -2.0], [4.0, 12.0, 4.0]).with_mirror(true));
+}
+
+fn push_player_modern(out: &mut Vec<ModelQuad>, slim: bool) {
+    // Base ModelPlayer body.
+    push_box(out, BodyPart::Head, ModelBox::new([0, 0], [-4.0, -8.0, -4.0], [8.0, 8.0, 8.0]));
+    push_box(out, BodyPart::Headwear, ModelBox::new([32, 0], [-4.0, -8.0, -4.0], [8.0, 8.0, 8.0]).with_inflate(0.5));
+    push_box(out, BodyPart::Body, ModelBox::new([16, 16], [-4.0, 0.0, -2.0], [8.0, 12.0, 4.0]));
+    if slim {
+        push_box(out, BodyPart::RightArm, ModelBox::new([40, 16], [-2.0, -2.0, -2.0], [3.0, 12.0, 4.0]));
+        push_box(out, BodyPart::LeftArm, ModelBox::new([32, 48], [-1.0, -2.0, -2.0], [3.0, 12.0, 4.0]));
+    } else {
+        push_box(out, BodyPart::RightArm, ModelBox::new([40, 16], [-3.0, -2.0, -2.0], [4.0, 12.0, 4.0]));
+        push_box(out, BodyPart::LeftArm, ModelBox::new([32, 48], [-1.0, -2.0, -2.0], [4.0, 12.0, 4.0]));
+    }
+    push_box(out, BodyPart::RightLeg, ModelBox::new([0, 16], [-2.0, 0.0, -2.0], [4.0, 12.0, 4.0]));
+    push_box(out, BodyPart::LeftLeg, ModelBox::new([16, 48], [-2.0, 0.0, -2.0], [4.0, 12.0, 4.0]));
+    // Outer skin layers (ModelPlayer wear, inflate +0.25).
+    push_box(out, BodyPart::Body, ModelBox::new([16, 32], [-4.0, 0.0, -2.0], [8.0, 12.0, 4.0]).with_inflate(0.25));
+    if slim {
+        push_box(out, BodyPart::RightArm, ModelBox::new([40, 32], [-2.0, -2.0, -2.0], [3.0, 12.0, 4.0]).with_inflate(0.25));
+        push_box(out, BodyPart::LeftArm, ModelBox::new([48, 48], [-1.0, -2.0, -2.0], [3.0, 12.0, 4.0]).with_inflate(0.25));
+    } else {
+        push_box(out, BodyPart::RightArm, ModelBox::new([40, 32], [-3.0, -2.0, -2.0], [4.0, 12.0, 4.0]).with_inflate(0.25));
+        push_box(out, BodyPart::LeftArm, ModelBox::new([48, 48], [-1.0, -2.0, -2.0], [4.0, 12.0, 4.0]).with_inflate(0.25));
+    }
+    push_box(out, BodyPart::RightLeg, ModelBox::new([0, 32], [-2.0, 0.0, -2.0], [4.0, 12.0, 4.0]).with_inflate(0.25));
+    push_box(out, BodyPart::LeftLeg, ModelBox::new([0, 48], [-2.0, 0.0, -2.0], [4.0, 12.0, 4.0]).with_inflate(0.25));
+}
+
+fn push_skeleton(out: &mut Vec<ModelQuad>) {
+    push_box(out, BodyPart::Head, ModelBox::new([0, 0], [-4.0, -8.0, -4.0], [8.0, 8.0, 8.0]));
+    push_box(out, BodyPart::Headwear, ModelBox::new([32, 0], [-4.0, -8.0, -4.0], [8.0, 8.0, 8.0]).with_inflate(0.5));
+    push_box(out, BodyPart::Body, ModelBox::new([16, 16], [-4.0, 0.0, -2.0], [8.0, 12.0, 4.0]));
+    push_box(out, BodyPart::RightArm, ModelBox::new([40, 16], [-1.0, -2.0, -1.0], [2.0, 12.0, 2.0]));
+    push_box(out, BodyPart::LeftArm, ModelBox::new([40, 16], [-1.0, -2.0, -1.0], [2.0, 12.0, 2.0]).with_mirror(true));
+    push_box(out, BodyPart::RightLeg, ModelBox::new([0, 16], [-1.0, 0.0, -1.0], [2.0, 12.0, 2.0]));
+    push_box(out, BodyPart::LeftLeg, ModelBox::new([0, 16], [-1.0, 0.0, -1.0], [2.0, 12.0, 2.0]).with_mirror(true));
+}
+
+fn push_villager(out: &mut Vec<ModelQuad>) {
+    push_box(out, BodyPart::Head, ModelBox::new([0, 0], [-4.0, -10.0, -4.0], [8.0, 10.0, 8.0]));
+    // Nose is a child of the head at rotation point (0, -2, 0).
+    push_box(out, BodyPart::Head, ModelBox::new([24, 0], [-1.0, -3.0, -6.0], [2.0, 4.0, 2.0]));
+    push_box(out, BodyPart::Body, ModelBox::new([16, 20], [-4.0, 0.0, -3.0], [8.0, 12.0, 6.0]));
+    push_box(out, BodyPart::Body, ModelBox::new([0, 38], [-4.0, 0.0, -3.0], [8.0, 18.0, 6.0]).with_inflate(0.5));
+    // Arms pivot at (0, 2, 0); middle bar is mapped to the body pivot.
+    push_box(out, BodyPart::RightArm, ModelBox::new([44, 22], [-8.0, -2.0, -2.0], [4.0, 8.0, 4.0]));
+    push_box(out, BodyPart::LeftArm, ModelBox::new([44, 22], [4.0, -2.0, -2.0], [4.0, 8.0, 4.0]));
+    push_box(out, BodyPart::Body, ModelBox::new([40, 38], [-4.0, 4.0, -2.0], [8.0, 4.0, 4.0]));
+    push_box(out, BodyPart::RightLeg, ModelBox::new([0, 22], [-2.0, 0.0, -2.0], [4.0, 12.0, 4.0]));
+    push_box(out, BodyPart::LeftLeg, ModelBox::new([0, 22], [-2.0, 0.0, -2.0], [4.0, 12.0, 4.0]).with_mirror(true));
+}
+
+fn push_enderman(out: &mut Vec<ModelQuad>) {
+    push_box(out, BodyPart::Head, ModelBox::new([0, 0], [-4.0, -8.0, -4.0], [8.0, 8.0, 8.0]));
+    push_box(out, BodyPart::Headwear, ModelBox::new([0, 16], [-4.0, -8.0, -4.0], [8.0, 8.0, 8.0]).with_inflate(-0.5));
+    push_box(out, BodyPart::Body, ModelBox::new([32, 16], [-4.0, 0.0, -2.0], [8.0, 12.0, 4.0]));
+    push_box(out, BodyPart::RightArm, ModelBox::new([56, 0], [-1.0, -2.0, -1.0], [2.0, 30.0, 2.0]));
+    push_box(out, BodyPart::LeftArm, ModelBox::new([56, 0], [-1.0, -2.0, -1.0], [2.0, 30.0, 2.0]).with_mirror(true));
+    push_box(out, BodyPart::RightLeg, ModelBox::new([56, 0], [-1.0, 0.0, -1.0], [2.0, 30.0, 2.0]));
+    push_box(out, BodyPart::LeftLeg, ModelBox::new([56, 0], [-1.0, 0.0, -1.0], [2.0, 30.0, 2.0]).with_mirror(true));
+}
+
+fn push_iron_golem(out: &mut Vec<ModelQuad>) {
+    push_box(out, BodyPart::Head, ModelBox::new([0, 0], [-4.0, -12.0, -5.5], [8.0, 10.0, 8.0]));
+    push_box(out, BodyPart::Head, ModelBox::new([24, 0], [-1.0, -5.0, -7.5], [2.0, 4.0, 2.0]));
+    push_box(out, BodyPart::Body, ModelBox::new([0, 40], [-9.0, -2.0, -6.0], [18.0, 12.0, 11.0]));
+    push_box(out, BodyPart::Body, ModelBox::new([0, 70], [-4.5, 10.0, -3.0], [9.0, 5.0, 6.0]).with_inflate(0.5));
+    push_box(out, BodyPart::RightArm, ModelBox::new([60, 21], [-13.0, -2.5, -3.0], [4.0, 30.0, 6.0]));
+    push_box(out, BodyPart::LeftArm, ModelBox::new([60, 58], [9.0, -2.5, -3.0], [4.0, 30.0, 6.0]));
+    push_box(out, BodyPart::LeftLeg, ModelBox::new([37, 0], [-3.5, -3.0, -3.0], [6.0, 16.0, 5.0]));
+    push_box(out, BodyPart::RightLeg, ModelBox::new([60, 0], [-3.5, -3.0, -3.0], [6.0, 16.0, 5.0]).with_mirror(true));
+}
+
+fn push_sheep(out: &mut Vec<ModelQuad>, wool: bool) {
+    if wool {
+        // ModelSheep1 wool overlay.
+        push_box(out, BodyPart::Head, ModelBox::new([0, 0], [-3.0, -4.0, -4.0], [6.0, 6.0, 6.0]).with_inflate(0.6));
+        push_box(out, BodyPart::Body, ModelBox::new([28, 8], [-4.0, -10.0, -7.0], [8.0, 16.0, 6.0]).with_inflate(1.75));
+    } else {
+        // ModelSheep2 sheep body.
+        push_box(out, BodyPart::Head, ModelBox::new([0, 0], [-3.0, -4.0, -6.0], [6.0, 6.0, 8.0]));
+        push_box(out, BodyPart::Body, ModelBox::new([28, 8], [-4.0, -10.0, -7.0], [8.0, 16.0, 6.0]));
+    }
+    // Front legs sit on the part pivots; rear legs are baked 12 units back.
+    // ModelSheep1 (wool) overrides the quadruped legs with 6-high inflated
+    // boxes; ModelSheep2 (sheared) keeps the inherited 12-high boxes.
+    let (leg_height, leg_inflate) = if wool { (6.0, 0.5) } else { (12.0, 0.0) };
+    push_box(
+        out,
+        BodyPart::RightLeg,
+        ModelBox::new([0, 16], [-2.0, 0.0, -2.0], [4.0, leg_height, 4.0]).with_inflate(leg_inflate),
+    );
+    push_box(
+        out,
+        BodyPart::LeftLeg,
+        ModelBox::new([0, 16], [-2.0, 0.0, -2.0], [4.0, leg_height, 4.0]).with_inflate(leg_inflate),
+    );
+    push_box(
+        out,
+        BodyPart::RightLeg,
+        ModelBox::new([0, 16], [-2.0, 0.0, -14.0], [4.0, leg_height, 4.0]).with_inflate(leg_inflate),
+    );
+    push_box(
+        out,
+        BodyPart::LeftLeg,
+        ModelBox::new([0, 16], [-2.0, 0.0, -14.0], [4.0, leg_height, 4.0]).with_inflate(leg_inflate),
+    );
+}
+
+fn push_armor(out: &mut Vec<ModelQuad>, layer: ArmorLayer) {
+    match layer {
+        ArmorLayer::Helmet => {
+            let inflate = 1.0;
+            push_box(out, BodyPart::Head, ModelBox::new([0, 0], [-4.0, -8.0, -4.0], [8.0, 8.0, 8.0]).with_inflate(inflate));
+            push_box(out, BodyPart::Headwear, ModelBox::new([32, 0], [-4.0, -8.0, -4.0], [8.0, 8.0, 8.0]).with_inflate(inflate + 0.5));
+        }
+        ArmorLayer::Chestplate => {
+            let inflate = 1.0;
+            push_box(out, BodyPart::Body, ModelBox::new([16, 16], [-4.0, 0.0, -2.0], [8.0, 12.0, 4.0]).with_inflate(inflate));
+            push_box(out, BodyPart::RightArm, ModelBox::new([40, 16], [-3.0, -2.0, -2.0], [4.0, 12.0, 4.0]).with_inflate(inflate));
+            push_box(out, BodyPart::LeftArm, ModelBox::new([40, 16], [-1.0, -2.0, -2.0], [4.0, 12.0, 4.0]).with_inflate(inflate).with_mirror(true));
+        }
+        ArmorLayer::Leggings => {
+            let inflate = 0.5;
+            push_box(out, BodyPart::Body, ModelBox::new([16, 16], [-4.0, 0.0, -2.0], [8.0, 12.0, 4.0]).with_inflate(inflate));
+            push_box(out, BodyPart::RightLeg, ModelBox::new([0, 16], [-2.0, 0.0, -2.0], [4.0, 12.0, 4.0]).with_inflate(inflate));
+            push_box(out, BodyPart::LeftLeg, ModelBox::new([0, 16], [-2.0, 0.0, -2.0], [4.0, 12.0, 4.0]).with_inflate(inflate).with_mirror(true));
+        }
+        ArmorLayer::Boots => {
+            let inflate = 1.0;
+            push_box(out, BodyPart::RightLeg, ModelBox::new([0, 16], [-2.0, 0.0, -2.0], [4.0, 12.0, 4.0]).with_inflate(inflate));
+            push_box(out, BodyPart::LeftLeg, ModelBox::new([0, 16], [-2.0, 0.0, -2.0], [4.0, 12.0, 4.0]).with_inflate(inflate).with_mirror(true));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1368,6 +1888,275 @@ mod tests {
         assert_close(quad_normal(&up_face), [0.0, 1.0, 0.0], 1e-6);
         let degenerate = [[0.0; 3]; 4];
         assert_eq!(quad_normal(&degenerate), [0.0, 0.0, 1.0]);
+    }
+
+    fn model_quads(variant: ModelVariant, size: [f32; 2]) -> Vec<ModelQuad> {
+        variant.geometry(size).unwrap()
+    }
+
+    fn uv_rect_corners(rect: [f32; 4]) -> [[f32; 2]; 4] {
+        let [u, v, w, h] = rect;
+        [[u, v], [u + w, v], [u + w, v + h], [u, v + h]]
+    }
+
+    fn extents(quads: &[ModelQuad], part: BodyPart) -> ([f32; 3], [f32; 3]) {
+        let mut min = [f32::INFINITY; 3];
+        let mut max = [f32::NEG_INFINITY; 3];
+        for quad in quads.iter().filter(|quad| quad.part == part) {
+            for corner in quad.corners {
+                for axis in 0..3 {
+                    min[axis] = min[axis].min(corner[axis]);
+                    max[axis] = max[axis].max(corner[axis]);
+                }
+            }
+        }
+        (min, max)
+    }
+
+    #[test]
+    fn variant_quad_counts_match_vanilla_boxes() {
+        let cases: [(ModelVariant, [f32; 2], usize); 12] = [
+            (ModelVariant::PlayerClassic, [64.0, 64.0], 72),
+            (ModelVariant::PlayerSlim, [64.0, 64.0], 72),
+            (ModelVariant::PlayerClassic, [64.0, 32.0], 42),
+            (ModelVariant::PlayerSlim, [64.0, 32.0], 42),
+            (ModelVariant::Zombie, [64.0, 64.0], 42),
+            (ModelVariant::Skeleton, [64.0, 32.0], 42),
+            (ModelVariant::Villager, [64.0, 64.0], 54),
+            (ModelVariant::Enderman, [64.0, 32.0], 42),
+            (ModelVariant::IronGolem, [128.0, 128.0], 48),
+            (ModelVariant::Sheep, [64.0, 32.0], 36),
+            (ModelVariant::SheepWool, [64.0, 32.0], 36),
+            (ModelVariant::Armor(ArmorLayer::Chestplate), [64.0, 32.0], 18),
+        ];
+        for (variant, size, expected) in cases {
+            let quads = model_quads(variant, size);
+            assert_eq!(quads.len(), expected, "{variant:?} {size:?}");
+            assert_eq!(quads.len() % 6, 0);
+            for quad in &quads {
+                let length = (quad.normal[0] * quad.normal[0]
+                    + quad.normal[1] * quad.normal[1]
+                    + quad.normal[2] * quad.normal[2])
+                    .sqrt();
+                assert!((length - 1.0).abs() < 1e-4, "{variant:?} normal {quad:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn variant_uvs_stay_inside_texture_bounds() {
+        for variant in ModelVariant::ALL {
+            let size = variant.texture_size();
+            let quads = model_quads(variant, size);
+            for quad in &quads {
+                for uv in uv_rect_corners(quad.uv) {
+                    assert!(
+                        (0.0..=size[0]).contains(&uv[0])
+                            && (0.0..=size[1]).contains(&uv[1]),
+                        "{variant:?} uv {uv:?} outside {size:?}"
+                    );
+                }
+            }
+        }
+        for layer in [
+            ArmorLayer::Helmet,
+            ArmorLayer::Chestplate,
+            ArmorLayer::Leggings,
+            ArmorLayer::Boots,
+        ] {
+            let variant = ModelVariant::Armor(layer);
+            let size = variant.texture_size();
+            for quad in model_quads(variant, size) {
+                for uv in uv_rect_corners(quad.uv) {
+                    assert!((0.0..=size[0]).contains(&uv[0]));
+                    assert!((0.0..=size[1]).contains(&uv[1]));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn model_box_face_uvs_match_vanilla_layout() {
+        let box_8 = ModelBox::new([0, 0], [-4.0, -8.0, -4.0], [8.0, 8.0, 8.0]);
+        let quads = box_8.quads(BodyPart::Head);
+        // Vanilla TexturedQuad maps the vertex order to
+        // [(U2,V1), (U1,V1), (U1,V2), (U2,V2)].
+        let expected: [[[f32; 2]; 4]; 6] = [
+            [[24.0, 8.0], [16.0, 8.0], [16.0, 16.0], [24.0, 16.0]],
+            [[8.0, 8.0], [0.0, 8.0], [0.0, 16.0], [8.0, 16.0]],
+            [[16.0, 0.0], [8.0, 0.0], [8.0, 8.0], [16.0, 8.0]],
+            [[24.0, 8.0], [16.0, 8.0], [16.0, 0.0], [24.0, 0.0]],
+            [[16.0, 8.0], [8.0, 8.0], [8.0, 16.0], [16.0, 16.0]],
+            [[32.0, 8.0], [24.0, 8.0], [24.0, 16.0], [32.0, 16.0]],
+        ];
+        let normals = [
+            [1.0, 0.0, 0.0],
+            [-1.0, 0.0, 0.0],
+            [0.0, -1.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, -1.0],
+            [0.0, 0.0, 1.0],
+        ];
+        for (slot, quad) in quads.iter().enumerate() {
+            assert_eq!(uv_rect_corners(quad.uv), expected[slot], "face {slot}");
+            assert_close(quad.normal, normals[slot], 1e-5);
+        }
+
+        let mirrored = ModelBox::new([0, 0], [-4.0, -8.0, -4.0], [8.0, 8.0, 8.0])
+            .with_mirror(true)
+            .quads(BodyPart::Head);
+        for (slot, quad) in mirrored.iter().enumerate() {
+            // Mirroring swaps the X faces and reverses winding.
+            let expected_normal = [-normals[slot][0], normals[slot][1], normals[slot][2]];
+            assert_close(quad.normal, expected_normal, 1e-5);
+            let mut actual_x: Vec<f32> = uv_rect_corners(quad.uv).iter().map(|uv| uv[0]).collect();
+            let mut actual_y: Vec<f32> = uv_rect_corners(quad.uv).iter().map(|uv| uv[1]).collect();
+            let mut want_x: Vec<f32> = expected[slot].iter().map(|uv| uv[0]).collect();
+            let mut want_y: Vec<f32> = expected[slot].iter().map(|uv| uv[1]).collect();
+            actual_x.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            actual_y.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            want_x.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            want_y.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            assert_eq!(actual_x, want_x, "face {slot}");
+            assert_eq!(actual_y, want_y, "face {slot}");
+        }
+    }
+
+    #[test]
+    fn sheep_wool_and_sheared_legs_follow_their_models() {
+        let wool = model_quads(ModelVariant::SheepWool, [64.0, 32.0]);
+        let sheared = model_quads(ModelVariant::Sheep, [64.0, 32.0]);
+        let (wmin, wmax) = extents(&wool, BodyPart::RightLeg);
+        let (smin, smax) = extents(&sheared, BodyPart::RightLeg);
+        // ModelSheep1 inflates the 6-high legs by 0.5; ModelSheep2 inherits
+        // ModelQuadruped's 12-high, uninflated legs.
+        assert_close([wmax[1] - wmin[1], wmax[0] - wmin[0], 0.0], [7.0, 5.0, 0.0], 1e-5);
+        assert_close([smax[1] - smin[1], smax[0] - smin[0], 0.0], [12.0, 4.0, 0.0], 1e-5);
+        assert!(
+            (ModelVariant::Sheep.rig().body.rotate_angle_x() - std::f32::consts::FRAC_PI_2).abs()
+                < 1e-6
+        );
+    }
+
+    #[test]
+    fn slim_arms_are_one_unit_narrower_than_classic() {
+        let classic = model_quads(ModelVariant::PlayerClassic, [64.0, 64.0]);
+        let slim = model_quads(ModelVariant::PlayerSlim, [64.0, 64.0]);
+        for part in [BodyPart::RightArm, BodyPart::LeftArm] {
+            let (cmin, cmax) = extents(&classic, part);
+            let (smin, smax) = extents(&slim, part);
+            let classic_width = cmax[0] - cmin[0];
+            let slim_width = smax[0] - smin[0];
+            assert!((classic_width - 4.5).abs() < 1e-5, "{part:?} {classic_width}");
+            assert!((slim_width - 3.5).abs() < 1e-5, "{part:?} {slim_width}");
+            assert!((classic_width - slim_width - 1.0).abs() < 1e-5);
+        }
+        // Slim arm pivots sit at y = 2.5 like ModelPlayer.
+        assert_eq!(ModelVariant::PlayerSlim.rig().right_arm.pivot(), [-5.0, 2.5, 0.0]);
+        assert_eq!(ModelVariant::PlayerSlim.rig().left_arm.pivot(), [5.0, 2.5, 0.0]);
+        assert_eq!(ModelVariant::PlayerClassic.rig().right_arm.pivot(), [-5.0, 2.0, 0.0]);
+    }
+
+    #[test]
+    fn legacy_64x32_uses_biped_layout_and_uv_height() {
+        let modern = model_quads(ModelVariant::PlayerClassic, [64.0, 64.0]);
+        let legacy = model_quads(ModelVariant::PlayerClassic, [64.0, 32.0]);
+        // Modern includes the five outer wear boxes; legacy is the base biped only.
+        assert_eq!(modern.len(), 72);
+        assert_eq!(legacy.len(), 42);
+        assert!(ModelVariant::PlayerClassic.is_legacy_skin([64.0, 32.0]));
+        assert!(!ModelVariant::PlayerClassic.is_legacy_skin([64.0, 64.0]));
+
+        // Legacy layout uses the 64x32 ModelBiped offsets: left leg at 0,16
+        // instead of ModelPlayer's 16,48.
+        let has_modern_left_leg = modern.iter().any(|quad| {
+            quad.part == BodyPart::LeftLeg && quad.uv[1] == 48.0
+        });
+        let has_legacy_left_leg = legacy.iter().any(|quad| {
+            quad.part == BodyPart::LeftLeg && quad.uv[1] == 16.0
+        });
+        assert!(has_modern_left_leg);
+        assert!(has_legacy_left_leg);
+        for quad in &legacy {
+            for uv in uv_rect_corners(quad.uv) {
+                assert!(uv[0] >= 0.0 && uv[0] <= 64.0);
+                assert!(uv[1] >= 0.0 && uv[1] <= 32.0, "{uv:?}");
+            }
+        }
+        // Left arm keeps the classic 4-wide box in legacy layout.
+        let (min, max) = extents(&legacy, BodyPart::LeftArm);
+        assert!((max[0] - min[0] - 4.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn armor_layers_expand_by_vanilla_offsets() {
+        let helmet = model_quads(ModelVariant::Armor(ArmorLayer::Helmet), [64.0, 32.0]);
+        assert_eq!(helmet.len(), 12);
+        let (hmin, hmax) = extents(&helmet, BodyPart::Head);
+        assert_close(hmin, [-5.0, -9.0, -5.0], 1e-5);
+        assert_close(hmax, [5.0, 1.0, 5.0], 1e-5);
+        let (hwmin, hwmax) = extents(&helmet, BodyPart::Headwear);
+        assert_close(hwmin, [-5.5, -9.5, -5.5], 1e-5);
+        assert_close(hwmax, [5.5, 1.5, 5.5], 1e-5);
+
+        let chest = model_quads(ModelVariant::Armor(ArmorLayer::Chestplate), [64.0, 32.0]);
+        assert_eq!(chest.len(), 18);
+        let (bmin, bmax) = extents(&chest, BodyPart::Body);
+        assert_close(bmin, [-5.0, -1.0, -3.0], 1e-5);
+        assert_close(bmax, [5.0, 13.0, 3.0], 1e-5);
+        let (amin, amax) = extents(&chest, BodyPart::RightArm);
+        assert_close(amin, [-4.0, -3.0, -3.0], 1e-5);
+        assert_close(amax, [2.0, 11.0, 3.0], 1e-5);
+
+        let leggings = model_quads(ModelVariant::Armor(ArmorLayer::Leggings), [64.0, 32.0]);
+        assert_eq!(leggings.len(), 18);
+        let (lmin, lmax) = extents(&leggings, BodyPart::Body);
+        assert_close(lmin, [-4.5, -0.5, -2.5], 1e-5);
+        assert_close(lmax, [4.5, 12.5, 2.5], 1e-5);
+        let (legmin, legmax) = extents(&leggings, BodyPart::RightLeg);
+        assert_close(legmin, [-2.5, -0.5, -2.5], 1e-5);
+        assert_close(legmax, [2.5, 12.5, 2.5], 1e-5);
+
+        let boots = model_quads(ModelVariant::Armor(ArmorLayer::Boots), [64.0, 32.0]);
+        assert_eq!(boots.len(), 12);
+        let (bmin, bmax) = extents(&boots, BodyPart::LeftLeg);
+        assert_close(bmin, [-3.0, -1.0, -3.0], 1e-5);
+        assert_close(bmax, [3.0, 13.0, 3.0], 1e-5);
+        // Chestplate and leggings differ only by the 1.0 vs 0.5 expansion.
+        let chest_body = extents(&chest, BodyPart::Body);
+        let leggings_body = extents(&leggings, BodyPart::Body);
+        assert!((chest_body.0[0] - leggings_body.0[0] + 0.5).abs() < 1e-5);
+        assert!((leggings_body.1[0] - chest_body.1[0] + 0.5).abs() < 1e-5);
+    }
+
+    #[test]
+    fn invalid_texture_sizes_fail_closed() {
+        let invalid = [
+            (ModelVariant::PlayerClassic, [32.0, 32.0]),
+            (ModelVariant::PlayerSlim, [64.0, 128.0]),
+            (ModelVariant::Zombie, [0.0, 0.0]),
+            (ModelVariant::Skeleton, [64.0, 64.0]),
+            (ModelVariant::Villager, [64.0, 32.0]),
+            (ModelVariant::Enderman, [64.0, 64.0]),
+            (ModelVariant::IronGolem, [64.0, 64.0]),
+            (ModelVariant::Sheep, [128.0, 128.0]),
+            (ModelVariant::Armor(ArmorLayer::Helmet), [64.0, 64.0]),
+            (ModelVariant::PlayerClassic, [f32::NAN, 64.0]),
+        ];
+        for (variant, size) in invalid {
+            assert!(
+                matches!(
+                    variant.geometry(size),
+                    Err(ModelError::InvalidTextureSize { variant: v, .. }) if v == variant
+                ),
+                "{variant:?} {size:?} should fail"
+            );
+        }
+        for variant in ModelVariant::ALL {
+            for size in variant.allowed_texture_sizes() {
+                assert!(variant.validate_texture_size(*size).is_ok());
+            }
+        }
     }
 
     #[test]
