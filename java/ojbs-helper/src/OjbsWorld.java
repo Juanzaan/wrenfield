@@ -204,6 +204,7 @@ public final class OjbsWorld {
     /** Markers kept per push; Lunar's own marker list cap is 12 (research/50 section 3). */
     private static final int MAX_MARKERS = 12;
     private static final int MAX_MARKER_CHARS = 96;
+    private static final int MAX_MARKER_ICON_CHARS = 96;
     private static final int MAX_NAMETAG_ENTRIES = 64;
     private static final int MAX_NAMETAG_LINES = 8;
     private static final int MAX_GLOW_ENTRIES = 64;
@@ -250,6 +251,13 @@ public final class OjbsWorld {
     public static final int MARKER_STYLE_INFO = 2;
     public static final int MARKER_STYLE_INTEREST = 3;
 
+    /** Marker icon kinds (optional trailing wire fields, see {@link #setMarkers(String[])}). */
+    public static final int MARKER_ICON_NONE = 0;
+    public static final int MARKER_ICON_ITEM = 1;
+    public static final int MARKER_ICON_BLOCK = 2;
+    public static final int MARKER_ICON_HEAD = 3;
+    public static final int MARKER_ICON_ENTITY = 4;
+
     /** Nametag visibility values (Apollo enum). */
     public static final int NAMETAG_VISIBILITY_UNSPECIFIED = 0;
     public static final int NAMETAG_VISIBILITY_NONE = 1;
@@ -283,6 +291,9 @@ public final class OjbsWorld {
     private static final boolean[] markerShowDistance = new boolean[MAX_MARKERS];
     private static final String[] markerOwner = new String[MAX_MARKERS];
     private static final String[] markerTitle = new String[MAX_MARKERS];
+    private static final int[] markerIconKind = new int[MAX_MARKERS];
+    private static final String[] markerIconValue = new String[MAX_MARKERS];
+    private static final int[] markerIconSlot = new int[MAX_MARKERS];
     private static final float[] markerHover = new float[MAX_MARKERS];
     private static int markerCount;
     // GUI scale for the marker scale formula, recomputed only when the display resizes.
@@ -1082,12 +1093,18 @@ public final class OjbsWorld {
         }
     }
 
+    /** Lazy scratch buffers: LWJGL 2 requires 16 elements for glGetInteger regardless of state. */
+    private static void ensureBuffers() {
+        if (intBuf == null) {
+            intBuf = BufferUtils.createIntBuffer(16);
+            floatBuf = BufferUtils.createFloatBuffer(16);
+        }
+    }
+
     private static void drawWorld(ave mc, float pt, float fov, int dw, int dh,
             double camX, double camY, double camZ, float camYaw, float camPitch) {
         if (intBuf == null) {
-            // LWJGL 2 requires 16 elements for glGetInteger regardless of the queried state.
-            intBuf = BufferUtils.createIntBuffer(16);
-            floatBuf = BufferUtils.createFloatBuffer(16);
+            ensureBuffers();
         }
 
         // Save GL state.
@@ -1295,6 +1312,9 @@ public final class OjbsWorld {
             if (!isFinite(x) || !isFinite(y) || !isFinite(z) || e.ax()) {
                 return;
             }
+            // Remember the entity for the model hook helpers (applyLimbMasks(model) and the
+            // stencil outline) even when this entity carries no Apollo data of its own.
+            modelEntity = e;
             String uuid = uuidOf(e);
             List<Object[]> list = (uuid != null && e instanceof wn) ? byUuid.get(uuid) : null;
             // The dispatcher also serves the inventory player preview (0,0,0 under a GUI
@@ -1304,10 +1324,17 @@ public final class OjbsWorld {
             if (!(bodyDistSq >= MIN_ATTACH_DISTANCE_SQ)) {
                 return;
             }
+            if (e instanceof tv) {
+                if (isRainbowSheep(uuid)) {
+                    applyRainbowSheep((tv) e, uuid);
+                } else {
+                    restoreRainbowSheep((tv) e, uuid);
+                }
+            }
             boolean inRange = bodyDistSq <= MAX_ATTACH_DISTANCE_SQ;
             boolean hasAttachment = list != null && !list.isEmpty() && texCount > 0
                     && inRange && !drawnThisFrame.contains(uuid);
-            boolean hasApollo = uuid != null && hasApolloEntityData(uuid);
+            boolean hasApollo = uuid != null && hasApolloEntityData(uuid, e);
             if (!hasAttachment && !entityDebug && !hasApollo) {
                 return;
             }
@@ -1338,7 +1365,7 @@ public final class OjbsWorld {
                     rememberDrawn(uuid);
                 }
                 if (hasApollo) {
-                    drawApolloEntityOverlay(uuid, x, y, z);
+                    drawApolloEntityOverlay(uuid, e, x, y, z);
                 }
                 if (entityDebug) {
                     logEntityOnce(uuid, nameOf(e));
@@ -1616,11 +1643,7 @@ public final class OjbsWorld {
             return;
         }
 
-        if (intBuf == null) {
-            // LWJGL 2 requires 16 elements for glGetInteger regardless of the queried state.
-            intBuf = BufferUtils.createIntBuffer(16);
-            floatBuf = BufferUtils.createFloatBuffer(16);
-        }
+        ensureBuffers();
         intBuf.clear();
         GL11.glGetInteger(GL11.GL_MATRIX_MODE, intBuf);
         int prevMode = intBuf.get(0);
@@ -2147,16 +2170,20 @@ public final class OjbsWorld {
     // Every setter replaces a whole bounded set; every getter is null-safe; every draw path
     // restores the GL state it touches. Nothing here throws.
     //
-    // Known approximations, all forced by the one-file/5-class contract:
-    //   - glow: an expanded-box outline (no stencil silhouette - the entity model is drawn by
-    //     the game after this hook, so a silhouette cannot be captured from here)
+    // Pass notes:
+    //   - glow: a stencil silhouette (model written to stencil, scaled model drawn with
+    //     GL_NOTEQUAL) when the model hook is armed and the framebuffer has stencil bits;
+    //     a stencil-less scaled prepass silhouette when it has none; the expanded box only
+    //     when the model hook is not armed at all
     //   - coloured fire: a tinted additive billboard at the entity, not a tint of the vanilla
-    //     fire quads
-    //   - rainbow sheep / flip: a hue-cycled box and an exposed flip query; the wool tint and
-    //     the 180-degree pitch are applied by a model hook, which is not in this class
-    //   - limb masks: the mask store + per-part queries; the ModelRenderer skip is applied by
-    //     the agent's model pass
-    //   - nametags: the override map + queries; line replacement happens in the nametag hook
+    //     fire quads (the fire overlay's own renderer is not reachable from this hook)
+    //   - rainbow sheep: the fleece colour is rotated through EntitySheep#setFleeceColor and
+    //     restored when the override clears; flip is applied as a 180-degree pitch in the
+    //     model hook
+    //   - limb masks: the ModelRenderer showModel flags are saved, cleared around the model
+    //     render and restored by applyLimbMasks / restoreLimbMasks
+    //   - nametags: renderNametagOverride cancels the vanilla line and draws the replacement
+    //     lines itself; it needs the nametag hook (see the helper section)
     // ------------------------------------------------------------------------------------------
 
     /**
@@ -2367,7 +2394,7 @@ public final class OjbsWorld {
     /**
      * Replaces the marker billboard set. Wire shape, one element per marker:
      * <pre>
-     *   id|x|y|z|style|color|scale|showDistance|owner|title
+     *   id|x|y|z|style|color|scale|showDistance|owner|title[|iconKind|iconValue|iconSlot]
      * </pre>
      * style 0 NORMAL, 1 DANGER, 2 INFO, 3 INTEREST; color is decimal ARGB (0 = style
      * default); scale is clamped to [0.1, 8] (unparsable or <= 0 uses 1); showDistance is
@@ -2375,6 +2402,16 @@ public final class OjbsWorld {
      * {@link #MAX_MARKERS} (Lunar's own list cap) and {@link #MAX_MARKER_CHARS} per text
      * field. World scale follows Lunar: {@code (scale+0.05)*(1+hover*0.25) - distance/325},
      * then {@code /guiScale*2}; text alpha is {@code 186 + 69*hover}. Never throws.
+     *
+     * <p>The three icon fields are optional and backward compatible: entries with ten
+     * fields behave exactly as before. {@code iconKind} is {@code item}, {@code block},
+     * {@code head} (or {@code player}), {@code entity}, or the numeric
+     * {@link #MARKER_ICON_ITEM}..{@link #MARKER_ICON_ENTITY} values; {@code iconValue} is
+     * the item/block id, the player UUID or the entity id (free text, capped at
+     * {@link #MAX_MARKER_ICON_CHARS}); {@code iconSlot} is a texture slot previously pushed
+     * through {@link #setTexture(int, int, int, int, int, byte[])} holding the pre-rendered
+     * icon. When the slot resolves the icon is drawn as an 8x8 textured quad; otherwise the
+     * kind's fallback letter (I/B/H/E) is drawn in the marker colour.
      */
     public static void setMarkers(String[] entries) {
         markerCount = 0;
@@ -2382,6 +2419,9 @@ public final class OjbsWorld {
             markerId[i] = null;
             markerTitle[i] = null;
             markerOwner[i] = null;
+            markerIconKind[i] = MARKER_ICON_NONE;
+            markerIconValue[i] = null;
+            markerIconSlot[i] = -1;
             markerHover[i] = 0.0f;
         }
         if (entries == null) {
@@ -2430,8 +2470,34 @@ public final class OjbsWorld {
             markerShowDistance[slot] = parseFlag(field(f, 7));
             markerOwner[slot] = cleanApolloText(field(f, 8), MAX_MARKER_CHARS);
             markerTitle[slot] = cleanApolloText(field(f, 9), MAX_MARKER_CHARS);
+            markerIconKind[slot] = parseMarkerIconKind(field(f, 10));
+            markerIconValue[slot] = markerIconKind[slot] == MARKER_ICON_NONE ? null
+                    : cleanApolloText(field(f, 11), MAX_MARKER_ICON_CHARS);
+            markerIconSlot[slot] = markerIconKind[slot] == MARKER_ICON_NONE ? -1
+                    : parseInt(field(f, 12), -1);
             markerHover[slot] = 0.0f;
         }
+    }
+
+    /** Wire token -> {@link #MARKER_ICON_NONE}..{@link #MARKER_ICON_ENTITY} (unknown = none). */
+    private static int parseMarkerIconKind(String value) {
+        String v = value == null ? "" : value.trim().toLowerCase(Locale.ROOT);
+        if (v.isEmpty() || "0".equals(v) || "none".equals(v)) {
+            return MARKER_ICON_NONE;
+        }
+        if ("item".equals(v) || "1".equals(v)) {
+            return MARKER_ICON_ITEM;
+        }
+        if ("block".equals(v) || "2".equals(v)) {
+            return MARKER_ICON_BLOCK;
+        }
+        if ("head".equals(v) || "player".equals(v) || "3".equals(v)) {
+            return MARKER_ICON_HEAD;
+        }
+        if ("entity".equals(v) || "4".equals(v)) {
+            return MARKER_ICON_ENTITY;
+        }
+        return MARKER_ICON_NONE;
     }
 
     /**
@@ -3011,6 +3077,10 @@ public final class OjbsWorld {
             GL11.glEnable(GL11.GL_TEXTURE_2D);
             GL11.glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
             float lineY = 8.0f;
+            if (markerIconKind[i] != MARKER_ICON_NONE) {
+                drawMarkerIcon(mc, i, lineY, textColor);
+                lineY += 10.0f;
+            }
             String title = markerTitle[i];
             if (title != null) {
                 int w = mc.k.a(title);
@@ -3033,6 +3103,58 @@ public final class OjbsWorld {
         } finally {
             GL11.glPopMatrix();
         }
+    }
+
+    /**
+     * One marker icon centred on the local text-space origin: the pre-rendered texture from
+     * the marker's icon slot when it resolves, else the kind's fallback letter.
+     */
+    private static void drawMarkerIcon(ave mc, int i, float top, int textColor) {
+        int slot = markerIconSlot[i];
+        int[] ids = slot >= 0 ? ensureUploaded(slot) : null;
+        if (ids != null && ids.length > 0) {
+            int fi = frameIndex(slot);
+            if (fi >= 0 && fi < ids.length && ids[fi] > 0) {
+                GL11.glEnable(GL11.GL_TEXTURE_2D);
+                GL11.glBindTexture(GL11.GL_TEXTURE_2D, ids[fi]);
+                GL11.glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+                float y0 = top;
+                float y1 = top + 8.0f;
+                GL11.glBegin(GL11.GL_QUADS);
+                GL11.glTexCoord2f(0.0f, 0.0f);
+                GL11.glVertex2f(-4.0f, y0);
+                GL11.glTexCoord2f(0.0f, 1.0f);
+                GL11.glVertex2f(-4.0f, y1);
+                GL11.glTexCoord2f(1.0f, 1.0f);
+                GL11.glVertex2f(4.0f, y1);
+                GL11.glTexCoord2f(1.0f, 0.0f);
+                GL11.glVertex2f(4.0f, y0);
+                GL11.glEnd();
+                return;
+            }
+        }
+        String glyph = markerIconKind[i] == MARKER_ICON_ITEM ? "I"
+                : (markerIconKind[i] == MARKER_ICON_BLOCK ? "B"
+                : (markerIconKind[i] == MARKER_ICON_HEAD ? "H" : "E"));
+        GL11.glEnable(GL11.GL_TEXTURE_2D);
+        GL11.glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+        int w = mc.k.a(glyph);
+        mc.k.a(glyph, -w / 2.0f, top, textColor, true);
+    }
+
+    /** Marker icon kind at {@code index} (0 outside the pushed set). */
+    public static int getMarkerIconKind(int index) {
+        return index >= 0 && index < markerCount ? markerIconKind[index] : MARKER_ICON_NONE;
+    }
+
+    /** Marker icon value (item/block id, player UUID, entity id) or null. */
+    public static String getMarkerIconValue(int index) {
+        return index >= 0 && index < markerCount ? markerIconValue[index] : null;
+    }
+
+    /** Marker icon texture slot, -1 when the marker has no icon. */
+    public static int getMarkerIconSlot(int index) {
+        return index >= 0 && index < markerCount ? markerIconSlot[index] : -1;
     }
 
     /**
@@ -3255,10 +3377,11 @@ public final class OjbsWorld {
 
     // ---- Apollo per-entity overlays (entity hook) -------------------------------------------
 
-    /** True when any Apollo entity-keyed store has an entry for this UUID. */
-    private static boolean hasApolloEntityData(String uuid) {
+    /** True when any Apollo entity-keyed store has an entry for this UUID (or it is TNT). */
+    private static boolean hasApolloEntityData(String uuid, pk entity) {
         return (glowCount > 0 && hasGlow(uuid))
                 || (tntCount > 0 && getTntCountdown(uuid) >= 0)
+                || entity instanceof vj
                 || (overrideCount > 0 && (hasColoredFire(uuid) || isRainbowSheep(uuid)
                         || isFlipped(uuid)));
     }
@@ -3267,32 +3390,35 @@ public final class OjbsWorld {
      * One entity's Apollo overlays, called from {@link #onEntityRender} with the game's world
      * matrix active and the entity's camera-relative position.
      */
-    private static void drawApolloEntityOverlay(String uuid, double x, double y, double z) {
+    private static void drawApolloEntityOverlay(String uuid, pk entity, double x, double y,
+            double z) {
         GL11.glDisable(GL11.GL_LIGHTING);
         GL11.glDisable(GL11.GL_CULL_FACE);
         GL11.glEnable(GL11.GL_BLEND);
         GL11.glDepthMask(false);
-        if (hasGlow(uuid)) {
-            int color = getGlowColor(uuid);
-            if (color == Integer.MIN_VALUE) {
-                color = 0xFFFFFFFF;
-            }
-            drawGlowBox(x, y, z, color);
+        if (hasGlow(uuid) && !modelHookRecent()) {
+            drawGlowBox(x, y, z, glowColorOrWhite(uuid));
         }
         if (hasColoredFire(uuid)) {
             drawColoredFire(getColoredFire(uuid), x, y, z);
         }
-        if (isRainbowSheep(uuid)) {
+        if (isRainbowSheep(uuid) && !(entity instanceof tv)) {
             drawRainbowBox(uuid, x, y, z);
         }
-        drawTntCountdown(uuid, x, y, z);
+        drawTntCountdown(uuid, entity, x, y, z);
         GL11.glDepthMask(true);
     }
 
+    /** Glow ARGB, white for the artifact's "no colour" sentinel. */
+    private static int glowColorOrWhite(String uuid) {
+        int color = getGlowColor(uuid);
+        return color == Integer.MIN_VALUE ? 0xFFFFFFFF : color;
+    }
+
     /**
-     * Expanded-box glow outline. The artifact's stencil silhouette cannot be built from this
-     * hook (the model draws after it), so this is the documented fallback: an inflated box
-     * in the glow colour with additive blending.
+     * Expanded-box glow outline fallback. Used only when the framebuffer has no stencil
+     * bits or the model hook ({@link #applyModelRender}) is not armed: the stencil path in
+     * that hook draws the real silhouette outline.
      */
     private static void drawGlowBox(double x, double y, double z, int color) {
         GL11.glDisable(GL11.GL_TEXTURE_2D);
@@ -3336,11 +3462,21 @@ public final class OjbsWorld {
         GL11.glLineWidth(1.0f);
     }
 
-    /** Integer fuse count above the entity, billboarded, colour green -> red as it burns. */
-    private static void drawTntCountdown(String uuid, double x, double y, double z) {
+    /**
+     * Integer fuse count above the entity, billboarded, colour green -> red as it burns.
+     * Prefers the pushed {@link #setTntCountdown} value and falls back to the vanilla
+     * {@code EntityTNTPrimed.fuse} int ({@code vj.a}) so TNT counts down with no push at all.
+     */
+    private static void drawTntCountdown(String uuid, pk entity, double x, double y, double z) {
         int ticks = getTntCountdown(uuid);
+        if (ticks < 0 && entity instanceof vj) {
+            ticks = ((vj) entity).a;
+        }
         if (ticks < 0) {
             return;
+        }
+        if (ticks > TNT_MAX_TICKS) {
+            ticks = TNT_MAX_TICKS;
         }
         ave mc = ave.A();
         if (mc == null || mc.k == null) {
@@ -3416,6 +3552,552 @@ public final class OjbsWorld {
         int gi = (int) (g * 255.0f);
         int bi = (int) (b * 255.0f);
         return (ri << 16) | (gi << 8) | bi;
+    }
+
+    // ---- Model / nametag hook helpers (called from the agent's Hooks) ----------------------
+    //
+    // These are the render-side halves of the Apollo passes that cannot run inside the
+    // entity dispatcher hook. Bind them as public static callbacks exactly like
+    // Hooks.onRenderLiving:
+    //
+    //   bbj#a(Lpk;FFFFFF)V (ModelBase.render) head:
+    //       OjbsWorld.applyModelRender(model, entity, f0, f1, f2, f3, f4, f5);
+    //   bbj#a(Lpk;FFFFFF)V return:
+    //       OjbsWorld.restoreModelRender(model, entity, f0, f1, f2, f3, f4, f5);
+    //   bjl#b(Lpr;DDD)V (RendererLivingEntity.renderName) head, cancellable=true:
+    //       return OjbsWorld.renderNametagOverride(entity, x, y, z);
+    //
+    // bbr (ModelPlayer) overrides the same render method: arm the identical rule on
+    // bbr#a(Lpk;FFFFFF)V when the model hook must also cover the player model. Any other
+    // ModelBase.render method (ModelQuadruped, ModelCreeper, ModelSheep1/2, ...) can take
+    // the same two rules for glow and flip; limb masks only apply to ModelBiped. The
+    // two-argument forms (applyLimbMasks(model), restoreLimbMasks(model)) are the
+    // limb-only subset if the full pair is not wanted.
+
+    /** Entity whose model is being rendered; refreshed by the entity hook and applyModelRender. */
+    private static Object modelEntity;
+
+    /** Set while the outline pass re-renders the model so the hook cannot recurse. */
+    private static boolean modelOutlinePass;
+
+    /** LIFO of model-hook saves (bounded; a balanced head/return pair never exceeds 2). */
+    private static final int MODEL_STACK = 8;
+    private static final Object[] modelStackModel = new Object[MODEL_STACK];
+    private static final int[] modelStackMask = new int[MODEL_STACK];
+    private static final boolean[] modelStackFlip = new boolean[MODEL_STACK];
+    private static int modelStackDepth;
+
+    // ModelBiped parts in bbj field order e..k (e head, f headwear, g body, h right arm,
+    // i left arm, j right leg, k left leg).
+    private static final int MODEL_PART_HEAD = 1;
+    private static final int MODEL_PART_HEADWEAR = 1 << 1;
+    private static final int MODEL_PART_BODY = 1 << 2;
+    private static final int MODEL_PART_RIGHT_ARM = 1 << 3;
+    private static final int MODEL_PART_LEFT_ARM = 1 << 4;
+    private static final int MODEL_PART_RIGHT_LEG = 1 << 5;
+    private static final int MODEL_PART_LEFT_LEG = 1 << 6;
+
+    /** Last time the model hook ran; the glow box fallback returns when this goes stale. */
+    private static long lastModelHookNanos;
+    private static final long MODEL_HOOK_FRESH_NANOS = 250000000L;
+
+    /** Stencil availability (queried once on the render thread) and the outline save. */
+    private static boolean stencilChecked;
+    private static boolean stencilAvailable;
+    private static boolean outlineActive;
+    private static Object outlineEntity;
+    private static final float[] outlineArgs = new float[6];
+    private static int outlineColor;
+
+    /** Rainbow sheep: fleece colour saved before the first tint, restored when it clears. */
+    private static final String[] sheepSavedUuid = new String[MAX_OVERRIDE_ENTRIES];
+    private static final Object[] sheepSavedColor = new Object[MAX_OVERRIDE_ENTRIES];
+    private static int sheepSavedCount;
+
+    /**
+     * One model render's Apollo model pass: limb masks, the 180-degree flip and the stencil
+     * glow silhouette setup. Call at the head of {@code ModelBase.render}; pair it with
+     * {@link #restoreModelRender(Object)} at the method's return. Never throws.
+     */
+    public static void applyModelRender(Object model, Object entity, float f0, float f1,
+            float f2, float f3, float f4, float f5) {
+        if (modelOutlinePass || modelStackDepth >= MODEL_STACK) {
+            return;
+        }
+        if (entity != null) {
+            modelEntity = entity;
+        }
+        int saved = model instanceof bbj ? visibleBits((bbj) model) : 0;
+        boolean flip = entity instanceof pk && isFlipped(uuidOf((pk) entity));
+        pushModelEntry(model, saved, flip);
+        if (model instanceof bbj) {
+            int hide = limbHideBits(entity);
+            if (hide != 0) {
+                setVisibleBits((bbj) model, saved & ~hide);
+            }
+        }
+        if (flip) {
+            float height = ((pk) entity).K;
+            if (!(height > 0.1f) || height > 8.0f) {
+                height = 1.8f;
+            }
+            GL11.glPushMatrix();
+            // y' = height - y: translate up by the height, then rotate 180 about X.
+            GL11.glTranslatef(0.0f, height, 0.0f);
+            GL11.glRotatef(180.0f, 1.0f, 0.0f, 0.0f);
+        }
+        if (entity instanceof pk && hasGlow(uuidOf((pk) entity))) {
+            lastModelHookNanos = System.nanoTime();
+            if (stencilAvailable()) {
+                beginStencil();
+                outlineActive = true;
+                outlineEntity = entity;
+                outlineColor = glowColorOrWhite(uuidOf((pk) entity));
+                outlineArgs[0] = f0;
+                outlineArgs[1] = f1;
+                outlineArgs[2] = f2;
+                outlineArgs[3] = f3;
+                outlineArgs[4] = f4;
+                outlineArgs[5] = f5;
+            } else {
+                // No stencil attachment on this framebuffer: draw the scaled silhouette
+                // before the real model; the real model overdraws its interior.
+                drawPrepassOutline(model, entity, f0, f1, f2, f3, f4, f5);
+            }
+        }
+    }
+
+    /**
+     * Pairs with {@link #applyModelRender}: draws the stencil silhouette outline (when one was
+     * set up), undoes the flip and restores the limb visibility. Never throws.
+     */
+    public static void restoreModelRender(Object model) {
+        if (modelOutlinePass) {
+            return;
+        }
+        if (outlineActive) {
+            outlineActive = false;
+            drawStencilOutline(model);
+        }
+        popModelEntry(model);
+    }
+
+    /**
+     * Full-argument return shape (the transformer's return callback receives every target
+     * argument); entity and the six model floats are ignored.
+     */
+    public static void restoreModelRender(Object model, Object entity, float f0, float f1,
+            float f2, float f3, float f4, float f5) {
+        restoreModelRender(model);
+    }
+
+    /** One model-hook save: the model identity, its saved part bits and whether it flipped. */
+    private static void pushModelEntry(Object model, int savedMask, boolean flip) {
+        int top = modelStackDepth;
+        modelStackModel[top] = model;
+        modelStackMask[top] = savedMask;
+        modelStackFlip[top] = flip;
+        modelStackDepth++;
+    }
+
+    /** Undoes the top model-hook save: flip matrix first, then the saved part bits. */
+    private static void popModelEntry(Object model) {
+        if (modelStackDepth == 0) {
+            return;
+        }
+        int top = modelStackDepth - 1;
+        if (modelStackFlip[top]) {
+            GL11.glPopMatrix();
+            modelStackFlip[top] = false;
+        }
+        if (modelStackModel[top] == model && model instanceof bbj) {
+            setVisibleBits((bbj) model, modelStackMask[top]);
+        }
+        modelStackModel[top] = null;
+        modelStackDepth--;
+    }
+
+    /** Hidden-part bits for a body-part / armor mask, in {@link #MODEL_PART_HEAD} order. */
+    private static int limbHideBits(Object entity) {
+        int mask = entity instanceof pk ? getLimbMask(uuidOf((pk) entity)) : 0;
+        int hide = 0;
+        if ((mask & BODY_PART_HEAD) != 0) {
+            hide |= MODEL_PART_HEAD | MODEL_PART_HEADWEAR;
+        }
+        if ((mask & BODY_PART_TORSO) != 0) {
+            hide |= MODEL_PART_BODY;
+        }
+        if ((mask & BODY_PART_RIGHT_ARM) != 0) {
+            hide |= MODEL_PART_RIGHT_ARM;
+        }
+        if ((mask & BODY_PART_LEFT_ARM) != 0) {
+            hide |= MODEL_PART_LEFT_ARM;
+        }
+        if ((mask & BODY_PART_RIGHT_LEG) != 0) {
+            hide |= MODEL_PART_RIGHT_LEG;
+        }
+        if ((mask & BODY_PART_LEFT_LEG) != 0) {
+            hide |= MODEL_PART_LEFT_LEG;
+        }
+        return hide;
+    }
+
+    /**
+     * Hides the {@code ModelRenderer} parts masked for the last entity and saves their
+     * previous visibility. Returns false when the model is not a {@code ModelBiped} or the
+     * bounded save stack is full (nothing is hidden then). Pair with
+     * {@link #restoreLimbMasks(Object)}.
+     */
+    public static boolean applyLimbMasks(Object model) {
+        return applyLimbMasks(model, modelEntity);
+    }
+
+    /** {@link #applyLimbMasks(Object)} with the entity supplied by the callback. */
+    public static boolean applyLimbMasks(Object model, Object entity) {
+        if (!(model instanceof bbj) || modelStackDepth >= MODEL_STACK) {
+            return false;
+        }
+        bbj biped = (bbj) model;
+        int saved = visibleBits(biped);
+        pushModelEntry(model, saved, false);
+        int hide = limbHideBits(entity);
+        if (hide != 0) {
+            setVisibleBits(biped, saved & ~hide);
+        }
+        return true;
+    }
+
+    /** Restores the part visibility saved by the matching {@link #applyLimbMasks(Object)}. */
+    public static void restoreLimbMasks(Object model) {
+        popModelEntry(model);
+    }
+
+    /** Seven ModelRenderer parts as a bit mask in {@link #MODEL_PART_HEAD}-style order. */
+    private static int visibleBits(bbj model) {
+        int bits = 0;
+        if (model.e != null && model.e.j) {
+            bits |= MODEL_PART_HEAD;
+        }
+        if (model.f != null && model.f.j) {
+            bits |= MODEL_PART_HEADWEAR;
+        }
+        if (model.g != null && model.g.j) {
+            bits |= MODEL_PART_BODY;
+        }
+        if (model.h != null && model.h.j) {
+            bits |= MODEL_PART_RIGHT_ARM;
+        }
+        if (model.i != null && model.i.j) {
+            bits |= MODEL_PART_LEFT_ARM;
+        }
+        if (model.j != null && model.j.j) {
+            bits |= MODEL_PART_RIGHT_LEG;
+        }
+        if (model.k != null && model.k.j) {
+            bits |= MODEL_PART_LEFT_LEG;
+        }
+        return bits;
+    }
+
+    private static void setVisibleBits(bbj model, int bits) {
+        if (model.e != null) {
+            model.e.j = (bits & MODEL_PART_HEAD) != 0;
+        }
+        if (model.f != null) {
+            model.f.j = (bits & MODEL_PART_HEADWEAR) != 0;
+        }
+        if (model.g != null) {
+            model.g.j = (bits & MODEL_PART_BODY) != 0;
+        }
+        if (model.h != null) {
+            model.h.j = (bits & MODEL_PART_RIGHT_ARM) != 0;
+        }
+        if (model.i != null) {
+            model.i.j = (bits & MODEL_PART_LEFT_ARM) != 0;
+        }
+        if (model.j != null) {
+            model.j.j = (bits & MODEL_PART_RIGHT_LEG) != 0;
+        }
+        if (model.k != null) {
+            model.k.j = (bits & MODEL_PART_LEFT_LEG) != 0;
+        }
+    }
+
+    // ---- Stencil glow silhouette -----------------------------------------------------------
+
+    /** True when the current framebuffer has stencil bits (queried once, never throws). */
+    private static boolean stencilAvailable() {
+        if (!stencilChecked) {
+            stencilChecked = true;
+            try {
+                ensureBuffers();
+                intBuf.clear();
+                GL11.glGetInteger(GL11.GL_STENCIL_BITS, intBuf);
+                stencilAvailable = intBuf.get(0) > 0;
+            } catch (Throwable t) {
+                stencilAvailable = false;
+            }
+        }
+        return stencilAvailable;
+    }
+
+    /** True when the model hook ran recently enough that its stencil outline is live. */
+    private static boolean modelHookRecent() {
+        long last = lastModelHookNanos;
+        return last != 0L && System.nanoTime() - last < MODEL_HOOK_FRESH_NANOS;
+    }
+
+    /** Enables stencil writes: the entity model drawn after the head hook fills ref=1. */
+    private static void beginStencil() {
+        GL11.glEnable(GL11.GL_STENCIL_TEST);
+        GL11.glStencilMask(0xFF);
+        GL11.glClearStencil(0);
+        GL11.glClear(GL11.GL_STENCIL_BUFFER_BIT);
+        GL11.glStencilFunc(GL11.GL_ALWAYS, 1, 0xFF);
+        GL11.glStencilOp(GL11.GL_KEEP, GL11.GL_KEEP, GL11.GL_REPLACE);
+    }
+
+    /** Disables stencil test and clears the buffer for the next entity. */
+    private static void endStencil() {
+        try {
+            GL11.glStencilMask(0xFF);
+            GL11.glDisable(GL11.GL_STENCIL_TEST);
+            GL11.glClearStencil(0);
+            GL11.glClear(GL11.GL_STENCIL_BUFFER_BIT);
+            GL11.glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * The outline half of the stencil pass: re-renders the model scaled up with
+     * {@code GL_NOTEQUAL} against ref 1, so only the halo outside the silhouette lands.
+     * The re-render runs with {@link #modelOutlinePass} set, so the hook does not recurse.
+     */
+    private static void drawStencilOutline(Object model) {
+        if (!(model instanceof bbo) || !(outlineEntity instanceof pk)) {
+            endStencil();
+            return;
+        }
+        modelOutlinePass = true;
+        try {
+            GL11.glStencilFunc(GL11.GL_NOTEQUAL, 1, 0xFF);
+            GL11.glStencilOp(GL11.GL_KEEP, GL11.GL_KEEP, GL11.GL_KEEP);
+            GL11.glStencilMask(0x00);
+            GL11.glDisable(GL11.GL_TEXTURE_2D);
+            GL11.glDisable(GL11.GL_LIGHTING);
+            GL11.glEnable(GL11.GL_BLEND);
+            GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+            GL11.glColor4f(colorR(outlineColor), colorG(outlineColor), colorB(outlineColor),
+                    colorA(outlineColor) * 0.85f);
+            GL11.glPushMatrix();
+            try {
+                GL11.glScalef(1.045f, 1.045f, 1.045f);
+                ((bbo) model).a((pk) outlineEntity, outlineArgs[0], outlineArgs[1],
+                        outlineArgs[2], outlineArgs[3], outlineArgs[4], outlineArgs[5]);
+            } finally {
+                GL11.glPopMatrix();
+            }
+        } finally {
+            modelOutlinePass = false;
+            endStencil();
+        }
+    }
+
+    /**
+     * Stencil-less silhouette outline: re-renders the model scaled up in the glow colour
+     * before the real model draws. The real model then overdraws the interior, so only the
+     * halo around the silhouette survives. Depth writes stay off so the following real
+     * model is not depth-rejected by its own prepass.
+     */
+    private static void drawPrepassOutline(Object model, Object entity, float f0, float f1,
+            float f2, float f3, float f4, float f5) {
+        if (!(model instanceof bbo) || !(entity instanceof pk)) {
+            return;
+        }
+        modelOutlinePass = true;
+        GL11.glPushAttrib(GL11.GL_ALL_ATTRIB_BITS);
+        GL11.glMatrixMode(GL11.GL_MODELVIEW);
+        GL11.glPushMatrix();
+        try {
+            GL11.glDisable(GL11.GL_TEXTURE_2D);
+            GL11.glDisable(GL11.GL_LIGHTING);
+            GL11.glEnable(GL11.GL_BLEND);
+            GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+            GL11.glDepthMask(false);
+            int color = glowColorOrWhite(uuidOf((pk) entity));
+            GL11.glColor4f(colorR(color), colorG(color), colorB(color), colorA(color) * 0.85f);
+            GL11.glScalef(1.045f, 1.045f, 1.045f);
+            ((bbo) model).a((pk) entity, f0, f1, f2, f3, f4, f5);
+        } finally {
+            GL11.glMatrixMode(GL11.GL_MODELVIEW);
+            GL11.glPopMatrix();
+            GL11.glPopAttrib();
+            modelOutlinePass = false;
+        }
+    }
+
+    // ---- Rainbow sheep fleece --------------------------------------------------------------
+
+    /**
+     * Rotates a sheep's fleece colour while its UUID carries the rainbow-sheep override.
+     * 1.8.9 keeps the fleece colour in the entity data watcher (there is no dedicated
+     * field), so the tint goes through {@code EntitySheep#setFleeceColor}; the original
+     * colour is saved on the first tint and restored by
+     * {@link #restoreRainbowSheep(tv, String)} once the override clears. The setter only
+     * runs when the rotating index actually changes, so the data watcher is not marked
+     * dirty every frame.
+     */
+    private static void applyRainbowSheep(tv sheep, String uuid) {
+        if (sheep == null || uuid == null) {
+            return;
+        }
+        int slot = indexOfKey(sheepSavedUuid, sheepSavedCount, uuid);
+        if (slot < 0) {
+            if (sheepSavedCount >= MAX_OVERRIDE_ENTRIES) {
+                return;
+            }
+            slot = sheepSavedCount++;
+            sheepSavedUuid[slot] = uuid;
+            sheepSavedColor[slot] = sheep.cl();
+        }
+        zd[] colors = zd.values();
+        int hue = (int) Math.floorMod(System.currentTimeMillis() / 60L + (uuid.hashCode() & 0xFF),
+                (long) colors.length);
+        try {
+            if (sheep.cl() != colors[hue]) {
+                sheep.b(colors[hue]);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** Restores the fleece colour saved for this UUID and drops the save. */
+    private static void restoreRainbowSheep(tv sheep, String uuid) {
+        if (sheep == null || uuid == null) {
+            return;
+        }
+        int slot = indexOfKey(sheepSavedUuid, sheepSavedCount, uuid);
+        if (slot < 0) {
+            return;
+        }
+        Object saved = sheepSavedColor[slot];
+        int last = sheepSavedCount - 1;
+        sheepSavedUuid[slot] = sheepSavedUuid[last];
+        sheepSavedColor[slot] = sheepSavedColor[last];
+        sheepSavedUuid[last] = null;
+        sheepSavedColor[last] = null;
+        sheepSavedCount = last;
+        if (saved instanceof zd) {
+            try {
+                sheep.b((zd) saved);
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    // ---- Nametag override ------------------------------------------------------------------
+
+    /**
+     * Nametag override for the agent's nametag hook. Call at the head of
+     * {@code bjl#b(Lpr;DDD)V} (RendererLivingEntity.renderName) with {@code cancellable=true}
+     * and return its value: true cancels the vanilla nametag. When the UUID has replacement
+     * lines this draws them itself (same translate/billboard/scale as vanilla, line 0 on
+     * top); NONE/HIDDEN cancels without drawing; an unknown UUID returns false and vanilla
+     * keeps its line. The renderer overload matches the {@code this=true} callback shape.
+     * Never throws.
+     */
+    public static boolean renderNametagOverride(Object entity, double x, double y, double z) {
+        try {
+            return entity instanceof pr && drawNametagOverride((pr) entity, x, y, z);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** {@code this=true} shape: the renderer is unused, the entity drives the override. */
+    public static boolean renderNametagOverride(Object renderer, Object entity, double x,
+            double y, double z) {
+        return renderNametagOverride(entity, x, y, z);
+    }
+
+    private static boolean drawNametagOverride(pr entity, double x, double y, double z) {
+        String uuid = uuidOf(entity);
+        if (uuid == null) {
+            return false;
+        }
+        int visibility = getNametagVisibility(uuid);
+        String[] lines = getNametagLines(uuid);
+        boolean hide = visibility == NAMETAG_VISIBILITY_NONE
+                || visibility == NAMETAG_VISIBILITY_HIDDEN;
+        if (!hide && lines == null) {
+            return false;
+        }
+        if (hide || lines.length == 0) {
+            return true;
+        }
+        double range = entity.av() ? 32.0 : 64.0;
+        if (!(x * x + y * y + z * z < range * range)) {
+            return true;
+        }
+        ave mc = ave.A();
+        if (mc == null || mc.k == null) {
+            return true;
+        }
+        float yaw = activeRenderYaw(0.0f);
+        float pitch = activeRenderPitch(0.0f);
+        GL11.glPushAttrib(GL11.GL_ALL_ATTRIB_BITS);
+        ensureBuffers();
+        intBuf.clear();
+        GL11.glGetInteger(GL11.GL_MATRIX_MODE, intBuf);
+        int prevMode = intBuf.get(0);
+        GL11.glMatrixMode(GL11.GL_MODELVIEW);
+        GL11.glPushMatrix();
+        try {
+            float height = entity.K;
+            GL11.glTranslatef((float) x,
+                    (float) (y + height + 0.5 - (entity.av() ? height / 2.0 : 0.0)),
+                    (float) z);
+            applyBillboard(yaw, pitch);
+            float f = 0.02666667f;
+            GL11.glScalef(-f, -f, f);
+            GL11.glDisable(GL11.GL_LIGHTING);
+            GL11.glDepthMask(false);
+            GL11.glEnable(GL11.GL_BLEND);
+            GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+            GL11.glDisable(GL11.GL_TEXTURE_2D);
+            for (int i = 0; i < lines.length; i++) {
+                String line = lines[i];
+                if (line == null) {
+                    continue;
+                }
+                int w = mc.k.a(line);
+                float top = i * 10.0f;
+                GL11.glColor4f(0.0f, 0.0f, 0.0f, 0.25f);
+                GL11.glBegin(GL11.GL_QUADS);
+                GL11.glVertex2f(-w / 2.0f - 1.0f, top - 1.0f);
+                GL11.glVertex2f(-w / 2.0f - 1.0f, top + 8.0f);
+                GL11.glVertex2f(w / 2.0f + 1.0f, top + 8.0f);
+                GL11.glVertex2f(w / 2.0f + 1.0f, top - 1.0f);
+                GL11.glEnd();
+            }
+            GL11.glEnable(GL11.GL_TEXTURE_2D);
+            GL11.glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+            for (int i = 0; i < lines.length; i++) {
+                String line = lines[i];
+                if (line == null) {
+                    continue;
+                }
+                int w = mc.k.a(line);
+                mc.k.a(line, -w / 2.0f, i * 10.0f, 0xFFFFFFFF, true);
+            }
+        } finally {
+            GL11.glMatrixMode(GL11.GL_MODELVIEW);
+            GL11.glPopMatrix();
+            GL11.glMatrixMode(prevMode);
+            GL11.glPopAttrib();
+        }
+        return true;
     }
 
     private static float colorR(int argb) {
