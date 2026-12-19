@@ -23,6 +23,22 @@ can still be rejected at load.
 
 Do not "fix" verification with `-noverify`: deprecated in JDK 13, removed in JDK 27.
 
+## Version and redefinition limits
+
+- Class file versions: 52 (Java 8), 61 (17), 65 (21); 1.8.9 is 52. Type checking applies to
+  version 50+ and only version 50 may fall back to type inference - 52/61/65 get no second
+  chance. Preserve the version and `minor_version` (65535 marks a preview class).
+- Retransform may change method bodies, the constant pool and attributes only. It must not
+  add, remove or rename fields/methods, change signatures/modifiers/inheritance, or change
+  `NestHost`, `NestMembers`, `Record`, `PermittedSubclasses`. Violations are JVMTI errors
+  63-72; 79 is an unmodifiable class (primitive, array, hidden, implementation-defined).
+  Error 72 arrived with nestmates in JDK 11 - it does not exist in the Java 8 header.
+- Retransformation does not run `<clinit>` (static values survive), active frames keep the old
+  method version, breakpoints in the class are cleared, and HotSpot verifies the new bytes
+  before installing them (`JVMTI_ERROR_FAILS_VERIFICATION`, 62).
+- For a helper that must load on Java 8, keep Java 9+ types out of every class Java 8 loads:
+  the failure is `NoClassDefFoundError` at class load, not at the call site.
+
 ## Our pipeline
 
 | Path | Role |

@@ -43,9 +43,54 @@ Everything extracted or downloaded goes to `%TEMP%`, never the repo.
 
 ### Installed class tree (the truth for names)
 
-`%TEMP%\lunar-re` is the extracted installed `lunar.jar` (2.23.41, 19,499 classes). The Reversal
-tree below is older (2.22.35-2637): algorithms and constants transfer, exact names do not.
-When a name disagrees, the installed jar wins.
+`%TEMP%\lunar-re` is the extracted installed `lunar.jar`. The 2026-12-19 install is build
+`2.23.41-2651` (gitHash `76adddb`, from `lunarBuildData.txt`) with 19,465 classes; an earlier
+read of the same line had 19,499. Class counts move per Lunar release - quote the build stamp,
+never a remembered count. The Reversal tree below is older (2.22.35-2637): algorithms and
+constants transfer, exact names do not. When a name disagrees, the installed jar wins.
+
+### Full-corpus decompile (`research/123`)
+
+`%TEMP%\lunar-full-src` is the whole installed jar decompiled: 19,465 classes -> 12,238 `.java`
+files, 68,559,465 B (12,227 outer classes plus 11 inner classes Vineflower emitted standalone;
+7,238 inners were folded into their outer file). It is Lunar-derived and huge - never put it in
+the repo.
+
+The recipe, reproducible from the jar:
+
+- Extract the jar to `%TEMP%\lunar-re` (read-only install, fresh extract).
+- Vineflower `%TEMP%\lunar-tools\vineflower.jar` on JDK 21, `-dgs=1`, `-Xmx2g` per worker.
+- 39 batches of at most 500 classes in package-path order, 3 workers. Cut batches only between
+  outer-class groups: `Foo.class` and `Foo$1.class` must land together or two batches write
+  `Foo.java` and clobber each other.
+- Stage with hard links under a short root (`%TEMP%\lb\bNNN\c`). The longest entry path is 198
+  chars and MAX_PATH is 260, so a deep staging root breaks hard-link creation.
+- 14 classes carry method-level decompile failures (13 third-party `<clinit>`s and one Lunar
+  enum `$values`); each has a `javap -p -c` fallback under `%TEMP%\lunar-full-src\_javap\`.
+  `Win1251BulgarianModel` is the only whole-class failure.
+
+### Corpus naming (`srcmap`, `research/126`)
+
+Lunar regenerates obfuscation names every build, so no shipped mapping set shares a class key
+with the 2.23.41 corpus: the platform `.kin` payloads, the Lunar Mapping Project (MIT) and the
+Reversal 2.22.35 export all overlap 0 class paths. Only this repo's own name research
+(`research/lunar-map/*.md` plus the `%TEMP%\swarm\map-*` tables) is keyed to the current corpus.
+
+```powershell
+target\debug\ojbs-decomp.exe srcmap "$env:TEMP\lunar-full-src" `
+    "$env:TEMP\naming-run\current-generation.tsrg" `
+    --out "$env:TEMP\lunar-full-src-named" --report "$env:TEMP\naming-run\current-report.json"
+```
+
+- Merge policy: normalise the obf side to a full corpus path (exact, then unique suffix), strip
+  `main/java/` or `reference/java/` from the named side, keep a class only when every row agrees
+  on one target, and drop a target claimed by more than one obf class.
+- Result: 1,451 of 12,238 files renamed (591 direct class renames plus 860 siblings moved by
+  package propagation), 0 collisions, 0 ambiguous members, 30,530 identifier occurrences.
+  Named tree: `%TEMP%\lunar-full-src-named`.
+- Always dry-run a new mapping. The vanilla `.kin` renamed 0 classes but rewrote 15,923
+  identifier occurrences (`min -> field_178387_b`, ...) because the corpus has no Minecraft
+  classes. Zero class overlap is the signal to stop, not a reason to force it.
 
 ### Readable Lunar source tree
 
@@ -84,6 +129,7 @@ Pure Rust; parses class files without a JVM. Run it as
 | `verify <jar\|dir> claims.json [--json] [--limit N]` | check a claims ledger (class/method/field/string/constant/extends/implements); non-zero exit on FAIL |
 | `mappings <mappings.kin> [--format tsrg\|tiny\|tiny1\|srg]` | render a `.kin` mapping set |
 | `remap <jar\|dir> <mappings.kin> --out <path> [--format tsrg\|tiny\|srg]` | remap a jar or tree |
+| `srcmap <src-dir> <mappings> --out DIR [--report FILE] [--dry-run]` | apply class mappings to a decompiled source tree |
 | `export <jar> [--format ...]` | mappings implied by a jar |
 | `diff <a.jar\|dir> <b.jar\|dir> [--methods]` | jar/tree diff |
 | `decompile <class\|jar\|dir> --out DIR [--vineflower JAR] [--java PATH]` | drive Vineflower |
@@ -96,7 +142,9 @@ The numbered run `research/46` onward is the Lunar RE corpus. Read first: `60` (
 Recent per-surface reads: `95-98` (chat geometry, menu render bridge, menu input, fix list),
 `102` (staff ranks/badges), `108` (option widgets), `114` (cosmetic render categories),
 `115-117` (HUD visual diff, real-HUD spike, HUD defaults table), `118` (1.8.9 networking
-internals, including Lunar's REGISTER/Apollo flow).
+internals, including Lunar's REGISTER/Apollo flow), `122-129` (Rust port architecture, corpus
+manifest, launcher UI, menu visual diff, corpus naming, module behaviour inventory, UI
+reference gallery, HUD icon atlas).
 
 ## 1. Extract
 
@@ -160,6 +208,20 @@ Layer order per `RenderPlayer`: `COSMETICS`, `EMOTES`, `CAPES`, `COMPANIONS`, th
 HUD defaults are tabulated in `research/117` with a machine-readable twin at
 `research/data/lunar-hud-defaults.json` (112 elements, 1,213 option specs, three shipped
 profiles). Do not hand-copy HUD defaults from memory - read the table.
+
+### Module framework (`research/127`)
+
+- 176 Reversal module entries plus 10 installed-only ones (186 rows). **No module class carries
+  `@Mixin`** (0 of 176 bodies). A module rides Lunar event types published by the global mixin
+  layer and reaches vanilla through `bridge$*` calls on its Minecraft bridge. Most common:
+  `EventTick` 43, `EventRenderHudBase` 32, `EventSecond` 15, `EventClientTick` 12.
+- Implementation class per module: event hook 72, HUD-only 64, pure utility 27, mixin patch 23.
+- Catalog data: `research/data/lunar-reversal-modules.json` (176 modules / 1,484 options),
+  `research/data/lunar-modules-options.json` (102 / 1,553),
+  `research/data/lunar-hud-defaults.json`. Registry: `crates/ojbs-core/src/modules.rs`
+  (`REGISTRY`); helper element ids: `OjbsHelper.hudElementIds`.
+- 155 of the 176 Reversal ids appear as string literals in the 2.23.41 corpus, so the module
+  surface survives the version bump; the class bodies are obfuscated.
 
 ## 4. Decompile
 

@@ -42,6 +42,41 @@ hook is armed) and `can_access_local_variables`. A rejected capability logs
 `running degraded: ...` and lets the VM start; only a missing JVMTI environment aborts
 `Agent_OnLoad`.
 
+## JVM 8 / 17 / 21 matrix (`research/intel-future-jvm-internals.md`)
+
+The helper and agent must load on all three; the game lane is Java 8, the Lunar menu/HUD lane
+is Zulu 17.
+
+- **Version constants.** `JNI_OnLoad` must return `JNI_VERSION_1_8` (`0x00010008`) to run on 8,
+  17 and 21; `JNI_VERSION_10` succeeds on 17/21 but fails on 8 with `JNI_EVERSION` (-3). Ask
+  for `JVMTI_VERSION_1_0` in `GetEnv` - it is the portable request; a release-specific version
+  fails on an older VM.
+- **Class file versions** are 52 (Java 8), 61 (17), 65 (21). A helper class that mentions a
+  Java 9+ type (`VarHandle`, `Module`, `Lookup.defineClass`) in its descriptor or body fails at
+  class load with `NoClassDefFoundError`, not at the call site. Put 9+ code in a separate
+  class loaded only after a version check.
+- **Module walls** apply to named modules, not the game. Minecraft and our jars are on the
+  class path (unnamed module), and `Module.isOpen` is always true for an unnamed module.
+  `--add-opens` is for JDK internals (`java.base/java.lang`), not `net.minecraft.*`. Prefer
+  `Instrumentation.redefineModule` or JVMTI `AddModuleOpens` over launcher flags.
+- **`ClassFileLoadHook` output must be JVMTI-allocated** (`Allocate`); the VM frees it with
+  `Deallocate`. `crates/ojbs-agent/src/lib.rs` `set_transformed_class` is the owner - never
+  hand it Rust-owned memory.
+- **Retransform is body-only** (see `jvm-bytecode-verification`): no new fields or methods, no
+  signature/modifier/inheritance changes, no `NestHost`/`NestMembers`/`Record`/
+  `PermittedSubclasses` changes.
+- **CDS.** An agent that appends to the bootstrap path kills app-class sharing, and dumping
+  with a native JVMTI agent was unsupported before JDK 26. Train without the agent, run with
+  `-Xshare:auto` (never `-Xshare:on`), and log `-Xlog:cds`.
+- **JDK 24+ native access (JEP 472).** Loading the agent library or declaring native methods
+  may warn unless the launcher passes `--enable-native-access=ALL-UNNAMED`. JNI itself is not
+  deprecated.
+- **JDK 21 virtual threads.** `GetAllThreads` returns platform threads only, and many JVMTI
+  functions return `JVMTI_ERROR_UNSUPPORTED_OPERATION` for a virtual thread. Never assume a
+  callback thread is a platform thread.
+- **`Unsafe` is on a removal path** (JEP 471/498). Do not add memory-access `Unsafe`; on 9+ use
+  `MethodHandles.privateLookupIn` + `VarHandle`, on 8 keep reflection in one Java-8-only class.
+
 ## Breakpoints (`ClassPrepare`)
 
 `ClassPrepare` fires when a class is loaded and linked but before it is initialized. The

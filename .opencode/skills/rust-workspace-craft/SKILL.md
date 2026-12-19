@@ -104,6 +104,47 @@ helper sources, rebuild the classes in the same change or src/out drift silently
 - Re-read a shared file right before editing - line numbers drift while another worker edits
   (`research/115` notes exactly this about `OjbsHelper.java`).
 
+## Profiling and benchmarking (`research/intel-future-rust-profiling.md`)
+
+- `samply` is the zero-code Windows sampler: `samply record <cmd>` (1 kHz default,
+  on/off-CPU, opens in the Firefox Profiler UI). `perf` and `heaptrack` are Linux-only.
+- `divan` is the lightest bench harness: `[dev-dependencies] divan = "0.1"`,
+  `[[bench]] name = "..." harness = false`, `fn main() { divan::main(); }`. Use `criterion`
+  when a delta needs statistics.
+- Tracy for named zones behind a feature (`profiling::scope!` via the `profiling` facade);
+  puffin for frame-level HUD scopes (50-200 ns enabled, ~1 ns disabled).
+- Release is `strip = true`; profilers need symbols. Add a separate
+  `[profile.profiling] inherits = "release", debug = 1, strip = "none"` - do not change release.
+- `cargo install flamegraph`, not `cargo-flamegraph`: the latter name is a 0.0.1 placeholder.
+- Offline: profiling crates are not in the local cache. Add the dev-dependency, run one online
+  `cargo fetch`, commit `Cargo.lock`, then `--offline` works.
+- Measure with medians and ranges - this machine swings up to 3x run to run.
+  `tools/native-bench` already does warmups plus a median of 9.
+- JNI crossing is 24-32 ns per empty native call. Batch per section/frame, pass direct
+  `ByteBuffer`s or critical arrays, return primitives, and never unwind across JNI. Measured
+  native wins: transform 3.70x, mesh 1.25x, hash 1.20x; light (0.72x) and deflate (0.82x) lose -
+  keep those in Java.
+- Keep hot data SoA, and keep the scalar path as the test oracle before vectorizing.
+
+## Port architecture and dependency decisions
+
+`docs/PORT-STRATEGY.md` is the authority: Track A (1:1 on 1.8.9 through the JVM/agent
+boundary) is the product path; Track B (native Rust game client) is R&D only, because a wgpu
+renderer cannot reproduce Lunar's Java/OpenGL 2.1 + OptiFine pixels and loses the Java mod
+ecosystem. `research/122-rust-port-architecture.md` has the crate ownership table.
+
+Decided in the 2026-12-19 intel pass (`research/intel-future-rust-game-client.md`):
+
+- Adopt `tracing` + `tracing-subscriber` for diagnostics now (MIT, MSRV 1.71).
+- For OGG Vorbis playback use `cpal` + `lewton` (or `kira` if a mixer is needed). `rodio 0.23`
+  is mid-rewrite and pulls Symphonia (MPL-2.0) by default.
+- Do not adopt `bevy_asset`; the asset pipeline is `ojbs-render`'s.
+- Netcode crates (`laminar`, `naia`, `renet`, `bevy_replicon`) do not speak protocol 47;
+  `ojbs-proto` owns the TCP framing/compression/crypto. `laminar` is abandoned since 2021.
+- `wgpu 31 + winit 0.30 + glam + bytemuck + hecs 0.11` is a Track B prototype stack only.
+- Protocol crates (`azalea-protocol`, `valence_protocol`, `craftflow-protocol`,
+  `pumpkin-protocol`) are reference only - none ships 1.8.9.
+
 ## Done
 
 The touched crate builds and its tests pass with the repo's own command; changed files are

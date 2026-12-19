@@ -29,6 +29,19 @@ file per family under `crates/ojbs-core/src/apollo/`. The agent keeps bounded ty
 for most of them and a one-line last-event summary for every family, so a message is never
 dropped just because it has no typed view.
 
+## Schema freshness (`research/auto-intel-20261219-1922-apollo-protocol-schemas.md`)
+
+- The public BSR module `buf.build/lunarclient/apollo` `main` archive is 29,634 bytes / 60
+  `.proto` files, and all 60 SHA-256 match `research/apollo/protos`. `apollo-protos` Maven is
+  still 0.2.10.
+- Schema shape: 38 families, 215 messages, 22 enums, 12 oneofs, 0 services/RPCs - Apollo is
+  plugin-channel messages only.
+- Seven families have no docs page (`button`, `common`, `configurable`, `evnt`, `hud`,
+  `pingmarker`, `player`); the proto is their only public contract.
+- `ApolloAnyMessage` has a top-level arm for all 38 families plus `Unsupported`. The remaining
+  work is behaviour (JSON decoders/encode, sticky format, REGISTER intersection, handshake
+  reset, the 32,767 cap, roundtrip replies, enrichment emission), not schema discovery.
+
 ## Official ecosystem (from `research/105`)
 
 - `LunarClient/Apollo` is MIT, release **v1.3.0** (2026-10-14), 1,328 tree entries, 5 platform

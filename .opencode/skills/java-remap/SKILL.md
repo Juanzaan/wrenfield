@@ -53,6 +53,22 @@ cargo run -p ojbs-decomp -- export "$env:TEMP\lunar.jar" --format tiny --out "$e
 
 Fallbacks below only when a mapping format or a hierarchy quirk our tool does not cover.
 
+### Route 0b - `srcmap` on a decompiled source tree
+
+When the input is source, not a jar, `srcmap` rewrites class/package paths and identifiers:
+
+```powershell
+cargo run -p ojbs-decomp -- srcmap "$env:TEMP\lunar-full-src" `
+    "$env:TEMP\naming-run\current-generation.tsrg" `
+    --out "$env:TEMP\lunar-full-src-named" --report "$env:TEMP\naming-run\current-report.json"
+```
+
+Always `--dry-run` a new mapping first and read the report. Lunar regenerates names every
+build, so mapping sets from another build share **0** class keys with the current corpus - a
+vanilla `.kin` on the 2.23.41 tree renamed 0 classes but rewrote 15,923 identifier occurrences.
+Zero class overlap is the signal to stop, not to force. Merge policy: keep a class only when
+all rows agree, and drop a target claimed by more than one obf class (`research/126`).
+
 ## Route A - SpecialSource (SRG/TSRG)
 
 ```powershell

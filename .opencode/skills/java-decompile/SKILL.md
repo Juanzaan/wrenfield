@@ -29,6 +29,19 @@ Whole-jar decompiles produce hundreds of MB of noise. Work in batches:
 4. Decompile that dir.
 5. Read the `.java`, cross-check numeric constants with `javap -c`.
 
+### Whole-jar runs (the Lunar corpus, `research/123`)
+
+- Vineflower on JDK 21, `-dgs=1`, `-Xmx2g` per worker; 39 batches of at most 500 classes in
+  package-path order, 3 workers.
+- Cut batches only between outer-class groups: Vineflower folds `Foo$1.class` into `Foo.java`,
+  so splitting them makes two workers clobber one file.
+- Stage with hard links under a short root (`%TEMP%\lb\bNNN\c`). The longest entry path was 198
+  chars; a deeper staging root crosses MAX_PATH 260 and hard-link creation fails.
+- Output `%TEMP%\lunar-full-src`: 12,238 `.java` from 19,465 classes. 14 classes had
+  method-level failures with `javap -p -c` fallbacks in `_javap\`; only one failed whole.
+- Read `%TEMP%\lb\bNNN\{out,err}.log` when a class is missing - a silent partial batch is the
+  usual cause.
+
 ## Local tools
 
 - Vineflower is already downloaded: `%TEMP%\lunar-tools\vineflower.jar` (1.11.1 is what the

@@ -84,6 +84,11 @@ A number is a claim too: counts in READMEs and dossiers drift. Quote the command
 that produced a count, or re-run it (`GET /v2/...`, `jar tf | Measure`,
 `cargo test ... | Select-String 'test result:'`).
 
+Two documents giving different counts may both be right about different builds. Lunar's
+`lunar.jar` was 19,499 classes on one read and 19,465 on another; both are 2.23.41-era reads of
+different files. Before calling one wrong, check the build stamp (`lunarBuildData.txt`), file
+size or hash, and cite which artifact the number describes.
+
 ## 5. Record negative findings
 
 A search that finds nothing is a result, not an absence. Record it:

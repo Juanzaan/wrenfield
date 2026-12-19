@@ -110,6 +110,44 @@ class is invisible to vanilla classes and the first callback dies with
 `NoClassDefFoundError`. See `crates/ojbs-agent/src/render.rs`
 (`ensure_callback_classes*`) and `research/74-lunar-patch-rules.md`.
 
+## GL parity contract (`research/intel-future-gl-rendering.md`)
+
+1.8.9 is a compatibility-profile, fixed-function renderer: LWJGL 2.9.4, no GL version
+request, no multisampling, no sRGB, depth 24, no stencil. `glBegin`, display lists,
+`GL_QUADS`, matrix stacks and alpha test all remain legal. A helper loaded into the process
+must request a **compatibility** profile and probe capabilities, not assume 2.1.
+
+| Surface | Exact fact |
+|---|---|
+| Main FBO | colour `GL_RGBA8`, min/mag `GL_NEAREST`, wrap `GL_CLAMP`, depth renderbuffer `GL_DEPTH_COMPONENT24`, no stencil. Present is a textured quad, not `glBlitFramebuffer`, and alpha is not written to the window |
+| Overlay ortho | `ortho(0, scaledW, scaledH, 0, 1000, 3000)` then modelview `translate(0,0,-2000)`; clear depth only before a screen |
+| Alpha test | on, `GL_GREATER`; ref 0.5 world, 0.1 HUD/screens. A fragment killed by alpha test never writes depth |
+| Blend tuples | translucent `(770,771,1,0)`, additive `(770,1,1,0)`, outline `(770,771,0,1)`, damaged-block `(774,768,1,0)`; equation stays `GL_FUNC_ADD` |
+| Texture upload | `GL_RGBA`/`GL_BGRA`/`GL_UNSIGNED_INT_8_8_8_8_REV`. Mips are generated **in software**: components to linear with `pow(c/255,2.2)`, average, back with `pow(avg,0.4545...)`; alpha averaged over non-zero texels but divided by 4, and alpha < 96 forced to 0 above level 0 |
+| Atlas UVs | every sprite inset by `0.01 / atlasWidth` and `0.01 / atlasHeight` |
+| Font | 8x8 cells. Advance from the rightmost non-transparent column, truncated to int. Shadow at +1,+1 with `(color & 16579836) >> 2 \| color & -16777216`. `FONT_HEIGHT = 9`; NEAREST + REPEAT |
+| Chunk VBO | stride 28: position 3f@0, colour 4ub@12, uv 2f@16, lightmap 2s@24; `GL_QUADS` (7); no VAO, no index buffer |
+
+Parity rules:
+
+- Keep the integer GUI scale (`ScaledResolution` increments while `w/(s+1) >= 320 && h/(s+1) >= 240`).
+  Fractional scale or non-integer text positions resample every glyph edge.
+- In the parity path: no sRGB framebuffer, no MSAA, no hardware mipmaps, no anisotropic
+  filtering, no linear filtering on the 8x8 font or block atlas. Those are deliberate visual
+  changes, opt-in only.
+- Keep quads as quads - the diagonal split when converting to triangles is
+  implementation-defined.
+- Preserve draw order inside each blend layer; translucent draws stay back-to-front.
+- Build camera/chunk offsets in double and cast once per vertex; pre-casting the offset changes
+  far-away vertices.
+- Own GL state explicitly: snapshot/restore the full tuple around injected draws, never mix
+  `glPushAttrib` with `GlStateManager`'s cache, unbind before deleting, restore FBO and
+  viewport, bind VAO 0 after a batch.
+- `GL_UNPACK_ALIGNMENT` must be 1 for single-channel glyph uploads.
+- Keep `crates/ojbs-render/src/font.rs` constants (`FONT_HEIGHT`, `ASCII_WIDTHS`,
+  `SHADOW_OFFSET`) as the single metrics source. `ojbs-render`'s half-texel atlas inset is for
+  bilinear cosmetic sampling, never for 1.8.9 nearest HUD sampling.
+
 ## Hot render sites
 
 `research/77-minecraft-hot-render-sites.md` ranks the 1.8.9 render/tick methods by expected

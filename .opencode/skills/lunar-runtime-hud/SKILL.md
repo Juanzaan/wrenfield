@@ -17,6 +17,34 @@ Code: `java/ojbs-helper/src/ojbs/ingame/Boot.java`, section
 `lunarKeystrokesGuard`). Built by `java\ojbs-helper\build.ps1`
 (`javac --release 8`, every class asserted major 52).
 
+## The 1:1 plan (`docs/HUD-1TO1-PLAN.md`)
+
+1. **Get the real HUD running** (this path): drive Lunar's own renderer offscreen with the
+   menu bridge (`research/116`), integrate it in-game on Java 17 through Boot's
+   parent-delegating loader, keep our HUD as the Java 8 fallback, and port the exact source in
+   parallel.
+2. **Verify every function**: every element visible, every option changing the right thing,
+   every format/rounding/colour and every condition (in-world, screen open, dimension,
+   server). Evidence per element is a Lunar-vs-ours screenshot crop or a claims-ledger
+   constant check - never "looks close".
+3. **Port verified classes to Rust** (`ojbs-render`/`ojbs-hud`/`ojbs-core`) with tests pinning
+   the constants and formats. Keep the Java path until the Rust port passes the same fixtures
+   and the live test passes with Rust in charge. Unrecoverable values stay FILL/INERT.
+
+Ours-only elements default OFF; the out-of-box HUD is exactly Lunar's.
+
+## Where our HUD stands (`research/82`, `84`)
+
+The helper carries 23 HUD elements plus a separate chat overlay; 19 map to a Lunar element and
+4 are ours (`watermark`, `staff_list`, `xp_bar`, `food_bar`). None is FULL - every existing
+path is PARTIAL (options, render math or editor behaviour diverge), and the Rust HUD draws the
+same 23 ids with reduced content. Treat the real Lunar HUD as the oracle, never our port.
+
+HUD textures (`research/129`): elements draw from ~40 named textures; `lunar:icons/icons.png`
+is the only true atlas and its UV space is 256x256 logical even though the file is 512x512.
+The helper already ships vanilla's `icons.png` byte-identical, so real bossbar, attack,
+armour and food sprites need no new asset.
+
 ## Enable and toggle
 
 - `-Dojbs.lunarHud=on|off` wins (`on`/`true`/`1`/`yes`, `off`/`false`/`0`/`no`).

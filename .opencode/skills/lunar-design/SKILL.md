@@ -11,7 +11,7 @@ distillation with evidence tags is `research/112-lunar-design-language.md`; this
 the working rule set. Load 112 for the measured details, never re-derive them.
 
 Backing dossiers: `research/112` (primary), plus `13`, `52`, `56`, `65`, `78`, `87`, `90`,
-`95`, `97`, `108`, `115`, `116`, `117`. HUD numeric defaults live in `research/117` and
+`95`, `97`, `108`, `115`, `116`, `117`, `124`, `125`, `128`, `129`. HUD numeric defaults live in `research/117` and
 `research/data/lunar-hud-defaults.json` - load them, never re-derive them by eye.
 
 The real Lunar HUD can now render in-game on Java 17 (`lunar-runtime-hud`,
@@ -63,6 +63,37 @@ warning `#FFBD2E`, Lunar+ purple `#C345FF`.
 Alpha ladder: `0x20` hairline / idle, `0x33-0x40` hover / backing / border, `0x50-0x60`
 panel / active chip, `0x80` accent fills, `0x9F-0xB4` HUD border / tooltip / outline, `0xFF`
 text and semantics. A state change moves one rung, never two.
+
+### Measured from a real Lunar capture (`research/125`)
+
+At 1920x1009 the menu panel is 988x581 px at (476,235) = 494x290 design units at 2 px/unit
+(our reference is 492x303); header 63 px = 31.5 GU; rail 210 px = 105 GU; profile row 28 px
+with 32 px pitch; card 227x240 px = 113.5x120 GU; gap 17 px = 8.5 GU; chip height 28 px = 14 GU.
+`#4F94FC` matches our `ACCENT` exactly. Corrections to adopt:
+
+- Panel border is a 1 px light hairline (~#8F9595 over the world), the fill is glassier than
+  ours, the header is ~#333538, and Lunar does not dim the backdrop.
+- Tabs are 1 px outlined rounded boxes (~154x22 px = 77x11 GU, radius ~4), transparent fill,
+  uppercase tracked ~13 px - no solid pill, no underline. Lunar's root is 3 tabs
+  (MODS / SETTINGS / WAYPOINTS); extra pages belong behind the rail, never truncated.
+- Chips are one row of five: ALL `#4F94FC`, NEW `#476A22`, HUD `#445A7D`, SERVER `#4F678D`,
+  MECHANIC `#4B648B`, uppercase tracked. Search is right-aligned in the same row.
+- Card anatomy: icon area ~120 px with a white ~44 px glyph (no plate), centred name ~20 px,
+  OPTIONS strip 36 px always visible with a gear right of a divider, status bar 40 px full
+  width with bottom radius only, `ENABLED` `#30A86A` / `DISABLED` `#B53455`, uppercase.
+- Rail profile rows are full-bleed bands with hairline separators and a neutral selected fill
+  `#4F5154`, not rounded blue pills.
+- The menu font is a geometric sans (Inter-like), not the Minecraft bitmap font.
+
+### Launcher tokens (`research/124`)
+
+Lunar's launcher (Electron 44.10.1, React 19, Panda CSS) is the source of truth for the
+launcher: `midnight.1 #0C0D12` (40 px topbar) and `space.10 #797B87` extend the ramp above;
+radii `3/5/10/16/20`, type sizes `4/8/10/12/14/16/20/24/40`,
+fonts DM Sans (modern), Panton (secondary), Roboto Mono (mono), Minecraft. Brand: background
+`linear-gradient(250deg,#202128,#07090d)`, blue `#3b96be` (hover `#42a8d3`), green `#3bbe54`,
+red `#db4040`, purple `#b83de6`, orange `#e6913d`; status online/away/DND/invisible
+`#07d35c / #f9b623 / #ff4d4f / #07d35c`. Card grids are 1/2/3 columns at 1024/1536 px.
 
 ## 2. Typography
 
@@ -262,6 +293,41 @@ RADIO ship on. The owner's real profile turns backgrounds off for almost everyth
 shipped look is sparse and mostly chromeless, not 23 stacked panels.
 `HudElementBase.method4()` saves `x*2`/`y*2` but `load()` reads raw values; store Lunar's raw
 offsets and never convert to inward-positive.
+
+### HUD texture sources (`research/129`)
+
+`lunar:icons/icons.png` is 512x512 bytes but **256x256 logical UV space** (an exact 2x nearest
+upscale; the draw helper hard-codes 256). Rect values below are logical pixels:
+
+- BOSSBAR bar background `(0,74,182,5)`, progress `(0,79,183,5)` - the only HUD consumer of
+  this atlas; default tint `0xFFF249F2` (`-898574`).
+- `lunar:icons/compass.png` 256x256: four 65x12 strips at v=0/12/24/36 (tape, tape, colour
+  overlay, colour overlay); `u = yaw*256/360`, split at 128.
+- `lunar:icons/compass-modern.png` 1186x122: 23 px strips at v=0/23/46/69/92/116.
+- `lunar:misc/potions_inventory_legacy.png` 256x256: effect row background `(141,166,24,24)`,
+  ambient `(165,166,24,24)`; effect icon from vanilla `inventory.png` at
+  `(idx%8*18, 198 + idx/8*18, 18, 18)`.
+- Sprint/sneak sheets `sprinting.png`/`sneaking.png` are 144x144 drawn whole into 24x24.
+
+The helper already ships the real vanilla `icons.png` at
+`java/ojbs-helper/assets/lunar-gui/hud/vanilla/icons.png` (SHA-256 identical to 1.8.9), so
+bossbar, attack indicator, armour and food can switch to real textures without a new asset.
+`saturation_outline*` has no file in the jar (runtime-generated) and `hud-layout-20x20.png`
+has no located consumer - treat both as INERT.
+
+## Reference images and measurement (`research/128`)
+
+Trust ranking for visual comparison: official (lunarclient.com and its CDN) > recent community
+> old community. Reference images are scratch only (`%TEMP%\swarm\lunar-ui-ref\`), never repo
+assets; the local asset trees are the byte-for-byte extracts.
+
+- Magic bytes first. Lunar's CDN honours `Accept: image/avif` and silently returns AVIF for
+  `.png` URLs (`ftypavif`); re-request without that header.
+- `System.Drawing` reads PNG/JPEG/BMP/GIF only - WebP throws. Parse WebP dimensions from the
+  container header (VP8X canvas, `VP8 ` start code, `VP8L` bitfield) and cast to `[int]` before
+  `-shl`: PowerShell 5.1 truncates a shifted `[byte]` back to byte width.
+- The Fandom wiki CDN needs `Referer: https://lunarclient.fandom.com/` and returns WebP.
+- YouTube thumbnails are pointers to a video, not pixel references (overlay text, 480x360).
 
 ## 10. Do / Don't
 
