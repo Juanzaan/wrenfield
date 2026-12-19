@@ -376,6 +376,8 @@ public final class OjbsHelper {
     private static int hudElementContentWidth;
     private static int hudElementContentHeight;
     private static boolean hudElementVisible;
+    /** Element whose body is drawing right now; -1 outside an element. Render thread only. */
+    private static int hudCurrentElement = -1;
 
     // Drawn rects in display pixels, one row per element, for the occlusion pass.
     private static final float[] hudRectX = new float[HUD_ELEMENT_COUNT];
@@ -540,9 +542,9 @@ public final class OjbsHelper {
     private static final boolean[] hudThicknessOverride = new boolean[HUD_ELEMENT_COUNT];
     /** Per-element border thickness; defaults to {@link #HUD_BORDER_THICKNESS}. */
     private static final float[] hudBorderThickness = new float[HUD_ELEMENT_COUNT];
-    /** True for OPT_* slots filled from a pushed option (they may be updated again). */
-    private static final boolean[] hudOptionFromWire =
-            new boolean[HUD_ELEMENT_COUNT * HUD_OPTION_SLOTS];
+    /** OPT_* slot provenance: 0 built-in default, 1 setter override, 2 pushed option. */
+    private static final byte[] hudOptionSource =
+            new byte[HUD_ELEMENT_COUNT * HUD_OPTION_SLOTS];
 
     /** Normalized mod ids that do not contain their element's name, pairs. */
     private static final String[] HUD_MOD_ALIASES = {
@@ -1076,6 +1078,13 @@ public final class OjbsHelper {
      * </ul>
      */
     public static final int OPTION_SPEC_FIELDS = 7;
+    /**
+     * The 9-field wire form ({@code type|key|display|value|min|max|step|enumValues|flags},
+     * see {@code crates/ojbs-core/src/options/wire.rs}) is also accepted: it is decoded,
+     * its value is applied to the matching HUD element, and it is folded onto the 7-field
+     * row above for the screen.
+     */
+    public static final int OPTION_SPEC_WIRE_FIELDS = 9;
 
     private static final Object MENU_LOCK = new Object();
     private static volatile String[] modTable = defaultModTable();
@@ -1101,11 +1110,13 @@ public final class OjbsHelper {
     public static void setModTable(String[] rows) {
         String[] clean = new String[MAX_MODS];
         int n = 0;
+        boolean pushed = false;
         if (rows != null) {
             for (int i = 0; i < rows.length && n < MAX_MODS; i++) {
                 String row = sanitizeModRow(rows[i]);
                 if (row != null) {
                     clean[n++] = row;
+                    pushed = true;
                 }
             }
         }
@@ -1120,6 +1131,43 @@ public final class OjbsHelper {
         synchronized (MENU_LOCK) {
             modTable = snapshot;
             modTableRevision++;
+        }
+        if (pushed) {
+            // Only a caller-pushed table drives element visibility; restoring the
+            // built-in default table is a menu reset, not a HUD change.
+            hudApplyModTable(snapshot);
+        }
+    }
+
+    /**
+     * Mirrors each pushed mod row onto its HUD element: the row's enabled flag becomes the
+     * element's visibility unless {@link #setHudElementEnabled(String, boolean)} was called.
+     * Ids match exactly, then by alphanumeric form ("armorstatus" covers "armor-status"),
+     * then through {@link #HUD_MOD_ALIASES}. Bounded by {@link #MAX_MODS} rows.
+     */
+    private static void hudApplyModTable(String[] rows) {
+        if (rows == null) {
+            return;
+        }
+        boolean changed = false;
+        for (int r = 0; r < rows.length && r < MAX_MODS; r++) {
+            String row = rows[r];
+            if (row == null) {
+                continue;
+            }
+            String[] fields = row.split("\\|", -1);
+            int i = hudIndexOfMod(fields.length > 0 ? fields[0] : null);
+            if (i < 0 || hudEnabledOverride[i]) {
+                continue;
+            }
+            boolean on = fields.length > 2 && "true".equalsIgnoreCase(fields[2].trim());
+            if (hudElementEnabled[i] != on) {
+                hudElementEnabled[i] = on;
+                changed = true;
+            }
+        }
+        if (changed) {
+            hudMarkDirty();
         }
     }
 
@@ -1147,7 +1195,7 @@ public final class OjbsHelper {
             String[] tmp = new String[Math.min(specs.length, MAX_OPTION_SPECS)];
             int n = 0;
             for (int i = 0; i < specs.length && n < tmp.length; i++) {
-                String spec = sanitizeOptionSpec(specs[i]);
+                String spec = sanitizeOptionSpec(id, specs[i]);
                 if (spec != null) {
                     tmp[n++] = spec;
                 }
@@ -1167,6 +1215,9 @@ public final class OjbsHelper {
             optionSpecs[slot] = clean;
             optionRevision++;
         }
+        // A pushed spec can change scale, colours, visibility or offsets, all of which the
+        // HUD reads straight from the element arrays.
+        hudMarkDirty();
     }
 
     /** Copy of one mod's option specs; falls back to the 4 generic defaults. Never null. */
@@ -1373,10 +1424,33 @@ public final class OjbsHelper {
         return id + "|" + name + "|" + enabled + "|" + category + "|" + count + "|" + keybind;
     }
 
-    private static String sanitizeOptionSpec(String spec) {
-        if (spec == null) {
+    /**
+     * One pushed option row. The 9-field wire form is decoded and fed to the element store
+     * first (see {@link #sanitizeWireOptionSpec}); the 7-field legacy form keeps its old
+     * path. Both return the compact row {@code OjbsScreen} parses:
+     * {@code key|type|value|default|min|max|label}.
+     */
+    private static String sanitizeOptionSpec(String modId, String spec) {
+        if (spec == null || spec.length() > HUD_WIRE_MAX_LINE) {
             return null;
         }
+        String[] wire = splitWireFields(spec, '|');
+        if (wire != null && wire.length == 9) {
+            return sanitizeWireOptionSpec(modId, wire);
+        }
+        // Legacy rows are exactly 7 fields and use no escaping; count the plain way so a
+        // literal backslash in a legacy value is not mistaken for a wire escape. Anything
+        // else (a broken wire line, a short row) is dropped, never reinterpreted.
+        int fields = 1;
+        for (int i = 0; i < spec.length(); i++) {
+            if (spec.charAt(i) == '|') {
+                fields++;
+            }
+        }
+        return fields == 7 ? sanitizeLegacyOptionSpec(spec) : null;
+    }
+
+    private static String sanitizeLegacyOptionSpec(String spec) {
         String[] f = spec.split("\\|", -1);
         String key = sanitizeId(f.length > 0 ? f[0] : null);
         if (key == null) {
@@ -1433,6 +1507,688 @@ public final class OjbsHelper {
             label = key;
         }
         return key + "|" + type + "|" + value + "|" + def + "|" + min + "|" + max + "|" + label;
+    }
+
+    // ---- 9-field wire option form -------------------------------------------------------
+    // Mirrors crates/ojbs-core/src/options/wire.rs: split on unescaped separators, unescape
+    // every field, validate the type/value/min/max/step columns, read the reserved flags,
+    // then hand the result to the per-element store. Everything is bounded by the line
+    // length and caps; a bad line is dropped, never guessed at.
+
+    /**
+     * Splits on unescaped separators, mirroring wire.rs {@code split_raw}: a backslash
+     * protects the next character and a trailing backslash is an error. Returns null when
+     * the text is malformed or has more than 64 fields (no valid option row does).
+     */
+    private static String[] splitWireFields(String text, char separator) {
+        if (text == null) {
+            return null;
+        }
+        int length = text.length();
+        int count = 1;
+        for (int at = 0; at < length; at++) {
+            char c = text.charAt(at);
+            if (c == '\\') {
+                if (at + 1 >= length) {
+                    return null;
+                }
+                at++;
+            } else if (c == separator) {
+                count++;
+                if (count > 64) {
+                    return null;
+                }
+            }
+        }
+        String[] parts = new String[count];
+        int index = 0;
+        int start = 0;
+        for (int at = 0; at < length; at++) {
+            char c = text.charAt(at);
+            if (c == '\\') {
+                at++;
+            } else if (c == separator) {
+                parts[index++] = text.substring(start, at);
+                start = at + 1;
+            }
+        }
+        parts[index] = text.substring(start);
+        return parts;
+    }
+
+    /** Unescapes one field ({@code \\ \| \n \r \, \; \=}); null on an unknown escape. */
+    private static String unescapeWireField(String text) {
+        if (text == null) {
+            return null;
+        }
+        if (text.indexOf('\\') < 0) {
+            return text;
+        }
+        StringBuilder out = new StringBuilder(text.length());
+        int length = text.length();
+        for (int at = 0; at < length; at++) {
+            char c = text.charAt(at);
+            if (c != '\\') {
+                out.append(c);
+                continue;
+            }
+            if (at + 1 >= length) {
+                return null;
+            }
+            char next = text.charAt(++at);
+            switch (next) {
+                case '\\': out.append('\\'); break;
+                case '|': out.append('|'); break;
+                case 'n': out.append('\n'); break;
+                case 'r': out.append('\r'); break;
+                case ',': out.append(','); break;
+                case ';': out.append(';'); break;
+                case '=': out.append('='); break;
+                default: return null;
+            }
+        }
+        return out.toString();
+    }
+
+    /** Empty text is "unset" (null); otherwise a finite double, or null when invalid. */
+    private static Double wireNumber(String text) {
+        if (text == null || text.isEmpty()) {
+            return null;
+        }
+        try {
+            double value = Double.parseDouble(text.trim());
+            if (Double.isNaN(value) || Double.isInfinite(value)) {
+                return null;
+            }
+            return Double.valueOf(value);
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
+    }
+
+    /** True for the 28 type tokens of wire version 1. */
+    private static boolean isWireType(String token) {
+        return "double".equals(token) || "float".equals(token) || "long".equals(token)
+                || "int".equals(token) || "short".equals(token) || "byte".equals(token)
+                || "toggle".equals(token) || "color".equals(token) || "enum".equals(token)
+                || "triState".equals(token) || "text".equals(token) || "sound".equals(token)
+                || "button".equals(token) || "label".equals(token) || "unit".equals(token)
+                || "keybind".equals(token) || "modifierKeybind".equals(token)
+                || "dynamicDropdown".equals(token) || "autoTextHotkey".equals(token)
+                || "multiNumber".equals(token) || "list".equals(token) || "set".equals(token)
+                || "map".equals(token) || "multiSelect".equals(token)
+                || "itemSelect".equals(token) || "dropdown".equals(token)
+                || "namedDropdown".equals(token) || "simple".equals(token);
+    }
+
+    /** Type-aware check of the value column; a line that fails is dropped, per wire.rs. */
+    private static boolean isWireValue(String type, String value) {
+        if (type == null || value == null) {
+            return false;
+        }
+        if ("toggle".equals(type)) {
+            return isBoolText(value);
+        }
+        if ("double".equals(type) || "float".equals(type) || "long".equals(type)
+                || "int".equals(type) || "short".equals(type) || "byte".equals(type)) {
+            return wireNumber(value) != null;
+        }
+        if ("color".equals(type)) {
+            return isColorText(value);
+        }
+        return true;
+    }
+
+    private static boolean isBoolText(String text) {
+        if (text == null) {
+            return false;
+        }
+        String v = text.trim();
+        return "true".equalsIgnoreCase(v) || "false".equalsIgnoreCase(v)
+                || "1".equals(v) || "0".equals(v)
+                || "yes".equalsIgnoreCase(v) || "no".equalsIgnoreCase(v)
+                || "on".equalsIgnoreCase(v) || "off".equalsIgnoreCase(v);
+    }
+
+    private static boolean isColorText(String text) {
+        if (text == null) {
+            return false;
+        }
+        String v = text.trim();
+        if (v.isEmpty()) {
+            return false;
+        }
+        boolean hash = v.startsWith("#");
+        if (hash || v.startsWith("0x") || v.startsWith("0X")) {
+            String digits = v.substring(hash ? 1 : 2);
+            if (digits.isEmpty() || digits.length() > 8) {
+                return false;
+            }
+            for (int i = 0; i < digits.length(); i++) {
+                if (Character.digit(digits.charAt(i), 16) < 0) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        try {
+            Long.parseLong(v);
+            return true;
+        } catch (NumberFormatException ignored) {
+            return false;
+        }
+    }
+
+    /**
+     * Decodes one 9-field line: validates escapes, type, value and numeric columns, reads
+     * the reserved colour flags, applies the option to its element and returns the row
+     * OjbsScreen parses.
+     */
+    private static String sanitizeWireOptionSpec(String modId, String[] raw) {
+        if (raw == null || raw.length != 9) {
+            return null;
+        }
+        String typeToken = unescapeWireField(raw[0]);
+        String keyText = unescapeWireField(raw[1]);
+        String displayText = unescapeWireField(raw[2]);
+        String valueText = unescapeWireField(raw[3]);
+        String minText = unescapeWireField(raw[4]);
+        String maxText = unescapeWireField(raw[5]);
+        String stepText = unescapeWireField(raw[6]);
+        String enumText = unescapeWireField(raw[7]);
+        String flagsText = unescapeWireField(raw[8]);
+        if (typeToken == null || keyText == null || displayText == null || valueText == null
+                || minText == null || maxText == null || stepText == null
+                || enumText == null || flagsText == null) {
+            return null;
+        }
+        if (!isWireType(typeToken) || !isWireValue(typeToken, valueText)) {
+            return null;
+        }
+        String key = sanitizeId(keyText);
+        if (key == null) {
+            return null;
+        }
+        String display = sanitizeDisplay(displayText, MAX_MENU_NAME_LENGTH);
+        if (display == null) {
+            display = key;
+        }
+        Double min = wireNumber(minText);
+        Double max = wireNumber(maxText);
+        Double step = wireNumber(stepText);
+        if ((!minText.isEmpty() && min == null) || (!maxText.isEmpty() && max == null)
+                || (!stepText.isEmpty() && step == null)) {
+            return null;
+        }
+        boolean chroma = false;
+        int chromaSpeed = 40;
+        int chromaType = HUD_CHROMA_WAVE;
+        if (!flagsText.isEmpty()) {
+            String[] flagPairs = splitWireFields(flagsText, ';');
+            if (flagPairs != null) {
+                for (int f = 0; f < flagPairs.length; f++) {
+                    String[] pair = splitWireFields(flagPairs[f], '=');
+                    if (pair == null || pair.length != 2) {
+                        continue;
+                    }
+                    String name = unescapeWireField(pair[0]);
+                    String flagValue = unescapeWireField(pair[1]);
+                    if (name == null || flagValue == null) {
+                        continue;
+                    }
+                    if ("chroma".equals(name)) {
+                        chroma = hudParseBool(flagValue, chroma);
+                    } else if ("chromaSpeed".equals(name)) {
+                        chromaSpeed = hudParseInt(flagValue, chromaSpeed);
+                    } else if ("chromaType".equals(name)) {
+                        chromaType = "shift".equalsIgnoreCase(flagValue.trim())
+                                ? HUD_CHROMA_SHIFT : HUD_CHROMA_WAVE;
+                    }
+                }
+            }
+        }
+        int element = hudIndexOfMod(modId);
+        if (element >= 0) {
+            hudStoreWireOption(element, key, valueText, min, max, chroma, chromaSpeed, chromaType);
+        }
+        return hudWireScreenRow(key, typeToken, valueText, enumText, min, max, display);
+    }
+
+    /** The screen widget family for one wire type token. */
+    private static String hudWireScreenType(String token) {
+        if ("toggle".equals(token)) {
+            return "boolean";
+        }
+        if ("color".equals(token)) {
+            return "color";
+        }
+        if ("enum".equals(token)) {
+            return "enum";
+        }
+        if ("double".equals(token) || "float".equals(token)) {
+            return "float";
+        }
+        if ("long".equals(token) || "int".equals(token) || "short".equals(token)
+                || "byte".equals(token)) {
+            return "int";
+        }
+        // Text, keybind, sound, collections: boolean with the real value, so the screen's
+        // existing shape recovery picks text/keybind back up.
+        return "boolean";
+    }
+
+    /** Folds a wire option onto the 7-field row OjbsScreen already parses. */
+    private static String hudWireScreenRow(String key, String typeToken, String valueText,
+            String enumText, Double min, Double max, String display) {
+        String type = hudWireScreenType(typeToken);
+        String value = sanitizeDisplay(valueText, MAX_MENU_VALUE_LENGTH);
+        if (value == null) {
+            value = "enum".equals(type) ? "Normal" : "0";
+        }
+        String def = value;
+        String minText = min == null ? "0" : formatNumeric(min.doubleValue(),
+                "int".equals(type) ? "int" : "float");
+        String maxText = max == null ? "1" : formatNumeric(max.doubleValue(),
+                "int".equals(type) ? "int" : "float");
+        if ("enum".equals(type)) {
+            String choices = sanitizeDisplay(enumText, MAX_MENU_VALUE_LENGTH);
+            if (choices != null && !choices.isEmpty()) {
+                def = choices;
+                int count = 1;
+                for (int i = 0; i < choices.length(); i++) {
+                    if (choices.charAt(i) == ',') {
+                        count++;
+                    }
+                }
+                minText = "0";
+                maxText = Integer.toString(count - 1);
+            }
+        }
+        return key + "|" + type + "|" + value + "|" + def + "|" + minText + "|" + maxText
+                + "|" + display;
+    }
+
+    /**
+     * Applies one decoded option to an element. Presentation keys update the shared draw
+     * state (scale, visibility, background, border, shadow, chroma, colours, offsets,
+     * anchor, thickness); every other known key is mirrored into the element's OPT_* slot
+     * so the per-element draw paths read the pushed value. Setters stay overrides.
+     */
+    private static void hudStoreWireOption(int i, String key, String value,
+            Double min, Double max, boolean chroma, int chromaSpeed, int chromaType) {
+        if (i < 0 || i >= HUD_ELEMENT_COUNT) {
+            return;
+        }
+        String norm = normalizeOptionKey(key);
+        if (norm == null) {
+            return;
+        }
+        String stored = sanitizeDisplay(value, MAX_HUD_OPTION_LENGTH);
+        if (stored == null) {
+            stored = "";
+        }
+        if ("enabled".equals(norm)) {
+            hudWireSet(i, WIRE_ENABLED, stored);
+            if (!hudEnabledOverride[i]) {
+                hudElementEnabled[i] = hudParseBool(stored, hudElementEnabled[i]);
+            }
+        } else if ("scale".equals(norm)) {
+            hudWireSet(i, WIRE_SCALE, stored);
+            if (!hudScaleOverride[i]) {
+                hudElementScale[i] = hudClamp(hudParseFloat(stored, hudElementScale[i]),
+                        min, max, HUD_SCALE_MIN, HUD_SCALE_MAX);
+            }
+            // Keep an element-specific OPT_SCALE default (box size, map size) intact; a
+            // slot with no default follows the pushed scale.
+            int slot = i * HUD_OPTION_SLOTS + OPT_SCALE;
+            if (hudOptionSource[slot] != 1
+                    && (hudOptionSource[slot] == 2 || hudOptionValues[slot] == null)) {
+                hudOptionSlot(i, OPT_SCALE, stored);
+            }
+        } else if ("background".equals(norm)) {
+            hudWireSet(i, WIRE_BACKGROUND, stored);
+            if (!hudBackgroundOverride[i]) {
+                hudElementBackground[i] = hudParseBool(stored, hudElementBackground[i]);
+            }
+        } else if ("border".equals(norm)) {
+            hudWireSet(i, WIRE_BORDER, stored);
+            if (!hudBorderOverride[i]) {
+                hudElementBorder[i] = hudParseBool(stored, hudElementBorder[i]);
+            }
+        } else if ("textshadow".equals(norm) || "shadow".equals(norm)) {
+            hudWireSet(i, WIRE_TEXT_SHADOW, stored);
+            if (!hudShadowOverride[i]) {
+                hudElementShadow[i] = hudParseBool(stored, hudElementShadow[i]);
+            }
+        } else if ("rounded".equals(norm) || "roundedcorners".equals(norm)) {
+            hudWireSet(i, WIRE_ROUNDED, stored);
+            if (!hudRoundedOverride[i]) {
+                hudElementRounded[i] = hudParseBool(stored, hudElementRounded[i]);
+            }
+        } else if ("chroma".equals(norm)) {
+            hudWireSet(i, WIRE_CHROMA, stored);
+            if (!hudChromaOverride[i]) {
+                hudElementChroma[i] = hudParseBool(stored, hudElementChroma[i]);
+            }
+        } else if ("chromaspeed".equals(norm)) {
+            hudWireSet(i, WIRE_CHROMA_SPEED, stored);
+            if (!hudChromaSpeedOverride[i]) {
+                int speed = hudParseInt(stored, hudElementChromaSpeed[i]);
+                hudElementChromaSpeed[i] = speed < 1 ? 1 : (speed > 100 ? 100 : speed);
+            }
+        } else if ("chromatype".equals(norm)) {
+            hudWireSet(i, WIRE_CHROMA_TYPE, stored);
+            if (!hudChromaTypeOverride[i]) {
+                hudElementChromaType[i] = "shift".equalsIgnoreCase(stored.trim())
+                        ? HUD_CHROMA_SHIFT : HUD_CHROMA_WAVE;
+            }
+        } else if ("textcolor".equals(norm)) {
+            hudWireSet(i, WIRE_TEXT_COLOR, stored);
+            if (!hudTextColorOverride[i]) {
+                hudElementTextColor[i] = hudParseWireColor(stored, hudElementTextColor[i]);
+            }
+            hudApplyChroma(i, chroma, chromaSpeed, chromaType);
+        } else if ("backgroundcolor".equals(norm)) {
+            hudWireSet(i, WIRE_BACKGROUND_COLOR, stored);
+            if (!hudPanelColorOverride[i]) {
+                hudElementPanelColor[i] = hudParseWireColor(stored, hudElementPanelColor[i]);
+            }
+        } else if ("bordercolor".equals(norm)) {
+            hudWireSet(i, WIRE_BORDER_COLOR, stored);
+            if (!hudBorderColorOverride[i]) {
+                hudElementBorderColor[i] = hudParseWireColor(stored, hudElementBorderColor[i]);
+            }
+        } else if ("color".equals(norm) || "colour".equals(norm)) {
+            hudWireSet(i, WIRE_TEXT_COLOR, stored);
+            if (!hudTextColorOverride[i]) {
+                hudElementTextColor[i] = hudParseWireColor(stored, hudElementTextColor[i]);
+            }
+            hudApplyChroma(i, chroma, chromaSpeed, chromaType);
+            hudOptionSlot(i, OPT_COLOR, stored);
+        } else if ("x".equals(norm) || "offsetx".equals(norm) || "posx".equals(norm)
+                || "positionx".equals(norm)) {
+            hudWireSet(i, WIRE_OFFSET_X, stored);
+            if (!hudOffsetOverride[i]) {
+                hudElementX[i] = hudClamp(hudParseFloat(stored, hudElementX[i]), min, max,
+                        -HUD_OFFSET_LIMIT, HUD_OFFSET_LIMIT);
+            }
+        } else if ("y".equals(norm) || "offsety".equals(norm) || "posy".equals(norm)
+                || "positiony".equals(norm)) {
+            hudWireSet(i, WIRE_OFFSET_Y, stored);
+            if (!hudOffsetOverride[i]) {
+                hudElementY[i] = hudClamp(hudParseFloat(stored, hudElementY[i]), min, max,
+                        -HUD_OFFSET_LIMIT, HUD_OFFSET_LIMIT);
+            }
+        } else if ("position".equals(norm) || "anchor".equals(norm)) {
+            hudWireSet(i, WIRE_ANCHOR, stored);
+            if (!hudAnchorOverride[i]) {
+                int anchor = hudAnchorFromWire(stored);
+                if (anchor >= 0) {
+                    hudElementAnchor[i] = anchor;
+                }
+            }
+        } else if ("borderthickness".equals(norm)) {
+            hudWireSet(i, WIRE_BORDER_THICKNESS, stored);
+            if (!hudThicknessOverride[i]) {
+                hudBorderThickness[i] = hudClamp(hudParseFloat(stored, HUD_BORDER_THICKNESS),
+                        min, max, 0.0f, HUD_THICKNESS_MAX);
+            }
+        } else {
+            int slot = hudOptionSlotForKey(norm);
+            if (slot >= 0) {
+                hudOptionSlot(i, slot, stored);
+            }
+        }
+    }
+
+    private static void hudApplyChroma(int i, boolean chroma, int speed, int type) {
+        if (!hudChromaOverride[i]) {
+            hudElementChroma[i] = chroma;
+        }
+        if (!hudChromaSpeedOverride[i]) {
+            hudElementChromaSpeed[i] = speed < 1 ? 1 : (speed > 100 ? 100 : speed);
+        }
+        if (!hudChromaTypeOverride[i]) {
+            hudElementChromaType[i] = type;
+        }
+    }
+
+    /** Stores one raw value in the element's wire column. */
+    private static void hudWireSet(int i, int slot, String value) {
+        if (i < 0 || i >= HUD_ELEMENT_COUNT || slot < 0 || slot >= HUD_WIRE_SLOTS) {
+            return;
+        }
+        hudWireValues[i * HUD_WIRE_SLOTS + slot] = value;
+    }
+
+    /**
+     * Mirrors a value into an element's OPT_* slot unless a setter already owns it:
+     * built-in default and pushed values may be replaced, {@link #setHudElementOption}
+     * wins.
+     */
+    private static void hudOptionSlot(int i, int slot, String value) {
+        if (i < 0 || i >= HUD_ELEMENT_COUNT || slot < 0 || slot >= HUD_OPTION_SLOTS) {
+            return;
+        }
+        int at = i * HUD_OPTION_SLOTS + slot;
+        if (hudOptionSource[at] == 1) {
+            return;
+        }
+        hudOptionValues[at] = value;
+        hudOptionSource[at] = 2;
+    }
+
+    /**
+     * The OPT_* slot an option key feeds, or -1. Names are normalised (case, '-' and '_'
+     * ignored). Scale is handled by the presentation path instead.
+     */
+    private static int hudOptionSlotForKey(String norm) {
+        if ("format".equals(norm)) return OPT_FORMAT;
+        if ("decimals".equals(norm) || "decimalplaces".equals(norm)) return OPT_DECIMALS;
+        if ("colorbasedonvalue".equals(norm) || "colorbasedonusage".equals(norm)) {
+            return OPT_COLOR_BY_VALUE;
+        }
+        if ("window".equals(norm)) return OPT_WINDOW;
+        if ("showlabel".equals(norm) || "labels".equals(norm)) return OPT_SHOW_LABEL;
+        if ("interval".equals(norm)) return OPT_INTERVAL;
+        if ("displaytime".equals(norm)) return OPT_DISPLAY_TIME;
+        if ("maxentries".equals(norm)) return OPT_MAX_ENTRIES;
+        if ("showicon".equals(norm)) return OPT_SHOW_ICON;
+        if ("showname".equals(norm)) return OPT_SHOW_NAME;
+        if ("newestfirst".equals(norm)) return OPT_NEWEST_FIRST;
+        if ("combine".equals(norm)) return OPT_COMBINE;
+        if ("gainedcolor".equals(norm)) return OPT_GAINED_COLOR;
+        if ("lostcolor".equals(norm)) return OPT_LOST_COLOR;
+        if ("maxlines".equals(norm)) return OPT_MAX_LINES;
+        if ("linecolor".equals(norm)) return OPT_LINE_COLOR;
+        if ("twelvehour".equals(norm)) return OPT_TWELVE_HOUR;
+        if ("text".equals(norm)) return OPT_TEXT;
+        if ("case".equals(norm)) return OPT_CASE;
+        if ("prefix".equals(norm)) return OPT_PREFIX;
+        if ("showtotal".equals(norm)) return OPT_SHOW_TOTAL;
+        if ("showtypes".equals(norm)) return OPT_SHOW_TYPES;
+        if ("maxtypes".equals(norm)) return OPT_MAX_TYPES;
+        if ("type".equals(norm)) return OPT_TYPE;
+        if ("showtitle".equals(norm)) return OPT_SHOW_TITLE;
+        if ("slotbounds".equals(norm)) return OPT_SLOT_BOUNDS;
+        if ("slotcolor".equals(norm)) return OPT_SLOT_COLOR;
+        if ("slotradius".equals(norm)) return OPT_SLOT_RADIUS;
+        if ("dottype".equals(norm)) return OPT_DOT_TYPE;
+        if ("snakems".equals(norm)) return OPT_SNAKE_MS;
+        if ("dotradius".equals(norm)) return OPT_DOT_RADIUS;
+        if ("snakethickness".equals(norm)) return OPT_SNAKE_THICKNESS;
+        if ("drawhead".equals(norm)) return OPT_DRAW_HEAD;
+        if ("dotcolor".equals(norm)) return OPT_DOT_COLOR;
+        if ("headcolor".equals(norm)) return OPT_HEAD_COLOR;
+        if ("rawinput".equals(norm)) return OPT_RAW_INPUT;
+        if ("paperdoll".equals(norm)) return OPT_PAPER_DOLL;
+        if ("nametag".equals(norm)) return OPT_NAMETAG;
+        if ("rotation".equals(norm)) return OPT_ROTATION;
+        if ("pitch".equals(norm)) return OPT_PITCH;
+        if ("modelscale".equals(norm)) return OPT_MODEL_SCALE;
+        if ("removeempty".equals(norm)) return OPT_REMOVE_EMPTY;
+        if ("modelw".equals(norm)) return OPT_MODEL_W;
+        if ("modelh".equals(norm)) return OPT_MODEL_H;
+        return -1;
+    }
+
+    /** Lowercase alphanumerics only, capped at 64; null when nothing is left. */
+    private static String normalizeOptionKey(String key) {
+        if (key == null) {
+            return null;
+        }
+        StringBuilder out = new StringBuilder(Math.min(key.length(), 64));
+        for (int i = 0; i < key.length() && out.length() < 64; i++) {
+            char c = key.charAt(i);
+            if (c >= 'A' && c <= 'Z') {
+                c = (char) (c + ('a' - 'A'));
+            }
+            if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) {
+                out.append(c);
+            }
+        }
+        return out.length() == 0 ? null : out.toString();
+    }
+
+    /**
+     * Element index for a pushed mod id: exact id first, then the alphanumeric form
+     * ("armorstatus" covers "armor-status"), then {@link #HUD_MOD_ALIASES}.
+     */
+    private static int hudIndexOfMod(String modId) {
+        int i = hudIndexOf(modId);
+        if (i >= 0) {
+            return i;
+        }
+        String norm = normalizeOptionKey(modId);
+        if (norm == null) {
+            return -1;
+        }
+        for (int e = 0; e < HUD_ELEMENT_COUNT; e++) {
+            if (norm.equals(normalizeOptionKey(hudElementIds[e]))) {
+                return e;
+            }
+        }
+        for (int a = 0; a + 1 < HUD_MOD_ALIASES.length; a += 2) {
+            if (norm.equals(HUD_MOD_ALIASES[a])) {
+                return hudIndexOf(HUD_MOD_ALIASES[a + 1]);
+            }
+        }
+        return -1;
+    }
+
+    /** Anchor text ("TOP_LEFT", "topLeft", ...) to the HUD anchor index; -1 unknown. */
+    private static int hudAnchorFromWire(String value) {
+        String norm = normalizeOptionKey(value);
+        if (norm == null) {
+            return -1;
+        }
+        for (int a = 0; a < HUD_ANCHOR_COUNT; a++) {
+            if (norm.equals(normalizeOptionKey(hudAnchorName(a)))) {
+                return a;
+            }
+        }
+        if ("bottomcenter".equals(norm)) {
+            return HUD_ANCHOR_BOTTOM_CENTER_LEFT;
+        }
+        if ("center".equals(norm) || "middle".equals(norm)) {
+            return HUD_ANCHOR_MIDDLE_CENTER;
+        }
+        return -1;
+    }
+
+    /**
+     * ARGB from the wire's {@code #AARRGGBB} (also 0x and decimal). Eight hex digits keep
+     * the alpha exactly; six digits are opaque RRGGBB, matching wire.rs's encoder.
+     */
+    private static int hudParseWireColor(String raw, int fallback) {
+        if (raw == null) {
+            return fallback;
+        }
+        String text = raw.trim();
+        if (text.isEmpty()) {
+            return fallback;
+        }
+        try {
+            boolean hash = text.startsWith("#");
+            if (!hash && !text.startsWith("0x") && !text.startsWith("0X")) {
+                return (int) Long.parseLong(text);
+            }
+            String digits = text.substring(hash ? 1 : 2);
+            if (digits.isEmpty() || digits.length() > 8) {
+                return fallback;
+            }
+            long value = Long.parseLong(digits, 16);
+            if (digits.length() <= 6) {
+                value |= 0xFF000000L;
+            }
+            return (int) value;
+        } catch (NumberFormatException ignored) {
+            return fallback;
+        }
+    }
+
+    /** Clamps into the spec's min/max when both are sane, else the fallback range. */
+    private static float hudClamp(float value, Double min, Double max,
+            float fallbackMin, float fallbackMax) {
+        float lo = min == null ? fallbackMin : (float) min.doubleValue();
+        float hi = max == null ? fallbackMax : (float) max.doubleValue();
+        if (Float.isNaN(lo) || Float.isInfinite(lo)) {
+            lo = fallbackMin;
+        }
+        if (Float.isNaN(hi) || Float.isInfinite(hi)) {
+            hi = fallbackMax;
+        }
+        if (hi < lo) {
+            float swap = lo;
+            lo = hi;
+            hi = swap;
+        }
+        if (hi <= lo) {
+            hi = lo + 1.0f;
+        }
+        if (!(value >= lo)) {
+            return lo;
+        }
+        return value > hi ? hi : value;
+    }
+
+    private static boolean hudParseBool(String text, boolean fallback) {
+        if (text == null) {
+            return fallback;
+        }
+        String v = text.trim();
+        if ("true".equalsIgnoreCase(v) || "1".equals(v) || "yes".equalsIgnoreCase(v)
+                || "on".equalsIgnoreCase(v)) {
+            return true;
+        }
+        if ("false".equalsIgnoreCase(v) || "0".equals(v) || "no".equalsIgnoreCase(v)
+                || "off".equalsIgnoreCase(v)) {
+            return false;
+        }
+        return fallback;
+    }
+
+    private static int hudParseInt(String text, int fallback) {
+        if (text == null) {
+            return fallback;
+        }
+        try {
+            return Integer.parseInt(text.trim());
+        } catch (NumberFormatException ignored) {
+            return fallback;
+        }
+    }
+
+    private static float hudParseFloat(String text, float fallback) {
+        if (text == null) {
+            return fallback;
+        }
+        try {
+            float value = Float.parseFloat(text.trim());
+            return Float.isNaN(value) || Float.isInfinite(value) ? fallback : value;
+        } catch (NumberFormatException ignored) {
+            return fallback;
+        }
     }
 
     /** Parses a numeric option string and clamps it into {@code lo..hi}; non-numbers use lo. */
@@ -2154,6 +2910,7 @@ public final class OjbsHelper {
             s = 5.0f;
         }
         hudElementScale[i] = s;
+        hudScaleOverride[i] = true;
         hudMarkDirty();
     }
 
@@ -2254,6 +3011,7 @@ public final class OjbsHelper {
             return;
         }
         hudElementBackground[i] = background;
+        hudBackgroundOverride[i] = true;
         hudMarkDirty();
     }
 
@@ -2268,6 +3026,7 @@ public final class OjbsHelper {
             return;
         }
         hudElementBorder[i] = border;
+        hudBorderOverride[i] = true;
         hudMarkDirty();
     }
 
@@ -2282,6 +3041,7 @@ public final class OjbsHelper {
             return;
         }
         hudElementShadow[i] = shadow;
+        hudShadowOverride[i] = true;
         hudMarkDirty();
     }
 
@@ -2296,6 +3056,7 @@ public final class OjbsHelper {
             return;
         }
         hudElementRounded[i] = rounded;
+        hudRoundedOverride[i] = true;
         hudMarkDirty();
     }
 
@@ -2310,6 +3071,7 @@ public final class OjbsHelper {
             return;
         }
         hudElementChroma[i] = chroma;
+        hudChromaOverride[i] = true;
         hudMarkDirty();
     }
 
@@ -2325,6 +3087,7 @@ public final class OjbsHelper {
             return;
         }
         hudElementChromaSpeed[i] = speed < 1 ? 1 : (speed > 100 ? 100 : speed);
+        hudChromaSpeedOverride[i] = true;
         hudMarkDirty();
     }
 
@@ -2341,6 +3104,7 @@ public final class OjbsHelper {
         }
         hudElementChromaType[i] = type != null && "shift".equalsIgnoreCase(type.trim())
                 ? HUD_CHROMA_SHIFT : HUD_CHROMA_WAVE;
+        hudChromaTypeOverride[i] = true;
         hudMarkDirty();
     }
 
@@ -2766,6 +3530,8 @@ public final class OjbsHelper {
         }
         String clean = value == null ? null : sanitizeDisplay(value, MAX_HUD_OPTION_LENGTH);
         hudOptionValues[i * HUD_OPTION_SLOTS + slot] = clean;
+        // An explicit setter owns this slot: pushed specs can no longer replace it.
+        hudOptionSource[i * HUD_OPTION_SLOTS + slot] = 1;
         hudMarkDirty();
     }
 
@@ -3037,6 +3803,22 @@ public final class OjbsHelper {
             int width, int height) {
         if (fr == null || text == null || text.isEmpty()) {
             return;
+        }
+        if (hudCurrentElement >= 0) {
+            // A custom element draw that passes the default white takes the element's
+            // pushed text colour; explicit colours are left alone. A pushed shadow and
+            // chroma settings replace the call-site defaults the same way.
+            int wireBase = hudCurrentElement * HUD_WIRE_SLOTS;
+            if (argb == -1) {
+                argb = hudElementTextColor[hudCurrentElement];
+            }
+            if (hudWireValues[wireBase + WIRE_TEXT_SHADOW] != null) {
+                shadow = hudElementShadow[hudCurrentElement];
+            }
+            if (chroma) {
+                chromaSpeed = hudElementChromaSpeed[hudCurrentElement];
+                chromaType = hudElementChromaType[hudCurrentElement];
+            }
         }
         hudFlushSolid();
         int color = hudAlphaFloor(argb);
@@ -3462,9 +4244,14 @@ public final class OjbsHelper {
         GL11.glPushMatrix();
         try {
             GL11.glScalef(hudDrawScale[i], hudDrawScale[i], 1.0f);
-            hudDrawElementBody(fr, mc, i, hudDrawX[i], hudDrawY[i], (int) hudDrawW[i],
-                    (int) hudDrawH[i], hudClipTop[i], hudClipBottom[i], hudClipLeft[i],
-                    hudClipRight[i]);
+            hudCurrentElement = i;
+            try {
+                hudDrawElementBody(fr, mc, i, hudDrawX[i], hudDrawY[i], (int) hudDrawW[i],
+                        (int) hudDrawH[i], hudClipTop[i], hudClipBottom[i], hudClipLeft[i],
+                        hudClipRight[i]);
+            } finally {
+                hudCurrentElement = -1;
+            }
         } finally {
             GL11.glPopMatrix();
         }
@@ -4220,7 +5007,7 @@ public final class OjbsHelper {
         if (standardPanel && hudElementBorder[i]) {
             hudRoundedOutlineClipped(x, y, w, h,
                     hudElementRounded[i] ? HUD_CORNER_RADIUS : 0.0f,
-                    HUD_BORDER_THICKNESS, hudElementBorderColor[i], ct, cb, cl, cr);
+                    hudBorderThickness[i], hudElementBorderColor[i], ct, cb, cl, cr);
         }
         switch (i) {
             case 3:
@@ -4488,7 +5275,7 @@ public final class OjbsHelper {
         hudRoundedRect(x, y + headerTop, w, fh, HUD_CORNER_RADIUS, HUD_SCOREBOARD_COLOR);
         hudRoundedRect(x, y + bodyTop, w, h - fh, HUD_CORNER_RADIUS, HUD_SCOREBOARD_COLOR);
         if (hudElementBorder[18]) {
-            hudRoundedOutline(x, y, w, h, HUD_CORNER_RADIUS, HUD_BORDER_THICKNESS,
+            hudRoundedOutline(x, y, w, h, HUD_CORNER_RADIUS, hudBorderThickness[18],
                     hudElementBorderColor[18]);
         }
         boolean shadow = hudElementShadow[18];
@@ -5150,7 +5937,7 @@ public final class OjbsHelper {
         float radius = hudElementRounded[8] ? HUD_CORNER_RADIUS : 0.0f;
         hudRoundedRect(x, y, w, h, radius, hudElementPanelColor[8]);
         if (hudElementBorder[8]) {
-            hudRoundedOutline(x, y, w, h, radius, HUD_BORDER_THICKNESS,
+            hudRoundedOutline(x, y, w, h, radius, hudBorderThickness[8],
                     hudElementBorderColor[8]);
         }
         if (mc.h == null || mc.h.bi == null || mc.h.bi.b == null) {
@@ -6866,7 +7653,7 @@ public final class OjbsHelper {
         boolean scores = hudOptBool(65, OPT_SHOW_LABEL, false);
         hudRoundedRect(x, y, w, h, HUD_CORNER_RADIUS, headerColor);
         if (hudElementBorder[65]) {
-            hudRoundedOutline(x, y, w, h, HUD_CORNER_RADIUS, HUD_BORDER_THICKNESS,
+            hudRoundedOutline(x, y, w, h, HUD_CORNER_RADIUS, hudBorderThickness[65],
                     hudElementBorderColor[65]);
         }
         String title = hudScoreboardTitle;
