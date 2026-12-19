@@ -110,6 +110,7 @@ mod hooks;
 mod native;
 mod render;
 mod render_scene;
+mod replay_recording;
 mod transformer;
 
 use std::collections::{HashMap, HashSet};

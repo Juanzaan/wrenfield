@@ -387,6 +387,7 @@ dependencies = [
  "ojbs-cosmetics",
  "ojbs-decomp",
  "ojbs-render",
+ "ojbs-replay",
  "serde",
  "serde_json",
 ]
