@@ -1,0 +1,28 @@
+[package]
+name = "ojbs-replay"
+version.workspace = true
+edition.workspace = true
+description = "Replay IO: Lunar Rewind (.rewind) and ReplayMod (.mcpr) containers, metadata, event registry and bounded packet-stream codecs"
+
+[lib]
+name = "ojbs_replay"
+path = "src/lib.rs"
+
+[[bin]]
+name = "ojbs-replay"
+path = "src/main.rs"
+
+[dependencies]
+flate2 = "1"
+crc32fast = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ojbs-proto = { path = "../ojbs-proto" }
+
+[features]
+default = []
+# LZ4 block decode is implemented in-tree; the feature only exposes it.
+lz4 = []
+# ZSTD needs an external decoder. Turning this feature on without a backend is a
+# clear error, never a silent fallback.
+zstd = []

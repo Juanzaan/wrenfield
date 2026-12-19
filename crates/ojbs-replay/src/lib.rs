@@ -1,0 +1,65 @@
+//! Replay IO for the two containers the client has to read and write:
+//!
+//! - **Lunar Rewind** (`.rewind`): `metadata.json` (`Rewind2`), `packets.dat`,
+//!   `snapshots/<id>/packets.dat`, `packs/`. Records are VarInt-length-prefixed,
+//!   zlib/zstd/lz4 compressed, and carry a 2-byte trailing seek record for
+//!   reverse playback. Packet ids are ordinals into a 50-entry Lunar event
+//!   registry whose entry 1, `RawNetwork`, wraps a real Minecraft packet.
+//! - **Upstream ReplayMod** (`.mcpr`): `metaData.json` (v14), `recording.tmcpr`
+//!   (`int32 time, int32 length, varint packet id + body`), `markers.json`,
+//!   `mods.json`, `resourcepack/` (ignored), `thumb.jpg` (passthrough).
+//!
+//! Layout:
+//!
+//! | module | job |
+//! |---|---|
+//! | [`zip`] | in-memory zip reader/writer (stored + deflate) |
+//! | [`container`] | archive or extracted folder behind one interface |
+//! | [`metadata`] | `McprMetadata` (v14), `RewindMetadata` (`Rewind2`), markers |
+//! | [`registry`] | the group-0 event table and an extensible registry model |
+//! | [`loader`] | `ByteBufLoader` caps and the `RawNetwork` payload |
+//! | [`codec`] | `RewindType` and bounded per-record compression |
+//! | [`stream`] | both record framings, iterators, seek records |
+//! | [`reader`] | format detection, metadata, packet and snapshot streams |
+//! | [`writer`] | emit either container from a `ReplayDocument` |
+//! | [`convert`] | `.mcpr` <-> `.rewind` through MC packets |
+//! | [`cli`] | `info`, `convert`, `dump` |
+//!
+//! Every length from the file is checked against [`limits::Limits`] before it
+//! is used, and a malformed record ends its iterator instead of resyncing on
+//! garbage. Unknown metadata fields survive a read/write round trip.
+//!
+//! Compression: zlib (and the "raw when not a zlib stream" case) is always on
+//! through `flate2`. LZ4 block decode is in-tree behind `--features lz4`. ZSTD
+//! needs an external decoder; with or without `--features zstd` a zstd record
+//! returns `CompressionUnavailable` with the exact next step, never a guess.
+
+pub mod cli;
+pub mod codec;
+pub mod container;
+pub mod convert;
+pub mod error;
+pub mod limits;
+pub mod loader;
+pub mod metadata;
+pub mod reader;
+pub mod registry;
+pub mod stream;
+pub mod writer;
+pub mod zip;
+
+pub use codec::Compression;
+pub use container::{Container, ContainerKind};
+pub use convert::{convert, ConversionReport};
+pub use error::{ReplayError, Result};
+pub use limits::Limits;
+pub use loader::RawNetworkPacket;
+pub use metadata::{
+    Marker, McprMetadata, ReplayFormat, RewindMetadata, SnapshotData, MCPR_FILE_FORMAT_VERSION,
+};
+pub use reader::{PacketStream, Replay, ReplayInfo, ReplayPacket, SnapshotInfo};
+pub use registry::{
+    EventInfo, EventKind, EventRegistry, LUNAR_EVENTS, LUNAR_EVENT_COUNT, RAW_NETWORK, TICK_MARKER,
+};
+pub use stream::{McprRecord, McprRecords, RewindRecord, RewindRecords, StreamRecord};
+pub use writer::ReplayDocument;
