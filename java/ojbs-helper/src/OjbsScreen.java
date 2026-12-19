@@ -135,15 +135,32 @@ public class OjbsScreen extends axu {
     private static final int KNOB_COLOR = 0xFFF5F7FA;
     private static final int WARN = 0xFFE86A6A;
     private static final int OK = 0xFF3DDC84;
-    // Option widget palette from research/52 section 3.7.
+    // Option widget palette, exact ARGB from the Lunar option widgets (research/108 2.1).
     private static final int OPTION_LABEL = 0xFFC1C0BE;
+    private static final int OPTION_VALUE_DIM = 0xAFC1C0BE;
     private static final int SWITCH_ON = 0xAF29D67A;
     private static final int SWITCH_OFF = 0xAFDE2152;
-    private static final int SLIDER_TRACK = 0xFF1A2323;
+    private static final int SWITCH_INNER = 0x35FFFFFF;
+    private static final int SWITCH_TRACK_HOVER = 0x40E2E2E2;
+    private static final int SWITCH_TRACK_IDLE = 0x20E2E2E2;
+    private static final int TRI_MIDDLE = 0xAF8E8E8E;
+    private static final int SLIDER_TRACK = 0xFF1A1B1B;
     private static final int SLIDER_HANDLE = 0xFF4F94FC;
+    private static final int SLIDER_NOTCH_RGB = 0x00383840;
     private static final int SCROLL_TRACK = 0x203D3D3D;
     private static final int SCROLL_THUMB = 0x20E2E2E2;
     private static final int SCROLL_THUMB_HOVER = 0x60E2E2E2;
+    private static final int KEYBIND_CHIP_FILL = 0x40252525;
+    private static final int KEYBIND_CHIP_BORDER = 0x20FFFFFF;
+    private static final int KEYBIND_CHIP_BORDER_ON = 0x45FFFFFF;
+    private static final int FIELD_TEXT = 0x90FFFFFF;
+    private static final int FIELD_PLACEHOLDER = 0x30FFFFFF;
+    private static final int FIELD_SELECTION = 0xFF0000FF;
+    private static final int LIST_ROW_FILL = 0xCF1F1F1F;
+    private static final int LIST_ROW_BORDER = 0xCF1D1D1D;
+    private static final int LIST_ROW_HOVER = 0x10FFFFFF;
+    private static final int LIST_ROW_SELECTED = 0x18FFFFFF;
+    private static final int OPTION_TOOLTIP_FILL = 0xB4000000;
     private static final int CARD_FILL_TOP = 0x20575757;
     private static final int CARD_FILL_BOTTOM = 0x50676767;
     private static final int CARD_OVERLAY = 0x20E2E2E2;
@@ -162,13 +179,22 @@ public class OjbsScreen extends axu {
     private static final int PAD = 5;
     private static final int ROW_H = 20;
     private static final int ROW_H_COMPACT = 16;
-    private static final int OPTION_ROW_H = 20;
+    private static final int OPTION_ROW_H = 14;
     private static final int CHIP_H = 14;
     private static final int SEARCH_H = 14;
     private static final int TAB_H = 16;
     private static final int TOGGLE_W = 12;
     private static final int TOGGLE_H = 6;
     private static final int KNOB = 4;
+    // Lunar option toggle (HoverInfoOptionWidget): 30x10 track, 20x10 knob, 100 ms slide.
+    private static final int OPT_TOGGLE_W = 30;
+    private static final int OPT_TOGGLE_H = 10;
+    private static final int OPT_TOGGLE_KNOB = 20;
+    private static final int TOGGLE_ANIM_MS = 100;
+    /** Expandable header chevron: 8x8, 0..90 degrees over 200 ms. */
+    private static final int CHEVRON_ANIM_MS = 200;
+    /** Expanded children sit 7 px below the child list (ExpandableListOptionWidget). */
+    private static final int EXPAND_CHILD_PAD = 7;
     private static final int MAX_SEARCH = 32;
     private static final int MAX_ERRORS = 5;
     private static final int MAX_QUERY_WORDS = 8;
@@ -216,27 +242,46 @@ public class OjbsScreen extends axu {
     /** Toast lifetime in ticks (20 per second from the update pass). */
     private static final int TOAST_TICKS = 60;
 
-    // ---- colour picker (research/52 section 3.8) ------------------------------------------
-    /** Lunar's SV square is 114x60; the hue and alpha columns are 9 wide. */
+    // ---- colour picker (research/108 section 5) ------------------------------------------
+    /** Collapsed header 14, expanded 80; SV square 114x60; hue and alpha columns 9 wide. */
+    private static final int PICKER_COLLAPSED_H = 14;
+    private static final int PICKER_EXPANDED_H = 80;
     private static final int PICKER_SV_W = 114;
     private static final int PICKER_SV_H = 60;
     private static final int PICKER_COL_W = 9;
+    /** Left chroma panel width (x..x+112). */
+    private static final int PICKER_PANEL_W = 112;
     /** Block size of the SV square. No dynamic texture path exists here, so the gradient
      *  is dithered in 3 px cells (38x20 quads) instead of per-pixel uploads. */
     private static final int PICKER_CELL = 3;
     private static final int PICKER_SWATCH = 8;
-    private static final int PICKER_DEFAULT_SWATCHES = 14;
+    private static final int PICKER_SWATCH_PITCH = 10;
+    private static final int PICKER_DEFAULT_SWATCHES = 12;
     private static final int PICKER_RECENT_CAP = 6;
+    private static final int PICKER_SAVED_CAP = 12;
     private static final int PICKER_MAX_HEX = 8;
-    /** Lunar's default swatch ints ({@code cumghsodvcumng}). */
+    private static final int PICKER_HEX_W = 45;
+    private static final int PICKER_HEX_H = 10;
+    private static final int CHROMA_SPEED_MIN = 1;
+    private static final int CHROMA_SPEED_MAX = 100;
+    private static final int CHROMA_SPEED_DEFAULT = 40;
+    private static final int CHROMA_WAVE = 0;
+    private static final int CHROMA_SHIFT = 1;
+    private static final String[] CHROMA_TYPE_LABELS = {"WAVE", "SHIFT"};
+    /** Lunar's default swatch ints ({@code cumghsodvcumng}); the grid shows the first 12. */
     private static final int[] PICKER_DEFAULTS = {
         0xFFAA0000, 0xFF5555FF, 0xFF55AA00, 0xFFFFFF55, 0xFF00AAAA, 0xFF555555,
         0xFF5555AA, 0xFF55FF55, 0xFF00FFFF, 0xFF555500, 0xFFFFFF00, 0xFFAA5555,
         0xFFFFFFFF, 0xFFAAAAAA
     };
 
-    // ---- slider behaviour (research/52 section 3.9) --------------------------------------
+    // ---- slider behaviour (research/108 section 4.3) -------------------------------------
+    /** Integer/precision notches cap at 20; the alpha fades 40 per tick. */
     private static final int SLIDER_NOTCH_MAX = 20;
+    private static final int SLIDER_NOTCH_FADE = 40;
+    private static final int SLIDER_NOTCH_SKIP = 50;
+    /** Shift precision: 10^floor(log10(range) + 0.001) / 10. */
+    private static final double SLIDER_STEP_DEFAULT = 0.01;
 
     // ---- HUD layout editor (research/52 section 4, research/58 section 3) ----------------
     /**
@@ -717,6 +762,39 @@ public class OjbsScreen extends axu {
     private static final int TYPE_KEYBIND = 6;
     /** A clickable chip row with no value: actions like "Manage tabs" or "Clear chat". */
     private static final int TYPE_ACTION = 7;
+    /** Lunar 3-way toggle group: FALSE / DEFAULT / TRUE in a 40x10 track. */
+    private static final int TYPE_TRI_STATE = 8;
+    /** N numeric values, one 16x12 text field each. */
+    private static final int TYPE_MULTI_NUMBER = 9;
+    /** Device-select / named-dropdown arrow cycler (a "dropdown" that is not a popup). */
+    private static final int TYPE_DROPDOWN = 10;
+    /** Searchable multi-select list (CrosshairEditorWidget): itemSelect and multiSelect. */
+    private static final int TYPE_MULTI_SELECT = 11;
+    /** Search + removable rows (MultiSelectWidget). */
+    private static final int TYPE_LIST = 12;
+    /** Reorderable rows, no search (ScrollListWidget). */
+    private static final int TYPE_SCROLL_LIST = 13;
+    /** Auto-text hotkey: key chip, command field, deny and lock icons. */
+    private static final int TYPE_AUTOTEXT = 14;
+    /** Collection/list widget metrics (CrosshairEditorWidget, MultiSelectWidget, ScrollList). */
+    private static final int LIST_CHOICE_CAP = 64;
+    private static final int LIST_MAX_H = 140;
+    private static final int LIST_ROW_H = 12;
+    private static final int LIST_SEARCH_H = 13;
+    private static final int LIST_BAR_W = 4;
+    private static final int LIST_THUMB_MIN = 16;
+    /** Multi-number row: N 16x12 fields, 4 px apart. */
+    private static final int MULTI_FIELD_MAX = 8;
+    private static final int MULTI_FIELD_W = 16;
+    private static final int MULTI_FIELD_H = 12;
+    private static final int MULTI_FIELD_GAP = 4;
+    /** Default text field cap; a spec's max field overrides it when positive. */
+    private static final int TEXT_MAX_DEFAULT = 256;
+    /** Tri-state group: 40x10 track, three 13.333 segments, 100 ms hover. */
+    private static final int TRI_W = 40;
+    private static final int TRI_H = 10;
+    private static final float TRI_SEG = TRI_W / 3.0f;
+    private static final int TRI_ANIM_MS = 100;
 
     private static final int AREA_TABS = 0;
     private static final int AREA_SEARCH = 1;
@@ -1129,9 +1207,36 @@ public class OjbsScreen extends axu {
     private final int[] optTrackW = new int[OjbsHelper.MAX_OPTION_SPECS];
     private final int[] optCellX = new int[OjbsHelper.MAX_OPTION_SPECS];
     private final int[] optCellW = new int[OjbsHelper.MAX_OPTION_SPECS];
+    /** Row height: 14 for a leaf, 80 for an open colour, up to 140 for an open list. */
+    private final int[] optRowH = new int[OjbsHelper.MAX_OPTION_SPECS];
+    /** Numeric width of the option: 0 byte, 1 short, 2 int, 3 long, 4 float, 5 double. */
+    private final int[] optNumKind = new int[OjbsHelper.MAX_OPTION_SPECS];
+    /** Toggle slide: start millis and the position it started from (0..1). */
+    private final long[] optAnimStart = new long[OjbsHelper.MAX_OPTION_SPECS];
+    private final float[] optAnimFrom = new float[OjbsHelper.MAX_OPTION_SPECS];
+    /** An open collection widget (colour uses pickerOption instead). */
+    private final boolean[] optExpand = new boolean[OjbsHelper.MAX_OPTION_SPECS];
+    private final int[] optListScroll = new int[OjbsHelper.MAX_OPTION_SPECS];
+    private final int[] optListPx = new int[OjbsHelper.MAX_OPTION_SPECS];
+    private final int[] optListWheel = new int[OjbsHelper.MAX_OPTION_SPECS];
+    private final String[] optSearchText = new String[OjbsHelper.MAX_OPTION_SPECS];
+    /** Colour children the helper has no option path for: kept per row for this session. */
+    private final boolean[] chromaOn = new boolean[OjbsHelper.MAX_OPTION_SPECS];
+    private final int[] chromaType = new int[OjbsHelper.MAX_OPTION_SPECS];
+    private final int[] chromaSpeed = new int[OjbsHelper.MAX_OPTION_SPECS];
     private int hoverOption = -1;
+    /** Last hovered row and when the hover moved, for the 100 ms tri-state hover lerp. */
+    private int lastHoverOption = -1;
+    private long hoverChangeAt;
+    /** Row scratch for a list option (ids and selected flags), refilled on demand. */
+    private final String[] listRowIds = new String[LIST_CHOICE_CAP];
+    private final boolean[] listRowSel = new boolean[LIST_CHOICE_CAP];
     private boolean draggingSlider;
     private int dragOption = -1;
+    /** Slider whose notches are fading: pressed at {@code sliderNotchAt}, faded after release. */
+    private int sliderNotchOption = -1;
+    private long sliderNotchAt;
+    private int optMaxScroll;
 
     // ---- colour picker state -------------------------------------------------------------
     private int pickerOption = -1;
@@ -1141,8 +1246,11 @@ public class OjbsScreen extends axu {
     private int pickerBri;                        // 0..255
     private int pickerAlpha = 255;
     private final int[] pickerHsv = new int[3];
+    private final int[] scratchHsv = new int[3];
     private final int[] pickerRecent = new int[PICKER_RECENT_CAP];
     private int pickerRecentCount;
+    private final int[] pickerSaved = new int[PICKER_SAVED_CAP];
+    private int pickerSavedCount;
     private String pickerHex = "";
     private boolean pickerHexEditing;
     private int pickerX;
@@ -1163,6 +1271,17 @@ public class OjbsScreen extends axu {
     private int pickerSwY;
     private int pickerSwCols;
     private int pickerSwRows;
+    /** Left chroma panel and its three child controls. */
+    private int pickerPanelX;
+    private int pickerPanelY;
+    private int pickerChromaBoxX;
+    private int pickerChromaBoxY;
+    private int pickerChromaSliderX;
+    private int pickerChromaSliderY;
+    private int pickerChromaSliderW;
+    private int pickerChromaTypeX;
+    private int pickerChromaTypeY;
+    private int pickerChromaTypeW;
 
     // ---- option search -------------------------------------------------------------------
     private String optionQuery = "";
@@ -1637,6 +1756,19 @@ public class OjbsScreen extends axu {
     private int dropdownScroll;
     private int textOption = -1;
     private String textOptionBuffer = "";
+    /** Caret, selection anchor and first visible char of the active text field. */
+    private int textCaret;
+    private int textAnchor;
+    private int textScroll;
+    /** Value when editing began, restored on Esc (Lunar's cancel consumer). */
+    private String textOriginal = "";
+    /** 0 = the option value itself, 1 = the command half of an auto-text row. */
+    private int textPart;
+    /** Multi-number field being edited and its buffer (index of the active field). */
+    private int multiFieldOption = -1;
+    private int multiFieldIndex;
+    private String multiFieldBuffer = "";
+    private final String[] multiScratch = new String[MULTI_FIELD_MAX];
     private int captureOption = -1;
     private int resetBtnX;
     private int resetBtnY;
@@ -2859,7 +2991,6 @@ public class OjbsScreen extends axu {
 
         drawOptions(x, optionTop, w, optionBottom);
         drawDropdown();
-        drawColorPicker();
         if (inRect(lastMouseX, lastMouseY, resetBtnX, resetBtnY, DETAIL_ICON, DETAIL_ICON)) {
             drawTooltip("reset defaults", lastMouseX, lastMouseY);
         } else if (posIconX >= 0 && inRect(lastMouseX, lastMouseY, posIconX, posIconY,
@@ -2921,6 +3052,12 @@ public class OjbsScreen extends axu {
         fill(x, y, 5, 1, argb);
         fill(x + 1, y + 1, 3, 1, argb);
         fill(x + 2, y + 2, 1, 1, argb);
+    }
+
+    private void drawChevronUp(int x, int y, int argb) {
+        fill(x + 2, y, 1, 1, argb);
+        fill(x + 1, y + 1, 3, 1, argb);
+        fill(x, y + 2, 5, 1, argb);
     }
 
     /** Circular-arrow reset glyph in the 14x14 header slot. */
@@ -3043,96 +3180,565 @@ public class OjbsScreen extends axu {
         }
         boolean inert = optInert[i];
         boolean focused = !inert && focusArea == AREA_DETAIL && i == optCursor;
+        int headH = Math.min(OPTION_ROW_H, optRowH[i]);
         if (!inert && (i == hoverOption || focused)) {
-            roundRect(x + 1, y, w - 2, OPTION_ROW_H - 1, RADIUS_ROW,
+            roundRect(x + 1, y, w - 2, headH - 1, RADIUS_ROW,
                     focused ? ROW_SELECTED : ROW_HOVER);
             if (focused) {
-                roundRect(x + 1, y, 2, OPTION_ROW_H - 1, 1, ACCENT);
+                roundRect(x + 1, y, 2, headH - 1, 1, ACCENT);
             }
         }
         int midY = y + (OPTION_ROW_H - this.q.a) / 2;
         int labelX = x + DETAIL_INDENT;
         int labelRight = optWidgetX[i] - 4;
-        this.q.a(fit(optLabel[i], Math.max(1, labelRight - labelX)), labelX, midY,
-                inert ? TEXT_DISABLED : LUNAR_OPTION_LABEL);
-        if (optWidgetW[i] <= 0) {
+        boolean selfLabel = optType[i] == TYPE_BOOLEAN || optType[i] == TYPE_TRI_STATE
+                || optType[i] == TYPE_INT || optType[i] == TYPE_FLOAT
+                || optType[i] == TYPE_AUTOTEXT || isCollectionType(i);
+        if (!selfLabel) {
+            this.q.a(fit(optLabel[i], Math.max(1, labelRight - labelX)), labelX, midY,
+                    inert ? TEXT_DISABLED : LUNAR_OPTION_LABEL);
+        }
+        if (optWidgetW[i] <= 0 && optType[i] != TYPE_COLOR) {
             return;
         }
 
         if (optType[i] == TYPE_BOOLEAN) {
-            drawSwitch(optWidgetX[i], y + (OPTION_ROW_H - 8) / 2, "true".equals(optValue[i]));
-        } else if (optType[i] == TYPE_ENUM) {
-            roundRect(optWidgetX[i], y + 4, optWidgetW[i], OPTION_ROW_H - 8, RADIUS_CHIP, 0x30FFFFFF);
-            roundedOutline(optWidgetX[i], y + 4, optWidgetW[i], OPTION_ROW_H - 8,
-                    RADIUS_CHIP, dropdownOption == i ? ACCENT : ACCENT_DARK);
-            this.q.a(fit(optValue[i], optWidgetW[i] - 14), optWidgetX[i] + 4, midY,
-                    inert ? TEXT_DISABLED : TEXT);
-            drawChevronDown(optWidgetX[i] + optWidgetW[i] - 8, y + OPTION_ROW_H / 2 - 1, TEXT_DIM);
+            drawOptionToggle(i, optWidgetX[i], y + 2, i == hoverOption);
+            this.q.a(fit(optLabel[i], Math.max(1, x + w - 4 - (optWidgetX[i] + 36))),
+                    optWidgetX[i] + 36, y + 3, inert ? TEXT_DISABLED : LUNAR_OPTION_LABEL);
+        } else if (optType[i] == TYPE_TRI_STATE) {
+            drawTriGroup(i, x, y);
+        } else if (optType[i] == TYPE_ENUM || optType[i] == TYPE_DROPDOWN) {
+            drawCycler(i, x, y, w, inert);
         } else if (optType[i] == TYPE_COLOR) {
-            int argb = parseColor(optValue[i], 0xFFFFFFFF);
-            int sy = y + (OPTION_ROW_H - 10) / 2;
-            roundRect(optWidgetX[i], sy, 10, 10, 2, argb);
-            roundedOutline(optWidgetX[i], sy, 10, 10, 2, 0x60FFFFFF);
-            this.q.a(fit(optValue[i], Math.max(1, optWidgetW[i] - 13)), optWidgetX[i] + 13, midY,
-                    inert ? TEXT_DISABLED : (pickerOption == i ? ACCENT_LIGHT : TEXT_DIM));
+            drawColorHeader(i, x, y, w);
+            if (pickerOption == i) {
+                drawColorBody(i, x, y);
+            }
         } else if (optType[i] == TYPE_KEYBIND) {
-            boolean active = capturingKey && captureOption == i;
-            int chipH = Math.min(KEYBIND_CHIP_H, OPTION_ROW_H - 8);
-            int chipY = y + (OPTION_ROW_H - chipH) / 2;
-            boolean clash = optClash[i];
-            roundRect(optWidgetX[i], chipY, optWidgetW[i], chipH, RADIUS_CHIP, FIELD_BG);
-            roundedOutline(optWidgetX[i], chipY, optWidgetW[i], chipH, RADIUS_CHIP,
-                    active ? ACCENT : (clash ? LUNAR_KEY_CLASH : PANEL_BORDER));
-            String kb = active ? "?"
-                    : (optValue[i] == null || optValue[i].length() == 0
-                            ? "NONE" : bindDisplay(optValue[i]));
-            this.q.a(fit(kb, optWidgetW[i] - 6), optWidgetX[i] + 3,
-                    chipY + (chipH - this.q.a) / 2 + 1,
-                    inert ? TEXT_DISABLED
-                            : (active ? ACCENT : (clash ? LUNAR_KEY_CLASH : LUNAR_KEY_TEXT)));
-            int rx = optResetX(i);
-            if (!inert && rx > 0 && optValue[i] != null && !optValue[i].equals(optDefault[i])) {
-                drawKeyResetGlyph(rx, chipY);
-            }
-            if (!inert && clash) {
-                drawClashBadge(optWidgetX[i] - 5, chipY - 1);
-            }
+            drawKeyChip(i, x, y, w);
         } else if (optType[i] == TYPE_TEXT) {
-            boolean editing = textOption == i;
-            roundRect(optWidgetX[i], y + 4, optWidgetW[i], OPTION_ROW_H - 8, RADIUS_CHIP, FIELD_BG);
-            roundedOutline(optWidgetX[i], y + 4, optWidgetW[i], OPTION_ROW_H - 8, RADIUS_CHIP,
-                    editing ? ACCENT : PANEL_BORDER);
-            String shown = editing
-                    ? textOptionBuffer + ((tick / 10) % 2 == 0 ? "_" : "") : optValue[i];
-            this.q.a(fit(shown, optWidgetW[i] - 6), optWidgetX[i] + 3, midY,
-                    inert ? TEXT_DISABLED : TEXT);
+            drawTextField(i, y);
         } else if (optType[i] == TYPE_ACTION) {
-            // A plain chip: the value field carries the button caption.
-            String caption = fit(optValue[i] == null ? "" : optValue[i], optWidgetW[i] - 8);
-            roundRect(optWidgetX[i], y + 4, optWidgetW[i], OPTION_ROW_H - 8, RADIUS_CHIP,
-                    inert ? 0x10FFFFFF : ACCENT_DARK);
-            if (!inert) {
-                roundedOutline(optWidgetX[i], y + 4, optWidgetW[i], OPTION_ROW_H - 8,
-                        RADIUS_CHIP, ACCENT_LIGHT);
-            }
-            this.q.a(caption, optWidgetX[i] + (optWidgetW[i] - this.q.a(caption)) / 2, midY,
-                    inert ? TEXT_DISABLED : WHITE);
+            drawActionChip(i, y);
+        } else if (optType[i] == TYPE_MULTI_NUMBER) {
+            drawMultiNumber(i, y);
+        } else if (optType[i] == TYPE_AUTOTEXT) {
+            drawAutoText(i, x, y, w);
+        } else if (optType[i] == TYPE_MULTI_SELECT || optType[i] == TYPE_LIST
+                || optType[i] == TYPE_SCROLL_LIST) {
+            drawCollection(i, x, y, w);
         } else {
-            int ty = y + OPTION_ROW_H / 2;
-            int filled = valueToTrack(i, optTrackW[i]);
-            roundRect(optWidgetX[i], ty - 2, optTrackW[i], 4, 2, SLIDER_TRACK);
-            drawSliderNotches(i, optWidgetX[i], ty - 1, optTrackW[i]);
-            if (filled > 0) {
-                roundRect(optWidgetX[i], ty - 2, filled, 4, 2, ACCENT_DARK);
-            }
-            roundRect(optWidgetX[i] + filled - 2, ty - 4, 4, 8, 2, SLIDER_HANDLE);
-            this.q.a(formatOptionValue(i), optWidgetX[i] + optTrackW[i] + 6, midY,
-                    inert ? TEXT_DISABLED : TEXT);
+            drawNumberRow(i, x, y, w);
         }
-        if (inert) {
-            roundedOutline(optWidgetX[i], y + 4, optWidgetW[i], OPTION_ROW_H - 8, RADIUS_CHIP,
+        if (inert && optType[i] != TYPE_MULTI_SELECT && optType[i] != TYPE_LIST
+                && optType[i] != TYPE_SCROLL_LIST) {
+            roundedOutline(optWidgetX[i], y + 4, optWidgetW[i], headH - 8, RADIUS_CHIP,
                     0x20FFFFFF);
         }
+    }
+
+    // ---- option widget drawing (research/108) -------------------------------------------
+
+    private float togglePosition(int i, boolean on) {
+        float target = on ? 1.0f : 0.0f;
+        long start = optAnimStart[i];
+        if (start <= 0L) {
+            return target;
+        }
+        long elapsed = System.currentTimeMillis() - start;
+        if (elapsed >= TOGGLE_ANIM_MS) {
+            return target;
+        }
+        float u = Math.max(0.0f, elapsed / (float) TOGGLE_ANIM_MS);
+        float eased = 1.0f - (1.0f - u) * (1.0f - u) * (1.0f - u);
+        return optAnimFrom[i] + (target - optAnimFrom[i]) * eased;
+    }
+
+    private void drawOptionToggle(int i, int x, int y, boolean hovered) {
+        boolean on = "true".equals(optValue[i]);
+        float t = togglePosition(i, on);
+        roundRect(x, y, OPT_TOGGLE_W, OPT_TOGGLE_H, OPT_TOGGLE_H / 2,
+                hovered ? SWITCH_TRACK_HOVER : SWITCH_TRACK_IDLE);
+        roundRect(x + 1, y + 1, OPT_TOGGLE_W - 2, OPT_TOGGLE_H - 2, 2, SWITCH_INNER);
+        int knobX = x + Math.round((OPT_TOGGLE_W - OPT_TOGGLE_KNOB) * t);
+        roundRect(knobX, y, OPT_TOGGLE_KNOB, OPT_TOGGLE_H, OPT_TOGGLE_H / 2,
+                on ? SWITCH_ON : SWITCH_OFF);
+        roundRect(knobX + 1, y + 1, OPT_TOGGLE_KNOB - 2, OPT_TOGGLE_H - 2, 2, SWITCH_INNER);
+        String cap = on ? "on" : "off";
+        this.q.a(cap, knobX + OPT_TOGGLE_KNOB / 2 - this.q.a(cap) / 2, y + 1, WHITE);
+    }
+
+    private int triSegment(int i) {
+        String v = optValue[i] == null ? "" : optValue[i].toLowerCase(java.util.Locale.ROOT);
+        if ("true".equals(v) || "on".equals(v) || "1".equals(v)) {
+            return 2;
+        }
+        if ("false".equals(v) || "off".equals(v) || "0".equals(v)) {
+            return 0;
+        }
+        return 1;
+    }
+
+    private void drawTriGroup(int i, int x, int y) {
+        int tx = x + DETAIL_INDENT;
+        int ty = y + 2;
+        long now = System.currentTimeMillis();
+        float hoverT = lastHoverOption == i
+                ? Math.min(1.0f, (now - hoverChangeAt) / (float) TRI_ANIM_MS) : 0.0f;
+        int track = lerpArgb(SWITCH_TRACK_IDLE, SWITCH_TRACK_HOVER,
+                Math.round(hoverT * 100), 100);
+        roundRect(tx, ty, TRI_W, TRI_H, 5, track);
+        roundRect(tx + 1, ty + 1, TRI_W - 2, TRI_H - 2, 2, SWITCH_INNER);
+        int seg = triSegment(i);
+        int knobX = tx + Math.round(seg * TRI_SEG);
+        int knobW = Math.round(TRI_SEG);
+        int fillColor = seg == 0 ? SWITCH_OFF : (seg == 1 ? TRI_MIDDLE : SWITCH_ON);
+        roundRect(knobX, ty, knobW, TRI_H, 5, fillColor);
+        roundRect(knobX + 1, ty + 1, knobW - 2, TRI_H - 2, 2, SWITCH_INNER);
+        String[] caps = {"off", "/", "on"};
+        for (int k = 0; k < 3; k++) {
+            String cap = caps[k];
+            int cx = tx + Math.round(k * TRI_SEG + (TRI_SEG - this.q.a(cap)) / 2);
+            this.q.a(cap, cx, ty + 1, k == seg ? WHITE : 0x50FFFFFF);
+        }
+        int w = optCellW[i];
+        this.q.a(fit(optLabel[i], Math.max(1, x + w - 4 - (tx + 46))), tx + 46, y + 1,
+                optInert[i] ? TEXT_DISABLED : LUNAR_OPTION_LABEL);
+    }
+
+    private void drawCyclerArrow(int x, int y, boolean right) {
+        int cx = x + 6;
+        int cy = y + 6;
+        for (int k = 0; k < 4; k++) {
+            int px = right ? cx - 2 + k : cx + 2 - k;
+            fill(px, cy - 3 + k, 1, 1, TEXT_DIM);
+            fill(px, cy + 3 - k, 1, 1, TEXT_DIM);
+        }
+    }
+
+    private void drawCycler(int i, int x, int y, int w, boolean inert) {
+        int leftX = x + w - 115;
+        int rightX = x + w - 30;
+        drawCyclerArrow(leftX, y + 2, false);
+        drawCyclerArrow(rightX, y + 2, true);
+        String value = formatOptionValue(i);
+        int valueX = x + w - 64;
+        int maxW = Math.max(8, rightX - 4 - valueX);
+        this.q.a(fit(value, maxW), valueX, y + 3, inert ? TEXT_DISABLED : OPTION_VALUE_DIM);
+        if (!inert && optValue[i] != null && !optValue[i].equals(optDefault[i])) {
+            drawSmallReset(x + w - 9, y + 3, KEYBIND_RESET_SIZE, TEXT_DIM);
+        }
+    }
+
+    private void drawSmallReset(int x, int y, int size, int argb) {
+        int cx = x + size / 2;
+        int cy = y + size / 2;
+        int r = Math.max(2, size / 2 - 1);
+        for (int deg = 40; deg <= 320; deg += 14) {
+            double rad = Math.toRadians(deg);
+            fill(cx + (int) Math.round(r * Math.cos(rad)),
+                    cy + (int) Math.round(r * Math.sin(rad)), 1, 1, argb);
+        }
+        fill(cx + 1, cy - r - 1, 2, 1, argb);
+        fill(cx + 2, cy - r, 1, 1, argb);
+    }
+
+    private void drawNumberRow(int i, int x, int y, int w) {
+        boolean inert = optInert[i];
+        boolean reset = !inert && optValue[i] != null && !optValue[i].equals(optDefault[i]);
+        int trackX = sliderTrackX(i);
+        int trackW = optTrackW[i];
+        int cy = y + OPTION_ROW_H / 2;
+        int trackH = Math.max(1, OPTION_ROW_H / 4);
+        String value = formatOptionValue(i);
+        int valueX = trackX - 8 - this.q.a(value);
+        int labelRight = Math.max(x + DETAIL_INDENT + 4, valueX - 4);
+        this.q.a(fit(optLabel[i], labelRight - (x + DETAIL_INDENT)), x + DETAIL_INDENT, y + 3,
+                inert ? TEXT_DISABLED : LUNAR_OPTION_LABEL);
+        roundRect(trackX, cy - trackH / 2, trackW, trackH, 1, SLIDER_TRACK);
+        drawSliderNotches(i, trackX, cy, trackW);
+        int t = valueToTrack(i, trackW);
+        int handle = Math.max(3, OPTION_ROW_H / 3);
+        roundRect(trackX + t - handle / 2, cy - handle / 2, handle, handle,
+                handle / 2, SLIDER_HANDLE);
+        roundRect(trackX + t - handle / 2 + 1, cy - handle / 2 + 1,
+                Math.max(1, handle - 2), Math.max(1, handle - 2),
+                Math.max(1, handle / 2 - 1), 0x60FFFFFF);
+        if (textOption == i && textPart == 0) {
+            int fieldW = clampInt(this.q.a(textOptionBuffer) + 8, 16, 60);
+            int fieldX = Math.max(x + DETAIL_INDENT, valueX - 2);
+            roundRect(fieldX, y + 1, fieldW, 12, 2, FIELD_BG);
+            roundedOutline(fieldX, y + 1, fieldW, 12, 2, ACCENT);
+            String shown = fit(textOptionBuffer + ((tick / 6) % 2 == 0 ? "_" : ""), fieldW - 4);
+            this.q.a(shown, fieldX + 2, y + 3, FIELD_TEXT);
+        } else {
+            this.q.a(value, valueX, y + 3, inert ? TEXT_DISABLED : FIELD_TEXT);
+        }
+        if (reset) {
+            drawSmallReset(x + w - 9, y + 3, KEYBIND_RESET_SIZE, TEXT_DIM);
+        }
+    }
+
+    private void drawKeyChip(int i, int x, int y, int w) {
+        boolean active = capturingKey && captureOption == i;
+        boolean clash = !optInert[i] && optClash[i];
+        int cx = optWidgetX[i];
+        int cy = y + 1;
+        roundRect(cx, cy, optWidgetW[i], KEYBIND_CHIP_H, RADIUS_CHIP, KEYBIND_CHIP_FILL);
+        roundedOutline(cx, cy, optWidgetW[i], KEYBIND_CHIP_H, RADIUS_CHIP,
+                active ? KEYBIND_CHIP_BORDER_ON : KEYBIND_CHIP_BORDER);
+        String kb = active ? "?" : (optValue[i] == null || optValue[i].length() == 0
+                ? "NONE" : bindDisplay(optValue[i]));
+        int textW = Math.min(this.q.a(kb), optWidgetW[i] - 4);
+        this.q.a(fit(kb, optWidgetW[i] - 4), cx + (optWidgetW[i] - textW) / 2, cy + 2,
+                optInert[i] ? TEXT_DISABLED : (clash ? LUNAR_KEY_CLASH : LUNAR_KEY_TEXT));
+        if (!optInert[i] && optValue[i] != null && !optValue[i].equals(optDefault[i])) {
+            drawSmallReset(x + w - 9, cy + 2, KEYBIND_RESET_SIZE, TEXT_DIM);
+        }
+        if (clash && hoverOption == i && inRect(lastMouseX, lastMouseY, cx, cy,
+                optWidgetW[i], KEYBIND_CHIP_H)) {
+            drawKeybindTooltip("Used by " + optClashWith[i], lastMouseX, lastMouseY);
+        }
+    }
+
+    /** Clash tooltip: 14 high, radius 4, 0x90000000, white at +12.5/+9. */
+    private void drawKeybindTooltip(String text, int mouseX, int mouseY) {
+        if (text == null || text.length() == 0 || this.q == null) {
+            return;
+        }
+        String shown = fit(text, Math.max(20, panelW - 20));
+        int tw = this.q.a(shown);
+        int bx = Math.min(mouseX + 4, panelX + panelW - tw - 12);
+        int by = Math.min(mouseY + 8, panelY + panelH - 16);
+        roundRect(bx, by, tw + 10, 14, 4, LUNAR_TOOLTIP_FILL);
+        this.q.a(shown, bx + 5, by + 4, WHITE);
+    }
+
+    private void drawTextField(int i, int y) {
+        boolean editing = textOption == i && textPart == 0;
+        int fx = optWidgetX[i];
+        int fw = optWidgetW[i];
+        int fy = y + 1;
+        roundRect(fx, fy, fw, 12, RADIUS_CHIP, FIELD_BG);
+        roundedOutline(fx, fy, fw, 12, RADIUS_CHIP, editing ? ACCENT : PANEL_BORDER);
+        String text = editing ? textOptionBuffer : (optValue[i] == null ? "" : optValue[i]);
+        int pad = 4;
+        int scroll = editing ? textScroll : 0;
+        int caret = editing ? textCaret : -1;
+        if (editing && textAnchor != textCaret) {
+            int a = Math.min(textAnchor, textCaret);
+            int b = Math.max(textAnchor, textCaret);
+            int sx1 = fx + pad + this.q.a(text.substring(0, a))
+                    - this.q.a(text.substring(0, Math.min(scroll, text.length())));
+            int sx2 = fx + pad + this.q.a(text.substring(0, b))
+                    - this.q.a(text.substring(0, Math.min(scroll, text.length())));
+            int clip1 = clampInt(sx1, fx + pad, fx + fw - pad);
+            int clip2 = clampInt(sx2, fx + pad, fx + fw - pad);
+            fill(clip1, fy + 1, Math.max(0, clip2 - clip1), 10, FIELD_SELECTION);
+        }
+        String visible = text.length() > scroll ? text.substring(Math.min(scroll, text.length())) : "";
+        int room = Math.max(1, fw - pad * 2);
+        int used = 0;
+        int chars = 0;
+        while (chars < visible.length()
+                && used + this.q.a(String.valueOf(visible.charAt(chars))) <= room) {
+            used += this.q.a(String.valueOf(visible.charAt(chars)));
+            chars++;
+        }
+        this.q.a(visible.substring(0, chars), fx + pad, fy + 2,
+                text.length() == 0 && !editing ? FIELD_PLACEHOLDER : FIELD_TEXT);
+        if (text.length() == 0 && !editing) {
+            this.q.a("empty", fx + pad, fy + 2, FIELD_PLACEHOLDER);
+        }
+        if (editing && (tick / 6) % 2 == 0) {
+            int cx = fx + pad + this.q.a(text.substring(0, caret))
+                    - this.q.a(text.substring(0, Math.min(scroll, text.length())));
+            cx = clampInt(cx, fx + pad, fx + fw - pad - 1);
+            if (caret >= text.length() && text.length() < textMaxLength(i)) {
+                this.q.a("_", cx, fy + 2, FIELD_TEXT);
+            } else {
+                fill(cx, fy + 2, 1, 8, FIELD_TEXT);
+            }
+        }
+    }
+
+    private void drawActionChip(int i, int y) {
+        int bw = optWidgetW[i];
+        String caption = fit(optValue[i] == null ? "" : optValue[i], Math.max(1, bw - 8));
+        roundRect(optWidgetX[i], y + 1, bw, 12, RADIUS_CHIP, KEYBIND_CHIP_FILL);
+        roundedOutline(optWidgetX[i], y + 1, bw, 12, RADIUS_CHIP, KEYBIND_CHIP_BORDER);
+        this.q.a(caption, optWidgetX[i] + (bw - this.q.a(caption)) / 2, y + 4,
+                optInert[i] ? TEXT_DISABLED : LUNAR_KEY_TEXT);
+    }
+
+    private void drawMultiNumber(int i, int y) {
+        String[] vals = splitCsv(optValue[i]);
+        int n = Math.min(vals.length, MULTI_FIELD_MAX);
+        for (int k = 0; k < n; k++) {
+            int fx = optWidgetX[i] + k * (MULTI_FIELD_W + MULTI_FIELD_GAP);
+            int fy = y + 1;
+            boolean active = multiFieldOption == i && multiFieldIndex == k;
+            if (active) {
+                roundRect(fx, fy, MULTI_FIELD_W, MULTI_FIELD_H, 2, FIELD_BG);
+                roundedOutline(fx, fy, MULTI_FIELD_W, MULTI_FIELD_H, 2, ACCENT);
+                String shown = multiFieldBuffer.length() > 3
+                        ? multiFieldBuffer.substring(multiFieldBuffer.length() - 3) : multiFieldBuffer;
+                this.q.a(shown, fx + 2, fy + 2, FIELD_TEXT);
+                if ((tick / 6) % 2 == 0) {
+                    fill(fx + 2 + this.q.a(shown), fy + 2, 1, 8, FIELD_TEXT);
+                }
+            } else {
+                this.q.a(fit(vals[k], MULTI_FIELD_W), fx, y + 3, FIELD_TEXT);
+            }
+        }
+    }
+
+    private void drawAutoText(int i, int x, int y, int w) {
+        int chipX = Math.max(x + 40, x + w - 90);
+        int cmdW = Math.min(140, Math.max(20, chipX - (x + DETAIL_INDENT) - 4));
+        int cmdX = chipX - 4 - cmdW;
+        int fy = y + 1;
+        boolean cmdEditing = textOption == i && textPart == 1;
+        roundRect(cmdX, fy, cmdW, 12, RADIUS_CHIP, FIELD_BG);
+        roundedOutline(cmdX, fy, cmdW, 12, RADIUS_CHIP, cmdEditing ? ACCENT : PANEL_BORDER);
+        String cmd = cmdEditing ? textOptionBuffer : autoTextCommand(i);
+        this.q.a(fit(cmd.length() == 0 ? "command" : cmd, cmdW - 6), cmdX + 3, fy + 2,
+                cmd.length() == 0 ? FIELD_PLACEHOLDER : FIELD_TEXT);
+        boolean active = capturingKey && captureOption == i;
+        roundRect(chipX, fy, optWidgetW[i], 12, RADIUS_CHIP, KEYBIND_CHIP_FILL);
+        roundedOutline(chipX, fy, optWidgetW[i], 12, RADIUS_CHIP,
+                active ? KEYBIND_CHIP_BORDER_ON : KEYBIND_CHIP_BORDER);
+        String key = active ? "?" : autoTextKey(i);
+        if (key.length() == 0) {
+            key = "NONE";
+        }
+        int keyW = Math.min(this.q.a(key), optWidgetW[i] - 4);
+        this.q.a(fit(key, optWidgetW[i] - 4), chipX + (optWidgetW[i] - keyW) / 2, fy + 2,
+                LUNAR_KEY_TEXT);
+        drawDenyIcon(x + w - 15, fy + 3, TEXT_DIM);
+        drawLockIcon(x + w - 8, fy + 3, TEXT_DIM);
+        this.q.a(fit(optLabel[i], Math.max(1, cmdX - (x + DETAIL_INDENT) - 4)),
+                x + DETAIL_INDENT, y + 3, optInert[i] ? TEXT_DISABLED : LUNAR_OPTION_LABEL);
+    }
+
+    private String autoTextKey(int i) {
+        String v = optValue[i] == null ? "" : optValue[i];
+        int semi = v.indexOf(';');
+        return semi < 0 ? v : v.substring(0, semi);
+    }
+
+    private String autoTextCommand(int i) {
+        String v = optValue[i] == null ? "" : optValue[i];
+        int semi = v.indexOf(';');
+        return semi < 0 ? "" : v.substring(semi + 1);
+    }
+
+    private void drawDenyIcon(int x, int y, int argb) {
+        for (int k = 0; k < 4; k++) {
+            fill(x + k, y + k, 1, 1, argb);
+            fill(x + 3 - k, y + k, 1, 1, argb);
+        }
+    }
+
+    private void drawLockIcon(int x, int y, int argb) {
+        fill(x, y + 3, 5, 4, argb);
+        fill(x + 1, y + 1, 1, 2, argb);
+        fill(x + 3, y + 1, 1, 2, argb);
+        fill(x + 1, y, 3, 1, argb);
+    }
+
+    private void drawCollection(int i, int x, int y, int w) {
+        int h = optRowH[i];
+        if (!optExpand[i]) {
+            this.q.a(fit(optLabel[i], Math.max(1, w / 2)), x + DETAIL_INDENT, y + 3,
+                    optInert[i] ? TEXT_DISABLED : LUNAR_OPTION_LABEL);
+            this.q.a(fit(collectionSummary(i), Math.max(1, w / 2 - 20)), x + w / 2, y + 3,
+                    OPTION_VALUE_DIM);
+            drawChevronDown(x + w - 10, y + 4, TEXT_DIM);
+            return;
+        }
+        int top;
+        int bottom = y + h - 2;
+        if (optType[i] != TYPE_SCROLL_LIST) {
+            roundRect(x, y + 2, Math.max(10, w - 8), LIST_SEARCH_H, RADIUS_CHIP, FIELD_BG);
+            roundedOutline(x, y + 2, Math.max(10, w - 8), LIST_SEARCH_H, RADIUS_CHIP, PANEL_BORDER);
+            drawMagnifier(x + 4, y + 5, TEXT_DIM);
+            String query = optSearchText[i] == null ? "" : optSearchText[i];
+            this.q.a(fit(query.length() == 0 ? "search" : query, Math.max(1, w - 24)),
+                    x + 13, y + 5, query.length() == 0 ? FIELD_PLACEHOLDER : FIELD_TEXT);
+            drawChevronUp(x + w - 12, y + 5, TEXT_DIM);
+            top = y + 17;
+        } else {
+            top = y + 2;
+            if (optValue[i] != null && !optValue[i].equals(optDefault[i])) {
+                drawSmallReset(x + w - 8, y + 3, 6, TEXT_DIM);
+            }
+        }
+        int barX = optType[i] == TYPE_SCROLL_LIST ? x + w - 14 : x + w - 4;
+        int barH = Math.max(0, bottom - top - (optType[i] == TYPE_SCROLL_LIST ? 2 : 4));
+        int rows = Math.max(1, (bottom - top) / LIST_ROW_H);
+        int count = collectListRows(i);
+        int maxScroll = Math.max(0, count - rows);
+        int px = clampInt(optListPx[i], 0, maxScroll * LIST_ROW_H);
+        optListPx[i] = px;
+        int scroll = px / LIST_ROW_H;
+        optListScroll[i] = scroll;
+        for (int r = 0; r < rows; r++) {
+            int index = scroll + r;
+            if (index >= count) {
+                break;
+            }
+            int ry = top + r * LIST_ROW_H;
+            boolean selected = listRowSel[index];
+            boolean hover = inRect(lastMouseX, lastMouseY, x, ry, Math.max(1, w - 8), LIST_ROW_H);
+            if (selected) {
+                roundRect(x, ry, Math.max(1, w - 8), LIST_ROW_H, 3, LIST_ROW_SELECTED);
+            } else if (hover) {
+                roundRect(x, ry, Math.max(1, w - 8), LIST_ROW_H, 3, LIST_ROW_HOVER);
+            }
+            if (optType[i] == TYPE_SCROLL_LIST) {
+                drawUpDownArrows(x + 2, ry, index > 0, index < count - 1);
+                this.q.a(fit(listRowIds[index], Math.max(1, w - 30)), x + 14, ry + 2, TEXT);
+            } else {
+                if (selected) {
+                    drawAcceptIcon(x + 4, ry + 4, OK);
+                } else {
+                    drawDenyIcon(x + 4, ry + 4, TEXT_DISABLED);
+                }
+                this.q.a(fit(listRowIds[index], Math.max(1, w - 20)), x + 12, ry + 2,
+                        selected ? TEXT : TEXT_DIM);
+            }
+        }
+        drawLunarScrollbar(barX, top, LIST_BAR_W, barH, count * LIST_ROW_H, rows * LIST_ROW_H,
+                scroll * LIST_ROW_H);
+    }
+
+    private String collectionSummary(int i) {
+        if (optType[i] == TYPE_MULTI_SELECT) {
+            return csvCount(optValue[i]) + " selected";
+        }
+        return csvCount(optValue[i]) + " items";
+    }
+
+    /** Fills the row scratch for one list option; returns the row count. */
+    private int collectListRows(int i) {
+        int n = 0;
+        String query = (optSearchText[i] == null ? "" : optSearchText[i])
+                .toLowerCase(java.util.Locale.ROOT);
+        if (optType[i] == TYPE_MULTI_SELECT) {
+            String[] choices = optDefault[i] == null ? new String[0] : optDefault[i].split(",");
+            for (int k = 0; k < choices.length && n < LIST_CHOICE_CAP; k++) {
+                String id = choices[k].trim();
+                if (id.length() == 0) {
+                    continue;
+                }
+                if (query.length() > 0
+                        && id.toLowerCase(java.util.Locale.ROOT).indexOf(query) < 0) {
+                    continue;
+                }
+                listRowIds[n] = id;
+                listRowSel[n] = csvContains(optValue[i], id);
+                n++;
+            }
+            // Lunar sorts selected first, then by display text; insertion sort, bounded.
+            for (int a = 1; a < n; a++) {
+                String id = listRowIds[a];
+                boolean sel = listRowSel[a];
+                int b = a - 1;
+                while (b >= 0 && (sel && !listRowSel[b]
+                        || sel == listRowSel[b] && id.compareToIgnoreCase(listRowIds[b]) < 0)) {
+                    listRowIds[b + 1] = listRowIds[b];
+                    listRowSel[b + 1] = listRowSel[b];
+                    b--;
+                }
+                listRowIds[b + 1] = id;
+                listRowSel[b + 1] = sel;
+            }
+        } else {
+            String[] vals = optValue[i] == null ? new String[0] : optValue[i].split(",");
+            for (int k = 0; k < vals.length && n < LIST_CHOICE_CAP; k++) {
+                String id = vals[k].trim();
+                if (id.length() == 0) {
+                    continue;
+                }
+                if (optType[i] != TYPE_SCROLL_LIST && query.length() > 0
+                        && id.toLowerCase(java.util.Locale.ROOT).indexOf(query) < 0) {
+                    continue;
+                }
+                listRowIds[n] = id;
+                listRowSel[n] = false;
+                n++;
+            }
+        }
+        return n;
+    }
+
+    private static boolean csvContains(String csv, String id) {
+        if (csv == null) {
+            return false;
+        }
+        String[] parts = csv.split(",");
+        for (int k = 0; k < parts.length; k++) {
+            if (parts[k].trim().equals(id)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String[] splitCsv(String csv) {
+        if (csv == null || csv.length() == 0) {
+            return new String[0];
+        }
+        String[] parts = csv.split(",");
+        int n = 0;
+        for (int k = 0; k < parts.length; k++) {
+            if (parts[k].trim().length() > 0) {
+                parts[n++] = parts[k].trim();
+            }
+        }
+        if (n == parts.length) {
+            return parts;
+        }
+        String[] out = new String[n];
+        System.arraycopy(parts, 0, out, 0, n);
+        return out;
+    }
+
+    private void drawAcceptIcon(int x, int y, int argb) {
+        fill(x, y + 2, 1, 1, argb);
+        fill(x + 1, y + 3, 1, 1, argb);
+        fill(x + 2, y + 2, 1, 1, argb);
+        fill(x + 3, y + 1, 1, 1, argb);
+        fill(x + 3, y, 1, 1, argb);
+    }
+
+    private void drawUpDownArrows(int x, int y, boolean up, boolean down) {
+        for (int k = 0; k < 3; k++) {
+            if (up) {
+                fill(x + 2 - k, y + 1 + k, 1, 1, TEXT_DIM);
+                fill(x + 2 + k, y + 1 + k, 1, 1, TEXT_DIM);
+            }
+            if (down) {
+                fill(x + 2 - k, y + 7 - k, 1, 1, TEXT_DIM);
+                fill(x + 2 + k, y + 7 - k, 1, 1, TEXT_DIM);
+            }
+        }
+    }
+
+    /** Lunar scroll viewport: 4 px bar, thumb max(min(h*h/content,h), min(16,h/2)). */
+    private void drawLunarScrollbar(int x, int y, int w, int h, int content, int view, int offset) {
+        if (content <= view || h <= 0 || view <= 0) {
+            return;
+        }
+        roundRect(x, y, w, h, w / 2, SCROLL_TRACK);
+        int thumbH = Math.max(Math.min(h * h / content, h), Math.min(LIST_THUMB_MIN, h / 2));
+        int max = content - view;
+        int thumbY = max <= 0 ? y : y + (h - thumbH) * offset / max;
+        roundRect(x, thumbY, w, thumbH, w / 2,
+                inRect(lastMouseX, lastMouseY, x, thumbY, w, thumbH)
+                        ? SCROLL_THUMB_HOVER : SCROLL_THUMB);
     }
 
     /** Enum choices of one option, comma-separated in its default field. */
@@ -3197,33 +3803,44 @@ public class OjbsScreen extends axu {
         }
     }
 
-    /** Integer ranges get one notch per unit (capped), fractional ones four reference ticks. */
-    private void drawSliderNotches(int index, int x, int y, int trackW) {
-        if (trackW <= 6) {
+    /**
+     * Lunar notches: major ticks only when the range is a whole number of hundredths and the
+     * rule displays integers; capped at 20 (a cap hit draws just the two endpoints). Alpha
+     * fades 40 per tick while dragging and is skipped below 50.
+     */
+    private void drawSliderNotches(int index, int trackX, int centerY, int trackW) {
+        if (trackW <= 6 || sliderNotchOption != index) {
+            return;
+        }
+        long elapsed = System.currentTimeMillis() - sliderNotchAt;
+        int alpha;
+        if (draggingSlider && dragOption == index) {
+            alpha = (int) Math.min(255, elapsed * 800L / 1000L);
+        } else {
+            alpha = (int) Math.max(0, 255 - elapsed * 800L / 1000L);
+        }
+        if (alpha <= SLIDER_NOTCH_SKIP) {
             return;
         }
         double min = parseDouble(optMin[index], 0.0);
         double max = parseDouble(optMax[index], 1.0);
-        if (max < min) {
-            double t = min;
-            min = max;
-            max = t;
-        }
-        double range = max - min;
+        double range = Math.abs(max - min);
         if (range <= 0.0) {
             return;
         }
-        int notches;
-        if (optType[index] == TYPE_INT && range <= SLIDER_NOTCH_MAX) {
-            notches = (int) Math.floor(range) + 1;
-        } else {
-            notches = 4;
+        int major = 1;
+        if (Math.abs(range * 100.0 - Math.round(range * 100.0)) < 1e-6
+                && (optType[index] == TYPE_INT)) {
+            major = (int) Math.round(range);
         }
-        notches = Math.min(notches, SLIDER_NOTCH_MAX + 1);
-        int alpha = index == hoverOption ? 0x60 : 0x30;
-        for (int k = 0; k < notches; k++) {
-            int nx = x + (int) Math.round(trackW * (notches == 1 ? 0.0 : k / (double) (notches - 1)));
-            fill(nx, y - 1, 1, 5, (alpha << 24) | 0x00FFFFFF);
+        if (major > SLIDER_NOTCH_MAX || major < 1) {
+            major = 1;
+        }
+        int majorH = OPTION_ROW_H / 4 + 2;
+        int ink = (alpha << 24) | SLIDER_NOTCH_RGB;
+        for (int k = 0; k <= major; k++) {
+            int nx = trackX + trackW * k / major;
+            fill(nx, centerY - majorH / 2, 1, majorH, ink);
         }
     }
 
@@ -3236,32 +3853,43 @@ public class OjbsScreen extends axu {
      * runs out of height. Geometry follows Lunar: a 114x60 SV square, 9 px hue and alpha
      * columns, then the hex field and the swatch grid.
      */
+    /**
+     * Geometry of the inline picker: the 14 px header is the option row itself and the
+     * 80-high widget draws below it. Lunar's columns: 112 chroma panel, 114 SV square,
+     * 9 hue, 9 alpha, separators at +266/+295/+314, swatches from +271.5.
+     */
     private void layoutColorPicker(int index) {
-        int rowY = optRowY[index];
-        pickerW = Math.min(190, Math.max(120, contentW - 4));
-        pickerH = 14 + PICKER_SV_H + 16;
-        pickerX = contentX + 2;
-        pickerY = rowY + OPTION_ROW_H;
-        if (pickerY + pickerH > contentY + contentH) {
-            pickerY = rowY - pickerH;
-        }
-        if (pickerY < contentY) {
-            pickerY = contentY;
-        }
-        pickerSvX = pickerX + 4;
-        pickerSvY = pickerY + 14;
+        int x = optCellX[index];
+        int y = optRowY[index];
+        int w = optCellW[index];
+        pickerX = x;
+        pickerY = y;
+        pickerW = w;
+        pickerH = PICKER_EXPANDED_H;
+        pickerPanelX = x;
+        pickerPanelY = y + 14;
+        pickerSvX = x + 118;
+        pickerSvY = y + 14;
         pickerColH = PICKER_SV_H;
-        pickerHueX = pickerSvX + PICKER_SV_W + 3;
-        pickerHueY = pickerSvY;
-        pickerAlphaX = pickerHueX + PICKER_COL_W + 3;
-        pickerAlphaY = pickerSvY;
-        pickerHexW = 52;
-        pickerHexX = pickerX + 4;
-        pickerHexY = pickerSvY + PICKER_SV_H + 3;
-        pickerSwX = pickerAlphaX + PICKER_COL_W + 6;
-        pickerSwY = pickerSvY;
-        pickerSwCols = Math.max(1, Math.min(3, (pickerX + pickerW - 4 - pickerSwX) / (PICKER_SWATCH + 2)));
-        pickerSwRows = Math.min(6, Math.max(1, PICKER_SV_H / (PICKER_SWATCH + 2)));
+        pickerHueX = x + 238;
+        pickerHueY = y + 14;
+        pickerAlphaX = x + 252;
+        pickerAlphaY = y + 14;
+        pickerHexW = PICKER_HEX_W;
+        pickerHexX = x + w - 68;
+        pickerHexY = y + 2;
+        pickerSwX = x + 271;
+        pickerSwY = y + 15;
+        pickerSwCols = 2;
+        pickerSwRows = 6;
+        pickerChromaBoxX = x + 7;
+        pickerChromaBoxY = y + 17;
+        pickerChromaSliderX = x + 61;
+        pickerChromaSliderY = y + 30;
+        pickerChromaSliderW = 43;
+        pickerChromaTypeX = x + 7;
+        pickerChromaTypeY = y + 43;
+        pickerChromaTypeW = 110;
     }
 
     private int pickerArgb() {
@@ -3280,29 +3908,79 @@ public class OjbsScreen extends axu {
         pickerSat = pickerHsv[1];
         pickerBri = pickerHsv[2];
         pickerAlpha = (argb >>> 24) & 0xFF;
-        pickerHex = formatColorHex(argb);
+        pickerHex = hexValue(argb);
         focusArea = AREA_DETAIL;
         optCursor = index;
     }
 
-    private void drawColorPicker() {
-        if (pickerOption < 0 || pickerOption >= optCount || optRowY[pickerOption] < 0) {
-            return;
+    /** Collapsed colour header: swatch, hex field, favourite and reset, inside the 14 px row. */
+    private void drawColorHeader(int i, int x, int y, int w) {
+        int argb = parseColor(optValue[i], 0xFFFFFFFF);
+        int preview = chromaOn[i]
+                ? chromaArgb(argb, chromaSpeed[i], chromaType[i], x + w) : argb;
+        int sx = x + w - 84;
+        roundRect(sx, y + 2, 10, 10, 8, 0x35000000);
+        roundRect(sx + 1, y + 3, 8, 8, 3, preview);
+        roundedOutline(sx + 1, y + 3, 8, 8, 3, 0xAFFFFFFF);
+        int hx = x + w - 68;
+        boolean hexEditing = pickerOption == i && pickerHexEditing;
+        roundRect(hx, y + 2, PICKER_HEX_W, PICKER_HEX_H, 2, hexEditing ? 0x60000000 : 0x30000000);
+        if (hexEditing) {
+            roundedOutline(hx, y + 2, PICKER_HEX_W, PICKER_HEX_H, 2, ACCENT);
         }
-        roundRect(pickerX, pickerY, pickerW, pickerH, RADIUS_CARD, 0xF00D0F15);
-        roundedOutline(pickerX, pickerY, pickerW, pickerH, RADIUS_CARD, ACCENT_DARK);
-        this.q.a("Colour", pickerX + 4, pickerY + 3, TEXT_DIM);
-        roundRect(pickerX + pickerW - 18, pickerY + 3, 12, 8, 2, pickerArgb());
-        roundedOutline(pickerX + pickerW - 18, pickerY + 3, 12, 8, 2, 0x60FFFFFF);
+        String hex = hexEditing
+                ? pickerHex + ((tick / 6) % 2 == 0 ? "_" : "") : hexValue(argb);
+        int textX = hx + 2;
+        int room = PICKER_HEX_W - 4;
+        if (this.q.a("#" + hex) <= room) {
+            this.q.a("#", textX, y + 3, 0x80C1C0BE);
+            this.q.a(hex, textX + this.q.a("#"), y + 3, 0x80C1C0BE);
+        } else {
+            this.q.a(fit(hex, room), textX, y + 3, 0x80C1C0BE);
+        }
+        boolean favHover = inRect(lastMouseX, lastMouseY, x + w - 20, y + 2, 10, 10);
+        drawStar(x + w - 18, y + 4, 6, favHover ? 0xCCFFE066 : 0x80FFE066);
+        if (optValue[i] != null && !optValue[i].equals(optDefault[i])) {
+            drawSmallReset(x + w - 8, y + 4, 6, TEXT_DIM);
+        }
+    }
+
+    /** Expanded colour body, 80 high: chroma panel, SV square, hue/alpha columns, swatches. */
+    private void drawColorBody(int i, int x, int y) {
+        roundRect(pickerPanelX, pickerPanelY, PICKER_PANEL_W, 60, 4, 0x20000000);
+        // Chroma children: 110x12 checkbox, 43x12 speed slider, 110 wide type cycler.
+        int cbx = pickerChromaBoxX;
+        int cby = pickerChromaBoxY;
+        roundRect(cbx, cby + 2, 8, 8, 2, chromaOn[i] ? ACCENT : 0x40FFFFFF);
+        if (chromaOn[i]) {
+            fill(cbx + 2, cby + 4, 4, 4, WHITE);
+        }
+        this.q.a("Chroma", cbx + 12, cby + 2, 0xFFC1C0BE);
+        this.q.a("Speed", pickerPanelX + 7, pickerChromaSliderY + 1, 0xAFC1C0BE);
+        String speedText = String.valueOf(chromaSpeed[i]);
+        this.q.a(speedText, pickerPanelX + 59 - this.q.a(speedText),
+                pickerChromaSliderY + 1, 0xAFC1C0BE);
+        int sty = pickerChromaSliderY + 6;
+        roundRect(pickerChromaSliderX, sty - 1, pickerChromaSliderW, 3, 1, SLIDER_TRACK);
+        int spos = (chromaSpeed[i] - CHROMA_SPEED_MIN) * (pickerChromaSliderW - 4)
+                / Math.max(1, CHROMA_SPEED_MAX - CHROMA_SPEED_MIN);
+        roundRect(pickerChromaSliderX + spos, sty - 2, 4, 4, 2, SLIDER_HANDLE);
+        String typeLabel = CHROMA_TYPE_LABELS[chromaType[i] % CHROMA_TYPE_LABELS.length];
+        drawCyclerArrow(pickerChromaTypeX, pickerChromaTypeY, false);
+        drawCyclerArrow(pickerChromaTypeX + pickerChromaTypeW - 13, pickerChromaTypeY, true);
+        this.q.a(typeLabel, pickerChromaTypeX + (pickerChromaTypeW - this.q.a(typeLabel)) / 2,
+                pickerChromaTypeY + 2, 0xAFC1C0BE);
 
         // SV square: dithered in 3 px cells because the helper has no texture upload path.
+        int svHue = chromaOn[i]
+                ? chromaHue(chromaSpeed[i], chromaType[i], pickerSvX) : pickerHue;
         for (int vy = 0; vy < PICKER_SV_H; vy += PICKER_CELL) {
             int v = 255 - vy * 255 / (PICKER_SV_H - 1);
             int cellH = Math.min(PICKER_CELL, PICKER_SV_H - vy);
             for (int ux = 0; ux < PICKER_SV_W; ux += PICKER_CELL) {
                 int s = ux * 255 / (PICKER_SV_W - 1);
                 int cellW = Math.min(PICKER_CELL, PICKER_SV_W - ux);
-                fill(pickerSvX + ux, pickerSvY + vy, cellW, cellH, hsvToArgb(pickerHue, s, v, 255));
+                fill(pickerSvX + ux, pickerSvY + vy, cellW, cellH, hsvToArgb(svHue, s, v, 255));
             }
         }
         roundedOutline(pickerSvX - 1, pickerSvY - 1, PICKER_SV_W + 2, PICKER_SV_H + 2, 1, 0x40FFFFFF);
@@ -3312,64 +3990,67 @@ public class OjbsScreen extends axu {
         roundedOutline(markerX - 1, markerY - 1, 3, 3, 1, 0xFF000000);
 
         // Hue column.
-        for (int i = 0; i < pickerColH; i++) {
-            fill(pickerHueX, pickerHueY + i, PICKER_COL_W, 1,
-                    hsvToArgb(i * 360 / pickerColH, 255, 255, 255));
+        for (int k = 0; k < pickerColH; k++) {
+            fill(pickerHueX, pickerHueY + k, PICKER_COL_W, 1,
+                    hsvToArgb(k * 360 / pickerColH, 255, 255, 255));
         }
         int hueMarker = pickerHue * pickerColH / 360;
         fill(pickerHueX - 1, pickerHueY + hueMarker, PICKER_COL_W + 2, 1, 0xFFFFFFFF);
 
         // Alpha column: checkerboard under a colour ramp.
-        for (int i = 0; i < pickerColH; i += 2) {
-            fill(pickerAlphaX, pickerAlphaY + i, PICKER_COL_W, Math.min(2, pickerColH - i),
-                    ((i / 2) % 2 == 0) ? 0xFF9A9A9A : 0xFF6A6A6A);
+        for (int k = 0; k < pickerColH; k += 2) {
+            fill(pickerAlphaX, pickerAlphaY + k, PICKER_COL_W, Math.min(2, pickerColH - k),
+                    ((k / 2) % 2 == 0) ? 0xFF9A9A9A : 0xFF6A6A6A);
         }
         int rgb = hsvToArgb(pickerHue, pickerSat, pickerBri, 255) & 0x00FFFFFF;
-        for (int i = 0; i < pickerColH; i++) {
-            int a = 255 - i * 255 / Math.max(1, pickerColH - 1);
-            fill(pickerAlphaX, pickerAlphaY + i, PICKER_COL_W, 1, (a << 24) | rgb);
+        for (int k = 0; k < pickerColH; k++) {
+            int a = 255 - k * 255 / Math.max(1, pickerColH - 1);
+            fill(pickerAlphaX, pickerAlphaY + k, PICKER_COL_W, 1, (a << 24) | rgb);
         }
         int alphaMarker = (255 - pickerAlpha) * pickerColH / 255;
         fill(pickerAlphaX - 1, pickerAlphaY + alphaMarker, PICKER_COL_W + 2, 1, 0xFFFFFFFF);
 
-        // Hex field, editable in place.
-        roundRect(pickerHexX, pickerHexY, pickerHexW, 10, RADIUS_CHIP, FIELD_BG);
-        roundedOutline(pickerHexX, pickerHexY, pickerHexW, 10, RADIUS_CHIP,
-                pickerHexEditing ? ACCENT : PANEL_BORDER);
-        String hex = pickerHexEditing ? pickerHex + ((tick / 10) % 2 == 0 ? "_" : "") : pickerHex;
-        this.q.a(fit(hex, pickerHexW - 4), pickerHexX + 3, pickerHexY + 1,
-                pickerHexEditing ? TEXT : TEXT_DIM);
+        // Column separators, 0x20A2A2A2.
+        fill(x + 266, y + 14, 1, 60, 0x20A2A2A2);
+        fill(x + 295, y + 14, 1, 60, 0x20A2A2A2);
+        fill(x + 314, y + 14, 1, 60, 0x20A2A2A2);
 
-        // Swatch grid: 14 defaults then the recent deque, three columns.
-        int total = Math.min(PICKER_DEFAULT_SWATCHES + pickerRecentCount, pickerSwCols * pickerSwRows);
-        for (int k = 0; k < total; k++) {
-            int col = k % pickerSwCols;
-            int row = k / pickerSwCols;
-            int sx = pickerSwX + col * (PICKER_SWATCH + 2);
-            int sy = pickerSwY + row * (PICKER_SWATCH + 2);
-            int swatch = k < PICKER_DEFAULT_SWATCHES
-                    ? PICKER_DEFAULTS[k] : pickerRecent[k - PICKER_DEFAULT_SWATCHES];
-            roundRect(sx - 1, sy - 1, PICKER_SWATCH + 2, PICKER_SWATCH + 2, 4, 0x35000000);
-            fill(sx, sy, PICKER_SWATCH, PICKER_SWATCH, swatch);
-            roundedOutline(sx, sy, PICKER_SWATCH, PICKER_SWATCH, 2, 0x30FFFFFF);
+        // Swatches: 12 defaults (2 cols), up to 6 recent (1 col), up to 12 saved (2 cols).
+        for (int row = 0; row < 6; row++) {
+            int sy = pickerSwY + row * PICKER_SWATCH_PITCH;
+            for (int col = 0; col < 2; col++) {
+                int k = row * 2 + col;
+                if (k < PICKER_DEFAULT_SWATCHES) {
+                    drawSwatch(pickerSwX + col * PICKER_SWATCH_PITCH, sy, PICKER_DEFAULTS[k]);
+                }
+            }
+            if (row < pickerRecentCount) {
+                drawSwatch(x + 301, sy, pickerRecent[row]);
+            }
+            for (int col = 0; col < 2; col++) {
+                int k = row * 2 + col;
+                if (k < pickerSavedCount) {
+                    drawSwatch(x + 318 + col * PICKER_SWATCH_PITCH, sy, pickerSaved[k]);
+                }
+            }
         }
     }
 
+    private void drawSwatch(int x, int y, int argb) {
+        roundRect(x, y, PICKER_SWATCH, PICKER_SWATCH, 4, 0x35000000);
+        roundRect(x, y, PICKER_SWATCH, PICKER_SWATCH, 4, argb);
+    }
+
     /**
-     * Picker hit test. Returns true when the click was consumed. Clicks outside both the
-     * panel and its option row close the picker and fall through to the normal row logic.
+     * Picker body hit test. Returns false for the 14 px header so the option row keeps its
+     * own header zones (reset, favourite, hex, expand).
      */
     private boolean pickerClick(int mouseX, int mouseY) {
-        if (pickerOption < 0) {
+        if (pickerOption < 0 || pickerOption >= optCount) {
             return false;
         }
-        boolean inPanel = inRect(mouseX, mouseY, pickerX, pickerY, pickerW, pickerH);
-        if (!inPanel) {
-            if (!inRect(mouseX, mouseY, contentX, optRowY[pickerOption], contentW, OPTION_ROW_H)) {
-                pickerOption = -1;
-                pickerDrag = 0;
-                pickerHexEditing = false;
-            }
+        int i = pickerOption;
+        if (optRowY[i] < 0 || mouseY < optRowY[i] + OPTION_ROW_H) {
             return false;
         }
         if (inRect(mouseX, mouseY, pickerSvX, pickerSvY, PICKER_SV_W, PICKER_SV_H)) {
@@ -3387,34 +4068,77 @@ public class OjbsScreen extends axu {
             pickerDragAt(mouseX, mouseY);
             return true;
         }
-        if (inRect(mouseX, mouseY, pickerHexX, pickerHexY, pickerHexW, 10)) {
-            pickerHexEditing = true;
-            pickerHex = "#";
+        if (inRect(mouseX, mouseY, pickerChromaBoxX, pickerChromaBoxY, 110, 12)) {
+            chromaOn[i] = !chromaOn[i];
             return true;
         }
-        int total = Math.min(PICKER_DEFAULT_SWATCHES + pickerRecentCount, pickerSwCols * pickerSwRows);
-        for (int k = 0; k < total; k++) {
-            int col = k % pickerSwCols;
-            int row = k / pickerSwCols;
-            int sx = pickerSwX + col * (PICKER_SWATCH + 2);
-            int sy = pickerSwY + row * (PICKER_SWATCH + 2);
-            if (inRect(mouseX, mouseY, sx, sy, PICKER_SWATCH, PICKER_SWATCH)) {
-                int swatch = k < PICKER_DEFAULT_SWATCHES
-                        ? PICKER_DEFAULTS[k] : pickerRecent[k - PICKER_DEFAULT_SWATCHES];
-                hsvFromArgb(swatch, pickerHsv);
-                pickerHue = pickerHsv[0];
-                pickerSat = pickerHsv[1];
-                pickerBri = pickerHsv[2];
-                pickerAlpha = (swatch >>> 24) & 0xFF;
-                pickerHex = formatColorHex(swatch);
-                applyPickerValue();
-                return true;
-            }
+        if (inRect(mouseX, mouseY, pickerChromaSliderX, pickerChromaSliderY,
+                pickerChromaSliderW, 12)) {
+            pickerDrag = 4;
+            pickerDragAt(mouseX, mouseY);
+            return true;
+        }
+        if (inRect(mouseX, mouseY, pickerChromaTypeX, pickerChromaTypeY,
+                pickerChromaTypeW, 12)) {
+            chromaType[i] = (chromaType[i] + 1) % CHROMA_TYPE_LABELS.length;
+            return true;
+        }
+        int swatch = pickerSwatchAt(mouseX, mouseY);
+        if (swatch >= 0) {
+            applyPickerSwatch(swatch);
+            return true;
         }
         return true;
     }
 
-    /** Drag math from research/52 3.8: both axes clamp to the inside of the widget. */
+    /** Swatch slot under the mouse: 0-11 defaults, 12-17 recent, 18-29 saved, else -1. */
+    private int pickerSwatchAt(int mouseX, int mouseY) {
+        if (pickerOption < 0) {
+            return -1;
+        }
+        int x = optCellX[pickerOption];
+        for (int row = 0; row < 6; row++) {
+            int sy = pickerSwY + row * PICKER_SWATCH_PITCH;
+            for (int col = 0; col < 2; col++) {
+                if (row * 2 + col < PICKER_DEFAULT_SWATCHES
+                        && inRect(mouseX, mouseY, pickerSwX + col * PICKER_SWATCH_PITCH, sy,
+                                PICKER_SWATCH, PICKER_SWATCH)) {
+                    return row * 2 + col;
+                }
+                if (row * 2 + col < pickerSavedCount
+                        && inRect(mouseX, mouseY, x + 318 + col * PICKER_SWATCH_PITCH, sy,
+                                PICKER_SWATCH, PICKER_SWATCH)) {
+                    return 18 + row * 2 + col;
+                }
+            }
+            if (row < pickerRecentCount && inRect(mouseX, mouseY, x + 301, sy,
+                    PICKER_SWATCH, PICKER_SWATCH)) {
+                return 12 + row;
+            }
+        }
+        return -1;
+    }
+
+    private void applyPickerSwatch(int slot) {
+        int argb;
+        if (slot < 12) {
+            argb = PICKER_DEFAULTS[slot];
+        } else if (slot < 18) {
+            argb = pickerRecent[slot - 12];
+        } else {
+            argb = pickerSaved[slot - 18];
+        }
+        hsvFromArgb(argb, pickerHsv);
+        pickerHue = pickerHsv[0];
+        pickerSat = pickerHsv[1];
+        pickerBri = pickerHsv[2];
+        pickerAlpha = (argb >>> 24) & 0xFF;
+        pickerHex = hexValue(argb);
+        applyPickerValue();
+        pushRecentColor(argb);
+    }
+
+    /** Drag math from research/108 5.3: both axes clamp to the inside of the widget. */
     private void pickerDragAt(int mouseX, int mouseY) {
         if (pickerDrag == 1) {
             int u = (mouseX - pickerSvX) * 255 / Math.max(1, PICKER_SV_W - 2);
@@ -3427,10 +4151,19 @@ public class OjbsScreen extends axu {
         } else if (pickerDrag == 3) {
             int a = 255 - (mouseY - (pickerAlphaY + 1)) * 255 / Math.max(1, pickerColH - 2);
             pickerAlpha = clampInt(a, 0, 255);
+        } else if (pickerDrag == 4) {
+            if (pickerOption < 0 || pickerOption >= optCount) {
+                return;
+            }
+            int u = (mouseX - pickerChromaSliderX) * (CHROMA_SPEED_MAX - CHROMA_SPEED_MIN)
+                    / Math.max(1, pickerChromaSliderW - 1);
+            chromaSpeed[pickerOption] = clampInt(CHROMA_SPEED_MIN + u,
+                    CHROMA_SPEED_MIN, CHROMA_SPEED_MAX);
+            return;
         } else {
             return;
         }
-        pickerHex = formatColorHex(pickerArgb());
+        pickerHex = hexValue(pickerArgb());
         applyPickerValue();
     }
 
@@ -3448,8 +4181,29 @@ public class OjbsScreen extends axu {
         int argb = pickerArgb();
         pushRecentColor(argb);
         setOptionValue(pickerOption, formatColorHex(argb));
-        pickerHex = formatColorHex(argb);
+        pickerHex = hexValue(argb);
         pickerDrag = 0;
+    }
+
+    private void pushSavedColor(int argb) {
+        int at = -1;
+        for (int i = 0; i < pickerSavedCount; i++) {
+            if (pickerSaved[i] == argb) {
+                at = i;
+                break;
+            }
+        }
+        if (at == 0) {
+            return;
+        }
+        int limit = at < 0 ? Math.min(pickerSavedCount, PICKER_SAVED_CAP - 1) : at;
+        for (int i = limit; i > 0; i--) {
+            pickerSaved[i] = pickerSaved[i - 1];
+        }
+        pickerSaved[0] = argb;
+        if (at < 0 && pickerSavedCount < PICKER_SAVED_CAP) {
+            pickerSavedCount++;
+        }
     }
 
     private void pushRecentColor(int argb) {
@@ -3473,27 +4227,28 @@ public class OjbsScreen extends axu {
         }
     }
 
-    /** Hex field keys: A-F 0-9 append, Backspace deletes, Enter applies, Esc cancels. */
+    /** Hex field keys: 8 value chars, upper-case, non-hex stripped; Enter applies, Esc cancels. */
     private boolean pickerHexKey(char typedChar, int keyCode) {
         if (!pickerHexEditing) {
             return false;
         }
         if (keyCode == KEY_ESCAPE) {
             pickerHexEditing = false;
-            pickerHex = formatColorHex(pickerArgb());
+            pickerHex = hexValue(pickerArgb());
             return true;
         }
         if (keyCode == KEY_ENTER) {
-            int argb = parseColor(pickerHex, pickerArgb());
+            String padded = padHex8(pickerHex);
+            int argb = parseColor("#" + padded, pickerArgb());
             hsvFromArgb(argb, pickerHsv);
             pickerHue = pickerHsv[0];
             pickerSat = pickerHsv[1];
             pickerBri = pickerHsv[2];
             pickerAlpha = (argb >>> 24) & 0xFF;
             pickerHexEditing = false;
-            pickerHex = formatColorHex(argb);
+            pickerHex = hexValue(argb);
             if (pickerOption >= 0 && pickerOption < optCount) {
-                setOptionValue(pickerOption, pickerHex);
+                setOptionValue(pickerOption, formatColorHex(argb));
             }
             return true;
         }
@@ -3504,14 +4259,18 @@ public class OjbsScreen extends axu {
             return true;
         }
         int digit = hexDigit(typedChar);
-        if (digit >= 0 && pickerHex.length() < PICKER_MAX_HEX + 1) {
-            // Keep the leading '#', cap the eight value chars after it.
-            if (pickerHex.length() == 0) {
-                pickerHex = "#";
-            }
+        if (digit >= 0 && pickerHex.length() < PICKER_MAX_HEX) {
             pickerHex += Character.toUpperCase(typedChar);
         }
         return true;
+    }
+
+    private static String padHex8(String value) {
+        StringBuilder out = new StringBuilder(value == null ? "" : value);
+        while (out.length() < 8) {
+            out.insert(0, '0');
+        }
+        return out.length() > 8 ? out.substring(out.length() - 8) : out.toString();
     }
 
     // ======================================================================================
@@ -6046,8 +6805,8 @@ public class OjbsScreen extends axu {
         fill(x + 1, y + SETTINGS_HEADER_H, Math.max(0, w - 2), 1, LUNAR_HAIRLINE);
         drawSettingsPage(x, y + SETTINGS_HEADER_H + 4, w);
         drawDropdown();
-        drawColorPicker();
         if (hoverOption >= 0 && hoverOption < optCount && optClash[hoverOption]
+                && optType[hoverOption] != TYPE_KEYBIND
                 && optClashWith[hoverOption] != null && optClashWith[hoverOption].length() > 0) {
             drawTooltip("clashes with " + optClashWith[hoverOption], lastMouseX, lastMouseY);
         }
@@ -6439,7 +7198,7 @@ public class OjbsScreen extends axu {
             }
             this.q.a(fit(OjbsHelper.getSettingLabel(i), settingW[i] - 34),
                     settingX[i] + DETAIL_INDENT, ry + 5, LUNAR_OPTION_LABEL);
-            drawSwitch(settingX[i] + settingW[i] - 22, ry + 6, OjbsHelper.getSetting(i));
+            drawSwitch(settingX[i] + settingW[i] - 22, ry + 3, OjbsHelper.getSetting(i));
         }
         if (settingsMenuTop + 10 + 2 * OPTION_ROW_H + 8 <= contentY + contentH) {
             this.q.a("Session-only until Rust persists them.", x + 6,
@@ -7135,23 +7894,50 @@ public class OjbsScreen extends axu {
     }
 
     private static int chatWidgetType(String type) {
-        if ("int".equals(type) || "integer".equals(type)) {
+        if ("int".equals(type) || "integer".equals(type) || "long".equals(type)
+                || "short".equals(type) || "byte".equals(type)) {
             return TYPE_INT;
         }
         if ("float".equals(type) || "double".equals(type) || "number".equals(type)) {
             return TYPE_FLOAT;
         }
-        if ("enum".equals(type) || "choice".equals(type)) {
+        if ("enum".equals(type) || "choice".equals(type) || "select".equals(type)) {
             return TYPE_ENUM;
         }
         if ("color".equals(type) || "colour".equals(type)) {
             return TYPE_COLOR;
         }
-        if ("text".equals(type)) {
+        if ("text".equals(type) || "string".equals(type)) {
             return TYPE_TEXT;
         }
-        if ("action".equals(type)) {
+        if ("keybind".equals(type)) {
+            return TYPE_KEYBIND;
+        }
+        if ("action".equals(type) || "button".equals(type)) {
             return TYPE_ACTION;
+        }
+        if ("tristate".equals(type) || "tri-state".equals(type)) {
+            return TYPE_TRI_STATE;
+        }
+        if ("multinumber".equals(type) || "multi-number".equals(type)) {
+            return TYPE_MULTI_NUMBER;
+        }
+        if ("dropdown".equals(type) || "deviceselect".equals(type)
+                || "nameddropdown".equals(type) || "navigation".equals(type)) {
+            return TYPE_DROPDOWN;
+        }
+        if ("multiselect".equals(type) || "multi-select".equals(type)
+                || "itemselect".equals(type) || "item-select".equals(type)) {
+            return TYPE_MULTI_SELECT;
+        }
+        if ("list".equals(type)) {
+            return TYPE_LIST;
+        }
+        if ("scrolllist".equals(type) || "scroll-list".equals(type)) {
+            return TYPE_SCROLL_LIST;
+        }
+        if ("autotext".equals(type) || "autotext-hotkey".equals(type)) {
+            return TYPE_AUTOTEXT;
         }
         return TYPE_BOOLEAN;
     }
@@ -11782,6 +12568,11 @@ public class OjbsScreen extends axu {
             return;
         }
         // Pack rows: half options pair into two columns of w/2; full options take a row.
+        // Every option's height is known here: an open colour is 80, an open list up to 140.
+        for (int k = 0; k < optFilterCount; k++) {
+            int i = optFilter[k];
+            optRowH[i] = optionHeight(i);
+        }
         int rowCount = 0;
         int pendingHalf = -1;
         for (int k = 0; k < optFilterCount && rowCount < optPackRowA.length; k++) {
@@ -11816,8 +12607,34 @@ public class OjbsScreen extends axu {
             rowCount++;
         }
         optPackRowCount = rowCount;
-        optVisibleRows = Math.max(0, (optionBottom - optionTop) / OPTION_ROW_H);
-        optScroll = clampInt(optScroll, 0, Math.max(0, optPackRowCount - optVisibleRows));
+        // Variable row heights: optScroll is in rows, the visible count is walked forward,
+        // and the maximum scroll is walked from the end so the last row is always reachable.
+        int available = Math.max(0, optionBottom - optionTop);
+        optMaxScroll = 0;
+        int tail = 0;
+        for (int r = optPackRowCount - 1; r >= 0; r--) {
+            int rh = packRowHeight(r);
+            if (tail + rh > available && tail > 0) {
+                break;
+            }
+            tail += rh;
+            optMaxScroll = r;
+        }
+        if (optPackRowCount == 0) {
+            optMaxScroll = 0;
+        }
+        optScroll = clampInt(optScroll, 0, optMaxScroll);
+        int visible = 0;
+        int walk = 0;
+        for (int r = optScroll; r < optPackRowCount; r++) {
+            int rh = packRowHeight(r);
+            if (walk + rh > available && visible > 0) {
+                break;
+            }
+            walk += rh;
+            visible++;
+        }
+        optVisibleRows = visible;
         if (optFilterCount == 0) {
             optCursor = 0;
         } else if (!isFiltered(optCursor) || optHeader[optCursor]) {
@@ -11828,9 +12645,11 @@ public class OjbsScreen extends axu {
             optRowIndex[i] = -1;
             optCol[i] = 0;
         }
+        int drawY = optionTop;
         for (int r = 0; r < optPackRowCount; r++) {
             int a = optPackRowA[r];
             int b = optPackRowB[r];
+            int rh = packRowHeight(r);
             boolean two = b >= 0;
             if (a >= 0) {
                 optRowIndex[a] = r;
@@ -11840,16 +12659,16 @@ public class OjbsScreen extends axu {
                 optRowIndex[b] = r;
                 optCol[b] = 1;
             }
-            if (r < optScroll || r >= optScroll + optVisibleRows) {
-                continue;
+            if (r >= optScroll && r < optScroll + optVisibleRows) {
+                int y = drawY;
+                if (a >= 0) {
+                    placeOption(a, contentX, y, two ? contentW / 2 : contentW);
+                }
+                if (b >= 0) {
+                    placeOption(b, contentX + contentW / 2, y, contentW / 2);
+                }
             }
-            int y = optionTop + (r - optScroll) * OPTION_ROW_H;
-            if (a >= 0) {
-                placeOption(a, contentX, y, two ? contentW / 2 : contentW);
-            }
-            if (b >= 0) {
-                placeOption(b, contentX + contentW / 2, y, contentW / 2);
-            }
+            drawY += rh;
         }
         if (dropdownOption >= 0) {
             positionDropdown(dropdownOption);
@@ -11865,6 +12684,57 @@ public class OjbsScreen extends axu {
         }
     }
 
+    private int packRowHeight(int row) {
+        int a = optPackRowA[row];
+        int b = optPackRowB[row];
+        int h = a >= 0 ? optRowH[a] : OPTION_ROW_H;
+        if (b >= 0) {
+            h = Math.max(h, optRowH[b]);
+        }
+        return h;
+    }
+
+    /** Row height of one option: leaf 14, open colour 80, open collection up to 140. */
+    private int optionHeight(int i) {
+        if (optType[i] == TYPE_COLOR) {
+            return pickerOption == i ? PICKER_EXPANDED_H : PICKER_COLLAPSED_H;
+        }
+        if (optType[i] == TYPE_MULTI_SELECT || optType[i] == TYPE_LIST
+                || optType[i] == TYPE_SCROLL_LIST) {
+            return optExpand[i] ? collectionHeight(i) : OPTION_ROW_H;
+        }
+        return OPTION_ROW_H;
+    }
+
+    private int collectionHeight(int i) {
+        int rows = Math.min(10, Math.max(1, collectionRowCount(i)));
+        if (optType[i] == TYPE_SCROLL_LIST) {
+            return Math.min(LIST_MAX_H, rows * LIST_ROW_H + 2);
+        }
+        return Math.min(LIST_MAX_H, 17 + rows * LIST_ROW_H + 2);
+    }
+
+    private int collectionRowCount(int i) {
+        if (optType[i] == TYPE_MULTI_SELECT) {
+            return csvCount(optDefault[i]);
+        }
+        return csvCount(optValue[i]);
+    }
+
+    private static int csvCount(String csv) {
+        if (csv == null || csv.length() == 0) {
+            return 0;
+        }
+        int n = 0;
+        String[] parts = csv.split(",");
+        for (int k = 0; k < parts.length; k++) {
+            if (parts[k].trim().length() > 0) {
+                n++;
+            }
+        }
+        return n;
+    }
+
     private void placeOption(int i, int x, int y, int w) {
         optRowY[i] = y;
         optCellX[i] = x;
@@ -11872,10 +12742,9 @@ public class OjbsScreen extends axu {
         layoutOptionWidget(i, x, y, w);
     }
 
-    /** Half-width options pair into two columns (toggles, enums, keybind chips). */
+    /** Half-width options pair into two columns (toggles and the tri-state group). */
     private boolean isHalfOption(int i) {
-        return optType[i] == TYPE_BOOLEAN || optType[i] == TYPE_ENUM
-                || optType[i] == TYPE_KEYBIND;
+        return optType[i] == TYPE_BOOLEAN || optType[i] == TYPE_TRI_STATE;
     }
 
     /** Option filter: label or key contains the query, in table order. */
@@ -11995,6 +12864,7 @@ public class OjbsScreen extends axu {
 
     private void layoutOptionWidget(int i, int x, int y, int w) {
         int right = x + w - 6;
+        optRowH[i] = optionHeight(i);
         if (w < 40) {
             optWidgetX[i] = right;
             optWidgetW[i] = 0;
@@ -12002,46 +12872,85 @@ public class OjbsScreen extends axu {
             return;
         }
         if (optType[i] == TYPE_BOOLEAN) {
-            optWidgetX[i] = right - 16;
-            optWidgetW[i] = 16;
+            // HoverInfoOptionWidget: 30x10 track at the row start, label at x+36.
+            optWidgetX[i] = x + DETAIL_INDENT;
+            optWidgetW[i] = OPT_TOGGLE_W;
             optTrackW[i] = 0;
-        } else if (optType[i] == TYPE_ENUM) {
-            int bw = Math.min(92, Math.max(30, w / 2));
-            optWidgetX[i] = right - bw;
-            optWidgetW[i] = bw;
+        } else if (optType[i] == TYPE_TRI_STATE) {
+            optWidgetX[i] = x + DETAIL_INDENT;
+            optWidgetW[i] = TRI_W;
+            optTrackW[i] = 0;
+        } else if (optType[i] == TYPE_ENUM || optType[i] == TYPE_DROPDOWN) {
+            // Arrow cycler: left arrow at x+w-115, right at x+w-30, value at x+w-64.
+            optWidgetX[i] = x + w - 115;
+            optWidgetW[i] = Math.min(115, w - DETAIL_INDENT);
             optTrackW[i] = 0;
         } else if (optType[i] == TYPE_COLOR) {
-            // Swatch plus the 8-char hex; the row is the picker's collapsed header.
-            int bw = Math.min(92, Math.max(30, w / 2));
-            optWidgetX[i] = right - bw;
-            optWidgetW[i] = bw;
+            // Collapsed header: swatch at x+w-84, hex at x+w-68, favourite x+w-18, reset x+w-8.
+            optWidgetX[i] = x + w - 84;
+            optWidgetW[i] = Math.max(0, w - 84);
             optTrackW[i] = 0;
         } else if (optType[i] == TYPE_KEYBIND) {
-            // Lunar chip 70x12 with the 8x8 reset at x+w-9.
-            int bw = Math.min(KEYBIND_CHIP_W, Math.max(20, w / 2));
-            optWidgetW[i] = bw;
-            optWidgetX[i] = right - (KEYBIND_RESET_SIZE + 3) - bw;
+            // Chip 70x12 at x+w-82 with the 8x8 reset at x+w-9.
+            int chipW = Math.min(KEYBIND_CHIP_W, Math.max(20, w - 22));
+            optWidgetW[i] = chipW;
+            optWidgetX[i] = x + w - 12 - chipW;
             optTrackW[i] = 0;
         } else if (optType[i] == TYPE_TEXT) {
-            int bw = Math.min(110, Math.max(30, w / 2));
-            optWidgetX[i] = right - bw;
-            optWidgetW[i] = bw;
+            // CommandOptionWidget: 90x12 at x+w-90.
+            int fieldW = Math.min(90, Math.max(20, w - 20));
+            optWidgetW[i] = fieldW;
+            optWidgetX[i] = w >= 110 ? x + w - 90 : x + w - 6 - fieldW;
+            optTrackW[i] = 0;
+        } else if (optType[i] == TYPE_MULTI_NUMBER) {
+            optWidgetX[i] = x + w / 3;
+            int fields = Math.min(MULTI_FIELD_MAX,
+                    Math.max(1, (right - optWidgetX[i] + MULTI_FIELD_GAP)
+                            / (MULTI_FIELD_W + MULTI_FIELD_GAP)));
+            optWidgetW[i] = fields * (MULTI_FIELD_W + MULTI_FIELD_GAP);
             optTrackW[i] = 0;
         } else if (optType[i] == TYPE_ACTION) {
-            // Button chip: caption plus padding, right-aligned like the enum box.
-            int bw = Math.min(64, Math.max(24, w / 3));
+            // TextLabelWidget chip: 12 high, 70 wide by default.
+            int bw = Math.min(70, Math.max(24, w / 3));
             optWidgetX[i] = right - bw;
             optWidgetW[i] = bw;
             optTrackW[i] = 0;
+        } else if (optType[i] == TYPE_AUTOTEXT) {
+            // Chip at x+w-90, command field 140 at x+w-235, deny x+w-15, lock at the edge.
+            optWidgetW[i] = Math.min(KEYBIND_CHIP_W, Math.max(20, w / 4));
+            optWidgetX[i] = Math.max(x + 40, x + w - 90);
+            optTrackW[i] = 0;
+        } else if (optType[i] == TYPE_MULTI_SELECT || optType[i] == TYPE_LIST
+                || optType[i] == TYPE_SCROLL_LIST) {
+            // The whole cell is the widget: search row plus the list viewport below it.
+            optWidgetX[i] = x;
+            optWidgetW[i] = w;
+            optTrackW[i] = 0;
         } else {
+            // NumberOptionWidget: slider from x+w/3, value left of the track, reset right.
+            boolean reset = optValue[i] != null && !optValue[i].equals(optDefault[i]);
             int valueW = this.q.a(formatOptionValue(i));
-            int trackRight = right - valueW - 6;
-            int labelEnd = x + DETAIL_INDENT + Math.min(120, w * 55 / 100);
-            int trackW = Math.max(16, trackRight - labelEnd);
-            optTrackW[i] = trackW;
-            optWidgetX[i] = trackRight - trackW;
-            optWidgetW[i] = trackW;
+            int sliderX = x + w / 3;
+            int sliderW = w - w / 3;
+            int labelW = this.q.a(optLabel[i]) + DETAIL_INDENT;
+            if (sliderW < valueW + 30) {
+                sliderW = Math.max(16, w - (labelW + valueW + 15));
+                sliderX = x + labelW + 5;
+            }
+            if (reset) {
+                sliderW -= 10;
+            }
+            sliderW = Math.max(16, sliderW);
+            optWidgetX[i] = sliderX;
+            optWidgetW[i] = sliderW;
+            int pad = OPTION_ROW_H / 3;
+            optTrackW[i] = Math.max(6, sliderW - pad * 4);
         }
+    }
+
+    /** Track origin of a number row: slider inset 4 plus the h/3 pad. */
+    private int sliderTrackX(int index) {
+        return optWidgetX[index] + 4 + OPTION_ROW_H / 3;
     }
 
     private void clampScroll() {
@@ -12052,7 +12961,7 @@ public class OjbsScreen extends axu {
         if (listScroll < 0) {
             listScroll = 0;
         }
-        int optMax = Math.max(0, optPackRowCount - optVisibleRows);
+        int optMax = Math.max(0, optMaxScroll);
         if (optScroll > optMax) {
             optScroll = optMax;
         }
@@ -12087,9 +12996,13 @@ public class OjbsScreen extends axu {
         hoverOption = -1;
         for (int i = 0; i < optCount; i++) {
             if (optRowY[i] >= 0 && inRect(mouseX, mouseY, optCellX[i], optRowY[i],
-                    optCellW[i], OPTION_ROW_H)) {
+                    optCellW[i], optRowH[i])) {
                 hoverOption = i;
             }
+        }
+        if (hoverOption != lastHoverOption) {
+            lastHoverOption = hoverOption;
+            hoverChangeAt = System.currentTimeMillis();
         }
         hoverSetting = -1;
         for (int i = 0; i < OjbsHelper.SETTING_COUNT; i++) {
@@ -12474,16 +13387,56 @@ public class OjbsScreen extends axu {
         String[] f = (spec == null ? "" : spec).split("\\|", -1);
         optKey[i] = field(f, 0, "opt" + i);
         String type = field(f, 1, "boolean").toLowerCase(java.util.Locale.ROOT);
-        if ("int".equals(type) || "integer".equals(type) || "long".equals(type)) {
+        optNumKind[i] = 2;
+        if ("byte".equals(type)) {
             optType[i] = TYPE_INT;
-        } else if ("float".equals(type) || "double".equals(type) || "number".equals(type)) {
+            optNumKind[i] = 0;
+        } else if ("short".equals(type)) {
+            optType[i] = TYPE_INT;
+            optNumKind[i] = 1;
+        } else if ("int".equals(type) || "integer".equals(type)) {
+            optType[i] = TYPE_INT;
+            optNumKind[i] = 2;
+        } else if ("long".equals(type)) {
+            optType[i] = TYPE_INT;
+            optNumKind[i] = 3;
+        } else if ("float".equals(type)) {
             optType[i] = TYPE_FLOAT;
+            optNumKind[i] = 4;
+        } else if ("double".equals(type) || "number".equals(type)) {
+            optType[i] = TYPE_FLOAT;
+            optNumKind[i] = 5;
         } else if ("enum".equals(type) || "choice".equals(type) || "select".equals(type)) {
             optType[i] = TYPE_ENUM;
         } else if ("color".equals(type) || "colour".equals(type)) {
             // Colour used to fall through to BOOLEAN and silently became a toggle.
             // research/49 G-03: 267 options were broken by that coercion.
             optType[i] = TYPE_COLOR;
+        } else if ("tristate".equals(type) || "tri-state".equals(type) || "tri".equals(type)) {
+            optType[i] = TYPE_TRI_STATE;
+        } else if ("multinumber".equals(type) || "multi-number".equals(type)) {
+            optType[i] = TYPE_MULTI_NUMBER;
+        } else if ("dropdown".equals(type) || "deviceselect".equals(type)
+                || "device-select".equals(type) || "nameddropdown".equals(type)
+                || "named-dropdown".equals(type) || "navigation".equals(type)) {
+            optType[i] = TYPE_DROPDOWN;
+        } else if ("multiselect".equals(type) || "multi-select".equals(type)
+                || "itemselect".equals(type) || "item-select".equals(type)
+                || "crosshair".equals(type)) {
+            optType[i] = TYPE_MULTI_SELECT;
+        } else if ("scrolllist".equals(type) || "scroll-list".equals(type)) {
+            optType[i] = TYPE_SCROLL_LIST;
+        } else if ("list".equals(type)) {
+            optType[i] = TYPE_LIST;
+        } else if ("autotext".equals(type) || "autotext-hotkey".equals(type)
+                || "autotexthotkey".equals(type)) {
+            optType[i] = TYPE_AUTOTEXT;
+        } else if ("text".equals(type) || "string".equals(type)) {
+            optType[i] = TYPE_TEXT;
+        } else if ("keybind".equals(type)) {
+            optType[i] = TYPE_KEYBIND;
+        } else if ("action".equals(type) || "button".equals(type)) {
+            optType[i] = TYPE_ACTION;
         } else {
             optType[i] = TYPE_BOOLEAN;
         }
@@ -12505,6 +13458,17 @@ public class OjbsScreen extends axu {
             optValue[i] = bindStore(optValue[i]);
             optDefault[i] = bindStore(optDefault[i]);
         }
+        optRowH[i] = OPTION_ROW_H;
+        optExpand[i] = false;
+        optListScroll[i] = 0;
+        optListPx[i] = 0;
+        optListWheel[i] = 0;
+        optSearchText[i] = "";
+        chromaOn[i] = false;
+        chromaType[i] = CHROMA_WAVE;
+        chromaSpeed[i] = CHROMA_SPEED_DEFAULT;
+        optAnimFrom[i] = "true".equals(optValue[i]) ? 1.0f : 0.0f;
+        optAnimStart[i] = 0L;
     }
 
     /** Reparses the pushed emote table once per revision; bounded and null-safe. */
@@ -12581,6 +13545,20 @@ public class OjbsScreen extends axu {
             }
             if (!found) {
                 optValue[i] = choices.length > 0 ? choices[0].trim() : "Normal";
+            }
+        } else if (optType[i] == TYPE_TRI_STATE) {
+            String v = optValue[i] == null ? "" : optValue[i].toLowerCase(java.util.Locale.ROOT);
+            if ("1".equals(v) || "true".equals(v) || "on".equals(v)) {
+                optValue[i] = "true";
+            } else if ("0".equals(v) || "false".equals(v) || "off".equals(v)) {
+                optValue[i] = "false";
+            } else {
+                optValue[i] = "default";
+            }
+        } else if (optType[i] == TYPE_AUTOTEXT) {
+            String v = optValue[i] == null ? "" : optValue[i];
+            if (v.indexOf(';') < 0) {
+                optValue[i] = bindStore(v) + ";";
             }
         }
     }
@@ -12711,10 +13689,12 @@ public class OjbsScreen extends axu {
         viewDirty = true;
     }
 
-    private void handleOptionClick(int index, int mouseX, int button) {
+    private void handleOptionClick(int index, int mouseX, int mouseY, int button) {
         if (textOption >= 0 && textOption != index) {
-            setOptionValue(textOption, textOptionBuffer);
-            textOption = -1;
+            commitTextEdit(true);
+        }
+        if (multiFieldOption >= 0 && multiFieldOption != index) {
+            commitMultiField(false);
         }
         if (index < 0 || index >= optCount || optHeader[index]) {
             return;
@@ -12722,6 +13702,20 @@ public class OjbsScreen extends axu {
         optionSearchFocused = false;
         optCursor = index;
         focusArea = AREA_DETAIL;
+        int x = optCellX[index];
+        int y = optRowY[index];
+        int w = optCellW[index];
+        boolean expanded = optType[index] == TYPE_COLOR && pickerOption == index
+                || isCollectionType(index) && optExpand[index];
+        if (expanded && mouseY >= y + OPTION_ROW_H) {
+            // The open widget owns everything below its 14 px header.
+            if (optType[index] == TYPE_COLOR) {
+                pickerClick(mouseX, mouseY);
+            } else {
+                collectionClick(index, mouseX, mouseY, button);
+            }
+            return;
+        }
         if (optType[index] == TYPE_ACTION) {
             if (settingsChip == SETTINGS_CHAT) {
                 applyChatOption(index, optKey[index], optValue[index]);
@@ -12733,17 +13727,42 @@ public class OjbsScreen extends axu {
             return;
         }
         if (optType[index] == TYPE_BOOLEAN) {
+            // The whole 14-high row is the hit box (HoverInfoOptionWidget).
             setOptionValue(index, "true".equals(optValue[index]) ? "false" : "true");
-        } else if (optType[index] == TYPE_ENUM) {
-            if (dropdownOption == index) {
-                dropdownOption = -1;
+        } else if (optType[index] == TYPE_TRI_STATE) {
+            int tx = x + DETAIL_INDENT;
+            if (mouseX >= tx && mouseX < tx + TRI_W) {
+                int seg = clampInt((int) Math.floor((mouseX - tx) / TRI_SEG), 0, 2);
+                setOptionValue(index, seg == 0 ? "false" : (seg == 1 ? "default" : "true"));
+            }
+        } else if (optType[index] == TYPE_ENUM || optType[index] == TYPE_DROPDOWN) {
+            if (!optInert[index] && optValue[index] != null
+                    && !optValue[index].equals(optDefault[index])
+                    && inRect(mouseX, mouseY, x + w - 9, y + 3, 8, 8)) {
+                resetOption(index);
+            } else if (inRect(mouseX, mouseY, x + w - 115, y, 13, OPTION_ROW_H)) {
+                cycleEnum(index, -1);
+            } else if (inRect(mouseX, mouseY, x + w - 30, y, 13, OPTION_ROW_H)) {
+                cycleEnum(index, 1);
             } else {
-                pickerOption = -1;
-                pickerDrag = 0;
-                openDropdown(index);
+                cycleEnum(index, 1);
             }
         } else if (optType[index] == TYPE_COLOR) {
-            if (pickerOption == index) {
+            int hx = x + w;
+            boolean nonDefault = optValue[index] != null && !optValue[index].equals(optDefault[index]);
+            if (mouseX >= hx - 10) {
+                if (nonDefault) {
+                    resetOption(index);
+                }
+            } else if (mouseX >= hx - 20) {
+                pushSavedColor(parseColor(optValue[index], 0xFFFFFFFF));
+            } else if (mouseX >= hx - 68) {
+                if (pickerOption != index) {
+                    openColorPicker(index);
+                }
+                pickerHexEditing = true;
+                pickerHex = hexValue(parseColor(optValue[index], 0xFFFFFFFF));
+            } else if (pickerOption == index) {
                 pickerOption = -1;
                 pickerDrag = 0;
                 pickerHexEditing = false;
@@ -12751,23 +13770,216 @@ public class OjbsScreen extends axu {
                 openColorPicker(index);
             }
         } else if (optType[index] == TYPE_KEYBIND) {
-            dropdownOption = -1;
-            capturingKey = true;
-            captureOption = index;
-            capturePendingKey = -1;
+            if (!optInert[index] && optValue[index] != null
+                    && !optValue[index].equals(optDefault[index])
+                    && inRect(mouseX, mouseY, x + w - 9, y + 1, 8, 12)) {
+                resetHoldOption = index;
+                resetHoldStart = System.currentTimeMillis();
+                resetHoldFired = false;
+                lastMouseX = mouseX;
+                lastMouseY = mouseY;
+            } else if (inRect(mouseX, mouseY, optWidgetX[index], y + 1, optWidgetW[index], 12)) {
+                capturingKey = true;
+                captureOption = index;
+                capturePendingKey = -1;
+            }
         } else if (optType[index] == TYPE_TEXT) {
-            dropdownOption = -1;
-            beginTextEdit(index);
+            if (inRect(mouseX, mouseY, optWidgetX[index], y + 1, optWidgetW[index], 12)) {
+                beginTextEdit(index);
+                int rel = Math.max(0, mouseX - (optWidgetX[index] + 4));
+                int at = textScroll;
+                int used = 0;
+                while (at < textOptionBuffer.length()
+                        && used + this.q.a(String.valueOf(textOptionBuffer.charAt(at))) <= rel) {
+                    used += this.q.a(String.valueOf(textOptionBuffer.charAt(at)));
+                    at++;
+                }
+                textCaret = at;
+                textAnchor = at;
+                clampTextScroll();
+            }
+        } else if (optType[index] == TYPE_MULTI_NUMBER) {
+            int k = (mouseX - optWidgetX[index]) / (MULTI_FIELD_W + MULTI_FIELD_GAP);
+            String[] vals = splitCsv(optValue[index]);
+            if (k >= 0 && k < vals.length && k < MULTI_FIELD_MAX) {
+                multiFieldOption = index;
+                multiFieldIndex = k;
+                multiFieldBuffer = vals[k];
+            }
+        } else if (optType[index] == TYPE_AUTOTEXT) {
+            int chipX = Math.max(x + 40, x + w - 90);
+            int cmdW = Math.min(140, Math.max(20, chipX - (x + DETAIL_INDENT) - 4));
+            int cmdX = chipX - 4 - cmdW;
+            if (inRect(mouseX, mouseY, chipX, y + 1, optWidgetW[index], 12)) {
+                capturingKey = true;
+                captureOption = index;
+                capturePendingKey = -1;
+            } else if (inRect(mouseX, mouseY, cmdX, y + 1, cmdW, 12)) {
+                beginTextEdit(index, 1);
+            } else if (inRect(mouseX, mouseY, x + w - 15, y + 1, 12, 12)) {
+                setOptionValue(index, ";" + autoTextCommand(index));
+            } else if (inRect(mouseX, mouseY, x + w - 10, y + 1, 10, 12)) {
+                toast("Hotkey is locked");
+            }
+        } else if (isCollectionType(index)) {
+            if (!optExpand[index]) {
+                optExpand[index] = true;
+                optListScroll[index] = 0;
+                optListPx[index] = 0;
+                optListWheel[index] = 0;
+            } else if (optType[index] != TYPE_SCROLL_LIST && mouseY < y + 17
+                    && mouseX >= x + w - 16) {
+                optExpand[index] = false;
+            } else if (optType[index] == TYPE_SCROLL_LIST
+                    && inRect(mouseX, mouseY, x + w - 9, y + 2, 7, 10)) {
+                if (optValue[index] != null && !optValue[index].equals(optDefault[index])) {
+                    resetOption(index);
+                }
+            } else if (mouseY < y + 17 && optType[index] != TYPE_SCROLL_LIST) {
+                // Search field: focus stays on the row; typing routes to the query.
+                optCursor = index;
+            } else {
+                int top = optType[index] == TYPE_SCROLL_LIST ? y + 2 : y + 17;
+                int r = (mouseY - top) / LIST_ROW_H;
+                int count = collectListRows(index);
+                int rowIdx = optListScroll[index] + r;
+                if (r >= 0 && rowIdx >= 0 && rowIdx < count) {
+                    if (optType[index] == TYPE_SCROLL_LIST) {
+                        boolean up = mouseX < x + 8 && (mouseY - top) % LIST_ROW_H < LIST_ROW_H / 2;
+                        if (up && rowIdx > 0) {
+                            moveListRow(index, rowIdx, rowIdx - 1);
+                        } else if (!up && rowIdx < count - 1) {
+                            moveListRow(index, rowIdx, rowIdx + 1);
+                        }
+                    } else {
+                        toggleCsvValue(index, listRowIds[rowIdx]);
+                    }
+                }
+            }
         } else {
-            draggingSlider = true;
-            dragOption = index;
-            updateSlider(index, mouseX);
+            int trackX = sliderTrackX(index);
+            int trackW = optTrackW[index];
+            boolean nonDefault = optValue[index] != null && !optValue[index].equals(optDefault[index]);
+            int valueW = this.q.a(formatOptionValue(index));
+            int valueX = trackX - 8 - valueW;
+            if (nonDefault && inRect(mouseX, mouseY, x + w - 9, y + 3, 8, 8)) {
+                resetOption(index);
+            } else if (inRect(mouseX, mouseY, valueX, y + 2, valueW, 10)) {
+                beginTextEdit(index);
+            } else if (mouseX >= optWidgetX[index] - 2
+                    && mouseX <= optWidgetX[index] + optWidgetW[index] + 2) {
+                draggingSlider = true;
+                dragOption = index;
+                sliderNotchOption = index;
+                sliderNotchAt = System.currentTimeMillis();
+                updateSlider(index, mouseX);
+            }
         }
     }
 
+    private boolean isCollectionType(int index) {
+        return optType[index] == TYPE_MULTI_SELECT || optType[index] == TYPE_LIST
+                || optType[index] == TYPE_SCROLL_LIST;
+    }
+
+    /** Body clicks of an open collection widget: rows toggle values, scroll list reorders. */
+    private void collectionClick(int index, int mouseX, int mouseY, int button) {
+        int x = optCellX[index];
+        int y = optRowY[index];
+        int w = optCellW[index];
+        int top = optType[index] == TYPE_SCROLL_LIST ? y + 2 : y + 17;
+        int r = (mouseY - top) / LIST_ROW_H;
+        int count = collectListRows(index);
+        int rows = Math.max(1, (y + optRowH[index] - 2 - top) / LIST_ROW_H);
+        int maxScroll = Math.max(0, count - rows);
+        int px = clampInt(optListPx[index], 0, maxScroll * LIST_ROW_H);
+        int scroll = px / LIST_ROW_H;
+        int rowIdx = scroll + r;
+        if (r < 0 || rowIdx < 0 || rowIdx >= count) {
+            return;
+        }
+        if (optType[index] == TYPE_SCROLL_LIST) {
+            boolean up = mouseX < x + 8 && (mouseY - top) % LIST_ROW_H < LIST_ROW_H / 2;
+            if (up && rowIdx > 0) {
+                moveListRow(index, rowIdx, rowIdx - 1);
+            } else if (!up && rowIdx < count - 1) {
+                moveListRow(index, rowIdx, rowIdx + 1);
+            }
+        } else {
+            toggleCsvValue(index, listRowIds[rowIdx]);
+        }
+    }
+
+    private void moveListRow(int index, int from, int to) {
+        String[] vals = splitCsv(optValue[index]);
+        if (from < 0 || from >= vals.length || to < 0 || to >= vals.length) {
+            return;
+        }
+        String tmp = vals[from];
+        vals[from] = vals[to];
+        vals[to] = tmp;
+        StringBuilder out = new StringBuilder();
+        for (int k = 0; k < vals.length; k++) {
+            if (k > 0) {
+                out.append(',');
+            }
+            out.append(vals[k]);
+        }
+        setOptionValue(index, out.toString());
+    }
+
+    private void toggleCsvValue(int index, String id) {
+        String[] vals = splitCsv(optValue[index]);
+        int found = -1;
+        for (int k = 0; k < vals.length; k++) {
+            if (vals[k].equals(id)) {
+                found = k;
+                break;
+            }
+        }
+        StringBuilder out = new StringBuilder();
+        if (found >= 0) {
+            for (int k = 0; k < vals.length; k++) {
+                if (k == found) {
+                    continue;
+                }
+                if (out.length() > 0) {
+                    out.append(',');
+                }
+                out.append(vals[k]);
+            }
+        } else {
+            out.append(optValue[index] == null ? "" : optValue[index]);
+            if (out.length() > 0) {
+                out.append(',');
+            }
+            out.append(id);
+        }
+        setOptionValue(index, out.toString());
+    }
+
+    private void pushSavedColorIfColor(int index) {
+        if (optType[index] == TYPE_COLOR) {
+            pushSavedColor(parseColor(optValue[index], 0xFFFFFFFF));
+        }
+    }
     private void beginTextEdit(int index) {
+        beginTextEdit(index, 0);
+    }
+
+    /** Starts the 90x12 editor on the option value or on an auto-text command half. */
+    private void beginTextEdit(int index, int part) {
+        String source = part == 1 ? autoTextCommand(index)
+                : (optValue[index] == null ? "" : optValue[index]);
+        multiFieldOption = -1;
         textOption = index;
-        textOptionBuffer = optValue[index] == null ? "" : optValue[index];
+        textPart = part;
+        textOptionBuffer = source;
+        textOriginal = source;
+        textCaret = source.length();
+        textAnchor = textCaret;
+        textScroll = 0;
+        clampTextScroll();
     }
 
     private void resetOption(int index) {
@@ -12778,7 +13990,7 @@ public class OjbsScreen extends axu {
     }
 
     private void updateSlider(int index, int mouseX) {
-        int trackX = optWidgetX[index];
+        int trackX = sliderTrackX(index);
         int trackW = optTrackW[index];
         if (trackW <= 0) {
             return;
@@ -12806,7 +14018,8 @@ public class OjbsScreen extends axu {
             value = min + fraction * (max - min);
         }
         double step = sliderStep(index, shift);
-        double rounded = min + Math.round((value - min) / step) * step;
+        // Lunar: NumberRule.method5(round(value/step)*step), clamped by the rule.
+        double rounded = Math.round(value / step) * step;
         if (rounded < min) {
             rounded = min;
         } else if (rounded > max) {
@@ -12815,35 +14028,29 @@ public class OjbsScreen extends axu {
         if (optType[index] == TYPE_INT) {
             setOptionValue(index, String.valueOf((long) Math.round(rounded)));
         } else {
-            setOptionValue(index, formatFloat(rounded));
+            setOptionValue(index, formatDec(rounded));
         }
     }
 
     /**
-     * Rounds to the step the slider declares: unit steps for ints, range/100 floored at
-     * 0.01 for floats, and Shift precision {@code 10^floor(log10(range))/10}
-     * (research/52 3.9).
+     * Lunar's step: 0.01 for fractional sliders (the rule rounds), 1 for integers, and
+     * Shift precision {@code 10^floor(log10(range)+0.001)/10}.
      */
     private double sliderStep(int index, boolean shift) {
-        if (optType[index] == TYPE_INT) {
-            return 1.0;
-        }
-        double min = parseDouble(optMin[index], 0.0);
-        double max = parseDouble(optMax[index], 1.0);
-        double range = Math.abs(max - min);
         if (shift) {
-            return precisionStep(range);
+            double min = parseDouble(optMin[index], 0.0);
+            double max = parseDouble(optMax[index], 1.0);
+            return precisionStep(Math.abs(max - min));
         }
-        double step = range / 100.0;
-        return step < 0.01 ? 0.01 : step;
+        return optType[index] == TYPE_INT ? 1.0 : SLIDER_STEP_DEFAULT;
     }
 
     private static double precisionStep(double range) {
         if (range <= 0.0 || Double.isNaN(range) || Double.isInfinite(range)) {
-            return 0.01;
+            return SLIDER_STEP_DEFAULT;
         }
-        double step = Math.pow(10.0, Math.floor(Math.log10(range))) / 10.0;
-        return step < 0.01 ? 0.01 : step;
+        double step = Math.pow(10.0, Math.floor(Math.log10(range) + 0.001)) / 10.0;
+        return step < 1e-6 ? 1e-6 : step;
     }
 
     private void nudgeNumber(int index, int direction) {
@@ -12868,7 +14075,7 @@ public class OjbsScreen extends axu {
             value = max;
         }
         setOptionValue(index, optType[index] == TYPE_INT
-                ? String.valueOf((long) Math.round(value)) : formatFloat(value));
+                ? String.valueOf((long) Math.round(value)) : formatDec(value));
     }
 
     private void cycleEnum(int index, int direction) {
@@ -12898,6 +14105,11 @@ public class OjbsScreen extends axu {
         String stored = value == null ? "" : value;
         if (optType[index] == TYPE_KEYBIND) {
             stored = bindStore(stored);
+        }
+        if (optType[index] == TYPE_BOOLEAN) {
+            // Start the 100 ms knob slide from where it is now.
+            optAnimFrom[index] = "true".equals(optValue[index]) ? 1.0f : 0.0f;
+            optAnimStart[index] = System.currentTimeMillis();
         }
         optValue[index] = stored;
         if (selectedTab == TAB_SETTINGS) {
@@ -12974,7 +14186,12 @@ public class OjbsScreen extends axu {
     private void assignCaptured(String name) {
         capturePendingKey = -1;
         if (captureOption >= 0 && captureOption < optCount) {
-            setOptionValue(captureOption, name == null ? "" : name);
+            if (optType[captureOption] == TYPE_AUTOTEXT) {
+                setOptionValue(captureOption,
+                        (name == null ? "" : name) + ";" + autoTextCommand(captureOption));
+            } else {
+                setOptionValue(captureOption, name == null ? "" : name);
+            }
         } else {
             assignKeybind(name);
         }
@@ -12982,26 +14199,325 @@ public class OjbsScreen extends axu {
         captureOption = -1;
     }
 
+    /**
+     * Text editor matching MenuButtonWidget: caret, selection, clipboard, word jumps and
+     * horizontal scroll. Enter commits, Esc restores the value the edit began with.
+     */
     private boolean textEditKey(char typedChar, int keyCode) {
+        if (textOption < 0) {
+            return false;
+        }
+        int max = textMaxLength(textOption);
+        boolean shift = Keyboard.isKeyDown(KEY_LSHIFT) || Keyboard.isKeyDown(KEY_RSHIFT);
+        boolean ctrl = Keyboard.isKeyDown(KEY_LCTRL) || Keyboard.isKeyDown(KEY_RCTRL);
+        int len = textOptionBuffer.length();
         if (keyCode == KEY_ESCAPE) {
-            textOption = -1;
+            textOptionBuffer = textOriginal;
+            commitTextEdit(false);
             return true;
         }
         if (keyCode == KEY_ENTER) {
-            setOptionValue(textOption, textOptionBuffer);
-            textOption = -1;
+            commitTextEdit(true);
+            return true;
+        }
+        if (ctrl && keyCode == KEY_A) {
+            textAnchor = 0;
+            textCaret = len;
+            clampTextScroll();
+            return true;
+        }
+        if (ctrl && keyCode == KEY_C) {
+            clipboardSet(textSelection());
+            return true;
+        }
+        if (ctrl && keyCode == KEY_X) {
+            clipboardSet(textSelection());
+            deleteTextSelection();
+            clampTextScroll();
+            return true;
+        }
+        if (ctrl && keyCode == KEY_V) {
+            insertText(clipboardGet(), max);
             return true;
         }
         if (keyCode == KEY_BACK) {
-            if (textOptionBuffer.length() > 0) {
-                textOptionBuffer = textOptionBuffer.substring(0, textOptionBuffer.length() - 1);
+            if (textCaret != textAnchor) {
+                deleteTextSelection();
+            } else if (textCaret > 0) {
+                int from = ctrl ? wordLeft(textCaret) : textCaret - 1;
+                textOptionBuffer = textOptionBuffer.substring(0, from)
+                        + textOptionBuffer.substring(textCaret);
+                textCaret = from;
+                textAnchor = from;
+            }
+            clampTextScroll();
+            return true;
+        }
+        if (keyCode == KEY_DELETE) {
+            if (textCaret != textAnchor) {
+                deleteTextSelection();
+            } else if (textCaret < len) {
+                int to = ctrl ? wordRight(textCaret) : textCaret + 1;
+                textOptionBuffer = textOptionBuffer.substring(0, textCaret)
+                        + textOptionBuffer.substring(to);
+            }
+            clampTextScroll();
+            return true;
+        }
+        if (keyCode == KEY_LEFT) {
+            moveTextCaret(ctrl ? wordLeft(textCaret) : textCaret - 1, shift);
+            return true;
+        }
+        if (keyCode == KEY_RIGHT) {
+            moveTextCaret(ctrl ? wordRight(textCaret) : textCaret + 1, shift);
+            return true;
+        }
+        if (keyCode == KEY_HOME) {
+            moveTextCaret(0, shift);
+            return true;
+        }
+        if (keyCode == KEY_END) {
+            moveTextCaret(len, shift);
+            return true;
+        }
+        if (typedChar >= 32 && typedChar != 127 && !ctrl) {
+            insertText(String.valueOf(typedChar), max);
+        }
+        return true;
+    }
+
+    private int textMaxLength(int index) {
+        int declared = parseInt(optMax[index], 0);
+        // A max that small is a boolean-ish bound from a coerced spec, not a length.
+        return declared >= 16 ? Math.min(declared, 4096) : TEXT_MAX_DEFAULT;
+    }
+
+    private String textSelection() {
+        int a = Math.min(textAnchor, textCaret);
+        int b = Math.max(textAnchor, textCaret);
+        return a == b ? "" : textOptionBuffer.substring(a, b);
+    }
+
+    private void deleteTextSelection() {
+        int a = Math.min(textAnchor, textCaret);
+        int b = Math.max(textAnchor, textCaret);
+        if (a == b) {
+            return;
+        }
+        textOptionBuffer = textOptionBuffer.substring(0, a) + textOptionBuffer.substring(b);
+        textCaret = a;
+        textAnchor = a;
+    }
+
+    private void insertText(String add, int max) {
+        if (add == null || add.length() == 0) {
+            return;
+        }
+        int a = Math.min(textAnchor, textCaret);
+        int b = Math.max(textAnchor, textCaret);
+        int room = max - (textOptionBuffer.length() - (b - a));
+        if (room <= 0) {
+            return;
+        }
+        String part = add.length() > room ? add.substring(0, room) : add;
+        textOptionBuffer = textOptionBuffer.substring(0, a) + part + textOptionBuffer.substring(b);
+        textCaret = a + part.length();
+        textAnchor = textCaret;
+        clampTextScroll();
+    }
+
+    private void moveTextCaret(int to, boolean select) {
+        textCaret = clampInt(to, 0, textOptionBuffer.length());
+        if (!select) {
+            textAnchor = textCaret;
+        }
+        clampTextScroll();
+    }
+
+    /** Advances the first visible char until the caret is inside the field width. */
+    private void clampTextScroll() {
+        if (textOption < 0 || this.q == null) {
+            return;
+        }
+        int len = textOptionBuffer.length();
+        textCaret = clampInt(textCaret, 0, len);
+        int room = Math.max(1, optWidgetW[textOption] - 8);
+        if (textScroll > textCaret) {
+            textScroll = textCaret;
+        }
+        while (textScroll < textCaret
+                && this.q.a(textOptionBuffer.substring(textScroll, textCaret)) > room) {
+            textScroll++;
+        }
+        if (textScroll > len) {
+            textScroll = len;
+        }
+    }
+
+    private int wordLeft(int from) {
+        int p = clampInt(from, 0, textOptionBuffer.length());
+        while (p > 0 && !Character.isLetterOrDigit(textOptionBuffer.charAt(p - 1))) {
+            p--;
+        }
+        while (p > 0 && Character.isLetterOrDigit(textOptionBuffer.charAt(p - 1))) {
+            p--;
+        }
+        return p;
+    }
+
+    private int wordRight(int from) {
+        int p = clampInt(from, 0, textOptionBuffer.length());
+        int len = textOptionBuffer.length();
+        while (p < len && !Character.isLetterOrDigit(textOptionBuffer.charAt(p))) {
+            p++;
+        }
+        while (p < len && Character.isLetterOrDigit(textOptionBuffer.charAt(p))) {
+            p++;
+        }
+        return p;
+    }
+
+    private static String clipboardGet() {
+        try {
+            Object data = java.awt.Toolkit.getDefaultToolkit().getSystemClipboard()
+                    .getData(java.awt.datatransfer.DataFlavor.stringFlavor);
+            return data instanceof String ? (String) data : "";
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    private static void clipboardSet(String text) {
+        if (text == null || text.length() == 0) {
+            return;
+        }
+        try {
+            java.awt.Toolkit.getDefaultToolkit().getSystemClipboard()
+                    .setContents(new java.awt.datatransfer.StringSelection(text), null);
+        } catch (Throwable ignored) {
+            // No clipboard in this environment: the edit still applies.
+        }
+    }
+
+    private void commitTextEdit(boolean apply) {
+        if (textOption < 0) {
+            return;
+        }
+        int i = textOption;
+        if (apply) {
+            if (textPart == 1) {
+                setOptionValue(i, autoTextKey(i) + ";" + textOptionBuffer);
+            } else if (optType[i] == TYPE_INT || optType[i] == TYPE_FLOAT) {
+                double min = parseDouble(optMin[i], 0.0);
+                double max = parseDouble(optMax[i], 1.0);
+                if (max < min) {
+                    double t = min;
+                    min = max;
+                    max = t;
+                }
+                double v = parseDouble(textOptionBuffer, min);
+                v = Math.max(min, Math.min(max, v));
+                setOptionValue(i, optType[i] == TYPE_INT
+                        ? String.valueOf((long) Math.round(v)) : formatDec(v));
+            } else {
+                setOptionValue(i, textOptionBuffer);
+            }
+        }
+        textOption = -1;
+        textPart = 0;
+    }
+
+    /** One 16x12 numeric field: digits, one dot, optional minus; Enter commits, Tab advances. */
+    private void multiFieldKey(char typedChar, int keyCode) {
+        if (multiFieldOption < 0) {
+            return;
+        }
+        if (keyCode == KEY_ESCAPE) {
+            multiFieldOption = -1;
+            return;
+        }
+        if (keyCode == KEY_ENTER || keyCode == KEY_TAB) {
+            commitMultiField(keyCode == KEY_TAB);
+            return;
+        }
+        if (keyCode == KEY_BACK) {
+            if (multiFieldBuffer.length() > 0) {
+                multiFieldBuffer = multiFieldBuffer.substring(0, multiFieldBuffer.length() - 1);
+            }
+            return;
+        }
+        if (typedChar >= 32 && typedChar != 127 && multiFieldBuffer.length() < 24
+                && (Character.isDigit(typedChar) || typedChar == '-' || typedChar == '.'
+                        || typedChar == ',')) {
+            multiFieldBuffer += typedChar;
+        }
+    }
+
+    private void commitMultiField(boolean advance) {
+        if (multiFieldOption < 0) {
+            return;
+        }
+        int i = multiFieldOption;
+        String[] vals = splitCsv(optValue[i]);
+        if (vals.length == 0) {
+            vals = new String[]{""};
+        }
+        int at = clampInt(multiFieldIndex, 0, vals.length - 1);
+        vals[at] = multiFieldBuffer.length() == 0 ? "0" : multiFieldBuffer;
+        StringBuilder out = new StringBuilder();
+        for (int k = 0; k < vals.length; k++) {
+            if (k > 0) {
+                out.append(',');
+            }
+            out.append(vals[k]);
+        }
+        setOptionValue(i, out.toString());
+        if (advance && at + 1 < Math.min(vals.length, MULTI_FIELD_MAX)) {
+            multiFieldIndex = at + 1;
+            multiFieldBuffer = vals[at + 1];
+        } else {
+            multiFieldOption = -1;
+        }
+    }
+
+    /** Typing into an open list's search field; arrows and other keys fall through. */
+    private boolean collectionSearchKey(char typedChar, int keyCode) {
+        int i = optCursor;
+        if (i < 0 || i >= optCount) {
+            return false;
+        }
+        if (keyCode == KEY_ESCAPE) {
+            optExpand[i] = false;
+            return true;
+        }
+        String query = optSearchText[i] == null ? "" : optSearchText[i];
+        if (keyCode == KEY_BACK) {
+            if (query.length() > 0) {
+                optSearchText[i] = query.substring(0, query.length() - 1);
+            }
+            optListScroll[i] = 0;
+            return true;
+        }
+        if (keyCode == KEY_ENTER) {
+            int count = collectListRows(i);
+            if (optType[i] == TYPE_MULTI_SELECT && query.length() > 0
+                    && csvContains(optDefault[i], query)) {
+                toggleCsvValue(i, query);
+            } else if (count == 1) {
+                toggleCsvValue(i, listRowIds[0]);
+            } else if (optType[i] == TYPE_LIST && query.length() > 0) {
+                String base = optValue[i] == null ? "" : optValue[i];
+                setOptionValue(i, base.length() == 0 ? query : base + "," + query);
+                optSearchText[i] = "";
             }
             return true;
         }
-        if (typedChar >= 32 && typedChar != 127 && textOptionBuffer.length() < 48) {
-            textOptionBuffer += typedChar;
+        if (typedChar >= 32 && typedChar != 127) {
+            optSearchText[i] = query + typedChar;
+            optListScroll[i] = 0;
+            return true;
         }
-        return true;
+        return false;
     }
 
     private void openDropdown(int i) {
@@ -13118,12 +14634,30 @@ public class OjbsScreen extends axu {
         }
         if (optType[i] == TYPE_BOOLEAN) {
             setOptionValue(i, "true".equals(optValue[i]) ? "false" : "true");
-        } else if (optType[i] == TYPE_ENUM) {
+        } else if (optType[i] == TYPE_ENUM || optType[i] == TYPE_DROPDOWN) {
             cycleEnum(i, direction);
         } else if (optType[i] == TYPE_COLOR) {
             cycleColorSwatch(i, direction);
         } else if (optType[i] == TYPE_INT || optType[i] == TYPE_FLOAT) {
             nudgeNumber(i, direction);
+        } else if (optType[i] == TYPE_TRI_STATE) {
+            int seg = (triSegment(i) + direction + 3) % 3;
+            setOptionValue(i, seg == 0 ? "false" : (seg == 1 ? "default" : "true"));
+        } else if (optType[i] == TYPE_MULTI_SELECT || optType[i] == TYPE_LIST
+                || optType[i] == TYPE_SCROLL_LIST) {
+            optExpand[i] = !optExpand[i];
+            optListScroll[i] = 0;
+        } else if (optType[i] == TYPE_MULTI_NUMBER) {
+            String[] vals = splitCsv(optValue[i]);
+            if (vals.length > 0) {
+                multiFieldOption = i;
+                multiFieldIndex = 0;
+                multiFieldBuffer = vals[0];
+            }
+        } else if (optType[i] == TYPE_AUTOTEXT) {
+            capturingKey = true;
+            captureOption = i;
+            capturePendingKey = -1;
         }
     }
 
@@ -13158,10 +14692,8 @@ public class OjbsScreen extends axu {
         }
         if (optType[i] == TYPE_BOOLEAN) {
             setOptionValue(i, "true".equals(optValue[i]) ? "false" : "true");
-        } else if (optType[i] == TYPE_ENUM) {
-            dropdownOption = i;
-            dropdownScroll = 0;
-            positionDropdown(i);
+        } else if (optType[i] == TYPE_ENUM || optType[i] == TYPE_DROPDOWN) {
+            cycleEnum(i, 1);
         } else if (optType[i] == TYPE_COLOR) {
             if (pickerOption == i) {
                 pickerOption = -1;
@@ -13175,6 +14707,23 @@ public class OjbsScreen extends axu {
             capturePendingKey = -1;
         } else if (optType[i] == TYPE_TEXT) {
             beginTextEdit(i);
+        } else if (optType[i] == TYPE_TRI_STATE) {
+            int seg = (triSegment(i) + 1) % 3;
+            setOptionValue(i, seg == 0 ? "false" : (seg == 1 ? "default" : "true"));
+        } else if (optType[i] == TYPE_MULTI_NUMBER) {
+            String[] vals = splitCsv(optValue[i]);
+            if (vals.length > 0) {
+                multiFieldOption = i;
+                multiFieldIndex = 0;
+                multiFieldBuffer = vals[0];
+            }
+        } else if (optType[i] == TYPE_AUTOTEXT) {
+            capturingKey = true;
+            captureOption = i;
+            capturePendingKey = -1;
+        } else if (isCollectionType(i)) {
+            optExpand[i] = !optExpand[i];
+            optListScroll[i] = 0;
         }
     }
 
@@ -15170,8 +16719,17 @@ public class OjbsScreen extends axu {
             }
             return;
         }
+        if (multiFieldOption >= 0) {
+            multiFieldKey(typedChar, keyCode);
+            return;
+        }
         if (textOption >= 0) {
             textEditKey(typedChar, keyCode);
+            return;
+        }
+        if (optCursor >= 0 && optCursor < optCount && isCollectionType(optCursor)
+                && optExpand[optCursor] && !optionSearchFocused
+                && collectionSearchKey(typedChar, keyCode)) {
             return;
         }
         if (dropdownOption >= 0) {
@@ -15975,8 +17533,7 @@ public class OjbsScreen extends axu {
             return;
         }
         if (textOption >= 0) {
-            setOptionValue(textOption, textOptionBuffer);
-            textOption = -1;
+            commitTextEdit(true);
         }
         if (dropdownOption >= 0) {
             if (inRect(mouseX, mouseY, dropdownX, dropdownY, dropdownW, dropdownH)) {
@@ -16063,8 +17620,7 @@ public class OjbsScreen extends axu {
             return;
         }
         if (textOption >= 0) {
-            setOptionValue(textOption, textOptionBuffer);
-            textOption = -1;
+            commitTextEdit(true);
         }
         int sheetCloseX = contentX + contentW - 24;
         int sheetCloseY = contentY + SETTINGS_TAB_TOP;
@@ -16192,7 +17748,7 @@ public class OjbsScreen extends axu {
                 if (i < 0 || optRowY[i] < 0) {
                     continue;
                 }
-                if (!inRect(mouseX, mouseY, optCellX[i], optRowY[i], optCellW[i], OPTION_ROW_H)) {
+                if (!inRect(mouseX, mouseY, optCellX[i], optRowY[i], optCellW[i], optRowH[i])) {
                     continue;
                 }
                 if (optHeader[i]) {
@@ -16204,25 +17760,7 @@ public class OjbsScreen extends axu {
                             : "Reference row - option table not pushed");
                     return true;
                 }
-                if (optType[i] == TYPE_KEYBIND && mouseButton == 0) {
-                    int rx = optResetX(i);
-                    if (rx > 0 && inRect(mouseX, mouseY, rx, optRowY[i] + 6,
-                            KEYBIND_RESET_SIZE, KEYBIND_RESET_SIZE)) {
-                        resetHoldOption = i;
-                        resetHoldStart = System.currentTimeMillis();
-                        resetHoldFired = false;
-                        lastMouseX = mouseX;
-                        lastMouseY = mouseY;
-                        return true;
-                    }
-                }
-                boolean overWidget = mouseX >= optWidgetX[i] - 4
-                        && mouseX < optWidgetX[i] + optWidgetW[i] + 4;
-                if (optType[i] == TYPE_BOOLEAN || optType[i] == TYPE_COLOR
-                        || optType[i] == TYPE_ENUM || optType[i] == TYPE_KEYBIND
-                        || optType[i] == TYPE_TEXT || overWidget) {
-                    handleOptionClick(i, mouseX, mouseButton);
-                }
+                handleOptionClick(i, mouseX, mouseY, mouseButton);
                 focusArea = AREA_DETAIL;
                 return true;
             }
@@ -16271,14 +17809,19 @@ public class OjbsScreen extends axu {
                 resetHoldOption = -1;
                 resetHoldFired = false;
             }
-            if (pickerDrag != 0) {
+            if (pickerDrag >= 1 && pickerDrag <= 3) {
                 commitPicker();
+            } else {
+                pickerDrag = 0;
             }
             if (hudDragging || hudDragArmed || hudScaleDrag) {
                 hudEndDrag();
             }
             if (hudPressMod >= 0) {
                 hudReleasePress(mouseX, mouseY, mouseButton);
+            }
+            if (sliderNotchOption >= 0) {
+                sliderNotchAt = System.currentTimeMillis();
             }
             draggingSlider = false;
             dragOption = -1;
@@ -16362,6 +17905,26 @@ public class OjbsScreen extends axu {
 
             int mouseX = Mouse.getEventX() * this.l / Math.max(1, this.j.d);
             int mouseY = this.m - Mouse.getEventY() * this.m / Math.max(1, this.j.e) - 1;
+            // An open list widget takes the wheel first: 5 px quantiser over its own offset.
+            for (int i = 0; i < optCount; i++) {
+                if (optRowY[i] < 0 || !optExpand[i] || !isCollectionType(i)) {
+                    continue;
+                }
+                int top = optType[i] == TYPE_SCROLL_LIST ? optRowY[i] + 2 : optRowY[i] + 17;
+                if (!inRect(mouseX, mouseY, optCellX[i], top, optCellW[i],
+                        Math.max(1, optRowH[i] - (top - optRowY[i]) - 2))) {
+                    continue;
+                }
+                int rows = Math.max(1, (optRowY[i] + optRowH[i] - 2 - top) / LIST_ROW_H);
+                int count = collectListRows(i);
+                int maxPx = Math.max(0, count - rows) * LIST_ROW_H;
+                optListWheel[i] += wheel / 3;
+                int n = Math.round(optListWheel[i] / 5.0f);
+                optListWheel[i] -= n * 5;
+                optListPx[i] = clampInt(optListPx[i] - n * 5, 0, maxPx);
+                consecutiveErrors = 0;
+                return;
+            }
             if (wheelActive) {
                 // Radial wheel is modal over the menu: scroll pages through the slots.
                 wheelPageStep(wheel > 0 ? -1 : 1);
@@ -16382,7 +17945,7 @@ public class OjbsScreen extends axu {
                 } else if (detailOpen && inRect(mouseX, mouseY, contentX, optionTop, contentW,
                         optionBottom - optionTop)) {
                     optScroll = clampInt(optScroll + (wheel > 0 ? -1 : 1), 0,
-                            Math.max(0, optPackRowCount - optVisibleRows));
+                            Math.max(0, optMaxScroll));
                 } else if (inRect(mouseX, mouseY, cardAreaX, cardAreaY, cardAreaW, cardAreaH)) {
                     cardScroll = clampInt(cardScroll + (wheel > 0 ? -1 : 1), 0,
                             Math.max(0, cardRowCount - cardVisibleRows));
@@ -16394,13 +17957,13 @@ public class OjbsScreen extends axu {
                 } else if (!hudEditMode && inRect(mouseX, mouseY, contentX, optionTop, contentW,
                         optionBottom - optionTop)) {
                     optScroll = clampInt(optScroll + step, 0,
-                            Math.max(0, optPackRowCount - optVisibleRows));
+                            Math.max(0, optMaxScroll));
                 } else if (focusArea == AREA_LIST) {
                     listScroll = clampInt(listScroll + step, 0,
                             Math.max(0, visibleCount - listVisibleRows));
                 } else if (!hudEditMode && focusArea == AREA_DETAIL) {
                     optScroll = clampInt(optScroll + step, 0,
-                            Math.max(0, optPackRowCount - optVisibleRows));
+                            Math.max(0, optMaxScroll));
                 }
             } else if (selectedTab == TAB_WAYPOINTS) {
                 if (inRect(mouseX, mouseY, wpRailX, wpGroupListTop, wpRailW,
@@ -16430,7 +17993,7 @@ public class OjbsScreen extends axu {
                 } else if (inRect(mouseX, mouseY, contentX, settingsOptionsTop, contentW,
                         Math.max(0, settingsOptionsBottom - settingsOptionsTop))) {
                     optScroll = clampInt(optScroll + (wheel > 0 ? -1 : 1), 0,
-                            Math.max(0, optPackRowCount - optVisibleRows));
+                            Math.max(0, optMaxScroll));
                 }
             }
             if (selectedTab == TAB_COSMETICS) {
@@ -16518,9 +18081,28 @@ public class OjbsScreen extends axu {
             return String.valueOf((long) parseDouble(optValue[index], 0.0));
         }
         if (optType[index] == TYPE_FLOAT) {
-            return formatFloat(parseDouble(optValue[index], 0.0));
+            return formatDec(parseDouble(optValue[index], 0.0));
         }
         return optValue[index];
+    }
+
+    /** Number-rule display: integers plain, fractions up to four decimals with zeros trimmed. */
+    private static String formatDec(double value) {
+        if (Double.isNaN(value) || Double.isInfinite(value)) {
+            return "0";
+        }
+        if (value == Math.rint(value) && Math.abs(value) < 1e15) {
+            return String.valueOf((long) value);
+        }
+        String s = String.format(java.util.Locale.ROOT, "%.4f", value);
+        int end = s.length();
+        while (end > 0 && s.charAt(end - 1) == '0') {
+            end--;
+        }
+        if (end > 0 && s.charAt(end - 1) == '.') {
+            end--;
+        }
+        return s.substring(0, end);
     }
 
     private static String formatFloat(double value) {
@@ -16621,6 +18203,40 @@ public class OjbsScreen extends axu {
             out[i + 1] = HEX_DIGITS[(argb >>> ((7 - i) * 4)) & 0xF];
         }
         return new String(out);
+    }
+
+    /** Eight upper-case value chars, no leading {@code #} (the header renders it). */
+    private static String hexValue(int argb) {
+        char[] out = new char[8];
+        for (int i = 0; i < 8; i++) {
+            out[i] = HEX_DIGITS[(argb >>> ((7 - i) * 4)) & 0xF];
+        }
+        return new String(out);
+    }
+
+    /**
+     * Chroma hue from Gui2Extension: {@code f = (100.1 - speed)/100};
+     * WAVE {@code (now + position*2e7*f) / (1e10*f)} and SHIFT {@code now / (1e10*f)}.
+     * Time is nanoseconds so a cycle is about ten seconds at speed 40.
+     */
+    private static int chromaHue(int speed, int type, int position) {
+        float f = (100.1f - speed) / 100.0f;
+        if (f <= 0.0f) {
+            f = 0.001f;
+        }
+        double now = System.nanoTime();
+        double hue = type == CHROMA_SHIFT
+                ? (now / (1.0E10 * f)) % 1.0
+                : ((now + position * 2.0E7 * f) / (1.0E10 * f)) % 1.0;
+        int deg = (int) Math.round(hue * 360.0);
+        return ((deg % 360) + 360) % 360;
+    }
+
+    /** Display-only chroma transform: keeps alpha, rotates hue, keeps saturation/brightness. */
+    private int chromaArgb(int argb, int speed, int type, int position) {
+        hsvFromArgb(argb, scratchHsv);
+        return hsvToArgb(chromaHue(speed, type, position), scratchHsv[1], scratchHsv[2],
+                (argb >>> 24) & 0xFF);
     }
 
     private static int hexDigit(char c) {
