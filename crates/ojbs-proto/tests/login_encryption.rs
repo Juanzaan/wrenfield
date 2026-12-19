@@ -18,6 +18,7 @@ use ojbs_proto::crypto::{
 use ojbs_proto::mock::{self, MockConfig};
 use ojbs_proto::packet::Packet;
 use ojbs_proto::play::{ClientboundPacket, ServerboundPacket};
+use ojbs_proto::varint::BlockPos;
 
 fn test_config() -> MockConfig {
     MockConfig {
@@ -136,9 +137,8 @@ fn encrypted_login_round_trips_with_compression_both_ways() {
         other => panic!("expected join game, got {other:?}"),
     }
     match client.read_play() {
-        ClientboundPacket::Unknown { id, payload } => {
-            assert_eq!(id, 0x05);
-            assert_eq!(payload.len(), 8);
+        ClientboundPacket::SpawnPosition { position } => {
+            assert_eq!(position, BlockPos::new(0, 4, 0));
         }
         other => panic!("expected spawn position, got {other:?}"),
     }
@@ -190,7 +190,7 @@ fn threshold_zero_compresses_every_frame_both_ways() {
     assert!(matches!(client.read_play(), ClientboundPacket::JoinGame(_)));
     assert!(matches!(
         client.read_play(),
-        ClientboundPacket::Unknown { id: 0x05, .. }
+        ClientboundPacket::SpawnPosition { .. }
     ));
     client.send_play(&ServerboundPacket::Chat {
         message: "compressed chat".to_string(),

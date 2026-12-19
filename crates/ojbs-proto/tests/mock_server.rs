@@ -14,7 +14,7 @@ use ojbs_proto::mock::{self, ApolloFixture, MockConfig};
 use ojbs_proto::packet::{Direction, NextState, Packet, State};
 use ojbs_proto::play::{ChatPosition, ClientboundPacket, ServerboundPacket};
 use ojbs_proto::status::ping;
-use ojbs_proto::varint::{read_varint, write_varint, Writer};
+use ojbs_proto::varint::{read_varint, write_varint, BlockPos, Writer};
 
 fn test_config() -> MockConfig {
     MockConfig {
@@ -93,10 +93,9 @@ fn login_joins_a_flat_world_and_places_the_player() {
     }
 
     match client.read_play() {
-        // Spawn Position is not a typed play packet; the mock sends it raw.
-        ClientboundPacket::Unknown { id, payload } => {
-            assert_eq!(id, 0x05);
-            assert_eq!(payload.len(), 8, "position is one fixed i64");
+        // Spawn Position: the block the compass and bed point at.
+        ClientboundPacket::SpawnPosition { position } => {
+            assert_eq!(position, BlockPos::new(0, 4, 0));
         }
         other => panic!("expected spawn position, got {other:?}"),
     }

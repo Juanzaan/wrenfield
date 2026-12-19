@@ -47,7 +47,7 @@ use crate::play::{
     ChatPosition, ChunkColumn, ChunkData, ChunkSection, ClientboundPacket, JoinGame,
     ServerboundPacket, CHUNK_SECTION_BLOCKS,
 };
-use crate::varint::{BlockPos, Writer};
+use crate::varint::BlockPos;
 
 mod apollo;
 
@@ -56,8 +56,6 @@ pub use apollo::{
     LEGACY_CHANNEL as APOLLO_LEGACY_CHANNEL, REGISTER_CHANNEL,
 };
 
-/// Clientbound play `Spawn Position` (0x05), not modelled by [`crate::play`].
-const SPAWN_POSITION_ID: i32 = 0x05;
 /// The flat floor is four blocks tall: bedrock, two dirt, grass.
 const FLOOR_TOP: i32 = 4;
 /// How long login waits for a slow client (RSA handshake + online lookup).
@@ -872,14 +870,18 @@ fn send_join(stream: &mut OutStream, codec: &FrameCodec, shared: &Shared) -> Res
         }),
     )?;
 
-    // Spawn Position (0x05) is not modelled as a typed play packet.
-    let mut position = Writer::new();
-    position.write_position(BlockPos::new(
-        config.spawn[0] as i32,
-        config.spawn[1] as i32,
-        config.spawn[2] as i32,
-    ));
-    send_raw(stream, codec, SPAWN_POSITION_ID, &position.into_inner())?;
+    // Spawn Position (0x05): the block the compass and bed point at.
+    send_packet(
+        stream,
+        codec,
+        &ClientboundPacket::SpawnPosition {
+            position: BlockPos::new(
+                config.spawn[0] as i32,
+                config.spawn[1] as i32,
+                config.spawn[2] as i32,
+            ),
+        },
+    )?;
 
     send_packet(stream, codec, &flat_chunk(0, 0)?)?;
     shared.stat(|stats| stats.chunks_sent += 1);
