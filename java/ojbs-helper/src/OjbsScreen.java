@@ -254,6 +254,52 @@ public class OjbsScreen extends axu {
     };
     /** Legacy id written by the old 11-anchor table; folded into the nearest Lunar anchor. */
     private static final String LEGACY_ANCHOR_BOTTOM_CENTER = "bottomCenter";
+    // ---- HUD editor palette and motion (research/90 sections 4-5) ------------------------
+    // The editor is its own surface: darker and more opaque than the in-game HUD glass, one
+    // bright accent, semantic red/amber/green. The in-game HUD chrome stays Lunar's; only the
+    // layout editor reads these tokens, and every alpha variant is derived from the same int
+    // so a colour has exactly one literal in this file.
+    private static final int ED_SURFACE = 0xEE0E0C10;
+    private static final int ED_SURFACE_RAISED = 0xFF15171B;
+    private static final int ED_BORDER = 0x33FFFFFF;
+    private static final int ED_TEXT = 0xFFDCE1E9;
+    private static final int ED_TEXT_DIM = 0xFF8E98A8;
+    private static final int ED_ACCENT = 0xFF8942DA;
+    private static final int ED_GUIDE = 0xFFD93CFF;
+    private static final int ED_DANGER = 0xFFC42B2B;
+    private static final int ED_WARNING = 0xFFEFBF04;
+    private static final int ED_SUCCESS = 0xFF4DAC68;
+    private static final int ED_ON_ACCENT = 0xFF11111B;
+    /** Lunar's scale-handle aqua, kept exact and part of the same editor palette. */
+    private static final int ED_SCALE = 0xFF7FFFD4;
+    /** Grid lines at 7 % of the editor text tone (OneConfig's grid alpha). */
+    private static final int ED_GRID = (ED_TEXT & 0x00FFFFFF) | 0x12000000;
+    /** Motion tokens: 120 ms micro, 150 ms standard, cubic ease-out (research/90 5.1). */
+    private static final int MOTION_FAST_MS = 120;
+    private static final int MOTION_STD_MS = 150;
+    /** Snap pool (OneConfig HudSnapping): screen padding, gap touch and float epsilon. */
+    private static final int HUD_SNAP_PAD = 4;
+    private static final int HUD_MERGE_TOUCH = 2;
+    private static final float HUD_ALIGN_EPSILON = 0.01f;
+    /** Measurement overlay (OneConfig HudMeasure): dash 3/3, 16 px badge, 5 pad, radius 3. */
+    private static final int HUD_MEASURE_DASH = 3;
+    private static final int HUD_MEASURE_GAP = 3;
+    private static final int HUD_BADGE_H = 16;
+    private static final int HUD_BADGE_PAD = 5;
+    private static final int HUD_BADGE_RADIUS = 3;
+    /** 3x3 anchor zones (LiquidBounce): 8 px idle dot, 14 px active, 120 ms grow. */
+    private static final int HUD_ZONE_DOT = 8;
+    private static final int HUD_ZONE_DOT_ACTIVE = 14;
+    /** Scale-handle dead zone in pixels before the drag changes scale. */
+    private static final float HUD_SCALE_DEAD = 0.5f;
+    /** Editor action bar: primary row 14 high, profile strip 11, stacked on the canvas edge. */
+    private static final int HUD_ACTION_H = 14;
+    private static final int HUD_PROFILE_H = 11;
+    private static final String[] HUD_ACTION_LABELS = {"RESET", "ADD", "DONE", "?"};
+    /** Burst kinds: a nudge never folds into a scale step of the same selection. */
+    private static final int HUD_STEP_NUDGE = 1;
+    private static final int HUD_STEP_SCALE = 2;
+
     /** Lunar's HUD pad and the bottom-centre hotbar reach, in GUI pixels. */
     private static final int HUD_PAD = 2;
     private static final int HUD_BOTTOM_CENTER_REACH = 30;
@@ -271,8 +317,8 @@ public class OjbsScreen extends axu {
     private static final float HUD_SCALE_MIN = 0.25f;
     private static final float HUD_SCALE_MAX = 5.0f;
     private static final float HUD_SCALE_STEP = 0.01f;
-    /** Lunar's snap-guide colour (the old Java editor used 0x80FF7799). */
-    private static final int HUD_ANCHOR_GUIDE_COLOR = 0xFFD93CFF;
+    /** Lunar's snap-guide colour, from the editor palette (the old editor used 0x80FF7799). */
+    private static final int HUD_ANCHOR_GUIDE_COLOR = ED_GUIDE;
     private static final int HUD_BOX_H = 12;
     private static final int HUD_BOX_MIN_W = 24;
     private static final int HUD_GRID = 8;
@@ -399,6 +445,7 @@ public class OjbsScreen extends axu {
     private static final int KEY_S = 31;
     private static final int KEY_D = 32;
     private static final int KEY_G = 34;
+    private static final int KEY_H = 35;
     private static final int KEY_L = 38;
     private static final int KEY_R = 19;
     private static final int KEY_X = 45;
@@ -936,7 +983,19 @@ public class OjbsScreen extends axu {
     private int hudPresetIndex;
     private int hudBarBtnX;
     private int hudBarBtnW;
+    private int hudProfileRowY;
+    private int hudProfileBtnW;
     private int hudBarGap;
+    /** Help plate: shown on first open, then only while the ? button is on. */
+    private boolean hudHelpVisible = true;
+    private boolean hudHelpSeen;
+    private long hudHelpSince;
+    /** Active 3x3 anchor zone during a drag, -1 when none; the dot grows over 120 ms. */
+    private int hudZoneActive = -1;
+    private long hudZoneSince;
+    /** Scale drag pivots on the box corner captured at press (Lunar's origin - edgeRate*scale). */
+    private int hudScalePivotX;
+    private int hudScalePivotY;
 
     // ---- emotes tab / radial wheel -------------------------------------------------------
     private final String[] emoteNames = new String[MAX_EMOTES];
@@ -1162,6 +1221,8 @@ public class OjbsScreen extends axu {
     private final int[] cardX = new int[OjbsHelper.MAX_MODS];
     private final int[] cardY = new int[OjbsHelper.MAX_MODS];
     private final boolean[] modFavourite = new boolean[OjbsHelper.MAX_MODS];
+    /** Optional "new" flag from the mod table (7th field); the pill draws only when sent. */
+    private final boolean[] modNew = new boolean[OjbsHelper.MAX_MODS];
     private int hoverCard = -1;
     private int hoverCardPill = -1;
     private int hoverCardStar = -1;
@@ -1951,9 +2012,8 @@ public class OjbsScreen extends axu {
             return true;
         }
         if (inRect(mouseX, mouseY, hudEditBtnX, hudEditBtnY, hudEditBtnW, hudEditBtnH)) {
-            hudEditMode = true;
             switchTab(TAB_HUD);
-            hudSeedFromConfig();
+            hudOpenEditor();
             return true;
         }
         if (inRect(mouseX, mouseY, profileListX, profileListY, profileListW, profileListH)
@@ -2058,12 +2118,14 @@ public class OjbsScreen extends axu {
 
         int nameX = rowX + 4;
         if (OjbsHelper.settingShowBadges) {
-            int by = y + (h - 8) / 2;
-            roundRect(rowX + 3, by, 8, 8, 2, badgeColor(modIds[index]));
+            int icon = Math.min(14, Math.max(8, h - 2));
+            int by = y + (h - icon) / 2;
+            roundRect(rowX + 3, by, icon, icon, 2, badgeColor(modIds[index]));
             String letter = modNames[index].length() > 0
                     ? modNames[index].substring(0, 1).toUpperCase(java.util.Locale.ROOT) : "?";
-            this.q.a(letter, rowX + 3 + (8 - this.q.a(letter)) / 2, by, 0xFF10141A);
-            nameX = rowX + 14;
+            this.q.a(letter, rowX + 3 + (icon - this.q.a(letter)) / 2,
+                    by + (icon - this.q.a) / 2, 0xFF10141A);
+            nameX = rowX + 3 + icon + 3;
         }
 
         int toggleX = rowX + rowW - TOGGLE_W - 1;
@@ -2076,17 +2138,23 @@ public class OjbsScreen extends axu {
             right -= cw + 3;
         }
 
+        if (modNew[index] && right - 18 > nameX + 8) {
+            int ny = y + (h - 9) / 2;
+            roundRect(right - 18, ny, 18, 9, 4, withAlpha(ACCENT, 0xC0));
+            this.q.a("NEW", right - 16, ny + 1, WHITE);
+            right -= 21;
+        }
+
         rowKeyW[index] = 0;
         rowKeyX[index] = 0;
         if (modKeybinds[index] != null && modKeybinds[index].length() > 0) {
             String kb = fit(bindDisplay(modKeybinds[index]), 40);
             int kw = this.q.a(kb) + 4;
             if (right - kw > nameX + 8) {
-                int ky = y + (h - 9) / 2;
+                int ky = y + (h - 12) / 2;
                 boolean clash = modClash[index];
-                roundRect(right - kw, ky, kw, 9, RADIUS_CHIP,
-                        clash ? 0x30D94242 : 0x26FFFFFF);
-                this.q.a(kb, right - kw + 2, ky + 1,
+                roundRect(right - kw, ky, kw, 12, RADIUS_CHIP, clash ? 0x30D94242 : 0x26FFFFFF);
+                this.q.a(kb, right - kw + 2, ky + (12 - this.q.a) / 2,
                         clash ? LUNAR_KEY_CLASH : LUNAR_KEY_TEXT);
                 rowKeyX[index] = right - kw;
                 rowKeyW[index] = kw;
@@ -2176,17 +2244,11 @@ public class OjbsScreen extends axu {
         }
     }
 
-    /** 3x2 tile glyph for the card layout, three bars for the compact one. */
+    /** Nine-dot glyph for the compact-mode button (Lunar's nine-dot menu icon). */
     private void drawLayoutGlyph(int x, int y, boolean compact, int argb) {
-        if (compact) {
-            for (int i = 0; i < 3; i++) {
-                fill(x, y + i * 3, 8, 2, argb);
-            }
-        } else {
-            for (int r = 0; r < 2; r++) {
-                for (int c = 0; c < 3; c++) {
-                    fill(x + c * 3, y + r * 3, 2, 2, argb);
-                }
+        for (int r = 0; r < 3; r++) {
+            for (int c = 0; c < 3; c++) {
+                fill(x + c * 3, y + r * 3, 2, 2, argb);
             }
         }
     }
@@ -2397,6 +2459,15 @@ public class OjbsScreen extends axu {
         drawOptions(x, optionTop, w, optionBottom);
         drawDropdown();
         drawColorPicker();
+        if (inRect(lastMouseX, lastMouseY, resetBtnX, resetBtnY, DETAIL_ICON, DETAIL_ICON)) {
+            drawTooltip("reset defaults", lastMouseX, lastMouseY);
+        } else if (posIconX >= 0 && inRect(lastMouseX, lastMouseY, posIconX, posIconY,
+                DETAIL_ICON, DETAIL_ICON)) {
+            drawTooltip("reset position", lastMouseX, lastMouseY);
+        } else if (inRect(lastMouseX, lastMouseY, keyIconX, keyIconY, DETAIL_ICON, DETAIL_ICON)) {
+            drawTooltip(capturingKey ? "press a key" : "change keybind (RMB reset)",
+                    lastMouseX, lastMouseY);
+        }
     }
 
     private String detailMeta() {
@@ -7992,11 +8063,14 @@ public class OjbsScreen extends axu {
             }
             modOptionCounts[i] = count;
             modKeybinds[i] = field(f, 5, "");
+            String fresh = field(f, 6, "");
+            modNew[i] = "1".equals(fresh) || "true".equalsIgnoreCase(fresh);
         }
         for (int i = modCount; i < OjbsHelper.MAX_MODS; i++) {
             modIds[i] = null;
             modNames[i] = null;
             modEnabled[i] = false;
+            modNew[i] = false;
             modCategories[i] = null;
             modOptionCounts[i] = 0;
             modKeybinds[i] = null;
@@ -9164,15 +9238,20 @@ public class OjbsScreen extends axu {
         hudCanvasY = contentY;
         hudCanvasW = contentW;
         hudCanvasH = contentH;
-        hudBarY = hudCanvasY + hudCanvasH - 12;
+        // Two stacked bars on the canvas edge: primary actions (RESET / ADD / DONE / ?) and
+        // the profile/preset strip above them. The layout area gets what is left.
+        hudBarY = hudCanvasY + hudCanvasH - HUD_ACTION_H;
+        hudProfileRowY = hudBarY - HUD_PROFILE_H - 1;
         hudInspectorY = hudCanvasY + fh + 2;
         hudAreaX = hudCanvasX;
         hudAreaY = hudInspectorY + fh + 2;
         hudAreaW = hudCanvasW;
-        hudAreaH = Math.max(12, hudBarY - 3 - hudAreaY);
+        hudAreaH = Math.max(12, hudProfileRowY - 3 - hudAreaY);
         hudBarGap = 3;
         hudBarBtnX = hudCanvasX;
-        hudBarBtnW = Math.max(12, (hudCanvasW - hudBarGap * 5) / 6);
+        hudBarBtnW = Math.max(12, (hudCanvasW - hudBarGap * (HUD_ACTION_LABELS.length - 1))
+                / HUD_ACTION_LABELS.length);
+        hudProfileBtnW = Math.max(10, (hudCanvasW - hudBarGap * 5) / 6);
         hudSyncEntries();
         for (int i = 0; i < modCount; i++) {
             hudBoxX[i] = -1;
@@ -9189,9 +9268,8 @@ public class OjbsScreen extends axu {
                 continue;
             }
             float scale = hudEntryScale[entry];
-            int w = clampInt(Math.round((this.q.a(modNames[i]) + 8) * scale),
-                    HUD_BOX_MIN_W, Math.max(HUD_BOX_MIN_W, hudAreaW));
-            int h = clampInt(Math.round(HUD_BOX_H * scale), 8, Math.max(8, hudAreaH));
+            int w = hudBoxWidthFor(i, scale);
+            int h = hudBoxHeightFor(scale);
             hudBoxW[i] = w;
             hudBoxH[i] = h;
             hudBoxX[i] = hudAnchorX(hudEntryAnchor[entry], w) + hudEntryDx[entry];
@@ -9203,12 +9281,16 @@ public class OjbsScreen extends axu {
         hudScaleX = -1;
         if (primary >= 0 && primary < modCount && hudBoxX[primary] >= 0) {
             int hx = hudBoxX[primary] + hudBoxW[primary];
-            hudGearX = hx - HUD_HANDLE * 2 - 2;
-            hudGearY = Math.max(hudAreaY, hudBoxY[primary] - HUD_HANDLE - 1);
-            hudHideX = hx - HUD_HANDLE;
+            hudGearX = clampInt(hx - HUD_HANDLE * 2 - 2, hudAreaX,
+                    Math.max(hudAreaX, hudAreaX + hudAreaW - HUD_HANDLE * 2 - 2));
+            hudGearY = clampInt(hudBoxY[primary] - HUD_HANDLE - 1, hudAreaY,
+                    Math.max(hudAreaY, hudAreaY + hudAreaH - HUD_HANDLE));
+            hudHideX = hudGearX + HUD_HANDLE + 2;
             hudHideY = hudGearY;
-            hudScaleX = hx - HUD_SCALE_HANDLE;
-            hudScaleY = hudBoxY[primary] + hudBoxH[primary] - HUD_SCALE_HANDLE;
+            hudScaleX = clampInt(hx - HUD_SCALE_HANDLE, hudAreaX,
+                    Math.max(hudAreaX, hudAreaX + hudAreaW - HUD_SCALE_HANDLE));
+            hudScaleY = clampInt(hudBoxY[primary] + hudBoxH[primary] - HUD_SCALE_HANDLE,
+                    hudAreaY, Math.max(hudAreaY, hudAreaY + hudAreaH - HUD_SCALE_HANDLE));
         }
     }
 
@@ -9217,28 +9299,30 @@ public class OjbsScreen extends axu {
             return;
         }
         hudProfileEnsure();
-        roundRect(hudCanvasX, hudCanvasY, hudCanvasW, hudCanvasH, RADIUS_CARD, 0x30000000);
-        this.q.a("HUD Layout", hudCanvasX + 2, hudCanvasY + 2, ACCENT_LIGHT);
+        roundRect(hudCanvasX, hudCanvasY, hudCanvasW, hudCanvasH, RADIUS_CARD,
+                (ED_SURFACE & 0x00FFFFFF) | 0x30000000);
+        this.q.a("HUD Layout", hudCanvasX + 2, hudCanvasY + 2, ED_TEXT);
         String profile = hudProfileNames[hudProfileIndex] == null
                 ? "Default" : hudProfileNames[hudProfileIndex];
         String right = fit(profile + " - L close", Math.max(1, hudCanvasW / 2));
-        this.q.a(right, hudCanvasX + hudCanvasW - 4 - this.q.a(right), hudCanvasY + 2, TEXT_DIM);
+        this.q.a(right, hudCanvasX + hudCanvasW - 4 - this.q.a(right), hudCanvasY + 2, ED_TEXT_DIM);
         drawHudInspector();
 
         if (hudGridVisible) {
             for (int gx = hudAreaX; gx <= hudAreaX + hudAreaW; gx += HUD_GRID) {
-                fill(gx, hudAreaY, 1, hudAreaH, 0x0CFFFFFF);
+                fill(gx, hudAreaY, 1, hudAreaH, ED_GRID);
             }
             for (int gy = hudAreaY; gy <= hudAreaY + hudAreaH; gy += HUD_GRID) {
-                fill(hudAreaX, gy, hudAreaW, 1, 0x0CFFFFFF);
+                fill(hudAreaX, gy, hudAreaW, 1, ED_GRID);
             }
         }
         for (int a = 0; a < ANCHOR_COUNT; a++) {
             int ax = hudAnchorX(a, 0);
             int ay = hudAnchorY(a, 0);
-            fill(ax - 1, ay - 1, 3, 3, 0x30FFFFFF);
+            fill(ax - 1, ay - 1, 3, 3, withAlpha(ED_TEXT_DIM, 0x60));
         }
 
+        drawHudZones();
         for (int i = 0; i < modCount; i++) {
             if (!isHudMod(i) || hudBoxX[i] < 0) {
                 continue;
@@ -9246,38 +9330,241 @@ public class OjbsScreen extends axu {
             drawHudBox(i);
         }
         if (hudGuideX >= 0) {
-            fill(hudGuideX, hudAreaY, 1, hudAreaH, HUD_ANCHOR_GUIDE_COLOR);
+            fill(hudGuideX - 2, hudAreaY, 5, hudAreaH, withAlpha(HUD_ANCHOR_GUIDE_COLOR, 0x1E));
+            dashedLine(hudGuideX, hudAreaY, hudAreaH, true, 4, 4, HUD_ANCHOR_GUIDE_COLOR);
         }
         if (hudGuideY >= 0) {
-            fill(hudAreaX, hudGuideY, hudAreaW, 1, HUD_ANCHOR_GUIDE_COLOR);
+            fill(hudAreaX, hudGuideY - 2, hudAreaW, 5, withAlpha(HUD_ANCHOR_GUIDE_COLOR, 0x1E));
+            dashedLine(hudAreaX, hudGuideY, hudAreaW, false, 4, 4, HUD_ANCHOR_GUIDE_COLOR);
         }
-
-        // Handles for the primary selection: gear opens settings, X hides, aqua square scales.
-        if (hudGearX >= 0) {
-            roundRect(hudGearX, hudGearY, HUD_HANDLE, HUD_HANDLE, 2, 0xE02A2E38);
-            drawGearGlyph(hudGearX + 2, hudGearY + 2);
-            roundRect(hudHideX, hudHideY, HUD_HANDLE, HUD_HANDLE, 2, 0xE02A2E38);
-            drawCross(hudHideX + 1, hudHideY + 1, HUD_HANDLE - 2, TEXT_DIM);
-        }
-        if (hudScaleX >= 0) {
-            fill(hudScaleX, hudScaleY, HUD_SCALE_HANDLE, HUD_SCALE_HANDLE, 0xFF7FFFD4);
-        }
+        drawHudMeasure();
+        drawHudHandles();
+        drawHudBar();
+        drawHudHelp();
 
         int fh = this.q.a;
-        int hintY = hudBarY - fh - 2;
-        if (hintY > hudAreaY + hudAreaH - fh) {
-            String hint = "Ctrl+click multi - drag - RMB snap - Ctrl+Z/Y - R reset - Del hide";
-            this.q.a(fit(hint, hudCanvasW), hudCanvasX + 2, hintY, TEXT_DISABLED);
+        int hintY = hudProfileRowY - fh - 1;
+        if (!hudHelpVisible && hintY > hudAreaY + hudAreaH - fh) {
+            String hint = "drag - Ctrl multi - arrows nudge - R reset - Del hide - G grid - S snap";
+            this.q.a(fit(hint, hudCanvasW), hudCanvasX + 2, hintY, ED_TEXT_DIM);
         }
+    }
 
+    /**
+     * LiquidBounce's 3x3 anchor zones while an element is dragged: zone border 15 % white
+     * (accent when active), fill 3 % (18 % active), one dot per zone - 8 px idle at 55 %,
+     * 14 px active with a ring - growing over {@link #MOTION_FAST_MS}. Zones sit under the
+     * boxes so the dragged element stays readable.
+     */
+    private void drawHudZones() {
+        if (!hudDragging || hudDragMod < 0) {
+            return;
+        }
+        int zw = hudAreaW / 3;
+        int zh = hudAreaH / 3;
+        if (zw <= 0 || zh <= 0) {
+            return;
+        }
+        float grow = motionProgress(hudZoneSince, MOTION_FAST_MS);
+        for (int z = 0; z < 9; z++) {
+            int zx = hudAreaX + (z % 3) * zw;
+            int zy = hudAreaY + (z / 3) * zh;
+            boolean active = z == hudZoneActive;
+            roundRect(zx + 1, zy + 1, zw - 2, zh - 2, 2,
+                    active ? withAlpha(ED_ACCENT, 0x2E) : withAlpha(ED_TEXT, 0x08));
+            roundedOutline(zx + 1, zy + 1, zw - 2, zh - 2, 2,
+                    active ? ED_ACCENT : withAlpha(ED_TEXT, 0x26));
+        }
+        for (int z = 0; z < 9; z++) {
+            int cx = hudAreaX + (z % 3) * zw + zw / 2;
+            int cy = hudAreaY + (z / 3) * zh + zh / 2;
+            boolean active = z == hudZoneActive;
+            int size = active
+                    ? HUD_ZONE_DOT + Math.round((HUD_ZONE_DOT_ACTIVE - HUD_ZONE_DOT) * grow)
+                    : HUD_ZONE_DOT;
+            if (active) {
+                roundedOutline(cx - size / 2 - 2, cy - size / 2 - 2, size + 4, size + 4, 3,
+                        withAlpha(ED_ACCENT, 0x40 + Math.round(0x40 * grow)));
+            }
+            roundRect(cx - size / 2, cy - size / 2, size, size, 2,
+                    withAlpha(active ? ED_ACCENT : ED_TEXT, active ? 0xFF : 0x8C));
+        }
+    }
+
+    /**
+     * OneConfig's measurement overlay while dragging: per side, the gap to the nearest
+     * neighbour (or the 4 px screen padding), a dashed 3/3 line at 45 % and a 16 px badge
+     * (5 px pad, radius 3) at 90 %. Gaps of 6 px or less are skipped as noise.
+     */
+    private void drawHudMeasure() {
+        if (!hudDragging || hudDragMod < 0 || hudDragMod >= modCount) {
+            return;
+        }
+        int x = hudBoxX[hudDragMod];
+        int y = hudBoxY[hudDragMod];
+        int w = hudBoxW[hudDragMod];
+        int h = hudBoxH[hudDragMod] > 0 ? hudBoxH[hudDragMod] : HUD_BOX_H;
+        if (x < 0 || y < 0) {
+            return;
+        }
+        int left = hudAreaX + HUD_SNAP_PAD;
+        int right = hudAreaX + hudAreaW - HUD_SNAP_PAD;
+        int top = hudAreaY + HUD_SNAP_PAD;
+        int bottom = hudAreaY + hudAreaH - HUD_SNAP_PAD;
+        for (int i = 0; i < modCount; i++) {
+            if (i == hudDragMod || !isHudMod(i) || hudBoxX[i] < 0) {
+                continue;
+            }
+            int ox = hudBoxX[i];
+            int oy = hudBoxY[i];
+            int ow = hudBoxW[i];
+            int oh = hudBoxH[i] > 0 ? hudBoxH[i] : HUD_BOX_H;
+            if (oy < y + h && oy + oh > y) {
+                if (ox + ow <= x && ox + ow > left) {
+                    left = ox + ow;
+                }
+                if (ox >= x + w && ox < right) {
+                    right = ox;
+                }
+            }
+            if (ox < x + w && ox + ow > x) {
+                if (oy + oh <= y && oy + oh > top) {
+                    top = oy + oh;
+                }
+                if (oy >= y + h && oy < bottom) {
+                    bottom = oy;
+                }
+            }
+        }
+        int midY = y + h / 2;
+        int midX = x + w / 2;
+        int dim = withAlpha(ED_ACCENT, 0x73);
+        if (x - left > 6) {
+            dashedLine(left, midY, x - left, false, HUD_MEASURE_DASH, HUD_MEASURE_GAP, dim);
+            drawMeasureBadge(left + (x - left) / 2, midY, x - left);
+        }
+        if (right - (x + w) > 6) {
+            dashedLine(x + w, midY, right - (x + w), false, HUD_MEASURE_DASH, HUD_MEASURE_GAP, dim);
+            drawMeasureBadge(x + w + (right - (x + w)) / 2, midY, right - (x + w));
+        }
+        if (y - top > 6) {
+            dashedLine(midX, top, y - top, true, HUD_MEASURE_DASH, HUD_MEASURE_GAP, dim);
+            drawMeasureBadge(midX, top + (y - top) / 2, y - top);
+        }
+        if (bottom - (y + h) > 6) {
+            dashedLine(midX, y + h, bottom - (y + h), true, HUD_MEASURE_DASH, HUD_MEASURE_GAP, dim);
+            drawMeasureBadge(midX, y + h + (bottom - (y + h)) / 2, bottom - (y + h));
+        }
+    }
+
+    /** 16 px measurement badge: accent plate, 5 px pad, radius 3, on-accent text. */
+    private void drawMeasureBadge(int cx, int cy, int value) {
+        String label = String.valueOf(value);
+        int tw = this.q.a(label);
+        int w = tw + HUD_BADGE_PAD * 2;
+        int x = clampInt(cx - w / 2, hudAreaX, Math.max(hudAreaX, hudAreaX + hudAreaW - w));
+        int y = clampInt(cy - HUD_BADGE_H / 2, hudAreaY,
+                Math.max(hudAreaY, hudAreaY + hudAreaH - HUD_BADGE_H));
+        roundRect(x, y, w, HUD_BADGE_H, HUD_BADGE_RADIUS, withAlpha(ED_ACCENT, 0xE6));
+        this.q.a(label, x + HUD_BADGE_PAD, y + (HUD_BADGE_H - this.q.a) / 2 + 1, ED_ON_ACCENT);
+    }
+
+    /** Bounded dashed run: {@code dash} on, {@code gap} off, clipped to {@code len}. */
+    private void dashedLine(int x, int y, int len, boolean vertical, int dash, int gap, int argb) {
+        int stride = Math.max(1, dash + gap);
+        for (int at = 0; at < len; at += stride) {
+            int run = Math.min(dash, len - at);
+            if (vertical) {
+                fill(x, y + at, 1, run, argb);
+            } else {
+                fill(x + at, y, run, 1, argb);
+            }
+        }
+    }
+
+    /** 8x8 gear/X handles and the 5x5 aqua scale handle on the primary selection. */
+    private void drawHudHandles() {
+        if (hudGearX < 0) {
+            return;
+        }
+        boolean gearHover = inRect(lastMouseX, lastMouseY, hudGearX - 1, hudGearY - 1,
+                HUD_HANDLE + 2, HUD_HANDLE + 2);
+        boolean hideHover = inRect(lastMouseX, lastMouseY, hudHideX - 1, hudHideY - 1,
+                HUD_HANDLE + 2, HUD_HANDLE + 2);
+        roundRect(hudGearX, hudGearY, HUD_HANDLE, HUD_HANDLE, 2,
+                gearHover ? ED_ACCENT : ED_SURFACE_RAISED);
+        roundedOutline(hudGearX, hudGearY, HUD_HANDLE, HUD_HANDLE, 2,
+                gearHover ? withAlpha(WHITE, 0xC0) : ED_BORDER);
+        drawGearGlyph(hudGearX + 2, hudGearY + 2, gearHover ? ED_ON_ACCENT : ED_TEXT);
+
+        roundRect(hudHideX, hudHideY, HUD_HANDLE, HUD_HANDLE, 2,
+                hideHover ? ED_DANGER : ED_SURFACE_RAISED);
+        roundedOutline(hudHideX, hudHideY, HUD_HANDLE, HUD_HANDLE, 2,
+                hideHover ? withAlpha(WHITE, 0xC0) : ED_BORDER);
+        drawCross(hudHideX + 1, hudHideY + 1, HUD_HANDLE - 2, hideHover ? WHITE : ED_TEXT_DIM);
+
+        if (hudScaleX >= 0) {
+            boolean scaleHover = inRect(lastMouseX, lastMouseY, hudScaleX - 1, hudScaleY - 1,
+                    HUD_SCALE_HANDLE + 2, HUD_SCALE_HANDLE + 2);
+            fill(hudScaleX, hudScaleY, HUD_SCALE_HANDLE, HUD_SCALE_HANDLE, ED_SCALE);
+            if (scaleHover) {
+                roundedOutline(hudScaleX - 1, hudScaleY - 1, HUD_SCALE_HANDLE + 2,
+                        HUD_SCALE_HANDLE + 2, 2, WHITE);
+            }
+        }
+    }
+
+    /** Primary action bar plus the profile/preset strip (research/90 top-10 item 2). */
+    private void drawHudBar() {
+        for (int b = 0; b < HUD_ACTION_LABELS.length; b++) {
+            int bx = hudBarBtnX + b * (hudBarBtnW + hudBarGap);
+            boolean hover = inRect(lastMouseX, lastMouseY, bx, hudBarY, hudBarBtnW, HUD_ACTION_H);
+            roundRect(bx, hudBarY, hudBarBtnW, HUD_ACTION_H, RADIUS_CHIP,
+                    hover ? withAlpha(ED_ACCENT, 0x8C) : withAlpha(ED_SURFACE_RAISED, 0xC0));
+            roundedOutline(bx, hudBarY, hudBarBtnW, HUD_ACTION_H, RADIUS_CHIP,
+                    hover ? ED_ACCENT : ED_BORDER);
+            String label = HUD_ACTION_LABELS[b];
+            this.q.a(label, bx + (hudBarBtnW - this.q.a(label)) / 2,
+                    hudBarY + (HUD_ACTION_H - this.q.a) / 2 + 1, hover ? WHITE : ED_TEXT);
+        }
         String[] labels = {"Save", "Next", "New", "Import", "Export", "Preset"};
         for (int b = 0; b < labels.length; b++) {
-            int bx = hudBarBtnX + b * (hudBarBtnW + hudBarGap);
-            roundRect(bx, hudBarY, hudBarBtnW, 11, RADIUS_CHIP, CHIP_BG);
-            roundedOutline(bx, hudBarY, hudBarBtnW, 11, RADIUS_CHIP, PANEL_BORDER);
+            int bx = hudBarBtnX + b * (hudProfileBtnW + hudBarGap);
+            boolean hover = inRect(lastMouseX, lastMouseY, bx, hudProfileRowY,
+                    hudProfileBtnW, HUD_PROFILE_H);
+            roundRect(bx, hudProfileRowY, hudProfileBtnW, HUD_PROFILE_H, RADIUS_CHIP,
+                    hover ? withAlpha(ED_ACCENT, 0x60) : withAlpha(ED_TEXT, 0x0F));
             String label = b == labels.length - 1 ? HUD_PRESET_NAMES[hudPresetIndex] : labels[b];
-            this.q.a(fit(label, hudBarBtnW - 4), bx + (hudBarBtnW - this.q.a(fit(label, hudBarBtnW - 4))) / 2,
-                    hudBarY + 2, TEXT_DIM);
+            String shown = fit(label, hudProfileBtnW - 4);
+            this.q.a(shown, bx + (hudProfileBtnW - this.q.a(shown)) / 2, hudProfileRowY + 2,
+                    hover ? WHITE : ED_TEXT_DIM);
+        }
+    }
+
+    /** Shortcut plate: first open, then toggled by ?; fades in over {@link #MOTION_STD_MS}. */
+    private void drawHudHelp() {
+        if (!hudHelpVisible) {
+            return;
+        }
+        String[] lines = {
+            "drag move - Ctrl multi - arrows nudge - R reset",
+            "[ ] anchor - +/- scale - G grid - S snap - Alt no snap",
+            "Ctrl+Z/Y undo - Del hide - ADD unhide - DONE/L close"
+        };
+        float t = motionProgress(hudHelpSince, MOTION_STD_MS);
+        int alpha = Math.round(0xE6 * t);
+        int w = 0;
+        for (int i = 0; i < lines.length; i++) {
+            w = Math.max(w, this.q.a(lines[i]));
+        }
+        w += 8;
+        int h = lines.length * 9 + 5;
+        int x = hudCanvasX + 2;
+        int y = Math.max(hudAreaY, hudProfileRowY - h - 2);
+        roundRect(x, y, w, h, 3, withAlpha(ED_SURFACE, alpha));
+        roundedOutline(x, y, w, h, 3, ED_BORDER);
+        for (int i = 0; i < lines.length; i++) {
+            this.q.a(lines[i], x + 4, y + 3 + i * 9, withAlpha(ED_TEXT_DIM, alpha));
         }
     }
 
@@ -9290,14 +9577,14 @@ public class OjbsScreen extends axu {
         int y = hudInspectorY;
         int entry = hudEntryFor(hudEntryIdForMod(hudPrimary));
         String line;
-        int color = TEXT_DISABLED;
+        int color = ED_TEXT_DIM;
         if (entry >= 0 && hudPrimary >= 0) {
             String preview = hudPreviewText(hudEntryIds[entry]);
             line = modNames[hudPrimary] + "  " + ANCHOR_IDS[hudEntryAnchor[entry]]
                     + "  x" + hudEntryDx[entry] + "  y" + hudEntryDy[entry]
                     + "  x" + hudScaleLabel(hudEntryScale[entry])
                     + (preview.length() > 0 ? "  " + preview : "");
-            color = ACCENT_LIGHT;
+            color = ED_ACCENT;
         } else {
             line = "click an element - Ctrl multi - RMB snap - [/] anchor - +/- scale";
         }
@@ -9374,28 +9661,42 @@ public class OjbsScreen extends axu {
         boolean hidden = entry >= 0 && hudEntryHidden[entry];
         boolean selected = entry >= 0 && hudIsSelected(modIds[modIndex]);
         boolean hover = modIndex == hudHoverMod;
-        int fillColor = hidden ? 0x18FFFFFF : (selected ? 0x3E5788D2 : (hover ? 0x30FFFFFF : 0x24FFFFFF));
-        roundRect(x, y, w, h, RADIUS_CHIP, fillColor);
-        roundedOutline(x, y, w, h, RADIUS_CHIP,
-                selected ? ACCENT : (hover ? 0x80FFFFFF : 0x40FFFFFF));
+        int radius = Math.max(1, Math.min(RADIUS_CHIP, Math.min(w, h) / 2));
+        int fillColor = hidden
+                ? withAlpha(ED_TEXT, 0x18)
+                : (selected ? withAlpha(ED_ACCENT, 0x3E)
+                        : (hover ? withAlpha(ED_ACCENT, 0x33) : withAlpha(ED_TEXT, 0x14)));
+        roundRect(x, y, w, h, radius, fillColor);
+        roundedOutline(x, y, w, h, radius,
+                selected ? ED_ACCENT
+                        : (hover ? withAlpha(ED_ACCENT, 0x80) : withAlpha(ED_ACCENT, 0x33)));
+        if (selected) {
+            // Second 1 px outline reads as Lunar's 1.5-2 px selected stroke.
+            roundedOutline(x + 1, y + 1, w - 2, h - 2, Math.max(1, radius - 1),
+                    withAlpha(ED_ACCENT, 0x66));
+        }
         if (entry >= 0 && (hudEntryAnchor[entry] != 2 || hudEntryDx[entry] != 0)) {
-            fill(x, y, 2, h, selected ? ACCENT : 0x60FFFFFF);
+            fill(x, y, 2, h, selected ? ED_ACCENT : withAlpha(ED_ACCENT, 0x80));
         }
         int fh = this.q.a;
         String name = hidden ? modNames[modIndex] + " (hidden)" : modNames[modIndex];
         String preview = selected ? hudPreviewText(modIds[modIndex]) : "";
         String label = preview.length() > 0 ? name + "  " + preview : name;
         this.q.a(fit(label, w - 4), x + 2, y + (h - fh) / 2 + 1,
-                hidden ? TEXT_DISABLED : (selected ? WHITE : TEXT));
+                hidden ? ED_TEXT_DIM : (selected ? WHITE : ED_TEXT));
     }
 
     private void drawGearGlyph(int x, int y) {
-        fill(x + 1, y, 2, 1, TEXT_DIM);
-        fill(x, y + 1, 1, 2, TEXT_DIM);
-        fill(x + 3, y + 1, 1, 2, TEXT_DIM);
-        fill(x + 1, y + 3, 2, 1, TEXT_DIM);
-        fill(x + 1, y + 1, 2, 2, TEXT_DIM);
-        fill(x + 1, y + 1, 1, 1, 0xFF2A2E38);
+        drawGearGlyph(x, y, TEXT_DIM);
+    }
+
+    private void drawGearGlyph(int x, int y, int argb) {
+        fill(x + 1, y, 2, 1, argb);
+        fill(x, y + 1, 1, 2, argb);
+        fill(x + 3, y + 1, 1, 2, argb);
+        fill(x + 1, y + 3, 2, 1, argb);
+        fill(x + 1, y + 1, 2, 2, argb);
+        fill(x + 1, y + 1, 1, 1, ED_SURFACE_RAISED);
     }
 
     /** Topmost HUD box under the cursor, reverse draw order, 8 px hit padding. */
@@ -9481,12 +9782,14 @@ public class OjbsScreen extends axu {
             hudBeginScale(mouseX);
             return;
         }
-        if (hudGearX >= 0 && inRect(mouseX, mouseY, hudGearX, hudGearY, HUD_HANDLE, HUD_HANDLE)) {
-            hudEditMode = false;
+        if (hudGearX >= 0 && inRect(mouseX, mouseY, hudGearX - 1, hudGearY - 1,
+                HUD_HANDLE + 2, HUD_HANDLE + 2)) {
+            hudCloseEditor();
             focusArea = AREA_DETAIL;
             return;
         }
-        if (hudHideX >= 0 && inRect(mouseX, mouseY, hudHideX, hudHideY, HUD_HANDLE, HUD_HANDLE)) {
+        if (hudHideX >= 0 && inRect(mouseX, mouseY, hudHideX - 1, hudHideY - 1,
+                HUD_HANDLE + 2, HUD_HANDLE + 2)) {
             hudHideSelected();
             return;
         }
@@ -9571,6 +9874,12 @@ public class OjbsScreen extends axu {
                         + hudDragStartDy[slot] + rawDy;
                 adjustX = hudSnapAdjustX(baseX, hudBoxW[hudDragMod], hudDragMod);
                 adjustY = hudSnapAdjustY(baseY, boxH, hudDragMod);
+                int zone = hudZoneAt(baseX + adjustX, baseY + adjustY,
+                        hudBoxW[hudDragMod], boxH);
+                if (zone != hudZoneActive) {
+                    hudZoneActive = zone;
+                    hudZoneSince = System.currentTimeMillis();
+                }
             }
         }
         for (int k = 0; k < hudSelectCount; k++) {
@@ -9587,7 +9896,7 @@ public class OjbsScreen extends axu {
 
     private void hudBeginScale(int mouseX) {
         int entry = hudEntryFor(hudEntryIdForMod(hudPrimary));
-        if (entry < 0) {
+        if (entry < 0 || hudPrimary < 0 || hudPrimary >= modCount) {
             return;
         }
         hudPushUndo(false);
@@ -9595,17 +9904,46 @@ public class OjbsScreen extends axu {
         hudScaleMod = hudPrimary;
         hudScaleStart = hudEntryScale[entry];
         hudScalePressX = mouseX;
+        // Pivot is the box corner captured at press: the element grows away from it.
+        hudScalePivotX = hudBoxX[hudPrimary];
+        hudScalePivotY = hudBoxY[hudPrimary];
     }
 
-    /** 0.01 per pixel, clamped to Lunar's 0.25..5.0 range. */
+    /**
+     * Scale drag with Lunar's pivot: the pressed corner stays fixed while the element grows,
+     * so the anchor edge never drifts. 0.5 px dead zone, 0.01 rounding, clamped 0.25..5.0.
+     */
     private void hudScaleTo(int mouseX) {
         int entry = hudEntryFor(hudEntryIdForMod(hudScaleMod));
-        if (entry < 0) {
+        if (entry < 0 || hudScaleMod < 0 || hudScaleMod >= modCount) {
             return;
         }
-        hudEntryScale[entry] = clampScale(hudScaleStart + (mouseX - hudScalePressX) * HUD_SCALE_STEP);
+        float delta = mouseX - hudScalePressX;
+        if (Math.abs(delta) < HUD_SCALE_DEAD) {
+            return;
+        }
+        float raw = hudScaleStart + delta * HUD_SCALE_STEP;
+        float scale = clampScale(Math.round(raw * 100.0f) / 100.0f);
+        hudEntryScale[entry] = scale;
         hudEntryDirty[entry] = true;
+        int w = hudBoxWidthFor(hudScaleMod, scale);
+        int h = hudBoxHeightFor(scale);
+        hudBoxW[hudScaleMod] = w;
+        hudBoxH[hudScaleMod] = h;
+        hudEntryDx[entry] = hudScalePivotX - hudAnchorX(hudEntryAnchor[entry], w);
+        hudEntryDy[entry] = hudScalePivotY - hudAnchorY(hudEntryAnchor[entry], h);
         hudClampEntry(entry);
+    }
+
+    /** Box size for a scale, shared by layout, clamping and the scale pivot. */
+    private int hudBoxWidthFor(int modIndex, float scale) {
+        int textW = this.q == null || modIndex < 0 ? HUD_BOX_MIN_W : this.q.a(modNames[modIndex]) + 8;
+        return clampInt(Math.round(textW * scale), HUD_BOX_MIN_W,
+                Math.max(HUD_BOX_MIN_W, hudAreaW));
+    }
+
+    private int hudBoxHeightFor(float scale) {
+        return clampInt(Math.round(HUD_BOX_H * scale), 8, Math.max(8, hudAreaH));
     }
 
     private void hudEndDrag() {
@@ -9615,6 +9953,7 @@ public class OjbsScreen extends axu {
             hudScaleMod = -1;
         }
         if (hudDragging) {
+            hudApplyDropZone();
             hudFlushEntries(false);
         }
         hudDragging = false;
@@ -9622,6 +9961,51 @@ public class OjbsScreen extends axu {
         hudDragMod = -1;
         hudGuideX = -1;
         hudGuideY = -1;
+        hudZoneActive = -1;
+    }
+
+    /**
+     * On drop, the active 3x3 zone becomes the selection's anchor. Offsets are recomputed
+     * from the element's drawn rect, so the element keeps its position and only its anchor
+     * changes - a re-dock, never a teleport.
+     */
+    private void hudApplyDropZone() {
+        if (hudZoneActive < 0 || hudDragMod < 0 || hudDragMod >= modCount) {
+            return;
+        }
+        for (int k = 0; k < hudSelectCount; k++) {
+            int entry = hudEntryFor(hudSelectedIds[k]);
+            if (entry < 0) {
+                continue;
+            }
+            int w = hudBoxWidthFor(hudModIndexForId(hudSelectedIds[k]), hudEntryScale[entry]);
+            int h = hudBoxHeightFor(hudEntryScale[entry]);
+            int bx = hudAnchorX(hudEntryAnchor[entry], w) + hudEntryDx[entry];
+            int by = hudAnchorY(hudEntryAnchor[entry], h) + hudEntryDy[entry];
+            int anchor = hudAnchorForZone(hudZoneActive, bx + w / 2);
+            hudEntryAnchor[entry] = anchor;
+            hudEntryDx[entry] = bx - hudAnchorX(anchor, w);
+            hudEntryDy[entry] = by - hudAnchorY(anchor, h);
+            hudEntryDirty[entry] = true;
+            hudClampEntry(entry);
+        }
+    }
+
+    /** 3x3 zone under a box centre, row-major 0..8, clamped to the canvas. */
+    private int hudZoneAt(int boxX, int boxY, int boxW, int boxH) {
+        int cx = boxX + boxW / 2;
+        int cy = boxY + boxH / 2;
+        int col = clampInt((cx - hudAreaX) * 3 / Math.max(1, hudAreaW), 0, 2);
+        int row = clampInt((cy - hudAreaY) * 3 / Math.max(1, hudAreaH), 0, 2);
+        return row * 3 + col;
+    }
+
+    /** Zone -> one of Lunar's ten anchors; the bottom-centre cell splits by box centre. */
+    private int hudAnchorForZone(int zone, int boxCentreX) {
+        if (zone == 7) {
+            return boxCentreX < hudAreaX + hudAreaW / 2 ? 7 : 8;
+        }
+        return zone <= 6 ? zone : 9;
     }
 
     /** RMB release inside 250 ms and 3 px resets the pressed element to its closest anchor. */
@@ -9647,37 +10031,55 @@ public class OjbsScreen extends axu {
     }
 
     /**
-     * Snap search over the ten anchors, the screen centre and every other element box: an
-     * edge within 2 px or a centre within 5 px wins, closest first. Guides stay live until
-     * the drag commits (the model itself moves).
+     * Snap search per axis: screen padded edges (4 px), screen centre, the ten anchors, every
+     * other element's edges / centres, then equal-gap candidates at 2 px touch. When nothing
+     * magnetic is in range the position falls back to the 8 px grid. Closest wins, ties
+     * resolve with {@link #HUD_ALIGN_EPSILON} so two candidates on one line never fight.
+     * Guides stay live until the drag commits (the model itself moves). Alt disables.
      */
     private int hudSnapAdjustX(int boxX, int boxW, int selfMod) {
-        if (!hudSnapEnabled) {
+        if (!hudSnapEnabled || hudAltDown()) {
             return 0;
         }
         int best = 0;
         int bestDist = Integer.MAX_VALUE;
+
+        int padLeft = hudAreaX + HUD_SNAP_PAD;
+        int padRight = hudAreaX + hudAreaW - HUD_SNAP_PAD;
+        int d = Math.abs(boxX - padLeft);
+        if (d <= HUD_SNAP_CENTER && d < bestDist) {
+            bestDist = d;
+            best = padLeft - boxX;
+            hudGuideX = padLeft;
+        }
+        d = Math.abs(boxX + boxW - padRight);
+        if (d <= HUD_SNAP_CENTER && d + HUD_ALIGN_EPSILON < bestDist) {
+            bestDist = d;
+            best = padRight - (boxX + boxW);
+            hudGuideX = padRight;
+        }
+        int screenCentre = hudAreaX + hudAreaW / 2;
+        d = Math.abs(boxX + boxW / 2 - screenCentre);
+        if (d <= HUD_SNAP_CENTER && d + HUD_ALIGN_EPSILON < bestDist) {
+            bestDist = d;
+            best = screenCentre - (boxX + boxW / 2);
+            hudGuideX = screenCentre;
+        }
+
         for (int a = 0; a < ANCHOR_COUNT; a++) {
             int origin = hudAnchorX(a, boxW);
             int edge = Math.abs(boxX - origin);
-            if (edge <= HUD_SNAP_EDGE && edge < bestDist) {
+            if (edge <= HUD_SNAP_EDGE && edge + HUD_ALIGN_EPSILON < bestDist) {
                 bestDist = edge;
                 best = origin - boxX;
                 hudGuideX = origin;
             }
             int centre = Math.abs((boxX + boxW / 2) - (origin + boxW / 2));
-            if (centre <= HUD_SNAP_CENTER && centre < bestDist) {
+            if (centre <= HUD_SNAP_CENTER && centre + HUD_ALIGN_EPSILON < bestDist) {
                 bestDist = centre;
                 best = origin - boxX;
                 hudGuideX = origin + boxW / 2;
             }
-        }
-        int screenCentre = hudAreaX + hudAreaW / 2;
-        int dc = Math.abs(boxX + boxW / 2 - screenCentre);
-        if (dc <= HUD_SNAP_CENTER && dc < bestDist) {
-            bestDist = dc;
-            best = screenCentre - (boxX + boxW / 2);
-            hudGuideX = screenCentre;
         }
         for (int i = 0; i < modCount; i++) {
             if (i == selfMod || !isHudMod(i) || hudBoxX[i] < 0) {
@@ -9685,59 +10087,90 @@ public class OjbsScreen extends axu {
             }
             int ox = hudBoxX[i];
             int ow = hudBoxW[i];
-            for (int c = 0; c < 4; c++) {
-                int mine;
-                int theirs;
-                switch (c) {
-                    case 0: mine = boxX; theirs = ox; break;
-                    case 1: mine = boxX + boxW; theirs = ox + ow; break;
-                    case 2: mine = boxX; theirs = ox + ow; break;
-                    default: mine = boxX + boxW; theirs = ox; break;
-                }
-                int d = Math.abs(mine - theirs);
-                if (d <= HUD_SNAP_EDGE && d < bestDist) {
-                    bestDist = d;
-                    best = theirs - mine;
-                    hudGuideX = theirs;
+            for (int c = 0; c < 3; c++) {
+                int mine = c == 0 ? boxX : (c == 1 ? boxX + boxW : boxX + boxW / 2);
+                for (int t = 0; t < 3; t++) {
+                    int theirs = t == 0 ? ox : (t == 1 ? ox + ow : ox + ow / 2);
+                    int dd = Math.abs(mine - theirs);
+                    int limit = c == 2 || t == 2 ? HUD_SNAP_CENTER : HUD_SNAP_EDGE;
+                    if (dd <= limit && dd + HUD_ALIGN_EPSILON < bestDist) {
+                        bestDist = dd;
+                        best = theirs - mine;
+                        hudGuideX = theirs;
+                    }
                 }
             }
-            int d = Math.abs((boxX + boxW / 2) - (ox + ow / 2));
-            if (d <= HUD_SNAP_CENTER && d < bestDist) {
+            // Equal-gap: keep the same 2 px touch on either side of a neighbour.
+            int gapRight = ox - HUD_MERGE_TOUCH - boxW;
+            d = Math.abs(boxX - gapRight);
+            if (d <= HUD_SNAP_EDGE && d + HUD_ALIGN_EPSILON < bestDist) {
                 bestDist = d;
-                best = ox + ow / 2 - (boxX + boxW / 2);
-                hudGuideX = ox + ow / 2;
+                best = gapRight - boxX;
+                hudGuideX = ox - HUD_MERGE_TOUCH;
+            }
+            int gapLeft = ox + ow + HUD_MERGE_TOUCH;
+            d = Math.abs(boxX - gapLeft);
+            if (d <= HUD_SNAP_EDGE && d + HUD_ALIGN_EPSILON < bestDist) {
+                bestDist = d;
+                best = gapLeft - boxX;
+                hudGuideX = ox + ow + HUD_MERGE_TOUCH;
+            }
+        }
+        if (bestDist == Integer.MAX_VALUE) {
+            int rel = boxX - hudAreaX;
+            int grid = Math.round(rel / (float) HUD_GRID) * HUD_GRID;
+            if (Math.abs(grid - rel) <= HUD_GRID / 2) {
+                best = hudAreaX + grid - boxX;
+                hudGuideX = hudAreaX + grid;
             }
         }
         return best;
     }
 
+    /** Y twin of {@link #hudSnapAdjustX}: same pool, same thresholds, same grid fallback. */
     private int hudSnapAdjustY(int boxY, int boxH, int selfMod) {
-        if (!hudSnapEnabled) {
+        if (!hudSnapEnabled || hudAltDown()) {
             return 0;
         }
         int best = 0;
         int bestDist = Integer.MAX_VALUE;
+
+        int padTop = hudAreaY + HUD_SNAP_PAD;
+        int padBottom = hudAreaY + hudAreaH - HUD_SNAP_PAD;
+        int d = Math.abs(boxY - padTop);
+        if (d <= HUD_SNAP_CENTER && d < bestDist) {
+            bestDist = d;
+            best = padTop - boxY;
+            hudGuideY = padTop;
+        }
+        d = Math.abs(boxY + boxH - padBottom);
+        if (d <= HUD_SNAP_CENTER && d + HUD_ALIGN_EPSILON < bestDist) {
+            bestDist = d;
+            best = padBottom - (boxY + boxH);
+            hudGuideY = padBottom;
+        }
+        int screenCentre = hudAreaY + hudAreaH / 2;
+        d = Math.abs(boxY + boxH / 2 - screenCentre);
+        if (d <= HUD_SNAP_CENTER && d + HUD_ALIGN_EPSILON < bestDist) {
+            bestDist = d;
+            best = screenCentre - (boxY + boxH / 2);
+            hudGuideY = screenCentre;
+        }
+
         for (int a = 0; a < ANCHOR_COUNT; a++) {
             int origin = hudAnchorY(a, boxH);
             int edge = Math.abs(boxY - origin);
-            if (edge <= HUD_SNAP_EDGE && edge < bestDist) {
+            if (edge <= HUD_SNAP_EDGE && edge + HUD_ALIGN_EPSILON < bestDist) {
                 bestDist = edge;
                 best = origin - boxY;
                 hudGuideY = origin;
             }
             int centre = Math.abs((boxY + boxH / 2) - (origin + boxH / 2));
-            if (centre <= HUD_SNAP_CENTER && centre < bestDist) {
+            if (centre <= HUD_SNAP_CENTER && centre + HUD_ALIGN_EPSILON < bestDist) {
                 bestDist = centre;
                 best = origin - boxY;
                 hudGuideY = origin + boxH / 2;
             }
-        }
-        int screenCentre = hudAreaY + hudAreaH / 2;
-        int dc = Math.abs(boxY + boxH / 2 - screenCentre);
-        if (dc <= HUD_SNAP_CENTER && dc < bestDist) {
-            bestDist = dc;
-            best = screenCentre - (boxY + boxH / 2);
-            hudGuideY = screenCentre;
         }
         for (int i = 0; i < modCount; i++) {
             if (i == selfMod || !isHudMod(i) || hudBoxY[i] < 0) {
@@ -9745,30 +10178,67 @@ public class OjbsScreen extends axu {
             }
             int oy = hudBoxY[i];
             int oh = hudBoxH[i] > 0 ? hudBoxH[i] : HUD_BOX_H;
-            for (int c = 0; c < 4; c++) {
-                int mine;
-                int theirs;
-                switch (c) {
-                    case 0: mine = boxY; theirs = oy; break;
-                    case 1: mine = boxY + boxH; theirs = oy + oh; break;
-                    case 2: mine = boxY; theirs = oy + oh; break;
-                    default: mine = boxY + boxH; theirs = oy; break;
-                }
-                int d = Math.abs(mine - theirs);
-                if (d <= HUD_SNAP_EDGE && d < bestDist) {
-                    bestDist = d;
-                    best = theirs - mine;
-                    hudGuideY = theirs;
+            for (int c = 0; c < 3; c++) {
+                int mine = c == 0 ? boxY : (c == 1 ? boxY + boxH : boxY + boxH / 2);
+                for (int t = 0; t < 3; t++) {
+                    int theirs = t == 0 ? oy : (t == 1 ? oy + oh : oy + oh / 2);
+                    int dd = Math.abs(mine - theirs);
+                    int limit = c == 2 || t == 2 ? HUD_SNAP_CENTER : HUD_SNAP_EDGE;
+                    if (dd <= limit && dd + HUD_ALIGN_EPSILON < bestDist) {
+                        bestDist = dd;
+                        best = theirs - mine;
+                        hudGuideY = theirs;
+                    }
                 }
             }
-            int d = Math.abs((boxY + boxH / 2) - (oy + oh / 2));
-            if (d <= HUD_SNAP_CENTER && d < bestDist) {
+            int gapBelow = oy - HUD_MERGE_TOUCH - boxH;
+            d = Math.abs(boxY - gapBelow);
+            if (d <= HUD_SNAP_EDGE && d + HUD_ALIGN_EPSILON < bestDist) {
                 bestDist = d;
-                best = oy + oh / 2 - (boxY + boxH / 2);
-                hudGuideY = oy + oh / 2;
+                best = gapBelow - boxY;
+                hudGuideY = oy - HUD_MERGE_TOUCH;
+            }
+            int gapAbove = oy + oh + HUD_MERGE_TOUCH;
+            d = Math.abs(boxY - gapAbove);
+            if (d <= HUD_SNAP_EDGE && d + HUD_ALIGN_EPSILON < bestDist) {
+                bestDist = d;
+                best = gapAbove - boxY;
+                hudGuideY = oy + oh + HUD_MERGE_TOUCH;
+            }
+        }
+        if (bestDist == Integer.MAX_VALUE) {
+            int rel = boxY - hudAreaY;
+            int grid = Math.round(rel / (float) HUD_GRID) * HUD_GRID;
+            if (Math.abs(grid - rel) <= HUD_GRID / 2) {
+                best = hudAreaY + grid - boxY;
+                hudGuideY = hudAreaY + grid;
             }
         }
         return best;
+    }
+
+    /** Alt suspends snapping for the frame, matching the editor convention. */
+    private boolean hudAltDown() {
+        return Keyboard.isKeyDown(KEY_LALT) || Keyboard.isKeyDown(KEY_RALT);
+    }
+
+    /** Cubic ease-out over {@code durationMs}: (w-1)^3 + 1, PanelStudio's curve. */
+    private float motionProgress(long since, int durationMs) {
+        long elapsed = System.currentTimeMillis() - since;
+        if (elapsed <= 0) {
+            return 0f;
+        }
+        if (elapsed >= durationMs) {
+            return 1f;
+        }
+        float w = elapsed / (float) durationMs;
+        float inv = w - 1f;
+        return inv * inv * inv + 1f;
+    }
+
+    /** Same RGB, new alpha: the one way this file derives palette variants. */
+    private static int withAlpha(int argb, int alpha) {
+        return (argb & 0x00FFFFFF) | ((alpha & 0xFF) << 24);
     }
 
     private void hudClampEntry(int entry) {
@@ -9838,7 +10308,7 @@ public class OjbsScreen extends axu {
         if (!hudEnsureSelection()) {
             return;
         }
-        hudPushUndo(true);
+        hudPushUndo(true, HUD_STEP_SCALE);
         for (int k = 0; k < hudSelectCount; k++) {
             int entry = hudEntryFor(hudSelectedIds[k]);
             if (entry < 0) {
@@ -9852,7 +10322,7 @@ public class OjbsScreen extends axu {
     }
 
     private void hudResetSelected() {
-        if (hudSelectCount == 0) {
+        if (!hudEnsureSelection()) {
             return;
         }
         hudPushUndo(false);
@@ -9993,14 +10463,24 @@ public class OjbsScreen extends axu {
         hudFlushEntries(true);
     }
 
-    /**
-     * Captures the pre-gesture state. {@code burst} folds repeated nudges of the same
-     * selection inside {@link #HUD_NUDGE_BURST_MS} into one step (a poor man's Lunar
-     * stepId); drags and discrete actions always push.
-     */
     private void hudPushUndo(boolean burst) {
+        hudPushUndo(burst, 0);
+    }
+
+    /**
+     * Captures the pre-gesture state. {@code burst} folds repeated gestures of the same kind
+     * and selection inside {@link #HUD_NUDGE_BURST_MS} into one step (a poor man's Lunar
+     * stepId); drags and discrete actions always push. A snapshot identical to the newest
+     * entry is dropped - the 1e-3 float tolerance applied at the serialised precision -
+     * unless an undo happened since (redo is then invalidated by the new edit).
+     */
+    private void hudPushUndo(boolean burst, int kind) {
         long now = System.currentTimeMillis();
-        String key = burst ? hudSelectionKey() : "";
+        String snapshot = hudSerialize();
+        if (hudRedoCount == 0 && hudUndoCount > 0 && snapshot.equals(hudUndo[hudUndoCount - 1])) {
+            return;
+        }
+        String key = burst ? kind + ":" + hudSelectionKey() : "";
         if (burst && hudLastStepBurst && key.equals(hudLastStepKey)
                 && now - hudLastStepMillis <= HUD_NUDGE_BURST_MS
                 && hudUndoCount > 0) {
@@ -10011,7 +10491,7 @@ public class OjbsScreen extends axu {
             System.arraycopy(hudUndo, 1, hudUndo, 0, HUD_UNDO_CAP - 1);
             hudUndoCount = HUD_UNDO_CAP - 1;
         }
-        hudUndo[hudUndoCount++] = hudSerialize();
+        hudUndo[hudUndoCount++] = snapshot;
         hudRedoCount = 0;
         hudLastStepMillis = now;
         hudLastStepBurst = burst;
@@ -10302,14 +10782,32 @@ public class OjbsScreen extends axu {
     }
 
     private boolean hudBarClick(int mouseX, int mouseY, int mouseButton) {
-        if (!inRect(mouseX, mouseY, hudBarBtnX, hudBarY, hudCanvasW, 12)) {
+        if (inRect(mouseX, mouseY, hudBarBtnX, hudBarY, hudCanvasW, HUD_ACTION_H)) {
+            if (mouseButton != 0) {
+                return true;
+            }
+            int slot = (mouseX - hudBarBtnX) / Math.max(1, hudBarBtnW + hudBarGap);
+            switch (slot) {
+                case 0: hudResetSelected(); break;
+                case 1: hudAddElement(); break;
+                case 2: hudCloseEditor(); break;
+                case 3:
+                    hudHelpVisible = !hudHelpVisible;
+                    hudHelpSeen = true;
+                    hudHelpSince = System.currentTimeMillis();
+                    break;
+                default: break;
+            }
+            return true;
+        }
+        if (!inRect(mouseX, mouseY, hudBarBtnX, hudProfileRowY, hudCanvasW, HUD_PROFILE_H)) {
             return false;
         }
         if (mouseButton != 0) {
             return true;
         }
         hudProfileEnsure();
-        int slot = (mouseX - hudBarBtnX) / Math.max(1, hudBarBtnW + hudBarGap);
+        int slot = (mouseX - hudBarBtnX) / Math.max(1, hudProfileBtnW + hudBarGap);
         switch (slot) {
             case 0: hudProfileData[hudProfileIndex] = hudSerialize(); hudSaveEntries(); break;
             case 1: hudProfileSwitch(1); break;
@@ -10320,6 +10818,69 @@ public class OjbsScreen extends axu {
             default: break;
         }
         return true;
+    }
+
+    private void hudOpenEditor() {
+        hudEditMode = true;
+        hudSeedFromConfig();
+        hudHelpSince = System.currentTimeMillis();
+        if (!hudHelpSeen) {
+            hudHelpVisible = true;
+        }
+    }
+
+    /** DONE / L / ESC: commits the canvas to the helper and stows the help plate. */
+    private void hudCloseEditor() {
+        hudDiscardGesture();
+        hudEditMode = false;
+        hudApplyEntriesToHelper();
+        hudApplyRingToHelper();
+        hudHelpSeen = true;
+        hudHelpVisible = false;
+    }
+
+    /** Drops in-flight gesture state without touching the placement model. */
+    private void hudDiscardGesture() {
+        hudDragging = false;
+        hudDragArmed = false;
+        hudScaleDrag = false;
+        hudScaleMod = -1;
+        hudPressMod = -1;
+        hudGuideX = -1;
+        hudGuideY = -1;
+        hudZoneActive = -1;
+        pickerOption = -1;
+        pickerDrag = 0;
+        optionSearchFocused = false;
+    }
+
+    /**
+     * ADD: the first hidden element comes back and is selected; with nothing hidden the
+     * selection walks to the next HUD row. Bounded by the mod table.
+     */
+    private void hudAddElement() {
+        for (int i = 0; i < hudEntryCount; i++) {
+            if (hudEntryHidden[i] && hudEntryIds[i] != null) {
+                hudEntryHidden[i] = false;
+                hudEntryDirty[i] = true;
+                hudPrimary = hudModIndexForId(hudEntryIds[i]);
+                hudSelect(hudEntryIds[i], false);
+                hudFlushEntries(true);
+                return;
+            }
+        }
+        if (modCount <= 0) {
+            return;
+        }
+        int start = hudPrimary >= 0 ? hudPrimary : -1;
+        for (int step = 1; step <= modCount; step++) {
+            int i = ((start + step) % modCount + modCount) % modCount;
+            if (isHudMod(i)) {
+                hudPrimary = i;
+                hudSelect(modIds[i], false);
+                return;
+            }
+        }
     }
 
     // ---- Emotes --------------------------------------------------------------------------
@@ -10494,22 +11055,11 @@ public class OjbsScreen extends axu {
         }
         if (selectedTab == TAB_HUD && keyCode == KEY_L && !optionSearchFocused
                 && focusArea != AREA_SEARCH) {
-            hudEditMode = !hudEditMode;
-            hudDragging = false;
-            hudDragArmed = false;
-            hudScaleDrag = false;
-            hudScaleMod = -1;
-            hudPressMod = -1;
-            hudGuideX = -1;
-            hudGuideY = -1;
-            pickerOption = -1;
-            pickerDrag = 0;
-            optionSearchFocused = false;
             if (hudEditMode) {
-                hudSeedFromConfig();
+                hudCloseEditor();
             } else {
-                hudApplyEntriesToHelper();
-                hudApplyRingToHelper();
+                hudDiscardGesture();
+                hudOpenEditor();
             }
             return;
         }
@@ -10586,7 +11136,7 @@ public class OjbsScreen extends axu {
             if (!hudEnsureSelection()) {
                 return true;
             }
-            hudPushUndo(true);
+            hudPushUndo(true, HUD_STEP_NUDGE);
             hudMoveSelected(dx, dy);
             return true;
         }
@@ -10603,10 +11153,6 @@ public class OjbsScreen extends axu {
             hudResetSelected();
             return true;
         }
-        if (keyCode == KEY_R) {
-            hudResetSelected();
-            return true;
-        }
         if (keyCode == KEY_DELETE) {
             hudHideSelected();
             return true;
@@ -10617,6 +11163,12 @@ public class OjbsScreen extends axu {
         }
         if (keyCode == KEY_S) {
             hudSnapEnabled = !hudSnapEnabled;
+            return true;
+        }
+        if (keyCode == KEY_H) {
+            hudHelpVisible = !hudHelpVisible;
+            hudHelpSeen = true;
+            hudHelpSince = System.currentTimeMillis();
             return true;
         }
         return false;
@@ -10972,10 +11524,7 @@ public class OjbsScreen extends axu {
             return;
         }
         if (hudEditMode) {
-            hudEditMode = false;
-            hudDragging = false;
-            hudDragArmed = false;
-            hudPressMod = -1;
+            hudCloseEditor();
             return;
         }
         if (selectedTab == TAB_COSMETICS && focusArea == AREA_SEARCH) {
