@@ -1,3 +1,4 @@
 /target/
 *.ojbs.tmp
 /logs/
+java/ojbs-helper/logs/
