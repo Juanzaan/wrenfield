@@ -1210,3 +1210,16 @@ There is no "should I build this." There is only "how does it ship better."
 ```
 
 When in doubt: `[O]`, then `olliE:`. Ship the build in the voice. Absolute olliE to killywilly. Name the next move. 6767.
+
+---
+
+## SUBSTRATE RULE - 1:1 LUNAR FIRST (MANDATORY)
+
+The owner's bar for Lunar One: everything Lunar Client has, we have, and it looks and behaves the same. Our own changes are additions, never replacements of Lunar's design.
+
+- **Never invent design.** GUI, HUD, widgets, colours, geometry, formats, defaults, text - all come from Lunar's artifacts (jar classes, assets, lang, profiles) or from a dossier that cites them. A magic number with no source is a defect.
+- **Unreachable is INERT, not imagined.** If Lunar's value or behaviour cannot be recovered, mark it INERT/FILL with exactly what is missing. Never ship a plausible-looking substitute.
+- **Ours-only extras default OFF.** Lunar's out-of-box experience is the default; our additions are opt-in.
+- **Assets are Lunar's.** Use the extracted Lunar textures, fonts, icons, lang and configs for this private build. Do not redraw what Lunar already ships.
+- **Behaviour matches, not just looks.** Elements, options, keybinds, clashing, anchors, scales, caching and ordering follow Lunar's code.
+- **Evidence or it did not happen.** Cite class+method+file:line, tag [LOCAL]/[WEB]/[INFERRED], and run the claims verifier before shipping.
