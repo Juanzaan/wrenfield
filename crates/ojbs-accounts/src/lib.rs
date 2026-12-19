@@ -25,5 +25,6 @@ pub mod lunar_net;
 pub mod redact;
 pub mod skins;
 pub mod social_store;
+pub mod social_session;
 pub mod store;
 pub mod token;

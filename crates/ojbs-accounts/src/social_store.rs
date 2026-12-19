@@ -866,6 +866,49 @@ impl SocialStore {
             SocialEvent::MessageSent { conversation, message } => {
                 self.append_message(&conversation, message, true)
             }
+            SocialEvent::MessageRemoved { conversation, message } => {
+                let conversation = normalize_id(&conversation);
+                let message = normalize_id(&message);
+                let mut removed = false;
+                if let Some(entry) = self.conversations.get_mut(&conversation) {
+                    let before = entry.messages.len();
+                    entry.messages.retain(|queued| queued.id != message);
+                    removed = entry.messages.len() != before;
+                    let stale_last = entry
+                        .last_message
+                        .as_ref()
+                        .map(|last| !entry.messages.iter().any(|queued| queued.id == last.id))
+                        .unwrap_or(false);
+                    if stale_last {
+                        entry.last_message = entry.messages.last().cloned();
+                    }
+                }
+                Ok(EventOutcome::MessageRemoved { conversation, message, removed })
+            }
+            SocialEvent::MessagesCleared { conversation, sender } => {
+                let conversation = normalize_id(&conversation);
+                let sender = sender.map(|sender| normalize_id(&sender));
+                let mut cleared = 0;
+                if let Some(entry) = self.conversations.get_mut(&conversation) {
+                    let before = entry.messages.len();
+                    match &sender {
+                        Some(sender) => {
+                            entry.messages.retain(|queued| &queued.sender != sender)
+                        }
+                        None => entry.messages.clear(),
+                    }
+                    cleared = before - entry.messages.len();
+                    let stale_last = entry
+                        .last_message
+                        .as_ref()
+                        .map(|last| !entry.messages.iter().any(|queued| queued.id == last.id))
+                        .unwrap_or(false);
+                    if stale_last {
+                        entry.last_message = entry.messages.last().cloned();
+                    }
+                }
+                Ok(EventOutcome::MessagesCleared { conversation, sender, cleared })
+            }
             SocialEvent::ConversationRead { id } => {
                 let id = normalize_id(&id);
                 let cleared = self.mark_read(&id);
@@ -1261,6 +1304,10 @@ pub enum SocialEvent {
     MessageReceived { conversation: String, message: StoredMessage },
     /// A message this client sent (unread clears).
     MessageSent { conversation: String, message: StoredMessage },
+    /// `ConversationRemoveMessagePush`: one message was deleted.
+    MessageRemoved { conversation: String, message: String },
+    /// `ConversationMessageHistoryDeletedPush`: all history, or one sender's.
+    MessagesCleared { conversation: String, sender: Option<String> },
     /// The user opened a conversation.
     ConversationRead { id: String },
     /// The user marked a conversation unread.
@@ -1278,6 +1325,8 @@ pub enum EventOutcome {
     Conversation { id: String, created: bool },
     ConversationRemoved { id: String, removed: bool },
     Message { conversation: String, message: String, updated: bool },
+    MessageRemoved { conversation: String, message: String, removed: bool },
+    MessagesCleared { conversation: String, sender: Option<String>, cleared: usize },
     UnreadChanged { conversation: String, unread: u32, cleared: u32 },
 }
 
@@ -1802,6 +1851,64 @@ mod tests {
         assert_eq!(store.conversations[id].messages[0].text, "edited");
         assert_eq!(store.conversations[id].unread, 1, "an edit is not a new unread");
         assert_eq!(store.conversations[id].last_message.as_ref().unwrap().text, "edited");
+    }
+
+    #[test]
+    fn message_removal_and_history_clearing() {
+        let mut store = SocialStore::default();
+        let id = "ffffffff-6666-6666-6666-666666666666";
+        for (message_id, sender) in [("m1", ALPHA), ("m2", BETA), ("m3", ALPHA)] {
+            store
+                .apply(SocialEvent::MessageReceived {
+                    conversation: id.into(),
+                    message: StoredMessage::new(message_id, sender, message_id),
+                })
+                .unwrap();
+        }
+        assert_eq!(store.conversations[id].last_message.as_ref().unwrap().id, "m3");
+
+        let outcome = store
+            .apply(SocialEvent::MessageRemoved {
+                conversation: id.into(),
+                message: "m3".into(),
+            })
+            .unwrap();
+        assert_eq!(
+            outcome,
+            EventOutcome::MessageRemoved {
+                conversation: id.into(),
+                message: "m3".into(),
+                removed: true
+            }
+        );
+        // The preview falls back to the newest message that is still there.
+        assert_eq!(store.conversations[id].last_message.as_ref().unwrap().id, "m2");
+
+        store
+            .apply(SocialEvent::MessagesCleared {
+                conversation: id.into(),
+                sender: Some(ALPHA.into()),
+            })
+            .unwrap();
+        assert_eq!(store.conversations[id].messages.len(), 1);
+        assert_eq!(store.conversations[id].messages[0].id, "m2");
+
+        let outcome = store
+            .apply(SocialEvent::MessagesCleared {
+                conversation: id.into(),
+                sender: None,
+            })
+            .unwrap();
+        assert_eq!(
+            outcome,
+            EventOutcome::MessagesCleared {
+                conversation: id.into(),
+                sender: None,
+                cleared: 1
+            }
+        );
+        assert!(store.conversations[id].messages.is_empty());
+        assert!(store.conversations[id].last_message.is_none());
     }
 
     #[test]
