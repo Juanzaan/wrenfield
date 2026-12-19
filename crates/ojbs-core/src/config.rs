@@ -445,13 +445,13 @@ mod tests {
 
         let clock = cfg.module("clock").unwrap();
         assert!(!clock.enabled);
-        assert_eq!(clock.anchor, Anchor::TopLeft);
-        assert_eq!((clock.dx, clock.dy), (14, 50));
+        assert_eq!(clock.anchor, Anchor::TopRight);
+        assert_eq!((clock.dx, clock.dy), (0, 0));
         assert_eq!(clock.option_bool("use24h"), Some(false));
 
         let keystrokes = cfg.module("keystrokes").unwrap();
-        assert!(keystrokes.enabled);
-        assert_eq!(keystrokes.anchor, Anchor::BottomRight);
+        assert!(!keystrokes.enabled);
+        assert_eq!(keystrokes.anchor, Anchor::TopLeft);
         assert_eq!(cfg.hud.scale, 2.0);
         assert_eq!(cfg.hud.theme.accent, Theme::default().accent);
         assert_eq!(cfg.general.exit_key, "END");
@@ -469,7 +469,7 @@ mod tests {
             r#"{ "modules": { "clock": null, "ghost": { "enabled": true } }, "general": { "exitKey": null } }"#,
         )
         .unwrap();
-        assert!(cfg.module("clock").unwrap().enabled);
+        assert!(!cfg.module("clock").unwrap().enabled);
         assert!(cfg.module("ghost").is_none());
         assert_eq!(cfg.general.exit_key, "END");
         for def in REGISTRY {
@@ -507,9 +507,9 @@ mod tests {
             cfg.hotkey_action(f6),
             Some(HotkeyAction::Toggle("keystrokes".to_string()))
         );
-        assert_eq!(cfg.toggle_module("keystrokes"), Some(false));
-        assert!(!cfg.module("keystrokes").unwrap().enabled);
         assert_eq!(cfg.toggle_module("keystrokes"), Some(true));
+        assert!(cfg.module("keystrokes").unwrap().enabled);
+        assert_eq!(cfg.toggle_module("keystrokes"), Some(false));
         assert_eq!(cfg.toggle_module("ghost"), None);
 
         let end = vk_from_name("END").unwrap();

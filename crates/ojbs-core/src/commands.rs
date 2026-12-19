@@ -585,21 +585,21 @@ mod tests {
     #[test]
     fn toggle_flips_then_sets_explicitly() {
         let mut ctx = context();
-        // fps defaults to enabled in the registry, so a bare toggle flips it off.
-        assert_eq!(
-            run(".toggle fps", &mut ctx),
-            CommandOutcome::ToggleModule {
-                id: "fps".to_string(),
-                enabled: Some(false)
-            }
-        );
-        assert_eq!(ctx.enabled.get("fps"), Some(&false));
-        // Second toggle flips back.
+        // fps defaults to disabled in the registry, so a bare toggle flips it on.
         assert_eq!(
             run(".toggle fps", &mut ctx),
             CommandOutcome::ToggleModule {
                 id: "fps".to_string(),
                 enabled: Some(true)
+            }
+        );
+        assert_eq!(ctx.enabled.get("fps"), Some(&true));
+        // Second toggle flips back.
+        assert_eq!(
+            run(".toggle fps", &mut ctx),
+            CommandOutcome::ToggleModule {
+                id: "fps".to_string(),
+                enabled: Some(false)
             }
         );
         // Explicit values win and are idempotent.
@@ -634,7 +634,7 @@ mod tests {
             run(".toggle wat", &mut ctx),
             CommandOutcome::ToggleModule {
                 id: "watermark".to_string(),
-                enabled: Some(false)
+                enabled: Some(true)
             }
         );
         // Every registry id resolves by exact match, even ids that prefix others.

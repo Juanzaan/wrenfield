@@ -181,13 +181,18 @@ pub fn catalog_category(spec: &ModSpec) -> Category {
 ///
 /// Regenerate the block when either catalog changes; the coverage tests fail loudly
 /// until it is back in sync.
+///
+/// HUD anchor/offset/enabled defaults mirror Lunar's constructors and are shared with
+/// `java/ojbs-helper`'s `hudApplyDefaults`/`lunarEnabled` block. Single source:
+/// `research/data/lunar-hud-defaults.json`. Update the JSON first, then both consumers;
+/// `hud_defaults_match_lunar_json` below fails when this registry drifts from it.
 pub const REGISTRY: &[ModuleDef] = &[
     ModuleDef {
         id: "watermark",
         name: "Watermark",
         description: "Client name badge in the corner.",
         category: Category::Hud,
-        default_enabled: true,
+        default_enabled: false,
         default_keybind: "",
         default_anchor: Anchor::TopLeft,
         default_dx: 14,
@@ -201,11 +206,11 @@ pub const REGISTRY: &[ModuleDef] = &[
         name: "Clock",
         description: "Local time display.",
         category: Category::Hud,
-        default_enabled: true,
+        default_enabled: false,
         default_keybind: "",
-        default_anchor: Anchor::TopLeft,
-        default_dx: 14,
-        default_dy: 50,
+        default_anchor: Anchor::TopRight,
+        default_dx: 0,
+        default_dy: 0,
         default_options: &[("use24h", "false")],
         implemented: true,
         lunar_id: "clock",
@@ -215,11 +220,11 @@ pub const REGISTRY: &[ModuleDef] = &[
         name: "CPS",
         description: "Left and right clicks per second.",
         category: Category::Hud,
-        default_enabled: true,
+        default_enabled: false,
         default_keybind: "F7",
-        default_anchor: Anchor::BottomLeft,
-        default_dx: 20,
-        default_dy: 20,
+        default_anchor: Anchor::TopLeft,
+        default_dx: 0,
+        default_dy: 0,
         default_options: &[],
         implemented: true,
         lunar_id: "cps",
@@ -229,11 +234,11 @@ pub const REGISTRY: &[ModuleDef] = &[
         name: "Keystrokes",
         description: "WASD, space, LMB/RMB boxes with live CPS.",
         category: Category::Hud,
-        default_enabled: true,
+        default_enabled: false,
         default_keybind: "F6",
-        default_anchor: Anchor::BottomRight,
-        default_dx: 24,
-        default_dy: 24,
+        default_anchor: Anchor::TopLeft,
+        default_dx: 0,
+        default_dy: 0,
         default_options: &[],
         implemented: true,
         lunar_id: "keystrokes",
@@ -246,8 +251,8 @@ pub const REGISTRY: &[ModuleDef] = &[
         default_enabled: true,
         default_keybind: "",
         default_anchor: Anchor::TopLeft,
-        default_dx: 14,
-        default_dy: 86,
+        default_dx: 0,
+        default_dy: 0,
         default_options: &[("background", "true"), ("labels", "true")],
         implemented: true,
         lunar_id: "coordinates",
@@ -260,8 +265,8 @@ pub const REGISTRY: &[ModuleDef] = &[
         default_enabled: true,
         default_keybind: "",
         default_anchor: Anchor::TopLeft,
-        default_dx: 14,
-        default_dy: 122,
+        default_dx: 0,
+        default_dy: 0,
         default_options: &[("background", "true")],
         implemented: true,
         lunar_id: "",
@@ -271,11 +276,11 @@ pub const REGISTRY: &[ModuleDef] = &[
         name: "FPS",
         description: "Frames per second reported by the game client.",
         category: Category::Hud,
-        default_enabled: true,
+        default_enabled: false,
         default_keybind: "",
-        default_anchor: Anchor::TopRight,
-        default_dx: 14,
-        default_dy: 14,
+        default_anchor: Anchor::TopLeft,
+        default_dx: 0,
+        default_dy: 0,
         default_options: &[("background", "true")],
         implemented: true,
         lunar_id: "fps",
@@ -285,11 +290,11 @@ pub const REGISTRY: &[ModuleDef] = &[
         name: "Ping",
         description: "Latency to the connected server, in milliseconds.",
         category: Category::Hud,
-        default_enabled: true,
+        default_enabled: false,
         default_keybind: "",
-        default_anchor: Anchor::TopRight,
-        default_dx: 14,
-        default_dy: 50,
+        default_anchor: Anchor::TopLeft,
+        default_dx: 0,
+        default_dy: 0,
         default_options: &[("background", "true")],
         implemented: true,
         lunar_id: "ping",
@@ -301,9 +306,9 @@ pub const REGISTRY: &[ModuleDef] = &[
         category: Category::Hud,
         default_enabled: true,
         default_keybind: "",
-        default_anchor: Anchor::TopLeft,
-        default_dx: 14,
-        default_dy: 158,
+        default_anchor: Anchor::BottomRight,
+        default_dx: 0,
+        default_dy: 0,
         default_options: &[("background", "true")],
         implemented: true,
         lunar_id: "armorstatus",
@@ -315,9 +320,9 @@ pub const REGISTRY: &[ModuleDef] = &[
         category: Category::Hud,
         default_enabled: true,
         default_keybind: "",
-        default_anchor: Anchor::TopLeft,
-        default_dx: 14,
-        default_dy: 194,
+        default_anchor: Anchor::Center,
+        default_dx: 0,
+        default_dy: 0,
         default_options: &[("background", "true"), ("textShadow", "true")],
         implemented: true,
         lunar_id: "potioneffects",
@@ -329,9 +334,9 @@ pub const REGISTRY: &[ModuleDef] = &[
         category: Category::Hud,
         default_enabled: true,
         default_keybind: "",
-        default_anchor: Anchor::TopLeft,
-        default_dx: 14,
-        default_dy: 250,
+        default_anchor: Anchor::TopRight,
+        default_dx: 0,
+        default_dy: 0,
         default_options: &[("background", "true")],
         implemented: true,
         lunar_id: "saturation",
@@ -341,11 +346,11 @@ pub const REGISTRY: &[ModuleDef] = &[
         name: "Potion Counter",
         description: "Number of active potion effects.",
         category: Category::Hud,
-        default_enabled: true,
+        default_enabled: false,
         default_keybind: "",
         default_anchor: Anchor::TopLeft,
-        default_dx: 14,
-        default_dy: 286,
+        default_dx: 0,
+        default_dy: 62,
         default_options: &[("background", "true")],
         implemented: true,
         lunar_id: "potioncounter",
@@ -355,11 +360,11 @@ pub const REGISTRY: &[ModuleDef] = &[
         name: "Day Counter",
         description: "Current in-game day number.",
         category: Category::Hud,
-        default_enabled: true,
+        default_enabled: false,
         default_keybind: "",
         default_anchor: Anchor::TopLeft,
-        default_dx: 14,
-        default_dy: 322,
+        default_dx: 0,
+        default_dy: 0,
         default_options: &[("background", "true")],
         implemented: true,
         lunar_id: "daycounter",
@@ -369,11 +374,11 @@ pub const REGISTRY: &[ModuleDef] = &[
         name: "Server Address",
         description: "Address of the connected multiplayer server.",
         category: Category::Hud,
-        default_enabled: true,
+        default_enabled: false,
         default_keybind: "",
-        default_anchor: Anchor::TopRight,
-        default_dx: 14,
-        default_dy: 86,
+        default_anchor: Anchor::TopLeft,
+        default_dx: 0,
+        default_dy: 0,
         default_options: &[("background", "true")],
         implemented: true,
         lunar_id: "serveraddress",
@@ -383,11 +388,11 @@ pub const REGISTRY: &[ModuleDef] = &[
         name: "Memory",
         description: "JVM heap usage reported by the game process.",
         category: Category::Hud,
-        default_enabled: true,
+        default_enabled: false,
         default_keybind: "",
         default_anchor: Anchor::TopRight,
-        default_dx: 14,
-        default_dy: 122,
+        default_dx: 0,
+        default_dy: 0,
         default_options: &[("background", "true")],
         implemented: true,
         lunar_id: "memory",
@@ -397,11 +402,11 @@ pub const REGISTRY: &[ModuleDef] = &[
         name: "Playtime",
         description: "Time spent in a world this HUD session.",
         category: Category::Hud,
-        default_enabled: true,
+        default_enabled: false,
         default_keybind: "",
-        default_anchor: Anchor::TopRight,
-        default_dx: 14,
-        default_dy: 158,
+        default_anchor: Anchor::TopLeft,
+        default_dx: 0,
+        default_dy: 0,
         default_options: &[("background", "true")],
         implemented: true,
         lunar_id: "playtime",
@@ -411,7 +416,7 @@ pub const REGISTRY: &[ModuleDef] = &[
         name: "Velocity",
         description: "Horizontal speed in blocks per second from the player's motion.",
         category: Category::Hud,
-        default_enabled: true,
+        default_enabled: false,
         default_keybind: "",
         default_anchor: Anchor::BottomLeft,
         default_dx: 20,
@@ -425,11 +430,11 @@ pub const REGISTRY: &[ModuleDef] = &[
         name: "Reach",
         description: "Last attack reach in blocks, or -- when no hit was recorded.",
         category: Category::Hud,
-        default_enabled: true,
+        default_enabled: false,
         default_keybind: "",
-        default_anchor: Anchor::BottomLeft,
-        default_dx: 20,
-        default_dy: 88,
+        default_anchor: Anchor::TopLeft,
+        default_dx: 0,
+        default_dy: 0,
         default_options: &[("background", "true")],
         implemented: true,
         lunar_id: "",
@@ -441,9 +446,9 @@ pub const REGISTRY: &[ModuleDef] = &[
         category: Category::Hud,
         default_enabled: true,
         default_keybind: "",
-        default_anchor: Anchor::TopRight,
-        default_dx: 14,
-        default_dy: 194,
+        default_anchor: Anchor::Center,
+        default_dx: 0,
+        default_dy: 0,
         default_options: &[("background", "true"), ("textShadow", "true")],
         implemented: true,
         lunar_id: "scoreboard",
@@ -453,7 +458,7 @@ pub const REGISTRY: &[ModuleDef] = &[
         name: "Staff List",
         description: "Visible tab-list players with a configurable panel title.",
         category: Category::Hud,
-        default_enabled: true,
+        default_enabled: false,
         default_keybind: "",
         default_anchor: Anchor::BottomRight,
         default_dx: 24,
@@ -467,11 +472,11 @@ pub const REGISTRY: &[ModuleDef] = &[
         name: "Item Counter",
         description: "Held item display name and stack size.",
         category: Category::Hud,
-        default_enabled: true,
+        default_enabled: false,
         default_keybind: "",
-        default_anchor: Anchor::BottomLeft,
-        default_dx: 20,
-        default_dy: 120,
+        default_anchor: Anchor::TopLeft,
+        default_dx: 0,
+        default_dy: 0,
         default_options: &[("background", "true")],
         implemented: true,
         lunar_id: "itemcounter",
@@ -481,7 +486,7 @@ pub const REGISTRY: &[ModuleDef] = &[
         name: "XP Bar",
         description: "Experience progress bar with the current level.",
         category: Category::Hud,
-        default_enabled: true,
+        default_enabled: false,
         default_keybind: "",
         default_anchor: Anchor::BottomLeft,
         default_dx: 20,
@@ -495,7 +500,7 @@ pub const REGISTRY: &[ModuleDef] = &[
         name: "Food Bar",
         description: "Food level bar from the live game state.",
         category: Category::Hud,
-        default_enabled: true,
+        default_enabled: false,
         default_keybind: "",
         default_anchor: Anchor::BottomLeft,
         default_dx: 20,
@@ -1040,5 +1045,129 @@ mod tests {
         );
         assert_eq!(coverage.missing, vec!["not-ours".to_string()]);
         assert!(registry_coverage(&ModCatalog::default()).missing.is_empty());
+    }
+
+    /// Registry HUD id -> the Lunar HUD element row it ports.
+    ///
+    /// Rows without a twin (watermark, velocity, staff list, xp/food bar) keep their
+    /// current geometry; only their enabled flag follows the sparse profile.
+    const LUNAR_HUD_ROWS: &[(&str, &str)] = &[
+        ("clock", "CLOCK"),
+        ("cps", "CPS"),
+        ("keystrokes", "KEYSTROKES"),
+        ("coordinates", "COORDINATES"),
+        ("direction", "DIRECTION_HUD"),
+        ("fps", "FPS"),
+        ("ping", "PING_HUD"),
+        ("armor-status", "class:ArmorStatusHud"),
+        ("potion-effects", "class:Potioneffects4"),
+        ("saturation", "SATURATION_HUD_CHILD"),
+        ("potion-counter", "POTION_COUNTER"),
+        ("day-counter", "DAY_COUNTER"),
+        ("server-address", "SERVER_ADDRESS"),
+        ("memory", "MEMORY"),
+        ("playtime", "PLAYTIME"),
+        ("reach", "REACH_DISPLAY"),
+        ("scoreboard", "SCOREBOARD"),
+        ("item_counter", "ITEM_COUNTER"),
+    ];
+
+    /// The sparse HUD port profile: Lunar's default HUD is mostly off. Same set as
+    /// `OjbsHelper`'s `lunarEnabled` block; bossbar and titles are catalog rows here,
+    /// not implemented HUD rows.
+    const SPARSE_PROFILE_ON: &[&str] = &[
+        "coordinates",
+        "direction",
+        "armor-status",
+        "potion-effects",
+        "saturation",
+        "scoreboard",
+    ];
+
+    /// Where the port deliberately keeps a module on/off against its child element's
+    /// own constructor default. Named so the divergence stays visible.
+    const SPARSE_PROFILE_OVERRIDES: &[(&str, bool)] = &[("ping", false), ("saturation", true)];
+
+    fn lunar_hud_defaults() -> Option<Value> {
+        let path = research_path("research/data/lunar-hud-defaults.json");
+        if !path.exists() {
+            eprintln!("skip: {} is not present", path.display());
+            return None;
+        }
+        let text = std::fs::read_to_string(&path).expect("the HUD defaults read");
+        Some(serde_json::from_str(&text).expect("the HUD defaults parse"))
+    }
+
+    /// The registry's HUD rows against `research/data/lunar-hud-defaults.json`, the
+    /// single source shared with the Java helper. Missing fields are skipped and
+    /// counted, never guessed. Anchors compare through
+    /// [`crate::lunar_import::translate_anchor`] because [`Anchor`] names five of
+    /// Lunar's ten positions.
+    #[test]
+    fn hud_defaults_match_lunar_json() {
+        use crate::lunar_import::translate_anchor;
+
+        let Some(json) = lunar_hud_defaults() else {
+            return;
+        };
+        let elements = json["elements"].as_array().expect("elements is an array");
+        let mut checked = 0usize;
+        let mut skipped = 0usize;
+        for def in REGISTRY.iter().filter(|d| d.implemented) {
+            assert_eq!(
+                def.default_enabled,
+                SPARSE_PROFILE_ON.contains(&def.id),
+                "{} enabled default is not in the sparse profile",
+                def.id
+            );
+
+            let Some((_, key)) = LUNAR_HUD_ROWS.iter().find(|(id, _)| *id == def.id) else {
+                eprintln!("skip: {} has no Lunar element row", def.id);
+                skipped += 3; // anchor, dx, dy; enabled still follows the sparse profile
+                continue;
+            };
+            let element = elements
+                .iter()
+                .find(|e| e["id"].as_str() == Some(*key))
+                .unwrap_or_else(|| panic!("Lunar HUD row {key} for {} is missing", def.id));
+            let default = &element["default"];
+
+            if let Some(anchor) = default["anchor"].as_str() {
+                assert_eq!(
+                    def.default_anchor,
+                    translate_anchor(anchor),
+                    "{} anchor for {key}",
+                    def.id
+                );
+                checked += 1;
+            } else {
+                eprintln!("skip: {key}.anchor is null");
+                skipped += 1;
+            }
+            for (field, actual) in [("dx", def.default_dx), ("dy", def.default_dy)] {
+                let Some(value) = default[field].as_f64() else {
+                    eprintln!("skip: {key}.{field} is null");
+                    skipped += 1;
+                    continue;
+                };
+                assert_eq!(value.fract(), 0.0, "{key}.{field} is not integral");
+                assert_eq!(actual, value as i32, "{} {field} for {key}", def.id);
+                checked += 1;
+            }
+            if let Some(enabled) = default["enabled"].as_bool() {
+                let ported = SPARSE_PROFILE_OVERRIDES
+                    .iter()
+                    .find(|(id, _)| *id == def.id)
+                    .map(|(_, value)| *value)
+                    .unwrap_or(enabled);
+                assert_eq!(def.default_enabled, ported, "{} enabled for {key}", def.id);
+                checked += 1;
+            } else {
+                eprintln!("note: {key}.enabled is null; sparse profile used for {}", def.id);
+                skipped += 1;
+            }
+        }
+        assert!(checked > 0, "no Lunar HUD defaults were checked");
+        eprintln!("lunar HUD defaults: {checked} fields checked, {skipped} skipped");
     }
 }
