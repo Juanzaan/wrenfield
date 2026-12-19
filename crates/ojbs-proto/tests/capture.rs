@@ -126,7 +126,7 @@ fn synthetic_capture() -> Vec<CaptureRecord> {
             Direction::Clientbound,
             State::Play,
             1_070,
-            raw_packet(0x03, &[0, 0, 0, 0, 0, 0, 0, 0]),
+            raw_packet(0x03, &[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
         ),
         // Not in the registry at all, with more bytes than the hex preview cap.
         CaptureRecord::new(
@@ -438,8 +438,8 @@ fn decode_renders_typed_unknown_and_malformed() {
     assert_eq!(summary.records, records.len());
     assert_eq!(summary.records, summary.typed + summary.unknown + summary.malformed);
     assert_eq!(summary.malformed, 0);
-    assert_eq!(summary.unknown, 2);
-    assert_eq!(summary.typed, records.len() - 2);
+    assert_eq!(summary.unknown, 1);
+    assert_eq!(summary.typed, records.len() - 1);
     assert_eq!(summary.duration_ms(), 1_080 - 900);
 
     // Typed: handshake.
@@ -464,17 +464,12 @@ fn decode_renders_typed_unknown_and_malformed() {
     assert_eq!(fields["entityId"], 42);
     assert_eq!(fields["levelType"], "default");
 
-    // Registered but unmodelled: registry name plus bounded hex.
+    // Now modelled (typed): Time Update.
     let time_update = decoded
         .iter()
         .find(|record| record.name == Some("Time Update"))
         .expect("time update record");
-    let DecodedBody::Unknown { preview } = &time_update.body else {
-        panic!("time update should be unknown: {:?}", time_update.body);
-    };
-    assert_eq!(preview.hex, "030000000000000000");
-    assert!(!preview.truncated());
-    assert!(time_update.human().contains("Time Update <unknown> 03"));
+    assert!(matches!(time_update.body, DecodedBody::Typed(_)));
 
     // Unregistered id with a long payload: hex is capped.
     let unknown = decoded.last().unwrap();
@@ -625,8 +620,8 @@ fn json_output_has_the_documented_shape() {
     assert_eq!(document["format"], "ojbs-packet-capture");
     assert_eq!(document["version"], CAPTURE_VERSION);
     assert_eq!(document["summary"]["records"], records.len());
-    assert_eq!(document["summary"]["typed"], records.len() - 2);
-    assert_eq!(document["summary"]["unknown"], 2);
+    assert_eq!(document["summary"]["typed"], records.len() - 1);
+    assert_eq!(document["summary"]["unknown"], 1);
     assert_eq!(document["summary"]["malformed"], 0);
     assert_eq!(document["summary"]["durationMs"], 180);
 
@@ -655,10 +650,8 @@ fn json_output_has_the_documented_shape() {
         .iter()
         .find(|entry| entry["name"] == "Time Update")
         .expect("time update");
-    assert_eq!(time_update["kind"], "unknown");
-    assert_eq!(time_update["decoded"]["hex"], "030000000000000000");
-    assert_eq!(time_update["decoded"]["hexTruncated"], false);
-    assert_eq!(time_update["decoded"]["bytes"], 9);
+    assert_eq!(time_update["kind"], "typed");
+    assert_eq!(time_update["decoded"], serde_json::json!({}));
 
     let unknown = list.last().unwrap();
     assert_eq!(unknown["id"], 0x99);
@@ -704,7 +697,7 @@ fn cli_capture_human_lists_every_record() {
     assert!(stdout.contains("protocolVersion=47"), "stdout={stdout}");
     assert!(stdout.contains("0x01 Join Game"), "stdout={stdout}");
     assert!(stdout.contains("<unknown> 9901abab"), "stdout={stdout}");
-    assert!(stdout.contains("2 unknown, 0 malformed"), "stdout={stdout}");
+    assert!(stdout.contains("1 unknown, 0 malformed"), "stdout={stdout}");
 }
 
 #[test]

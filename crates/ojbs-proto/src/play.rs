@@ -20,7 +20,7 @@ use flate2::Compression;
 
 use crate::frame::{FrameCodec, FrameError, MAX_PACKET_SIZE};
 use crate::packet::MAX_STRING_CHARS;
-use crate::varint::{Cursor, CursorError, Slot, Writer};
+use crate::varint::{BlockPos, Cursor, CursorError, Slot, Writer};
 
 /// Vanilla's cap on a plugin channel name in 1.8 (`readStringFromBuffer(20)`).
 pub const MAX_CHANNEL_CHARS: usize = 20;
@@ -613,6 +613,56 @@ pub struct SpawnMob {
 }
 
 // ---------------------------------------------------------------------------
+// New packet field structs
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MultiBlockChangeRecord {
+    pub horizontal_pos: u8,
+    pub y: u8,
+    pub block_state: i32,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct MapIcon {
+    pub icon_type: u8,
+    pub x: i8,
+    pub z: i8,
+    pub rotation: u8,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PropertyModifier {
+    pub uuid: [u8; 16],
+    pub amount: f64,
+    pub operation: u8,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct EntityProperty {
+    pub key: String,
+    pub value: f64,
+    pub modifiers: Vec<PropertyModifier>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlayerListItemEntry {
+    pub uuid: [u8; 16],
+    pub name: Option<String>,
+    pub properties: Vec<(String, String, Option<String>)>,
+    pub gamemode: i32,
+    pub ping: i32,
+    pub display_name: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExplosionRecord {
+    pub x: i8,
+    pub y: i8,
+    pub z: i8,
+}
+
+// ---------------------------------------------------------------------------
 // Clientbound
 // ---------------------------------------------------------------------------
 
@@ -638,6 +688,35 @@ pub enum ClientboundPacket {
     MapChunkBulk(MapChunkBulk),
     PluginMessage { channel: String, data: Vec<u8> },
     Disconnect { json: String },
+    BlockChange { position: BlockPos, block_state: i32 },
+    MultiBlockChange { chunk_x: i32, chunk_z: i32, records: Vec<MultiBlockChangeRecord> },
+    SoundEffect { sound_name: String, x: i32, y: i32, z: i32, volume: f32, pitch: u8 },
+    NamedSound { sound_name: String, x: i32, y: i32, z: i32, volume: f32, pitch: u8 },
+    ScoreboardObjective { name: String, display_name: String, action: u8, render_type: String },
+    UpdateScore { player_name: String, action: u8, objective_name: String, value: i32 },
+    DisplayScoreboard { position: u8, objective_name: String },
+    Teams { name: String, mode: u8, display_name: String, prefix: String, suffix: String, friendly_fire: u8, name_tag_visibility: String, color: i8, players: Vec<String> },
+    PlayerListItem { action: i32, entries: Vec<PlayerListItemEntry> },
+    EntityEquipment { entity_id: i32, slot: i16, item: Option<Slot> },
+    UseBed { entity_id: i32, bed_position: BlockPos },
+    WindowItems { window_id: i8, items: Vec<Option<Slot>> },
+    OpenWindow { window_id: u8, window_type: String, window_title: String, slot_count: u8, entity_id: Option<i32> },
+    CloseWindow { window_id: u8 },
+    Statistics { entries: Vec<(String, i32)> },
+    TabComplete { matches: Vec<String> },
+    UpdateSign { position: BlockPos, lines: [String; 4] },
+    Map { map_id: i32, scale: i8, icons: Vec<MapIcon>, columns: u8, rows: u8, x: u8, z: u8, data: Vec<u8> },
+    WorldEvent { effect_id: i32, position: BlockPos, data: i32, global: bool },
+    Effect { effect_id: i32, position: BlockPos, data: i32, global: bool },
+    Explosion { x: f32, y: f32, z: f32, radius: f32, records: Vec<ExplosionRecord>, player_motion_x: f32, player_motion_y: f32, player_motion_z: f32 },
+    SpawnExperienceOrb { entity_id: i32, position: [f64; 3], count: i16 },
+    EntityProperties { entity_id: i32, properties: Vec<EntityProperty> },
+    AttachEntity { attached_entity_id: i32, holding_entity_id: i32 },
+    Camera { entity_id: i32 },
+    HeldItemChange { slot: i8 },
+    SetExperience { experience_bar: f32, level: i32, total_experience: i32 },
+    UpdateHealth { health: f32, food: i32, saturation: f32 },
+    TimeUpdate { total_world_time: i64, world_time: i64 },
     /// An id this module does not model, payload intact.
     Unknown { id: i32, payload: Vec<u8> },
 }
@@ -665,6 +744,35 @@ impl ClientboundPacket {
             Self::MapChunkBulk(_) => 0x26,
             Self::PluginMessage { .. } => 0x3F,
             Self::Disconnect { .. } => 0x40,
+            Self::BlockChange { .. } => 0x23,
+            Self::MultiBlockChange { .. } => 0x22,
+            Self::SoundEffect { .. } => 0x29,
+            Self::NamedSound { .. } => 0x29,
+            Self::ScoreboardObjective { .. } => 0x3B,
+            Self::UpdateScore { .. } => 0x3C,
+            Self::DisplayScoreboard { .. } => 0x3D,
+            Self::Teams { .. } => 0x3E,
+            Self::PlayerListItem { .. } => 0x38,
+            Self::EntityEquipment { .. } => 0x04,
+            Self::UseBed { .. } => 0x0A,
+            Self::WindowItems { .. } => 0x30,
+            Self::OpenWindow { .. } => 0x2D,
+            Self::CloseWindow { .. } => 0x2E,
+            Self::Statistics { .. } => 0x37,
+            Self::TabComplete { .. } => 0x3A,
+            Self::UpdateSign { .. } => 0x33,
+            Self::Map { .. } => 0x34,
+            Self::WorldEvent { .. } => 0x28,
+            Self::Effect { .. } => 0x28,
+            Self::Explosion { .. } => 0x27,
+            Self::SpawnExperienceOrb { .. } => 0x11,
+            Self::EntityProperties { .. } => 0x20,
+            Self::AttachEntity { .. } => 0x1B,
+            Self::Camera { .. } => 0x43,
+            Self::HeldItemChange { .. } => 0x09,
+            Self::SetExperience { .. } => 0x1F,
+            Self::UpdateHealth { .. } => 0x06,
+            Self::TimeUpdate { .. } => 0x03,
             Self::Unknown { id, .. } => *id,
         }
     }
@@ -837,6 +945,247 @@ impl ClientboundPacket {
             Self::Disconnect { json } => {
                 check_string("disconnect json", json, MAX_STRING_CHARS)?;
                 w.write_string(json);
+            }
+            Self::BlockChange { position, block_state } => {
+                w.write_position(*position);
+                w.write_varint(*block_state);
+            }
+            Self::MultiBlockChange { chunk_x, chunk_z, records } => {
+                w.write_int(*chunk_x);
+                w.write_int(*chunk_z);
+                w.write_varint(records.len() as i32);
+                for r in records {
+                    let x = (r.horizontal_pos >> 4) & 0x0F;
+                    let z = r.horizontal_pos & 0x0F;
+                    let crammed = (r.y as i16) | ((x as i16) << 12) | ((z as i16) << 8);
+                    w.write_short(crammed);
+                    w.write_varint(r.block_state);
+                }
+            }
+            Self::SoundEffect { sound_name, x, y, z, volume, pitch } => {
+                check_string("sound name", sound_name, 256)?;
+                w.write_string(sound_name);
+                w.write_int(*x);
+                w.write_int(*y);
+                w.write_int(*z);
+                w.write_float(*volume);
+                w.write_u8(*pitch);
+            }
+            Self::NamedSound { sound_name, x, y, z, volume, pitch } => {
+                check_string("sound name", sound_name, 256)?;
+                w.write_string(sound_name);
+                w.write_int(*x);
+                w.write_int(*y);
+                w.write_int(*z);
+                w.write_float(*volume);
+                w.write_u8(*pitch);
+            }
+            Self::ScoreboardObjective { name, display_name, action, render_type } => {
+                check_string("objective name", name, 16)?;
+                w.write_string(name);
+                if *action != 1 {
+                    check_string("display name", display_name, 32)?;
+                    w.write_string(display_name);
+                }
+                w.write_u8(*action);
+                if *action != 1 {
+                    check_string("render type", render_type, 16)?;
+                    w.write_string(render_type);
+                }
+            }
+            Self::UpdateScore { player_name, action, objective_name, value } => {
+                check_string("player name", player_name, 40)?;
+                w.write_string(player_name);
+                w.write_u8(*action);
+                check_string("objective name", objective_name, 16)?;
+                w.write_string(objective_name);
+                if *action != 1 {
+                    w.write_int(*value);
+                }
+            }
+            Self::DisplayScoreboard { position, objective_name } => {
+                w.write_u8(*position);
+                check_string("objective name", objective_name, 16)?;
+                w.write_string(objective_name);
+            }
+            Self::Teams { name, mode, display_name, prefix, suffix, friendly_fire, name_tag_visibility, color, players } => {
+                check_string("team name", name, 16)?;
+                w.write_string(name);
+                w.write_u8(*mode);
+                if *mode == 0 || *mode == 2 {
+                    check_string("display name", display_name, 32)?;
+                    w.write_string(display_name);
+                    check_string("prefix", prefix, 16)?;
+                    w.write_string(prefix);
+                    check_string("suffix", suffix, 16)?;
+                    w.write_string(suffix);
+                    w.write_u8(*friendly_fire);
+                    check_string("visibility", name_tag_visibility, 32)?;
+                    w.write_string(name_tag_visibility);
+                    w.write_u8(*color as u8);
+                }
+                if *mode == 0 || *mode == 3 || *mode == 4 {
+                    w.write_varint(players.len() as i32);
+                    for p in players {
+                        check_string("player", p, 16)?;
+                        w.write_string(p);
+                    }
+                }
+            }
+            Self::PlayerListItem { action, entries } => {
+                w.write_varint(*action);
+                w.write_varint(entries.len() as i32);
+                for e in entries {
+                    w.write_uuid(&e.uuid);
+                    match *action {
+                        0 => {
+                            if let Some(name) = &e.name { check_string("name", name, 16)?; w.write_string(name); }
+                            else { w.write_string(""); }
+                            w.write_varint(e.properties.len() as i32);
+                            for (k,v,sig) in &e.properties {
+                                w.write_string(k);
+                                w.write_string(v);
+                                if let Some(s)=sig { w.write_bool(true); w.write_string(s); }
+                                else { w.write_bool(false); }
+                            }
+                            w.write_varint(e.gamemode);
+                            w.write_varint(e.ping);
+                            if let Some(dn)=&e.display_name { w.write_bool(true); check_string("display name", dn, MAX_STRING_CHARS)?; w.write_string(dn); }
+                            else { w.write_bool(false); }
+                        }
+                        1 => { w.write_varint(e.gamemode); }
+                        2 => { w.write_varint(e.ping); }
+                        3 => {
+                            if let Some(dn)=&e.display_name { w.write_bool(true); check_string("display name", dn, MAX_STRING_CHARS)?; w.write_string(dn); }
+                            else { w.write_bool(false); }
+                        }
+                        4 => {}
+                        _ => {}
+                    }
+                }
+            }
+            Self::EntityEquipment { entity_id, slot, item } => {
+                w.write_varint(*entity_id);
+                w.write_short(*slot);
+                w.write_slot(item.as_ref());
+            }
+            Self::UseBed { entity_id, bed_position } => {
+                w.write_varint(*entity_id);
+                w.write_position(*bed_position);
+            }
+            Self::WindowItems { window_id, items } => {
+                w.write_u8(*window_id as u8);
+                w.write_short(items.len() as i16);
+                for it in items { w.write_slot(it.as_ref()); }
+            }
+            Self::OpenWindow { window_id, window_type, window_title, slot_count, entity_id } => {
+                w.write_u8(*window_id);
+                check_string("window type", window_type, 32)?;
+                w.write_string(window_type);
+                check_string("window title", window_title, MAX_STRING_CHARS)?;
+                w.write_string(window_title);
+                w.write_u8(*slot_count);
+                if window_type == "EntityHorse" {
+                    if let Some(id)=entity_id { w.write_int(*id); }
+                    else { w.write_int(0); }
+                }
+            }
+            Self::CloseWindow { window_id } => { w.write_u8(*window_id); }
+            Self::Statistics { entries } => {
+                w.write_varint(entries.len() as i32);
+                for (k,v) in entries {
+                    check_string("stat", k, MAX_STRING_CHARS)?;
+                    w.write_string(k);
+                    w.write_varint(*v);
+                }
+            }
+            Self::TabComplete { matches } => {
+                w.write_varint(matches.len() as i32);
+                for m in matches { check_string("match", m, MAX_STRING_CHARS)?; w.write_string(m); }
+            }
+            Self::UpdateSign { position, lines } => {
+                w.write_position(*position);
+                for l in lines { check_string("sign line", l, 100)?; w.write_string(l); }
+            }
+            Self::Map { map_id, scale, icons, columns, rows, x, z, data } => {
+                w.write_varint(*map_id);
+                w.write_u8(*scale as u8);
+                w.write_varint(icons.len() as i32);
+                for ic in icons {
+                    w.write_u8((ic.icon_type & 15) << 4 | (ic.rotation & 15));
+                    w.write_u8(ic.x as u8);
+                    w.write_u8(ic.z as u8);
+                }
+                w.write_u8(*columns);
+                if *columns > 0 {
+                    w.write_u8(*rows);
+                    w.write_u8(*x);
+                    w.write_u8(*z);
+                    w.write_byte_array(data);
+                }
+            }
+            Self::WorldEvent { effect_id, position, data, global } => {
+                w.write_int(*effect_id);
+                w.write_position(*position);
+                w.write_int(*data);
+                w.write_bool(*global);
+            }
+            Self::Effect { effect_id, position, data, global } => {
+                w.write_int(*effect_id);
+                w.write_position(*position);
+                w.write_int(*data);
+                w.write_bool(*global);
+            }
+            Self::Explosion { x, y, z, radius, records, player_motion_x, player_motion_y, player_motion_z } => {
+                w.write_float(*x);
+                w.write_float(*y);
+                w.write_float(*z);
+                w.write_float(*radius);
+                w.write_int(records.len() as i32);
+                for r in records { w.write_u8(r.x as u8); w.write_u8(r.y as u8); w.write_u8(r.z as u8); }
+                w.write_float(*player_motion_x);
+                w.write_float(*player_motion_y);
+                w.write_float(*player_motion_z);
+            }
+            Self::SpawnExperienceOrb { entity_id, position, count } => {
+                w.write_varint(*entity_id);
+                write_fixed_vec3(&mut w, *position)?;
+                w.write_short(*count);
+            }
+            Self::EntityProperties { entity_id, properties } => {
+                w.write_varint(*entity_id);
+                w.write_int(properties.len() as i32);
+                for p in properties {
+                    check_string("property key", &p.key, MAX_STRING_CHARS)?;
+                    w.write_string(&p.key);
+                    w.write_double(p.value);
+                    w.write_varint(p.modifiers.len() as i32);
+                    for m in &p.modifiers {
+                        w.write_uuid(&m.uuid);
+                        w.write_double(m.amount);
+                        w.write_u8(m.operation);
+                    }
+                }
+            }
+            Self::AttachEntity { attached_entity_id, holding_entity_id } => {
+                w.write_int(*attached_entity_id);
+                w.write_int(*holding_entity_id);
+            }
+            Self::Camera { entity_id } => { w.write_varint(*entity_id); }
+            Self::HeldItemChange { slot } => { w.write_u8(*slot as u8); }
+            Self::SetExperience { experience_bar, level, total_experience } => {
+                w.write_float(*experience_bar);
+                w.write_varint(*level);
+                w.write_varint(*total_experience);
+            }
+            Self::UpdateHealth { health, food, saturation } => {
+                w.write_float(*health);
+                w.write_varint(*food);
+                w.write_float(*saturation);
+            }
+            Self::TimeUpdate { total_world_time, world_time } => {
+                w.write_long(*total_world_time);
+                w.write_long(*world_time);
             }
             Self::Unknown { payload, .. } => w.write_bytes(payload),
         }
@@ -1020,6 +1369,213 @@ impl ClientboundPacket {
                 data: c.read_remaining_capped(MAX_PACKET_SIZE)?.to_vec(),
             },
             0x40 => Self::Disconnect { json: c.read_string(MAX_STRING_CHARS)? },
+            0x23 => Self::BlockChange { position: c.read_position()?, block_state: c.read_varint()? },
+            0x22 => {
+                let chunk_x = c.read_int()?;
+                let chunk_z = c.read_int()?;
+                let count = c.read_varint()?;
+                if count < 0 { return Err(PlayError::Cursor(CursorError::NegativeLength(count))); }
+                let mut records = Vec::with_capacity(count as usize);
+                for _ in 0..count {
+                    let crammed = c.read_short()?;
+                    let y = (crammed & 0xFF) as u8;
+                    let z = ((crammed >> 8) & 0x0F) as u8;
+                    let x = ((crammed >> 12) & 0x0F) as u8;
+                    let horizontal_pos = (x << 4) | z;
+                    let block_state = c.read_varint()?;
+                    records.push(MultiBlockChangeRecord { horizontal_pos, y, block_state });
+                }
+                Self::MultiBlockChange { chunk_x, chunk_z, records }
+            }
+            0x29 => Self::SoundEffect { sound_name: c.read_string(256)?, x: c.read_int()?, y: c.read_int()?, z: c.read_int()?, volume: c.read_float()?, pitch: c.read_u8()? },
+            0x04 => Self::EntityEquipment { entity_id: c.read_varint()?, slot: c.read_short()?, item: c.read_slot()? },
+            0x0A => Self::UseBed { entity_id: c.read_varint()?, bed_position: c.read_position()? },
+            0x30 => {
+                let window_id = c.read_u8()? as i8;
+                let count = c.read_short()?;
+                if count < 0 { return Err(PlayError::Cursor(CursorError::NegativeLength(i32::from(count)))); }
+                let mut items = Vec::with_capacity(count as usize);
+                for _ in 0..count { items.push(c.read_slot()?); }
+                Self::WindowItems { window_id, items }
+            }
+            0x2D => {
+                let window_id = c.read_u8()?;
+                let window_type = c.read_string(32)?;
+                let window_title = c.read_string(MAX_STRING_CHARS)?;
+                let slot_count = c.read_u8()?;
+                let entity_id = if window_type == "EntityHorse" { Some(c.read_int()?) } else { None };
+                Self::OpenWindow { window_id, window_type, window_title, slot_count, entity_id }
+            }
+            0x2E => Self::CloseWindow { window_id: c.read_u8()? },
+            0x37 => {
+                let count = c.read_varint()?;
+                if count < 0 { return Err(PlayError::Cursor(CursorError::NegativeLength(count))); }
+                let mut entries = Vec::with_capacity(count as usize);
+                for _ in 0..count {
+                    let k = c.read_string(MAX_STRING_CHARS)?;
+                    let v = c.read_varint()?;
+                    entries.push((k,v));
+                }
+                Self::Statistics { entries }
+            }
+            0x3A => {
+                let count = c.read_varint()?;
+                if count < 0 { return Err(PlayError::Cursor(CursorError::NegativeLength(count))); }
+                let mut matches = Vec::with_capacity(count as usize);
+                for _ in 0..count { matches.push(c.read_string(MAX_STRING_CHARS)?); }
+                Self::TabComplete { matches }
+            }
+            0x33 => {
+                let position = c.read_position()?;
+                let mut lines = [String::new(), String::new(), String::new(), String::new()];
+                for line in &mut lines { *line = c.read_string(100)?; }
+                Self::UpdateSign { position, lines }
+            }
+            0x34 => {
+                let map_id = c.read_varint()?;
+                let scale = c.read_u8()? as i8;
+                let icon_count = c.read_varint()?;
+                if icon_count < 0 { return Err(PlayError::Cursor(CursorError::NegativeLength(icon_count))); }
+                let mut icons = Vec::with_capacity(icon_count as usize);
+                for _ in 0..icon_count {
+                    let packed = c.read_u8()?;
+                    let icon_type = packed >> 4;
+                    let rotation = packed & 0x0F;
+                    let x = c.read_u8()? as i8;
+                    let z = c.read_u8()? as i8;
+                    icons.push(MapIcon { icon_type, x, z, rotation });
+                }
+                let columns = c.read_u8()?;
+                let (rows,x,z,data) = if columns > 0 {
+                    let rows = c.read_u8()?;
+                    let x = c.read_u8()?;
+                    let z = c.read_u8()?;
+                    let data = c.read_byte_array_capped(MAX_PACKET_SIZE)?.to_vec();
+                    (rows,x,z,data)
+                } else { (0u8,0u8,0u8,Vec::new()) };
+                Self::Map { map_id, scale, icons, columns, rows, x, z, data }
+            }
+            0x28 => Self::Effect { effect_id: c.read_int()?, position: c.read_position()?, data: c.read_int()?, global: c.read_bool()? },
+            0x27 => {
+                let x = c.read_float()?;
+                let y = c.read_float()?;
+                let z = c.read_float()?;
+                let radius = c.read_float()?;
+                let count = c.read_int()?;
+                if count < 0 { return Err(PlayError::Cursor(CursorError::NegativeLength(count))); }
+                let mut records = Vec::with_capacity(count as usize);
+                for _ in 0..count { records.push(ExplosionRecord { x: c.read_u8()? as i8, y: c.read_u8()? as i8, z: c.read_u8()? as i8 }); }
+                let pmx = c.read_float()?;
+                let pmy = c.read_float()?;
+                let pmz = c.read_float()?;
+                Self::Explosion { x, y, z, radius, records, player_motion_x: pmx, player_motion_y: pmy, player_motion_z: pmz }
+            }
+            0x11 => Self::SpawnExperienceOrb { entity_id: c.read_varint()?, position: [read_fixed(&mut c)?, read_fixed(&mut c)?, read_fixed(&mut c)?], count: c.read_short()? },
+            0x20 => {
+                let entity_id = c.read_varint()?;
+                let count = c.read_int()?;
+                if count < 0 { return Err(PlayError::Cursor(CursorError::NegativeLength(count))); }
+                let mut properties = Vec::with_capacity(count as usize);
+                for _ in 0..count {
+                    let key = c.read_string(MAX_STRING_CHARS)?;
+                    let value = c.read_double()?;
+                    let mcount = c.read_varint()?;
+                    if mcount < 0 { return Err(PlayError::Cursor(CursorError::NegativeLength(mcount))); }
+                    let mut modifiers = Vec::with_capacity(mcount as usize);
+                    for _ in 0..mcount {
+                        let uuid = c.read_uuid()?;
+                        let amount = c.read_double()?;
+                        let operation = c.read_u8()?;
+                        modifiers.push(PropertyModifier { uuid, amount, operation });
+                    }
+                    properties.push(EntityProperty { key, value, modifiers });
+                }
+                Self::EntityProperties { entity_id, properties }
+            }
+            0x1B => Self::AttachEntity { attached_entity_id: c.read_int()?, holding_entity_id: c.read_int()? },
+            0x43 => Self::Camera { entity_id: c.read_varint()? },
+            0x09 => Self::HeldItemChange { slot: c.read_u8()? as i8 },
+            0x1F => Self::SetExperience { experience_bar: c.read_float()?, level: c.read_varint()?, total_experience: c.read_varint()? },
+            0x06 => Self::UpdateHealth { health: c.read_float()?, food: c.read_varint()?, saturation: c.read_float()? },
+            0x03 => Self::TimeUpdate { total_world_time: c.read_long()?, world_time: c.read_long()? },
+            0x3B => {
+                let name = c.read_string(16)?;
+                let action = c.read_u8()?;
+                let (display_name, render_type) = if action == 0 || action == 2 {
+                    (c.read_string(32)?, c.read_string(16)?)
+                } else { (String::new(), String::new()) };
+                Self::ScoreboardObjective { name, display_name, action, render_type }
+            }
+            0x3C => {
+                let player_name = c.read_string(40)?;
+                let action = c.read_u8()?;
+                let objective_name = c.read_string(16)?;
+                let value = if action != 1 { c.read_int()? } else { 0 };
+                Self::UpdateScore { player_name, action, objective_name, value }
+            }
+            0x3D => Self::DisplayScoreboard { position: c.read_u8()?, objective_name: c.read_string(16)? },
+            0x3E => {
+                let name = c.read_string(16)?;
+                let mode = c.read_u8()?;
+                let (display_name, prefix, suffix, friendly_fire, name_tag_visibility, color) = if mode == 0 || mode == 2 {
+                    (c.read_string(32)?, c.read_string(16)?, c.read_string(16)?, c.read_u8()?, c.read_string(32)?, c.read_u8()? as i8)
+                } else { (String::new(), String::new(), String::new(), 0, String::new(), 0) };
+                let players = if mode == 0 || mode == 3 || mode == 4 {
+                    let cnt = c.read_varint()?;
+                    if cnt < 0 { return Err(PlayError::Cursor(CursorError::NegativeLength(cnt))); }
+                    let mut v = Vec::with_capacity(cnt as usize);
+                    for _ in 0..cnt { v.push(c.read_string(16)?); }
+                    v
+                } else { Vec::new() };
+                Self::Teams { name, mode, display_name, prefix, suffix, friendly_fire, name_tag_visibility, color, players }
+            }
+            0x38 => {
+                let action = c.read_varint()?;
+                let count = c.read_varint()?;
+                if count < 0 { return Err(PlayError::Cursor(CursorError::NegativeLength(count))); }
+                let mut entries = Vec::with_capacity(count as usize);
+                for _ in 0..count {
+                    let uuid = c.read_uuid()?;
+                    match action {
+                        0 => {
+                            let name = c.read_string(16)?;
+                            let prop_count = c.read_varint()?;
+                            if prop_count < 0 { return Err(PlayError::Cursor(CursorError::NegativeLength(prop_count))); }
+                            let mut properties = Vec::with_capacity(prop_count as usize);
+                            for _ in 0..prop_count {
+                                let k = c.read_string(32767)?;
+                                let v = c.read_string(32767)?;
+                                let has_sig = c.read_bool()?;
+                                let sig = if has_sig { Some(c.read_string(32767)?) } else { None };
+                                properties.push((k,v,sig));
+                            }
+                            let gamemode = c.read_varint()?;
+                            let ping = c.read_varint()?;
+                            let has_dn = c.read_bool()?;
+                            let display_name = if has_dn { Some(c.read_string(MAX_STRING_CHARS)?) } else { None };
+                            entries.push(PlayerListItemEntry { uuid, name: Some(name), properties, gamemode, ping, display_name });
+                        }
+                        1 => {
+                            let gamemode = c.read_varint()?;
+                            entries.push(PlayerListItemEntry { uuid, name: None, properties: Vec::new(), gamemode, ping: 0, display_name: None });
+                        }
+                        2 => {
+                            let ping = c.read_varint()?;
+                            entries.push(PlayerListItemEntry { uuid, name: None, properties: Vec::new(), gamemode: 0, ping, display_name: None });
+                        }
+                        3 => {
+                            let has_dn = c.read_bool()?;
+                            let display_name = if has_dn { Some(c.read_string(MAX_STRING_CHARS)?) } else { None };
+                            entries.push(PlayerListItemEntry { uuid, name: None, properties: Vec::new(), gamemode: 0, ping: 0, display_name });
+                        }
+                        4 => {
+                            entries.push(PlayerListItemEntry { uuid, name: None, properties: Vec::new(), gamemode: 0, ping: 0, display_name: None });
+                        }
+                        _ => { entries.push(PlayerListItemEntry { uuid, name: None, properties: Vec::new(), gamemode: 0, ping: 0, display_name: None }); }
+                    }
+                }
+                Self::PlayerListItem { action, entries }
+            }
             _ => Self::Unknown { id, payload: payload.to_vec() },
         };
         Ok(packet)
@@ -1049,6 +1605,10 @@ pub enum ServerboundPacket {
     PlayerLook { yaw: f32, pitch: f32, on_ground: bool },
     PlayerPositionLook { x: f64, y: f64, z: f64, yaw: f32, pitch: f32, on_ground: bool },
     PluginMessage { channel: String, data: Vec<u8> },
+    HeldItemChange { slot: i16 },
+    CloseWindow { window_id: i8 },
+    UpdateSign { position: BlockPos, lines: [String; 4] },
+    TabComplete { text: String, target: Option<BlockPos> },
     /// An id this module does not model, payload intact.
     Unknown { id: i32, payload: Vec<u8> },
 }
@@ -1064,6 +1624,10 @@ impl ServerboundPacket {
             Self::PlayerLook { .. } => 0x05,
             Self::PlayerPositionLook { .. } => 0x06,
             Self::PluginMessage { .. } => 0x17,
+            Self::HeldItemChange { .. } => 0x09,
+            Self::CloseWindow { .. } => 0x0D,
+            Self::UpdateSign { .. } => 0x12,
+            Self::TabComplete { .. } => 0x14,
             Self::Unknown { id, .. } => *id,
         }
     }
@@ -1109,6 +1673,19 @@ impl ServerboundPacket {
                 w.write_short(data.len() as i16);
                 w.write_bytes(data);
             }
+            Self::HeldItemChange { slot } => { w.write_short(*slot); }
+            Self::CloseWindow { window_id } => { w.write_u8(*window_id as u8); }
+            Self::UpdateSign { position, lines } => {
+                w.write_position(*position);
+                for l in lines { check_string("sign line", l, 100)?; w.write_string(l); }
+            }
+            Self::TabComplete { text, target } => {
+                check_string("tab complete", text, MAX_CHAT_CHARS)?;
+                w.write_string(text);
+                let has = target.is_some();
+                w.write_bool(has);
+                if let Some(pos) = target { w.write_position(*pos); }
+            }
             Self::Unknown { payload, .. } => w.write_bytes(payload),
         }
         Ok(w.into_inner())
@@ -1149,6 +1726,20 @@ impl ServerboundPacket {
                 }
                 let data = c.read_bytes(len as usize)?.to_vec();
                 Self::PluginMessage { channel, data }
+            }
+            0x09 => Self::HeldItemChange { slot: c.read_short()? },
+            0x0D => Self::CloseWindow { window_id: c.read_u8()? as i8 },
+            0x12 => {
+                let position = c.read_position()?;
+                let mut lines = [String::new(), String::new(), String::new(), String::new()];
+                for line in &mut lines { *line = c.read_string(100)?; }
+                Self::UpdateSign { position, lines }
+            }
+            0x14 => {
+                let text = c.read_string(MAX_CHAT_CHARS)?;
+                let has = c.read_bool()?;
+                let target = if has { Some(c.read_position()?) } else { None };
+                Self::TabComplete { text, target }
             }
             _ => Self::Unknown { id, payload: payload.to_vec() },
         };
@@ -1310,6 +1901,7 @@ mod tests {
             }),
             ClientboundPacket::PluginMessage { channel: "MC|Brand".into(), data: b"vanilla".to_vec() },
             ClientboundPacket::Disconnect { json: "{\"text\":\"bye\"}".into() },
+            ClientboundPacket::BlockChange { position: BlockPos::new(1, 2, 3), block_state: 5 },
             ClientboundPacket::Unknown { id: 0x49, payload: vec![1, 2, 3] },
         ]
     }
@@ -1330,6 +1922,7 @@ mod tests {
                 on_ground: false,
             },
             ServerboundPacket::PluginMessage { channel: "REGISTER".into(), data: b"lunarclient:pm\0".to_vec() },
+            ServerboundPacket::HeldItemChange { slot: 2 },
             ServerboundPacket::Unknown { id: 0x19, payload: vec![9, 8, 7] },
         ]
     }
@@ -1380,6 +1973,8 @@ mod tests {
             (0x26, "Map Chunk Bulk"),
             (0x3F, "Plugin Message"),
             (0x40, "Disconnect"),
+            (0x23, "Block Change"),
+            (0x03, "Time Update"),
         ];
         for packet in clientbound_samples() {
             if matches!(packet, ClientboundPacket::Unknown { .. }) {
@@ -1402,6 +1997,7 @@ mod tests {
             (0x05, "Player Look"),
             (0x06, "Player Position And Look"),
             (0x17, "Plugin Message"),
+            (0x09, "Held Item Change"),
         ];
         for packet in serverbound_samples() {
             if matches!(packet, ServerboundPacket::Unknown { .. }) {

@@ -431,6 +431,7 @@ fn clientbound_value(packet: &ClientboundPacket) -> Value {
         ClientboundPacket::Unknown { id, payload } => {
             json!({ "id": id, "payloadLength": payload.len() })
         }
+        _ => json!({}),
     }
 }
 
@@ -460,6 +461,7 @@ fn serverbound_value(packet: &ServerboundPacket) -> Value {
         ServerboundPacket::Unknown { id, payload } => {
             json!({ "id": id, "payloadLength": payload.len() })
         }
+        _ => json!({}),
     }
 }
 
