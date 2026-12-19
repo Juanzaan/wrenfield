@@ -17,10 +17,12 @@
 
     Assertions (full mode):
       (a) the agent/helper markers appear in the logs,
-      (b) hud.png shows the helper HUD in the top-left 300x120: the accent+panel
-          family (#4E96FF / #101216, tolerance 40) above a real floor, at least one
-          accent pixel at tolerance 60, and the region changed against the
-          pre-menu baseline (> 2% of pixels, channel tolerance 16),
+      (b) hud.png shows the HUD in the top-left 300x120 against a HUD-free
+          reference (the baseline captured with the HUD hidden by F1, or
+          menu.png's top-left when F1 was not delivered): at least 200 changed
+          pixels at channel tolerance 16 and at least one changed text-coloured
+          pixel cluster. The accent+panel family count is logged, not gated:
+          the sparse Lunar-parity HUD has no guaranteed accent pixels,
       (c) menu.png differs from hud.png by more than 5% of pixels in the centre 60%,
       (d) no "[ojbs] onFrame failed" / "[ojbs] onFrame disabled after" line,
       (w) the world loaded (server join / integrated server marker).
@@ -66,8 +68,9 @@
     Skip the window/screenshot half: launch, wait for the world, assert logs only.
 
 .PARAMETER SelfTestHudAssert
-    Run the HUD palette assertion against a blank frame (must fail) and against the
-    real hud.png/baseline.png in -OutDir (must pass), then exit. Launches nothing.
+    Run the HUD assertion against a blank frame (must fail) and against the real
+    hud.png in -OutDir compared with every HUD-free reference candidate there
+    (baseline.png / menu.png; at least one must pass), then exit. Launches nothing.
 
 .PARAMETER DryRun
     Print the plan and the resolved launch command; build nothing, launch nothing.
@@ -114,29 +117,31 @@ $WindowTitlePart = 'Minecraft 1.8.9'
 $WindowClassPart = 'LWJGL'
 $VkRShift = 0xA1
 $VkEscape = 0x1B
+$VkF1 = 0x70
 
 # Assertion tuning (see README: never weaken (d) or the marker asserts; b/c are
 # calibrated against real captures).
-# HUD (b) is a triangle of weak signals, each of which the world alone can
-# satisfy on a bad day: panel family (a bright world can sit near the blended
-# panel tone), accent (sky pixels can land within tolerance 60) and region
-# change (camera motion). Requiring all three is what makes it meaningful; the
-# empty-HUD case is exercised by -SelfTestHudAssert.
+# HUD (b) has two components, both against a HUD-free reference: enough changed
+# pixels that a static world cannot explain them, and at least one changed
+# cluster of text-coloured pixels. The accent+panel family count is logged for
+# information only: the sparse Lunar-parity HUD does not guarantee accent
+# pixels (watermark/keystrokes off), so an accent gate would be meaningless.
 $HudRegionWidth = 300
 $HudRegionHeight = 120
-# Family floor: a blank frame counts 0; the real 2026-12-19 capture counts
-# 22,070 at tolerance 40 in this region, while the world-only baseline already
-# counts 15,999 - so the floor is a presence floor, and the baseline diff below
-# is the component that separates HUD from world.
-$HudFamilyMin = 5000
-$HudAccentMin = 1
-$HudAccentTolerance = 60
-$AccentTolerance = 30
-$PaletteTolerance = 40
-# HUD region vs the pre-menu baseline: the real capture changes 45% of the
-# region; a HUD-less world changes ~0-2% (camera motion only).
-$HudRegionDiffMin = 0.02
+$HudChangedMin = 200
 $HudRegionChannelTolerance = 16
+# Text pixel: bright, low colour spread, next to something darker - the HUD font
+# is a thin light stroke over a darker field. The cluster gate is the size of the
+# largest 4-connected group; the real 2026-12-19 capture's HUD text gives a 6 px
+# cluster against menu.png, so 3 is a presence floor, not a shape test.
+$HudTextMinChannel = 170
+$HudTextMaxSpread = 40
+$HudTextMinContrast = 80
+$HudTextClusterMin = 3
+# A text-count drop this large after F1 is treated as "something was hidden",
+# which arms the restore check: the HUD text must come back to the anchor level.
+$HudHideDropMin = 100
+$PaletteTolerance = 40
 $AccentR = 0x4E; $AccentG = 0x96; $AccentB = 0xFF      # #4E96FF
 $PanelR = 0x10; $PanelG = 0x12; $PanelB = 0x16         # #101216 (0.063/0.071/0.086 * 255)
 $MenuDiffMin = 0.05
@@ -389,6 +394,92 @@ public static class OjbsPixel {
             }
         }
         return total == 0 ? 0.0 : (double)diff / total;
+    }
+
+    // Exact count of differing pixels in the region, same rule as the fraction.
+    public static long RegionDiffCount(byte[] a, byte[] b, int stride, int width, int height,
+            int x0, int y0, int w, int h, int channelTol) {
+        if (a == null || b == null || stride <= 0) return 0;
+        int x1 = Math.Min(x0 + w, width);
+        int y1 = Math.Min(y0 + h, height);
+        long diff = 0;
+        for (int y = Math.Max(0, y0); y < y1; y++) {
+            int row = y * stride;
+            for (int x = Math.Max(0, x0); x < x1; x++) {
+                int i = row + x * 4;
+                if (Math.Abs(a[i] - b[i]) > channelTol ||
+                    Math.Abs(a[i + 1] - b[i + 1]) > channelTol ||
+                    Math.Abs(a[i + 2] - b[i + 2]) > channelTol) diff++;
+            }
+        }
+        return diff;
+    }
+
+    // {largest 4-connected text cluster, total text pixels} in the region.
+    // A text pixel is bright, has low colour spread, sits next to something
+    // darker (a thin light stroke over a darker field - the HUD font) and,
+    // when a reference is given, differs from it. A null reference scores the
+    // frame on its own, which is how an F1 toggle is verified: HUD text
+    // disappears when the HUD is hidden.
+    public static int[] ChangedTextStats(byte[] data, byte[] reference, int stride, int width, int height,
+            int x0, int y0, int w, int h, int channelTol, int minChannel, int maxSpread, int minContrast) {
+        int[] result = new int[2];
+        if (data == null || stride <= 0) return result;
+        int ox = Math.Max(0, x0);
+        int oy = Math.Max(0, y0);
+        int x1 = Math.Min(x0 + w, width);
+        int y1 = Math.Min(y0 + h, height);
+        int rw = Math.Max(0, x1 - ox);
+        int rh = Math.Max(0, y1 - oy);
+        if (rw == 0 || rh == 0) return result;
+        bool[] mask = new bool[rw * rh];
+        for (int y = 0; y < rh; y++) {
+            int row = (y + oy) * stride;
+            for (int x = 0; x < rw; x++) {
+                int i = row + (x + ox) * 4;
+                int b = data[i], g = data[i + 1], r = data[i + 2];
+                int max = Math.Max(r, Math.Max(g, b));
+                int min = Math.Min(r, Math.Min(g, b));
+                if (min < minChannel || (max - min) > maxSpread) continue;
+                if (reference != null &&
+                    Math.Abs(b - reference[i]) <= channelTol &&
+                    Math.Abs(g - reference[i + 1]) <= channelTol &&
+                    Math.Abs(r - reference[i + 2]) <= channelTol) continue;
+                int luma = (r + g + b) / 3;
+                bool darkNeighbour = false;
+                for (int ny = Math.Max(0, y - 1); ny <= Math.Min(rh - 1, y + 1) && !darkNeighbour; ny++) {
+                    int nrow = (ny + oy) * stride;
+                    for (int nx = Math.Max(0, x - 1); nx <= Math.Min(rw - 1, x + 1); nx++) {
+                        int ni = nrow + (nx + ox) * 4;
+                        if ((data[ni] + data[ni + 1] + data[ni + 2]) / 3 <= luma - minContrast) { darkNeighbour = true; break; }
+                    }
+                }
+                if (!darkNeighbour) continue;
+                mask[y * rw + x] = true;
+                result[1]++;
+            }
+        }
+        int total = rw * rh;
+        int[] stack = new int[total];
+        bool[] seen = new bool[total];
+        for (int start = 0; start < total; start++) {
+            if (!mask[start] || seen[start]) continue;
+            int top = 0;
+            stack[top++] = start;
+            seen[start] = true;
+            int size = 0;
+            while (top > 0) {
+                int cur = stack[--top];
+                size++;
+                int cx = cur % rw, cy = cur / rw;
+                if (cx > 0) { int n = cur - 1; if (mask[n] && !seen[n]) { seen[n] = true; stack[top++] = n; } }
+                if (cx + 1 < rw) { int n = cur + 1; if (mask[n] && !seen[n]) { seen[n] = true; stack[top++] = n; } }
+                if (cy > 0) { int n = cur - rw; if (mask[n] && !seen[n]) { seen[n] = true; stack[top++] = n; } }
+                if (cy + 1 < rh) { int n = cur + rw; if (mask[n] && !seen[n]) { seen[n] = true; stack[top++] = n; } }
+            }
+            if (size > result[0]) result[0] = size;
+        }
+        return result;
     }
 
     // Fraction of differing pixels inside the centre region (margin on each side).
@@ -1118,45 +1209,37 @@ function Get-BitmapPixels {
     return [pscustomobject]@{ Bytes = $bytes; Stride = $stride; Width = $Bitmap.Width; Height = $Bitmap.Height }
 }
 
-function Get-HudPaletteCounts {
-    param([System.Drawing.Bitmap]$Bitmap)
-    $pixels = Get-BitmapPixels $Bitmap
-    $accent = [OjbsPixel]::CountPalette($pixels.Bytes, $pixels.Stride, 0, 0, $HudRegionWidth, $HudRegionHeight,
-        $AccentR, $AccentG, $AccentB, $AccentR, $AccentG, $AccentB, $AccentTolerance)
-    $accentWide = [OjbsPixel]::CountPalette($pixels.Bytes, $pixels.Stride, 0, 0, $HudRegionWidth, $HudRegionHeight,
-        $AccentR, $AccentG, $AccentB, $AccentR, $AccentG, $AccentB, $HudAccentTolerance)
-    $family = [OjbsPixel]::CountPalette($pixels.Bytes, $pixels.Stride, 0, 0, $HudRegionWidth, $HudRegionHeight,
+function Get-HudFamilyCount {
+    param($Pixels)
+    return [OjbsPixel]::CountPalette($Pixels.Bytes, $Pixels.Stride, 0, 0, $HudRegionWidth, $HudRegionHeight,
         $AccentR, $AccentG, $AccentB, $PanelR, $PanelG, $PanelB, $PaletteTolerance)
-    return [pscustomobject]@{ Accent = $accent; AccentWide = $accentWide; Family = $family }
 }
 
-# One decision function shared by the live assertion and -SelfTestHudAssert, so
-# the self-test proves the code that actually runs. Every component number is in
-# the detail string whether it passes or fails.
-function Test-HudPaletteAssert {
-    param([System.Drawing.Bitmap]$HudBitmap, $BaselinePixels)
-    $palette = Get-HudPaletteCounts $HudBitmap
-    $regionDiff = -1.0
-    $regionText = 'n/a (no baseline)'
-    $baselineFamily = -1
-    if ($BaselinePixels) {
-        if ($BaselinePixels.Width -eq $HudBitmap.Width -and $BaselinePixels.Height -eq $HudBitmap.Height) {
-            $hudPixels = Get-BitmapPixels $HudBitmap
-            $regionDiff = [OjbsPixel]::RegionDiffFraction($hudPixels.Bytes, $BaselinePixels.Bytes,
-                $hudPixels.Stride, $hudPixels.Width, $hudPixels.Height,
-                0, 0, $HudRegionWidth, $HudRegionHeight, $HudRegionChannelTolerance)
-            $regionText = '{0:P1}' -f $regionDiff
-            $baselineFamily = [OjbsPixel]::CountPalette($BaselinePixels.Bytes, $BaselinePixels.Stride,
-                0, 0, $HudRegionWidth, $HudRegionHeight, $AccentR, $AccentG, $AccentB, $PanelR, $PanelG, $PanelB, $PaletteTolerance)
-        } else {
-            $regionText = ("n/a (baseline {0}x{1} vs hud {2}x{3})" -f $BaselinePixels.Width, $BaselinePixels.Height, $HudBitmap.Width, $HudBitmap.Height)
-        }
+# One decision function shared by the live assertion, the F1 restore probe and
+# -SelfTestHudAssert, so the self-test proves the code that actually runs. The
+# reference must be HUD-free. Every number is in the detail string whether it
+# passes or fails. The family count never gates - it is the info line.
+function Test-HudAssert {
+    param([System.Drawing.Bitmap]$HudBitmap, $ReferencePixels, [string]$ReferenceSource = 'none')
+    $pixels = Get-BitmapPixels $HudBitmap
+    $family = Get-HudFamilyCount $pixels
+    $sourceText = if ($ReferenceSource) { $ReferenceSource } else { 'none' }
+    if (-not $ReferencePixels) {
+        return [pscustomobject]@{ Pass = $false; Changed = -1; TextCluster = -1; TextTotal = -1; Family = $family
+            Detail = ("no HUD-free reference; family {0} px (info) in {1}x{2}" -f $family, $HudRegionWidth, $HudRegionHeight) }
     }
-    $pass = ($palette.Family -ge $HudFamilyMin) -and ($palette.AccentWide -ge $HudAccentMin) -and ($regionDiff -ge $HudRegionDiffMin)
-    $detail = ("family {0} px (need >= {1}) at tol {2}; accent {3} px (need >= {4}) at tol {5}; region changed {6} (need >= {7:P0}); strict accent {8} px at tol {9}; baseline family {10} px in {11}x{12}" -f `
-        $palette.Family, $HudFamilyMin, $PaletteTolerance, $palette.AccentWide, $HudAccentMin, $HudAccentTolerance, `
-        $regionText, $HudRegionDiffMin, $palette.Accent, $AccentTolerance, $baselineFamily, $HudRegionWidth, $HudRegionHeight)
-    return [pscustomobject]@{ Pass = $pass; Detail = $detail; Family = $palette.Family; AccentWide = $palette.AccentWide; Accent = $palette.Accent; RegionDiff = $regionDiff }
+    if ($ReferencePixels.Width -ne $pixels.Width -or $ReferencePixels.Height -ne $pixels.Height) {
+        return [pscustomobject]@{ Pass = $false; Changed = -1; TextCluster = -1; TextTotal = -1; Family = $family
+            Detail = ("reference {0} is {1}x{2}, hud is {3}x{4}" -f $sourceText, $ReferencePixels.Width, $ReferencePixels.Height, $pixels.Width, $pixels.Height) }
+    }
+    $changed = [OjbsPixel]::RegionDiffCount($pixels.Bytes, $ReferencePixels.Bytes, $pixels.Stride, $pixels.Width, $pixels.Height,
+        0, 0, $HudRegionWidth, $HudRegionHeight, $HudRegionChannelTolerance)
+    $text = [OjbsPixel]::ChangedTextStats($pixels.Bytes, $ReferencePixels.Bytes, $pixels.Stride, $pixels.Width, $pixels.Height,
+        0, 0, $HudRegionWidth, $HudRegionHeight, $HudRegionChannelTolerance, $HudTextMinChannel, $HudTextMaxSpread, $HudTextMinContrast)
+    $pass = ($changed -ge $HudChangedMin) -and ($text[0] -ge $HudTextClusterMin)
+    $detail = ("changed {0} px (need >= {1}) at channel tol {2}; text cluster {3} px (need >= {4}), {5} text px; family {6} px (info); reference {7}" -f `
+        $changed, $HudChangedMin, $HudRegionChannelTolerance, $text[0], $HudTextClusterMin, $text[1], $family, $sourceText)
+    return [pscustomobject]@{ Pass = $pass; Changed = $changed; TextCluster = $text[0]; TextTotal = $text[1]; Family = $family; Detail = $detail }
 }
 
 function Get-ImageInfo {
@@ -1374,11 +1457,11 @@ if ($SelfTestInput) {
 }
 
 function Invoke-HudAssertSelfTest {
-    Write-Host 'self-test: HUD palette assertion'
+    Write-Host 'self-test: HUD assertion (changed pixels + text cluster against a HUD-free reference)'
     $checks = New-Object System.Collections.Generic.List[object]
 
-    # Blank frame: a world with no HUD is pixel-identical to its baseline, so
-    # every count that the world alone can satisfy still has to fail here.
+    # Blank frame: a world with no HUD is pixel-identical to its reference, so
+    # both gates - changed pixels and text cluster - have to fail here.
     $blankBase = $null
     $blankHud = $null
     try {
@@ -1393,7 +1476,7 @@ function Invoke-HudAssertSelfTest {
         }
         $blankHud = [System.Drawing.Bitmap]::new($blankBase)
         $blankBasePixels = Get-BitmapPixels $blankBase
-        $result = Test-HudPaletteAssert -HudBitmap $blankHud -BaselinePixels $blankBasePixels
+        $result = Test-HudAssert -HudBitmap $blankHud -ReferencePixels $blankBasePixels -ReferenceSource 'blank'
         $checks.Add([pscustomobject]@{ Name = 'blank image fails'; Pass = (-not $result.Pass); Detail = $result.Detail })
     } catch {
         $checks.Add([pscustomobject]@{ Name = 'blank image fails'; Pass = $false; Detail = "self-test error: $_" })
@@ -1402,26 +1485,37 @@ function Invoke-HudAssertSelfTest {
         if ($blankBase) { $blankBase.Dispose() }
     }
 
-    # Real capture from -OutDir: the assertion must still pass on a HUD that
-    # was actually drawn.
+    # Real capture from -OutDir against every HUD-free reference candidate it
+    # holds: baseline.png when it was captured with F1 (or menu.png as the
+    # fallback). At least one candidate must accept the real HUD.
     $hudPath = Join-Path $OutDir 'hud.png'
-    $baselinePath = Join-Path $OutDir 'baseline.png'
     $hudBitmap = $null
-    $baselineBitmap = $null
     try {
-        if (-not (Test-Path -LiteralPath $hudPath) -or -not (Test-Path -LiteralPath $baselinePath)) {
-            throw "no real sample: need $hudPath and $baselinePath"
-        }
+        if (-not (Test-Path -LiteralPath $hudPath)) { throw "no real sample: need $hudPath" }
         $hudBitmap = [System.Drawing.Bitmap]::new($hudPath)
-        $baselineBitmap = [System.Drawing.Bitmap]::new($baselinePath)
-        $baselinePixels = Get-BitmapPixels $baselineBitmap
-        $result = Test-HudPaletteAssert -HudBitmap $hudBitmap -BaselinePixels $baselinePixels
-        $checks.Add([pscustomobject]@{ Name = 'real hud.png passes'; Pass = $result.Pass; Detail = $result.Detail })
+        $candidates = @('baseline.png', 'menu.png') | Where-Object { Test-Path -LiteralPath (Join-Path $OutDir $_) }
+        if (-not $candidates) { throw 'no reference candidate: need baseline.png or menu.png next to hud.png' }
+        $passed = $false
+        $details = New-Object System.Collections.Generic.List[string]
+        foreach ($candidate in $candidates) {
+            $refBitmap = $null
+            try {
+                $refBitmap = [System.Drawing.Bitmap]::new((Join-Path $OutDir $candidate))
+                $refPixels = Get-BitmapPixels $refBitmap
+                $result = Test-HudAssert -HudBitmap $hudBitmap -ReferencePixels $refPixels -ReferenceSource $candidate
+                $details.Add(("{0}: {1} ({2})" -f $candidate, $(if ($result.Pass) { 'PASS' } else { 'FAIL' }), $result.Detail))
+                if ($result.Pass) { $passed = $true }
+            } catch {
+                $details.Add(("{0}: error {1}" -f $candidate, $_))
+            } finally {
+                if ($refBitmap) { $refBitmap.Dispose() }
+            }
+        }
+        $checks.Add([pscustomobject]@{ Name = 'real hud.png passes'; Pass = $passed; Detail = ($details -join ' | ') })
     } catch {
         $checks.Add([pscustomobject]@{ Name = 'real hud.png passes'; Pass = $false; Detail = "$_" })
     } finally {
         if ($hudBitmap) { $hudBitmap.Dispose() }
-        if ($baselineBitmap) { $baselineBitmap.Dispose() }
     }
 
     $failed = 0
@@ -1466,7 +1560,7 @@ Write-Host "headless    $([bool]$Headless)"
 Write-Host "no-refresh  $([bool]$NoRefresh)"
 Write-Host "build       $(if ($NeedsBuild) { 'stale: cargo build -p ojbs-agent --offline' } else { 'fresh' })"
 Write-Host "command     $LaunchExe $LaunchArgs"
-Write-Host ("asserts     markers (3), world, {0}no onFrame failure, {1}" -f $(if ($Headless) { '' } else { 'HUD palette, menu diff, ' }), $(if ($Headless) { 'headless: no screenshots' } else { 'screenshots' }))
+Write-Host ("asserts     markers (3), world, {0}no onFrame failure, {1}" -f $(if ($Headless) { '' } else { 'HUD pixels, menu diff, ' }), $(if ($Headless) { 'headless: no screenshots' } else { 'screenshots' }))
 
 if ($DryRun) {
     Write-Host 'dry-run: nothing built, nothing launched.'
@@ -1650,6 +1744,7 @@ try {
     $menuSource = 'none'
     $menuPixels = $null
     $baselinePixels = $null
+    $hudDrop = 0
     if (-not $Headless -and $target) {
         $diag = Get-WindowDiagnostics $hwnd
         $script:LastCaptureDiag = Format-WindowDiagnostics $diag
@@ -1687,11 +1782,38 @@ try {
             if ($stableGeometry) {
                 Write-Host ("capture     client geometry stable at {0}x{1} (origin {2},{3})" -f $stableGeometry.Width, $stableGeometry.Height, $stableGeometry.X, $stableGeometry.Y)
             }
+            # The HUD reference must be HUD-free. The 2026-12-19 investigation
+            # proved the old baseline was captured with the HUD already drawn, so
+            # "region changed vs baseline" could never fire (0 changed pixels).
+            # F1 is the vanilla HUD toggle: hide, capture, then restore. The text
+            # count is measured on each frame to arm the restore check below; the
+            # baseline is only used as a reference when the HUD assertion actually
+            # accepts it (menu.png is the always-HUD-free fallback candidate).
+            $anchorBitmap = Get-CaptureBitmap $target
+            try {
+                $anchorPixels = Get-BitmapPixels $anchorBitmap
+                $anchorText = ([OjbsPixel]::ChangedTextStats($anchorPixels.Bytes, $null, $anchorPixels.Stride, $anchorPixels.Width, $anchorPixels.Height,
+                    0, 0, $HudRegionWidth, $HudRegionHeight, $HudRegionChannelTolerance, $HudTextMinChannel, $HudTextMaxSpread, $HudTextMinContrast))[1]
+            } finally {
+                $anchorBitmap.Dispose()
+            }
+            Press-Key -Hwnd (As-Hwnd $target.Hwnd) -Vk ([byte]$VkF1) -HoldMs 120
+            Start-Sleep -Milliseconds 600
             $baselineBitmap = Get-CaptureBitmap $target
             $baselineBitmap.Save($baselinePath, [System.Drawing.Imaging.ImageFormat]::Png)
             Write-Host ("capture     baseline.png ({0}; mode {1} hwnd 0x{2:X})" -f (Get-ImageInfo $baselinePath), $script:LastCaptureMode, $script:LastCaptureHwnd.ToInt64())
             $baselinePixels = Get-BitmapPixels $baselineBitmap
             $baselineMean = [OjbsPixel]::MeanLuma($baselinePixels.Bytes, $baselinePixels.Stride, $baselinePixels.Width, $baselinePixels.Height, $MenuCenterMargin)
+            $baselineText = ([OjbsPixel]::ChangedTextStats($baselinePixels.Bytes, $null, $baselinePixels.Stride, $baselinePixels.Width, $baselinePixels.Height,
+                0, 0, $HudRegionWidth, $HudRegionHeight, $HudRegionChannelTolerance, $HudTextMinChannel, $HudTextMaxSpread, $HudTextMinContrast))[1]
+            $hiddenChanged = [OjbsPixel]::RegionDiffCount($baselinePixels.Bytes, $anchorPixels.Bytes, $baselinePixels.Stride, $baselinePixels.Width, $baselinePixels.Height,
+                0, 0, $HudRegionWidth, $HudRegionHeight, $HudRegionChannelTolerance)
+            $hudDrop = $anchorText - $baselineText
+            Write-Host ("capture     HUD reference candidate: F1 changed {0} px, text {1} -> {2} px ({3}); scored against the HUD at assert time" -f `
+                $hiddenChanged, $anchorText, $baselineText, $(if ($hudDrop -ge $HudHideDropMin) { 'HUD text dropped' } else { 'no clear text drop' }))
+            # Restore the HUD right away; the motion probe below checks the text came back.
+            Press-Key -Hwnd (As-Hwnd $target.Hwnd) -Vk ([byte]$VkF1) -HoldMs 120
+            Start-Sleep -Milliseconds 600
 
             # A centre diff alone cannot tell a menu from the world moving: the
             # camera animates between any two captures. Measure the no-input
@@ -1703,6 +1825,30 @@ try {
                 Start-Sleep -Milliseconds 1200
                 $motionBitmap = Get-CaptureBitmap $target
                 $motionPixels = Get-BitmapPixels $motionBitmap
+                # A lost F1 restore would leave the HUD hidden for the rest of the
+                # run, so when the hide clearly dropped text the restore must
+                # bring it back to at least halfway to the anchor level; a miss
+                # gets another bounded F1 press and capture.
+                if ($hudDrop -ge $HudHideDropMin) {
+                    $restoreTextMin = $baselineText + [int]($hudDrop / 2)
+                    $probeText = ([OjbsPixel]::ChangedTextStats($motionPixels.Bytes, $null, $motionPixels.Stride, $motionPixels.Width, $motionPixels.Height,
+                        0, 0, $HudRegionWidth, $HudRegionHeight, $HudRegionChannelTolerance, $HudTextMinChannel, $HudTextMaxSpread, $HudTextMinContrast))[1]
+                    for ($restoreTry = 1; $restoreTry -le 2 -and $probeText -lt $restoreTextMin; $restoreTry++) {
+                        Write-Host ("capture     HUD restore check {0}: text {1} px, want >= {2} px; pressing F1 again" -f $restoreTry, $probeText, $restoreTextMin)
+                        Press-Key -Hwnd (As-Hwnd $target.Hwnd) -Vk ([byte]$VkF1) -HoldMs 120
+                        Start-Sleep -Milliseconds 600
+                        $motionBitmap.Dispose()
+                        $motionBitmap = Get-CaptureBitmap $target
+                        $motionPixels = Get-BitmapPixels $motionBitmap
+                        $probeText = ([OjbsPixel]::ChangedTextStats($motionPixels.Bytes, $null, $motionPixels.Stride, $motionPixels.Width, $motionPixels.Height,
+                            0, 0, $HudRegionWidth, $HudRegionHeight, $HudRegionChannelTolerance, $HudTextMinChannel, $HudTextMaxSpread, $HudTextMinContrast))[1]
+                    }
+                    if ($probeText -ge $restoreTextMin) {
+                        Write-Host ("capture     HUD restore confirmed: text {0} px >= {1} px" -f $probeText, $restoreTextMin)
+                    } else {
+                        Write-Host ("capture     HUD restore NOT confirmed: text {0} px < {1} px; hud.png will show it" -f $probeText, $restoreTextMin)
+                    }
+                }
                 if ($motionPixels.Width -eq $baselinePixels.Width -and $motionPixels.Height -eq $baselinePixels.Height) {
                     $motionFrac = [OjbsPixel]::DiffFraction($motionPixels.Bytes, $baselinePixels.Bytes, $motionPixels.Stride, $motionPixels.Width, $motionPixels.Height, $MenuCenterMargin, $MenuChannelTolerance)
                     Write-Host ("capture     motion probe (no input, 1.2 s): centre diff vs baseline {0:P1}; pixel threshold {1:P1}" -f $motionFrac, [Math]::Max($MenuDiffMin, $motionFrac * 1.5))
@@ -1803,31 +1949,6 @@ try {
                 $escSent++
                 Start-Sleep -Milliseconds 1000
             }
-            # The helper HUD panels are a 44%-black overlay (HUD_PANEL_COLOR
-            # 0x6F000000), so the palette assert depends on what the world behind
-            # them is. While the HUD is valid, keep the frame with the strongest
-            # accent instead of the first one, bounded.
-            if ($hudValid) {
-                $best = Get-HudPaletteCounts $hudBitmap
-                for ($refine = 1; $refine -le 2 -and ($best.AccentWide -lt $HudAccentMin -or $best.Family -lt $HudFamilyMin); $refine++) {
-                    Start-Sleep -Milliseconds 400
-                    $probe = Get-CaptureBitmap $target
-                    try {
-                        $counts = Get-HudPaletteCounts $probe
-                        Write-Host ("capture     hud palette refine {0}: accent {1} px (tol {2}), accent {3} px (tol {4}), family {5} px (tol {6}); best {7}/{8}/{9}" -f `
-                            $refine, $counts.Accent, $AccentTolerance, $counts.AccentWide, $HudAccentTolerance, $counts.Family, $PaletteTolerance, $best.Accent, $best.AccentWide, $best.Family)
-                        if ($counts.AccentWide -lt $HudAccentMin) { continue }
-                        if ($counts.Family -le $best.Family -and $counts.AccentWide -le $best.AccentWide) { continue }
-                        $best = $counts
-                        $hudBitmap.Dispose()
-                        $hudBitmap = $probe
-                        $probe = $null
-                        $hudBitmap.Save($hudPath, [System.Drawing.Imaging.ImageFormat]::Png)
-                    } finally {
-                        if ($probe) { $probe.Dispose() }
-                    }
-                }
-            }
             if (-not $hudValid) {
                 $hudFailureReason = 'hud capture still showed a screen after 2 ESCs'
                 Write-Host "capture     hud capture FAILED: $hudFailureReason"
@@ -1839,15 +1960,29 @@ try {
         }
 
         # --- assertion (b): HUD in the top-left region -------------------------------
-        # Three components, all logged: the accent+panel family at tolerance 40
-        # (presence), at least one accent pixel at tolerance 60 (the brand accent
-        # survives alpha blending at this width), and the region changed against
-        # the pre-menu baseline (the HUD is the thing that changed, not the world).
-        # The world alone satisfies any single one on a bad day; all three together
-        # is the meaningful gate. An empty HUD changes nothing vs its baseline.
+        # Two gates against a HUD-free reference: enough changed pixels that a
+        # static world cannot explain them, and at least one changed text-coloured
+        # cluster. Two reference candidates exist - baseline.png (captured with
+        # F1 hiding the HUD) and menu.png (the helper skips the HUD while a screen
+        # is open) - and the HUD evidence has to hold against at least one of
+        # them; every candidate's numbers are logged. The family count is info.
         if ($captured -and $hudBitmap) {
-            $hudAssert = Test-HudPaletteAssert -HudBitmap $hudBitmap -BaselinePixels $baselinePixels
-            Add-Check -Name 'hud palette pixels' -Pass $hudAssert.Pass -Detail $hudAssert.Detail
+            $references = New-Object System.Collections.Generic.List[object]
+            if ($baselinePixels) { $references.Add([pscustomobject]@{ Source = 'baseline.png (F1-hidden attempt)'; Pixels = $baselinePixels }) }
+            if ($menuPixels) { $references.Add([pscustomobject]@{ Source = 'menu.png (HUD skipped while a screen is open)'; Pixels = $menuPixels }) }
+            if ($references.Count -eq 0) {
+                $hudAssert = Test-HudAssert -HudBitmap $hudBitmap -ReferencePixels $null
+                Add-Check -Name 'hud palette pixels' -Pass $false -Detail $hudAssert.Detail
+            } else {
+                $hudPass = $false
+                $details = New-Object System.Collections.Generic.List[string]
+                foreach ($reference in $references) {
+                    $result = Test-HudAssert -HudBitmap $hudBitmap -ReferencePixels $reference.Pixels -ReferenceSource $reference.Source
+                    $details.Add(("{0}: {1} ({2})" -f $reference.Source, $(if ($result.Pass) { 'PASS' } else { 'FAIL' }), $result.Detail))
+                    if ($result.Pass) { $hudPass = $true }
+                }
+                Add-Check -Name 'hud palette pixels' -Pass $hudPass -Detail ($details -join ' | ')
+            }
         } else {
             $why = if ($hudFailureReason) { $hudFailureReason } else { 'hud.png not captured' }
             Add-Check -Name 'hud palette pixels' -Pass $false -Detail $why
