@@ -9,6 +9,9 @@
 //!
 //! The helper classes live in the default package (Minecraft's obfuscated classes do) and are
 //! defined in a dedicated child `ClassLoader` to avoid the signed 1.8.9 jar signer mismatch.
+//! The callback host the patch rules call into (`ojbs/Hooks`) is the exception: transformed
+//! vanilla classes are loaded by the game loader, which cannot see a child loader, so
+//! [`ensure_callback_classes`] defines it in the loader of each class being patched.
 //! Everything is exception-safe: failures log once and disable the frame hook, never throwing
 //! into the game thread.
 //!
@@ -34,6 +37,28 @@ const BOOT_BYTE_LOADER_CLASS: &[u8] =
 const HELPER_CLASS: &[u8] = include_bytes!("../../../java/ojbs-helper/out/OjbsHelper.class");
 const SCREEN_CLASS: &[u8] = include_bytes!("../../../java/ojbs-helper/out/OjbsScreen.class");
 const WORLD_CLASS: &[u8] = include_bytes!("../../../java/ojbs-helper/out/OjbsWorld.class");
+/// Callback host for the patch rules. A transformed vanilla class calls into it, so it must
+/// live in the loader that loads the vanilla classes - never in `Boot.ByteLoader`.
+const HOOKS_CLASS: &[u8] = include_bytes!("../../../java/ojbs-helper/out/ojbs/Hooks.class");
+
+/// Internal names of every embedded helper class a transformed game class may reference
+/// directly. Adding a callback host or bridge interface means adding it here and to
+/// [`callback_classes`] in the same change.
+pub const CALLBACK_CLASS_NAMES: &[&str] = &["ojbs/Hooks"];
+
+/// Callback class files keyed by internal name, defined in the game's own loader by
+/// [`ensure_callback_classes`]. `Hooks.class` deliberately has no dependency on the
+/// `OjbsHelper` / `OjbsScreen` / `OjbsWorld` trio (asserted by the tests below), so the app
+/// loader can define it without seeing the child `ByteLoader`.
+fn callback_classes() -> [(&'static std::ffi::CStr, &'static [u8]); 1] {
+    [(c"ojbs/Hooks", HOOKS_CLASS)]
+}
+
+/// Loaders that already carry the callback classes, held as global references so the
+/// identity comparison in [`ensure_callback_classes`] stays valid. One entry per distinct
+/// game loader, bounded by the number of loaders that load patched classes; the VM releases
+/// them at exit.
+static CALLBACK_LOADERS: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
 
 /// Boot wrapper descriptors, shared by `init_helper` and the regression test that checks
 /// them against the compiled `Boot.class`. A mismatch here silently disables the wrapper.
@@ -396,6 +421,163 @@ pub fn supports_cosmetics(set_hud: jni::jmethodID, set_panel: jni::jmethodID) ->
 unsafe fn clear_exception(jni: &JniEnvRef<'_>) {
     if jni.exception_check() {
         jni.exception_clear();
+    }
+}
+
+/// The defining loader of `class`, or `None` for a bootstrap class.
+unsafe fn class_loader_of(jni: &JniEnvRef<'_>, class: jni::jclass) -> Option<jni::jobject> {
+    unsafe {
+        let class_class = jni.get_object_class(class);
+        if class_class.is_null() {
+            return None;
+        }
+        let loader = jni
+            .get_method_id_cstr(
+                class_class,
+                c"getClassLoader",
+                c"()Ljava/lang/ClassLoader;",
+            )
+            .map(|mid| jni.call_object_method(class, mid, &[]));
+        jni.delete_local_ref(class_class);
+        loader.filter(|loader| !loader.is_null())
+    }
+}
+
+/// `loader.loadClass(binaryName)`; clears a `ClassNotFoundException` and answers `None`.
+unsafe fn load_class(
+    jni: &JniEnvRef<'_>,
+    loader: jni::jobject,
+    binary_name: &str,
+) -> Option<jni::jclass> {
+    unsafe {
+        let name = jni.new_string(binary_name)?;
+        let loader_class = jni.get_object_class(loader);
+        let mid = if loader_class.is_null() {
+            None
+        } else {
+            jni.get_method_id_cstr(
+                loader_class,
+                c"loadClass",
+                c"(Ljava/lang/String;)Ljava/lang/Class;",
+            )
+        };
+        let found = mid.map(|mid| {
+            jni.call_object_method(
+                loader,
+                mid,
+                &[jni::jvalue {
+                    l: name as jni::jobject,
+                }],
+            )
+        });
+        jni.delete_local_ref(name as jni::jobject);
+        if !loader_class.is_null() {
+            jni.delete_local_ref(loader_class);
+        }
+        if jni.exception_check() {
+            jni.exception_clear();
+            return None;
+        }
+        found.filter(|found| !found.is_null()).map(|found| found as jni::jclass)
+    }
+}
+
+/// Define the callback classes (`ojbs/Hooks` at least) in the loader of `class`, exactly
+/// once per loader.
+///
+/// Patched vanilla classes are loaded by the game loader; a class defined in
+/// `Boot.ByteLoader` (a child of it) is invisible to them and the first callback invocation
+/// dies with `NoClassDefFoundError`. This is called from `ClassPrepare` - after the class
+/// file is loaded, before it is initialized - so the callback host exists before any patched
+/// method can run.
+///
+/// A loader that already defines a callback class (`LinkageError` on `DefineClass`) is
+/// accepted when `loadClass` resolves it instead. Returns `true` when every callback class is
+/// available from that loader.
+///
+/// In-game check (not runnable headlessly): launch 1.8.9 with the agent and the embedded
+/// rules armed. `axu` initializes without `NoClassDefFoundError: ojbs/Hooks`, and
+/// `-Xlog:class+load` shows `ojbs.Hooks` loaded by `sun.misc.Launcher$AppClassLoader` (the
+/// loader of `ave`/`axu`), never by `ojbs.ingame.Boot$ByteLoader`.
+pub unsafe fn ensure_callback_classes(jni: &JniEnvRef<'_>, class: jni::jclass) -> bool {
+    unsafe {
+        if class.is_null() {
+            return false;
+        }
+        let Some(loader) = class_loader_of(jni, class) else {
+            return false;
+        };
+        let complete = ensure_callback_classes_in_loader(jni, loader);
+        jni.delete_local_ref(loader);
+        complete
+    }
+}
+
+/// Define the callback classes in the application (system) class loader. Called once at
+/// `VMInit`, before any game class loads, so the verifier can resolve `ojbs/Hooks` while it
+/// links the first patched class. Returns `true` when the classes are available there.
+pub unsafe fn ensure_callback_classes_in_system_loader(jni: &JniEnvRef<'_>) -> bool {
+    unsafe {
+        let Some(loader) = jni.system_class_loader() else {
+            clear_exception(jni);
+            return false;
+        };
+        let complete = ensure_callback_classes_in_loader(jni, loader);
+        jni.delete_local_ref(loader);
+        complete
+    }
+}
+
+/// [`ensure_callback_classes`] for a loader already in hand (not deleted here).
+pub unsafe fn ensure_callback_classes_in_loader(
+    jni: &JniEnvRef<'_>,
+    loader: jni::jobject,
+) -> bool {
+    unsafe {
+        if loader.is_null() {
+            return false;
+        }
+        let known = CALLBACK_LOADERS
+            .lock()
+            .map(|loaders| {
+                loaders
+                    .iter()
+                    .any(|&stored| jni.is_same_object(loader, stored as jni::jobject))
+            })
+            .unwrap_or(false);
+        if known {
+            return true;
+        }
+        let mut complete = true;
+        for (name, bytes) in callback_classes() {
+            if let Some(defined) = jni.define_class_cstr(name, loader, bytes) {
+                jni.delete_local_ref(defined);
+                continue;
+            }
+            // Already defined in this loader (another path beat us to it): accept it when
+            // the loader can resolve it, and keep the class being loaded untouched.
+            clear_exception(jni);
+            let binary = name.to_string_lossy().replace('/', ".");
+            match load_class(jni, loader, &binary) {
+                Some(existing) => jni.delete_local_ref(existing),
+                None => {
+                    complete = false;
+                    eprintln!(
+                        "[ojbs-agent] callback class {} could not be defined in the game loader",
+                        name.to_string_lossy()
+                    );
+                }
+            }
+        }
+        if complete {
+            let global = jni.new_global_ref(loader);
+            if !global.is_null() {
+                if let Ok(mut loaders) = CALLBACK_LOADERS.lock() {
+                    loaders.push(global as usize);
+                }
+            }
+        }
+        complete
     }
 }
 
@@ -1464,6 +1646,7 @@ mod tests {
             ("OjbsHelper", HELPER_CLASS),
             ("OjbsScreen", SCREEN_CLASS),
             ("OjbsWorld", WORLD_CLASS),
+            ("ojbs/Hooks", HOOKS_CLASS),
         ] {
             assert!(bytes.len() > 100, "{name} embedded bytes look too small");
             assert_eq!(&bytes[..4], &[0xCA, 0xFE, 0xBA, 0xBE], "{name} magic");
@@ -1657,5 +1840,61 @@ mod tests {
         let cut = bounded_entry(&long);
         assert_eq!(cut.chars().count(), MAX_PUSH_ENTRY_CHARS);
         assert!(long.starts_with(&cut));
+    }
+
+    /// The callback host must carry its real name (the rules reference `ojbs.Hooks`) and stay
+    /// Java 8 so the 1.8.9 VM can define it through `DefineClass`.
+    #[test]
+    fn callback_host_is_ojbs_hooks() {
+        let class =
+            ojbs_decomp::classfile::ClassFile::parse(HOOKS_CLASS).expect("Hooks.class parses");
+        assert_eq!(class.major, 52, "ojbs/Hooks must be Java 8 (major 52)");
+        assert_eq!(class.name, "ojbs.Hooks");
+        assert!(CALLBACK_CLASS_NAMES.contains(&"ojbs/Hooks"));
+    }
+
+    /// `ojbs/Hooks` is defined in the game's loader, not in `Boot.ByteLoader`: it must not
+    /// reference any of the classes that only exist in the child loader, or app-loader
+    /// definition would fail with `NoClassDefFoundError` for a different reason.
+    #[test]
+    fn callback_host_does_not_depend_on_child_loader_classes() {
+        use ojbs_decomp::classfile::CpEntry;
+
+        let class =
+            ojbs_decomp::classfile::ClassFile::parse(HOOKS_CLASS).expect("Hooks.class parses");
+        let child_only = ["OjbsHelper", "OjbsScreen", "OjbsWorld", "ojbs/ingame/Boot"];
+        for slot in class.pool.slots() {
+            let Some(CpEntry::Class(name_index)) = slot else {
+                continue;
+            };
+            let name = class.pool.utf8(*name_index).unwrap_or("");
+            assert!(
+                !child_only.contains(&name),
+                "ojbs/Hooks references child-loader class {name}"
+            );
+        }
+    }
+
+    /// Every callback the embedded rule set arms must be a class this module defines in the
+    /// game loader. A rule naming a callback we never define is the `NoClassDefFoundError`
+    /// crash this path exists to prevent.
+    #[test]
+    fn armed_rules_only_reference_app_loader_callback_classes() {
+        let lines =
+            crate::transformer::parse_rules_text(crate::transformer::EMBEDDED_LUNAR_RULES);
+        let (registry, report) = crate::transformer::arm_rules(&lines);
+        assert!(!registry.is_empty(), "the embedded Lunar rules must arm");
+        assert!(report.armed_count() > 0);
+        for rule in &report.armed {
+            let Some(callback) = &rule.callback else {
+                continue;
+            };
+            let class = callback.split('#').next().unwrap_or("");
+            assert!(
+                CALLBACK_CLASS_NAMES.contains(&class),
+                "armed rule {} calls {callback}, but {class} is not defined in the app loader",
+                rule.spec
+            );
+        }
     }
 }

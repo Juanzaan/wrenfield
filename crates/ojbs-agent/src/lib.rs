@@ -55,6 +55,10 @@
 //!                               same descriptor). Capped at 64 rules, 64 MiB in/out and
 //!                               16 transforms per class; a failing rule leaves the class
 //!                               unchanged (see `transformer`).
+//!                               The callback host `ojbs/Hooks` is defined in the loader that
+//!                               loads the patched class (system loader at VMInit, then each
+//!                               class's own loader at ClassPrepare), never in the helper's
+//!                               child loader, which vanilla classes cannot see.
 //!   rules=<file>                rule file armed at load, one rule per line (`patches=` is an
 //!                               alias). Default: the embedded `patches/lunar-v1_8.rules`.
 //!                               `rules=off` disables it (explicit `transform=` entries still
@@ -984,6 +988,9 @@ pub struct OjbsAgent {
     apollo_send_failure_logged: AtomicBool,
     /// Class-byte transform pipeline; armed from `transform=` at load time.
     transformer: OnceLock<transformer::Transformer>,
+    /// Classes actually transformed by the pipeline. `ClassPrepare` for one of these defines
+    /// the callback host (`ojbs/Hooks`) in that class's own loader before it can run.
+    transformed_names: Mutex<HashSet<String>>,
     /// Set after the first `Allocate` failure so a broken allocation logs once.
     transform_set_failed: AtomicBool,
     /// Lazy in-game Java helper state (`ave.h()V` frame hook).
@@ -1016,6 +1023,7 @@ impl Default for OjbsAgent {
             apollo_handshake_sent: AtomicBool::new(false),
             apollo_send_failure_logged: AtomicBool::new(false),
             transformer: OnceLock::new(),
+            transformed_names: Mutex::new(HashSet::new()),
             transform_set_failed: AtomicBool::new(false),
             render: Mutex::new(render::RenderState::default()),
             appearance_display: Arc::new(Mutex::new(AppearanceDisplayState::default())),
@@ -3241,6 +3249,7 @@ impl Agent for OjbsAgent {
         // override, `rules=off` to disable) followed by explicit `transform=` entries.
         // Arming never fails: unparsable or unbindable rules are skipped with a reason, and
         // the class hook keeps the original bytes whenever a rule cannot complete.
+        let mut transform_armed = false;
         if config.rules_enabled || !config.transform.is_empty() {
             let mut lines = Vec::new();
             if config.rules_enabled {
@@ -3271,6 +3280,7 @@ impl Agent for OjbsAgent {
                 eprintln!("[ojbs-agent] {line}");
             }
             if !registry.is_empty() {
+                transform_armed = true;
                 let _ = self.transformer.set(transformer::Transformer::new(registry));
             }
         }
@@ -3309,11 +3319,14 @@ impl Agent for OjbsAgent {
                 eprintln!("[ojbs-agent] vm lifecycle enable failed: {e:?}");
                 missing.push("vm-lifecycle");
             }
-            if config.hooks.any() {
-                if let Err(e) = jvmti.enable_events_global(&[
-                    jvmti::JVMTI_EVENT_CLASS_PREPARE,
-                    jvmti::JVMTI_EVENT_BREAKPOINT,
-                ]) {
+            // ClassPrepare is needed by the runtime hooks and by the transform pipeline
+            // (it is where the callback host is defined in the patched class's own loader).
+            if config.hooks.any() || transform_armed {
+                let mut events = vec![jvmti::JVMTI_EVENT_CLASS_PREPARE];
+                if config.hooks.any() {
+                    events.push(jvmti::JVMTI_EVENT_BREAKPOINT);
+                }
+                if let Err(e) = jvmti.enable_events_global(&events) {
                     eprintln!("[ojbs-agent] hook events enable failed: {e:?} (runtime hooks disabled)");
                     missing.push("hook-events");
                 }
@@ -3336,7 +3349,14 @@ impl Agent for OjbsAgent {
         jni::JNI_OK
     }
 
-    fn vm_init(&self, _context: CallbackContext<'_>, _event: ThreadEvent) {
+    fn vm_init(&self, context: CallbackContext<'_>, _event: ThreadEvent) {
+        // The patch rules call into `ojbs/Hooks`; define it in the application loader now,
+        // before any game class loads, so linking the first patched class can resolve it.
+        if self.transformer.get().is_some() {
+            if let Some(jni) = context.jni() {
+                unsafe { render::ensure_callback_classes_in_system_loader(jni) };
+            }
+        }
         eprintln!(
             "[ojbs-agent] VM initialized (classes seen so far: {})",
             self.counters.seen.load(Ordering::Relaxed)
@@ -3344,10 +3364,6 @@ impl Agent for OjbsAgent {
     }
 
     fn class_prepare(&self, context: CallbackContext<'_>, event: ClassEvent) {
-        let config = self.config();
-        if !config.hooks.any() {
-            return;
-        }
         let Some(jni) = context.jni() else {
             return;
         };
@@ -3357,6 +3373,25 @@ impl Agent for OjbsAgent {
             return;
         };
         let internal = signature.trim_start_matches('L').trim_end_matches(';');
+        // Helper classes are defined by us, never patched: skipping them also keeps the
+        // DefineClass below from re-entering this callback for `ojbs/Hooks`.
+        if internal.starts_with("ojbs/") {
+            return;
+        }
+        // A transformed class calls into `ojbs/Hooks`; define the callback host in this
+        // class's own loader before the class is initialized (ClassPrepare runs first).
+        if self
+            .transformed_names
+            .lock()
+            .map(|names| names.contains(internal))
+            .unwrap_or(false)
+        {
+            unsafe { render::ensure_callback_classes(jni, class) };
+        }
+        let config = self.config();
+        if !config.hooks.any() {
+            return;
+        }
         if let Ok(mut state) = self.hooks.lock() {
             state.classes_prepared += 1;
         }
@@ -3491,6 +3526,11 @@ impl Agent for OjbsAgent {
                 match event.set_transformed_class(&context, &bytes) {
                     Ok(()) => {
                         self.counters.transformed.fetch_add(1, Ordering::Relaxed);
+                        // ClassPrepare for this class (before it is initialized) defines the
+                        // callback host in the same loader.
+                        if let Ok(mut names) = self.transformed_names.lock() {
+                            names.insert(name.to_string());
+                        }
                     }
                     Err(e) => {
                         if !self.transform_set_failed.swap(true, Ordering::Relaxed) {
