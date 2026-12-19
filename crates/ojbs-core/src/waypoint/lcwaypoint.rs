@@ -202,6 +202,12 @@ impl LunarWaypointStore {
                     let mut wp = wp.clone();
                     // Disk data is local data, whatever the file says.
                     wp.handled_by_server = false;
+                    // The map key is the waypoint name (the store's own invariant); a
+                    // waypoint that omits the embedded name must not be renamed to the
+                    // default when the key already names it.
+                    if wp.name.is_empty() {
+                        wp.name = name.clone();
+                    }
                     if wp.server.is_empty() {
                         wp.server = server.clone();
                     }
@@ -329,6 +335,18 @@ mod tests {
         let mut store = LunarWaypointStore::default();
         store.import_lcwaypoint(&file);
         assert!(store.get("mp:a.b", "world", "Home").unwrap().group_id.is_none());
+    }
+
+    #[test]
+    fn import_keeps_the_map_key_when_the_waypoint_omits_its_name() {
+        let text = r#"{"waypoints":{"mp:a.b":{"world":{"Home":{
+            "location":{"x":1,"y":2,"z":3}}}}}}"#;
+        let file = LcWaypointFile::from_json_str(text).unwrap();
+        let mut store = LunarWaypointStore::default();
+        let summary = store.import_lcwaypoint(&file);
+        assert_eq!(summary.imported, 1);
+        assert_eq!(summary.renamed, 0, "the map key already names the waypoint");
+        assert!(store.get("mp:a.b", "world", "Home").is_some());
     }
 
     #[test]

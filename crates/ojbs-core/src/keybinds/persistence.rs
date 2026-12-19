@@ -65,10 +65,22 @@ impl KeybindsDocument {
 
     /// Reads a file. A missing file is an error; use [`KeybindsDocument::load_or_default`]
     /// when absence means "no overrides".
+    ///
+    /// Unlike [`KeybindsDocument::from_json`], a file whose root is not a JSON object is an
+    /// error: silently treating a corrupt controls file as "no overrides" would drop every
+    /// user bind on the next save.
     pub fn load(path: &Path) -> io::Result<Self> {
         let text = fs::read_to_string(path)?;
-        KeybindsDocument::from_str(&text)
-            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+        let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+        let value: Value = serde_json::from_str(text)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+        match value {
+            Value::Object(_) => Ok(KeybindsDocument::from_json(&value)),
+            _ => Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "keybinds document root must be a JSON object",
+            )),
+        }
     }
 
     pub fn load_or_default(path: &Path) -> io::Result<Self> {
@@ -348,6 +360,23 @@ mod tests {
         let path = dir.join("nope.json");
         assert_eq!(KeybindsDocument::load(&path).unwrap_err().kind(), io::ErrorKind::NotFound);
         assert_eq!(KeybindsDocument::load_or_default(&path).unwrap(), KeybindsDocument::default());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn load_rejects_a_non_object_document() {
+        let dir = temp_dir("non-object");
+        let path = dir.join("keybinds.json");
+        fs::write(&path, "[1,2]").unwrap();
+        assert_eq!(
+            KeybindsDocument::load(&path).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        // The tolerant text entry point keeps accepting it.
+        assert_eq!(
+            KeybindsDocument::from_str("[1,2]").unwrap(),
+            KeybindsDocument::default()
+        );
         fs::remove_dir_all(&dir).unwrap();
     }
 

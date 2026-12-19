@@ -311,7 +311,9 @@ impl Duration {
     }
 
     pub fn as_millis(&self) -> i64 {
-        self.seconds.saturating_mul(1000) + (self.nanos / 1_000_000) as i64
+        self.seconds
+            .saturating_mul(1000)
+            .saturating_add((self.nanos / 1_000_000) as i64)
     }
 }
 
@@ -1395,6 +1397,24 @@ mod tests {
         assert_eq!(decode_timestamp(&bytes).unwrap(), sample);
         assert_eq!(encode_timestamp(&decode_timestamp(&bytes).unwrap()), bytes);
         assert_eq!(encode_timestamp(&Timestamp::from_seconds(5)), vec![0x08, 0x05]);
+    }
+
+    #[test]
+    fn duration_as_millis_saturates_on_extreme_values() {
+        // A hostile Apollo duration is any int64 seconds plus any int32 nanos; the
+        // conversion must saturate, not overflow (a debug build panics on overflow).
+        let max = Duration {
+            seconds: i64::MAX,
+            nanos: 999_999_999,
+        };
+        assert_eq!(max.as_millis(), i64::MAX);
+        let min = Duration {
+            seconds: i64::MIN,
+            nanos: -999_999_999,
+        };
+        assert_eq!(min.as_millis(), i64::MIN);
+        assert_eq!(Duration::from_nanos(3, 500_000_000).as_millis(), 3_500);
+        assert_eq!(Duration::from_millis(-1_500).as_millis(), -1_500);
     }
 
     #[test]

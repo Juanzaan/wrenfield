@@ -190,7 +190,12 @@ fn value_from_json(
             })
         }
         OptionType::TriState => tri_state_value(json).map(OptionValue::TriState),
-        OptionType::Text => Ok(OptionValue::Text(text_value(json)?)),
+        // A text option stores any text: a bare `true` / `false` is a JSON bool, but
+        // Lunar's string codec reads it back as the text it was written as.
+        OptionType::Text => Ok(OptionValue::Text(match json {
+            Value::Bool(flag) => flag.to_string(),
+            other => text_value(other)?,
+        })),
         OptionType::Sound => SoundValue::from_json(json)
             .map(OptionValue::Sound)
             .ok_or_else(|| OptionError::malformed(format!("not a sound: {json}"))),
@@ -503,6 +508,19 @@ mod tests {
         let float = ConstOptionSpec::new("value", FactoryMethod::Method2);
         assert_eq!(option_from_spec(&float, "\"1,4\"").unwrap(), OptionValue::Float(1.4));
         assert_eq!(option_from_spec(&float, "\"3.0F\"").unwrap(), OptionValue::Float(3.0));
+    }
+
+    #[test]
+    fn text_options_accept_json_scalar_tokens() {
+        let text = ConstOptionSpec::new("text", FactoryMethod::Method12);
+        assert_eq!(
+            option_from_spec(&text, "true").unwrap(),
+            OptionValue::Text("true".into())
+        );
+        assert_eq!(
+            option_from_spec(&text, "false").unwrap(),
+            OptionValue::Text("false".into())
+        );
     }
 
     #[test]

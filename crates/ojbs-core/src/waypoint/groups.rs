@@ -121,7 +121,7 @@ impl LunarWaypointStore {
                     .map(|wp| wp.group_index)
                     .max()
                     .unwrap_or(-1)
-                    + 1
+                    .saturating_add(1)
             }
             None => -1,
         };
@@ -301,6 +301,30 @@ mod tests {
         assert!(store.assign_group("mp:a.b", "world", "B", None));
         assert_eq!(store.group_members(&group_id).len(), 1);
         assert!(!store.assign_group("mp:a.b", "world", "missing", Some(&group_id)));
+    }
+
+    #[test]
+    fn assign_group_saturates_at_the_index_cap() {
+        // `groupIndex` comes straight from disk, so a hostile file can carry i32::MAX;
+        // `max + 1` must saturate instead of overflowing (a debug build panics).
+        let mut store = LunarWaypointStore::default();
+        let group_id = store.create_group("Base", "mp:a.b");
+        for name in ["A", "B"] {
+            store.insert(
+                "mp:a.b",
+                "world",
+                Waypoint::local(name, Location::new(0.0, 0.0, 0.0), 0, "mp:a.b"),
+            );
+        }
+        let first = store.get_mut("mp:a.b", "world", "A").unwrap();
+        first.group_id = Some(group_id.clone());
+        first.group_index = i32::MAX;
+
+        assert!(store.assign_group("mp:a.b", "world", "B", Some(&group_id)));
+        assert_eq!(
+            store.get("mp:a.b", "world", "B").unwrap().group_index,
+            i32::MAX
+        );
     }
 
     #[test]

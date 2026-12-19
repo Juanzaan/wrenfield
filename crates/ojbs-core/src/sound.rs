@@ -565,7 +565,9 @@ impl SoundCatalog {
 fn is_plain_file_name(name: &str) -> bool {
     !name.is_empty()
         && name.chars().count() <= MAX_SOUND_ID_CHARS
-        && !name.contains(['/', '\\'])
+        // A colon is a drive/stream separator: `Path::join("C:x.wav")` replaces the
+        // base directory on Windows, so it can never be part of a plain file name.
+        && !name.contains(['/', '\\', ':'])
         && name != "."
         && name != ".."
         && !name.starts_with("..")
@@ -1724,6 +1726,16 @@ mod tests {
         assert!(SoundCatalog::validate_kill_sound_file("ding.ogg", 1024).is_err());
         assert_eq!(SoundCatalog::lunar_assets().len(), 14);
         assert!(SoundCatalog::lunar_assets().iter().any(|asset| asset.path.ends_with("heartbeat.ogg")));
+    }
+
+    #[test]
+    fn sound_file_names_reject_windows_path_prefixes() {
+        // `Path::join("C:ding.wav")` replaces the base directory on Windows, so a
+        // drive-relative name must never pass the "plain file name" rule.
+        assert!(!SoundCatalog::is_sound_file_name("C:ding.wav"));
+        assert!(!SoundCatalog::is_kill_sound_file_name("C:kill.wav"));
+        assert!(SoundCatalog::validate_sound_file("C:ding.wav", 1024).is_err());
+        assert!(!SoundCatalog::is_sound_file_name("ding.wav:stream"));
     }
 
     #[test]

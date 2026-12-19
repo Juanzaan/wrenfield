@@ -161,9 +161,13 @@ impl ColorValue {
                         },
                     },
                 };
-                let chroma_source = nested
-                    .and_then(|nested| nested.get("chroma"))
-                    .or_else(|| entries.get("chroma"));
+                // When `chroma` is the legacy nested object, read the flag from inside it;
+                // falling back to the object itself would always fail to parse as a bool
+                // and drop the whole colour (e.g. `{"chroma": {"chromaSpeed": 60}}`).
+                let chroma_source = match nested {
+                    Some(nested) => nested.get("chroma"),
+                    None => entries.get("chroma"),
+                };
                 let chroma = match chroma_source {
                     Some(value) => bool_field(value)?,
                     None => defaults.chroma,
@@ -417,6 +421,20 @@ mod tests {
         .unwrap();
         assert_eq!(color.argb, 255);
         assert!(color.chroma);
+        assert_eq!(color.chroma_speed, 60);
+        assert_eq!(color.chroma_type, ChromaType::Shift);
+    }
+
+    #[test]
+    fn legacy_nested_chroma_keeps_the_colour_when_the_inner_flag_is_absent() {
+        let defaults = ColorValue::from_argb(0xFF00_0000);
+        let color = ColorValue::from_json(
+            &json!({"value": 255, "chroma": {"chromaSpeed": 60, "chromaType": "shift"}}),
+            defaults,
+        )
+        .expect("a nested chroma object without the inner flag still parses");
+        assert_eq!(color.argb, 255);
+        assert!(!color.chroma, "missing inner flag keeps the default");
         assert_eq!(color.chroma_speed, 60);
         assert_eq!(color.chroma_type, ChromaType::Shift);
     }
