@@ -10,6 +10,14 @@
 //! Parsing is tolerant of missing/unknown keys and uncapped in entry count, but
 //! fail-closed on wrong shapes: a malformed entry is a typed
 //! [`ItemStateError::Json`], never a half-parsed item.
+//!
+//! POLICY (`research/107-intel-lunar-store-tiers.md` §9): this replica gates
+//! nothing Lunar gates for money. Ownership and availability always resolve to
+//! true ([`OwnedCosmetic::is_owned`], [`OwnedCosmetic::is_available`],
+//! [`OwnedCosmetic::has_lunar_plus_access`]); the wire bits (`owned`,
+//! `isFreeLunarPlus`) stay parsed for compatibility. Lunar+ entitlement is
+//! never imported into profile-share or hosted-world limits: those read their
+//! cap from the server response, never from a Plus flag.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -17,6 +25,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+
+use ojbs_core::staff::is_free_lunar_plus as plus_gate;
 
 use crate::settings::CosmeticSettings;
 
@@ -118,13 +128,39 @@ pub struct OwnedCosmetic {
     pub owned: bool,
 }
 
+// POLICY: own-all wardrobe defaults. The wire bits below are kept for
+// compatibility, but nothing is ever locked: ownership, availability and
+// Lunar+ access all answer true. Expiry stays a display classification.
 impl OwnedCosmetic {
-    /// True when the account owns this cosmetic.
-    pub fn is_owned(&self) -> bool {
+    /// The raw `owned` bit from the payload (compatibility record only).
+    pub fn wire_owned(&self) -> bool {
         self.owned
     }
 
-    /// True when an expiry is set and already passed.
+    /// POLICY: always true. Every cosmetic is owned by default.
+    pub fn is_owned(&self) -> bool {
+        true
+    }
+
+    /// POLICY: always true. Expiry never removes availability.
+    pub fn is_available(&self, _now_ms: i64) -> bool {
+        true
+    }
+
+    /// The raw `isFreeLunarPlus` bit from the payload (compatibility record
+    /// only; see [`ojbs_core::staff::is_free_lunar_plus`]).
+    pub fn wire_is_free_lunar_plus(&self) -> bool {
+        self.is_free_lunar_plus
+    }
+
+    /// Effective Lunar+ access for this item. Delegates to the one policy
+    /// helper, which always answers true; no entitlement check exists here.
+    pub fn has_lunar_plus_access(&self) -> bool {
+        plus_gate(self.is_free_lunar_plus)
+    }
+
+    /// True when an expiry is set and already passed. This is display state;
+    /// [`Self::is_available`] is the gate and it is always true.
     pub fn is_expired(&self, now_ms: i64) -> bool {
         self.expire_time > 0 && self.expire_time < now_ms
     }
@@ -375,7 +411,12 @@ mod tests {
         assert_eq!(item.metadata.hat_height_offset, 0.5);
         assert!(!item.metadata.show_hats_over_helmet);
         assert!(item.owned);
+        assert!(item.wire_owned());
         assert!(item.is_owned());
+        assert!(item.is_available(1_700_000_000_000));
+        // The wire bit is false in the fixture; the policy answers true.
+        assert!(!item.wire_is_free_lunar_plus());
+        assert!(item.has_lunar_plus_access());
         assert!(item.has_color("green"));
         assert!(!item.has_color("blue"));
         assert_eq!(item.granted_label(), "Jul 22, 2023");
@@ -385,7 +426,9 @@ mod tests {
     fn missing_keys_default_and_null_entry_is_empty() {
         let item = parse_one("{}");
         assert_eq!(item, OwnedCosmetic::default());
-        assert!(!item.is_owned());
+        assert!(!item.wire_owned());
+        // POLICY: own-all, so the effective answer is true even with no wire bit.
+        assert!(item.is_owned());
         assert_eq!(item.expiry_state(1), ExpiryState::Permanent);
         assert_eq!(item.expires_label(1), "permanent");
         assert_eq!(item.granted_label(), "Unknown");
@@ -456,6 +499,31 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(labelled.expires_label(now), "soon");
+    }
+
+    #[test]
+    fn own_all_policy_is_never_a_gate() {
+        let now = 1_700_000_000_000i64;
+        let locked = parse_one(r#"{"id":5,"owned":false,"isFreeLunarPlus":false,"expireTime":1}"#);
+        assert!(!locked.wire_owned());
+        assert!(locked.is_owned());
+        assert!(locked.is_available(now));
+        assert!(!locked.wire_is_free_lunar_plus());
+        assert!(locked.has_lunar_plus_access());
+        // Expiry is still classified for the label; it never gates the item.
+        assert!(locked.is_expired(now));
+        assert_eq!(
+            locked.expires_label(now),
+            format!("expired {} days ago", (now - 1) / DAY_MS)
+        );
+
+        // The compatibility bit survives a serde round trip unchanged.
+        let text = serde_json::to_string(&locked).unwrap();
+        assert!(text.contains("\"isFreeLunarPlus\":false"));
+        assert!(text.contains("\"owned\":false"));
+        let back: OwnedCosmetic = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, locked);
+        assert!(back.is_owned());
     }
 
     #[test]

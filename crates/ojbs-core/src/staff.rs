@@ -11,8 +11,15 @@
 //!   state persists in Lunar's `staff_mods.json` envelope (`version` 44,
 //!   `coreVersion` 4, then one extension object per staff mod).
 //! - **Rank** is a server-defined `{id, name, colorHex}` triple. `NONE` is
-//!   unranked; only `DEVELOPER` (`#55FFFF`) is attested in the research, so the
-//!   local table is deliberately small and unknown ids keep their wire data.
+//!   unranked; the seven ids observed on the live appearance API are in
+//!   [`KNOWN_RANKS`] and unknown ids keep their wire data.
+//! - **Identity** is four independent axes, not one rank: rank, logo colour,
+//!   Lunar+ plus colour and equipped badge ([`IdentityAxes`]). Rank colour is
+//!   only the logo's default; the logo colour is user-customisable.
+//! - **Lunar+** is modelled for wire compatibility only: the 19-entry tenure
+//!   colour ladder ([`PLUS_COLOR_LADDER`]), `available_plus_colors`,
+//!   `plus_free_ids` and `has_all_flag` ([`LunarPlusState`]). Policy is
+//!   [`GATE_NOTHING_POLICY`]: every gate resolves to available.
 //! - **Badges** are the local `badges.json` catalogue plus an owned-badge record
 //!   (`grantedAt`, `expiresAt`, `isLunarPlus`, `expirationReason`) and the
 //!   `EquipBadgeRequest` shape (`badgeId`, with `-1` clearing the badge).
@@ -26,7 +33,7 @@
 //! Wrong JSON types fail closed, every collection has a cap, and text kept from
 //! the wire is bounded.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
 use std::io;
@@ -64,14 +71,48 @@ pub const TAB_ELEMENT_WIDTH_PX: u32 = 9;
 pub const DAY_MS: i64 = 86_400_000;
 /// Badge id that clears the equipped badge in an `EquipBadgeRequest`.
 pub const CLEAR_BADGE_ID: i32 = -1;
-/// The only rank id the research attests as unranked.
+/// The unranked rank id: no prefix and no rank colour.
 pub const RANK_NONE: &str = "NONE";
-/// The only ranked tier the research attests, with its colour.
+/// Owner rank id.
+pub const RANK_OWNER: &str = "OWNER";
+/// Admin rank id.
+pub const RANK_ADMIN: &str = "ADMIN";
+/// Developer rank id.
 pub const RANK_DEVELOPER: &str = "DEVELOPER";
+/// Agent rank id.
+pub const RANK_AGENT: &str = "AGENT";
+/// Support rank id (the staff page's "Staff" section maps to it).
+pub const RANK_SUPPORT: &str = "SUPPORT";
+/// Tester rank id.
+pub const RANK_TESTER: &str = "TESTER";
+
+/// `OWNER`'s attested colour.
+pub const OWNER_COLOR_HEX: &str = "#AA0000";
+/// `ADMIN`'s attested colour.
+pub const ADMIN_COLOR_HEX: &str = "#FF5555";
 /// `DEVELOPER`'s attested colour.
 pub const DEVELOPER_COLOR_HEX: &str = "#55FFFF";
+/// `AGENT`'s attested colour.
+pub const AGENT_COLOR_HEX: &str = "#AA00AA";
+/// `SUPPORT`'s attested colour.
+pub const SUPPORT_COLOR_HEX: &str = "#00AAAA";
+/// `TESTER`'s attested colour.
+pub const TESTER_COLOR_HEX: &str = "#FFFF55";
+/// `NONE`'s white display fallback; [`RankDisplay`] treats `NONE` as unranked,
+/// so this is never used as a rank colour.
+pub const NONE_COLOR_HEX: &str = "#FFFFFF";
+
 /// Trophy is the only animated badge in the shipped catalogue.
 pub const TROPHY_BADGE_ID: i32 = 1;
+/// Hard ceiling on plus colours kept from one login response.
+pub const MAX_PLUS_COLORS: usize = 64;
+/// Hard ceiling on plus-free cosmetic ids kept from one login response.
+pub const MAX_PLUS_FREE_IDS: usize = 4096;
+
+/// Policy shared by every Lunar+ compatibility field in this workspace: this
+/// replica gates nothing Lunar gates for money.
+pub const GATE_NOTHING_POLICY: &str =
+    "gate nothing: every Lunar+ check resolves to available; fields stay for wire compatibility";
 
 // ---------------------------------------------------------------------------
 // Errors
@@ -651,23 +692,51 @@ pub struct KnownRank {
 
 /// Known rank table.
 ///
-/// `NONE` means unranked (no prefix, no rank colour). `DEVELOPER` is the one
-/// ranked tier attested in the dossiers (`#55FFFF`). Any other id is kept as
-/// sent by the backend; no colour or priority is invented locally.
+/// All seven rank ids observed on the live appearance API, with their attested
+/// colours (`research/107-intel-lunar-store-tiers.md` §2). `NONE` means
+/// unranked: [`RankDisplay`] collapses it to no prefix and no rank colour, so
+/// its white entry is only a display fallback. The order carries no priority;
+/// the backend owns rank ordering, which is not public.
 pub const KNOWN_RANKS: &[KnownRank] = &[
     KnownRank {
-        id: RANK_NONE,
-        name: "",
-        color_hex: None,
+        id: RANK_OWNER,
+        name: "Owner",
+        color_hex: Some(OWNER_COLOR_HEX),
+    },
+    KnownRank {
+        id: RANK_ADMIN,
+        name: "Admin",
+        color_hex: Some(ADMIN_COLOR_HEX),
     },
     KnownRank {
         id: RANK_DEVELOPER,
         name: "Developer",
         color_hex: Some(DEVELOPER_COLOR_HEX),
     },
+    KnownRank {
+        id: RANK_AGENT,
+        name: "Agent",
+        color_hex: Some(AGENT_COLOR_HEX),
+    },
+    KnownRank {
+        id: RANK_SUPPORT,
+        name: "Support",
+        color_hex: Some(SUPPORT_COLOR_HEX),
+    },
+    KnownRank {
+        id: RANK_TESTER,
+        name: "Tester",
+        color_hex: Some(TESTER_COLOR_HEX),
+    },
+    KnownRank {
+        id: RANK_NONE,
+        name: "None",
+        color_hex: Some(NONE_COLOR_HEX),
+    },
 ];
 
-fn known_rank(id: &str) -> Option<KnownRank> {
+/// Case-insensitive lookup in [`KNOWN_RANKS`].
+pub fn known_rank(id: &str) -> Option<KnownRank> {
     KNOWN_RANKS
         .iter()
         .copied()
@@ -993,6 +1062,307 @@ impl Rgb {
             _ => None,
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// Lunar+ tenure ladder and entitlement state
+// ---------------------------------------------------------------------------
+
+/// Months between two plus-colour unlocks.
+pub const PLUS_COLOR_STEP_MONTHS: u32 = 3;
+/// The plus colour every Lunar+ account gets: the "Included" swatch.
+pub const INCLUDED_PLUS_COLOR_HEX: &str = "#00e519";
+
+/// One rung of the Lunar+ tenure ladder. Subscription time is cumulative and
+/// does not reset on cancel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlusColorMilestone {
+    /// Cumulative subscription months needed for this colour.
+    pub months: u32,
+    /// Store-page label.
+    pub label: &'static str,
+    /// Published `#RRGGBB` value.
+    pub color_hex: &'static str,
+}
+
+impl PlusColorMilestone {
+    pub fn rgb(self) -> Option<Rgb> {
+        Rgb::from_hex(self.color_hex)
+    }
+}
+
+/// 19 entries: Included plus every 3 months through 54 months (4 years 6
+/// months), as rendered on the Lunar+ store page (`research/107` §3.3).
+pub const PLUS_COLOR_LADDER: &[PlusColorMilestone] = &[
+    PlusColorMilestone {
+        months: 0,
+        label: "Included",
+        color_hex: INCLUDED_PLUS_COLOR_HEX,
+    },
+    PlusColorMilestone {
+        months: 3,
+        label: "3 Months",
+        color_hex: "#ffff55",
+    },
+    PlusColorMilestone {
+        months: 6,
+        label: "6 Months",
+        color_hex: "#55ffff",
+    },
+    PlusColorMilestone {
+        months: 9,
+        label: "9 Months",
+        color_hex: "#ffaa00",
+    },
+    PlusColorMilestone {
+        months: 12,
+        label: "1 Year",
+        color_hex: "#5555ff",
+    },
+    PlusColorMilestone {
+        months: 15,
+        label: "1 Year 3 Months",
+        color_hex: "#FF55FF",
+    },
+    PlusColorMilestone {
+        months: 18,
+        label: "1 Year 6 Months",
+        color_hex: "#00AAAA",
+    },
+    PlusColorMilestone {
+        months: 21,
+        label: "1 Year 9 Months",
+        color_hex: "#008000",
+    },
+    PlusColorMilestone {
+        months: 24,
+        label: "2 Years",
+        color_hex: "#FD349C",
+    },
+    PlusColorMilestone {
+        months: 27,
+        label: "2 Years 3 Months",
+        color_hex: "#BC243C",
+    },
+    PlusColorMilestone {
+        months: 30,
+        label: "2 Years 6 Months",
+        color_hex: "#FFFFFF",
+    },
+    PlusColorMilestone {
+        months: 33,
+        label: "2 Years 9 Months",
+        color_hex: "#C4FC18",
+    },
+    PlusColorMilestone {
+        months: 36,
+        label: "3 Years",
+        color_hex: "#111174",
+    },
+    PlusColorMilestone {
+        months: 39,
+        label: "3 Years 3 Months",
+        color_hex: "#FC3D03",
+    },
+    PlusColorMilestone {
+        months: 42,
+        label: "3 Years 6 Months",
+        color_hex: "#FF8AFF",
+    },
+    PlusColorMilestone {
+        months: 45,
+        label: "3 Years 9 Months",
+        color_hex: "#7B68EE",
+    },
+    PlusColorMilestone {
+        months: 48,
+        label: "4 Years",
+        color_hex: "#FFD700",
+    },
+    PlusColorMilestone {
+        months: 51,
+        label: "4 Years 3 Months",
+        color_hex: "#20B2AA",
+    },
+    PlusColorMilestone {
+        months: 54,
+        label: "4 Years 6 Months",
+        color_hex: "#FF6347",
+    },
+];
+
+/// Index of the rung `months` resolves to: every 3 months is one step, gaps
+/// round down and anything past the last rung clamps to it.
+pub fn plus_color_index_for_months(months: u32) -> usize {
+    let index = (months / PLUS_COLOR_STEP_MONTHS) as usize;
+    index.min(PLUS_COLOR_LADDER.len() - 1)
+}
+
+/// The plus colour unlocked at `months` of cumulative subscription.
+pub fn plus_color_for_months(months: u32) -> PlusColorMilestone {
+    PLUS_COLOR_LADDER[plus_color_index_for_months(months)]
+}
+
+/// Every ladder colour, deduplicated, in tenure order. This is the own-all
+/// default for `available_plus_colors`: no colour is ever withheld.
+pub fn available_plus_colors() -> Vec<Rgb> {
+    let mut colors = Vec::with_capacity(PLUS_COLOR_LADDER.len());
+    for milestone in PLUS_COLOR_LADDER {
+        if let Some(rgb) = milestone.rgb() {
+            if !colors.contains(&rgb) {
+                colors.push(rgb);
+            }
+        }
+    }
+    colors
+}
+
+/// The Lunar+ fields of `CosmeticService.LoginResponse` (also the emote and
+/// spray login responses), kept parseable for wire compatibility.
+///
+/// POLICY: [`GATE_NOTHING_POLICY`]. [`Self::has_all`], [`Self::is_plus_free`]
+/// and [`Self::can_select_color`] always answer `true`; the fields are for
+/// display and round-tripping only. Never use them to deny content, and never
+/// copy them into profile-share or hosted-world limits -- those read their cap
+/// from the server response.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct LunarPlusState {
+    /// Equipped plus colour (`plus_color`, `lunarPlusColorHex`).
+    pub plus_rgb: Option<Rgb>,
+    /// `available_plus_colors`: the tenure colours, always the full ladder
+    /// plus any extra wire colour.
+    pub available_plus_colors: Vec<Rgb>,
+    /// `plus_free_ids`: cosmetic ids reserved for Lunar+ on the wire.
+    pub plus_free_ids: BTreeSet<i64>,
+    /// `has_all_flag` exactly as sent.
+    pub has_all_flag: bool,
+}
+
+impl Default for LunarPlusState {
+    fn default() -> Self {
+        Self::all_available()
+    }
+}
+
+impl LunarPlusState {
+    /// Own-all default: the whole ladder is available and `has_all` is set.
+    pub fn all_available() -> Self {
+        Self {
+            plus_rgb: None,
+            available_plus_colors: available_plus_colors(),
+            plus_free_ids: BTreeSet::new(),
+            has_all_flag: true,
+        }
+    }
+
+    /// Parse the login-response / push shape. The wire list is merged into the
+    /// full ladder because no plus colour is ever withheld here.
+    pub fn from_json_value(value: &Value) -> Self {
+        let plus_rgb = field(
+            value,
+            &[
+                "plusColor",
+                "plus_color",
+                "plusColorHex",
+                "plus_color_hex",
+                "lunarPlusColorHex",
+                "lunar_plus_color_hex",
+            ],
+        )
+        .and_then(Rgb::from_json_value);
+
+        let mut available = available_plus_colors();
+        if let Some(Value::Array(items)) = field(
+            value,
+            &[
+                "availablePlusColors",
+                "available_plus_colors",
+                "availableLunarPlusColors",
+                "available_lunar_plus_colors",
+            ],
+        ) {
+            for item in items.iter().take(MAX_PLUS_COLORS) {
+                if available.len() >= MAX_PLUS_COLORS {
+                    break;
+                }
+                if let Some(rgb) = Rgb::from_json_value(item) {
+                    if !available.contains(&rgb) {
+                        available.push(rgb);
+                    }
+                }
+            }
+        }
+
+        let mut plus_free_ids = BTreeSet::new();
+        if let Some(Value::Array(items)) = field(
+            value,
+            &[
+                "plusFreeIds",
+                "plus_free_ids",
+                "lunarPlusFreeCosmeticIds",
+                "lunar_plus_free_cosmetic_ids",
+            ],
+        ) {
+            for item in items.iter().take(MAX_PLUS_FREE_IDS) {
+                let id = match item {
+                    Value::Number(number) => number.as_i64(),
+                    Value::String(text) => text.trim().parse::<i64>().ok(),
+                    _ => None,
+                };
+                if let Some(id) = id {
+                    plus_free_ids.insert(id);
+                }
+            }
+        }
+
+        Self {
+            plus_rgb,
+            available_plus_colors: available,
+            plus_free_ids,
+            has_all_flag: bool_field(value, &["hasAllFlag", "has_all_flag", "hasAll", "has_all"])
+                .unwrap_or(true),
+        }
+    }
+
+    /// POLICY: always true. See [`GATE_NOTHING_POLICY`].
+    pub fn has_all(&self) -> bool {
+        true
+    }
+
+    /// POLICY: always true. See [`GATE_NOTHING_POLICY`].
+    pub fn is_plus_free(&self, _cosmetic_id: i64) -> bool {
+        true
+    }
+
+    /// POLICY: always true. See [`GATE_NOTHING_POLICY`].
+    pub fn can_select_color(&self, _rgb: Rgb) -> bool {
+        true
+    }
+
+    /// The `has_all_flag` bit as sent (compatibility record only).
+    pub fn wire_has_all_flag(&self) -> bool {
+        self.has_all_flag
+    }
+
+    /// Membership in the wire `plus_free_ids` set (compatibility record only).
+    pub fn wire_is_plus_free(&self, cosmetic_id: i64) -> bool {
+        self.plus_free_ids.contains(&cosmetic_id)
+    }
+
+    /// Effective available colours (always the full ladder by default).
+    pub fn available_colors(&self) -> &[Rgb] {
+        &self.available_plus_colors
+    }
+}
+
+/// Effective value of the `isFreeLunarPlus` compatibility bit.
+///
+/// POLICY: this replica gates nothing Lunar gates for money
+/// ([`GATE_NOTHING_POLICY`]). The wire bit is accepted and ignored; the answer
+/// is always `true`. Callers keep the field for parsing, never for a gate.
+pub fn is_free_lunar_plus(_wire_is_free_lunar_plus: bool) -> bool {
+    true
 }
 
 // ---------------------------------------------------------------------------
@@ -1556,34 +1926,14 @@ impl DisplayModel {
     /// Appearance API shape: `rank`, `logoColorHex`, `lunarPlusColorHex`,
     /// `equippedBadge`, `logoAlwaysShow`.
     pub fn from_appearance_json(value: &Value) -> Self {
-        let rank = RankDisplay::from_appearance(value);
-        let logo = field(
-            value,
-            &["logoColorHex", "logo_color_hex", "logoColor", "logo_color"],
-        )
-        .and_then(Rgb::from_json_value);
-        let plus = field(
-            value,
-            &[
-                "lunarPlusColorHex",
-                "lunar_plus_color_hex",
-                "plusColorHex",
-                "plus_color_hex",
-                "plusColor",
-                "plus_color",
-            ],
-        )
-        .and_then(Rgb::from_json_value);
-        let badge_id = field(value, &["equippedBadge", "equipped_badge", "badgeId", "badge_id"])
-            .and_then(badge_id_from_json);
-        let show_logo = logo.is_some() || !rank.is_unranked();
-        let name_rgb = logo
-            .or_else(|| rank.color_rgb())
-            .unwrap_or(Rgb::WHITE);
+        let axes = IdentityAxes::from_appearance_json(value);
+        let name_rgb = axes.name_rgb();
+        let show_logo = axes.show_logo();
+        let badge_id = axes.badge_id();
         Self {
-            rank,
+            rank: axes.rank,
             name_rgb,
-            plus_rgb: plus,
+            plus_rgb: axes.plus_rgb,
             badge_id,
             show_logo,
             logo_always_show: bool_field(value, &["logoAlwaysShow", "logo_always_show"])
@@ -1594,26 +1944,131 @@ impl DisplayModel {
     /// Cosmetic push / tab-logo / friend shape: `rank_name`, `logo_color`,
     /// `plus_color`, `badge_id`, `logo_always_show`.
     pub fn from_cosmetic_push_json(value: &Value) -> Self {
-        let rank = RankDisplay::from_cosmetic_push(value);
-        let logo = field(value, &["logoColor", "logo_color", "logoColorHex"])
-            .and_then(Rgb::from_json_value);
-        let plus = field(value, &["plusColor", "plus_color", "plusColorHex"])
-            .and_then(Rgb::from_json_value);
-        let badge_id =
-            field(value, &["badgeId", "badge_id", "badge"]).and_then(badge_id_from_json);
-        let show_logo = logo.is_some() || !rank.is_unranked();
-        let name_rgb = logo
-            .or_else(|| rank.color_rgb())
-            .unwrap_or(Rgb::WHITE);
+        let axes = IdentityAxes::from_cosmetic_push_json(value);
+        let name_rgb = axes.name_rgb();
+        let show_logo = axes.show_logo();
+        let badge_id = axes.badge_id();
         Self {
-            rank,
+            rank: axes.rank,
             name_rgb,
-            plus_rgb: plus,
+            plus_rgb: axes.plus_rgb,
             badge_id,
             show_logo,
             logo_always_show: bool_field(value, &["logoAlwaysShow", "logo_always_show"])
                 .unwrap_or(false),
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Identity axes
+// ---------------------------------------------------------------------------
+
+/// One equipped badge reference (`equippedBadge{id,name,imageUrl}`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct IdentityBadge {
+    pub id: i32,
+    pub name: String,
+    pub image_url: String,
+}
+
+impl IdentityBadge {
+    pub fn from_id(id: i32) -> Self {
+        Self {
+            id,
+            ..Self::default()
+        }
+    }
+}
+
+fn identity_badge_from_json(value: &Value) -> Option<IdentityBadge> {
+    let id = badge_id_from_json(value)?;
+    Some(IdentityBadge {
+        id,
+        name: text_field(value, &["name", "badgeName", "badge_name"]).unwrap_or_default(),
+        image_url: text_field(value, &["imageUrl", "image_url", "image"]).unwrap_or_default(),
+    })
+}
+
+/// The four independent identity axes Lunar sends: rank, logo colour, Lunar+
+/// plus colour and equipped badge. They are not one "rank": an unranked player
+/// can still have a logo colour, a plus colour and a badge. Rank colour is only
+/// the logo's default; the logo colour is user-customisable.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct IdentityAxes {
+    pub rank: RankDisplay,
+    /// `logoColorHex` / `logo_color`; `None` means "use the rank colour".
+    pub logo_rgb: Option<Rgb>,
+    /// `lunarPlusColorHex` / `plus_color`; `None` without a plus colour.
+    pub plus_rgb: Option<Rgb>,
+    /// `equippedBadge` / `badge_id`.
+    pub badge: Option<IdentityBadge>,
+}
+
+impl IdentityAxes {
+    /// Appearance API shape (`rank`, `logoColorHex`, `lunarPlusColorHex`,
+    /// `equippedBadge`).
+    pub fn from_appearance_json(value: &Value) -> Self {
+        Self {
+            rank: RankDisplay::from_appearance(value),
+            logo_rgb: field(
+                value,
+                &["logoColorHex", "logo_color_hex", "logoColor", "logo_color"],
+            )
+            .and_then(Rgb::from_json_value),
+            plus_rgb: field(
+                value,
+                &[
+                    "lunarPlusColorHex",
+                    "lunar_plus_color_hex",
+                    "plusColorHex",
+                    "plus_color_hex",
+                    "plusColor",
+                    "plus_color",
+                ],
+            )
+            .and_then(Rgb::from_json_value),
+            badge: field(
+                value,
+                &["equippedBadge", "equipped_badge", "badgeId", "badge_id"],
+            )
+            .and_then(identity_badge_from_json),
+        }
+    }
+
+    /// Cosmetic push / tab-logo / friend shape (`rank_name`, `logo_color`,
+    /// `plus_color`, `badge_id`).
+    pub fn from_cosmetic_push_json(value: &Value) -> Self {
+        Self {
+            rank: RankDisplay::from_cosmetic_push(value),
+            logo_rgb: field(value, &["logoColor", "logo_color", "logoColorHex"])
+                .and_then(Rgb::from_json_value),
+            plus_rgb: field(value, &["plusColor", "plus_color", "plusColorHex"])
+                .and_then(Rgb::from_json_value),
+            badge: field(value, &["badgeId", "badge_id", "badge"])
+                .and_then(identity_badge_from_json),
+        }
+    }
+
+    /// Logo colour when set, else the rank's default colour.
+    pub fn effective_logo_rgb(&self) -> Option<Rgb> {
+        self.logo_rgb.or_else(|| self.rank.color_rgb())
+    }
+
+    /// Colour a renderer should use for the name text (white when nothing).
+    pub fn name_rgb(&self) -> Rgb {
+        self.effective_logo_rgb().unwrap_or(Rgb::WHITE)
+    }
+
+    pub fn badge_id(&self) -> Option<i32> {
+        self.badge.as_ref().map(|badge| badge.id)
+    }
+
+    /// Whether the Lunar logo is part of this identity at all.
+    pub fn show_logo(&self) -> bool {
+        self.logo_rgb.is_some() || !self.rank.is_unranked()
     }
 }
 
@@ -2018,5 +2473,201 @@ mod tests {
         };
         assert_eq!(elements.width_px(), 27);
         assert_eq!(elements.tab_width(u32::MAX), u32::MAX);
+    }
+
+    #[test]
+    fn rank_table_covers_all_seven_verified_ids() {
+        let expected = [
+            (RANK_OWNER, "Owner", OWNER_COLOR_HEX),
+            (RANK_ADMIN, "Admin", ADMIN_COLOR_HEX),
+            (RANK_DEVELOPER, "Developer", DEVELOPER_COLOR_HEX),
+            (RANK_AGENT, "Agent", AGENT_COLOR_HEX),
+            (RANK_SUPPORT, "Support", SUPPORT_COLOR_HEX),
+            (RANK_TESTER, "Tester", TESTER_COLOR_HEX),
+            (RANK_NONE, "None", NONE_COLOR_HEX),
+        ];
+        assert_eq!(KNOWN_RANKS.len(), expected.len());
+        for (id, name, hex) in expected {
+            let known = known_rank(id).unwrap_or_else(|| panic!("missing rank {id}"));
+            assert_eq!(known.id, id);
+            assert_eq!(known.name, name);
+            assert_eq!(known.color_hex, Some(hex));
+
+            let rank = RankDisplay::from_id(id);
+            if id == RANK_NONE {
+                // NONE is unranked: no prefix and no rank colour.
+                assert!(rank.is_unranked());
+                assert_eq!(rank.color_rgb(), None);
+            } else {
+                assert!(!rank.is_unranked());
+                assert_eq!(rank.name, name);
+                assert_eq!(rank.prefix(), format!("[{name}] "));
+                assert_eq!(rank.color_rgb(), Rgb::from_hex(hex));
+            }
+        }
+        assert_eq!(known_rank("owner").map(|rank| rank.id), Some(RANK_OWNER));
+    }
+
+    #[test]
+    fn unknown_rank_keeps_wire_data() {
+        assert_eq!(known_rank("MOD"), None);
+        assert_eq!(known_rank(""), None);
+        let unknown = RankDisplay::from_id("MOD");
+        assert_eq!(unknown.id, "MOD");
+        assert_eq!(unknown.name, "MOD");
+        assert_eq!(unknown.color_hex, None);
+        assert_eq!(unknown.color_rgb(), None);
+        assert!(!unknown.is_unranked());
+        assert_eq!(unknown.prefix(), "[MOD] ");
+
+        // An explicit wire colour survives even for an unknown id.
+        let with_color = RankDisplay::from_json_value(&json!({
+            "id": "MOD",
+            "name": "Moderator",
+            "colorHex": "#123456"
+        }));
+        assert_eq!(with_color.id, "MOD");
+        assert_eq!(with_color.color_rgb(), Rgb::from_hex("#123456"));
+    }
+
+    #[test]
+    fn plus_color_ladder_has_every_entry_and_boundaries() {
+        assert_eq!(PLUS_COLOR_LADDER.len(), 19);
+        assert_eq!(PLUS_COLOR_STEP_MONTHS, 3);
+        for (index, entry) in PLUS_COLOR_LADDER.iter().enumerate() {
+            assert_eq!(
+                entry.months as usize,
+                index * PLUS_COLOR_STEP_MONTHS as usize
+            );
+            assert_eq!(plus_color_index_for_months(entry.months), index);
+            assert_eq!(plus_color_for_months(entry.months), *entry);
+            assert!(entry.rgb().is_some(), "{} is not a colour", entry.color_hex);
+            if index + 1 < PLUS_COLOR_LADDER.len() {
+                // Months between rungs round down to the rung below.
+                assert_eq!(plus_color_for_months(entry.months + 1), *entry);
+                assert_eq!(plus_color_for_months(entry.months + 2), *entry);
+                assert_eq!(
+                    plus_color_for_months(entry.months + PLUS_COLOR_STEP_MONTHS),
+                    PLUS_COLOR_LADDER[index + 1]
+                );
+            }
+        }
+        assert_eq!(plus_color_for_months(0).label, "Included");
+        assert_eq!(plus_color_for_months(0).color_hex, INCLUDED_PLUS_COLOR_HEX);
+        assert_eq!(plus_color_for_months(12).label, "1 Year");
+        assert_eq!(plus_color_for_months(54).label, "4 Years 6 Months");
+        assert_eq!(plus_color_for_months(55), PLUS_COLOR_LADDER[18]);
+        assert_eq!(plus_color_for_months(u32::MAX), PLUS_COLOR_LADDER[18]);
+        assert_eq!(available_plus_colors().len(), 19);
+    }
+
+    #[test]
+    fn plus_state_parses_wire_and_gates_nothing() {
+        let default = LunarPlusState::default();
+        assert!(default.has_all());
+        assert!(default.wire_has_all_flag());
+        assert_eq!(default.available_colors().len(), 19);
+        assert!(default.is_plus_free(12345));
+        assert!(default.can_select_color(Rgb::WHITE));
+        assert_eq!(default.plus_rgb, None);
+
+        let push = json!({
+            "plus_color": 0xFFFF0000u32,
+            "available_plus_colors": [0xFF00FF00u32, "#112233", "not a colour"],
+            "plus_free_ids": [7, 9, "11", "nope"],
+            "has_all_flag": false
+        });
+        let parsed = LunarPlusState::from_json_value(&push);
+        assert_eq!(parsed.plus_rgb, Some(Rgb::new(0xFF, 0, 0)));
+        assert_eq!(parsed.available_colors().len(), 21);
+        assert!(parsed.available_colors().contains(&Rgb::new(0, 0xFF, 0)));
+        assert!(parsed
+            .available_colors()
+            .contains(&Rgb::new(0x11, 0x22, 0x33)));
+        assert_eq!(parsed.plus_free_ids.len(), 3);
+        assert!(parsed.wire_is_plus_free(7));
+        assert!(parsed.wire_is_plus_free(11));
+        assert!(!parsed.wire_is_plus_free(8));
+        // The wire says "no"; the policy answers "available" anyway.
+        assert!(!parsed.wire_has_all_flag());
+        assert!(parsed.has_all());
+        assert!(parsed.is_plus_free(8));
+        assert!(parsed.can_select_color(Rgb::new(1, 2, 3)));
+
+        // A short wire list never shrinks the ladder.
+        let short = LunarPlusState::from_json_value(&json!({"available_plus_colors": []}));
+        assert_eq!(short.available_colors().len(), 19);
+
+        // Serde round trip keeps the compatibility record.
+        let text = serde_json::to_string(&parsed).unwrap();
+        let back: LunarPlusState = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, parsed);
+    }
+
+    #[test]
+    fn plus_gate_helper_is_always_true() {
+        assert!(is_free_lunar_plus(false));
+        assert!(is_free_lunar_plus(true));
+        assert!(GATE_NOTHING_POLICY.contains("gate nothing"));
+    }
+
+    #[test]
+    fn identity_axes_parse_appearance_and_push_shapes() {
+        let appearance = json!({
+            "rank": {"id": "OWNER", "name": "Owner", "colorHex": "#AA0000"},
+            "logoColorHex": "#112233",
+            "lunarPlusColorHex": "#FFAA00",
+            "equippedBadge": {"id": 56, "name": "Twitchcon", "imageUrl": "https://badge"}
+        });
+        let axes = IdentityAxes::from_appearance_json(&appearance);
+        assert_eq!(axes.rank.id, RANK_OWNER);
+        assert_eq!(axes.rank.color_rgb(), Rgb::from_hex(OWNER_COLOR_HEX));
+        assert_eq!(axes.logo_rgb, Some(Rgb::new(0x11, 0x22, 0x33)));
+        assert_eq!(axes.plus_rgb, Some(Rgb::new(0xFF, 0xAA, 0x00)));
+        assert_eq!(axes.badge_id(), Some(56));
+        assert_eq!(axes.badge.as_ref().unwrap().name, "Twitchcon");
+        assert_eq!(
+            axes.badge.as_ref().unwrap().image_url,
+            "https://badge"
+        );
+        assert_eq!(axes.effective_logo_rgb(), Some(Rgb::new(0x11, 0x22, 0x33)));
+        assert_eq!(axes.name_rgb(), Rgb::new(0x11, 0x22, 0x33));
+        assert!(axes.show_logo());
+
+        // Rank colour is only the logo default.
+        let rank_only = IdentityAxes::from_appearance_json(&json!({
+            "rank": {"id": "SUPPORT", "name": "Support", "colorHex": "#00AAAA"}
+        }));
+        assert_eq!(rank_only.logo_rgb, None);
+        assert_eq!(
+            rank_only.effective_logo_rgb(),
+            Rgb::from_hex(SUPPORT_COLOR_HEX)
+        );
+
+        let push = json!({
+            "rank_name": "Tester",
+            "logo_color": 0xFF00FF00u32,
+            "plus_color": 0xFFFF0000u32,
+            "badge_id": 2
+        });
+        let axes = IdentityAxes::from_cosmetic_push_json(&push);
+        assert_eq!(axes.rank.id, RANK_TESTER);
+        assert_eq!(axes.logo_rgb, Some(Rgb::new(0, 0xFF, 0)));
+        assert_eq!(axes.plus_rgb, Some(Rgb::new(0xFF, 0, 0)));
+        assert_eq!(axes.badge_id(), Some(2));
+
+        // Unranked still carries the other axes.
+        let unranked = IdentityAxes::from_cosmetic_push_json(&json!({
+            "rank_name": "NONE",
+            "plus_color": "#FFFFFF",
+            "badge_id": 1
+        }));
+        assert!(unranked.rank.is_unranked());
+        assert_eq!(unranked.plus_rgb, Some(Rgb::WHITE));
+        assert_eq!(unranked.badge_id(), Some(1));
+
+        let round_trip: IdentityAxes =
+            serde_json::from_str(&serde_json::to_string(&axes).unwrap()).unwrap();
+        assert_eq!(round_trip, axes);
     }
 }
