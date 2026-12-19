@@ -235,7 +235,8 @@ pub fn import_lunar(
     dry_run: bool,
 ) -> Result<ImportOutcome, String> {
     let mut current = if config_path.exists() {
-        Config::load(config_path).map_err(|e| e.to_string())?
+        // Keep the HUD-only OneClient rows across a Lunar layout import.
+        crate::hud_extras::load_config(config_path).map_err(|e| e.to_string())?
     } else {
         Config::new()
     };

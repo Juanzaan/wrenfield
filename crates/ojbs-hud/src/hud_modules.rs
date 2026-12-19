@@ -16,10 +16,11 @@ use ojbs_core::{format_clock, Config, GameState, InputState, LocalTime};
 
 use crate::canvas::Canvas;
 use crate::hud::{
-    compass_direction, effective_scale, format_day, format_fps, format_held_item,
+    compass_direction, element_scale, format_day, format_fps, format_held_item,
     format_playtime, format_reach, format_velocity, format_xyz, lunar_anchor, LunarAnchor,
 };
 use crate::hud_cache::HudCache;
+use crate::hud_extras::{extra_def, module_config};
 use crate::hud_style::HudStyle;
 
 /// Content returned by a module's provider for the current frame.
@@ -58,35 +59,50 @@ pub struct HudContext<'a> {
 pub trait HudModule: Send + Sync {
     fn id(&self) -> &'static str;
 
-    /// True when the module's config row exists and is enabled.
+    /// True when the module's config row exists and is enabled. HUD-only modules
+    /// without a row fall back to their declared default (off, like Lunar).
     fn enabled(&self, cfg: &Config) -> bool {
-        cfg.module(self.id()).map(|m| m.enabled).unwrap_or(false)
+        match cfg.module(self.id()) {
+            Some(m) => m.enabled,
+            None => extra_def(self.id()).map(|d| d.enabled).unwrap_or(false),
+        }
     }
 
-    /// Effective Lunar anchor from the config row (explicit `lunarAnchor` option wins).
+    /// Effective Lunar anchor from the config row (explicit `lunarAnchor` option wins),
+    /// or the HUD-only default when the id has no core row.
     fn anchor(&self, cfg: &Config) -> LunarAnchor {
         cfg.module(self.id())
             .map(lunar_anchor)
+            .or_else(|| extra_def(self.id()).map(|d| d.anchor))
             .unwrap_or_default()
     }
 
-    /// Inward offsets `(dx, dy)` from the config row.
+    /// Inward offsets `(dx, dy)` from the config row or the HUD-only default.
     fn offsets(&self, cfg: &Config) -> (i32, i32) {
         cfg.module(self.id())
             .map(|m| (m.dx, m.dy))
+            .or_else(|| extra_def(self.id()).map(|d| (d.dx, d.dy)))
             .unwrap_or((0, 0))
     }
 
     /// Effective render scale: global HUD scale times the module's `scale` option.
     fn scale(&self, cfg: &Config) -> f32 {
-        effective_scale(cfg, self.id())
+        match cfg.module(self.id()) {
+            Some(m) => element_scale(cfg.hud.scale, m),
+            None => extra_def(self.id())
+                .map(|d| element_scale(cfg.hud.scale, &d.module_config()))
+                .unwrap_or(1.0),
+        }
     }
 
-    /// Shared panel style resolved from the config row and theme.
+    /// Shared panel style resolved from the config row and theme (or the HUD-only row).
     fn style(&self, cfg: &Config) -> HudStyle {
-        cfg.module(self.id())
-            .map(|m| HudStyle::from_config(cfg, m))
-            .unwrap_or_default()
+        match cfg.module(self.id()) {
+            Some(m) => HudStyle::from_config(cfg, m),
+            None => extra_def(self.id())
+                .map(|d| HudStyle::from_config(cfg, &d.module_config()))
+                .unwrap_or_default(),
+        }
     }
 
     /// Content for this frame. `None` hides a module with no live data.
@@ -101,16 +117,22 @@ pub trait HudModule: Send + Sync {
         cache: &mut HudCache,
         s: f32,
     ) -> bool {
-        let Some(m) = ctx.cfg.module(self.id()).cloned() else {
+        let synthetic = ctx
+            .cfg
+            .module(self.id())
+            .is_none()
+            .then(|| module_config(ctx.cfg, self.id()))
+            .flatten();
+        let Some(m) = ctx.cfg.module(self.id()).or(synthetic.as_ref()) else {
             return true;
         };
-        let style = HudStyle::from_config(ctx.cfg, &m);
+        let style = HudStyle::from_config(ctx.cfg, m);
         let style_rev = style.revision();
         match self.content(ctx) {
             HudContent::None => {}
             HudContent::Text(text) => {
                 crate::hud::draw_text_hud(
-                    canvas, cache, self.id(), &m, &style, style_rev, &text, s,
+                    canvas, cache, self.id(), m, &style, style_rev, &text, s,
                 );
             }
             HudContent::Lines { title, lines } => {
@@ -119,7 +141,7 @@ pub trait HudModule: Send + Sync {
                     canvas,
                     cache,
                     self.id(),
-                    &m,
+                    m,
                     &style,
                     style_rev,
                     title.as_deref(),
@@ -489,8 +511,8 @@ fn staff_list_lines(ctx: &mut HudContext<'_>) -> Option<HudLines> {
 // Registry
 // ---------------------------------------------------------------------------
 
-fn build_registry() -> HudRegistry {
-    HudRegistry::new(vec![
+fn base_modules() -> Vec<Box<dyn HudModule>> {
+    vec![
         Box::new(CustomHud::new("watermark", crate::hud::draw_watermark_custom)),
         Box::new(TextHud::new("clock", clock_text)),
         Box::new(CustomHud::new("cps", crate::hud::draw_cps_custom)),
@@ -514,13 +536,32 @@ fn build_registry() -> HudRegistry {
         Box::new(TextHud::new("item_counter", item_counter_text)),
         Box::new(CustomHud::new("xp_bar", crate::hud::draw_xp_bar_custom)),
         Box::new(CustomHud::new("food_bar", crate::hud::draw_food_bar_custom)),
-    ])
+    ]
 }
 
-/// The process-wide HUD module registry.
+#[cfg(test)]
+fn build_registry() -> HudRegistry {
+    HudRegistry::new(base_modules())
+}
+
+fn build_extended_registry() -> HudRegistry {
+    let mut modules = base_modules();
+    modules.extend(crate::hud_extras::modules());
+    HudRegistry::new(modules)
+}
+
+/// The process-wide HUD module registry (the core-declared rows), used by tests to
+/// prove the extended registry keeps the core order.
+#[cfg(test)]
 pub fn registry() -> &'static HudRegistry {
     static REGISTRY: OnceLock<HudRegistry> = OnceLock::new();
     REGISTRY.get_or_init(build_registry)
+}
+
+/// The registry used for drawing: every core row plus the HUD-only OneClient extras.
+pub fn extended_registry() -> &'static HudRegistry {
+    static REGISTRY: OnceLock<HudRegistry> = OnceLock::new();
+    REGISTRY.get_or_init(build_extended_registry)
 }
 
 #[cfg(test)]

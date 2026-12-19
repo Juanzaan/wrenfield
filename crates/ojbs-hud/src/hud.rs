@@ -16,7 +16,7 @@ use serde_json::Value;
 
 use crate::canvas::{Canvas, ElementRect};
 use crate::hud_cache::HudCache;
-use crate::hud_modules::{registry, HudContext};
+use crate::hud_modules::{extended_registry, HudContext};
 use crate::hud_style::HudStyle;
 
 /// Virtual keys rendered by the keystrokes module.
@@ -115,16 +115,18 @@ pub fn render_with_cache(
     canvas.clear();
     let base = cfg.hud.scale;
     let mut placeholders = 0usize;
-    let modules = registry();
+    let modules = extended_registry();
     // panelIndex orders the stack (Lunar `fxusgpcgbaixqy`); ties and unset modules keep
     // registry order, so a config without the option draws exactly as before. The loop is
     // the registry: every declared row is visited, registered rows dispatch through the
     // HUD module registry and the rest get a bounded placeholder.
-    for id in ordered_ids(cfg) {
-        let Some(def) = find(id) else {
-            continue;
-        };
-        let Some(m) = cfg.module(id) else {
+    for id in ordered_ids_with_extras(cfg) {
+        let synthetic = cfg
+            .module(id)
+            .is_none()
+            .then(|| crate::hud_extras::module_config(cfg, id))
+            .flatten();
+        let Some(m) = cfg.module(id).or(synthetic.as_ref()) else {
             continue;
         };
         if !m.enabled {
@@ -143,6 +145,9 @@ pub fn render_with_cache(
             module.draw(canvas, &mut ctx, cache, s);
             continue;
         }
+        let Some(def) = find(id) else {
+            continue;
+        };
         if placeholders < MAX_PLACEHOLDER_PANELS && draw_placeholder(canvas, cfg, def, s) {
             placeholders += 1;
         }
@@ -528,6 +533,25 @@ pub fn ordered_ids(cfg: &Config) -> Vec<&'static str> {
         .enumerate()
         .map(|(i, def)| (def.id, cfg.module(def.id).map(panel_index).unwrap_or(0), i))
         .collect();
+    ids.sort_by_key(|&(_, index, order)| (index == 0, index, order));
+    ids.into_iter().map(|(id, _, _)| id).collect()
+}
+
+/// Same draw order as [`ordered_ids`], with the HUD-only OneClient rows appended to the
+/// stack. Unset `panelIndex` entries sort last, ties keep declaration order.
+pub fn ordered_ids_with_extras(cfg: &Config) -> Vec<&'static str> {
+    let mut ids: Vec<(&'static str, u32, usize)> = REGISTRY
+        .iter()
+        .enumerate()
+        .map(|(i, def)| (def.id, cfg.module(def.id).map(panel_index).unwrap_or(0), i))
+        .collect();
+    for (i, def) in crate::hud_extras::EXTRAS.iter().enumerate() {
+        ids.push((
+            def.id,
+            cfg.module(def.id).map(panel_index).unwrap_or(0),
+            REGISTRY.len() + i,
+        ));
+    }
     ids.sort_by_key(|&(_, index, order)| (index == 0, index, order));
     ids.into_iter().map(|(id, _, _)| id).collect()
 }

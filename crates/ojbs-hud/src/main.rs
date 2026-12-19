@@ -2,6 +2,7 @@ mod canvas;
 mod editor;
 mod hud;
 mod hud_cache;
+mod hud_extras;
 mod hud_modules;
 mod hud_style;
 mod lunar;
@@ -217,10 +218,11 @@ fn main() -> ExitCode {
     let cfg_path = args.config.clone().unwrap_or_else(default_config_path);
     let first_run = !cfg_path.exists();
     let mut config_warning: Option<String> = None;
-    let cfg = if first_run {
+    let mut cfg = if first_run {
         Config::new()
     } else {
-        match Config::load(&cfg_path) {
+        // The HUD-only rows live outside the core registry; this loader keeps them.
+        match hud_extras::load_config(&cfg_path) {
             Ok(c) => c,
             Err(e) => {
                 eprintln!("ojbs-hud: {e}; using built-in defaults, existing file left untouched");
@@ -229,6 +231,7 @@ fn main() -> ExitCode {
             }
         }
     };
+    hud_extras::ensure_config_rows(&mut cfg);
 
     if args.list_registry {
         print!("{}", registry_report(&cfg));
