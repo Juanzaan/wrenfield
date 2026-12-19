@@ -25,7 +25,8 @@
 //! | [`reader`] | format detection, metadata, packet and snapshot streams |
 //! | [`writer`] | emit either container from a `ReplayDocument` |
 //! | [`convert`] | `.mcpr` <-> `.rewind` through MC packets |
-//! | [`cli`] | `info`, `convert`, `dump` |
+//! | [`capture`] | `OJBSPCAP` capture -> `.rewind` / `.mcpr` |
+//! | [`cli`] | `info`, `convert`, `dump`, `play`, `from-capture` |
 //!
 //! Every length from the file is checked against [`limits::Limits`] before it
 //! is used, and a malformed record ends its iterator instead of resyncing on
@@ -36,6 +37,7 @@
 //! needs an external decoder; with or without `--features zstd` a zstd record
 //! returns `CompressionUnavailable` with the exact next step, never a guess.
 
+pub mod capture;
 pub mod cli;
 pub mod codec;
 pub mod container;
@@ -52,6 +54,7 @@ pub mod stream;
 pub mod writer;
 pub mod zip;
 
+pub use capture::{CaptureConfig, CaptureReport};
 pub use codec::Compression;
 pub use container::{Container, ContainerKind};
 pub use convert::{convert, ConversionReport};

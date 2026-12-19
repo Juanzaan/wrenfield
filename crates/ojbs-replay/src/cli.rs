@@ -1,4 +1,4 @@
-//! Command line surface: `info`, `convert`, `dump`, `play`.
+//! Command line surface: `info`, `convert`, `dump`, `play`, `from-capture`.
 //!
 //! Everything goes through [`execute`], which returns both the human text and
 //! the JSON value instead of printing. `main` picks one and prints it, and
@@ -8,6 +8,7 @@ use std::fmt::Write as _;
 
 use serde_json::{json, Value};
 
+use crate::capture::{self, CaptureConfig, CaptureReport};
 use crate::convert;
 use crate::error::{ReplayError, Result};
 use crate::playback::{self, PlaybackEvent, PlaybackState};
@@ -45,6 +46,8 @@ USAGE:
     ojbs-replay dump <file> [--packets] [--snapshots] [--limit N] [--all] [--json]
     ojbs-replay play <file> --dry-run [--speed N] [--from MS] [--to MS]
                         [--limit N] [--all] [--json]
+    ojbs-replay from-capture <capture> <out.rewind|out.mcpr>
+                        [--server <name>] [--user <name>] [--json]
 
 COMMANDS:
     info      container format, metadata, record and snapshot counts
@@ -54,6 +57,9 @@ COMMANDS:
     play      walk the timeline in timestamp order without a game; prints the
               ordered events, the snapshot a seek would restore and the tick
               interpolation, bounded by --limit
+    from-capture
+              convert an OJBSPCAP packet capture into a replay; the extension of
+              <out> picks the container (.rewind or .mcpr)
 
 OPTIONS:
     --json       print the command's JSON value instead of text
@@ -63,6 +69,8 @@ OPTIONS:
     --speed N    playback rate, 0.25 to 4.0 (default 1.0)
     --from MS    start of the playback window, inclusive
     --to MS      end of the playback window, inclusive
+    --server S   server name for the replay metadata
+    --user S     player name for the replay metadata
     -h, --help   this text
 ";
 
@@ -101,8 +109,9 @@ pub fn execute(args: &[String]) -> Result<CommandOutput> {
         "convert" => cmd_convert(&parsed),
         "dump" => cmd_dump(&parsed),
         "play" => cmd_play(&parsed),
+        "from-capture" => cmd_from_capture(&parsed),
         other => Err(ReplayError::Format(format!(
-            "unknown command {other:?}; expected info, convert, dump or play"
+            "unknown command {other:?}; expected info, convert, dump, play or from-capture"
         ))),
     }
 }
@@ -118,6 +127,8 @@ struct Parsed {
     speed: Option<f64>,
     from: Option<i64>,
     to: Option<i64>,
+    server: Option<String>,
+    user: Option<String>,
 }
 
 fn parse(args: &[String]) -> Result<Parsed> {
@@ -132,6 +143,8 @@ fn parse(args: &[String]) -> Result<Parsed> {
         speed: None,
         from: None,
         to: None,
+        server: None,
+        user: None,
     };
     let mut index = 0;
     while index < args.len() {
@@ -181,6 +194,26 @@ fn parse(args: &[String]) -> Result<Parsed> {
             }
             other if other.starts_with("--to=") => {
                 parsed.to = Some(parse_millis("--to", &other["--to=".len()..])?);
+            }
+            "--server" => {
+                index += 1;
+                let value = args.get(index).ok_or_else(|| {
+                    ReplayError::Format("--server needs a name".into())
+                })?;
+                parsed.server = Some(value.clone());
+            }
+            other if other.starts_with("--server=") => {
+                parsed.server = Some(other["--server=".len()..].to_owned());
+            }
+            "--user" => {
+                index += 1;
+                let value = args.get(index).ok_or_else(|| {
+                    ReplayError::Format("--user needs a name".into())
+                })?;
+                parsed.user = Some(value.clone());
+            }
+            other if other.starts_with("--user=") => {
+                parsed.user = Some(other["--user=".len()..].to_owned());
             }
             "--help" | "-h" => parsed.positional.insert(0, "help".to_owned()),
             "help" => parsed.positional.insert(0, "help".to_owned()),
@@ -248,6 +281,25 @@ fn cmd_convert(parsed: &Parsed) -> Result<CommandOutput> {
     let target = positional_path(parsed, 1, "<out>")?;
     let report = convert::convert(source, target)?;
     let text = render_conversion(&report);
+    Ok(CommandOutput {
+        text,
+        json: serde_json::to_value(&report)?,
+        json_selected: parsed.json,
+    })
+}
+
+fn cmd_from_capture(parsed: &Parsed) -> Result<CommandOutput> {
+    let source = positional_path(parsed, 0, "<capture>")?;
+    let target = positional_path(parsed, 1, "<out.rewind|out.mcpr>")?;
+    let mut config = CaptureConfig::new_1_8_9();
+    if let Some(server) = &parsed.server {
+        config.server_name = Some(server.clone());
+    }
+    if let Some(user) = &parsed.user {
+        config.username = Some(user.clone());
+    }
+    let report = capture::from_capture(source, target, &config)?;
+    let text = render_capture(&report);
     Ok(CommandOutput {
         text,
         json: serde_json::to_value(&report)?,
@@ -577,6 +629,32 @@ fn render_info(info: &ReplayInfo) -> String {
         )
         .unwrap();
     }
+    out
+}
+
+fn render_capture(report: &CaptureReport) -> String {
+    let mut out = String::new();
+    writeln!(
+        out,
+        "{} (capture) -> {} ({})",
+        report.source, report.target, report.target_format
+    )
+    .unwrap();
+    writeln!(
+        out,
+        "records: {} in, {} out; {} tick marker(s)",
+        report.packets_in, report.packets_out, report.tick_markers
+    )
+    .unwrap();
+    writeln!(
+        out,
+        "metadata: mc={}, server={}, user={}",
+        report.mc_version,
+        report.server.as_deref().unwrap_or("-"),
+        report.user.as_deref().unwrap_or("-")
+    )
+    .unwrap();
+    writeln!(out, "wrote {} bytes", report.bytes_out).unwrap();
     out
 }
 
