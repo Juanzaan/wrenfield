@@ -52,6 +52,16 @@
     Artifact directory: PNGs, logs, state snapshot, summary.txt.
     Default %TEMP%\ojbs-live-test.
 
+.PARAMETER Java
+    Java executable to run the game with. Passed to ojbs-launch as --java. Empty
+    (default) keeps the bundled Java 8 (jre-legacy).
+
+.PARAMETER LunarMenu
+    Pass --lunar-menu to the launcher so Lunar's mod-menu jars join the classpath.
+    Only meaningful on Java 17+: when the chosen Java is 17 or newer the rig also
+    asserts that the Lunar menu classes loaded and that the real Lunar HUD path
+    (-Dojbs.lunarHud) initialised; on Java 8 the launcher skips the jars.
+
 .PARAMETER Headless
     Skip the window/screenshot half: launch, wait for the world, assert logs only.
 
@@ -81,6 +91,8 @@ param(
     [switch]$Headless,
     [switch]$DryRun,
     [switch]$NoRefresh,
+    [string]$Java = '',
+    [switch]$LunarMenu,
     [switch]$SelfTestKillGuard,
     [switch]$SelfTestInput,
     [switch]$SelfTestHudAssert
@@ -96,6 +108,7 @@ $AgentDll = Join-Path $RepoRoot 'target\debug\ojbs_agent.dll'
 $McRoot = Join-Path $env:APPDATA '.minecraft'
 $LatestLog = Join-Path $McRoot 'logs\latest.log'
 $JavaExe = Join-Path $McRoot 'runtime\jre-legacy\bin\java.exe'
+if ($Java) { $JavaExe = $Java }
 
 $WindowTitlePart = 'Minecraft 1.8.9'
 $WindowClassPart = 'LWJGL'
@@ -615,9 +628,37 @@ function Build-AgentOptions {
     return "$trimmed,state=$statePath"
 }
 
+# Java feature version (8, 17, 21...) from `java -version`, 0 when it cannot be
+# read. The launcher owns runtime selection; the rig only needs the number to
+# decide whether the Lunar-menu/Lunar-HUD assertions apply.
+function Get-JavaMajorVersion {
+    param([string]$Exe)
+    if (-not (Test-Path -LiteralPath $Exe)) { return 0 }
+    # java -version writes to stderr; with ErrorActionPreference Stop the merged
+    # NativeCommandError would throw, so the probe runs under Continue.
+    $previousPreference = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $text = (& $Exe -version 2>&1 | Out-String)
+    } finally {
+        $ErrorActionPreference = $previousPreference
+    }
+    try {
+        $match = [regex]::Match($text, 'version "(\d+)(?:\.(\d+))?')
+        if (-not $match.Success) { return 0 }
+        $first = [int]$match.Groups[1].Value
+        if ($first -eq 1 -and $match.Groups[2].Success) { return [int]$match.Groups[2].Value }
+        return $first
+    } catch {
+        return 0
+    }
+}
+
 function New-LaunchArgs {
     param([string]$Options)
     $parts = @('launch', '--account', 'lunar', '--agent', (Format-Arg $AgentDll), '--agent-options', (Format-Arg $Options))
+    if ($Java) { $parts += @('--java', (Format-Arg $JavaExe)) }
+    if ($LunarMenu) { $parts += '--lunar-menu' }
     if ($NoRefresh) { $parts += '--no-refresh' }
     if ($Server) {
         if ($Server -match '^(?<host>[^:]+):(?<port>\d+)$') {
@@ -1414,7 +1455,9 @@ Write-Host 'live-test: ojbs agent + helper in-game rig'
 Write-Host "repo        $RepoRoot"
 Write-Host "launcher    $LaunchExe"
 Write-Host "agent dll   $AgentDll"
-Write-Host "java        $JavaExe"
+$JavaMajor = Get-JavaMajorVersion $JavaExe
+Write-Host "java        $JavaExe (major $JavaMajor)"
+Write-Host "lunar-menu  $([bool]$LunarMenu)"
 Write-Host "latest.log  $LatestLog"
 Write-Host "out dir     $OutDir"
 Write-Host "server      $(if ($Server) { $Server } else { 'singleplayer (waits for an integrated server)' })"
@@ -1434,7 +1477,7 @@ if (-not (Test-Path -LiteralPath $LaunchExe)) {
     throw "missing $LaunchExe - build it first: cargo build -p ojbs-launch --offline"
 }
 if (-not (Test-Path -LiteralPath $JavaExe)) {
-    throw "missing bundled Java 8 at $JavaExe"
+    throw "missing Java at $JavaExe"
 }
 
 # One game per .minecraft: a running instance keeps the natives DLLs and the
@@ -1843,6 +1886,46 @@ try {
     $finalText = Get-OwnLogText
     $frameFailure = Find-MarkerLine $finalText '\[ojbs\] onFrame (failed|disabled after)'
     Add-Check -Name 'no onFrame failure' -Pass (-not [bool]$frameFailure) -Detail $(if ($frameFailure) { $frameFailure } else { 'no "[ojbs] onFrame failed" / "disabled after" line' })
+
+    # --- Lunar menu / real HUD evidence (Java 17+ with -LunarMenu) ---------------
+    # The launcher logs which Lunar menu jars it added; the helper logs the screen
+    # class it displayed and whether the real HUD path (-Dojbs.lunarHud) initialised.
+    # A Lunar menu that falls back to the ojbs screen shows up as an Ojbs* class.
+    if ($LunarMenu -and $JavaMajor -ge 17) {
+        $lunarText = (Get-OwnLogText) + "`n" + (Get-FreshLatestLogText)
+
+        $jarsLine = Find-MarkerLine $lunarText 'lunar-menu: added \d+ jar\(s\)'
+        Add-Check -Name 'lunar menu jars loaded' -Pass ([bool]$jarsLine) `
+            -Detail $(if ($jarsLine) { $jarsLine } else { 'no "lunar-menu: added N jar(s)" line from the launcher' })
+
+        $menuClass = ''
+        $menuLine = ''
+        foreach ($match in [regex]::Matches($lunarText, '\[ojbs\] menu opened (\S+)')) {
+            $menuClass = $match.Groups[1].Value
+            $menuLine = $match.Value
+        }
+        $menuIsLunar = [bool]$menuClass -and ($menuClass -notmatch '^Ojbs')
+        Add-Check -Name 'lunar menu opened' -Pass $menuIsLunar `
+            -Detail $(if ($menuLine) { "$menuLine (Lunar class: $menuIsLunar)" } else { 'no "[ojbs] menu opened <screen>" line' })
+
+        $hudReady = Find-MarkerLine $lunarText '\[ojbs-helper\] Lunar HUD ready \(renderer='
+        $hudOff = Find-MarkerLine $lunarText '\[ojbs-helper\] Lunar HUD off '
+        $hudDisabled = Find-MarkerLine $lunarText '\[ojbs-helper\] Lunar HUD disabled after'
+        $hudFailed = Find-MarkerLine $lunarText '\[ojbs-helper\] Boot lunar HUD failed'
+        $hudPass = [bool]$hudReady -and -not $hudOff -and -not $hudDisabled
+        $hudDetail = if ($hudReady) {
+            $hudReady + $(if ($hudDisabled) { " | $hudDisabled" } elseif ($hudFailed) { " | $hudFailed" } else { '' })
+        } elseif ($hudOff) {
+            $hudOff
+        } elseif ($hudDisabled) {
+            $hudDisabled
+        } elseif ($hudFailed) {
+            $hudFailed
+        } else {
+            'no "Lunar HUD ready" / "Lunar HUD off" line: -Dojbs.lunarHud never initialised'
+        }
+        Add-Check -Name 'lunar hud path (ojbs.lunarHud)' -Pass $hudPass -Detail $hudDetail
+    }
 
     # --- evidence: copy the game log alongside the captures -----------------------
     try {
