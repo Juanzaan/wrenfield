@@ -4204,8 +4204,9 @@ fn stack_effect(insn: &Insn, pool: &ConstantPool) -> Option<StackEffect> {
         0x61 | 0x63 | 0x65 | 0x67 | 0x69 | 0x6B | 0x6D | 0x6F | 0x71 | 0x73 => fixed(4, 2),
         0x74 | 0x76 => fixed(1, 1),                      // ineg, fneg
         0x75 | 0x77 => fixed(2, 2),                      // lneg, dneg
-        0x78 | 0x7A | 0x7C | 0x7E | 0x80 | 0x82 => fixed(2, 1), // ishl..ixor
-        0x79 | 0x7B | 0x7D | 0x7F | 0x81 | 0x83 => fixed(3, 2), // lshl..lxor
+        0x78 | 0x7A | 0x7C | 0x7E | 0x80 | 0x82 => fixed(2, 1), // ishl, ishr, iushr, iand, ior, ixor
+        0x79 | 0x7B | 0x7D => fixed(3, 2),               // lshl, lshr, lushr (long shifted by int)
+        0x7F | 0x81 | 0x83 => fixed(4, 2),               // land, lor, lxor (two longs)
         0x84 => fixed(0, 0),                             // iinc
         0x85 | 0x87 | 0x8C | 0x8D => fixed(1, 2),        // i2l, i2d, f2l, f2d
         0x86 | 0x8B | 0x91..=0x93 => fixed(1, 1),        // i2f, f2i, i2b/c/s
@@ -4456,9 +4457,28 @@ fn successors(insn: &Insn) -> Successors {
 /// 4. instructions no path reaches are scanned linearly assuming the current global
 ///    maximum depth, which can only over-estimate `max_stack`.
 ///
+/// Merging with `max` is monotone, so convergence depends entirely on the transfer
+/// function being exact: a `stack_effect` that pops too few slots makes a loop cycle
+/// net-positive and the depth at its head ratchets by that leak on every lap until the
+/// budget trips. The budget is a safety net against malformed input, not the mechanism
+/// that stops a valid method - a valid method settles in a handful of passes per
+/// instruction (see [`analyze_counted`]).
+///
 /// `max_locals` is the existing value (a floor) raised by every local slot an
 /// instruction addresses. `jsr`/`ret` subroutines are rejected rather than modeled.
 fn analyze(code: &CodeAttribute, pool: &ConstantPool) -> Result<(u16, u16), TransformError> {
+    analyze_counted(code, pool).map(|(max_stack, max_locals, _)| (max_stack, max_locals))
+}
+
+/// [`analyze`] with the worklist pass count returned for tests and tuning.
+///
+/// The iteration count is the number of instructions processed, not queue pushes: a
+/// join that receives an equal depth is not re-queued, so a monotone walk visits each
+/// `(offset, depth)` pair at most once.
+fn analyze_counted(
+    code: &CodeAttribute,
+    pool: &ConstantPool,
+) -> Result<(u16, u16, usize), TransformError> {
     let insns = bytecode::decode(&code.code)
         .map_err(|error| rejected(format!("cannot analyze bytecode: {error}")))?;
     if insns.is_empty() {
@@ -4506,7 +4526,9 @@ fn analyze(code: &CodeAttribute, pool: &ConstantPool) -> Result<(u16, u16), Tran
 
     let mut max_stack = 0u32;
     let mut budget = 16usize.saturating_mul(code_len).saturating_add(4096);
+    let mut iterations = 0usize;
     while let Some(offset) = queue.pop_front() {
+        iterations += 1;
         budget = budget
             .checked_sub(1)
             .ok_or_else(|| rejected("stack depth analysis did not converge"))?;
@@ -4585,7 +4607,7 @@ fn analyze(code: &CodeAttribute, pool: &ConstantPool) -> Result<(u16, u16), Tran
     }
     let max_stack = u16::try_from(max_stack)
         .map_err(|_| rejected(format!("max_stack {max_stack} does not fit u2")))?;
-    Ok((max_stack, max_locals as u16))
+    Ok((max_stack, max_locals as u16, iterations))
 }
 
 fn checked_target(
@@ -7117,6 +7139,104 @@ mod tests {
         }
     }
 
+    /// The real method that used to trip the work budget: a loop with branches and
+    /// merges, `long`/`double` work and an exception handler. Its depth walk must
+    /// converge quickly and stay well inside the safety-net budget.
+    #[test]
+    fn hud_potion_lines_depth_analysis_converges() {
+        let bytes = fixture("OjbsHelper.class");
+        let class = ClassFile::parse(&bytes).expect("parse class");
+        let method = class
+            .methods
+            .iter()
+            .find(|method| method.name == "hudPotionLines")
+            .expect("hudPotionLines exists");
+        let (class, _, code) = code_of(&bytes, &method.name, &method.descriptor);
+        let insn_count = bytecode::decode(&code.code).expect("decodes").len();
+        let (max_stack, _, iterations) =
+            analyze_counted(&code, &class.pool).expect("depth analysis converges");
+        // javac's declared max_stack is exact for its own codegen, so agreement is
+        // evidence the walk computed the true peak and not just an upper bound.
+        assert_eq!(max_stack, code.max_stack);
+        // Measured: one pass per instruction (244 for 244). A convergent walk re-visits
+        // an instruction only when a join first sees a shallower depth; twice is slack.
+        assert!(
+            iterations <= 2 * insn_count,
+            "{iterations} passes for {insn_count} instructions"
+        );
+        let reference = MethodRef {
+            class: class.internal_name(),
+            name: method.name.clone(),
+            descriptor: method.descriptor.clone(),
+        };
+        verify_body(&bytes, &reference).expect("the analyzed method verifies");
+    }
+
+    /// Opcode effects for the long bitwise family: `land`, `lor` and `lxor` pop two
+    /// longs (four slots) and push one. Modelling them like a shift (`pop 3`) leaks one
+    /// slot per traversal of any loop that contains them - the `hudPotionLines` bug.
+    #[test]
+    fn long_bitwise_ops_pop_two_longs() {
+        let class = ClassFile::parse(&fixture("OjbsHelper.class")).expect("parse class");
+        let effect = |opcode: u8| {
+            let insn = Insn {
+                offset: 0,
+                opcode,
+                mnemonic: "op",
+                operand: Operand::None,
+            };
+            let effect = stack_effect(&insn, &class.pool).expect("known effect");
+            (effect.pop, effect.push)
+        };
+        for opcode in [0x7Fu8, 0x81, 0x83] {
+            assert_eq!(effect(opcode), (4, 2), "long bitwise opcode {opcode:#04x}");
+        }
+        for opcode in [0x79u8, 0x7B, 0x7D] {
+            assert_eq!(effect(opcode), (3, 2), "long shift opcode {opcode:#04x}");
+        }
+        for opcode in [0x78u8, 0x7A, 0x7C, 0x7E, 0x80, 0x82] {
+            assert_eq!(effect(opcode), (2, 1), "int bitwise opcode {opcode:#04x}");
+        }
+    }
+
+    /// A loop doing long bitwise work plus a double round-trip, with an exception
+    /// handler covering the body. With `land` modelled as popping three slots the loop
+    /// head ratcheted one slot per lap until the work budget tripped.
+    fn long_loop_class() -> Vec<u8> {
+        let mut class = TestClass::new("ojbs/test/LongLoop");
+        let mut code = Vec::new();
+        code.extend_from_slice(&[0x09, 0x37, 0x01]); // lconst_0; lstore 1
+        // 3: loop head
+        code.extend_from_slice(&[0x16, 0x01, 0x09, 0x7F, 0x37, 0x01]); // lload 1; lconst_0; land; lstore 1
+        code.extend_from_slice(&[0x18, 0x03, 0x39, 0x03]); // dload 3; dstore 3
+        code.extend_from_slice(&[0x84, 0x00, 0x01]); // iinc 0, 1
+        code.extend_from_slice(&[0x15, 0x00, 0x10, 0x0A]); // iload 0; bipush 10
+        code.extend_from_slice(&[0xA1, 0xFF, 0xEF]); // if_icmplt 3
+        code.push(0xB1); // return
+        let handler = code.len() as u16;
+        code.extend_from_slice(&[0x4E, 0x09, 0x37, 0x01, 0xB1]); // astore_3; lconst_0; lstore 1; return
+        let method = class.add_method(0x0009, "spin", "()V", code, 4, 5);
+        class.add_exception(method, 3, 23, handler);
+        class.encode()
+    }
+
+    #[test]
+    fn depth_analysis_converges_on_long_loop_with_handler() {
+        let bytes = long_loop_class();
+        let (class, _, code) = code_of(&bytes, "spin", "()V");
+        let insn_count = bytecode::decode(&code.code).expect("decodes").len();
+        let (max_stack, max_locals, iterations) =
+            analyze_counted(&code, &class.pool).expect("depth analysis converges");
+        assert_eq!(max_stack, 4);
+        assert_eq!(max_locals, 5);
+        // Measured: one pass per instruction (17 for 17), including the loop lap and
+        // the exception-handler entry.
+        assert!(
+            iterations <= 2 * insn_count,
+            "{iterations} passes for {insn_count} instructions"
+        );
+    }
+
     #[test]
     fn replace_instruction_patches_a_real_method() {
         let bytes = boot_class();
@@ -8718,6 +8838,15 @@ mod tests {
         max_locals: u16,
         code: Vec<u8>,
         locals: Vec<TestLocal>,
+        exceptions: Vec<TestException>,
+    }
+
+    /// One exception-table entry; `catch_type` 0 means "any" (the `finally` form).
+    struct TestException {
+        start: u16,
+        end: u16,
+        handler: u16,
+        catch_type: u16,
     }
 
     /// One `LocalVariableTable` entry: half-open `[start, start + length)`.
@@ -8799,8 +8928,19 @@ mod tests {
                 max_locals,
                 code,
                 locals: Vec::new(),
+                exceptions: Vec::new(),
             });
             self.methods.len() - 1
+        }
+
+        /// Appends one exception-table entry to a method.
+        fn add_exception(&mut self, method: usize, start: u16, end: u16, handler: u16) {
+            self.methods[method].exceptions.push(TestException {
+                start,
+                end,
+                handler,
+                catch_type: 0,
+            });
         }
 
         /// Appends one `LocalVariableTable` entry to a method.
@@ -8864,14 +9004,22 @@ mod tests {
                         code_attributes.extend_from_slice(&local.index.to_be_bytes());
                     }
                 }
-                let body_len = 2 + 2 + 4 + method.code.len() + 2 + code_attributes.len();
+                let exception_bytes = 8 * method.exceptions.len();
+                let body_len =
+                    2 + 2 + 4 + method.code.len() + 2 + exception_bytes + code_attributes.len();
                 out.extend_from_slice(&self.code_name.to_be_bytes());
                 out.extend_from_slice(&(body_len as u32).to_be_bytes());
                 out.extend_from_slice(&method.max_stack.to_be_bytes());
                 out.extend_from_slice(&method.max_locals.to_be_bytes());
                 out.extend_from_slice(&(method.code.len() as u32).to_be_bytes());
                 out.extend_from_slice(&method.code);
-                out.extend_from_slice(&0u16.to_be_bytes()); // exception table
+                out.extend_from_slice(&(method.exceptions.len() as u16).to_be_bytes());
+                for exception in &method.exceptions {
+                    out.extend_from_slice(&exception.start.to_be_bytes());
+                    out.extend_from_slice(&exception.end.to_be_bytes());
+                    out.extend_from_slice(&exception.handler.to_be_bytes());
+                    out.extend_from_slice(&exception.catch_type.to_be_bytes());
+                }
                 out.extend_from_slice(&code_attributes);
             }
             out.extend_from_slice(&0u16.to_be_bytes()); // class attributes
