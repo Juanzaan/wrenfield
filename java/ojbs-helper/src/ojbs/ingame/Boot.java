@@ -88,8 +88,11 @@ public final class Boot {
     private static ClassLoader lunarLoader;
     private static boolean ready;
     private static boolean worldCallFailureLogged;
-    private static boolean lunarMenuFailureLogged;
     private static int lunarMenuFailures;
+    /** Distinct openLunarMenu skip reasons already logged (bounded by their count). */
+    private static final java.util.Set<String> lunarMenuSkipReasons =
+            new java.util.HashSet<String>();
+    private static boolean lunarWrapFailureLogged;
 
     // ---- Lunar menu input state (research/97) -------------------------------------------
     // The adapter is a real GuiScreen, so vanilla feeds it whenever it is the current screen.
@@ -129,6 +132,9 @@ public final class Boot {
     private static long lunarLastRepeat;
     /** Last screen seen by logMenuState, for the opened/closed markers the rig reads. */
     private static Object menuScreen;
+    /** RSHIFT state and the previous frame's screen, for the Lunar menu swap. */
+    private static boolean menuHotkeyHeld;
+    private static Object menuPreviousScreen;
 
     // Lunar names are per-release (research/52 section 1.2); a miss is caught and falls back.
     private static final String LUNAR_SCREEN =
@@ -828,6 +834,7 @@ public final class Boot {
         }
         // Runs after the helper: the RSHIFT edge that opens the Lunar menu is handled inside it,
         // so the first poll of a session already sees the new screen.
+        lunarMenuHotkey(minecraft);
         lunarInputTick(minecraft);
         logMenuState(minecraft);
         // Lunar's real HUD draws on top of our 2D pass (research/116).
@@ -855,10 +862,40 @@ public final class Boot {
         }
     }
 
+    /**
+     * RSHIFT: OjbsHelper opens its own menu on the key edge and runs first in the frame, so
+     * the edge is read here after the fact. When the helper's screen was opened on this very
+     * edge, Lunar's real mod menu is tried and the standard display path replaces the ojbs
+     * screen; on failure the ojbs screen stays as the fallback. Never throws.
+     */
+    private static void lunarMenuHotkey(Object minecraft) {
+        Object screen = readObject(currentScreenField(minecraft), minecraft);
+        Object previous = menuPreviousScreen;
+        menuPreviousScreen = screen;
+        boolean down;
+        try {
+            down = Keyboard.isKeyDown(Keyboard.KEY_RSHIFT);
+        } catch (Throwable unsupported) {
+            return;
+        }
+        boolean edge = down && !menuHotkeyHeld;
+        menuHotkeyHeld = down;
+        if (!edge || previous != null || screen == null) {
+            return;
+        }
+        if (!screen.getClass().getName().startsWith("Ojbs")) {
+            return;
+        }
+        openLunarMenu(minecraft);
+    }
+
     /** True for the ojbs menu screen and Lunar's mod-menu wrapper. */
     private static boolean isMenuScreen(Object screen) {
         if (screen == null) {
             return false;
+        }
+        if (screen == lunarWrapper || screen == lunarScreen) {
+            return true;
         }
         String name = screen.getClass().getName();
         return name.startsWith("Ojbs") || name.indexOf("moonsworth") >= 0
@@ -898,8 +935,9 @@ public final class Boot {
      * laid out once; a second {@code init()} is only issued when the adapter never got a size
      * (research/97 section 8.1).
      *
-     * <p>Any Throwable is logged once, counted, and answered with false so the caller falls
-     * back to the ojbs screen.
+     * <p>Any Throwable is logged with its class, message and failing class, counted, and
+     * answered with false so the caller falls back to the ojbs screen. A false without an
+     * exception logs its reason once.
      */
     public static boolean openLunarMenu(Object minecraft) {
         if (!ready || minecraft == null || lunarMenuFailures >= MAX_LUNAR_MENU_FAILURES) {
@@ -910,6 +948,8 @@ public final class Boot {
             Class<?> screenClass = Class.forName(LUNAR_SCREEN, true, loader);
             Class<?> mcBridgeClass = Class.forName(LUNAR_MC_BRIDGE, false, loader);
             if (!mcBridgeClass.isInstance(minecraft)) {
+                logLunarMenuSkip("Minecraft " + minecraft.getClass().getName()
+                        + " is not a " + LUNAR_MC_BRIDGE);
                 return false;
             }
             Class<?> screenBridgeClass = Class.forName(LUNAR_SCREEN_BRIDGE, false, loader);
@@ -927,6 +967,8 @@ public final class Boot {
                 }
             }
             if (bridge == null || !screenBridgeClass.isInstance(bridge)) {
+                logLunarMenuSkip("no current or rewind screen bridge ("
+                        + (bridge == null ? "null" : bridge.getClass().getName()) + ")");
                 return false;
             }
             Class<?> reasonClass = Class.forName(LUNAR_OPEN_REASON, false, loader);
@@ -976,6 +1018,11 @@ public final class Boot {
             Object wrapped = handleType.getMethod("afasfiixlowaxu", viewType).invoke(handle, screen);
             return wrapped != null ? wrapped : screen;
         } catch (Throwable t) {
+            if (!lunarWrapFailureLogged) {
+                lunarWrapFailureLogged = true;
+                System.err.println("[ojbs-helper] Boot.wrapLunarScreen failed, using the raw"
+                        + " screen: " + describeThrowable(t));
+            }
             return screen;
         }
     }
@@ -1673,10 +1720,84 @@ public final class Boot {
 
     private static void logLunarMenuFailure(String call, Throwable t) {
         lunarMenuFailures++;
-        if (!lunarMenuFailureLogged) {
-            lunarMenuFailureLogged = true;
-            System.err.println("[ojbs-helper] Boot.openLunarMenu " + call
-                    + " failed, falling back to the ojbs screen: " + t);
+        System.err.println("[ojbs-helper] Boot.openLunarMenu " + call + " failed ("
+                + lunarMenuFailures + "/" + MAX_LUNAR_MENU_FAILURES
+                + "), falling back to the ojbs screen: " + describeThrowable(t));
+    }
+
+    /** One-shot reason for an openLunarMenu that returned false without an exception. */
+    private static void logLunarMenuSkip(String reason) {
+        if (lunarMenuSkipReasons.add(reason)) {
+            System.err.println("[ojbs-helper] Boot.openLunarMenu skipped: " + reason);
+        }
+    }
+
+    /**
+     * One-line failure detail: exception class and message, the class that failed to resolve
+     * (with a probe of whether it is on the classpath at all), the top stack frame and the
+     * first causes. Bounded to four links and never throws.
+     */
+    private static String describeThrowable(Throwable t) {
+        if (t == null) {
+            return "null";
+        }
+        StringBuilder out = new StringBuilder();
+        Throwable current = t;
+        boolean probed = false;
+        for (int depth = 0; current != null && depth < 4; depth++) {
+            if (depth > 0) {
+                out.append(" <- caused by ");
+            }
+            out.append(current.getClass().getName());
+            String message = current.getMessage();
+            if (message != null && message.length() > 0) {
+                out.append(": ").append(message);
+            }
+            if (depth == 0) {
+                StackTraceElement[] frames = current.getStackTrace();
+                if (frames.length > 0) {
+                    out.append(" at ").append(frames[0]);
+                }
+            }
+            String failing = failingClassName(current);
+            if (failing != null) {
+                out.append(" [failing class ").append(failing).append(']');
+                if (!probed) {
+                    probed = true;
+                    appendClassProbe(out, failing);
+                }
+            }
+            current = current.getCause();
+        }
+        return out.toString();
+    }
+
+    /** The class a linkage error names, dotted; null for anything else. */
+    private static String failingClassName(Throwable t) {
+        String message = t.getMessage();
+        if (message == null || message.length() == 0) {
+            return null;
+        }
+        if (t instanceof NoClassDefFoundError) {
+            return message.replace('/', '.');
+        }
+        if (t instanceof ClassNotFoundException) {
+            return message;
+        }
+        return null;
+    }
+
+    /** Whether a named class resolves from Boot's loader, appended to a failure line. */
+    private static void appendClassProbe(StringBuilder out, String className) {
+        try {
+            Class.forName(className, false, Boot.class.getClassLoader());
+            out.append(" [class resolves from Boot's loader]");
+        } catch (Throwable probe) {
+            out.append(" [class does not resolve: ").append(probe.getClass().getName());
+            if (probe.getMessage() != null) {
+                out.append(": ").append(probe.getMessage());
+            }
+            out.append(']');
         }
     }
 
@@ -1728,6 +1849,7 @@ public final class Boot {
     private static int lunarHudFailures;
     private static boolean lunarHudFailureLogged;
     private static boolean lunarHudDisabledLogged;
+    private static boolean lunarHudWorldLogged;
     private static Method lunarHudHandler;
     private static Constructor<?> lunarHudEventCtor;
     private static Constructor<?> lunarHudCtxCtor;
@@ -1870,7 +1992,8 @@ public final class Boot {
             if (!lunarHudFailureLogged) {
                 lunarHudFailureLogged = true;
                 System.err.println("[ojbs-helper] Boot lunar HUD failed, falling back to the"
-                        + " ojbs HUD after " + MAX_LUNAR_HUD_FAILURES + " errors: " + t);
+                        + " ojbs HUD after " + MAX_LUNAR_HUD_FAILURES + " errors: "
+                        + describeThrowable(t));
             }
             if (lunarHudFailures >= MAX_LUNAR_HUD_FAILURES && !lunarHudDisabledLogged) {
                 lunarHudDisabledLogged = true;
@@ -1884,6 +2007,11 @@ public final class Boot {
         try {
             return lunarMcType.getMethod("bridge$getWorld").invoke(minecraft) != null;
         } catch (Throwable t) {
+            if (!lunarHudWorldLogged) {
+                lunarHudWorldLogged = true;
+                System.err.println("[ojbs-helper] Lunar HUD waits for the Lunar Minecraft bridge: "
+                        + describeThrowable(t));
+            }
             return false;
         }
     }
@@ -2030,28 +2158,24 @@ public final class Boot {
     }
 
     /** Builds the per-frame event: legacy poviz with live ticks, ctx, mouse in GUI units. */
-    private static Object buildLunarHudEvent(Object minecraft, int[] size) {
-        try {
-            float partial = lunarPartialTick(minecraft);
-            Object poviz = lunarPovizFactory != null
-                    ? lunarPovizFactory.invoke(null, Float.valueOf(partial))
-                    : lunarPovizLegacyCtor.newInstance(Float.valueOf(partial));
-            if (poviz == null) {
-                return null;
-            }
-            Object ctx = lunarHudCtxCtor != null
-                    ? lunarHudCtxCtor.newInstance(lunarRenderer)
-                    : lunarHudLegacyCtxCtor.newInstance(poviz);
-            if (ctx == null) {
-                return null;
-            }
-            double[] mouse = lunarMouse(minecraft, size);
-            Object mouseObject = lunarHudMouseCtor.newInstance(
-                    Double.valueOf(mouse[0]), Double.valueOf(mouse[1]));
-            return lunarHudEventCtor.newInstance(poviz, ctx, mouseObject);
-        } catch (Throwable t) {
+    private static Object buildLunarHudEvent(Object minecraft, int[] size) throws Exception {
+        float partial = lunarPartialTick(minecraft);
+        Object poviz = lunarPovizFactory != null
+                ? lunarPovizFactory.invoke(null, Float.valueOf(partial))
+                : lunarPovizLegacyCtor.newInstance(Float.valueOf(partial));
+        if (poviz == null) {
             return null;
         }
+        Object ctx = lunarHudCtxCtor != null
+                ? lunarHudCtxCtor.newInstance(lunarRenderer)
+                : lunarHudLegacyCtxCtor.newInstance(poviz);
+        if (ctx == null) {
+            return null;
+        }
+        double[] mouse = lunarMouse(minecraft, size);
+        Object mouseObject = lunarHudMouseCtor.newInstance(
+                Double.valueOf(mouse[0]), Double.valueOf(mouse[1]));
+        return lunarHudEventCtor.newInstance(poviz, ctx, mouseObject);
     }
 
     private static float lunarPartialTick(Object minecraft) {

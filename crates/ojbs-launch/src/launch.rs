@@ -114,6 +114,8 @@ pub const LUNAR_MENU_JAR_PREFIXES: &[&str] = &[
 
 /// Lunar multiver jars under `<lunar_dir>/offline/multiver`, sorted, existing files only.
 /// Empty when the Lunar install is absent, so a non-Lunar install still launches.
+/// Third-party jars the multiver classes link against come from
+/// [`lunar_dependency_jars`].
 pub fn lunar_menu_jars(lunar_dir: &Path) -> Vec<PathBuf> {
     let dir = lunar_dir.join("offline").join("multiver");
     let entries = match std::fs::read_dir(&dir) {
@@ -139,6 +141,184 @@ pub fn lunar_menu_jars(lunar_dir: &Path) -> Vec<PathBuf> {
     jars
 }
 
+/// One third-party jar family the Lunar multiver classpath needs at runtime.
+#[derive(Debug, Clone, Copy)]
+pub struct LunarDependency {
+    /// Jar file-name prefix, dash included ("fastutil-").
+    pub artifact: &'static str,
+    /// Version proved by a spike or shipped by Lunar; the newest available wins when absent.
+    pub preferred: Option<&'static str>,
+}
+
+/// Third-party jars Lunar's multiver classes link against that the vanilla 1.8.9
+/// classpath does not provide. The rest of Lunar's runtime set is already on it:
+/// netty-all 4.0.23, guava 17.0, authlib 1.5.21, commons-lang3 3.3.2, commons-io 2.4,
+/// log4j-api/core 2.0-beta9, lwjgl 2.9.4, jinput 2.0.5, jutils 1.0.0 (1.8.9 manifest
+/// in `.minecraft`), plus gson 2.2.4 which is too old: genesis shades the gson
+/// Lunar ships (2.11.0, `META-INF/maven/com.google.code.gson/gson/pom.properties`)
+/// and the Lunar jars are ordered before the vanilla libraries so 2.11.0 wins.
+pub const LUNAR_RUNTIME_DEPENDENCIES: &[LunarDependency] = &[
+    // No 8.5.12 jar on this machine; `.minecraft` carries 8.5.6, which has
+    // `Object2IntMap` (the class the real HUD died on).
+    LunarDependency {
+        artifact: "fastutil-",
+        preferred: None,
+    },
+    // The menu spike proved 1.10.5 (`Vector3ic`).
+    LunarDependency {
+        artifact: "joml-",
+        preferred: Some("1.10.5"),
+    },
+];
+
+/// Library folder names under the Lunar install searched for third-party jars.
+pub const LUNAR_LIBRARY_DIRS: &[&str] = &["jit/libs", "libraries", "cache"];
+
+/// Cap on directories walked per library root.
+const LUNAR_LIBRARY_SCAN_MAX_DIRS: usize = 4096;
+/// Cap on directory depth under one root.
+const LUNAR_LIBRARY_SCAN_MAX_DEPTH: usize = 12;
+
+/// Library roots for Lunar's third-party jars: the Lunar install's own folders
+/// first (its version wins a tie), then the vanilla `.minecraft/libraries`.
+pub fn lunar_library_roots(mc_root: &Path, lunar_dir: &Path) -> Vec<PathBuf> {
+    let mut roots: Vec<PathBuf> = LUNAR_LIBRARY_DIRS
+        .iter()
+        .map(|dir| lunar_dir.join(dir))
+        .collect();
+    roots.push(mc_root.join("libraries"));
+    roots
+}
+
+/// Every `.jar` under `root`, depth and directory count bounded; unreadable
+/// directories are skipped. A missing root yields nothing.
+fn scan_jars(root: &Path) -> Vec<PathBuf> {
+    let mut jars = Vec::new();
+    if !root.is_dir() {
+        return jars;
+    }
+    let mut stack = vec![(root.to_path_buf(), 0usize)];
+    let mut dirs = 0usize;
+    while let Some((dir, depth)) = stack.pop() {
+        if depth > LUNAR_LIBRARY_SCAN_MAX_DEPTH || dirs >= LUNAR_LIBRARY_SCAN_MAX_DIRS {
+            continue;
+        }
+        dirs += 1;
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(_) => continue,
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push((path, depth + 1));
+            } else if path.is_file()
+                && path
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .map_or(false, |ext| ext.eq_ignore_ascii_case("jar"))
+            {
+                jars.push(path);
+            }
+        }
+    }
+    jars
+}
+
+/// Version of one jar of `artifact` ("fastutil-8.5.6.jar" -> "8.5.6"), or `None`
+/// for another artifact and for source/javadoc/native classifiers.
+fn dependency_version<'a>(file_name: &'a str, artifact: &str) -> Option<&'a str> {
+    let version = file_name.strip_prefix(artifact)?.strip_suffix(".jar")?;
+    if version.is_empty()
+        || version.contains("-sources")
+        || version.contains("-javadoc")
+        || version.contains("-natives-")
+    {
+        return None;
+    }
+    Some(version)
+}
+
+/// Segment-wise version order: numeric segments compare as numbers ("8.5.12" >
+/// "8.5.6"), anything else case-insensitively as text.
+fn version_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+
+    let mut a_parts = a.split(['.', '-', '_', '+']);
+    let mut b_parts = b.split(['.', '-', '_', '+']);
+    loop {
+        match (a_parts.next(), b_parts.next()) {
+            (None, None) => return Ordering::Equal,
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(x), Some(y)) => {
+                let order = match (x.parse::<u64>(), y.parse::<u64>()) {
+                    (Ok(xn), Ok(yn)) => xn.cmp(&yn),
+                    _ => x.to_ascii_lowercase().cmp(&y.to_ascii_lowercase()),
+                };
+                if order != Ordering::Equal {
+                    return order;
+                }
+            }
+        }
+    }
+}
+
+/// Best jar for every dependency in [`LUNAR_RUNTIME_DEPENDENCIES`] under `roots`:
+/// the preferred version when present, the newest otherwise. A dependency whose
+/// artifact is already on `classpath` (same file-name prefix) is skipped, so the
+/// vanilla libraries are never duplicated. Existing files only, deterministic order.
+pub fn lunar_dependency_jars(roots: &[PathBuf], classpath: &[PathBuf]) -> Vec<PathBuf> {
+    let mut jars: Vec<PathBuf> = roots.iter().flat_map(|root| scan_jars(root)).collect();
+    jars.sort();
+    jars.dedup();
+    let present: Vec<String> = classpath
+        .iter()
+        .filter_map(|path| path.file_name())
+        .map(|name| name.to_string_lossy().to_ascii_lowercase())
+        .collect();
+    let mut selected = Vec::new();
+    for dependency in LUNAR_RUNTIME_DEPENDENCIES {
+        let artifact = dependency.artifact.to_ascii_lowercase();
+        if present.iter().any(|name| name.starts_with(&artifact)) {
+            continue;
+        }
+        // (is the preferred version, version, path); exact preferred first, then newest.
+        let mut best: Option<(bool, String, &PathBuf)> = None;
+        for jar in &jars {
+            let file_name = match jar.file_name().and_then(|name| name.to_str()) {
+                Some(name) => name,
+                None => continue,
+            };
+            let version = match dependency_version(file_name, dependency.artifact) {
+                Some(version) => version,
+                None => continue,
+            };
+            let preferred = dependency
+                .preferred
+                .map_or(false, |wanted| wanted == version);
+            let better = match &best {
+                None => true,
+                Some((best_preferred, best_version, _)) => {
+                    (preferred && !best_preferred)
+                        || (preferred == *best_preferred
+                            && version_cmp(version, best_version)
+                                == std::cmp::Ordering::Greater)
+                }
+            };
+            if better {
+                best = Some((preferred, version.to_string(), jar));
+            }
+        }
+        if let Some((_, _, path)) = best {
+            selected.push(path.clone());
+        }
+    }
+    selected
+}
+
+
+/// `None` means automatic: on when the jars exist and the runtime can load them.
 /// Forced Lunar-menu setting from `-Dojbs.lunarMenu=on|off` in the extra JVM args.
 /// `None` means automatic: on when the jars exist and the runtime can load them.
 pub fn lunar_menu_setting(jvm_args: &[String]) -> Option<bool> {
@@ -1446,15 +1626,25 @@ pub fn build_plan(req: &LaunchRequest, log: &mut dyn FnMut(&str)) -> Result<Laun
                 java.display()
             ));
         } else {
+            let mut lunar_classpath: Vec<PathBuf> = Vec::new();
             for jar in &lunar_jars {
                 if seen.insert(jar.clone()) {
-                    classpath.push(jar.clone());
+                    lunar_classpath.push(jar.clone());
                 }
             }
+            let library_roots = lunar_library_roots(&req.mc_root, &lunar_root);
+            for jar in lunar_dependency_jars(&library_roots, &classpath) {
+                if seen.insert(jar.clone()) {
+                    lunar_classpath.push(jar);
+                }
+            }
+            // Before the vanilla libraries: genesis shades the gson Lunar ships (2.11.0)
+            // and it must win over the 1.8.9 manifest's gson 2.2.4.
+            classpath.splice(1..1, lunar_classpath.iter().cloned());
             log(&format!(
                 "lunar-menu: added {} jar(s): {}",
-                lunar_jars.len(),
-                lunar_jars
+                lunar_classpath.len(),
+                lunar_classpath
                     .iter()
                     .map(|jar| jar.display().to_string())
                     .collect::<Vec<_>>()
@@ -2766,6 +2956,52 @@ mod tests {
             "sorted, existing files, no optifine/json entries"
         );
         assert!(lunar_menu_jars(Path::new("C:/definitely/not/here")).is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn version_cmp_orders_numeric_segments() {
+        use std::cmp::Ordering;
+        assert_eq!(version_cmp("8.5.12", "8.5.6"), Ordering::Greater);
+        assert_eq!(version_cmp("1.10.5", "1.10.5"), Ordering::Equal);
+        assert_eq!(version_cmp("4.0.23.Final", "4.1.0"), Ordering::Less);
+        assert_eq!(version_cmp("2.0-beta9", "2.22.1"), Ordering::Less);
+    }
+
+    #[test]
+    fn lunar_dependency_jars_prefer_proved_versions_and_skip_present_artifacts() {
+        let root = std::env::temp_dir().join(format!("ojbs-lunar-deps-{}", std::process::id()));
+        let libraries = root.join("libraries");
+        for rel in [
+            "it/unimi/dsi/fastutil/8.5.6/fastutil-8.5.6.jar",
+            "it/unimi/dsi/fastutil/8.5.12/fastutil-8.5.12.jar",
+            "org/joml/joml/1.10.4/joml-1.10.4.jar",
+            "org/joml/joml/1.10.5/joml-1.10.5.jar",
+            "org/joml/joml/1.10.5/joml-1.10.5-sources.jar",
+            "org/joml/joml/1.10.6/joml-1.10.6.jar",
+        ] {
+            let path = libraries.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, b"stub").unwrap();
+        }
+        let roots = vec![libraries.clone()];
+        let names = |jars: &[PathBuf]| -> Vec<String> {
+            jars.iter()
+                .map(|jar| jar.file_name().unwrap().to_string_lossy().into_owned())
+                .collect()
+        };
+        assert_eq!(
+            names(&lunar_dependency_jars(&roots, &[])),
+            vec!["fastutil-8.5.12.jar", "joml-1.10.5.jar"],
+            "newest fastutil, the proved joml over a newer one, sources excluded"
+        );
+        let present = vec![libraries.join("it/unimi/dsi/fastutil/8.5.6/fastutil-8.5.6.jar")];
+        assert_eq!(
+            names(&lunar_dependency_jars(&roots, &present)),
+            vec!["joml-1.10.5.jar"],
+            "fastutil is already on the classpath: never duplicated"
+        );
+        assert!(lunar_dependency_jars(&[root.join("absent")], &[]).is_empty());
         let _ = std::fs::remove_dir_all(&root);
     }
 
