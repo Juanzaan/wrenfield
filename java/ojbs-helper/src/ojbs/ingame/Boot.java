@@ -95,6 +95,12 @@ public final class Boot {
             "com.moonsworth.lunar.dqzijtbjmcqnnv.kqsgbmqrcnszsl.rkpqyrmmjgnvwb.unvfyvqjemomyl";
     private static final String LUNAR_OPEN_REASON =
             "com.moonsworth.lunar.client.fezrnkshcocqyz.sxfhddqftyswiu.jfkrvxvhvxfjnp$cjjxjbcfxowpyd";
+    private static final String LUNAR_PLATFORM_HOLDER =
+            "com.moonsworth.lunar.dqzijtbjmcqnnv.fahpcbegjwhcpj";
+    private static final String LUNAR_HANDLE =
+            "com.moonsworth.lunar.dqzijtbjmcqnnv.hgdaycbdwtbxyh";
+    private static final String LUNAR_VIEW =
+            "com.moonsworth.lunar.dqzijtbjmcqnnv.kqsgbmqrcnszsl.rkpqyrmmjgnvwb.viyeftxhtqjajc";
     private static final int MAX_LUNAR_MENU_FAILURES = 3;
 
     private Boot() {}
@@ -809,6 +815,18 @@ public final class Boot {
             Class<?> screenBridgeClass = Class.forName(LUNAR_SCREEN_BRIDGE, false, loader);
             Object bridge = mcBridgeClass.getMethod("bridge$getCurrentScreen").invoke(minecraft);
             if (bridge == null || !screenBridgeClass.isInstance(bridge)) {
+                // In-world the current screen is null; the rewind bridge is the screen the menu
+                // returns to, and is a valid unvfyvqjemomyl when the platform exposes it.
+                try {
+                    Object rewind = mcBridgeClass.getMethod("bridge$getCurrentScreenOrRewind").invoke(minecraft);
+                    if (rewind != null && screenBridgeClass.isInstance(rewind)) {
+                        bridge = rewind;
+                    }
+                } catch (Throwable missingRewind) {
+                    // older platform bridge: stay with the null answer
+                }
+            }
+            if (bridge == null || !screenBridgeClass.isInstance(bridge)) {
                 return false;
             }
             Class<?> reasonClass = Class.forName(LUNAR_OPEN_REASON, false, loader);
@@ -817,8 +835,12 @@ public final class Boot {
                     screenClass.getConstructor(screenBridgeClass, reasonClass);
             Object screen = constructor.newInstance(bridge, reason);
 
+            // The 1.8.9 Minecraft bridge casts displayScreen's argument to a GuiScreen, which the
+            // Lunar screen is not; the platform handle wraps it into the GuiScreen adapter first
+            // (research/96 section 4). Fall back to the raw screen when the handle is absent.
+            Object shown = wrapLunarScreen(loader, screen);
             Method display = mcBridgeClass.getMethod("bridge$displayScreen", screenBridgeClass);
-            display.invoke(minecraft, screen);
+            display.invoke(minecraft, shown);
             try {
                 screenClass.getMethod("init").invoke(screen);
             } catch (Throwable initFailure) {
@@ -829,6 +851,32 @@ public final class Boot {
         } catch (Throwable t) {
             logLunarMenuFailure("open", t);
             return false;
+        }
+    }
+
+    /**
+     * Wrap a Lunar {@code viyeftxhtqjajc} screen into the platform's GuiScreen adapter through
+     * {@code fahpcbegjwhcpj.dcimwkxwvahmke().afasfiixlowaxu(screen)}. The 1.8.9 Minecraft bridge
+     * casts its displayScreen argument to GuiScreen; the raw Lunar screen is not one. Returns
+     * the raw screen when the platform handle or wrapper is missing, so the caller still tries
+     * the direct path. Never throws.
+     */
+    private static Object wrapLunarScreen(ClassLoader loader, Object screen) {
+        try {
+            Class<?> holder = Class.forName(LUNAR_PLATFORM_HOLDER, false, loader);
+            Object handle = holder.getMethod("dcimwkxwvahmke").invoke(null);
+            if (handle == null) {
+                return screen;
+            }
+            Class<?> viewType = Class.forName(LUNAR_VIEW, false, loader);
+            if (!viewType.isInstance(screen)) {
+                return screen;
+            }
+            Class<?> handleType = Class.forName(LUNAR_HANDLE, false, loader);
+            Object wrapped = handleType.getMethod("afasfiixlowaxu", viewType).invoke(handle, screen);
+            return wrapped != null ? wrapped : screen;
+        } catch (Throwable t) {
+            return screen;
         }
     }
 
