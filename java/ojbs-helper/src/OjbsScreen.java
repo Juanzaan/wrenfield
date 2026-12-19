@@ -363,8 +363,10 @@ public class OjbsScreen extends axu {
     private static final int MAX_EMOTE_ID = 32;
 
     // ---- cosmetics tab (research/78) -----------------------------------------------------
-    // Data source: the helper exposes no cosmetic-catalogue getter, so this tab parses the
-    // pushed appearance panel (OjbsHelper.getCosmeticsPanel()). The producer grammar
+    // Data source: this tab parses the pushed appearance panel
+    // (OjbsHelper.getCosmeticsPanel()) and folds in the optional getter rows when the
+    // bridge exposes them (probed by reflection, same contract as the staff page). The
+    // producer grammar
     // (crates/ojbs-agent/src/appearance_display.rs) is:
     //   #<id> <Name> [<category>] <kind> asset=ok|missing
     // Optional trailing key=value fields are accepted when a future producer adds them:
@@ -373,14 +375,16 @@ public class OjbsScreen extends axu {
     // Outfits: "outfit <id> <name> [fav=0|1]". Every other line is a user header and only
     // reaches the Raw sub-tab.
     //
-    // Exact helper getters that would make this tab fully live (documented here because the
-    // bridge lives in OjbsHelper.java, which this file does not own):
+    // Optional helper getters, consumed when present (the bridge lives in OjbsHelper.java,
+    // which this file does not own):
     //   OjbsHelper.getCosmeticCatalogue() -> String[] rows
     //       "id|name|category|kind|asset|animated|scalable|colors|tags"
     //   OjbsHelper.getCosmeticState()     -> String[] rows "id|owned|equipped|favorite|new"
     //   OjbsHelper.getOutfitTable()       -> String[] rows "id|name|favorite"
-    // Equip / favourite / outfit actions already have a live path: the edit ring
-    // (OjbsHelper.addModEdit("cosmetics" or "outfits", <key>, <id>)).
+    // Equip / favourite / outfit actions have a live path: the edit ring
+    // (OjbsHelper.addModEdit("cosmetics" or "outfits", <key>, <id>)). The preview draws the
+    // 2D stand-in because no Java-side setter for the Rust preview quads exists; it carries
+    // Lunar's camera interaction instead (drag rotate, wheel zoom, 14 preset names).
     private static final int COS_MAX_ITEMS = 256;
     private static final int COS_MAX_LINES = 1024;
     private static final int COS_MAX_CELLS = 64;
@@ -404,8 +408,40 @@ public class OjbsScreen extends axu {
     private static final String[] COS_MODE_LABELS = {"OWNED", "FILTER", "SEARCH"};
     private static final int COS_SUB_ITEMS = 0;
     private static final int COS_SUB_OUTFITS = 1;
-    private static final int COS_SUB_RAW = 2;
-    private static final String[] COS_SUB_LABELS = {"Items", "Outfits", "Raw"};
+    private static final int COS_SUB_WARDROBE = 2;
+    private static final int COS_SUB_RAW = 3;
+    private static final String[] COS_SUB_LABELS = {"Items", "Outfits", "Wardrobe", "Raw"};
+    /**
+     * Lunar's 14 {@code HologramCameraPresetLegacy} names (research/78 section 3.6), in the
+     * enum order. The preview cycles these; the category only picks the starting one.
+     */
+    private static final String[] COS_CAMERA_PRESETS = {
+        "FRONT", "BACK", "DEFAULT", "SUITS", "HAT", "CLOAK", "WING",
+        "SHOES", "BELT", "NECK", "BUST", "DUMMY", "WRIST", "ITEM"
+    };
+    private static final int COS_PRESET_COUNT = COS_CAMERA_PRESETS.length;
+    /** Drag sensitivity (degrees per GUI pixel) and the zoom range of the 2D preview. */
+    private static final float COS_ROTATE_STEP = 1.15f;
+    private static final float COS_ZOOM_MIN = 0.5f;
+    private static final float COS_ZOOM_MAX = 2.5f;
+    private static final float COS_ZOOM_STEP = 0.1f;
+    private static final int COS_PITCH_LIMIT = 60;
+    /**
+     * Optional helper getters (the bridge lives in OjbsHelper.java, which this file does not
+     * own). Same probe contract as the staff page: reflection, re-probed every
+     * {@link #COS_PROBE_TICKS} ticks, absent methods leave the panel path in charge.
+     */
+    private static final int COS_GETTERS = 3;
+    private static final int COS_GETTER_CATALOGUE = 0;
+    private static final int COS_GETTER_STATE = 1;
+    private static final int COS_GETTER_OUTFITS = 2;
+    private static final String[] COS_GETTER_NAMES = {
+        "getCosmeticCatalogue", "getCosmeticState", "getOutfitTable"
+    };
+    private static final int COS_PROBE_TICKS = 200;
+    /** Wardrobe row height and the outfit-detail split. */
+    private static final int COS_WARD_ROW_H = 16;
+    private static final int COS_WARD_BTN_H = 13;
     private static final int COS_SORT_COUNT = 6;
     private static final String[] COS_SORT_LABELS = {
         "Equipped first", "New first", "A-Z", "Z-A", "Acquired (recent)", "Acquired (oldest)"
@@ -1218,8 +1254,8 @@ public class OjbsScreen extends axu {
     private int cosFavW;
     private int cosFavH;
 
-    private final int[] cosSubX = new int[3];
-    private final int[] cosSubW = new int[3];
+    private final int[] cosSubX = new int[COS_SUB_LABELS.length];
+    private final int[] cosSubW = new int[COS_SUB_LABELS.length];
     private int cosSubY;
     private final int[] cosModeX = new int[3];
     private final int[] cosModeW = new int[3];
@@ -1252,6 +1288,56 @@ public class OjbsScreen extends axu {
     private int cosOutfitSaveX;
     private int cosOutfitFavX;
     private int cosOutfitBtnW;
+
+    // ---- Locker: optional getters, optimistic state, preview camera, wardrobe -------------
+    // The getter bridge is probed exactly like the staff page: reflection against
+    // OjbsHelper.class, cached per mod-table revision for COS_PROBE_TICKS ticks.
+    private final java.lang.reflect.Method[] cosGetters =
+            new java.lang.reflect.Method[COS_GETTERS];
+    private boolean cosGettersProbed;
+    private int cosGettersRevision = -1;
+    private int cosGettersTick = -COS_PROBE_TICKS;
+    private int cosParsedGetterStamp = -1;
+    /**
+     * Optimistic equip/favourite state written through the edit ring. An override is valid
+     * only while {@link #cosRevision} is unchanged: the next catalogue revision invalidates
+     * every stamp, so the freshly pushed state wins instead of snapping back mid-frame.
+     */
+    private int cosRevision;
+    private final boolean[] cosEquipOverride = new boolean[COS_MAX_ITEMS];
+    private final boolean[] cosFavOverride = new boolean[COS_MAX_ITEMS];
+    private final int[] cosOverrideRevision = new int[COS_MAX_ITEMS];
+    private final boolean[] cosOutfitFavOverride = new boolean[COS_MAX_OUTFITS];
+    private final int[] cosOutfitOverrideRevision = new int[COS_MAX_OUTFITS];
+    /** 2D preview camera: yaw/pitch in degrees, zoom multiplier, preset -1 = category. */
+    private int cosPreset = -1;
+    private float cosYaw;
+    private float cosPitch;
+    private float cosZoom = 1.0f;
+    private boolean cosPreviewDrag;
+    private int cosPreviewDragX;
+    private int cosPreviewDragY;
+    private int cosPresetPrevX;
+    private int cosPresetPrevY;
+    private int cosPresetPrevW;
+    private int cosPresetPrevH;
+    private int cosPresetNextX;
+    private int cosPresetNextY;
+    private int cosPresetNextW;
+    private int cosPresetNextH;
+    private int cosPresetBarY;
+    // Wardrobe sub-tab: its own row hit rects so the Outfits page keeps its full-width list.
+    private final int[] cosWardRowY = new int[COS_MAX_OUTFITS];
+    private int cosWardListX;
+    private int cosWardListW;
+    private int cosWardRows;
+    private int cosWardDetailX;
+    private int cosWardDetailW;
+    private int cosWardApplyX;
+    private int cosWardApplyY;
+    private int cosWardApplyW;
+    private int cosWardSaveX;
+    private int cosWardFavX;
 
     // ---- focus / hover -------------------------------------------------------------------
     private int focusArea;
@@ -1564,6 +1650,7 @@ public class OjbsScreen extends axu {
         hudDragging = false;
         hudDragArmed = false;
         hudPressMod = -1;
+        cosPreviewDrag = false;
     }
 
     // ======================================================================================
@@ -3261,7 +3348,7 @@ public class OjbsScreen extends axu {
         drawCosmeticSubtabs(x, y, w);
         String raw = OjbsHelper.getCosmeticsPanel();
         boolean empty = raw == null || raw.trim().isEmpty();
-        if (empty && cosItemCount == 0) {
+        if (empty && cosItemCount == 0 && cosOutfitCount == 0) {
             this.q.a(fit("No appearance data yet (run with cosmetics=on)", w), x,
                     cosToolbarBottom + 2, TEXT_DIM);
             return;
@@ -3272,6 +3359,10 @@ public class OjbsScreen extends axu {
         }
         if (cosSubTab == COS_SUB_OUTFITS) {
             drawCosmeticOutfits();
+            return;
+        }
+        if (cosSubTab == COS_SUB_WARDROBE) {
+            drawCosmeticWardrobe();
             return;
         }
         drawCosmeticToolbar();
@@ -3304,11 +3395,27 @@ public class OjbsScreen extends axu {
             this.q.a(label, cosSubX[i] + (cosSubW[i] - this.q.a(label)) / 2, cosSubY + 3,
                     on ? WHITE : TEXT_DIM);
         }
-        String source = "panel";
+        String source = cosDataSource();
         int sw = this.q.a(source);
-        if (x + w - sw > cosSubX[2] + cosSubW[2] + 4) {
+        int last = COS_SUB_LABELS.length - 1;
+        if (x + w - sw > cosSubX[last] + cosSubW[last] + 4) {
             this.q.a(source, x + w - sw, cosSubY + 3, TEXT_DISABLED);
         }
+    }
+
+    /** Where the Locker's rows come from: the pushed panel, the optional getters, or both. */
+    private String cosDataSource() {
+        probeCosGetters();
+        int found = 0;
+        for (int i = 0; i < COS_GETTERS; i++) {
+            if (cosGetters[i] != null) {
+                found++;
+            }
+        }
+        if (found == 0) {
+            return "panel";
+        }
+        return found == COS_GETTERS ? "panel+api" : "api";
     }
 
     /** Mode chips, search field, sort button and the four filter chips. */
@@ -3585,8 +3692,8 @@ public class OjbsScreen extends axu {
         roundRect(x, y, w, h, RADIUS_CARD, 0x40101418);
         int cx = x + w / 2;
         int baseY = y + h - 6;
-        int rx = Math.max(4, w / 3);
-        // Pedestal: half-ellipse rows.
+        int rx = Math.max(4, Math.min(w / 2, (int) (w / 3 * cosZoom)));
+        // Pedestal: half-ellipse rows, widened by the zoom.
         for (int dy = 0; dy < 4; dy++) {
             int span = isqrt(Math.max(0, rx * rx - (dy * rx / 4) * (dy * rx / 4)));
             fill(cx - span, baseY + dy, span * 2, 1, dy == 0 ? 0x604F94FC : 0x301E1E1E);
@@ -3595,30 +3702,80 @@ public class OjbsScreen extends axu {
         if (scale < 6) {
             return;
         }
-        int bodyW = scale * 2 / 3;
+        scale = Math.max(4, Math.min(Math.min(w, h) / 2, (int) (scale * cosZoom)));
+        float yawRad = (float) Math.toRadians(cosYaw);
+        int yawShift = (int) (Math.sin(yawRad) * scale * 0.45f);
+        float face = Math.abs((float) Math.cos(yawRad));
+        int bodyW = Math.max(2, (int) (scale * 2 / 3 * (0.55f + 0.45f * face)));
         int head = Math.max(3, scale / 4);
         int bustY = baseY - scale;
-        // Shoulders and torso.
+        int pitchShift = (int) (cosPitch * scale / 120.0f);
+        // Shoulders and torso; rows lean toward the yaw offset so a spin reads.
         for (int r = 0; r < scale; r++) {
             int span = bodyW / 2 + (r < scale / 3 ? (scale / 3 - r) / 2 : 0);
-            fill(cx - span, bustY + r, span * 2, 1, r < 2 ? 0x30FFFFFF : 0x204F94FC);
+            int lean = yawShift * r / Math.max(1, scale);
+            fill(cx - span + lean, bustY + r, span * 2, 1, r < 2 ? 0x30FFFFFF : 0x204F94FC);
         }
-        // Head.
-        roundRect(cx - head / 2, bustY - head - 1, head, head, Math.max(1, head / 3),
-                0xFFB8A88E);
-        // Item glow: a category-tinted diamond above the bust.
+        // Head: narrowed by yaw, lifted by pitch.
+        int headW = Math.max(2, (int) (head * (0.55f + 0.45f * face)));
+        roundRect(cx - headW / 2 + yawShift, bustY - head - 1 + pitchShift,
+                headW, head, Math.max(1, head / 3), 0xFFB8A88E);
+        // Item glow: a category-tinted diamond above the bust, following the camera.
         int glow = Math.max(4, scale / 3);
         int tint = badgeColor(cosCategories[cosSelected]);
         for (int r = 0; r < glow; r++) {
             int span = glow - r;
-            fill(cx - span, bustY - head - 3 - glow + r, span * 2, 1, (tint & 0x00FFFFFF)
-                    | (((r + 1) * 0x30 / glow) << 24));
+            fill(cx - span + yawShift * 2, bustY - head - 3 - glow + r + pitchShift,
+                    span * 2, 1, (tint & 0x00FFFFFF) | (((r + 1) * 0x30 / glow) << 24));
         }
+        // The item itself: the same procedural category glyph the cards use.
+        int icon = Math.max(6, Math.min(scale / 2, 14));
+        int iconX = Math.max(x + 2, Math.min(x + w - icon - 2, cx - icon / 2 + yawShift * 2));
+        int iconY = Math.max(y + 2, bustY - head - 2 - icon + pitchShift);
+        drawCosmeticGlyph(iconX, iconY, icon, cosCategories[cosSelected]);
         if (cosEquipped[cosSelected]) {
             roundedOutline(x + 1, y + 1, w - 2, h - 2, RADIUS_CARD, ACCENT);
         }
-        String preset = cosCategoryPreset(cosCategories[cosSelected]);
-        this.q.a(fit(preset, w - 6), x + 3, y + h - 10, TEXT_DISABLED);
+        String preset = fit(cosPresetName(), Math.max(1, w - 26));
+        this.q.a(preset, cx - this.q.a(preset) / 2, cosPresetBarY, TEXT_DISABLED);
+        this.q.a("<", cosPresetPrevX + 2, cosPresetPrevY, TEXT_DIM);
+        this.q.a(">", cosPresetNextX + 2, cosPresetNextY, TEXT_DIM);
+        String zoom = "x" + (Math.round(cosZoom * 10) / 10.0f);
+        this.q.a(zoom, x + w - this.q.a(zoom) - 2, y + 2, TEXT_DISABLED);
+        if (h > 30) {
+            this.q.a("drag - wheel", x + 2, y + 2, TEXT_DISABLED);
+        }
+    }
+
+    /** Active camera-preset name: an explicit cycle, else the selected category's preset. */
+    private String cosPresetName() {
+        if (cosPreset >= 0 && cosPreset < COS_PRESET_COUNT) {
+            return COS_CAMERA_PRESETS[cosPreset];
+        }
+        return cosSelected >= 0 && cosSelected < cosItemCount
+                ? cosCategoryPreset(cosCategories[cosSelected]) : "DUMMY";
+    }
+
+    private int cosPresetIndexForCategory() {
+        String preset = cosPresetName();
+        for (int i = 0; i < COS_PRESET_COUNT; i++) {
+            if (COS_CAMERA_PRESETS[i].equalsIgnoreCase(preset)) {
+                return i;
+            }
+        }
+        return COS_PRESET_COUNT - 1;
+    }
+
+    private void cosCyclePreset(int dir) {
+        int base = cosPreset >= 0 ? cosPreset : cosPresetIndexForCategory();
+        cosPreset = ((base + dir) % COS_PRESET_COUNT + COS_PRESET_COUNT) % COS_PRESET_COUNT;
+    }
+
+    private void cosResetPreview() {
+        cosPreset = -1;
+        cosYaw = 0;
+        cosPitch = 0;
+        cosZoom = 1.0f;
     }
 
     /** Lunar camera-preset name for a category (research/78 section 3.6), display only. */
@@ -3716,6 +3873,160 @@ public class OjbsScreen extends axu {
         this.q.a("Fav", cosOutfitFavX + 13, by + 2, TEXT_DIM);
     }
 
+    /**
+     * Wardrobe sub-tab: the outfit list on the left, the selected outfit's detail on the
+     * right, and one action bar (Apply / Save / Fav) at the bottom. Every action is the
+     * existing edit ring: {@code outfits|apply|id}, {@code outfits|save|id},
+     * {@code outfits|favourite|id}.
+     */
+    private void drawCosmeticWardrobe() {
+        int top = cosOutfitTop;
+        int limit = contentY + contentH;
+        if (cosOutfitCount == 0) {
+            this.q.a(fit("No outfits pushed", contentW), contentX, top, TEXT_DIM);
+            int y = top + 12;
+            String[] notes = {
+                "API: OjbsHelper.getOutfitTable() -> String[]",
+                "     rows \"id|name|favorite\"",
+                "Edits: addModEdit(\"outfits\", \"apply|save|favourite\", id)"
+            };
+            for (int i = 0; i < notes.length && y + this.q.a < limit; i++) {
+                this.q.a(fit(notes[i], contentW), contentX, y, TEXT_DISABLED);
+                y += this.q.a + 1;
+            }
+            return;
+        }
+        roundRect(cosWardListX - 2, top - 2, Math.max(1, cosWardListW + 2),
+                Math.max(1, cosWardApplyY - 4 - top), RADIUS_CARD, 0x30000000);
+        for (int r = 0; r < cosWardRows; r++) {
+            int i = cosOutfitScroll + r;
+            if (i >= cosOutfitCount) {
+                break;
+            }
+            int ry = cosWardRowY[i];
+            if (ry < 0) {
+                continue;
+            }
+            boolean selected = i == cosOutfitSelected;
+            boolean hover = inRect(lastMouseX, lastMouseY, cosWardListX, ry, cosWardListW,
+                    COS_WARD_ROW_H - 1);
+            roundRect(cosWardListX, ry, cosWardListW, COS_WARD_ROW_H - 1, RADIUS_ROW,
+                    selected ? ROW_SELECTED : (hover ? ROW_HOVER : ROW_BG));
+            if (selected) {
+                roundRect(cosWardListX, ry, 2, COS_WARD_ROW_H - 1, 1, ACCENT);
+            }
+            drawStar(cosWardListX + 4, ry + 3, 8,
+                    cosOutfitFav[i] ? 0xFFFFD24A : TEXT_DISABLED);
+            String name = cosOutfitNames[i] == null ? "-" : cosOutfitNames[i];
+            this.q.a(fit(name, cosWardListW - 18), cosWardListX + 14, ry + 4,
+                    selected ? WHITE : TEXT);
+        }
+        drawScrollbar(cosWardListX + cosWardListW - 4, top, 3,
+                Math.max(0, cosWardApplyY - 4 - top), cosOutfitCount,
+                Math.max(1, cosWardRows), cosOutfitScroll);
+
+        if (cosWardDetailW > 12) {
+            int dx = cosWardDetailX;
+            int dw = cosWardDetailW;
+            roundRect(dx, top - 2, dw, Math.max(1, cosWardApplyY - 4 - top), RADIUS_CARD,
+                    0x40000000);
+            int sel = cosOutfitSelected;
+            if (sel < 0 || sel >= cosOutfitCount) {
+                this.q.a(fit("Select an outfit", dw - 6), dx + 3, top, TEXT_DISABLED);
+            } else {
+                int dy = top;
+                this.q.a(fit(cosOutfitNames[sel] == null ? "-" : cosOutfitNames[sel], dw - 6),
+                        dx + 3, dy, WHITE);
+                dy += this.q.a + 1;
+                this.q.a(fit("#" + (cosOutfitIds[sel] == null ? "?" : cosOutfitIds[sel]),
+                        dw - 6), dx + 3, dy, TEXT_DISABLED);
+                dy += this.q.a + 2;
+                this.q.a(fit(cosOutfitFav[sel] ? "favourite" : "not favourite", dw - 6),
+                        dx + 3, dy, cosOutfitFav[sel] ? 0xFFFFD24A : TEXT_DIM);
+                dy += this.q.a + 2;
+                int equipped = cosEquippedCount();
+                this.q.a(fit(equipped + " item" + (equipped == 1 ? "" : "s") + " equipped",
+                        dw - 6), dx + 3, dy, TEXT_DIM);
+                dy += this.q.a + 1;
+                int shown = 0;
+                for (int i = 0; i < cosItemCount && shown < 4
+                        && dy + this.q.a < cosWardApplyY - 2; i++) {
+                    if (!cosEquipped[i]) {
+                        continue;
+                    }
+                    this.q.a(fit("- " + cosNames[i], dw - 6), dx + 3, dy, TEXT_DISABLED);
+                    dy += this.q.a;
+                    shown++;
+                }
+                if (equipped > shown && dy + this.q.a < cosWardApplyY - 2) {
+                    this.q.a(fit("+" + (equipped - shown) + " more", dw - 6), dx + 3, dy,
+                            TEXT_DISABLED);
+                }
+            }
+        }
+        int by = cosWardApplyY;
+        drawWardrobeButton(cosWardApplyX, by, cosWardApplyW, "Apply", ACCENT_DARK, WHITE);
+        drawWardrobeButton(cosWardSaveX, by, cosWardApplyW, "Save", TAB_BG, TEXT_DIM);
+        boolean favHover = inRect(lastMouseX, lastMouseY, cosWardFavX, by, cosWardApplyW,
+                COS_WARD_BTN_H);
+        roundRect(cosWardFavX, by, cosWardApplyW, COS_WARD_BTN_H, RADIUS_CHIP,
+                favHover ? ROW_HOVER : TAB_BG);
+        int sel = cosOutfitSelected;
+        boolean fav = sel >= 0 && sel < cosOutfitCount && cosOutfitFav[sel];
+        drawStar(cosWardFavX + 3, by + 2, 8, fav ? 0xFFFFD24A : TEXT_DIM);
+        this.q.a("Fav", cosWardFavX + 13, by + 3, fav ? 0xFFFFD24A : TEXT_DIM);
+    }
+
+    private void drawWardrobeButton(int x, int y, int w, String label, int bg, int fg) {
+        boolean hover = inRect(lastMouseX, lastMouseY, x, y, w, COS_WARD_BTN_H);
+        roundRect(x, y, w, COS_WARD_BTN_H, RADIUS_CHIP, hover ? ACCENT : bg);
+        this.q.a(label, x + 4, y + 3, hover ? WHITE : fg);
+    }
+
+    /** Rows, scroll clamp and the action bar rects for the wardrobe sub-tab. */
+    private void layoutCosmeticWardrobe() {
+        int top = cosOutfitTop;
+        int bottom = contentY + contentH;
+        cosWardApplyY = bottom - COS_WARD_BTN_H;
+        int gap = 3;
+        int btnW = Math.max(18, (contentW - gap * 2) / 3);
+        cosWardApplyW = btnW;
+        cosWardApplyX = contentX;
+        cosWardSaveX = contentX + btnW + gap;
+        cosWardFavX = contentX + (btnW + gap) * 2;
+        int listBottom = Math.max(top, cosWardApplyY - 4);
+        cosWardRows = Math.max(1, (listBottom - top) / COS_WARD_ROW_H);
+        cosOutfitRowsVisible = cosWardRows;
+        cosOutfitScroll = clampInt(cosOutfitScroll, 0,
+                Math.max(0, cosOutfitCount - cosWardRows));
+        cosOutfitSelected = clampInt(cosOutfitSelected, 0, Math.max(0, cosOutfitCount - 1));
+        int split = contentW >= 170 ? contentW * 56 / 100 : contentW;
+        cosWardListX = contentX;
+        cosWardListW = Math.max(1, split - 4);
+        cosWardDetailX = contentX + split;
+        cosWardDetailW = Math.max(0, contentW - split);
+        for (int i = 0; i < COS_MAX_OUTFITS; i++) {
+            cosWardRowY[i] = -1;
+        }
+        for (int r = 0; r < cosWardRows; r++) {
+            int i = cosOutfitScroll + r;
+            if (i >= cosOutfitCount) {
+                break;
+            }
+            cosWardRowY[i] = top + r * COS_WARD_ROW_H;
+        }
+    }
+
+    private int cosEquippedCount() {
+        int count = 0;
+        for (int i = 0; i < cosItemCount; i++) {
+            if (cosEquipped[i]) {
+                count++;
+            }
+        }
+        return count;
+    }
+
     /** Original text view, kept as the Raw sub-tab. */
     private void drawCosmeticRaw(int x, int y, int w) {
         String raw = OjbsHelper.getCosmeticsPanel();
@@ -3751,12 +4062,26 @@ public class OjbsScreen extends axu {
         if (raw == null) {
             raw = "";
         }
-        if (cosParsed && raw == cosParsedRaw) {
+        int stamp = cosGetterStamp();
+        if (cosParsed && raw == cosParsedRaw && stamp == cosParsedGetterStamp) {
             return;
         }
         cosParsedRaw = raw;
         cosParsed = true;
+        cosParsedGetterStamp = stamp;
         parseCosmeticsPanel(raw);
+    }
+
+    /** Bitmask of the optional getters that resolved on the last probe. */
+    private int cosGetterStamp() {
+        probeCosGetters();
+        int stamp = 0;
+        for (int i = 0; i < COS_GETTERS; i++) {
+            if (cosGetters[i] != null) {
+                stamp |= 1 << i;
+            }
+        }
+        return stamp;
     }
 
     /**
@@ -3769,6 +4094,7 @@ public class OjbsScreen extends axu {
         }
         cosItemCount = 0;
         cosOutfitCount = 0;
+        cosRevision++;
         int start = 0;
         int length = raw.length();
         int parsedLines = 0;
@@ -3789,6 +4115,8 @@ public class OjbsScreen extends axu {
                 parseOutfitLine(line);
             }
         }
+        mergeCosmeticHelperRows();
+        applyCosmeticOverrides();
         rebuildCosmeticsCategories();
         rebuildCosmeticFilterNames();
         cosTokenizeQuery();
@@ -3915,6 +4243,193 @@ public class OjbsScreen extends axu {
         }
         cosOutfitNames[slot] = name.length() == 0 ? words[0] : name.toString();
         cosOutfitCount++;
+    }
+
+    // ---- optional helper getters (same probe contract as the staff page) -----------------
+
+    /** Probes getCosmeticCatalogue/getCosmeticState/getOutfitTable by reflection. */
+    private void probeCosGetters() {
+        int revision = OjbsHelper.getModTableRevision();
+        boolean stale = tick - cosGettersTick >= COS_PROBE_TICKS;
+        if (cosGettersProbed && revision == cosGettersRevision && !stale) {
+            return;
+        }
+        cosGettersProbed = true;
+        cosGettersRevision = revision;
+        cosGettersTick = tick;
+        for (int i = 0; i < COS_GETTERS; i++) {
+            try {
+                cosGetters[i] = OjbsHelper.class.getMethod(COS_GETTER_NAMES[i]);
+            } catch (Throwable ignored) {
+                cosGetters[i] = null;
+            }
+        }
+    }
+
+    /** One optional getter's rows, or null when the bridge does not expose it (yet). */
+    private String[] cosHelperRows(int slot) {
+        if (slot < 0 || slot >= COS_GETTERS) {
+            return null;
+        }
+        probeCosGetters();
+        java.lang.reflect.Method method = cosGetters[slot];
+        if (method == null) {
+            return null;
+        }
+        try {
+            Object out = method.invoke(null);
+            return out instanceof String[] ? (String[]) out : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    /**
+     * Folds the optional pushes into the panel model, in order: catalogue rows add or update
+     * items, state rows set owned/equipped/favourite/new by id, outfit rows upsert the
+     * wardrobe list. Absent getters leave the parsed panel untouched.
+     */
+    private void mergeCosmeticHelperRows() {
+        String[] catalogue = cosHelperRows(COS_GETTER_CATALOGUE);
+        if (catalogue != null) {
+            for (int r = 0; r < catalogue.length && r < COS_MAX_LINES; r++) {
+                String[] f = staffFields(catalogue[r]);
+                String id = field(f, 0, "");
+                if (id.length() == 0) {
+                    continue;
+                }
+                int index = cosUpsertItem(id);
+                if (index < 0) {
+                    break;
+                }
+                cosNames[index] = field(f, 1, cosNames[index]);
+                cosCategories[index] = field(f, 2, cosCategories[index]);
+                cosKinds[index] = field(f, 3, cosKinds[index]);
+                if (f.length > 4 && f[4].length() > 0) {
+                    cosAssetOk[index] = !f[4].equalsIgnoreCase("missing")
+                            && cosBool(f[4], cosAssetOk[index]);
+                }
+                if (f.length > 5 && f[5].length() > 0) {
+                    cosAnimated[index] = cosBool(f[5], cosAnimated[index]);
+                }
+                if (f.length > 6 && f[6].length() > 0) {
+                    cosScalable[index] = cosBool(f[6], cosScalable[index]);
+                }
+                if (f.length > 7) {
+                    cosColors[index] = cosCleanList(f[7]);
+                }
+                if (f.length > 8) {
+                    cosTags[index] = cosCleanList(f[8]);
+                }
+            }
+        }
+        String[] state = cosHelperRows(COS_GETTER_STATE);
+        if (state != null) {
+            for (int r = 0; r < state.length && r < COS_MAX_LINES; r++) {
+                String[] f = staffFields(state[r]);
+                int index = cosIndexOf(field(f, 0, ""));
+                if (index < 0) {
+                    continue;
+                }
+                cosOwned[index] = cosBool(field(f, 1, "true"), cosOwned[index]);
+                cosEquipped[index] = cosBool(field(f, 2, "false"), cosEquipped[index]);
+                cosFavourite[index] = cosBool(field(f, 3, "false"), cosFavourite[index]);
+                cosIsNew[index] = cosBool(field(f, 4, "false"), cosIsNew[index]);
+            }
+        }
+        String[] outfits = cosHelperRows(COS_GETTER_OUTFITS);
+        if (outfits != null) {
+            for (int r = 0; r < outfits.length && r < COS_MAX_LINES; r++) {
+                String[] f = staffFields(outfits[r]);
+                String id = field(f, 0, "");
+                if (id.length() == 0) {
+                    continue;
+                }
+                int slot = cosOutfitIndexOf(id);
+                if (slot < 0) {
+                    if (cosOutfitCount >= COS_MAX_OUTFITS) {
+                        break;
+                    }
+                    slot = cosOutfitCount++;
+                    cosOutfitIds[slot] = id;
+                    cosOutfitNames[slot] = id;
+                    cosOutfitFav[slot] = false;
+                }
+                cosOutfitNames[slot] = field(f, 1, cosOutfitNames[slot]);
+                cosOutfitFav[slot] = cosBool(field(f, 2, "false"), cosOutfitFav[slot]);
+            }
+        }
+    }
+
+    /** Finds or appends an item slot with the same defaults parseCosmeticLine uses. */
+    private int cosUpsertItem(String id) {
+        int index = cosIndexOf(id);
+        if (index >= 0) {
+            return index;
+        }
+        if (cosItemCount >= COS_MAX_ITEMS) {
+            return -1;
+        }
+        index = cosItemCount++;
+        cosIds[index] = id;
+        cosNames[index] = "#" + id;
+        cosCategories[index] = "unknown";
+        cosKinds[index] = "unknown";
+        cosColors[index] = "";
+        cosTags[index] = "";
+        cosAssetOk[index] = true;
+        cosOwned[index] = true;
+        cosFavourite[index] = false;
+        cosEquipped[index] = false;
+        cosIsNew[index] = false;
+        cosAnimated[index] = false;
+        cosScalable[index] = false;
+        cosAcquired[index] = 0L;
+        return index;
+    }
+
+    private int cosOutfitIndexOf(String id) {
+        if (id == null) {
+            return -1;
+        }
+        for (int i = 0; i < cosOutfitCount; i++) {
+            if (id.equals(cosOutfitIds[i])) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /**
+     * Re-applies optimistic toggles stamped for the current revision. A new catalogue
+     * revision bumps {@link #cosRevision}, which retires every stamp, so pushed state wins.
+     */
+    private void applyCosmeticOverrides() {
+        for (int i = 0; i < COS_MAX_ITEMS; i++) {
+            if (cosOverrideRevision[i] <= 0) {
+                continue;
+            }
+            if (cosOverrideRevision[i] != cosRevision) {
+                cosOverrideRevision[i] = 0;
+                continue;
+            }
+            if (i < cosItemCount) {
+                cosEquipped[i] = cosEquipOverride[i];
+                cosFavourite[i] = cosFavOverride[i];
+            }
+        }
+        for (int i = 0; i < COS_MAX_OUTFITS; i++) {
+            if (cosOutfitOverrideRevision[i] <= 0) {
+                continue;
+            }
+            if (cosOutfitOverrideRevision[i] != cosRevision) {
+                cosOutfitOverrideRevision[i] = 0;
+                continue;
+            }
+            if (i < cosOutfitCount) {
+                cosOutfitFav[i] = cosOutfitFavOverride[i];
+            }
+        }
     }
 
     /**
@@ -4314,6 +4829,9 @@ public class OjbsScreen extends axu {
             return;
         }
         cosEquipped[item] = !cosEquipped[item];
+        cosEquipOverride[item] = cosEquipped[item];
+        cosFavOverride[item] = cosFavourite[item];
+        cosOverrideRevision[item] = cosRevision;
         OjbsHelper.addModEdit("cosmetics", cosEquipped[item] ? "equip" : "unequip", cosIds[item]);
         toast((cosEquipped[item] ? "Equipped " : "Unequipped ") + cosNames[item]);
         cosViewDirty = true;
@@ -4324,6 +4842,9 @@ public class OjbsScreen extends axu {
             return;
         }
         cosFavourite[item] = !cosFavourite[item];
+        cosEquipOverride[item] = cosEquipped[item];
+        cosFavOverride[item] = cosFavourite[item];
+        cosOverrideRevision[item] = cosRevision;
         OjbsHelper.addModEdit("cosmetics", "favourite", cosIds[item]);
         cosViewDirty = true;
         rebuildCosmeticsView();
@@ -4442,11 +4963,13 @@ public class OjbsScreen extends axu {
         int y = contentY;
         int w = contentW;
         int cx = x;
+        int subGap = 3;
+        int subCell = Math.max(10,
+                (w - subGap * (COS_SUB_LABELS.length - 1)) / COS_SUB_LABELS.length);
         for (int i = 0; i < COS_SUB_LABELS.length; i++) {
-            cosSubW[i] = Math.min(Math.max(16, this.q.a(COS_SUB_LABELS[i]) + 8),
-                    Math.max(10, w / 4));
+            cosSubW[i] = Math.min(Math.max(16, this.q.a(COS_SUB_LABELS[i]) + 8), subCell);
             cosSubX[i] = cx;
-            cx += cosSubW[i] + 3;
+            cx += cosSubW[i] + subGap;
         }
         cosSubY = y;
         int row = y + CHIP_H + 4;
@@ -4499,6 +5022,9 @@ public class OjbsScreen extends axu {
         cosOutfitFavX = x + (cosOutfitBtnW + 3) * 2;
         cosOutfitScroll = clampInt(cosOutfitScroll, 0,
                 Math.max(0, cosOutfitCount - cosOutfitRowsVisible));
+        if (cosSubTab == COS_SUB_WARDROBE) {
+            layoutCosmeticWardrobe();
+        }
 
         int areaTop = cosToolbarBottom;
         int areaH = Math.max(0, contentY + contentH - areaTop);
@@ -4597,6 +5123,15 @@ public class OjbsScreen extends axu {
         if (cosPreviewH > cosDetailH - 40) {
             cosPreviewH = Math.max(0, cosDetailH - 40);
         }
+        cosPresetBarY = cosPreviewY + cosPreviewH - 10;
+        cosPresetPrevW = 9;
+        cosPresetPrevH = 9;
+        cosPresetPrevX = cosPreviewX + 2;
+        cosPresetPrevY = cosPresetBarY;
+        cosPresetNextW = 9;
+        cosPresetNextH = 9;
+        cosPresetNextX = cosPreviewX + cosPreviewW - 11;
+        cosPresetNextY = cosPresetBarY;
         cosEquipH = 13;
         cosEquipX = cosDetailX + 4;
         cosEquipW = Math.max(0, cosDetailW - 8);
@@ -4626,6 +5161,10 @@ public class OjbsScreen extends axu {
         }
         if (cosSubTab == COS_SUB_OUTFITS) {
             mouseCosmeticOutfits(mouseX, mouseY);
+            return;
+        }
+        if (cosSubTab == COS_SUB_WARDROBE) {
+            mouseCosmeticWardrobe(mouseX, mouseY);
             return;
         }
         for (int i = 0; i < COS_MODE_LABELS.length; i++) {
@@ -4712,6 +5251,31 @@ public class OjbsScreen extends axu {
                 return;
             }
         }
+        // Preview camera: middle-click resets, the arrows cycle the 14 presets, a drag
+        // anywhere else on the pane rotates (the wheel zooms in k()).
+        if (cosPreviewW > 0 && cosPreviewH > 0
+                && inRect(mouseX, mouseY, cosPreviewX, cosPreviewY, cosPreviewW, cosPreviewH)) {
+            if (mouseButton == 2) {
+                cosResetPreview();
+                return;
+            }
+            if (mouseButton == 0 && inRect(mouseX, mouseY, cosPresetPrevX, cosPresetPrevY,
+                    cosPresetPrevW, cosPresetPrevH)) {
+                cosCyclePreset(-1);
+                return;
+            }
+            if (mouseButton == 0 && inRect(mouseX, mouseY, cosPresetNextX, cosPresetNextY,
+                    cosPresetNextW, cosPresetNextH)) {
+                cosCyclePreset(1);
+                return;
+            }
+            if (mouseButton == 0) {
+                cosPreviewDrag = true;
+                cosPreviewDragX = mouseX;
+                cosPreviewDragY = mouseY;
+            }
+            return;
+        }
         // Detail actions (only when the pane is on screen).
         if (cosDetailW > 0 && cosSelected >= 0 && cosSelected < cosItemCount) {
             if (inRect(mouseX, mouseY, cosEquipX, cosEquipY, cosEquipW, cosEquipH)) {
@@ -4756,6 +5320,48 @@ public class OjbsScreen extends axu {
         } else if (inRect(mouseX, mouseY, cosOutfitFavX, cosOutfitApplyY, cosOutfitBtnW,
                 cosOutfitApplyH)) {
             cosOutfitFav[cosOutfitSelected] = !cosOutfitFav[cosOutfitSelected];
+            cosOutfitFavOverride[cosOutfitSelected] = cosOutfitFav[cosOutfitSelected];
+            cosOutfitOverrideRevision[cosOutfitSelected] = cosRevision;
+            OjbsHelper.addModEdit("outfits", "favourite", id);
+        }
+    }
+
+    private void mouseCosmeticWardrobe(int mouseX, int mouseY) {
+        for (int r = 0; r < cosWardRows; r++) {
+            int i = cosOutfitScroll + r;
+            if (i >= cosOutfitCount) {
+                break;
+            }
+            if (cosWardRowY[i] >= 0 && inRect(mouseX, mouseY, cosWardListX,
+                    cosWardRowY[i], cosWardListW, COS_WARD_ROW_H - 1)) {
+                cosOutfitSelected = i;
+                return;
+            }
+        }
+        if (cosOutfitCount == 0) {
+            return;
+        }
+        int sel = cosOutfitSelected;
+        if (sel < 0 || sel >= cosOutfitCount) {
+            return;
+        }
+        String id = cosOutfitIds[sel];
+        if (id == null) {
+            return;
+        }
+        if (inRect(mouseX, mouseY, cosWardApplyX, cosWardApplyY, cosWardApplyW,
+                COS_WARD_BTN_H)) {
+            OjbsHelper.addModEdit("outfits", "apply", id);
+            toast("Apply outfit " + cosOutfitNames[sel]);
+        } else if (inRect(mouseX, mouseY, cosWardSaveX, cosWardApplyY, cosWardApplyW,
+                COS_WARD_BTN_H)) {
+            OjbsHelper.addModEdit("outfits", "save", id);
+            toast("Saved outfit " + cosOutfitNames[sel]);
+        } else if (inRect(mouseX, mouseY, cosWardFavX, cosWardApplyY, cosWardApplyW,
+                COS_WARD_BTN_H)) {
+            cosOutfitFav[sel] = !cosOutfitFav[sel];
+            cosOutfitFavOverride[sel] = cosOutfitFav[sel];
+            cosOutfitOverrideRevision[sel] = cosRevision;
             OjbsHelper.addModEdit("outfits", "favourite", id);
         }
     }
@@ -4781,7 +5387,7 @@ public class OjbsScreen extends axu {
             }
             return;
         }
-        if (cosSubTab == COS_SUB_OUTFITS) {
+        if (cosSubTab == COS_SUB_OUTFITS || cosSubTab == COS_SUB_WARDROBE) {
             if (keyCode == KEY_UP) {
                 cosOutfitSelected = Math.max(0, cosOutfitSelected - 1);
             } else if (keyCode == KEY_DOWN) {
@@ -4792,10 +5398,33 @@ public class OjbsScreen extends axu {
                     OjbsHelper.addModEdit("outfits", "apply", cosOutfitIds[cosOutfitSelected]);
                     toast("Apply outfit " + cosOutfitNames[cosOutfitSelected]);
                 }
+            } else if ((typedChar == 'f' || typedChar == 'F')
+                    && cosOutfitIds[cosOutfitSelected] != null) {
+                cosOutfitFav[cosOutfitSelected] = !cosOutfitFav[cosOutfitSelected];
+                cosOutfitFavOverride[cosOutfitSelected] = cosOutfitFav[cosOutfitSelected];
+                cosOutfitOverrideRevision[cosOutfitSelected] = cosRevision;
+                OjbsHelper.addModEdit("outfits", "favourite", cosOutfitIds[cosOutfitSelected]);
             }
             return;
         }
         if (cosSubTab != COS_SUB_ITEMS) {
+            return;
+        }
+        if (keyCode == KEY_LBRACKET) {
+            cosCyclePreset(-1);
+            return;
+        }
+        if (keyCode == KEY_RBRACKET) {
+            cosCyclePreset(1);
+            return;
+        }
+        if (keyCode == KEY_R) {
+            cosResetPreview();
+            return;
+        }
+        if (keyCode == KEY_MINUS || keyCode == KEY_EQUALS) {
+            cosZoom = Math.max(COS_ZOOM_MIN, Math.min(COS_ZOOM_MAX,
+                    cosZoom + (keyCode == KEY_EQUALS ? COS_ZOOM_STEP : -COS_ZOOM_STEP)));
             return;
         }
         if (keyCode == KEY_LEFT) {
@@ -12870,6 +13499,7 @@ public class OjbsScreen extends axu {
     @Override
     protected void b(int mouseX, int mouseY, int mouseButton) {
         try {
+            cosPreviewDrag = false;
             if (wheelActive && wheelDragFrom >= 0) {
                 wheelMouseRelease(mouseX, mouseY);
                 consecutiveErrors = 0;
@@ -12902,6 +13532,19 @@ public class OjbsScreen extends axu {
     @Override
     protected void a(int mouseX, int mouseY, int mouseButton, long timeSinceLastClick) {
         try {
+            if (cosPreviewDrag) {
+                cosYaw += (mouseX - cosPreviewDragX) * COS_ROTATE_STEP;
+                cosYaw = cosYaw % 360.0f;
+                if (cosYaw < 0) {
+                    cosYaw += 360.0f;
+                }
+                cosPitch = Math.max(-COS_PITCH_LIMIT, Math.min(COS_PITCH_LIMIT,
+                        cosPitch + (mouseY - cosPreviewDragY) * COS_ROTATE_STEP));
+                cosPreviewDragX = mouseX;
+                cosPreviewDragY = mouseY;
+                consecutiveErrors = 0;
+                return;
+            }
             if (wheelActive && wheelDragFrom >= 0) {
                 layout();
                 layoutEmotes();
@@ -13024,11 +13667,16 @@ public class OjbsScreen extends axu {
             }
             if (selectedTab == TAB_COSMETICS) {
                 int railView = Math.max(1, (cosRailBottom - cosRailTop) / cosRailRowH);
-                if (cosRailTop >= 0 && inRect(mouseX, mouseY, railX, cosRailTop, railW,
+                if (cosSubTab == COS_SUB_ITEMS && cosPreviewW > 0
+                        && inRect(mouseX, mouseY, cosPreviewX, cosPreviewY, cosPreviewW,
+                                cosPreviewH)) {
+                    cosZoom = Math.max(COS_ZOOM_MIN, Math.min(COS_ZOOM_MAX,
+                            cosZoom + (wheel > 0 ? COS_ZOOM_STEP : -COS_ZOOM_STEP)));
+                } else if (cosRailTop >= 0 && inRect(mouseX, mouseY, railX, cosRailTop, railW,
                         Math.max(0, cosRailBottom - cosRailTop))) {
                     cosRailScroll = clampInt(cosRailScroll + (wheel > 0 ? -1 : 1), 0,
                             Math.max(0, cosRailRows - railView));
-                } else if (cosSubTab == COS_SUB_OUTFITS) {
+                } else if (cosSubTab == COS_SUB_OUTFITS || cosSubTab == COS_SUB_WARDROBE) {
                     cosOutfitScroll = clampInt(cosOutfitScroll + (wheel > 0 ? -1 : 1), 0,
                             Math.max(0, cosOutfitCount - Math.max(1, cosOutfitRowsVisible)));
                 } else if (cosSubTab == COS_SUB_ITEMS
