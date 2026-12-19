@@ -1311,6 +1311,23 @@ mod tests {
         }
     }
 
+    /// Count the .class files under a directory tree (the helper build's real output).
+    fn count_class_files(dir: &Path) -> usize {
+        let mut total = 0;
+        let Ok(entries) = fs::read_dir(dir) else {
+            return 0;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                total += count_class_files(&path);
+            } else if path.extension().map(|e| e == "class").unwrap_or(false) {
+                total += 1;
+            }
+        }
+        total
+    }
+
     #[test]
     fn loads_real_helper_classes_when_present() {
         let Some(out) = helper_out() else {
@@ -1318,7 +1335,9 @@ mod tests {
             return;
         };
         let graph = ClassGraph::load_dir(&out).expect("helper classes load");
-        assert_eq!(graph.class_count(), 5, "helper build has five classes");
+        let expected = count_class_files(&out);
+        assert!(expected > 0, "helper out has class files");
+        assert_eq!(graph.class_count(), expected, "every helper class file loads");
         for node in graph.classes() {
             assert!(graph.class(&node.name).is_some());
             // Every chain must terminate, even through java.* ancestors.
