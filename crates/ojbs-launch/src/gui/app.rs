@@ -388,6 +388,28 @@ impl AfterLaunch {
             _ => AfterLaunch::Keep,
         }
     }
+
+    /// Window operation for the after-launch action. `Hide` keeps the process alive in the
+    /// tray (the tray icon exists from startup); `Minimize` leaves it on the taskbar.
+    pub fn window_command(self) -> AfterLaunchCommand {
+        match self {
+            AfterLaunch::Hide => AfterLaunchCommand::Hide,
+            AfterLaunch::Minimize => AfterLaunchCommand::Minimize,
+            AfterLaunch::Keep => AfterLaunchCommand::Keep,
+        }
+    }
+}
+
+/// What `win32.rs` does to the window once the game has spawned. Pure so the hide/minimize
+/// mapping is testable without a window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AfterLaunchCommand {
+    /// `ShowWindow(SW_HIDE)`; the process stays alive in the tray.
+    Hide,
+    /// `ShowWindow(SW_MINIMIZE)`; still on the taskbar.
+    Minimize,
+    /// Leave the window as it is.
+    Keep,
 }
 
 /// Side effects the Win32 layer performs after an input event or worker event.
@@ -1074,6 +1096,21 @@ impl App {
                 self.set_status("Deep link", message, Tone::Error);
             }
         }
+    }
+
+    /// Apply links forwarded by a second instance through the single-instance pipe.
+    ///
+    /// Returns true when the window should be restored: any forwarded link is worth
+    /// bringing the hidden/tray window back, even an invalid one (its error banner is the
+    /// point). Empty batch = nothing to do, leave the window alone.
+    pub fn apply_forwarded_links(&mut self, links: &[String]) -> bool {
+        if links.is_empty() {
+            return false;
+        }
+        for link in links {
+            self.apply_deeplink_arg(link);
+        }
+        true
     }
 
     /// Pre-fill the screens for a parsed link and name the resolved intent in the banner.
@@ -8557,6 +8594,63 @@ mod tests {
         assert_eq!(AfterLaunch::from_config(" Minimize "), AfterLaunch::Minimize);
         assert_eq!(AfterLaunch::from_config("keep"), AfterLaunch::Keep);
         assert_eq!(AfterLaunch::from_config("bogus"), AfterLaunch::Keep);
+    }
+
+    #[test]
+    fn after_launch_maps_hide_and_minimize_to_distinct_window_commands() {
+        assert_eq!(AfterLaunch::Hide.window_command(), AfterLaunchCommand::Hide);
+        assert_eq!(
+            AfterLaunch::Minimize.window_command(),
+            AfterLaunchCommand::Minimize
+        );
+        assert_eq!(AfterLaunch::Keep.window_command(), AfterLaunchCommand::Keep);
+        assert_ne!(
+            AfterLaunch::Hide.window_command(),
+            AfterLaunch::Minimize.window_command(),
+            "hide (tray) and minimize (taskbar) are different window states"
+        );
+
+        // The default config action is Hide, and a spawned game queues exactly that.
+        let (_root, _paths, mut app) = fresh_app("hide-after");
+        assert_eq!(app.config.after_launch, "hide");
+        app.perform(Action::Play);
+        let _ = app.take_external();
+        app.handle_worker_event(WorkerEvent::Spawned {
+            pid: 9,
+            java: "javaw.exe".into(),
+        });
+        assert_eq!(
+            app.take_external(),
+            vec![External::AfterLaunch(AfterLaunch::Hide)]
+        );
+    }
+
+    #[test]
+    fn forwarded_deeplinks_apply_and_request_a_restore() {
+        let (_root, _paths, mut app) = fresh_app("forward");
+        app.screen = Screen::Logs;
+
+        assert!(
+            !app.apply_forwarded_links(&[]),
+            "an empty batch must not touch the window"
+        );
+        assert_eq!(app.screen, Screen::Logs);
+
+        let links = vec!["ojbs://play?server=mc.example.net:25566".to_string()];
+        assert!(app.apply_forwarded_links(&links), "a forwarded link restores");
+        assert_eq!(app.screen, Screen::Home);
+        assert_eq!(
+            app.quickplay.as_ref().map(|server| server.label()),
+            Some("mc.example.net:25566".to_string())
+        );
+        assert!(matches!(app.deeplink_notice, Some((Tone::Ok, _))));
+
+        // An invalid forwarded link still deserves the restored window: the banner is
+        // the feedback, and a hidden launcher would swallow it.
+        app.screen = Screen::Logs;
+        assert!(app.apply_forwarded_links(&["ojbs://nope".to_string()]));
+        assert_eq!(app.screen, Screen::Home);
+        assert!(matches!(app.deeplink_notice, Some((Tone::Error, _))));
     }
 
     #[test]

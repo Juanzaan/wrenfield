@@ -13,13 +13,16 @@ use std::time::Duration;
 
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{
-    GetLastError, GlobalFree, COLORREF, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT,
-    WPARAM,
+    GetLastError, GlobalFree, BOOL, COLORREF, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, POINT,
+    RECT, WPARAM,
 };
 use windows::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE,
 };
-use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, UpdateWindow, PAINTSTRUCT};
+use windows::Win32::Graphics::Gdi::{
+    BeginPaint, CreateBitmap, DeleteObject, EndPaint, InvalidateRect, UpdateWindow, HGDIOBJ,
+    PAINTSTRUCT,
+};
 use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
 };
@@ -38,28 +41,30 @@ use windows::Win32::UI::Shell::{
     NOTIFYICONDATAW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    DispatchMessageW, GetClientRect, GetCursorPos, GetMessageW, GetSystemMetrics, IsIconic,
-    IsWindowVisible, IsZoomed, KillTimer, LoadCursorW, LoadIconW, MessageBoxW, PostMessageW,
-    PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SetCursor, SetForegroundWindow,
-    SetTimer, SetWindowPos, ShowWindow, TrackPopupMenu, TranslateMessage, CS_HREDRAW, CS_VREDRAW,
-    HTCLIENT, HWND_TOP, IDC_ARROW, IDC_HAND, IDC_IBEAM, IDI_APPLICATION, IDYES, MB_ICONERROR,
-    MB_ICONWARNING, MB_OK, MB_YESNO, MF_SEPARATOR, MF_STRING, MINMAXINFO, MSG, SM_CXSCREEN,
-    SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE, SW_MINIMIZE, SW_RESTORE, SW_SHOW,
-    SW_SHOWNORMAL, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP, WM_CHAR, WM_CLOSE,
-    WM_DESTROY, WM_DPICHANGED, WM_ENDSESSION, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN,
-    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NULL, WM_PAINT,
-    WM_RBUTTONUP, WM_SETCURSOR, WM_SIZE, WM_TIMER, WNDCLASSW, WS_OVERLAPPEDWINDOW,
+    AppendMenuW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
+    DestroyMenu, DestroyWindow, DispatchMessageW, GetClientRect, GetCursorPos, GetMessageW,
+    GetSystemMetrics, IsIconic, IsWindowVisible, IsZoomed, KillTimer, LoadCursorW, LoadIconW,
+    MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SetCursor,
+    SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, TrackPopupMenu, TranslateMessage,
+    CS_HREDRAW, CS_VREDRAW, HICON, HTCLIENT, HWND_TOP, ICONINFO, IDC_ARROW, IDC_HAND, IDC_IBEAM,
+    IDI_APPLICATION, IDYES, MB_ICONERROR, MB_ICONWARNING, MB_OK, MB_YESNO, MF_SEPARATOR, MF_STRING,
+    MINMAXINFO, MSG, SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE, SW_MINIMIZE,
+    SW_RESTORE, SW_SHOW, SW_SHOWNORMAL, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP,
+    WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_ENDSESSION, WM_ERASEBKGND, WM_GETMINMAXINFO,
+    WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_NULL, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_SIZE, WM_TIMER, WNDCLASSW,
+    WS_OVERLAPPEDWINDOW,
 };
 
 /// `WM_MOUSELEAVE` (not exposed by `windows 0.58`'s WindowsAndMessaging constants).
 const WM_MOUSELEAVE: u32 = 0x02A3;
 
 use super::accounts;
-use super::app::{AfterLaunch, App, CursorStyle, External};
+use super::app::{Action, AfterLaunchCommand, App, CursorStyle, External};
 use super::config::{ConfigPaths, GuiConfig, WINDOW_MAX_H, WINDOW_MAX_W, WINDOW_MIN_H, WINDOW_MIN_W};
 use super::integration;
-use super::render::Renderer;
+use super::lunar_assets;
+use super::render::{Renderer, RgbaImage};
 use super::single_instance;
 use super::theme::{self, Metrics};
 use super::worker;
@@ -75,9 +80,77 @@ const WM_APP_TRAY: u32 = WM_APP + 2;
 /// listener; the UI drains it with [`single_instance::take_pending_links`].
 pub const WM_APP_FORWARD: u32 = WM_APP + 3;
 const TRAY_UID: u32 = 1;
-const TRAY_MENU_TOGGLE: u32 = 1;
-const TRAY_MENU_EXIT: u32 = 2;
 const TRAY_TIP: &str = "ojbs launcher";
+/// Tray icon edge in pixels (the shell's small-icon size on a 100% display).
+const TRAY_ICON_SIZE: i32 = 32;
+
+/// Tray context-menu items. Ids are the only contract between the menu and the handler,
+/// so the mapping lives here and is unit-tested.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrayCommand {
+    Toggle,
+    Launch,
+    Quit,
+}
+
+impl TrayCommand {
+    pub const TOGGLE_ID: u32 = 1;
+    pub const LAUNCH_ID: u32 = 2;
+    pub const QUIT_ID: u32 = 3;
+
+    pub fn id(self) -> u32 {
+        match self {
+            TrayCommand::Toggle => Self::TOGGLE_ID,
+            TrayCommand::Launch => Self::LAUNCH_ID,
+            TrayCommand::Quit => Self::QUIT_ID,
+        }
+    }
+
+    pub fn from_id(id: u32) -> Option<Self> {
+        match id {
+            Self::TOGGLE_ID => Some(TrayCommand::Toggle),
+            Self::LAUNCH_ID => Some(TrayCommand::Launch),
+            Self::QUIT_ID => Some(TrayCommand::Quit),
+            _ => None,
+        }
+    }
+
+    /// Menu label; the toggle follows the window's current visibility.
+    pub fn label(self, window_visible: bool) -> &'static str {
+        match self {
+            TrayCommand::Toggle => {
+                if window_visible {
+                    "Hide"
+                } else {
+                    "Show"
+                }
+            }
+            TrayCommand::Launch => "Launch",
+            TrayCommand::Quit => "Quit",
+        }
+    }
+}
+
+/// What a mouse event delivered through the tray callback should do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrayMouse {
+    /// Bring the window back (left click / double click).
+    Restore,
+    /// Open the context menu (right click).
+    Menu,
+    /// Anything else the shell sends.
+    Ignore,
+}
+
+/// Map the tray callback's low-word mouse message. Notification version 0 is used
+/// (no `NIM_SETVERSION`), so the low word is a plain `WM_*` mouse message.
+pub fn tray_mouse_command(event: u32) -> TrayMouse {
+    match event {
+        WM_LBUTTONUP | WM_LBUTTONDBLCLK => TrayMouse::Restore,
+        WM_RBUTTONUP => TrayMouse::Menu,
+        _ => TrayMouse::Ignore,
+    }
+}
 
 /// Timers (report §4.10): id 1 = 33 ms pulse while Preparing/Launching; id 2 = 1 s clock.
 const TIMER_PULSE: usize = 1;
@@ -99,9 +172,16 @@ struct GuiState {
     width: i32,
     height: i32,
     dpi: u32,
+    /// Last `IsZoomed` seen on `WM_SIZE`; shutdown persists the restored size, not the
+    /// maximized client rect, even after the window handle is gone.
+    zoomed: bool,
     tracking_leave: bool,
     pulse_timer: bool,
     clock_timer: bool,
+    /// Tray icon handle (owned when generated from the Lunar mark) and whether the shell
+    /// currently shows it.
+    tray_icon: HICON,
+    tray_added: bool,
     /// Mutex + pipe listener when this process is the primary launcher instance.
     instance: Option<single_instance::InstanceGuard>,
 }
@@ -264,15 +344,16 @@ fn drain_external(hwnd: HWND, st: &mut GuiState) -> bool {
                 // Drain anything the sign-in worker already produced (instant failures).
                 st.app.drain_sign_in();
             }
-            External::AfterLaunch(action) => match action {
-                // The tray icon exists from startup, so Hide can really hide.
-                AfterLaunch::Hide => unsafe {
+            External::AfterLaunch(action) => match action.window_command() {
+                // Hide keeps the process (and the tray icon) alive; the window is gone from
+                // both the desktop and the taskbar until the tray restores it.
+                AfterLaunchCommand::Hide => unsafe {
                     let _ = ShowWindow(hwnd, SW_HIDE);
                 },
-                AfterLaunch::Minimize => unsafe {
+                AfterLaunchCommand::Minimize => unsafe {
                     let _ = ShowWindow(hwnd, SW_MINIMIZE);
                 },
-                AfterLaunch::Keep => {}
+                AfterLaunchCommand::Keep => {}
             },
             External::CopyText(text) => {
                 if let Err(e) = set_clipboard(hwnd, &text) {
@@ -292,15 +373,105 @@ fn drain_external(hwnd: HWND, st: &mut GuiState) -> bool {
 // Tray icon
 // ---------------------------------------------------------------------------
 
-/// `NOTIFYICONDATAW` for this window's single tray icon (shared `IDI_APPLICATION` icon).
-unsafe fn tray_icon_data(hwnd: HWND) -> NOTIFYICONDATAW {
+/// Byte layout for a 32-bpp icon bitmap: BGRA, premultiplied alpha, bottom-up rows (a DDB
+/// stores rows bottom-up, unlike the top-down [`RgbaImage`]).
+///
+/// Nearest-neighbour scaling to `size` x `size`; pure so the pixel math is testable without
+/// a window. Transparent pixels come out zeroed, which is what the shell expects.
+fn icon_bitmap_bgra(source: &RgbaImage, size: i32) -> Vec<u8> {
+    let size = size.clamp(1, 256);
+    let mut out = vec![0u8; (size as usize) * (size as usize) * 4];
+    for y in 0..size {
+        let src_y = (y as i64 * source.height.max(1) as i64 / size as i64) as i32;
+        for x in 0..size {
+            let src_x = (x as i64 * source.width.max(1) as i64 / size as i64) as i32;
+            let Some([r, g, b, a]) = source.pixel(src_x, src_y) else {
+                continue;
+            };
+            let alpha = a as u32;
+            let premultiply = |channel: u8| ((channel as u32 * alpha + 127) / 255) as u8;
+            let dst_y = size - 1 - y;
+            let offset = ((dst_y as usize * size as usize) + x as usize) * 4;
+            out[offset] = premultiply(b);
+            out[offset + 1] = premultiply(g);
+            out[offset + 2] = premultiply(r);
+            out[offset + 3] = a;
+        }
+    }
+    out
+}
+
+/// Build a 32-bpp alpha `HICON` from a decoded RGBA image.
+///
+/// The AND mask is all zeros (the alpha channel does the shaping); the color bitmap carries
+/// premultiplied BGRA. Both bitmaps are copied by `CreateIconIndirect` and deleted here.
+unsafe fn icon_from_rgba(source: &RgbaImage, size: i32) -> Option<HICON> {
+    let size = size.clamp(1, 256);
+    let pixels = icon_bitmap_bgra(source, size);
+    let mask_stride = ((size as usize + 15) / 16) * 2;
+    let mask_bits = vec![0u8; mask_stride * size as usize];
+
+    let color = CreateBitmap(
+        size,
+        size,
+        1,
+        32,
+        Some(pixels.as_ptr() as *const c_void),
+    );
+    let mask = CreateBitmap(
+        size,
+        size,
+        1,
+        1,
+        Some(mask_bits.as_ptr() as *const c_void),
+    );
+    if color.0.is_null() || mask.0.is_null() {
+        if !color.0.is_null() {
+            let _ = DeleteObject(HGDIOBJ(color.0));
+        }
+        if !mask.0.is_null() {
+            let _ = DeleteObject(HGDIOBJ(mask.0));
+        }
+        return None;
+    }
+
+    let info = ICONINFO {
+        fIcon: BOOL(1),
+        xHotspot: 0,
+        yHotspot: 0,
+        hbmMask: mask,
+        hbmColor: color,
+    };
+    let icon = CreateIconIndirect(&info).ok();
+    let _ = DeleteObject(HGDIOBJ(color.0));
+    let _ = DeleteObject(HGDIOBJ(mask.0));
+    icon
+}
+
+/// Tray/window icon: the Lunar mark when the asset loader decoded it, else the stock
+/// application icon. Returns `(icon, owned)`; only an owned icon may be destroyed.
+fn load_tray_icon() -> (HICON, bool) {
+    if let Some(mark) = lunar_assets::ui().logo_mark.as_ref() {
+        if let Some(icon) = unsafe { icon_from_rgba(mark, TRAY_ICON_SIZE) } {
+            return (icon, true);
+        }
+    }
+    (
+        unsafe { LoadIconW(None, IDI_APPLICATION).unwrap_or_default() },
+        false,
+    )
+}
+
+/// `NOTIFYICONDATAW` for this window's single tray icon. No `NIF_INFO`: the icon is
+/// balloon-free, it only carries the callback, the icon and the tooltip.
+unsafe fn tray_icon_data(hwnd: HWND, icon: HICON) -> NOTIFYICONDATAW {
     let mut nid = NOTIFYICONDATAW {
         cbSize: size_of::<NOTIFYICONDATAW>() as u32,
         hWnd: hwnd,
         uID: TRAY_UID,
         uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP,
         uCallbackMessage: WM_APP_TRAY,
-        hIcon: LoadIconW(None, IDI_APPLICATION).unwrap_or_default(),
+        hIcon: icon,
         ..Default::default()
     };
     for (dst, src) in nid.szTip.iter_mut().zip(TRAY_TIP.encode_utf16()) {
@@ -309,12 +480,17 @@ unsafe fn tray_icon_data(hwnd: HWND) -> NOTIFYICONDATAW {
     nid
 }
 
-unsafe fn add_tray_icon(hwnd: HWND) {
-    let nid = tray_icon_data(hwnd);
-    let _ = Shell_NotifyIconW(NIM_ADD, &nid);
+/// Add (or re-add, after an Explorer restart) the tray icon; records whether the shell
+/// accepted it so teardown never deletes an icon that was never added.
+unsafe fn add_tray_icon(hwnd: HWND, st: &mut GuiState) {
+    let nid = tray_icon_data(hwnd, st.tray_icon);
+    st.tray_added = Shell_NotifyIconW(NIM_ADD, &nid).as_bool();
 }
 
-unsafe fn remove_tray_icon(hwnd: HWND) {
+unsafe fn remove_tray_icon(hwnd: HWND, st: &mut GuiState) {
+    if !st.tray_added {
+        return;
+    }
     let nid = NOTIFYICONDATAW {
         cbSize: size_of::<NOTIFYICONDATAW>() as u32,
         hWnd: hwnd,
@@ -322,9 +498,11 @@ unsafe fn remove_tray_icon(hwnd: HWND) {
         ..Default::default()
     };
     let _ = Shell_NotifyIconW(NIM_DELETE, &nid);
+    st.tray_added = false;
 }
 
-/// Show / focus the window from the tray (restores a minimized window first).
+/// Show / focus the window from the tray. `SW_SHOW` also brings back a window hidden with
+/// `SW_HIDE`; a minimized one needs `SW_RESTORE` first.
 unsafe fn restore_window(hwnd: HWND) {
     if IsIconic(hwnd).as_bool() {
         let _ = ShowWindow(hwnd, SW_RESTORE);
@@ -334,8 +512,8 @@ unsafe fn restore_window(hwnd: HWND) {
     let _ = SetForegroundWindow(hwnd);
 }
 
-/// Exit path shared by `WM_CLOSE` (tray disabled) and the tray Exit item: confirm while a
-/// launch is active, then destroy the window. `WM_DESTROY` stops workers and posts quit.
+/// Exit path shared by `WM_CLOSE` (tray disabled) and the tray Quit item: confirm while a
+/// launch is active, then destroy the window. `WM_DESTROY` does the rest of teardown.
 unsafe fn request_exit(hwnd: HWND) {
     let mut proceed = true;
     if let Some(st) = state() {
@@ -357,26 +535,64 @@ unsafe fn request_exit(hwnd: HWND) {
         }
     }
     if proceed {
-        persist_window_size(hwnd);
         let _ = DestroyWindow(hwnd);
     }
 }
 
-/// Right-click tray menu: Show/Hide and Exit. `TPM_RETURNCMD` hands the choice back here so
-/// no `WM_COMMAND` arm is needed.
+/// Run a tray menu item. Split out from the menu so the command mapping stays testable.
+unsafe fn run_tray_command(hwnd: HWND, command: TrayCommand) {
+    match command {
+        TrayCommand::Toggle => {
+            if IsWindowVisible(hwnd).as_bool() {
+                let _ = ShowWindow(hwnd, SW_HIDE);
+            } else {
+                restore_window(hwnd);
+            }
+        }
+        TrayCommand::Launch => {
+            // Bring the window back first: the launch progress, logs and any failure card
+            // are the feedback, and a hidden launcher would swallow them.
+            restore_window(hwnd);
+            if let Some(st) = state() {
+                st.app.perform(Action::Play);
+                drain_external(hwnd, st);
+                sync_timers(hwnd, st);
+                let _ = InvalidateRect(hwnd, None, false);
+            }
+        }
+        TrayCommand::Quit => request_exit(hwnd),
+    }
+}
+
+/// Right-click tray menu: Show/Hide, Launch, Quit. `TPM_RETURNCMD` hands the choice back
+/// here so no `WM_COMMAND` arm is needed.
 unsafe fn show_tray_menu(hwnd: HWND) {
     let Ok(menu) = CreatePopupMenu() else {
         return;
     };
-    let toggle = wide_z(if IsWindowVisible(hwnd).as_bool() {
-        "Hide"
-    } else {
-        "Show"
-    });
-    let exit = wide_z("Exit");
-    let _ = AppendMenuW(menu, MF_STRING, TRAY_MENU_TOGGLE as usize, PCWSTR(toggle.as_ptr()));
+    let visible = IsWindowVisible(hwnd).as_bool();
+    let toggle = wide_z(TrayCommand::Toggle.label(visible));
+    let launch = wide_z(TrayCommand::Launch.label(visible));
+    let quit = wide_z(TrayCommand::Quit.label(visible));
+    let _ = AppendMenuW(
+        menu,
+        MF_STRING,
+        TrayCommand::Toggle.id() as usize,
+        PCWSTR(toggle.as_ptr()),
+    );
+    let _ = AppendMenuW(
+        menu,
+        MF_STRING,
+        TrayCommand::Launch.id() as usize,
+        PCWSTR(launch.as_ptr()),
+    );
     let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-    let _ = AppendMenuW(menu, MF_STRING, TRAY_MENU_EXIT as usize, PCWSTR(exit.as_ptr()));
+    let _ = AppendMenuW(
+        menu,
+        MF_STRING,
+        TrayCommand::Quit.id() as usize,
+        PCWSTR(quit.as_ptr()),
+    );
     let mut pt = POINT::default();
     let _ = GetCursorPos(&mut pt);
     // Documented tray-menu dance: foreground first, then a posted WM_NULL after, or the
@@ -394,16 +610,8 @@ unsafe fn show_tray_menu(hwnd: HWND) {
     .0 as u32;
     let _ = PostMessageW(hwnd, WM_NULL, WPARAM(0), LPARAM(0));
     let _ = DestroyMenu(menu);
-    match cmd {
-        TRAY_MENU_TOGGLE => {
-            if IsWindowVisible(hwnd).as_bool() {
-                let _ = ShowWindow(hwnd, SW_HIDE);
-            } else {
-                restore_window(hwnd);
-            }
-        }
-        TRAY_MENU_EXIT => request_exit(hwnd),
-        _ => {}
+    if let Some(command) = TrayCommand::from_id(cmd) {
+        run_tray_command(hwnd, command);
     }
 }
 
@@ -481,25 +689,37 @@ unsafe fn paint(hwnd: HWND) {
     let _ = EndPaint(hwnd, &ps);
 }
 
-unsafe fn persist_window_size(hwnd: HWND) {
-    let Some(st) = state() else { return };
-    if IsZoomed(hwnd).as_bool() {
-        return; // keep the restored size, not the maximized client rect
-    }
-    let dpi = GetDpiForWindow(hwnd).max(96);
-    let m = Metrics::new(dpi);
-    let w_dip = m
-        .dip(st.width)
-        .clamp(WINDOW_MIN_W as i32, WINDOW_MAX_W as i32) as u32;
-    let h_dip = m
-        .dip(st.height)
-        .clamp(WINDOW_MIN_H as i32, WINDOW_MAX_H as i32) as u32;
-    if st.app.config.window.width != w_dip || st.app.config.window.height != h_dip {
+/// Save the window size (unless maximized) and flush the whole config document. Called on
+/// every real exit path, so settings touched but not committed elsewhere still land on disk.
+unsafe fn persist_state(st: &mut GuiState) {
+    if !st.zoomed {
+        let m = Metrics::new(st.dpi.max(96));
+        let w_dip = m
+            .dip(st.width)
+            .clamp(WINDOW_MIN_W as i32, WINDOW_MAX_W as i32) as u32;
+        let h_dip = m
+            .dip(st.height)
+            .clamp(WINDOW_MIN_H as i32, WINDOW_MAX_H as i32) as u32;
         st.app.config.window.width = w_dip;
         st.app.config.window.height = h_dip;
-        st.app.config.sanitize();
-        let _ = st.app.config.save(&st.app.paths.own);
     }
+    st.app.config.sanitize();
+    let _ = st.app.config.save(&st.app.paths.own);
+}
+
+/// Ordered teardown shared by `WM_DESTROY` and `WM_ENDSESSION`: tray icon out first, config
+/// on disk, then stop the pipe listener and join the launch worker before the process quits.
+unsafe fn shutdown(hwnd: HWND) {
+    let Some(st) = state() else { return };
+    remove_tray_icon(hwnd, st);
+    persist_state(st);
+    // Stop accepting links first: a forwarder during teardown must fall back to its own
+    // window instead of vanishing into a dying process.
+    if let Some(instance) = st.instance.as_mut() {
+        instance.stop_listening();
+    }
+    st.app.cancel_for_shutdown();
+    st.app.wait_worker(Duration::from_millis(2500));
 }
 
 // ---------------------------------------------------------------------------
@@ -516,6 +736,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                 let h = ((lparam.0 >> 16) & 0xFFFF) as i32;
                 st.width = w.max(0);
                 st.height = h.max(0);
+                st.zoomed = IsZoomed(hwnd).as_bool();
                 st.renderer = None;
                 let _ = InvalidateRect(hwnd, None, false);
             }
@@ -566,31 +787,15 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             // Session is ending (logoff/shutdown): the process is going away, so clean up
             // now instead of waiting for a WM_CLOSE that will never come.
             if wparam.0 != 0 {
-                remove_tray_icon(hwnd);
-                if let Some(st) = state() {
-                    // Stop accepting links first: a forwarder during teardown must fall
-                    // back to its own window instead of vanishing into a dying process.
-                    if let Some(instance) = st.instance.as_mut() {
-                        instance.stop_listening();
-                    }
-                    st.app.cancel_for_shutdown();
-                    st.app.wait_worker(Duration::from_millis(2500));
-                }
+                shutdown(hwnd);
                 PostQuitMessage(0);
             }
             LRESULT(0)
         }
         WM_DESTROY => {
-            remove_tray_icon(hwnd);
-            if let Some(st) = state() {
-                // Window is going away (close, selftest, or WM_CLOSE path): never leave a
-                // worker, game child, or accepting pipe behind.
-                if let Some(instance) = st.instance.as_mut() {
-                    instance.stop_listening();
-                }
-                st.app.cancel_for_shutdown();
-                st.app.wait_worker(Duration::from_millis(2500));
-            }
+            // Window is going away (close, selftest, or WM_CLOSE path): never leave a tray
+            // icon, an unsaved config, a worker, a game child, or an accepting pipe behind.
+            shutdown(hwnd);
             PostQuitMessage(0);
             LRESULT(0)
         }
@@ -689,7 +894,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             match wparam.0 {
                 TIMER_SELFTEST => {
                     let _ = KillTimer(hwnd, TIMER_SELFTEST);
-                    persist_window_size(hwnd);
+                    // WM_DESTROY persists the size/config before the process exits.
                     let _ = DestroyWindow(hwnd);
                 }
                 TIMER_PULSE => {
@@ -738,11 +943,9 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
         WM_APP_FORWARD => {
             if let Some(st) = state() {
                 let links = single_instance::take_pending_links();
-                if !links.is_empty() {
-                    // Same code path as our own argv: prefill quickplay/profile, banner.
-                    for link in links {
-                        st.app.apply_deeplink_arg(&link);
-                    }
+                // Same code path as our own argv: prefill quickplay/profile, banner. A
+                // hidden or tray-resident window comes back so the result is visible.
+                if st.app.apply_forwarded_links(&links) {
                     restore_window(hwnd);
                     let _ = InvalidateRect(hwnd, None, false);
                 }
@@ -750,10 +953,10 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             LRESULT(0)
         }
         WM_APP_TRAY => {
-            match (lparam.0 & 0xFFFF) as u32 {
-                WM_LBUTTONUP | WM_LBUTTONDBLCLK => restore_window(hwnd),
-                WM_RBUTTONUP => show_tray_menu(hwnd),
-                _ => {}
+            match tray_mouse_command((lparam.0 & 0xFFFF) as u32) {
+                TrayMouse::Restore => restore_window(hwnd),
+                TrayMouse::Menu => show_tray_menu(hwnd),
+                TrayMouse::Ignore => {}
             }
             LRESULT(0)
         }
@@ -761,7 +964,9 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             // Explorer restarted (TaskbarCreated): the shell forgot every tray icon.
             let taskbar = TASKBAR_CREATED.load(Ordering::Relaxed);
             if taskbar != 0 && msg == taskbar {
-                add_tray_icon(hwnd);
+                if let Some(st) = state() {
+                    add_tray_icon(hwnd, st);
+                }
                 return LRESULT(0);
             }
             DefWindowProcW(hwnd, msg, wparam, lparam)
@@ -800,6 +1005,9 @@ pub fn run() -> Result<(), String> {
     }
     let window_w = app.config.window.width;
     let window_h = app.config.window.height;
+    // The Lunar mark when the asset loader has it, else the stock icon. Owned icons are
+    // destroyed after the message loop; shared system icons must never be.
+    let (tray_icon, tray_icon_owned) = load_tray_icon();
 
     let module = unsafe { GetModuleHandleW(None) }.map_err(|e| format!("GetModuleHandleW: {e}"))?;
     let hinstance = HINSTANCE(module.0);
@@ -812,7 +1020,7 @@ pub fn run() -> Result<(), String> {
             cbClsExtra: 0,
             cbWndExtra: 0,
             hInstance: hinstance,
-            hIcon: LoadIconW(None, IDI_APPLICATION).unwrap_or_default(),
+            hIcon: tray_icon,
             hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
             hbrBackground: Default::default(),
             lpszMenuName: PCWSTR::null(),
@@ -880,9 +1088,12 @@ pub fn run() -> Result<(), String> {
         width,
         height,
         dpi: unsafe { GetDpiForWindow(hwnd).max(96) },
+        zoomed: false,
         tracking_leave: false,
         pulse_timer: false,
         clock_timer: false,
+        tray_icon,
+        tray_added: false,
         instance,
     });
     let state_ptr: *mut GuiState = &mut *state;
@@ -890,7 +1101,7 @@ pub fn run() -> Result<(), String> {
 
     unsafe {
         apply_dark_title_bar(hwnd);
-        add_tray_icon(hwnd);
+        add_tray_icon(hwnd, &mut state);
         let _ = ShowWindow(hwnd, SW_SHOW);
         let _ = UpdateWindow(hwnd);
         let _ = SetForegroundWindow(hwnd);
@@ -915,6 +1126,9 @@ pub fn run() -> Result<(), String> {
 
         STATE.store(std::ptr::null_mut(), Ordering::Relaxed);
         drop(state);
+        if tray_icon_owned {
+            let _ = DestroyIcon(tray_icon);
+        }
     }
 
     Ok(())
@@ -926,5 +1140,93 @@ pub fn run() -> Result<(), String> {
 pub fn wake(hwnd: HWND) {
     unsafe {
         let _ = PostMessageW(hwnd, WM_APP_WAKE, WPARAM(0), LPARAM(0));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! The Win32 half of the tray (icon creation, `Shell_NotifyIconW`, the popup menu,
+    //! `ShowWindow`) needs a real window and shell and is only exercised by hand. These
+    //! tests cover the pure pieces it drives: command ids, mouse mapping, icon pixels and
+    //! the `NOTIFYICONDATAW` shape.
+    use super::*;
+    use windows::Win32::Foundation::HWND;
+
+    #[test]
+    fn tray_command_ids_round_trip_and_are_unique() {
+        for command in [TrayCommand::Toggle, TrayCommand::Launch, TrayCommand::Quit] {
+            assert_eq!(TrayCommand::from_id(command.id()), Some(command));
+        }
+        let ids = [
+            TrayCommand::Toggle.id(),
+            TrayCommand::Launch.id(),
+            TrayCommand::Quit.id(),
+        ];
+        let unique: std::collections::BTreeSet<u32> = ids.iter().copied().collect();
+        assert_eq!(unique.len(), ids.len(), "menu ids must not collide");
+        assert_eq!(TrayCommand::from_id(0), None);
+        assert_eq!(TrayCommand::from_id(99), None);
+    }
+
+    #[test]
+    fn tray_labels_follow_window_visibility() {
+        assert_eq!(TrayCommand::Toggle.label(true), "Hide");
+        assert_eq!(TrayCommand::Toggle.label(false), "Show");
+        assert_eq!(TrayCommand::Launch.label(true), "Launch");
+        assert_eq!(TrayCommand::Launch.label(false), "Launch");
+        assert_eq!(TrayCommand::Quit.label(true), "Quit");
+    }
+
+    #[test]
+    fn tray_mouse_events_map_to_restore_and_menu() {
+        assert_eq!(tray_mouse_command(WM_LBUTTONUP), TrayMouse::Restore);
+        assert_eq!(tray_mouse_command(WM_LBUTTONDBLCLK), TrayMouse::Restore);
+        assert_eq!(tray_mouse_command(WM_RBUTTONUP), TrayMouse::Menu);
+        assert_eq!(tray_mouse_command(WM_MOUSEMOVE), TrayMouse::Ignore);
+        assert_eq!(tray_mouse_command(0), TrayMouse::Ignore);
+    }
+
+    #[test]
+    fn tray_data_is_balloon_free_and_tipped() {
+        let nid = unsafe { tray_icon_data(HWND::default(), HICON::default()) };
+        assert_eq!(nid.uFlags, NIF_MESSAGE | NIF_ICON | NIF_TIP);
+        assert_eq!(nid.uCallbackMessage, WM_APP_TRAY);
+        assert_eq!(nid.uID, TRAY_UID);
+        let tip: String = nid
+            .szTip
+            .iter()
+            .take_while(|c| **c != 0)
+            .map(|c| char::from_u32(*c as u32).unwrap())
+            .collect();
+        assert_eq!(tip, TRAY_TIP);
+        assert_eq!(nid.szInfo[0], 0, "no balloon text");
+    }
+
+    #[test]
+    fn icon_bitmap_is_premultiplied_bgra_bottom_up() {
+        // 2x2: top row red, green; bottom row half-alpha blue, white.
+        let source = RgbaImage::new(
+            2,
+            2,
+            vec![
+                255, 0, 0, 255, 0, 255, 0, 255, // top row
+                0, 0, 255, 128, 255, 255, 255, 255, // bottom row
+            ],
+        )
+        .unwrap();
+        let out = icon_bitmap_bgra(&source, 2);
+        assert_eq!(out.len(), 2 * 2 * 4);
+        // Bottom-up: the source's bottom row comes first, as BGRA and premultiplied.
+        assert_eq!(&out[0..4], &[128, 0, 0, 128], "blue at half alpha");
+        assert_eq!(&out[4..8], &[255, 255, 255, 255], "white");
+        assert_eq!(&out[8..12], &[0, 0, 255, 255], "red");
+        assert_eq!(&out[12..16], &[0, 255, 0, 255], "green");
+
+        // Nearest-neighbour downscale picks the top-left source pixel.
+        let small = icon_bitmap_bgra(&source, 1);
+        assert_eq!(small, vec![0, 0, 255, 255]);
+
+        // A zero/negative size clamps instead of panicking on the buffer math.
+        assert_eq!(icon_bitmap_bgra(&source, 0).len(), 4);
     }
 }
