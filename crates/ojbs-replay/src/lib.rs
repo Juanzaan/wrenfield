@@ -17,6 +17,7 @@
 //! | [`container`] | archive or extracted folder behind one interface |
 //! | [`metadata`] | `McprMetadata` (v14), `RewindMetadata` (`Rewind2`), markers |
 //! | [`registry`] | the group-0 event table and an extensible registry model |
+//! | [`event`] | group-0 event bodies: one typed codec per id, unknown passthrough |
 //! | [`loader`] | `ByteBufLoader` caps and the `RawNetwork` payload |
 //! | [`codec`] | `RewindType` and bounded per-record compression |
 //! | [`stream`] | both record framings, iterators, seek records |
@@ -40,6 +41,7 @@ pub mod codec;
 pub mod container;
 pub mod convert;
 pub mod error;
+pub mod event;
 pub mod limits;
 pub mod loader;
 pub mod metadata;
@@ -54,6 +56,7 @@ pub use codec::Compression;
 pub use container::{Container, ContainerKind};
 pub use convert::{convert, ConversionReport};
 pub use error::{ReplayError, Result};
+pub use event::{EventBody, EventCodec};
 pub use limits::Limits;
 pub use loader::RawNetworkPacket;
 pub use metadata::{

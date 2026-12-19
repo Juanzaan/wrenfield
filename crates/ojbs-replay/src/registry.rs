@@ -13,6 +13,9 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt;
 
+use crate::error::Result;
+use crate::event::{EventBody, EventCodec};
+
 /// Ordinal of `TickMarker`: the timeline event.
 pub const TICK_MARKER: i32 = 0;
 /// Ordinal of `RawNetwork`: the Minecraft packet carrier.
@@ -163,14 +166,23 @@ pub fn id_of(name: &str) -> Option<i32> {
         .map(|info| info.id)
 }
 
-/// An extensible id -> (name, kind) model.
+/// An extensible id -> (name, kind, codec) model.
 ///
 /// [`EventRegistry::lunar`] is the group-0 table. The map exists so a caller can
 /// layer a newer recorder's table on top without editing the static one, and so
-/// an unknown id still resolves to something printable.
+/// an unknown id still resolves to something printable. [`EventRegistry::insert`]
+/// adds or replaces a row; [`EventRegistry::set_codec`] changes how its body is
+/// treated without touching the name.
 #[derive(Debug, Clone, Default)]
 pub struct EventRegistry {
-    entries: BTreeMap<i32, (String, EventKind)>,
+    entries: BTreeMap<i32, EventEntry>,
+}
+
+#[derive(Debug, Clone)]
+struct EventEntry {
+    name: String,
+    kind: EventKind,
+    codec: EventCodec,
 }
 
 impl EventRegistry {
@@ -179,32 +191,103 @@ impl EventRegistry {
         Self::default()
     }
 
-    /// The 50-entry group-0 table.
+    /// The 50-entry group-0 table, every row structured.
     pub fn lunar() -> Self {
         let mut entries = BTreeMap::new();
         for info in LUNAR_EVENTS.iter() {
-            entries.insert(info.id, (info.name.to_owned(), info.kind));
+            entries.insert(
+                info.id,
+                EventEntry {
+                    name: info.name.to_owned(),
+                    kind: info.kind,
+                    codec: EventCodec::Structured,
+                },
+            );
         }
         Self { entries }
     }
 
+    /// Add or replace a row. A row that already exists keeps its codec; a new
+    /// id starts [`EventCodec::Opaque`] so it round-trips untouched.
     pub fn insert(&mut self, id: i32, name: impl Into<String>, kind: EventKind) {
-        self.entries.insert(id, (name.into(), kind));
+        let codec = self
+            .entries
+            .get(&id)
+            .map(|entry| entry.codec)
+            .unwrap_or_default();
+        self.entries.insert(
+            id,
+            EventEntry {
+                name: name.into(),
+                kind,
+                codec,
+            },
+        );
+    }
+
+    /// Add or replace a row together with its codec.
+    pub fn insert_with(
+        &mut self,
+        id: i32,
+        name: impl Into<String>,
+        kind: EventKind,
+        codec: EventCodec,
+    ) {
+        self.entries.insert(
+            id,
+            EventEntry {
+                name: name.into(),
+                kind,
+                codec,
+            },
+        );
+    }
+
+    /// Replace the codec of an existing row. `false` when the id is not
+    /// registered, so a typo does not silently create a row.
+    pub fn set_codec(&mut self, id: i32, codec: EventCodec) -> bool {
+        match self.entries.get_mut(&id) {
+            Some(entry) => {
+                entry.codec = codec;
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub fn codec(&self, id: i32) -> Option<EventCodec> {
+        self.entries.get(&id).map(|entry| entry.codec)
     }
 
     pub fn get(&self, id: i32) -> Option<(&str, EventKind)> {
-        self.entries.get(&id).map(|(name, kind)| (name.as_str(), *kind))
+        self.entries
+            .get(&id)
+            .map(|entry| (entry.name.as_str(), entry.kind))
     }
 
     pub fn name(&self, id: i32) -> Cow<'static, str> {
         match self.entries.get(&id) {
-            Some((name, _)) => Cow::Owned(name.clone()),
+            Some(entry) => Cow::Owned(entry.name.clone()),
             None => Cow::Owned(format!("Unknown({id})")),
         }
     }
 
     pub fn kind(&self, id: i32) -> Option<EventKind> {
-        self.entries.get(&id).map(|(_, kind)| *kind)
+        self.entries.get(&id).map(|entry| entry.kind)
+    }
+
+    /// Decode one body through this table: typed when the row is
+    /// [`EventCodec::Structured`], verbatim otherwise and for unregistered ids.
+    pub fn decode(&self, id: i32, body: &[u8]) -> Result<EventBody> {
+        match self.codec(id) {
+            Some(EventCodec::Structured) => EventBody::decode(id, body),
+            _ => Ok(EventBody::unknown(id, body)),
+        }
+    }
+
+    /// Encode one body. Unknown bodies write their stored bytes back.
+    pub fn encode(&self, event: &EventBody) -> Result<Vec<u8>> {
+        event.encode()
     }
 
     pub fn len(&self) -> usize {
@@ -284,5 +367,61 @@ mod tests {
         assert_eq!(registry.ids().count(), 51);
         assert_eq!(registry.name(99), "Unknown(99)");
         assert!(EventRegistry::new().is_empty());
+    }
+
+    #[test]
+    fn versioned_tables_layer_over_the_static_one() {
+        use crate::event::EventBody;
+
+        let v0 = EventRegistry::lunar();
+        let position = EventBody::Position {
+            x: 1.5,
+            y: 64.0,
+            z: -3.25,
+        };
+        let body = position.encode().unwrap();
+        assert_eq!(v0.decode(2, &body).unwrap(), position);
+        assert_eq!(v0.codec(2), Some(EventCodec::Structured));
+
+        // v1 is the same table with one row renamed and one body shape changed.
+        // The static table is untouched.
+        let mut v1 = v0.clone();
+        v1.insert(2, "PositionV2", EventKind::Transform);
+        assert_eq!(v1.name(2), "PositionV2");
+        assert_eq!(
+            v1.codec(2),
+            Some(EventCodec::Structured),
+            "insert keeps the existing codec"
+        );
+        assert!(v1.set_codec(2, EventCodec::Opaque));
+        assert!(!v1.set_codec(99, EventCodec::Opaque), "no row, no codec");
+
+        // A body v0 parses strictly is passthrough under v1.
+        let raw = [0xde, 0xad, 0xbe, 0xef];
+        assert_eq!(
+            v1.decode(2, &raw).unwrap(),
+            EventBody::Unknown {
+                id: 2,
+                body: raw.to_vec()
+            }
+        );
+        assert_eq!(v1.encode(&v1.decode(2, &raw).unwrap()).unwrap(), raw);
+
+        // A brand-new recorder id is carried, not dropped.
+        v1.insert_with(60, "Custom", EventKind::Client, EventCodec::Opaque);
+        assert_eq!(v1.len(), 51);
+        assert_eq!(
+            v1.decode(60, &[1, 2]).unwrap(),
+            EventBody::Unknown {
+                id: 60,
+                body: vec![1, 2]
+            }
+        );
+
+        // v0 still has the original table.
+        assert_eq!(v0.name(2), "Position");
+        assert_eq!(v0.codec(2), Some(EventCodec::Structured));
+        assert!(v0.decode(2, &raw).is_err());
+        assert_eq!(v0.name(60), "Unknown(60)");
     }
 }
