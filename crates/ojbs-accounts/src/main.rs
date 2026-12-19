@@ -17,6 +17,8 @@ use ojbs_accounts::auth::{self, MinecraftProfile};
 use ojbs_accounts::cookie::{self, ParsedCredentials};
 use ojbs_accounts::jwt;
 use ojbs_accounts::lunar::{self, LunarAccount, LunarStore};
+use ojbs_accounts::lunar_alt::{self as lunar_alt, AltAccount, AltStore};
+use ojbs_accounts::lunar_api;
 use ojbs_accounts::store::{AccountStore, StoredAccount};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -30,6 +32,10 @@ USAGE:
 GLOBAL OPTIONS:
     --store <path>        ojbs store (default: %APPDATA%\\ojbs\\accounts.json)
     --lunar-dir <path>    Lunar Client data dir (default: %USERPROFILE%\\.lunarclient)
+    --mc-data-dir <path>  Minecraft data dir for altmanager (default: --lunar-dir)
+    --live                allow networked social commands (requires token file)
+    --token-file <path>   token file for --live social commands
+    --offline             skip network for lunar-api commands
     --json                machine-readable output
     -h, --help            show this help
     -V, --version         show version
@@ -57,6 +63,19 @@ COMMANDS:
     push <query>                  Copy a stored account into Lunar's accounts.json (activates it)
     token [query]                 Print the access token of an account (for scripting)
         --lunar                   read the token from Lunar's accounts.json
+    alt list/add/remove/use       Lunar in-game alt manager (lunar/altmanager.json)
+        list                      list alt accounts
+        add <user> [...]          add an alt (offline by default)
+        remove <query>            remove an alt
+        use <query>               mark an alt as most recently used
+    social status/friends/...     Social websocket views (mock-only; network needs --live + token file)
+        status                    show social status
+        friends                   list friends
+        conversations             list conversations
+        messages <id>             list messages
+    lunar-api appearance/refresh  Public keyless Lunar appearance endpoint
+        appearance <uuid>         fetch appearance (--offline to skip network)
+        refresh <uuid>...         refresh appearance for one or more uuids
 
 QUERIES:
     A query matches an account by exact local id, Minecraft UUID (dashes optional), player
@@ -97,6 +116,10 @@ struct Args {
     all: bool,
     help: bool,
     version: bool,
+    live: bool,
+    token_file: Option<PathBuf>,
+    mc_data_dir: Option<PathBuf>,
+    offline: bool,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -121,6 +144,16 @@ fn parse_args() -> Result<Args, String> {
             "--activate" => args.activate = true,
             "--lunar" => args.lunar = true,
             "--all" => args.all = true,
+            "--live" => args.live = true,
+            "--token-file" | "--token" => {
+                let v = it.next().ok_or_else(|| "--token-file needs a path".to_string())?;
+                args.token_file = Some(PathBuf::from(v));
+            }
+            "--mc-data-dir" => {
+                let v = it.next().ok_or_else(|| "--mc-data-dir needs a path".to_string())?;
+                args.mc_data_dir = Some(PathBuf::from(v));
+            }
+            "--offline" => args.offline = true,
             "-h" | "--help" => args.help = true,
             "-V" | "--version" => args.version = true,
             other if other.starts_with('-') && other.len() > 1 => {
@@ -142,6 +175,7 @@ struct Ctx {
     store_path: PathBuf,
     lunar_path: PathBuf,
     lunar_dir: PathBuf,
+    mc_data_dir: PathBuf,
     json: bool,
 }
 
@@ -150,7 +184,8 @@ impl Ctx {
         let store_path = args.store.clone().unwrap_or_else(ojbs_accounts::store::default_store_path);
         let lunar_dir = args.lunar_dir.clone().unwrap_or_else(lunar::default_lunar_dir);
         let lunar_path = lunar::accounts_path(&lunar_dir);
-        Self { store_path, lunar_path, lunar_dir, json: args.json }
+        let mc_data_dir = args.mc_data_dir.clone().unwrap_or_else(|| lunar_dir.clone());
+        Self { store_path, lunar_path, lunar_dir, mc_data_dir, json: args.json }
     }
 }
 
@@ -179,6 +214,21 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
+    let mut command = command;
+    let mut args = args;
+    match command.as_str() {
+        "alt-list" => { args.positionals.insert(0, "list".to_string()); command = "alt".to_string(); }
+        "alt-add" => { args.positionals.insert(0, "add".to_string()); command = "alt".to_string(); }
+        "alt-remove" => { args.positionals.insert(0, "remove".to_string()); command = "alt".to_string(); }
+        "alt-use" => { args.positionals.insert(0, "use".to_string()); command = "alt".to_string(); }
+        "social-status" => { args.positionals.insert(0, "status".to_string()); command = "social".to_string(); }
+        "social-friends" => { args.positionals.insert(0, "friends".to_string()); command = "social".to_string(); }
+        "social-conversations" => { args.positionals.insert(0, "conversations".to_string()); command = "social".to_string(); }
+        "social-messages" => { args.positionals.insert(0, "messages".to_string()); command = "social".to_string(); }
+        "lunar-api-appearance" | "lunar_api_appearance" => { args.positionals.insert(0, "appearance".to_string()); command = "lunar-api".to_string(); }
+        "lunar-api-refresh" | "lunar_api_refresh" => { args.positionals.insert(0, "refresh".to_string()); command = "lunar-api".to_string(); }
+        _ => {}
+    }
     let ctx = Ctx::new(&args);
     let result = match command.as_str() {
         "check" => cmd_check(&ctx, &args),
@@ -190,6 +240,9 @@ fn main() -> ExitCode {
         "pull" => cmd_pull(&ctx, &args),
         "push" => cmd_push(&ctx, &args),
         "token" => cmd_token(&ctx, &args),
+        "alt" => cmd_alt(&ctx, &args),
+        "social" => cmd_social(&ctx, &args),
+        "lunar-api" | "lunar_api" => cmd_lunar_api(&ctx, &args),
         other => Err(format!("unknown command: {other}")),
     };
     match result {
@@ -1079,4 +1132,291 @@ fn cmd_token(ctx: &Ctx, args: &Args) -> Result<u8, String> {
     }
     println!("{}", token.trim());
     Ok(0)
+}
+// ---------------------------------------------------------------------------
+// alt
+// ---------------------------------------------------------------------------
+
+fn alt_path(ctx: &Ctx) -> PathBuf {
+    lunar_alt::altmanager_path(&ctx.mc_data_dir)
+}
+
+fn load_alt_for_read(ctx: &Ctx) -> Result<AltStore, String> {
+    let path = alt_path(ctx);
+    if !path.exists() {
+        return AltStore::from_json(path, "[]").map_err(|e| e.to_string());
+    }
+    AltStore::load(&path).map_err(|e| e.to_string())
+}
+
+fn load_alt_for_write(ctx: &Ctx) -> Result<AltStore, String> {
+    let path = alt_path(ctx);
+    if path.exists() {
+        AltStore::load(&path).map_err(|e| e.to_string())
+    } else {
+        AltStore::from_json(path, "[]").map_err(|e| e.to_string())
+    }
+}
+
+fn alt_subcommand(args: &Args) -> Result<String, String> {
+    match args.positionals.first() {
+        Some(s) => Ok(s.clone()),
+        None => Err("missing alt subcommand (list, add, remove, use)".to_string()),
+    }
+}
+
+fn alt_rest(args: &Args) -> &[String] {
+    if args.positionals.is_empty() { &[] } else { &args.positionals[1..] }
+}
+
+fn cmd_alt(ctx: &Ctx, args: &Args) -> Result<u8, String> {
+    let sub = alt_subcommand(args)?;
+    match sub.as_str() {
+        "list" => cmd_alt_list(ctx, args),
+        "add" => cmd_alt_add(ctx, args),
+        "remove" => cmd_alt_remove(ctx, args),
+        "use" => cmd_alt_use(ctx, args),
+        other => Err(format!("unknown alt subcommand: {other}")),
+    }
+}
+
+fn cmd_alt_list(ctx: &Ctx, _args: &Args) -> Result<u8, String> {
+    let store = load_alt_for_read(ctx)?;
+    let accounts = store.accounts();
+    let warnings = store.warnings();
+    if ctx.json {
+        let rows: Vec<serde_json::Value> = accounts
+            .iter()
+            .map(|a| serde_json::json!({
+                "username": a.username,
+                "uuid": a.uuid,
+                "cracked": a.cracked,
+                "lastUsed": a.last_used,
+                "hasAccessToken": !a.access_token.trim().is_empty(),
+                "hasRefreshToken": !a.refresh_token.trim().is_empty(),
+            }))
+            .collect();
+        println!("{}", serde_json::to_string_pretty(&serde_json::json!({
+            "store": "alt",
+            "path": alt_path(ctx),
+            "accounts": rows,
+            "warnings": warnings,
+        })).expect("json"));
+    } else {
+        println!("Lunar alt manager: {}", alt_path(ctx).display());
+        if accounts.is_empty() {
+            println!("no alt accounts");
+        } else {
+            for a in accounts {
+                println!(
+                    "{:<16} uuid={} cracked={} lastUsed={} access={} refresh={}",
+                    a.username,
+                    if a.uuid.is_empty() { "-" } else { &a.uuid },
+                    a.cracked,
+                    a.last_used,
+                    if a.access_token.trim().is_empty() { "no" } else { "yes" },
+                    if a.refresh_token.trim().is_empty() { "no" } else { "yes" },
+                );
+            }
+        }
+        for w in warnings {
+            eprintln!("warning: {w}");
+        }
+    }
+    Ok(0)
+}
+
+fn cmd_alt_add(ctx: &Ctx, args: &Args) -> Result<u8, String> {
+    let rest = alt_rest(args);
+    let mut username = String::new();
+    let mut uuid = String::new();
+    let mut access_token = String::new();
+    let mut refresh_token = String::new();
+    let mut cracked = false;
+    let mut last_used: i64 = 0;
+    let mut i = 0usize;
+    while i < rest.len() {
+        match rest[i].as_str() {
+            "--uuid" => { i += 1; uuid = rest.get(i).cloned().ok_or("--uuid needs value")?; }
+            "--access-token" => { i += 1; access_token = rest.get(i).cloned().ok_or("--access-token needs value")?; }
+            "--refresh-token" => { i += 1; refresh_token = rest.get(i).cloned().ok_or("--refresh-token needs value")?; }
+            "--cracked" => { cracked = true; }
+            "--last-used" => { i += 1; last_used = rest.get(i).and_then(|v| v.parse().ok()).ok_or("--last-used needs integer")?; }
+            other if other.starts_with("--") => return Err(format!("unexpected argument: {other}")),
+            other => { if username.is_empty() { username = other.to_string(); } else { return Err(format!("unexpected argument: {other}")); } }
+        }
+        i += 1;
+    }
+    if username.is_empty() {
+        return Err("missing username".to_string());
+    }
+    if cracked || (access_token.trim().is_empty() && refresh_token.trim().is_empty()) {
+        cracked = true;
+    }
+    let account = if cracked {
+        AltAccount::offline(&username, last_used).map_err(|e| e.to_string())?
+    } else {
+        if uuid.trim().is_empty() {
+            uuid = lunar_alt::offline_uuid(&username);
+        }
+        AltAccount {
+            username: username.clone(),
+            uuid,
+            access_token,
+            refresh_token,
+            cracked: false,
+            last_used,
+        }
+    };
+    account.validate().map_err(|e| e.to_string())?;
+    let mut store = load_alt_for_write(ctx)?;
+    store.add(account.clone()).map_err(|e| e.to_string())?;
+    store.save().map_err(|e| e.to_string())?;
+    if ctx.json {
+        println!("{}", serde_json::to_string_pretty(&serde_json::json!({
+            "ok": true, "path": alt_path(ctx), "username": account.username, "uuid": account.uuid, "cracked": account.cracked,
+        })).expect("json"));
+    } else {
+        println!("added alt: {} ({})", account.username, account.uuid);
+    }
+    Ok(0)
+}
+
+fn cmd_alt_remove(ctx: &Ctx, args: &Args) -> Result<u8, String> {
+    let rest = alt_rest(args);
+    let query = rest.first().cloned().ok_or_else(|| "missing account query".to_string())?;
+    let mut store = load_alt_for_write(ctx)?;
+    let removed = store.remove(&query).map_err(|e| e.to_string())?;
+    store.save().map_err(|e| e.to_string())?;
+    if ctx.json {
+        println!("{}", serde_json::to_string_pretty(&serde_json::json!({
+            "ok": true, "removed": removed.username, "uuid": removed.uuid,
+        })).expect("json"));
+    } else {
+        println!("removed alt: {}", removed.username);
+    }
+    Ok(0)
+}
+
+fn cmd_alt_use(ctx: &Ctx, args: &Args) -> Result<u8, String> {
+    let rest = alt_rest(args);
+    let query = rest.first().cloned().ok_or_else(|| "missing account query".to_string())?;
+    let mut store = load_alt_for_write(ctx)?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+    store.touch(&query, now).map_err(|e| e.to_string())?;
+    store.save().map_err(|e| e.to_string())?;
+    if ctx.json {
+        println!("{}", serde_json::to_string_pretty(&serde_json::json!({
+            "ok": true, "used": query,
+        })).expect("json"));
+    } else {
+        println!("used alt: {query}");
+    }
+    Ok(0)
+}
+
+// ---------------------------------------------------------------------------
+// social
+// ---------------------------------------------------------------------------
+
+fn cmd_social(ctx: &Ctx, args: &Args) -> Result<u8, String> {
+    let sub = args.positionals.first().cloned().ok_or_else(|| "missing social subcommand (status, friends, conversations, messages)".to_string())?;
+    // optional positional token file after subcommand
+    let token_path = args.token_file.clone().or_else(|| {
+        args.positionals.get(1).map(PathBuf::from)
+    });
+    let has_token = token_path.as_ref().map(|p| p.is_file()).unwrap_or(false);
+    if !(args.live && has_token) {
+        println!("social: network disabled; rerun with --live and a token file");
+        return Ok(1);
+    }
+    match sub.as_str() {
+        "status" => {
+            if ctx.json { println!("{}", serde_json::json!({"ok":false,"reason":"not implemented"})); }
+            else { println!("social status: live mode not implemented in this build"); }
+            Ok(1)
+        }
+        "friends" => {
+            if ctx.json { println!("{}", serde_json::json!({"ok":false,"reason":"not implemented"})); }
+            else { println!("social friends: live mode not implemented in this build"); }
+            Ok(1)
+        }
+        "conversations" => {
+            if ctx.json { println!("{}", serde_json::json!({"ok":false,"reason":"not implemented"})); }
+            else { println!("social conversations: live mode not implemented in this build"); }
+            Ok(1)
+        }
+        "messages" => {
+            if ctx.json { println!("{}", serde_json::json!({"ok":false,"reason":"not implemented"})); }
+            else { println!("social messages: live mode not implemented in this build"); }
+            Ok(1)
+        }
+        other => Err(format!("unknown social subcommand: {other}")),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// lunar-api
+// ---------------------------------------------------------------------------
+
+fn cmd_lunar_api(ctx: &Ctx, args: &Args) -> Result<u8, String> {
+    let sub = args.positionals.first().cloned().ok_or_else(|| "missing lunar-api subcommand (appearance, refresh)".to_string())?;
+    let rest = if args.positionals.is_empty() { &[] as &[String] } else { &args.positionals[1..] };
+    match sub.as_str() {
+        "appearance" => {
+            let uuid = rest.first().cloned().ok_or_else(|| "missing uuid".to_string())?;
+            if args.offline {
+                if ctx.json {
+                    println!("{}", serde_json::to_string_pretty(&serde_json::json!({"offline": true, "uuid": uuid})).expect("json"));
+                } else {
+                    println!("offline mode: skipping network for {uuid}");
+                }
+                return Ok(0);
+            }
+            // online
+            let client = lunar_api::LunarApi::new(lunar_api::UreqHttpTransport);
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+            match client.appearance(&uuid, now) {
+                Ok(Some(user)) => {
+                    if ctx.json {
+                        println!("{}", serde_json::to_string_pretty(&user).unwrap_or_default());
+                    } else {
+                        println!("username  {}", user.username);
+                        println!("uuid      {}", user.uuid);
+                        println!("cosmetics {}", user.cosmetics.len());
+                    }
+                    Ok(0)
+                }
+                Ok(None) => {
+                    if ctx.json { println!("{}", serde_json::json!({"user": null})); }
+                    else { println!("no Lunar appearance for {uuid}"); }
+                    Ok(0)
+                }
+                Err(e) => Err(e.to_string()),
+            }
+        }
+        "refresh" => {
+            // refresh cached? just alias appearance for each uuid
+            if rest.is_empty() { return Err("missing uuid".to_string()); }
+            let mut failures = 0u8;
+            for uuid in rest {
+                if args.offline {
+                    if ctx.json { println!("{}", serde_json::json!({"offline": true, "uuid": uuid})); }
+                    else { println!("offline mode: skipping network for {uuid}"); }
+                    continue;
+                }
+                let client = lunar_api::LunarApi::new(lunar_api::UreqHttpTransport);
+                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+                match client.appearance(uuid, now) {
+                    Ok(_) => { if !ctx.json { println!("refreshed {uuid}"); } }
+                    Err(e) => { failures = 1; eprintln!("{uuid}: {e}"); }
+                }
+            }
+            if ctx.json && !args.offline {
+                println!("{}", serde_json::json!({"ok": failures == 0, "refreshed": rest.len()}));
+            }
+            Ok(failures)
+        }
+        other => Err(format!("unknown lunar-api subcommand: {other}")),
+    }
 }
