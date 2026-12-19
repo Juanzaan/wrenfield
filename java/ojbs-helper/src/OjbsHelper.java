@@ -85,6 +85,8 @@ public final class OjbsHelper {
     public static int frameCount;
     /** HUD visibility toggle; the menu stays reachable via RSHIFT / {@link #openMenu(Object)}. */
     public static boolean hudEnabled = true;
+    /** True while the HUD editor is open (pushed by the agent via setHudEditorOpen). */
+    private static boolean hudEditorOpen;
 
     /**
      * Compact single-line cosmetics summary drawn as a second panel under the watermark.
@@ -434,8 +436,8 @@ public final class OjbsHelper {
     //   OURS  - no Lunar counterpart (or Lunar has no HUD element); default DISABLED.
     //
     //   fps (6)            Fps#registerOptions                  case 6            EXACT
-    //   cps (2)            Cps.Data#registerOptions             case 2            EXACT (separator line not drawn)
-    //   coordinates (4)    Coordinates.Data#shouldRender        case 4            EXACT X/Y/Z/direction; INERT C and biome (LevelRenderer counts, biome listener)
+    //   cps (2)            Cps.Data#registerOptions             case 2            EXACT (separator line, Cps$Data#renderDecoration)
+    //   coordinates (4)    CoordinatesHud$Data#render             case 4            EXACT X/Y/Z/direction layout; INERT C and biome (LevelRenderer counts, biome listener)
     //   ping (7)           PingHud.Data#method3                 hudDrawPing       EXACT bars/text; INERT spike detection (server ping samples)
     //   clock (1)          Clock#method1 (SimpleDateFormat)     case 1            EXACT
     //   memory (14)        Memory.Data#getText                  case 14           EXACT (3 display modes)
@@ -446,18 +448,18 @@ public final class OjbsHelper {
     //   combo (41)         Combo#method2                        case 41           EXACT
     //   reach (17)         ReachDisplay#method2                 case 17           EXACT format; INERT attack-range cap (entityAttackRange)
     //   server-address(13) ServerAddress.Data#method5           case 13           EXACT text; INERT server icon (dynamic texture)
-    //   bossbar (34)       Bossbar.Data#method7                 case 34           EXACT text; INERT vanilla bars.png texture path
+    //   bossbar (34)       Bossbar.Data#method7                 case 34           EXACT text and icons.png bar; INERT multi-entry list
     //   scoreboard (18)    Scoreboard (gtsytwlbifmrwl)          hudDrawScoreboard EXACT geometry; INERT synthetic "Lunar Client" objective
-    //   potion-effects (9) PotionEffects + Potioneffects3*      case 9           EXACT text rows; INERT icons/blink animation
+    //   potion-effects (9) PotionEffects + Potioneffects3*      case 9           EXACT rows/durations/blink; INERT status icons (inventory.png texture)
     //   armor-status (8)   Armorstatus + ArmorStatusHud         case 8            EXACT icon rows/durability; INERT protection child
     //   keystrokes (3)     Keystrokes/wopwowcpwtdbjs            hudDrawKeystrokes EXACT W/A/S/D/SPACE/LMB/RMB; INERT mouse tracker
     //   action-bar (35)    ActionBar                            case 35           EXACT vanilla action text
-    //   titles (36)        Titles                               case 36           EXACT title/subtitle; INERT showInHudEditor gate
+    //   titles (36)        Titles                               case 36           EXACT title/subtitle; showInHudEditor gate via setHudEditorOpen
     //   crosshair (37)     Crosshair                            case 37           EXACT bars/dot; INERT dynamic bow/attack
     //   tab (44)           Tab                                  hudDrawTabList    EXACT 0x80000000 panel; INERT header/footer colours
     //   direction (5)      DirectionHud (NORMAL = Directionhud3) case 5            EXACT 280px strip; INERT LEGACY/SIMPLE/COMPASS styles
-    //   item-counter (20)  ItemCounter + ItemCounterElement     case 20           EXACT held item/count; INERT childScale
-    //   stopwatch (48)     Stopwatch                            case 48           EXACT text; INERT timer list
+    //   item-counter (20)  ItemCounter + ItemCounterElement     case 20           EXACT held item/count; childScale applied in hudGetScale
+    //   stopwatch (48)     Stopwatch                            case 48           EXACT H:MM:SS (TimeFormat.DEFAULT); INERT timer list
     //   chat (64)          Chat (iuribgnvrjlohh)                case 64           INERT - overlay is separate from the element
     //   hurt-cam (66)      HurtCam                              case 66           INERT - camera effect, not a HUD panel
     //   item-physics (38)  ItemPhysics                          case 38           INERT - render transform, not a HUD panel
@@ -466,14 +468,14 @@ public final class OjbsHelper {
     //   team-view (39)     TeamView                             case 39           DRAW - marker rows, health bars, edge arrows (ojbs-core teamview semantics)
     //   weather-changer(40)WeatherChanger                       case 40           INERT - world effect, no HUD element in Lunar
     //   fov (42)           Fov (FOV changer, no HUD element)    case 42           OURS
-    //   velocity (16)      Momentum                             case 16           INERT - Lunar format not in tree; helper getter needed
+    //   velocity (16)      Momentum                             case 16           EXACT "<round> m/s"; average follows Momentum#method4
     //   nametag (45)       Nametag                              case 45           INERT - world-space renderer, not a HUD panel
     //   tooltip-preview(46)TooltipPreview                       case 46           EXACT held-item; INERT shulker/map/ender variants
     //   pvp-info (47)      PvpInfo                              case 47           INERT - melee/health/projectile stat children
     //   markers (49)       Markers                              case 49           INERT - world markers; helper has players only
     //   locator-bar (50)   LocatorBar                           case 50           INERT - Lunar body not in tree
     //   minimap (51)       Minimap                              case 51           INERT - radar only, no map image
-    //   waila (52)         Waila/WailaHud                       case 52           INERT - block info body not in tree
+    //   waila (52)         WailaHud                             case 52           EXACT block name/coords; INERT correct tool/break time/light (bridge getters)
     //   knockback-* (53,54) KnockbackTrainer                     cases 53,54       INERT - graph/timing bodies not verified
     //   cosmetics-debug(55)CosmeticsDebugWaila                  case 55           OURS debug readout
     //   hypixel-bedwars(56)HypixelBedwars* family               case 56           INERT - family element
@@ -856,6 +858,9 @@ public final class OjbsHelper {
     private static final int[] hudPotionSeconds = new int[HUD_MAX_POTION_LINES];
     private static int hudScoreboardRowCount;
     private static String hudScoreboardTitle;
+    // Coordinates: the cardinal marker drawn beside the vertical X/Y/Z block.
+    private static String hudCoordMarker = "";
+    private static float hudCoordMarkerY;
 
     private static float hudGuiScale;
     private static boolean hudUseMinecraftGuiScale;
@@ -903,6 +908,15 @@ public final class OjbsHelper {
     private static final float[] hudVelSamples = new float[HUD_VEL_SAMPLES];
     private static int hudVelHead;
     private static int hudVelCount;
+    // Momentum#method4's own average: (average + sample) / 2 once per 1000/period ms.
+    private static double hudVelAverageValue;
+    private static long hudVelAverageMillis;
+
+    // CPS separator line (Cps$Data#renderDecoration).
+    private static boolean hudCpsSeparatorVisible;
+    private static float hudCpsTextWidth;
+    private static float hudCpsRightWidth;
+    private static float hudCpsSuffixWidth;
 
     private static final int HUD_POTION_IDS = 32;
     private static final int[] hudPotionMaxTicks = new int[HUD_POTION_IDS];
@@ -1369,6 +1383,21 @@ public final class OjbsHelper {
     public static void setHudEnabled(boolean enabled) {
         hudEnabled = enabled;
         hudMarkDirty();
+    }
+
+    /**
+     * Editor-open flag pushed by the agent while the HUD editor is up. Lunar forces
+     * hidden elements visible in the editor ({@code axqoekpmypkney(editor=true)}) and
+     * injects dummy potion entries; TITLES is the one element that honours its own
+     * {@code showInHudEditor} option instead.
+     */
+    public static void setHudEditorOpen(boolean open) {
+        hudEditorOpen = open;
+        hudMarkDirty();
+    }
+
+    public static boolean getHudEditorOpen() {
+        return hudEditorOpen;
     }
 
     /** Single trimmed line under the watermark; null or blank hides it. Never throws. */
@@ -4028,6 +4057,69 @@ public final class OjbsHelper {
         return value == null ? fallback : value;
     }
 
+    /**
+     * Slot of one option by its Lunar name, from the spec order the agent pushed
+     * ({@code key|type|...} or the 9-field wire form {@code type|key|...}). The spec
+     * order is the slot order, so a named option resolves without guessing indexes.
+     * Returns -1 when no spec carries that name.
+     */
+    private static int hudOptSlot(int i, String name) {
+        if (name == null || i < 0 || i >= HUD_ELEMENT_COUNT) {
+            return -1;
+        }
+        String[] specs;
+        synchronized (MENU_LOCK) {
+            int slot = indexOfModLocked(hudElementIds[i]);
+            specs = slot < 0 ? null : optionSpecs[slot];
+        }
+        if (specs == null) {
+            return -1;
+        }
+        for (int s = 0; s < specs.length; s++) {
+            String spec = specs[s];
+            if (spec == null) {
+                continue;
+            }
+            String[] fields = spec.split("\\|", -1);
+            String key = fields.length >= OPTION_SPEC_WIRE_FIELDS ? fields[1]
+                    : (fields.length > 0 ? fields[0] : null);
+            if (name.equalsIgnoreCase(key)) {
+                return s;
+            }
+        }
+        return -1;
+    }
+
+    /** Named boolean option: the spec's slot when present, else the legacy slot. */
+    private static boolean hudOptNamedBool(int i, String name, int fallbackSlot, boolean fallback) {
+        int slot = hudOptSlot(i, name);
+        return hudOptBool(i, slot >= 0 ? slot : fallbackSlot, fallback);
+    }
+
+    /** Named integer option: the spec's slot when present, else the legacy slot. */
+    private static int hudOptNamedInt(int i, String name, int fallbackSlot, int fallback) {
+        int slot = hudOptSlot(i, name);
+        return hudOptInt(i, slot >= 0 ? slot : fallbackSlot, fallback);
+    }
+
+    /** Named float option: the spec's slot when present, else the legacy slot. */
+    private static float hudOptNamedFloat(int i, String name, int fallbackSlot, float fallback) {
+        int slot = hudOptSlot(i, name);
+        return hudOptFloat(i, slot >= 0 ? slot : fallbackSlot, fallback);
+    }
+
+    /** Named string option: the spec's slot when present, else the legacy slot. */
+    private static String hudOptNamedString(int i, String name, int fallbackSlot, String fallback) {
+        int slot = hudOptSlot(i, name);
+        return hudOptString(i, slot >= 0 ? slot : fallbackSlot, fallback);
+    }
+
+    /** Named colour option: the spec's slot when present, else the legacy slot. */
+    private static int hudOptNamedColor(int i, String name, int fallbackSlot, int fallback) {
+        int slot = hudOptSlot(i, name);
+        return hudOptColor(i, slot >= 0 ? slot : fallbackSlot, fallback);
+    }
+
     private static int hudOptInt(int i, int slot, int fallback) {
         String value = hudOptionValues[i * HUD_OPTION_SLOTS + slot];
         if (value == null) {
@@ -4111,6 +4203,13 @@ public final class OjbsHelper {
             gui = 1.0f;
         }
         float s = hudUseMinecraftGuiScale ? 1.0f / gui : hudElementScale[i] / gui;
+        // ItemCounterElement$Data#getScale: the parent's childScale applies only when
+        // the element's own scale option is exactly 1.0.
+        if (i == 20 && hudElementScale[i] == 1.0f) {
+            float child = hudOptNamedFloat(20, "childScale", OPT_SCALE, 1.0f);
+            child = child < 0.25f ? 0.25f : (child > 2.0f ? 2.0f : child);
+            s *= child;
+        }
         return s > 0.0f ? s : 1.0f;
     }
 
@@ -5515,8 +5614,15 @@ public final class OjbsHelper {
                     hudBorderThickness[i], hudElementBorderColor[i], ct, cb, cl, cr);
         }
         switch (i) {
+            case 2:
+                hudDrawLines(fr, i, x, y, w, h);
+                hudDrawCpsSeparator(fr, x, y, w, h);
+                break;
             case 3:
                 hudDrawKeystrokes(fr, x, y);
+                break;
+            case 4:
+                hudDrawCoordinates(fr, x, y, w, h);
                 break;
             case 5:
                 hudDrawDirection(fr, mc, x, y, w, h);
@@ -5618,6 +5724,40 @@ public final class OjbsHelper {
         }
     }
 
+    /**
+     * Coordinates block, Lunar geometry: VERTICAL rows start at (5, 5) and advance by
+     * fontHeight + 2; HORIZONTAL text starts at (5, background ? 3 : 0). The cardinal
+     * marker sits to the right of the vertical block.
+     */
+    private static void hudDrawCoordinates(avn fr, float x, float y, int w, int h) {
+        hudLoadLines(4);
+        int n = hudElementLineCount;
+        if (n <= 0) {
+            return;
+        }
+        boolean horizontal = "HORIZONTAL".equals(hudOptString(4, OPT_FORMAT, "VERTICAL"));
+        int fontHeight = fr.a;
+        for (int l = 0; l < n; l++) {
+            String line = hudElementLines[l];
+            if (line == null) {
+                continue;
+            }
+            float tx = x + 5.0f;
+            float ty = horizontal
+                    ? y + (hudElementBackground[4] ? 3.0f : 0.0f) + l * (fontHeight + 2)
+                    : y + 5.0f + l * (fontHeight + 2);
+            hudDrawText(fr, line, tx, ty, hudElementLineColors[l], hudElementShadow[4],
+                    hudElementChroma[4], hudElementChromaSpeed[4], hudElementChromaType[4],
+                    w, h);
+        }
+        if (!horizontal && hudCoordMarker != null && !hudCoordMarker.isEmpty()) {
+            int markerW = hudWidth(fr, hudCoordMarker);
+            hudDrawText(fr, hudCoordMarker, x + w - 3.0f - markerW,
+                    y + 5.0f + hudCoordMarkerY, hudElementTextColor[4],
+                    hudElementShadow[4], false, 40, HUD_CHROMA_WAVE, w, h);
+        }
+    }
+
     /** Text rows: 4 px inset when a background is present, Lunar's 1.88 baseline. */
     private static void hudDrawLines(avn fr, int i, float x, float y, int w, int h) {
         hudLoadLines(i);
@@ -5658,6 +5798,25 @@ public final class OjbsHelper {
             hudDrawText(fr, line, tx, ty, hudElementLineColors[l], hudElementShadow[i],
                     hudElementChroma[i], hudElementChromaSpeed[i], hudElementChromaType[i], w, h);
         }
+    }
+
+    /**
+     * Cps$Data#renderDecoration: a 1x9 separator between the left and right CPS,
+     * with its shadow nudge (+0.25, +0.5) when text shadow is on. The line colour is
+     * the {@code lineColor} option (Lunar default 0xFF202020).
+     */
+    private static void hudDrawCpsSeparator(avn fr, float x, float y, int w, int h) {
+        if (!hudCpsSeparatorVisible) {
+            return;
+        }
+        float lineX = x + w / 2.04f - hudCpsTextWidth / 2.0f + hudCpsSuffixWidth
+                + hudCpsRightWidth;
+        float lineY = y + h / 2.0f - 4.5f;
+        if (hudElementShadow[2]) {
+            hudRoundedRect(lineX + 0.25f, lineY + 0.5f, 1.0f, 9.0f, 0.0f, 0x6F000000);
+        }
+        hudRoundedRect(lineX, lineY, 1.0f, 9.0f, 0.0f,
+                hudOptColor(2, OPT_LINE_COLOR, 0xFF202020));
     }
 
     /**
@@ -5872,15 +6031,24 @@ public final class OjbsHelper {
                     hudElementBorderColor[18]);
         }
         boolean shadow = hudElementShadow[18];
+        boolean numbers = hudOptBool(18, OPT_SHOW_TOTAL, false);
         for (int i = 0; i < rows; i++) {
             String name = hudScoreboardNames[i];
             if (name == null) {
                 continue;
             }
             float rowY = y + h - (i + 1) * fh;
-            String row = name + ": " + hudScoreboardScores[i];
-            hudDrawText(fr, row, x + 2.0f, rowY, -1, shadow, hudElementChroma[18],
+            // Lunar draws the row component at x+2 and the score component right-aligned
+            // unless the "numbers" option folds it into the row itself.
+            hudDrawText(fr, name, x + 2.0f, rowY, -1, shadow, hudElementChroma[18],
                     hudElementChromaSpeed[18], hudElementChromaType[18], w, h);
+            if (!numbers) {
+                String score = Integer.toString(hudScoreboardScores[i]);
+                int scoreW = hudWidth(fr, score);
+                hudDrawText(fr, score, x + w - scoreW, rowY, -1, shadow,
+                        hudElementChroma[18], hudElementChromaSpeed[18],
+                        hudElementChromaType[18], w, h);
+            }
         }
         String title = hudScoreboardTitle;
         if (title != null && !title.isEmpty()) {
@@ -5924,6 +6092,17 @@ public final class OjbsHelper {
                 } else {
                     text = numbers + " " + suffix;
                 }
+                // Cps$Data#renderDecoration: the 1x9 separator sits at
+                // w/2.04 - textWidth/2 + rightWidth (+ suffix width when reversed).
+                hudCpsSeparatorVisible = rightClick;
+                hudCpsTextWidth = 0.0f;
+                hudCpsRightWidth = 0.0f;
+                hudCpsSuffixWidth = 0.0f;
+                if (rightClick) {
+                    hudCpsTextWidth = hudWidth(fr, text);
+                    hudCpsRightWidth = hudWidth(fr, left + " ");
+                    hudCpsSuffixWidth = reverse && showText ? hudWidth(fr, "CPS ") : 0.0f;
+                }
                 if (hudOptBool(2, OPT_BRACKETS, true)) {
                     text = "[" + text + "]";
                 }
@@ -5937,17 +6116,18 @@ public final class OjbsHelper {
                 hudMeasureFinish(fr, i);
                 return;
             case 4: {
-                // Lunar Coordinates.Data#shouldRender: X/Y/Z children, optional labels,
-                // direction suffix on the X (W/E) and Z (N/S) lines, biome and render
-                // counter children, VERTICAL by default (x = 5, y += fontHeight + 2).
+                // Lunar CoordinatesHud$Data#render: X/Y/Z children with per-segment
+                // colours, optional labels, sign suffixes on X (W/E) and Z (N/S),
+                // optional render count and biome children, HORIZONTAL or VERTICAL.
                 boolean labels = hudOptBool(4, OPT_SHOW_LABEL, true);
                 boolean decimal = hudOptBool(4, OPT_SHOW_TOTAL, false); // decimalCoordinates
                 boolean directionAffect = hudOptBool(4, OPT_COMBINE, true);
                 boolean showDirection = hudOptBool(4, OPT_SHOW_NAME, true);
                 boolean horizontal = "HORIZONTAL".equals(hudOptString(4, OPT_FORMAT, "VERTICAL"));
+                hudCoordMarker = "";
+                hudCoordMarkerY = 0.0f;
                 if (player == null) {
-                    hudAddLine(labels ? "X: --, Y: --, Z: --" : "-- -- --",
-                            hudElementTextColor[4]);
+                    hudAddLine(labels ? "X: --" : "--", hudElementTextColor[4]);
                     break;
                 }
                 String dir = hudCardinal(player.y);
@@ -5959,12 +6139,20 @@ public final class OjbsHelper {
                 String zSuffix = directionAffect && dir.contains("N") ? " (-)"
                         : (directionAffect && dir.contains("S") ? " (+)" : "");
                 if (horizontal) {
+                    // x starts at 5; a "(" wraps the segment group when there is no panel.
                     StringBuilder sb = new StringBuilder(64);
+                    if (!hudElementBackground[4]) {
+                        sb.append('(');
+                    }
                     sb.append(labels ? "X: " : "").append(xValue).append(xSuffix);
                     sb.append(", ").append(labels ? "Y: " : "").append(yValue);
-                    sb.append(", ").append(labels ? "Z: " : "").append(zValue).append(zSuffix);
-                    // INERT: C (render count) needs LevelRenderer unculled/max counts;
-                    // Biome needs the biome listener. Neither helper getter exists yet.
+                    sb.append(", ").append(labels ? "Z: " : "").append(zValue)
+                            .append(zSuffix);
+                    // INERT: C (render count) and Biome children - no verified
+                    // LevelRenderer count / biome getter exists in the helper.
+                    if (!hudElementBackground[4]) {
+                        sb.append(')');
+                    }
                     if (showDirection) {
                         sb.append(' ').append(dir);
                     }
@@ -5975,12 +6163,20 @@ public final class OjbsHelper {
                     hudAddLine((labels ? "Y: " : "") + yValue, hudElementTextColor[4]);
                     hudAddLine((labels ? "Z: " : "") + zValue + zSuffix,
                             hudElementTextColor[4]);
-                    // INERT: "C: <unculled>/<max>" and the biome row. Helper getters needed:
-                    // LevelRenderer#getUnculledRenderCount / #getMaximumRenderCount and the
-                    // biome at the player position. No value is invented here.
                     if (showDirection) {
-                        hudAddLine(dir, hudElementTextColor[4]);
+                        // Drawn beside the block, centred between the X and Z rows.
+                        int fontHeight = fr.a;
+                        hudCoordMarker = dir;
+                        hudCoordMarkerY = fontHeight + 2;
                     }
+                }
+                // Lunar row geometry: HORIZONTAL is one font row (+4 with a panel);
+                // VERTICAL starts at y=5, advances fontHeight+2, ends +2/+8.
+                if (horizontal) {
+                    hudElementContentHeight = fr.a + (hudElementBackground[4] ? 4 : 0);
+                } else {
+                    hudElementContentHeight = 5 + hudElementLineCount * (fr.a + 2)
+                            + (hudElementBackground[4] ? 2 : 8);
                 }
                 break;
             }
@@ -6013,13 +6209,13 @@ public final class OjbsHelper {
                 boolean icon = hudOptBool(7, OPT_SHOW_ICON, false);
                 boolean brackets = hudOptBool(7, OPT_NEWEST_FIRST, true);
                 String value = (ping < 0 ? "..." : Integer.toString(ping)) + " ms";
-                String prefix = hudOptString(7, OPT_PREFIX, "Ping: ");
+                String prefix = hudOptString(7, OPT_PREFIX, "");
                 String text = prefix + (brackets && !background ? "[" + value + "]" : value);
                 int color = hudOptBool(7, OPT_COLOR_BY_VALUE, true)
                         ? hudPingNumberColor(ping) : hudElementTextColor[7];
                 hudAddLine(text, color);
                 hudElementContentWidth = 56;
-                hudElementContentHeight = (!background && !icon) ? 10 : (background ? 18 : 28);
+                hudElementContentHeight = icon ? 28 : (background ? 18 : 10);
                 hudMeasureFinish(fr, i);
                 return;
             }
@@ -6052,7 +6248,7 @@ public final class OjbsHelper {
                     food = player.cl().a();
                     saturation = player.cl().e();
                 }
-                String text = Integer.toString((int) Math.ceil(saturation));
+                String text = hudEditorOpen ? "0" : Integer.toString((int) Math.ceil(saturation));
                 hudAddLine(text, hudElementTextColor[10]);
                 hudElementContentWidth = Math.max(40, hudWidth(fr, text));
                 hudElementContentHeight = 18;
@@ -6115,22 +6311,32 @@ public final class OjbsHelper {
                 hudAddLine(hudPlaytime(), hudElementTextColor[15]);
                 break;
             case 16: {
-                if (player == null) {
-                    hudAddLine("Vel: --", hudElementTextColor[16]);
-                    break;
-                }
+                // Lunar Momentum#method4: "<rounding> m/s", no label. Rounding is
+                // MomentumRounding (nearest / 1Decimal / 2Decimal / 3Decimal).
                 boolean ground = hudOptBool(16, OPT_SHOW_TOTAL, false);
                 boolean average = hudOptBool(16, OPT_SHOW_NAME, false);
-                int window = hudOptInt(16, OPT_WINDOW, 8);
-                double speed = ground
-                        ? Math.sqrt(player.v * player.v + player.x * player.x) * 20.0
-                        : Math.sqrt(player.v * player.v + player.w * player.w
-                                + player.x * player.x) * 20.0;
-                hudVelocitySample((float) speed);
-                if (average) {
-                    speed = hudVelocityAverage(window);
+                int period = hudOptInt(16, OPT_WINDOW, 8);
+                period = period < 1 ? 1 : (period > 50 ? 50 : period);
+                double speed = 0.0;
+                if (player != null) {
+                    // (pos - lastTickPos) / 0.05 is the per-tick motion times 20.
+                    double dx = player.v;
+                    double dy = player.w;
+                    double dz = player.x;
+                    speed = ground ? Math.sqrt(dx * dx + dz * dz)
+                            : Math.sqrt(dx * dx + dy * dy + dz * dz);
+                    speed *= 20.0;
                 }
-                hudAddLine("Vel: " + hudFixed(speed), hudElementTextColor[16]);
+                if (average) {
+                    long now = System.currentTimeMillis();
+                    long interval = (long) (1000.0 / period);
+                    if (now - hudVelAverageMillis >= interval) {
+                        hudVelAverageValue = (hudVelAverageValue + speed) / 2.0;
+                        hudVelAverageMillis = now;
+                    }
+                    speed = hudVelAverageValue;
+                }
+                hudAddLine(hudMomentumFormat(speed) + " m/s", hudElementTextColor[16]);
                 break;
             }
             case 17: {
@@ -6378,9 +6584,9 @@ public final class OjbsHelper {
                 hudElementContentHeight = 22;
                 hudMeasureFinish(fr, i);
                 return;
-            case 61: // inventory HUD
-                hudElementContentWidth = 20 + 9 * 18;
-                hudElementContentHeight = 4 * 18;
+            case 61: // inventory HUD: Lunar InventoryHud element is 320x107
+                hudElementContentWidth = 320;
+                hudElementContentHeight = 107;
                 hudMeasureFinish(fr, i);
                 return;
             case 62: // potion timers
@@ -6794,7 +7000,7 @@ public final class OjbsHelper {
         if (mc != null && mc.h != null && mc.h.cl() != null) {
             saturation = mc.h.cl().e();
         }
-        String text = Integer.toString((int) Math.ceil(saturation));
+        String text = hudEditorOpen ? "0" : Integer.toString((int) Math.ceil(saturation));
         hudDrawText(fr, text, x, y + h / 1.88f - fr.a / 2.0f + 0.5f,
                 hudElementTextColor[10], hudElementShadow[10], hudElementChroma[10],
                 hudElementChromaSpeed[10], hudElementChromaType[10], w, h);
@@ -6861,19 +7067,25 @@ public final class OjbsHelper {
         int tier = hudPingTier(ping);
         boolean background = hudOptBool(7, OPT_SHOW_LABEL, true);
         boolean icon = hudOptBool(7, OPT_SHOW_ICON, false);
-        // PingHud defaults: pingIconColor 0xFF00FF1B, pingIconBackgroundColor 0xFF606060,
-        // dynamicIconColor off. 1 px bars on a 2 px pitch, 7 tall, whole group scaled 2x.
-        float inset = background || icon ? 4.0f : 0.0f;
-        float barX = x + inset;
-        float barY = y + (background ? 5.0f : 1.0f);
+        // PingHud$Data#method3: the bars are 1 px wide on a 2 px pitch, heights
+        // 2..6 px by index, bottom-aligned at y+7, the whole group scaled 2x and
+        // centred on the element (translate(w/2) then translate(-5)).
+        float barLeft = x + w / 2.0f - 10.0f;
         for (int b = 0; b < 5; b++) {
-            setColor(b < tier ? 0xFF00FF1B : 0xFF606060);
-            hudQuad(barX + b * 4.0f, barY, 2.0f, HUD_PING_BARS_HEIGHT);
+            float barH = (b + 2) * 2.0f;
+            setColor(b < tier ? hudOptColor(7, OPT_DOT_COLOR, 0xFF00FF1B) : 0xFF606060);
+            hudQuad(barLeft + b * 4.0f, y + 14.0f - barH, 2.0f, barH);
         }
-        float tx = x + inset + (background || icon ? HUD_PING_BARS_WIDTH + 2.0f : 0.0f);
-        float ty = y + (background ? 18.0f : (icon ? 28.0f : 9.0f));
-        ty = ty - fr.a + 1.0f;
         hudLoadLines(7);
+        int lineW = 0;
+        for (int l = 0; l < hudElementLineCount; l++) {
+            if (hudElementLines[l] != null) {
+                lineW += hudWidth(fr, hudElementLines[l]);
+            }
+        }
+        float content = (icon ? 8.0f : 4.0f) + lineW;
+        float tx = !background && !icon ? x : x + w / 2.0f - content / 2.0f + 4.0f;
+        float ty = y + (icon ? 18.0f : (background ? 5.0f : 1.0f));
         for (int l = 0; l < hudElementLineCount; l++) {
             if (hudElementLines[l] == null) {
                 continue;
@@ -6881,6 +7093,7 @@ public final class OjbsHelper {
             hudDrawText(fr, hudElementLines[l], tx, ty, hudElementLineColors[l],
                     hudElementShadow[7], hudElementChroma[7], hudElementChromaSpeed[7],
                     hudElementChromaType[7], w, h);
+            tx += hudWidth(fr, hudElementLines[l]);
         }
     }
 
@@ -6933,9 +7146,15 @@ public final class OjbsHelper {
             return;
         }
         int mode = hudPotionModeOf(9);          // 0 NORMAL, 1 MINIMAL, 2 VANILLA
-        boolean blink = hudOptBool(9, OPT_SHOW_NAME, true);
-        int blinkDuration = hudOptInt(9, OPT_INTERVAL, 10);
-        boolean formatted = hudOptBool(9, OPT_NEWEST_FIRST, false);
+        // Lunar PotionEffects option names; the legacy slots stay the fallback.
+        boolean blink = hudOptNamedBool(9, "potionBlink", OPT_SHOW_NAME, true);
+        int blinkDuration = hudOptNamedInt(9, "blinkDuration", OPT_INTERVAL, 10);
+        boolean formatted = hudOptNamedBool(9, "formattedDurations", OPT_NEWEST_FIRST, false);
+        boolean uppercase = hudOptNamedBool(9, "uppercasePotionNames", OPT_COMBINE, false);
+        boolean hideAmbient = hudOptNamedBool(9, "hideAmbientDuration", OPT_MAX_LINES, false);
+        boolean showName = hudOptBool(9, OPT_SHOW_TITLE, true);
+        boolean showDuration = hudOptBool(9, OPT_SHOW_LABEL, true);
+        boolean showAmplifier = hudOptBool(9, OPT_SHOW_ICON, true);
         java.util.Collection<?> effects;
         try {
             effects = player.bl();
@@ -6943,9 +7162,10 @@ public final class OjbsHelper {
             return;
         }
         if ((effects == null || effects.isEmpty())
-                && hudOptBool(9, OPT_SHOW_TITLE, false)) {
-            // Lunar injects two dummy effects so the element stays draggable in the editor.
-            hudAddLine("Speed II", hudElementTextColor[9]);
+                && hudEditorOpen) {
+            // Lunar injects two dummy effects (speed 1200 s, strength 30 s) so the
+            // element stays draggable in the editor. Never in the game HUD.
+            hudAddLine("Speed", hudElementTextColor[9]);
             hudAddLine("  " + hudDuration(1200), hudElementTextColor[9]);
             hudAddLine("Strength", hudElementTextColor[9]);
             hudAddLine("  " + hudDuration(30), hudElementTextColor[9]);
@@ -6954,6 +7174,8 @@ public final class OjbsHelper {
         if (effects == null || effects.isEmpty()) {
             return;
         }
+        // Potioneffects3#method8: the blink cycle is 20 ticks, 10 visible.
+        int blinkPhase = (int) ((System.currentTimeMillis() / 50L) % 20L);
         java.util.Iterator<?> it = effects.iterator();
         int shown = 0;
         while (it.hasNext() && shown < HUD_MAX_POTION_LINES) {
@@ -6966,35 +7188,80 @@ public final class OjbsHelper {
             if (name == null || name.isEmpty()) {
                 name = "Effect";
             }
+            if (uppercase) {
+                name = name.toUpperCase(java.util.Locale.ROOT);
+            }
             int amplifier = effect.c();
             int ticks = effect.b();
-            if (blink && blinkDuration > 0 && ticks <= blinkDuration * 20) {
-                // Lunar blinks the last blinkDuration seconds: 10 ticks on, 10 off.
-                int phase = (int) ((System.currentTimeMillis() / 50L) & 1L);
-                if (phase != 0) {
-                    continue;
-                }
+            boolean ambient = effect.e();
+            if (hideAmbient && ambient && mode != 2) {
+                continue;
             }
             boolean permanent = ticks < 0 || ticks > 72000;
             int seconds = permanent ? 0 : ticks / 20;
-            String duration;
-            if (permanent) {
-                duration = "**:**";
-            } else if (formatted) {
-                duration = hudLunarDuration(seconds * 1000L);
+            boolean blinking = blink && !ambient && !permanent && blinkDuration > 0
+                    && ticks <= blinkDuration * 20;
+            String duration = hudPotionDuration(mode, permanent, seconds, formatted);
+            String amp = showAmplifier ? hudPotionAmplifier(amplifier) : "";
+            if (mode == 1) {
+                // Minimal: the icon grid with the duration under it. No icon path
+                // exists in the helper, so the cell's text is the duration.
+                hudAddLine(duration, hudElementTextColor[9]);
+            } else if (mode == 2) {
+                hudAddLine((showName ? name : "") + (showName && amp.length() > 0 ? " " : "")
+                        + amp + (showDuration ? " " + duration : ""), hudElementTextColor[9]);
             } else {
-                duration = hudDuration(seconds);
-            }
-            String amp = amplifier > 0 ? " " + hudRoman(amplifier + 1) : "";
-            if (mode == 2) {
-                hudAddLine(name + amp + (permanent ? "" : " " + duration), hudElementTextColor[9]);
-            } else {
-                hudAddLine(name + amp, hudElementTextColor[9]);
-                if (!permanent) {
+                if (showName) {
+                    hudAddLine(name + amp, hudElementTextColor[9]);
+                }
+                // Only the duration line blinks, and only while the icon alpha would.
+                if (showDuration && !(blinking && blinkPhase > 10)) {
                     hudAddLine("  " + duration, hudElementTextColor[9]);
                 }
             }
             shown++;
+        }
+    }
+
+    /**
+     * Potioneffects3#method6: VANILLA prints h / m / m:ss / s with the infinity sign for a
+     * permanent effect; the other modes use Lunar's Xd Xh Xm Xs format or the short m:ss.
+     */
+    private static String hudPotionDuration(int mode, boolean permanent, int seconds, boolean formatted) {
+        if (mode == 2) {
+            if (permanent) {
+                return "∞";
+            }
+            if (seconds >= 3600) {
+                return seconds / 3600 + "h";
+            }
+            if (seconds >= 600) {
+                return seconds / 60 + "m";
+            }
+            if (seconds >= 60) {
+                return seconds / 60 + ":" + (seconds % 60 < 10 ? "0" : "") + seconds % 60;
+            }
+            return Integer.toString(seconds);
+        }
+        if (formatted) {
+            return permanent ? "**:**" : hudLunarDuration(seconds * 1000L);
+        }
+        return hudDuration(seconds);
+    }
+
+    /** Potioneffects3#method7: amplifier numerals, II for amplifier 1, capped at X. */
+    private static String hudPotionAmplifier(int amplifier) {
+        switch (amplifier) {
+            case 1: return " II";
+            case 2: return " III";
+            case 3: return " IV";
+            case 4: return " V";
+            case 5: return " VI";
+            case 6: return " VII";
+            case 7: return " VIII";
+            case 8: return " IX";
+            case 9: return " X";
+            default: return amplifier > 9 ? " " + (amplifier + 1) : "";
         }
     }
 
@@ -7022,6 +7289,24 @@ public final class OjbsHelper {
         }
         sb.append(seconds).append('s');
         return sb.toString().trim();
+    }
+
+    /** Lunar MomentumRounding#format: DecimalFormat patterns #, #.#, #.##, #.###. */
+    private static String hudMomentumFormat(double value) {
+        String id = hudOptString(16, OPT_FORMAT, "1Decimal");
+        String pattern;
+        if ("nearest".equalsIgnoreCase(id)) {
+            pattern = "#";
+        } else if ("2Decimal".equalsIgnoreCase(id)) {
+            pattern = "#.##";
+        } else if ("3Decimal".equalsIgnoreCase(id)) {
+            pattern = "#.###";
+        } else {
+            pattern = "#.#";
+        }
+        java.text.DecimalFormat format = new java.text.DecimalFormat(pattern,
+                java.text.DecimalFormatSymbols.getInstance(java.util.Locale.US));
+        return format.format(value);
     }
 
     /** Pushes one momentum sample into the bounded averaging ring. */
@@ -7393,6 +7678,10 @@ public final class OjbsHelper {
         }
         boolean showTitle = hudOptBool(36, OPT_SHOW_TITLE, true);
         boolean showSubtitle = hudOptBool(36, OPT_SHOW_NAME, true);
+        // Titles is the one element that opts out of the editor's show-everything rule.
+        if (hudEditorOpen && !hudOptBool(36, OPT_COMBINE, true)) {
+            return;
+        }
         if (showTitle && title != null && !title.isEmpty()) {
             hudAddLine(hudShort(title), titleColor);
         }
@@ -8079,8 +8368,9 @@ public final class OjbsHelper {
         double dz = Math.cos(yaw) * Math.cos(pitch);
         double reach = 5.0;
         String blockName = "Air";
+        cj pos = null;
         try {
-            cj pos = new cj((int) Math.floor(player.s + dx * reach),
+            pos = new cj((int) Math.floor(player.s + dx * reach),
                     (int) Math.floor(player.t + 1.62 + dy * reach),
                     (int) Math.floor(player.u + dz * reach));
             alz state = mc.f.p(pos);
@@ -8091,6 +8381,10 @@ public final class OjbsHelper {
             // Unloaded chunk: keep Air.
         }
         hudAddLine(blockName, -1);
+        // WailaHud: showBlockCoords (default true) prints "(x, y, z)" under the name.
+        if (pos != null && hudOptBool(52, OPT_SHOW_LABEL, true)) {
+            hudAddLine("(" + pos.n() + ", " + pos.o() + ", " + pos.p() + ")", -1);
+        }
         String entityName = hudEntityAlongLook(mc, player, dx, dy, dz, reach + 1.0);
         if (entityName != null) {
             hudAddLine(entityName, 0xFFFFD24A);
@@ -8414,12 +8708,10 @@ public final class OjbsHelper {
 
     private static String hudStopwatchText() {
         long elapsed = hudStopwatchElapsed();
-        long tenths = elapsed / 100L;
-        long minutes = tenths / 600L;
-        long seconds = (tenths / 10L) % 60L;
-        long remainder = tenths % 10L;
-        return hudPad2((int) (minutes % 100L)) + ":" + hudPad2((int) seconds)
-                + "." + remainder;
+        long seconds = elapsed / 1000L;
+        // StopwatchTimer#format with TimeFormat.DEFAULT: "%d:%02d:%02d" (H:MM:SS).
+        return (seconds / 3600L % 24L) + ":" + hudPad2((int) (seconds / 60L % 60L))
+                + ":" + hudPad2((int) (seconds % 60L));
     }
 
     private static long hudStopwatchElapsed() {
@@ -8432,7 +8724,12 @@ public final class OjbsHelper {
 
     // ---- Lunar parity elements: drawing -------------------------------------------------
 
-    /** Bossbar: 182 px Lunar bar, name above, fill from the matching boss entity. */
+    /**
+     * Bossbar: 182 px Lunar bar, name above, fill from the matching boss entity.
+     * The bar is the vanilla icons.png strip at uv (0,74,182,5) for the track and
+     * (0,79,183,5) for the fill (Bossbar$Data#method5, research/129 §A), drawn with the
+     * real texture when the game's TextureManager resolves it; flat rects otherwise.
+     */
     private static void hudDrawBossbar(avn fr, ave mc, float x, float y, int w, int h) {
         String name = hudBossName();
         if (name == null) {
@@ -8442,18 +8739,83 @@ public final class OjbsHelper {
         boolean renderBar = hudOptBool(34, OPT_SHOW_LABEL, true);
         if (renderBar) {
             float fraction = hudBossFraction(name);
+            fraction = fraction < 0.0f ? 0.0f : (fraction > 1.0f ? 1.0f : fraction);
             int barColor = hudOptColor(34, OPT_COLOR, -1);
-            // Lunar draws the vanilla 182x5 bar texture at y + 9; the texture is not in the
-            // helper, so the same rect is filled flat (INERT: lunar:icons/icons.png 0,79).
-            hudRoundedRect(x, y + 9.0f, 182.0f, 5.0f, 0.0f, 0x6F000000);
-            hudRoundedRect(x, y + 9.0f, 182.0f * fraction, 5.0f, 0.0f, barColor);
-            hudRoundedOutline(x, y + 9.0f, 182.0f, 5.0f, 0.0f, 1.0f, 0x9F000000);
+            hudFlushSolid();
+            int prevTexture = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+            boolean textured = hudBindGameTexture("textures/gui/icons.png");
+            if (textured) {
+                try {
+                    // Track is drawn twice by Lunar; one pass is visually identical.
+                    hudTexQuad(x, y + 9.0f, 182.0f, 5.0f, 0.0f, 74.0f, 182.0f, 5.0f,
+                            barColor);
+                    hudTexQuad(x, y + 9.0f, 182.0f * fraction, 5.0f, 0.0f, 79.0f,
+                            183.0f * fraction, 5.0f, barColor);
+                } finally {
+                    GL11.glBindTexture(GL11.GL_TEXTURE_2D, prevTexture);
+                }
+            } else {
+                hudRoundedRect(x, y + 9.0f, 182.0f, 5.0f, 0.0f, 0x6F000000);
+                hudRoundedRect(x, y + 9.0f, 182.0f * fraction, 5.0f, 0.0f, barColor);
+                hudRoundedOutline(x, y + 9.0f, 182.0f, 5.0f, 0.0f, 1.0f, 0x9F000000);
+            }
         }
         if (renderText) {
             String shown = fitText(fr, name, 182);
             int textW = hudWidth(fr, shown);
             hudDrawText(fr, shown, x + 91.0f - textW / 2.0f, y, -1, true, false, 40,
                     HUD_CHROMA_WAVE, 182, 18);
+        }
+    }
+
+    /**
+     * Binds one game texture through Minecraft's TextureManager (ave#P() returns bmj,
+     * bmj.a(jy) binds a resource). False when the manager is unreachable, so every
+     * caller can fall back to its procedural shape.
+     */
+    private static boolean hudBindGameTexture(String path) {
+        ave mc = ave.A();
+        if (mc == null) {
+            return false;
+        }
+        try {
+            bmj manager = mc.P();
+            if (manager == null) {
+                return false;
+            }
+            manager.a(new jy(path));
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /**
+     * One textured quad in GUI pixels. UVs are texture pixels normalised by 256, the
+     * same space Lunar's draw helper uses (research/129). Leaves GL_TEXTURE_2D off so
+     * the bitmap-font path that follows sees the state it expects.
+     */
+    private static void hudTexQuad(float x, float y, float w, float h,
+            float u, float v, float uw, float vh, int argb) {
+        setColor(argb);
+        GL11.glEnable(GL11.GL_TEXTURE_2D);
+        GL11.glBegin(GL11.GL_QUADS);
+        try {
+            float u0 = u / 256.0f;
+            float v0 = v / 256.0f;
+            float u1 = (u + uw) / 256.0f;
+            float v1 = (v + vh) / 256.0f;
+            GL11.glTexCoord2f(u0, v0);
+            GL11.glVertex2f(x, y);
+            GL11.glTexCoord2f(u0, v1);
+            GL11.glVertex2f(x, y + h);
+            GL11.glTexCoord2f(u1, v1);
+            GL11.glVertex2f(x + w, y + h);
+            GL11.glTexCoord2f(u1, v0);
+            GL11.glVertex2f(x + w, y);
+        } finally {
+            GL11.glEnd();
+            GL11.glDisable(GL11.GL_TEXTURE_2D);
         }
     }
 
@@ -8950,34 +9312,67 @@ public final class OjbsHelper {
         }
     }
 
+    /**
+     * Inventory HUD, Lunar InventoryHud geometry: the 27 main-inventory slots as a
+     * 9x3 grid of 2x item icons at (1 + col*17.75, 0.5 + row*18) inside a 320x107 box.
+     * The vanilla container background is a texture Lunar draws from
+     * {@code textures/gui/container/inventory.png} (region 7,83,162,54); this helper has
+     * no texture path, so the grid branch's exact line positions are drawn instead.
+     */
     private static void hudDrawInventoryHud(avn fr, ave mc, float x, float y) {
         bew player = mc == null ? null : mc.h;
         bjh renderer = mc == null ? null : mc.ag();
         if (player == null || renderer == null || player.bi == null) {
             return;
         }
-        hudItemBegin();
-        try {
-            for (int row = 0; row < 4; row++) {
-                int armorSlot = 3 - row;
-                zx stack = player.bi.b == null || armorSlot >= player.bi.b.length
-                        ? null : player.bi.b[armorSlot];
-                hudInventorySlot(fr, renderer, stack, x, y + row * 18.0f);
+        zx[] main = player.bi.a;
+        boolean empty = true;
+        for (int slot = 9; slot < 36 && main != null && slot < main.length; slot++) {
+            zx stack = main[slot];
+            if (stack != null && stack.b > 0) {
+                empty = false;
+                break;
             }
-            float gx = x + 20.0f;
-            for (int row = 0; row < 3; row++) {
-                for (int col = 0; col < 9; col++) {
-                    int invSlot = 9 + row * 9 + col;
-                    zx stack = player.bi.a == null || invSlot >= player.bi.a.length
-                            ? null : player.bi.a[invSlot];
-                    hudInventorySlot(fr, renderer, stack, gx + col * 18.0f, y + row * 18.0f);
+        }
+        if (empty && !hudOptBool(61, OPT_SHOW_LABEL, true) && !hudEditorOpen) {
+            return;
+        }
+        if (hudOptBool(61, OPT_SHOW_TITLE, true)) {          // background
+            int gridColor = hudOptColor(61, OPT_DOT_COLOR, 0x80000000);
+            hudRoundedRect(x, y, 320.0f, 107.0f, 0.0f,
+                    hudOptColor(61, OPT_COLOR, 0xC0000000));
+            if (hudOptBool(61, OPT_SHOW_ICON, true)) {       // grid
+                hudRoundedRect(x + 2.0f, y + 36.0f, 1.0f, 107.0f - 36.0f, 0.0f, gridColor);
+                hudRoundedRect(x + 317.5f, y + 36.0f, 1.0f, 107.0f - 36.0f, 0.0f, gridColor);
+                for (int i = 1; i < 9; i++) {
+                    hudRoundedRect(x + i * 35.5f, y + 2.0f, 1.0f, 107.0f - 4.0f, 0.0f,
+                            gridColor);
                 }
             }
-            for (int col = 0; col < 9; col++) {
-                zx stack = player.bi.a == null || col >= player.bi.a.length
-                        ? null : player.bi.a[col];
-                hudInventorySlot(fr, renderer, stack, gx + col * 18.0f, y + 3 * 18.0f);
+        }
+        hudItemBegin();
+        try {
+            for (int index = 0; index < 27; index++) {
+                int slot = 9 + index;
+                zx stack = main == null || slot >= main.length ? null : main[slot];
+                if (stack == null || stack.b <= 0) {
+                    continue;
+                }
+                int col = index % 9;
+                int row = index / 9;
+                hudFlushSolid();
+                GL11.glPushMatrix();
+                try {
+                    GL11.glTranslatef(x + 1.0f + col * 17.75f, y + 0.5f + row * 18.0f, 0.0f);
+                    GL11.glScalef(2.0f, 2.0f, 1.0f);
+                    renderer.a(stack, 0, 0);
+                    renderer.a(fr, stack, 0, 0);
+                } finally {
+                    GL11.glPopMatrix();
+                }
             }
+        } catch (Throwable ignored) {
+            // One bad stack hides its icon, not the HUD.
         } finally {
             hudItemEnd();
         }
