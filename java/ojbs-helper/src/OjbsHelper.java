@@ -9400,6 +9400,21 @@ public final class OjbsHelper {
     public static final int CHAT_POPUP_BOTTOM_LEFT = 3;
     public static final int CHAT_POPUP_BOTTOM_RIGHT = 4;
 
+    /** {@link #chatPopupHit} results: no card, card body, close box, or an option slot 0..2. */
+    public static final int CHAT_POPUP_HIT_NONE = -1;
+    public static final int CHAT_POPUP_HIT_CLOSE = -2;
+    public static final int CHAT_POPUP_HIT_CARD = -3;
+
+    /** Emoji picker side ids: the picker button sits on the right by default. */
+    public static final int CHAT_PICKER_RIGHT = 0;
+    public static final int CHAT_PICKER_LEFT = 1;
+
+    /** Lunar chat settings section keys (research/95 §5.1), persisted 1:1. */
+    public static final String CHAT_SECTION_GENERAL = "GENERAL";
+    public static final String CHAT_SECTION_VISIBILITY = "visibilityOptions";
+    public static final String CHAT_SECTION_NAME = "nameHighlightingOptions";
+    public static final String CHAT_SECTION_FILTER = "filterOptions";
+
     private static final int CHAT_MAX_VISIBLE_LINES = 64;
     private static final long CHAT_TICK_MILLIS = 50L;
 
@@ -9528,11 +9543,32 @@ public final class OjbsHelper {
     private static boolean chatTabOverflow;
     private static int chatTabArrowLeftX;
     private static int chatTabArrowRightX;
+    private static int chatTabRightBound;
+    private static boolean chatTabsShowTabWithoutMessages;
+    private static int chatTabsSwitchKeybind = Keyboard.KEY_TAB;
+    private static int chatVisibilityKeybind;
+    private static boolean chatPeekScrolling;
+    private static boolean chatSearchActive;
+    private static int chatSearchCounterX;
+    private static final boolean[] chatTabEnabled = new boolean[CHAT_MAX_TABS];
+    private static final boolean[] chatTabHideFromAll = new boolean[CHAT_MAX_TABS];
+    private static final String[] chatTabSounds = new String[CHAT_MAX_TABS];
+    private static final boolean[] chatTabOverrideBg = new boolean[CHAT_MAX_TABS];
+    private static final int[] chatTabBgColors = new int[CHAT_MAX_TABS];
+    private static final boolean[] chatTabUnreadBadge = new boolean[CHAT_MAX_TABS];
+    private static final boolean[] chatTabCloseInactive = new boolean[CHAT_MAX_TABS];
+    private static final int[] chatTabInactiveMinutes = new int[CHAT_MAX_TABS];
+    private static long chatOpenMillis;
+    private static long chatLastTabOpenMillis;
+    private static long chatLastLineAddedMillis;
+    private static float chatTabWheelAccum;
 
     // Input field.
     private static final StringBuilder chatInput = new StringBuilder(256);
     private static int chatInputCursor;
     private static boolean chatInputOpen;
+    private static boolean chatEmojiPickerButton = true;
+    private static int chatEmojiPickerSide = CHAT_PICKER_RIGHT;
     private static final String[] chatSent = new String[CHAT_MAX_SENT_HISTORY];
     private static int chatSentCount;
     private static int chatSentHead;
@@ -9547,9 +9583,15 @@ public final class OjbsHelper {
     // Popups.
     private static final String[] chatPopupIds = new String[CHAT_MAX_POPUPS];
     private static final String[] chatPopupTitles = new String[CHAT_MAX_POPUPS];
+    private static final String[] chatPopupDescriptions = new String[CHAT_MAX_POPUPS];
     private static final String[][] chatPopupOptions =
             new String[CHAT_MAX_POPUPS][CHAT_MAX_POPUP_OPTIONS];
     private static final long[] chatPopupEnds = new long[CHAT_MAX_POPUPS];
+    private static final long[] chatPopupCreated = new long[CHAT_MAX_POPUPS];
+    private static final float[] chatPopupEase = new float[CHAT_MAX_POPUPS];
+    private static final float[] chatPopupSmoothY = new float[CHAT_MAX_POPUPS];
+    private static final boolean[] chatPopupHiddenFlag = new boolean[CHAT_MAX_POPUPS];
+    private static final boolean[] chatPopupSmoothInit = new boolean[CHAT_MAX_POPUPS];
     private static int chatPopupCount;
     private static int chatPopupsMaxShown = 5;
     private static int chatPopupsDurationSeconds = 15;
@@ -9557,11 +9599,52 @@ public final class OjbsHelper {
     private static int chatPopupsPosition = CHAT_POPUP_TOP_CENTER;
     private static final String[] chatPopupRulePatterns = new String[CHAT_POPUP_RULES];
     private static final long[] chatPopupRuleSeconds = new long[CHAT_POPUP_RULES];
+    private static int chatPopupsFirstKeybind = Keyboard.KEY_Y;
+    private static int chatPopupsSecondKeybind = Keyboard.KEY_N;
+    private static int chatPopupsThirdKeybind = Keyboard.KEY_NONE;
+    private static int chatPopupsDismissKeybind = Keyboard.KEY_X;
+    private static long chatPopupKeyDebounceUntil;
+    private static boolean chatPopupsHideMessage;
+    private static boolean chatPopupsSound = true;
+    private static boolean chatPopupsFriendRequests = true;
+    private static boolean chatPopupsPartyInvites = true;
+    private static boolean chatPopupsDuelRequests = true;
+    private static boolean chatPopupsGuildInvites = true;
+    private static boolean chatPopupsTeleportRequests = true;
+
+    // Popup frame scratch, filled by chatPopupFrame once per draw so the hit test sees
+    // exactly the rects that were painted.
+    private static final int[] chatPopupOrder = new int[CHAT_MAX_POPUPS];
+    private static final int[] chatPopupTracked = new int[CHAT_MAX_POPUPS];
+    private static final int[] chatPopupTrackedH = new int[CHAT_MAX_POPUPS];
+    private static final float[] chatPopupTargetY = new float[CHAT_MAX_POPUPS];
+    private static final boolean[] chatPopupTrackedHidden = new boolean[CHAT_MAX_POPUPS];
+    private static final float[] chatPopupDrawX = new float[CHAT_MAX_POPUPS];
+    private static final float[] chatPopupDrawY = new float[CHAT_MAX_POPUPS];
+    private static final float[] chatPopupDrawAlpha = new float[CHAT_MAX_POPUPS];
+    private static final int[] chatPopupDrawOptionY = new int[CHAT_MAX_POPUPS];
+    private static final float[] chatPopupDrawButtonW = new float[CHAT_MAX_POPUPS];
+    private static final int[] chatPopupDrawOptionCount = new int[CHAT_MAX_POPUPS];
+    private static int chatPopupTrackedCount;
+    private static int chatPopupVisibleCount;
+    private static int chatPopupMoreCount;
+    private static int chatPopupHitIndex;
+    private static long chatPopupLastFrameMillis;
+    private static float chatPopupPillY;
+    private static int chatPopupPillLastCount;
 
     // Apollo chat buttons.
     private static final String[] chatButtonLabels = new String[CHAT_MAX_BUTTONS];
     private static final String[] chatButtonActions = new String[CHAT_MAX_BUTTONS];
+    private static final int[] chatButtonX = new int[CHAT_MAX_BUTTONS];
+    private static final int[] chatButtonY = new int[CHAT_MAX_BUTTONS];
+    private static final int[] chatButtonW = new int[CHAT_MAX_BUTTONS];
+    private static final int[] chatButtonH = new int[CHAT_MAX_BUTTONS];
+    private static final float[] chatButtonScale = new float[CHAT_MAX_BUTTONS];
+    private static final boolean[] chatButtonCircle = new boolean[CHAT_MAX_BUTTONS];
     private static int chatButtonCount;
+    private static boolean chatBedScreen;
+    private static boolean chatSuggestionOverlay;
 
     // Player heads.
     private static final String[] chatHeadNames = new String[CHAT_MAX_HEADS];
@@ -9578,6 +9661,10 @@ public final class OjbsHelper {
         chatTabNames[0] = "ALL";
         chatTabKinds[0] = CHAT_TAB_ALL;
         chatTabCount = 1;
+        chatTabEnabled[0] = true;
+        chatTabUnreadBadge[0] = true;
+        chatTabInactiveMinutes[0] = 10;
+        chatTabSounds[0] = "none";
         chatPopupRulePatterns[0] = "friend request";
         chatPopupRuleSeconds[0] = 300L;
         chatPopupRulePatterns[1] = "party";
@@ -9860,8 +9947,16 @@ public final class OjbsHelper {
         return chatHidden;
     }
 
+    /** Dynamic chatVisibility label: green ON, red OFF. */
+    public static String getChatVisibilityLabel() {
+        return chatHidden ? "\u00a7cOFF" : "\u00a7aON";
+    }
+
     /** Peek: draws the chat visually without opening the input (chatPeekKeybind held). */
     public static void setChatPeekHeld(boolean held) {
+        if (held && !chatPeekHeld) {
+            chatOpenMillis = System.currentTimeMillis();
+        }
         chatPeekHeld = held;
     }
 
@@ -9889,7 +9984,7 @@ public final class OjbsHelper {
         return chatBackgroundOpacity;
     }
 
-    /** inputFieldOpacity 0..10, default 5; 5 and above is fully opaque. */
+    /** inputFieldOpacity 0..10, default 5; maps to a 0..2 backing alpha multiplier. */
     public static void setChatInputOpacity(int opacity) {
         chatInputOpacity = chatClampInt(opacity, 0, 10);
         chatPersist("inputFieldOpacity", Integer.toString(chatInputOpacity));
@@ -10142,6 +10237,286 @@ public final class OjbsHelper {
 
     public static boolean isChatTabLockRecipient() {
         return chatTabLockRecipient;
+    }
+
+    /** chatTabsShowTabWithoutMessages: keep the strip at full alpha with no lines. */
+    public static void setChatTabsShowTabWithoutMessages(boolean show) {
+        chatTabsShowTabWithoutMessages = show;
+        chatPersist("chatTabsShowTabWithoutMessages", Boolean.toString(show));
+    }
+
+    public static boolean isChatTabsShowTabWithoutMessages() {
+        return chatTabsShowTabWithoutMessages;
+    }
+
+    /** chatTabsSwitchKeybind (default TAB); 0 is unbound. */
+    public static void setChatTabsSwitchKeybind(int key) {
+        chatTabsSwitchKeybind = Math.max(0, key);
+        chatPersist("chatTabsSwitchKeybind", Integer.toString(chatTabsSwitchKeybind));
+    }
+
+    public static int getChatTabsSwitchKeybind() {
+        return chatTabsSwitchKeybind;
+    }
+
+    /** chatVisibilityKeybind: toggles hidden mode; 0 is unbound. */
+    public static void setChatVisibilityKeybind(int key) {
+        chatVisibilityKeybind = Math.max(0, key);
+        chatPersist("chatVisibilityKeybind", Integer.toString(chatVisibilityKeybind));
+    }
+
+    public static int getChatVisibilityKeybind() {
+        return chatVisibilityKeybind;
+    }
+
+    /** chatPeekScrolling: wheel scrolls while the peek key is held. */
+    public static void setChatPeekScrolling(boolean scrolling) {
+        chatPeekScrolling = scrolling;
+        chatPersist("chatPeekScrolling", Boolean.toString(scrolling));
+    }
+
+    public static boolean isChatPeekScrolling() {
+        return chatPeekScrolling;
+    }
+
+    /** Emoji picker button (default true) and its side: {@link #CHAT_PICKER_RIGHT}/{@link #CHAT_PICKER_LEFT}. */
+    public static void setChatEmojiPickerButton(boolean on) {
+        chatEmojiPickerButton = on;
+        chatPersist("chatEmojiPickerButton", Boolean.toString(on));
+    }
+
+    public static boolean isChatEmojiPickerButton() {
+        return chatEmojiPickerButton;
+    }
+
+    public static void setChatEmojiPickerSide(int side) {
+        chatEmojiPickerSide = side == CHAT_PICKER_LEFT ? CHAT_PICKER_LEFT : CHAT_PICKER_RIGHT;
+        chatPersist("chatEmojiPickerSide", Integer.toString(chatEmojiPickerSide));
+    }
+
+    public static int getChatEmojiPickerSide() {
+        return chatEmojiPickerSide;
+    }
+
+    /** Search block state that bounds the tab strip: active flag and result counter X. */
+    public static void setChatSearchActive(boolean active) {
+        chatSearchActive = active;
+    }
+
+    public static boolean isChatSearchActive() {
+        return chatSearchActive;
+    }
+
+    public static void setChatSearchCounterX(int x) {
+        chatSearchCounterX = Math.max(0, x);
+    }
+
+    public static int getChatSearchCounterX() {
+        return chatSearchCounterX;
+    }
+
+    // Per-tab option block (enabled / hideFromAll / sound / background / unread / inactive).
+
+    private static boolean chatTabIndexValid(int index) {
+        return index >= 0 && index < CHAT_MAX_TABS;
+    }
+
+    public static void setChatTabEnabled(int index, boolean enabled) {
+        if (!chatTabIndexValid(index)) {
+            return;
+        }
+        chatTabEnabled[index] = enabled;
+        chatPersist("enabled", Boolean.toString(enabled));
+    }
+
+    public static boolean isChatTabEnabled(int index) {
+        return chatTabIndexValid(index) && chatTabEnabled[index];
+    }
+
+    public static void setChatTabHideFromAll(int index, boolean hide) {
+        if (!chatTabIndexValid(index)) {
+            return;
+        }
+        chatTabHideFromAll[index] = hide;
+        chatPersist("chatTabHideFromAll", Boolean.toString(hide));
+    }
+
+    public static boolean isChatTabHideFromAll(int index) {
+        return chatTabIndexValid(index) && chatTabHideFromAll[index];
+    }
+
+    public static void setChatTabSound(int index, String sound) {
+        if (!chatTabIndexValid(index)) {
+            return;
+        }
+        String clean = sound == null || sound.trim().isEmpty() ? "none" : truncate(sound.trim(), 64);
+        chatTabSounds[index] = clean;
+        chatPersist("chatTabSound", clean);
+    }
+
+    public static String getChatTabSound(int index) {
+        return chatTabIndexValid(index) ? chatTabSounds[index] : null;
+    }
+
+    public static void setChatTabOverrideBackgroundColor(int index, boolean override) {
+        if (!chatTabIndexValid(index)) {
+            return;
+        }
+        chatTabOverrideBg[index] = override;
+        chatPersist("chatTabOverrideBackgroundColor", Boolean.toString(override));
+    }
+
+    public static boolean isChatTabOverrideBackgroundColor(int index) {
+        return chatTabIndexValid(index) && chatTabOverrideBg[index];
+    }
+
+    public static void setChatTabBackgroundColor(int index, int argb) {
+        if (!chatTabIndexValid(index)) {
+            return;
+        }
+        chatTabBgColors[index] = normalizeColor(argb);
+        chatPersist("chatTabBackgroundColor", Integer.toHexString(chatTabBgColors[index]));
+    }
+
+    public static int getChatTabBackgroundColor(int index) {
+        return chatTabIndexValid(index) ? chatTabBgColors[index] : 0x80000000;
+    }
+
+    public static void setChatTabUnreadBadge(int index, boolean badge) {
+        if (!chatTabIndexValid(index)) {
+            return;
+        }
+        chatTabUnreadBadge[index] = badge;
+        chatPersist("chatTabUnreadBadge", Boolean.toString(badge));
+    }
+
+    public static boolean isChatTabUnreadBadge(int index) {
+        return chatTabIndexValid(index) && chatTabUnreadBadge[index];
+    }
+
+    public static void setChatTabCloseInactive(int index, boolean close) {
+        if (!chatTabIndexValid(index)) {
+            return;
+        }
+        chatTabCloseInactive[index] = close;
+        chatPersist("chatTabCloseInactive", Boolean.toString(close));
+    }
+
+    public static boolean isChatTabCloseInactive(int index) {
+        return chatTabIndexValid(index) && chatTabCloseInactive[index];
+    }
+
+    public static void setChatTabInactiveMinutes(int index, int minutes) {
+        if (!chatTabIndexValid(index)) {
+            return;
+        }
+        chatTabInactiveMinutes[index] = chatClampInt(minutes, 1, 120);
+        chatPersist("chatTabInactiveMinutes", Integer.toString(chatTabInactiveMinutes[index]));
+    }
+
+    public static int getChatTabInactiveMinutes(int index) {
+        return chatTabIndexValid(index) ? chatTabInactiveMinutes[index] : 10;
+    }
+
+    // Popup rows: keybinds, hide-message, sound and parser gates.
+
+    public static void setChatPopupsFirstOptionKeybind(int key) {
+        chatPopupsFirstKeybind = Math.max(0, key);
+        chatPersist("chatPopupsFirstOptionKeybind", Integer.toString(chatPopupsFirstKeybind));
+    }
+
+    public static int getChatPopupsFirstOptionKeybind() {
+        return chatPopupsFirstKeybind;
+    }
+
+    public static void setChatPopupsSecondOptionKeybind(int key) {
+        chatPopupsSecondKeybind = Math.max(0, key);
+        chatPersist("chatPopupsSecondOptionKeybind", Integer.toString(chatPopupsSecondKeybind));
+    }
+
+    public static int getChatPopupsSecondOptionKeybind() {
+        return chatPopupsSecondKeybind;
+    }
+
+    public static void setChatPopupsThirdOptionKeybind(int key) {
+        chatPopupsThirdKeybind = Math.max(0, key);
+        chatPersist("chatPopupsThirdOptionKeybind", Integer.toString(chatPopupsThirdKeybind));
+    }
+
+    public static int getChatPopupsThirdOptionKeybind() {
+        return chatPopupsThirdKeybind;
+    }
+
+    public static void setChatPopupsDismissKeybind(int key) {
+        chatPopupsDismissKeybind = Math.max(0, key);
+        chatPersist("chatPopupsDismissKeybind", Integer.toString(chatPopupsDismissKeybind));
+    }
+
+    public static int getChatPopupsDismissKeybind() {
+        return chatPopupsDismissKeybind;
+    }
+
+    public static void setChatPopupsHideMessage(boolean hide) {
+        chatPopupsHideMessage = hide;
+        chatPersist("chatPopupsHideMessage", Boolean.toString(hide));
+    }
+
+    public static boolean isChatPopupsHideMessage() {
+        return chatPopupsHideMessage;
+    }
+
+    public static void setChatPopupsSound(boolean sound) {
+        chatPopupsSound = sound;
+        chatPersist("chatPopupsSound", Boolean.toString(sound));
+    }
+
+    public static boolean isChatPopupsSound() {
+        return chatPopupsSound;
+    }
+
+    public static void setChatPopupsFriendRequests(boolean on) {
+        chatPopupsFriendRequests = on;
+        chatPersist("chatPopupsFriendRequests", Boolean.toString(on));
+    }
+
+    public static boolean isChatPopupsFriendRequests() {
+        return chatPopupsFriendRequests;
+    }
+
+    public static void setChatPopupsPartyInvites(boolean on) {
+        chatPopupsPartyInvites = on;
+        chatPersist("chatPopupsPartyInvites", Boolean.toString(on));
+    }
+
+    public static boolean isChatPopupsPartyInvites() {
+        return chatPopupsPartyInvites;
+    }
+
+    public static void setChatPopupsDuelRequests(boolean on) {
+        chatPopupsDuelRequests = on;
+        chatPersist("chatPopupsDuelRequests", Boolean.toString(on));
+    }
+
+    public static boolean isChatPopupsDuelRequests() {
+        return chatPopupsDuelRequests;
+    }
+
+    public static void setChatPopupsGuildInvites(boolean on) {
+        chatPopupsGuildInvites = on;
+        chatPersist("chatPopupsGuildInvites", Boolean.toString(on));
+    }
+
+    public static boolean isChatPopupsGuildInvites() {
+        return chatPopupsGuildInvites;
+    }
+
+    public static void setChatPopupsTeleportRequests(boolean on) {
+        chatPopupsTeleportRequests = on;
+        chatPersist("chatPopupsTeleportRequests", Boolean.toString(on));
+    }
+
+    public static boolean isChatPopupsTeleportRequests() {
+        return chatPopupsTeleportRequests;
     }
 
     /** chatPopupsMaxShown 1..10, default 5. */
@@ -10454,6 +10829,7 @@ public final class OjbsHelper {
             int slot = chatHead;
             chatTexts[slot] = text;
             chatTimes[slot] = now;
+            chatLastLineAddedMillis = now;
             chatIds[slot] = chatIdCounter;
             chatIdCounter++;
             if (chatIdCounter < 1) {
@@ -11122,6 +11498,10 @@ public final class OjbsHelper {
             }
             chatTabNames[0] = "ALL";
             chatTabKinds[0] = CHAT_TAB_ALL;
+            chatTabEnabled[0] = true;
+            chatTabUnreadBadge[0] = true;
+            chatTabInactiveMinutes[0] = 10;
+            chatTabSounds[0] = "none";
             chatTabCount = 1;
         }
     }
@@ -11129,8 +11509,14 @@ public final class OjbsHelper {
     private static int chatRouteTabsLocked(String text, String sender) {
         int mask = 1;
         for (int t = 1; t < chatTabCount && t < 31; t++) {
+            if (!chatTabEnabled[t]) {
+                continue;
+            }
             if (chatTabMatches(t, text, sender)) {
                 mask |= 1 << t;
+                if (chatTabHideFromAll[t]) {
+                    mask &= ~1;
+                }
                 if (t != chatActiveTab && chatTabUnread[t] < 999) {
                     chatTabUnread[t]++;
                 }
@@ -11236,6 +11622,7 @@ public final class OjbsHelper {
     /** Opens the input model; the caller renders it and forwards keys. */
     public static void openChatInput() {
         chatInputOpen = true;
+        chatOpenMillis = System.currentTimeMillis();
         chatHistoryIndex = -1;
         chatCompleteIndex = 0;
         chatCompleteToken = "";
@@ -11331,7 +11718,7 @@ public final class OjbsHelper {
      */
     public static int chatInputKey(int keyCode) {
         if (!chatInputOpen) {
-            return CHAT_INPUT_IGNORED;
+            return chatPopupKey(keyCode) ? CHAT_INPUT_CONSUMED : CHAT_INPUT_IGNORED;
         }
         switch (keyCode) {
             case Keyboard.KEY_ESCAPE:
@@ -11547,6 +11934,14 @@ public final class OjbsHelper {
             chatTabPrefixes[t] = prefix == null ? null : truncate(prefix.trim(), 48);
             chatTabPatterns[t] = patterns == null ? null : truncate(patterns.trim(), 128);
             chatTabUnread[t] = 0;
+            chatTabEnabled[t] = true;
+            chatTabHideFromAll[t] = false;
+            chatTabSounds[t] = "none";
+            chatTabOverrideBg[t] = false;
+            chatTabBgColors[t] = 0x80000000;
+            chatTabUnreadBadge[t] = true;
+            chatTabCloseInactive[t] = false;
+            chatTabInactiveMinutes[t] = 10;
             chatTabCount++;
             return t;
         }
@@ -11564,6 +11959,14 @@ public final class OjbsHelper {
                 chatTabPrefixes[i] = chatTabPrefixes[i + 1];
                 chatTabPatterns[i] = chatTabPatterns[i + 1];
                 chatTabUnread[i] = chatTabUnread[i + 1];
+                chatTabEnabled[i] = chatTabEnabled[i + 1];
+                chatTabHideFromAll[i] = chatTabHideFromAll[i + 1];
+                chatTabSounds[i] = chatTabSounds[i + 1];
+                chatTabOverrideBg[i] = chatTabOverrideBg[i + 1];
+                chatTabBgColors[i] = chatTabBgColors[i + 1];
+                chatTabUnreadBadge[i] = chatTabUnreadBadge[i + 1];
+                chatTabCloseInactive[i] = chatTabCloseInactive[i + 1];
+                chatTabInactiveMinutes[i] = chatTabInactiveMinutes[i + 1];
             }
             int last = chatTabCount - 1;
             chatTabNames[last] = null;
@@ -11571,6 +11974,14 @@ public final class OjbsHelper {
             chatTabPrefixes[last] = null;
             chatTabPatterns[last] = null;
             chatTabUnread[last] = 0;
+            chatTabEnabled[last] = false;
+            chatTabHideFromAll[last] = false;
+            chatTabSounds[last] = null;
+            chatTabOverrideBg[last] = false;
+            chatTabBgColors[last] = 0;
+            chatTabUnreadBadge[last] = false;
+            chatTabCloseInactive[last] = false;
+            chatTabInactiveMinutes[last] = 10;
             chatTabCount = last;
             if (chatActiveTab == index) {
                 chatActiveTab = 0;
@@ -11631,6 +12042,7 @@ public final class OjbsHelper {
             int prev = chatActiveTab;
             chatActiveTab = tab;
             chatTabUnread[tab] = 0;
+            chatLastTabOpenMillis = System.currentTimeMillis();
             if (chatTabCloseOnSwitch && prev != tab && chatTabKinds[prev] == CHAT_TAB_PLAYER) {
                 removeChatTab(prev);
             }
@@ -11664,13 +12076,48 @@ public final class OjbsHelper {
 
     // ---- Lunar chat: popups --------------------------------------------------------------
 
+    /** Copies one popup slot (store fields and render state) to another. Caller holds CHAT_LOCK. */
+    private static void chatPopupShift(int from, int to) {
+        chatPopupIds[to] = chatPopupIds[from];
+        chatPopupTitles[to] = chatPopupTitles[from];
+        chatPopupDescriptions[to] = chatPopupDescriptions[from];
+        chatPopupOptions[to] = chatPopupOptions[from];
+        chatPopupEnds[to] = chatPopupEnds[from];
+        chatPopupCreated[to] = chatPopupCreated[from];
+        chatPopupEase[to] = chatPopupEase[from];
+        chatPopupSmoothY[to] = chatPopupSmoothY[from];
+        chatPopupHiddenFlag[to] = chatPopupHiddenFlag[from];
+        chatPopupSmoothInit[to] = chatPopupSmoothInit[from];
+    }
+
+    /** Clears one popup slot. Caller holds CHAT_LOCK. */
+    private static void chatPopupClearSlot(int slot) {
+        chatPopupIds[slot] = null;
+        chatPopupTitles[slot] = null;
+        chatPopupDescriptions[slot] = null;
+        chatPopupOptions[slot] = null;
+        chatPopupEnds[slot] = 0L;
+        chatPopupCreated[slot] = 0L;
+        chatPopupEase[slot] = 0.0f;
+        chatPopupSmoothY[slot] = 0.0f;
+        chatPopupHiddenFlag[slot] = false;
+        chatPopupSmoothInit[slot] = false;
+    }
+
     /** Pushes one popup; id replaces an existing entry. Duration 0 uses the option/rule value. */
     public static boolean addChatPopup(String id, String title, String[] options, long durationMillis) {
+        return addChatPopup(id, title, null, options, durationMillis);
+    }
+
+    /** Pushes one popup with a wrapped description block; id replaces an existing entry. */
+    public static boolean addChatPopup(String id, String title, String description,
+            String[] options, long durationMillis) {
         String cleanId = cleanLine(id, 32);
         String cleanTitle = cleanLine(title, 96);
         if (cleanId == null || cleanTitle == null) {
             return false;
         }
+        String cleanDesc = description == null ? null : cleanLine(description, 512);
         long now = System.currentTimeMillis();
         long end;
         if (durationMillis > 0L) {
@@ -11691,18 +12138,12 @@ public final class OjbsHelper {
                     continue;
                 }
                 if (write != read) {
-                    chatPopupIds[write] = chatPopupIds[read];
-                    chatPopupTitles[write] = chatPopupTitles[read];
-                    chatPopupOptions[write] = chatPopupOptions[read];
-                    chatPopupEnds[write] = chatPopupEnds[read];
+                    chatPopupShift(read, write);
                 }
                 write++;
             }
             for (int i = write; i < chatPopupCount; i++) {
-                chatPopupIds[i] = null;
-                chatPopupTitles[i] = null;
-                chatPopupOptions[i] = null;
-                chatPopupEnds[i] = 0L;
+                chatPopupClearSlot(i);
             }
             chatPopupCount = write;
             int slot = -1;
@@ -11715,11 +12156,9 @@ public final class OjbsHelper {
             if (slot < 0) {
                 if (chatPopupCount >= CHAT_MAX_POPUPS) {
                     for (int i = 0; i < CHAT_MAX_POPUPS - 1; i++) {
-                        chatPopupIds[i] = chatPopupIds[i + 1];
-                        chatPopupTitles[i] = chatPopupTitles[i + 1];
-                        chatPopupOptions[i] = chatPopupOptions[i + 1];
-                        chatPopupEnds[i] = chatPopupEnds[i + 1];
+                        chatPopupShift(i + 1, i);
                     }
+                    chatPopupClearSlot(CHAT_MAX_POPUPS - 1);
                     slot = CHAT_MAX_POPUPS - 1;
                 } else {
                     slot = chatPopupCount;
@@ -11728,11 +12167,21 @@ public final class OjbsHelper {
             }
             chatPopupIds[slot] = cleanId;
             chatPopupTitles[slot] = cleanTitle;
+            chatPopupDescriptions[slot] = cleanDesc;
             chatPopupEnds[slot] = end;
+            chatPopupCreated[slot] = now;
+            chatPopupEase[slot] = 0.0f;
+            chatPopupSmoothY[slot] = 0.0f;
+            chatPopupHiddenFlag[slot] = false;
+            chatPopupSmoothInit[slot] = false;
             String[] stored = new String[CHAT_MAX_POPUP_OPTIONS];
             if (options != null) {
-                for (int o = 0; o < options.length && o < CHAT_MAX_POPUP_OPTIONS; o++) {
-                    stored[o] = cleanLine(options[o], 48);
+                int out = 0;
+                for (int o = 0; o < options.length && out < CHAT_MAX_POPUP_OPTIONS; o++) {
+                    String option = cleanLine(options[o], 48);
+                    if (option != null) {
+                        stored[out++] = option;
+                    }
                 }
             }
             chatPopupOptions[slot] = stored;
@@ -11743,12 +12192,13 @@ public final class OjbsHelper {
     public static void clearChatPopups() {
         synchronized (CHAT_LOCK) {
             for (int i = 0; i < CHAT_MAX_POPUPS; i++) {
-                chatPopupIds[i] = null;
-                chatPopupTitles[i] = null;
-                chatPopupOptions[i] = null;
-                chatPopupEnds[i] = 0L;
+                chatPopupClearSlot(i);
             }
             chatPopupCount = 0;
+            for (int i = 0; i < CHAT_MAX_POPUPS; i++) {
+                chatPopupSmoothInit[i] = false;
+            }
+            chatPopupPillLastCount = 0;
         }
     }
 
@@ -11768,6 +12218,27 @@ public final class OjbsHelper {
         synchronized (CHAT_LOCK) {
             return index >= 0 && index < chatPopupCount ? chatPopupTitles[index] : null;
         }
+    }
+
+    public static String getChatPopupDescription(int index) {
+        synchronized (CHAT_LOCK) {
+            return index >= 0 && index < chatPopupCount ? chatPopupDescriptions[index] : null;
+        }
+    }
+
+    /** Cards painted on the last frame (hidden/overflowing cards excluded). */
+    public static int getChatPopupVisibleCount() {
+        return chatPopupVisibleCount;
+    }
+
+    /** Live cards beyond the painted ones, the {@code +N more} count. */
+    public static int getChatPopupMoreCount() {
+        return chatPopupMoreCount;
+    }
+
+    /** Store index of the card returned by the last {@link #chatPopupHit}. */
+    public static int getChatPopupHitIndex() {
+        return chatPopupHitIndex;
     }
 
     public static long getChatPopupEndMillis(int index) {
@@ -11805,9 +12276,21 @@ public final class OjbsHelper {
 
     /** Adds one server chat button ({@code action} is command/openUrl/clientAction). */
     public static boolean addChatButton(String label, String action, String value) {
+        return addChatButton(label, action, value, 0, 0, 320, 20);
+    }
+
+    /**
+     * Adds one server chat button inside the 320x20 container. The rect must satisfy
+     * {@code x >= 0, y >= 0, w > 0, h > 0, x + w <= 320, y + h <= 20}; invalid rects are dropped.
+     */
+    public static boolean addChatButton(String label, String action, String value,
+            int x, int y, int w, int h) {
         String cleanLabel = cleanLine(label, 64);
         String cleanAction = cleanLine(action, 16);
         if (cleanLabel == null || cleanAction == null) {
+            return false;
+        }
+        if (x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > 320 || y + h > 20) {
             return false;
         }
         String cleanValue = value == null ? "" : truncate(value.trim(), 256);
@@ -11815,14 +12298,24 @@ public final class OjbsHelper {
             if (chatButtonCount >= CHAT_MAX_BUTTONS) {
                 return false;
             }
-            chatButtonLabels[chatButtonCount] = cleanLabel;
-            chatButtonActions[chatButtonCount] = cleanAction + ":" + cleanValue;
+            int slot = chatButtonCount;
+            chatButtonLabels[slot] = cleanLabel;
+            chatButtonActions[slot] = cleanAction + ":" + cleanValue;
+            chatButtonX[slot] = x;
+            chatButtonY[slot] = y;
+            chatButtonW[slot] = w;
+            chatButtonH[slot] = h;
+            chatButtonScale[slot] = 1.0f;
+            chatButtonCircle[slot] = false;
             chatButtonCount++;
             return true;
         }
     }
 
-    /** Rows of {@code label|action|value}; at most 100 are processed, 25 stay live. */
+    /**
+     * Rows of {@code label|action|value[|x|y|w|h[|scale]]}; at most 100 are processed per
+     * message, 25 stay live. Rows without a rect use the whole 320x20 box.
+     */
     public static int addChatButtons(String[] rows) {
         if (rows == null) {
             return 0;
@@ -11838,7 +12331,31 @@ public final class OjbsHelper {
             if (f.length < 2) {
                 continue;
             }
-            if (addChatButton(f[0], f[1], f.length > 2 ? f[2] : "")) {
+            int x = 0;
+            int y = 0;
+            int w = 320;
+            int h = 20;
+            if (f.length >= 7) {
+                try {
+                    x = Integer.parseInt(f[3].trim());
+                    y = Integer.parseInt(f[4].trim());
+                    w = Integer.parseInt(f[5].trim());
+                    h = Integer.parseInt(f[6].trim());
+                } catch (NumberFormatException ignored) {
+                    x = 0;
+                    y = 0;
+                    w = 320;
+                    h = 20;
+                }
+            }
+            if (addChatButton(f[0], f[1], f.length > 2 ? f[2] : "", x, y, w, h)) {
+                if (f.length > 7) {
+                    try {
+                        setChatButtonScale(chatButtonCount - 1, Float.parseFloat(f[7].trim()));
+                    } catch (NumberFormatException ignored) {
+                        // Keep the default scale.
+                    }
+                }
                 added++;
             }
         }
@@ -11850,6 +12367,12 @@ public final class OjbsHelper {
             for (int i = 0; i < CHAT_MAX_BUTTONS; i++) {
                 chatButtonLabels[i] = null;
                 chatButtonActions[i] = null;
+                chatButtonX[i] = 0;
+                chatButtonY[i] = 0;
+                chatButtonW[i] = 0;
+                chatButtonH[i] = 0;
+                chatButtonScale[i] = 1.0f;
+                chatButtonCircle[i] = false;
             }
             chatButtonCount = 0;
         }
@@ -11871,6 +12394,78 @@ public final class OjbsHelper {
         synchronized (CHAT_LOCK) {
             return index >= 0 && index < chatButtonCount ? chatButtonActions[index] : null;
         }
+    }
+
+    public static int getChatButtonX(int index) {
+        synchronized (CHAT_LOCK) {
+            return index >= 0 && index < chatButtonCount ? chatButtonX[index] : 0;
+        }
+    }
+
+    public static int getChatButtonY(int index) {
+        synchronized (CHAT_LOCK) {
+            return index >= 0 && index < chatButtonCount ? chatButtonY[index] : 0;
+        }
+    }
+
+    public static int getChatButtonW(int index) {
+        synchronized (CHAT_LOCK) {
+            return index >= 0 && index < chatButtonCount ? chatButtonW[index] : 0;
+        }
+    }
+
+    public static int getChatButtonH(int index) {
+        synchronized (CHAT_LOCK) {
+            return index >= 0 && index < chatButtonCount ? chatButtonH[index] : 0;
+        }
+    }
+
+    public static float getChatButtonScale(int index) {
+        synchronized (CHAT_LOCK) {
+            return index >= 0 && index < chatButtonCount ? chatButtonScale[index] : 1.0f;
+        }
+    }
+
+    /** Content scale, clamped to Lunar's 0.25..4.0; invalid values fall back to 1. */
+    public static void setChatButtonScale(int index, float scale) {
+        synchronized (CHAT_LOCK) {
+            if (index < 0 || index >= chatButtonCount) {
+                return;
+            }
+            chatButtonScale[index] = Float.isNaN(scale) || Float.isInfinite(scale) || scale <= 0.0f
+                    ? 1.0f : Math.max(0.25f, Math.min(4.0f, scale));
+        }
+    }
+
+    public static boolean isChatButtonCircle(int index) {
+        synchronized (CHAT_LOCK) {
+            return index >= 0 && index < chatButtonCount && chatButtonCircle[index];
+        }
+    }
+
+    public static void setChatButtonCircle(int index, boolean circle) {
+        synchronized (CHAT_LOCK) {
+            if (index >= 0 && index < chatButtonCount) {
+                chatButtonCircle[index] = circle;
+            }
+        }
+    }
+
+    /** Bed-chat / suggestion-overlay gates for button and popup clicks (both false by default). */
+    public static void setChatBedScreen(boolean bed) {
+        chatBedScreen = bed;
+    }
+
+    public static boolean isChatBedScreen() {
+        return chatBedScreen;
+    }
+
+    public static void setChatSuggestionOverlay(boolean visible) {
+        chatSuggestionOverlay = visible;
+    }
+
+    public static boolean isChatSuggestionOverlay() {
+        return chatSuggestionOverlay;
     }
 
     // ---- Lunar chat: player heads --------------------------------------------------------
@@ -12102,14 +12697,14 @@ public final class OjbsHelper {
         }
 
         if (chatTabsActive && (open || chatShowTabOutsideChat) && getChatTabCount() > 0) {
-            chatDrawTabs(fr, sw, sh, open, f, now, mouseX, mouseY);
+            chatDrawTabs(fr, mc, sw, sh, open, f, now, mouseX, mouseY);
         }
         if (open && chatInputOpen) {
             chatDrawInput(fr, sw, sh, now);
         }
-        chatDrawPopups(fr, sw, sh, now);
+        chatDrawPopups(fr, sw, sh, now, mouseX, mouseY);
         if (open && getChatButtonCount() > 0) {
-            chatDrawButtons(fr, sw, sh);
+            chatDrawButtons(fr, sw, sh, mouseX, mouseY);
         }
     }
 
@@ -12466,25 +13061,40 @@ public final class OjbsHelper {
         int startX = 2;
         int gap = 2;
         int arrow = 11;
-        int rightLimit = sw - 2;
+        int rightLimit = sw - (chatSearchActive ? 44 : 2);
+        if (chatSearchCounterX > 0) {
+            rightLimit = Math.min(rightLimit, chatSearchCounterX - 4);
+        }
         int total = 0;
         synchronized (CHAT_LOCK) {
             for (int t = 0; t < chatTabCount; t++) {
+                if (!chatTabEnabled[t]) {
+                    continue;
+                }
                 total += chatTabWidth(fr, t) + (t > 0 ? gap : 0);
             }
         }
-        chatTabOverflow = total > rightLimit - startX;
+        chatTabOverflow = total > rightLimit - 2;
         int left = startX + (chatTabOverflow ? arrow + gap : 0);
         int right = rightLimit - (chatTabOverflow ? arrow + gap : 0);
         chatTabArrowLeftX = startX;
         chatTabArrowRightX = rightLimit - arrow;
+        chatTabRightBound = right;
         chatTabLayCount = 0;
         int drawX = left;
         synchronized (CHAT_LOCK) {
             int start = chatClampInt(chatTabScrollOffset, 0, Math.max(0, chatTabCount - 1));
+            if (chatActiveTab >= 0 && chatActiveTab < chatTabCount && chatActiveTab < start) {
+                start = chatActiveTab;
+                chatTabScrollOffset = start;
+            }
             for (int t = start; t < chatTabCount; t++) {
+                if (!chatTabEnabled[t]) {
+                    continue;
+                }
                 int w = chatTabWidth(fr, t);
-                if (drawX + w > right || chatTabLayCount >= CHAT_MAX_TABS) {
+                // The last partially visible tab stays in the list and is scissor-clipped.
+                if (drawX >= right || chatTabLayCount >= CHAT_MAX_TABS) {
                     break;
                 }
                 chatTabLayIndex[chatTabLayCount] = t;
@@ -12502,15 +13112,30 @@ public final class OjbsHelper {
         if (chatTabKinds[t] == CHAT_TAB_PLAYER) {
             w += 9;
         }
-        return w < 7 ? 7 : w;
+        return w;
     }
 
-    /** Tab strip (research/29 §2.2): 12 px row at [H-27, H-15), 2 px gaps, 11 px arrows. */
-    private static void chatDrawTabs(avn fr, int sw, int sh, boolean open, float f, long now,
+    /**
+     * Tab row top. The row hangs off the chat bottom (H-27); the Apollo button box pushes it
+     * up by 22 px (row at H-49, buttons at H-48..H-28).
+     */
+    private static int chatTabRowY(int sh) {
+        float chatBottom = 27.0f;
+        float offset = 0.0f;
+        if (chatTabsActive && isChatOpen() && getChatButtonCount() > 0) {
+            offset = 49.0f - chatBottom;
+        } else if (chatShowTabOutsideChat && !isChatOpen()) {
+            offset = 27.0f - chatBottom;
+        }
+        return (int) (sh - chatBottom - offset);
+    }
+
+    /** Tab strip (research/95 §1.2): 12 px row, 2 px gaps, 11 px arrows, clipped overflow. */
+    private static void chatDrawTabs(avn fr, ave mc, int sw, int sh, boolean open, float f, long now,
             int mouseX, int mouseY) {
         chatTabLayout(fr, sw);
-        int y = sh - 27;
-        float fade = open ? 1.0f : chatTabFade(now);
+        int y = chatTabRowY(sh);
+        float fade = chatTabFade(now, open);
         int alpha = (int) (fade * f * 255.0f);
         if (alpha <= 3) {
             return;
@@ -12519,205 +13144,619 @@ public final class OjbsHelper {
             chatDrawTabArrow(fr, chatTabArrowLeftX, y, false, alpha, mouseX, mouseY);
             chatDrawTabArrow(fr, chatTabArrowRightX, y, true, alpha, mouseX, mouseY);
         }
-        for (int i = 0; i < chatTabLayCount; i++) {
-            int t = chatTabLayIndex[i];
-            int x = chatTabLayX[i];
-            int w = chatTabLayW[i];
-            boolean hovered = mouseX >= x && mouseX < x + w && mouseY >= y && mouseY < y + 12;
-            fillRect(x, y, w, 12.0f, (alpha / 2) << 24);
-            if (hovered) {
-                fillRect(x, y, w, 12.0f, 0x33FFFFFF);
+        boolean scissorWas = GL11.glIsEnabled(GL11.GL_SCISSOR_TEST);
+        boolean clip = chatTabOverflow && !scissorWas;
+        if (clip) {
+            int dw = Math.max(1, mc.d);
+            int dh = Math.max(1, mc.e);
+            int clipX = 15;
+            int clipW = Math.max(0, chatTabRightBound - clipX);
+            GL11.glEnable(GL11.GL_SCISSOR_TEST);
+            GL11.glScissor(clipX * dw / Math.max(1, sw),
+                    (sh - (y - 1 + 13)) * dh / Math.max(1, sh),
+                    clipW * dw / Math.max(1, sw), 13 * dh / Math.max(1, sh));
+        }
+        try {
+            for (int i = 0; i < chatTabLayCount; i++) {
+                int t = chatTabLayIndex[i];
+                int x = chatTabLayX[i];
+                int w = chatTabLayW[i];
+                boolean hovered = mouseX >= x && mouseX < x + w
+                        && mouseY >= y && mouseY < y + 12;
+                int tabBg = chatTabOverrideBg[t] ? chatTabBgColors[t] : 0x80000000;
+                if (open) {
+                    int bgAlpha = chatScaleAlpha(tabBg >>> 24);
+                    if (bgAlpha > 0) {
+                        fillRect(x, y, w, 12.0f, (bgAlpha << 24) | (tabBg & 0xFFFFFF));
+                    }
+                } else if (t == chatActiveTab) {
+                    fillRect(x, y, w, 12.0f, (alpha << 24) | (tabBg & 0xFFFFFF));
+                }
+                if (hovered) {
+                    fillRect(x, y, w, 12.0f, 0x33FFFFFF);
+                }
+                int textColor;
+                if (t == chatActiveTab) {
+                    textColor = open ? chatTabPulseColor(now, 255) : ((alpha << 24) | 0xFFFFFF);
+                } else if (hovered) {
+                    textColor = (alpha << 24) | 0xFFFFA0;
+                } else {
+                    textColor = (alpha << 24) | 0xA0A0A0;
+                }
+                String name = chatTabNames[t] == null ? "" : chatTabNames[t];
+                chatText(fr, name, x + 4.0f, y + 2.0f, textColor, true);
+                if (chatTabKinds[t] == CHAT_TAB_PLAYER) {
+                    boolean closeHover = mouseX >= x + w - 10 && mouseX < x + w
+                            && mouseY >= y && mouseY < y + 12;
+                    chatText(fr, "x", x + w - 8.0f, y + 2.0f,
+                            closeHover ? 0xFFFF5555 : 0xFF808080, false);
+                }
+                if (chatTabUnreadBadge[t] && t != chatActiveTab && chatTabUnread[t] > 0) {
+                    hudRoundedRect(x + w - 3.0f, y - 1.0f, 4.0f, 4.0f, 2.0f, 0xFFED4245);
+                }
             }
-            int textColor;
-            if (t == chatActiveTab) {
-                textColor = chatTabPulseColor(now, alpha);
-            } else if (hovered) {
-                textColor = (alpha << 24) | 0xFFFFA0;
-            } else {
-                textColor = (alpha << 24) | 0xA0A0A0;
-            }
-            String name = chatTabNames[t] == null ? "" : chatTabNames[t];
-            chatText(fr, fitText(fr, name, w - 8), x + 4.0f, y + 2.0f, textColor, false);
-            if (chatTabKinds[t] == CHAT_TAB_PLAYER) {
-                boolean closeHover = mouseX >= x + w - 8 && mouseX < x + w
-                        && mouseY >= y + 2 && mouseY < y + 10;
-                chatText(fr, "x", x + w - 8.0f, y + 2.0f,
-                        closeHover ? 0xFFFF5555 : 0xFF808080, false);
-            }
-            if (chatTabUnread[t] > 0) {
-                hudRoundedRect(x + w - 3.0f, y - 1.0f, 4.0f, 4.0f, 2.0f, 0xFFED4245);
+        } finally {
+            if (clip) {
+                GL11.glDisable(GL11.GL_SCISSOR_TEST);
             }
         }
+    }
+
+    /** Backing-alpha factor from inputFieldOpacity: 0..10 maps to 0..2. */
+    private static float chatInputOpacityFactor() {
+        return chatInputOpacity / 10.0f * 2.0f;
+    }
+
+    /** Applies the input-opacity factor to one alpha byte, capped at 255. */
+    private static int chatScaleAlpha(int alpha) {
+        int scaled = (int) (alpha * chatInputOpacityFactor());
+        return scaled < 0 ? 0 : (scaled > 255 ? 255 : scaled);
     }
 
     private static void chatDrawTabArrow(avn fr, int x, int y, boolean right, int alpha,
             int mouseX, int mouseY) {
         boolean hovered = mouseX >= x && mouseX < x + 11 && mouseY >= y && mouseY < y + 12;
-        int color = (alpha << 24) | (hovered ? 0xFFFFFF : 0xA0A0A0);
-        chatText(fr, right ? ">" : "<", x + 3.0f, y + 2.0f, color, false);
+        int rgb = hovered ? 0xFFFFA0 : 0xA0A0A0;
+        chatText(fr, right ? ">" : "<", x + 3.0f, y + 2.0f, (alpha << 24) | rgb, true);
     }
 
-    /** Active tab pulse: 1200 ms span, 300 ms period, squared easing, FF -> A0. */
+    /** Active tab pulse: 1200 ms from chat open, 300 ms half-cycles, squared ease, FF -> A0. */
     private static int chatTabPulseColor(long now, int rowAlpha) {
-        float period = 300.0f;
-        float t = (now % 1200L) / period;
-        float phase = t % 2.0f;
-        if (phase > 1.0f) {
-            phase = 2.0f - phase;
+        long elapsed = now - chatOpenMillis;
+        if (chatOpenMillis <= 0L || elapsed >= 1200L) {
+            return (rowAlpha << 24) | 0xFFFFFF;
         }
-        phase = chatClampFloat(phase, 0.0f, 1.0f);
-        float eased = phase * phase;
-        int a = (int) ((255.0f - eased * 95.0f) * rowAlpha / 255.0f);
-        return (a << 24) | 0xFFFFFF;
+        float t = (elapsed % 300L) / 300.0f;
+        t *= t;
+        boolean up = (elapsed / 300L) % 2L == 1L;
+        float blend = up ? 1.0f - t : t;
+        int a = (int) ((255.0f - blend * 95.0f) * rowAlpha / 255.0f);
+        return (chatClampInt(a, 0, 255) << 24) | 0xFFFFFF;
     }
 
-    /** Outside-chat tab fade: same 200-tick curve as the lines, from the newest message. */
-    private static float chatTabFade(long now) {
-        if (getChatMessageCount() <= 0) {
+    /**
+     * Tab alpha: when chat is open, a 5-tick-in / 20-tick-out curve from the open timestamp;
+     * outside chat, the 200-tick curve from the last tab or line activity.
+     */
+    private static float chatTabFade(long now, boolean open) {
+        if (open) {
+            if (chatOpenMillis <= 0L) {
+                return 1.0f;
+            }
+            float age = (now - chatOpenMillis) / (float) CHAT_TICK_MILLIS;
+            float a = chatClampFloat(Math.min(age / 5.0f, (100.0f - age) / 20.0f), 0.0f, 1.0f);
+            return a * a;
+        }
+        if (chatPeekHeld || chatTabsShowTabWithoutMessages) {
+            return 1.0f;
+        }
+        long latest = Math.max(chatLastTabOpenMillis, chatLastLineAddedMillis);
+        if (latest <= 0L) {
             return 0.0f;
         }
-        long ageTicks = (now - chatTimeAt(0)) / CHAT_TICK_MILLIS;
-        if (ageTicks < 0) {
-            ageTicks = 0;
-        }
-        if (ageTicks >= CHAT_FADE_TICKS) {
+        long ageTicks = (now - latest) / CHAT_TICK_MILLIS;
+        if (ageTicks < 0L) {
             return 0.0f;
         }
-        float a = (1.0f - ageTicks / (float) CHAT_FADE_TICKS) * 10.0f;
-        a = chatClampFloat(a, 0.0f, 1.0f);
+        float a = chatClampFloat((1.0f - ageTicks / 200.0f) * 10.0f, 0.0f, 1.0f);
         return a * a;
     }
 
-    /** Input line: backing rect at (2, H-14, W-2, H-2), text at (4, H-12), blinking caret. */
+    /**
+     * Input line: 12 px backing rect at (2, H-14, W-4), text at (4, H-12) in 0xFFE0E0E0,
+     * placeholder for a non-ALL tab, PM recipient suffix, vanilla cursor rules.
+     */
     private static void chatDrawInput(avn fr, int sw, int sh, long now) {
-        float factor = chatClampFloat(chatInputOpacity / 5.0f, 0.0f, 1.0f);
-        int alpha = (int) (128 * factor);
+        float factor = chatInputOpacityFactor();
+        int alpha = (int) Math.min(255.0f, 128.0f * factor);
         if (alpha > 0) {
             fillRect(2.0f, sh - 14.0f, sw - 4.0f, 12.0f, alpha << 24);
         }
-        String prefix = getChatInputPrefix();
+        int textX = chatEmojiPickerButton && chatEmojiPickerSide == CHAT_PICKER_LEFT ? 18 : 4;
         String text = chatInput.toString();
-        int maxWidth = sw - 8;
-        int prefixWidth = fr.a(prefix);
+        int maxWidth = sw - 4 - textX;
         int start = 0;
         while (start < chatInputCursor
-                && prefixWidth + fr.a(text.substring(start, chatInputCursor)) > maxWidth) {
+                && fr.a(text.substring(start, chatInputCursor)) > maxWidth) {
             start++;
         }
-        int x = 4 + prefixWidth;
-        if (!prefix.isEmpty()) {
-            chatText(fr, prefix, 4.0f, sh - 12.0f, 0xFFAAAAAA, chatShadow);
+        if (text.isEmpty() && chatActiveTab != CHAT_TAB_ALL) {
+            String placeholder = chatTabPlaceholder();
+            chatText(fr, placeholder, textX, sh - 12.0f, 0x80808080, false);
         }
         String shown = text.substring(start);
-        chatText(fr, shown, x, sh - 12.0f, 0xFFFFFFFF, chatShadow);
+        chatText(fr, shown, textX, sh - 12.0f, 0xFFE0E0E0, true);
+        if (!text.isEmpty() && chatActiveTab > 0 && chatActiveTab < getChatTabCount()
+                && chatTabKinds[chatActiveTab] == CHAT_TAB_PM && chatTabLockRecipient
+                && !text.startsWith("/")) {
+            String name = chatTabNames[chatActiveTab];
+            if (name != null && !name.isEmpty()) {
+                String suffix = "\u00a7o(to " + name + ")";
+                int suffixX = textX + fr.a(text + "_ ");
+                int rightEdge = sw - 4 - (chatEmojiPickerSide == CHAT_PICKER_RIGHT ? 14 : 0);
+                if (suffixX + fr.a(suffix) <= rightEdge) {
+                    chatText(fr, suffix, suffixX, sh - 12.0f, 0x80808080, false);
+                }
+            }
+        }
         if ((now / 300L) % 2L == 0L) {
-            int caret = x + fr.a(text.substring(start, chatInputCursor));
-            fillRect(caret, sh - 13.0f, 1.0f, 10.0f, 0xFFD0D0D0);
+            if (chatInputCursor >= text.length()) {
+                int caretX = textX + fr.a(text.substring(start));
+                chatText(fr, "_", caretX, sh - 12.0f, 0xFFE0E0E0, true);
+            } else {
+                int caretX = textX + fr.a(text.substring(start, chatInputCursor));
+                fillRect(caretX - 1.0f, sh - 13.0f, 1.0f, 10.0f, 0xFFD0D0D0);
+            }
         }
     }
 
-    /** Card height of one popup: title plus one row per option, 4 px pad. */
-    private static int chatPopupCardHeight(avn fr, int index) {
-        int lines = 1;
+    /** Placeholder for the active non-ALL tab, matching Lunar's three lang keys. */
+    private static String chatTabPlaceholder() {
+        int t = chatActiveTab;
+        if (t <= 0 || t >= getChatTabCount()) {
+            return "";
+        }
+        String name = chatTabNames[t] == null ? "" : chatTabNames[t];
+        if (chatTabKinds[t] == CHAT_TAB_PM) {
+            return chatTabLockRecipient ? "Replying to " + name + "..." : "Replying...";
+        }
+        if (chatTabKinds[t] == CHAT_TAB_PLAYER) {
+            return "Messaging " + name + "...";
+        }
+        return "Sending to " + name + "...";
+    }
+
+    /** Lunar popup card width and inner description width. */
+    private static final int CHAT_POPUP_WIDTH = 200;
+    private static final int CHAT_POPUP_DESC_WIDTH = 188;
+    private static final int CHAT_POPUP_GAP = 4;
+
+    private static int chatPopupOptionCount(int index) {
+        int n = 0;
         for (int o = 0; o < CHAT_MAX_POPUP_OPTIONS; o++) {
             if (getChatPopupOption(index, o) != null) {
-                lines++;
+                n++;
             }
         }
-        return 8 + lines * (fr.a + 1);
+        return n;
+    }
+
+    /** Wrapped description lines, capped at Lunar's 5. */
+    private static int chatPopupLines(avn fr, int index) {
+        String desc;
+        synchronized (CHAT_LOCK) {
+            desc = index >= 0 && index < chatPopupCount ? chatPopupDescriptions[index] : null;
+        }
+        if (fr == null || desc == null || desc.isEmpty()) {
+            return 0;
+        }
+        return Math.min(5, chatWrap(fr, desc, CHAT_POPUP_DESC_WIDTH));
+    }
+
+    /** 16 + 10*descriptionLines + (options ? 14 : 0) + 6, Lunar's card height. */
+    private static int chatPopupCardHeight(avn fr, int index) {
+        int bodyBottom = 16 + chatPopupLines(fr, index) * 10;
+        return (chatPopupOptionCount(index) == 0 ? bodyBottom : bodyBottom + 2 + 12) + 6;
     }
 
     private static float chatPopupX(int sw) {
-        int w = 180;
         switch (chatPopupsPosition) {
             case CHAT_POPUP_TOP_LEFT:
             case CHAT_POPUP_BOTTOM_LEFT:
-                return 4.0f;
+                return 5.0f;
             case CHAT_POPUP_TOP_RIGHT:
             case CHAT_POPUP_BOTTOM_RIGHT:
-                return sw - w - 4.0f;
+                return sw - 5.0f - CHAT_POPUP_WIDTH;
             default:
-                return (sw - w) / 2.0f;
+                return (sw - CHAT_POPUP_WIDTH) / 2.0f;
         }
     }
 
-    private static float chatPopupY(int sh, int shown, int cardH) {
-        if (chatPopupsPosition == CHAT_POPUP_BOTTOM_LEFT
-                || chatPopupsPosition == CHAT_POPUP_BOTTOM_RIGHT) {
-            return sh - 40 - cardH - shown * (cardH + 2.0f);
+    /** Stack origin: 50 top-center, 5 top corners, bottom base above tabs/buttons. */
+    private static float chatPopupBaseY(int sh) {
+        switch (chatPopupsPosition) {
+            case CHAT_POPUP_TOP_CENTER:
+                return 50.0f;
+            case CHAT_POPUP_TOP_LEFT:
+            case CHAT_POPUP_TOP_RIGHT:
+                return 5.0f;
+            default:
+                int tabsH = chatTabsActive ? 27 : 0;
+                int buttonsH = !isChatOpen() || getChatButtonCount() <= 0
+                        ? 0 : (chatTabsActive ? 28 : 16) + 20;
+                return Math.max(14, Math.max(tabsH, buttonsH)) + 2.0f;
         }
-        return 24.0f + shown * (cardH + 2.0f);
     }
 
-    /** Popup cards: at most chatPopupsMaxShown live ones, 15 s default, fading at the end. */
-    private static void chatDrawPopups(avn fr, int sw, int sh, long now) {
-        int shown = 0;
-        int max = chatClampInt(chatPopupsMaxShown, 1, 10);
-        int count = getChatPopupCount();
-        for (int i = 0; i < count && shown < max; i++) {
-            String title = getChatPopupTitle(i);
-            long end = getChatPopupEndMillis(i);
-            if (title == null || end <= now) {
-                continue;
-            }
-            int cardW = 180;
-            int cardH = chatPopupCardHeight(fr, i);
-            float x = chatPopupX(sw);
-            float y = chatPopupY(sh, shown, cardH);
-            if (y < 0 || y + cardH > sh) {
-                shown++;
-                continue;
-            }
-            float fade = end - now >= FADE_OUT_MILLIS
-                    ? 1.0f : (end - now) / (float) FADE_OUT_MILLIS;
-            fillRect(x, y, cardW, cardH, withAlpha(0xE010141A, fade));
-            fillRect(x, y, 2.0f, cardH, withAlpha(ACCENT, fade));
-            chatText(fr, fitText(fr, title, cardW - 8), x + 4.0f, y + 4.0f,
-                    withAlpha(0xFFFFFFFF, fade), false);
-            float ty = y + 4 + fr.a + 1;
-            for (int o = 0; o < CHAT_MAX_POPUP_OPTIONS; o++) {
-                String option = getChatPopupOption(i, o);
-                if (option == null) {
-                    continue;
+    private static boolean chatPopupBottomAnchored() {
+        return chatPopupsPosition == CHAT_POPUP_BOTTOM_LEFT
+                || chatPopupsPosition == CHAT_POPUP_BOTTOM_RIGHT;
+    }
+
+    private static int chatMulAlpha(int argb, int alpha) {
+        int a = (argb >>> 24) * (alpha < 0 ? 0 : (alpha > 255 ? 255 : alpha)) / 255;
+        return (a << 24) | (argb & 0xFFFFFF);
+    }
+
+    /**
+     * Popup cards: Lunar's 200 px card, insertion-order stack, exponential ease/slide.
+     * Fills the frame scratch so the hit test uses exactly the painted rects.
+     */
+    private static void chatPopupFrame(avn fr, int sw, int sh, long now, boolean advance) {
+        if (advance) {
+            synchronized (CHAT_LOCK) {
+                for (int i = chatPopupCount - 1; i >= 0; i--) {
+                    if (chatPopupTitles[i] == null || chatPopupEnds[i] <= now) {
+                        chatRemovePopupAtLocked(i);
+                    }
                 }
-                String key = o == 0 ? "Y" : (o == 1 ? "N" : "X");
-                chatText(fr, fitText(fr, "[" + key + "] " + option, cardW - 8), x + 4.0f, ty,
-                        withAlpha(TEXT, fade), false);
-                ty += fr.a + 1;
             }
-            shown++;
         }
-    }
-
-    /** Apollo buttons: 320x20 at (2, H-36), stacked upward, red 1 px border. */
-    private static void chatDrawButtons(avn fr, int sw, int sh) {
-        int w = Math.min(320, sw - 4);
-        int count = getChatButtonCount();
-        for (int i = 0; i < count; i++) {
-            int y = sh - 36 - i * 22;
-            if (y < 0) {
+        int max = chatClampInt(chatPopupsMaxShown, 1, 10);
+        float baseX = chatPopupX(sw);
+        float baseY = chatPopupBaseY(sh);
+        boolean bottom = chatPopupBottomAnchored();
+        float bottomLimit = sh - baseY - 5.0f;
+        int stored = 0;
+        synchronized (CHAT_LOCK) {
+            for (int i = 0; i < chatPopupCount && stored < CHAT_MAX_POPUPS; i++) {
+                if (chatPopupTitles[i] != null && chatPopupEnds[i] > now) {
+                    chatPopupOrder[stored++] = i;
+                }
+            }
+        }
+        int shown = 0;
+        float cursor = 0.0f;
+        int tracked = 0;
+        for (int n = 0; n < stored && n < max; n++) {
+            int idx = chatPopupOrder[n];
+            int h = chatPopupCardHeight(fr, idx);
+            // 16 px is reserved for every card except the last stored one.
+            float reserve = shown < stored - 1 ? 16.0f : 0.0f;
+            boolean hidden = shown > 0 && cursor + h + reserve > bottomLimit;
+            float targetY = bottom ? sh - baseY - cursor - h : baseY + cursor;
+            chatPopupTracked[tracked] = idx;
+            chatPopupTrackedH[tracked] = h;
+            chatPopupTargetY[tracked] = targetY;
+            chatPopupTrackedHidden[tracked] = hidden;
+            tracked++;
+            if (hidden) {
+                // Lunar breaks here: later cards are not processed until space frees.
                 break;
             }
-            String label = getChatButtonLabel(i);
+            cursor += h + CHAT_POPUP_GAP;
+            shown++;
+        }
+        chatPopupTrackedCount = tracked;
+        chatPopupVisibleCount = shown;
+        chatPopupMoreCount = stored - shown;
+
+        long deltaMs = advance ? now - chatPopupLastFrameMillis : 0L;
+        if (advance) {
+            chatPopupLastFrameMillis = now;
+        }
+        float dt = chatClampFloat(Math.min(1000L, Math.max(0L, deltaMs)) / 1000.0f, 0.0f, 1.0f);
+        float k = 1.0f - (float) Math.exp(-Math.min(1.0f, dt) * 15.0f);
+
+        synchronized (CHAT_LOCK) {
+            for (int n = 0; n < tracked; n++) {
+                int idx = chatPopupTracked[n];
+                float targetEase = chatPopupTrackedHidden[n] ? 0.0f : 1.0f;
+                if (advance) {
+                    if (!chatPopupSmoothInit[idx]) {
+                        chatPopupEase[idx] = targetEase;
+                        chatPopupSmoothY[idx] = chatPopupTargetY[n];
+                        chatPopupSmoothInit[idx] = true;
+                    } else {
+                        chatPopupEase[idx] += (targetEase - chatPopupEase[idx]) * k;
+                        chatPopupSmoothY[idx] += (chatPopupTargetY[n] - chatPopupSmoothY[idx]) * k;
+                    }
+                }
+                chatPopupHiddenFlag[idx] = chatPopupTrackedHidden[n];
+                float ease = chatPopupEase[idx];
+                float smoothY = chatPopupSmoothY[idx];
+                float drawX;
+                float drawY;
+                float alpha;
+                if (chatPopupsPosition == CHAT_POPUP_TOP_CENTER) {
+                    drawX = baseX;
+                    drawY = smoothY - 8.0f * (1.0f - ease);
+                    alpha = ease;
+                } else {
+                    boolean left = chatPopupsPosition == CHAT_POPUP_TOP_LEFT
+                            || chatPopupsPosition == CHAT_POPUP_BOTTOM_LEFT;
+                    drawX = baseX + (left ? -1.0f : 1.0f) * 205.0f * (1.0f - ease);
+                    drawY = smoothY;
+                    alpha = 1.0f;
+                }
+                int options = chatPopupOptionCount(idx);
+                chatPopupDrawX[n] = drawX;
+                chatPopupDrawY[n] = drawY;
+                chatPopupDrawAlpha[n] = alpha;
+                chatPopupDrawOptionCount[n] = options;
+                chatPopupDrawOptionY[n] = (int) (drawY + 16 + 10 * chatPopupLines(fr, idx)) + 2;
+                chatPopupDrawButtonW[n] = options <= 0 ? 0.0f
+                        : (CHAT_POPUP_DESC_WIDTH - 3.0f * (options - 1)) / options;
+            }
+        }
+
+        float pillTarget = bottom ? sh - baseY - cursor - 12.0f : baseY + cursor;
+        if (advance) {
+            if (chatPopupPillLastCount <= 0) {
+                chatPopupPillY = pillTarget;
+            } else {
+                chatPopupPillY += (pillTarget - chatPopupPillY) * k;
+            }
+        }
+        chatPopupPillLastCount = chatPopupMoreCount;
+
+        if (advance) {
+            synchronized (CHAT_LOCK) {
+                for (int n = tracked - 1; n >= 0; n--) {
+                    int idx = chatPopupTracked[n];
+                    if (chatPopupHiddenFlag[idx] && chatPopupEase[idx] < 0.01f) {
+                        chatRemovePopupAtLocked(idx);
+                    }
+                }
+            }
+        }
+    }
+
+    private static void chatDrawPopups(avn fr, int sw, int sh, long now,
+            int mouseX, int mouseY) {
+        chatPopupFrame(fr, sw, sh, now, true);
+        for (int pass = 0; pass < 2; pass++) {
+            for (int n = 0; n < chatPopupTrackedCount; n++) {
+                boolean hidden = chatPopupTrackedHidden[n];
+                if ((pass == 0) != hidden) {
+                    continue;
+                }
+                float alpha = chatPopupDrawAlpha[n];
+                if (alpha < 0.05f) {
+                    continue;
+                }
+                chatDrawPopupCard(fr, n, alpha, now, mouseX, mouseY);
+            }
+        }
+        if (chatPopupMoreCount > 0) {
+            String label = "+" + chatPopupMoreCount + " more";
+            float pillW = fr.a(label) + 8.0f;
+            float pillX = chatPopupX(sw) + (CHAT_POPUP_WIDTH - pillW) / 2.0f;
+            float pillY = chatPopupPillY;
+            hudRoundedRect(pillX, pillY, pillW, 12.0f, 4.0f, 0xAF000000);
+            hudRoundedRect(pillX, pillY, pillW, 12.0f, 3.0f, 0x40252525);
+            hudRoundedRect(pillX + 1.0f, pillY + 1.0f, pillW - 2.0f, 10.0f,
+                    1.0f, 0x20FFFFFF);
+            chatText(fr, label, pillX + 4.0f, pillY + 2.0f, 0xFFB0B0B0, false);
+        }
+    }
+
+    private static void chatDrawPopupCard(avn fr, int n, float alpha, long now,
+            int mouseX, int mouseY) {
+        int idx = chatPopupTracked[n];
+        float x = chatPopupDrawX[n];
+        float y = chatPopupDrawY[n];
+        int h = chatPopupTrackedH[n];
+        int a = (int) (chatClampFloat(alpha, 0.0f, 1.0f) * 255.0f);
+        hudRoundedRect(x, y, CHAT_POPUP_WIDTH, h, 5.0f, chatMulAlpha(0xAF000000, a));
+        hudRoundedRect(x, y, CHAT_POPUP_WIDTH, h, 4.0f, chatMulAlpha(0x40252525, a));
+        hudRoundedRect(x + 1.0f, y + 1.0f, CHAT_POPUP_WIDTH - 2.0f, h - 2.0f,
+                1.75f, chatMulAlpha(0x20FFFFFF, a));
+        String title = getChatPopupTitle(idx);
+        if (title == null) {
+            title = "";
+        }
+        long end = getChatPopupEndMillis(idx);
+        int rightBound = 194;
+        int seconds = (int) ((Math.max(0L, end - now) + 999L) / 1000L);
+        String countdown = (seconds / 60) + ":" + (seconds % 60 < 10 ? "0" : "")
+                + (seconds % 60);
+        int countdownW = fr.a(countdown);
+        chatText(fr, countdown, x + rightBound - countdownW, y + 6.0f,
+                chatMulAlpha(0xFF9A9A9A, a), false);
+        rightBound -= countdownW + 4;
+        chatText(fr, chatTruncate(fr, "\u00a7l" + title, rightBound - 6),
+                x + 6.0f, y + 6.0f, chatMulAlpha(0xFFFFFFFF, a), true);
+        float closeX = x + 195.0f - fr.a("x");
+        boolean closeHover = mouseX >= x + 186 && mouseX < x + CHAT_POPUP_WIDTH
+                && mouseY >= y && mouseY < y + 16;
+        chatText(fr, "x", closeX, y + 5.0f,
+                closeHover ? chatMulAlpha(0xFFFFFFFF, a) : chatMulAlpha(0xFF8C8C8C, a), false);
+
+        String desc;
+        synchronized (CHAT_LOCK) {
+            desc = idx >= 0 && idx < chatPopupCount ? chatPopupDescriptions[idx] : null;
+        }
+        if (desc != null && !desc.isEmpty()) {
+            int lines = Math.min(5, chatWrap(fr, desc, CHAT_POPUP_DESC_WIDTH));
+            for (int i = 0; i < lines; i++) {
+                chatText(fr, desc.substring(chatWrapStart[i], chatWrapEnd[i]),
+                        x + 6.0f, y + 16.0f + i * 10.0f, chatMulAlpha(0xFFE0E0E0, a), true);
+            }
+        }
+
+        long created;
+        synchronized (CHAT_LOCK) {
+            created = idx >= 0 && idx < chatPopupCount ? chatPopupCreated[idx] : 0L;
+        }
+        long duration = created > 0L ? end - created : 0L;
+        if (duration > 0L) {
+            float fraction = chatClampFloat(1.0f - (now - created) / (float) duration,
+                    0.0f, 1.0f);
+            fillRect(x + 4.0f, y + h - 3.5f, 192.0f * fraction, 1.0f,
+                    chatMulAlpha(0x80FFFFFF, a));
+        }
+
+        int options = chatPopupDrawOptionCount[n];
+        float buttonW = chatPopupDrawButtonW[n];
+        int optionY = chatPopupDrawOptionY[n];
+        for (int o = 0; o < options; o++) {
+            String label = getChatPopupOption(idx, o);
             if (label == null) {
                 continue;
             }
-            fillRect(2.0f, y, w, 20.0f, 0xC010141A);
-            hudRoundedOutline(2.0f, y, w, 20.0f, 0.0f, 1.0f, 0xFFFF5555);
-            chatText(fr, fitText(fr, label, w - 8), 6.0f, y + 6.0f, 0xFFFFFFFF, false);
+            float bx = x + 6.0f + o * (buttonW + 3.0f);
+            float by = optionY;
+            if (n == 0 && !isChatOpen()) {
+                int key = o == 0 ? chatPopupsFirstKeybind
+                        : (o == 1 ? chatPopupsSecondKeybind : chatPopupsThirdKeybind);
+                label = label + " \u00a77[" + Keyboard.getKeyName(key) + "]";
+            }
+            boolean hover = mouseX >= bx && mouseX < bx + buttonW
+                    && mouseY >= by && mouseY < by + 12;
+            hudRoundedRect(bx, by, buttonW, 12.0f, 4.0f,
+                    chatMulAlpha(hover ? 0x50FFFFFF : 0x25FFFFFF, a));
+            hudRoundedRect(bx, by, buttonW, 12.0f, 3.0f, chatMulAlpha(0x40252525, a));
+            hudRoundedRect(bx + 1.0f, by + 1.0f, buttonW - 2.0f, 10.0f, 1.0f,
+                    chatMulAlpha(0x20FFFFFF, a));
+            int textW = fr.a(label);
+            if (textW <= buttonW - 4.0f) {
+                chatText(fr, label, bx + (buttonW - textW) / 2.0f, by + 2.0f,
+                        chatMulAlpha(0xFFFFFFFF, a), true);
+            } else {
+                chatText(fr, fitText(fr, label, (int) buttonW - 4), bx + 2.0f, by + 2.0f,
+                        chatMulAlpha(0xFFFFFFFF, a), true);
+            }
+        }
+    }
+
+    /** Truncates to a pixel width, keeping section codes paired. */
+    private static String chatTruncate(avn fr, String text, int width) {
+        if (text == null || fr == null || fr.a(text) <= width) {
+            return text;
+        }
+        StringBuilder out = new StringBuilder();
+        int i = 0;
+        while (i < text.length()) {
+            String next;
+            if (text.charAt(i) == '\u00a7' && i + 1 < text.length()) {
+                next = text.substring(i, i + 2);
+                i += 2;
+            } else {
+                next = String.valueOf(text.charAt(i));
+                i++;
+            }
+            if (fr.a(out.toString() + next) > width) {
+                break;
+            }
+            out.append(next);
+        }
+        if (out.length() > 0 && out.charAt(out.length() - 1) == '\u00a7') {
+            out.setLength(out.length() - 1);
+        }
+        return out.toString();
+    }
+
+    /** Apollo button container origin: (2, H - (tabs ? 28 : 16) - 20). */
+    private static float chatButtonBaseY(int sh) {
+        return sh - (chatTabsActive ? 28 : 16) - 20.0f;
+    }
+
+    /** Per-channel lighten toward white, alpha unchanged. */
+    private static int chatLighten(int argb, float amount) {
+        int a = argb >>> 24;
+        int r = (argb >> 16) & 0xFF;
+        int g = (argb >> 8) & 0xFF;
+        int b = argb & 0xFF;
+        r += (int) ((255 - r) * amount);
+        g += (int) ((255 - g) * amount);
+        b += (int) ((255 - b) * amount);
+        return (a << 24) | (chatClampInt(r, 0, 255) << 16)
+                | (chatClampInt(g, 0, 255) << 8) | chatClampInt(b, 0, 255);
+    }
+
+    /** Apollo buttons: one 320x20 container, each button at its server rect. */
+    private static void chatDrawButtons(avn fr, int sw, int sh, int mouseX, int mouseY) {
+        float baseY = chatButtonBaseY(sh);
+        int count = getChatButtonCount();
+        for (int i = 0; i < count; i++) {
+            String label = getChatButtonLabel(i);
+            int bw = getChatButtonW(i);
+            int bh = getChatButtonH(i);
+            if (label == null || bw <= 0 || bh <= 0) {
+                continue;
+            }
+            float bx = 2.0f + getChatButtonX(i);
+            float by = baseY + getChatButtonY(i);
+            boolean circle = isChatButtonCircle(i);
+            boolean hover;
+            if (circle) {
+                float cx = bx + bw / 2.0f;
+                float cy = by + bh / 2.0f;
+                float r = Math.min(bw, bh) / 2.0f;
+                float dx = mouseX - cx;
+                float dy = mouseY - cy;
+                hover = dx * dx + dy * dy <= r * r;
+            } else {
+                hover = mouseX >= bx && mouseX < bx + bw && mouseY >= by && mouseY < by + bh;
+            }
+            float radius = circle ? Math.min(bw, bh) / 2.0f
+                    : Math.min(3.0f, Math.min(bw, bh) / 2.0f);
+            hudRoundedRect(bx, by, bw, bh, radius,
+                    hover ? chatLighten(0x28FFFFFF, 0.15f) : 0x28FFFFFF);
+            hudRoundedOutline(bx, by, bw, bh, radius, 1.0f,
+                    hover ? chatLighten(0x80252525, 0.15f) : 0x80252525);
+            float scale = chatClampFloat(getChatButtonScale(i), 0.25f, 4.0f);
+            int textW = fr.a(label);
+            float centreX = bx + bw / 2.0f;
+            float centreY = by + bh / 2.0f;
+            if (scale == 1.0f) {
+                chatText(fr, label, Math.round(centreX - textW / 2.0f),
+                        Math.round(centreY - fr.a / 2.0f) + 1, 0xFFFFFFFF, true);
+            } else {
+                GL11.glPushMatrix();
+                try {
+                    GL11.glTranslatef(centreX, centreY, 0.0f);
+                    GL11.glScalef(scale, scale, 1.0f);
+                    chatText(fr, label, -textW / 2.0f, -fr.a / 2.0f + 1.0f,
+                            0xFFFFFFFF, scale >= 1.0f);
+                } finally {
+                    GL11.glPopMatrix();
+                }
+            }
         }
     }
 
     /**
      * Tab strip click: returns the tab index, -1 for a miss, -2/-3 for the overflow arrows,
-     * -4 when a player tab's close box was clicked.
+     * -4 when a player tab's close box was clicked. Left click selects; right click on a
+     * player tab removes it.
      */
     public static int chatTabClick(avn fr, int mouseX, int mouseY, int sw, int sh) {
-        if (fr == null || mouseY < sh - 27 || mouseY >= sh - 15) {
+        return chatTabClick(fr, mouseX, mouseY, sw, sh, 0);
+    }
+
+    /** {@link #chatTabClick(avn, int, int, int, int)} with the mouse button (0 left, 2 right). */
+    public static int chatTabClick(avn fr, int mouseX, int mouseY, int sw, int sh, int button) {
+        if (fr == null || isChatBedScreen() || chatSuggestionOverlay) {
+            return -1;
+        }
+        int rowY = chatTabRowY(sh);
+        if (mouseY < rowY || mouseY >= rowY + 12) {
             return -1;
         }
         chatTabLayout(fr, sw);
-        if (chatTabOverflow) {
+        if (chatTabOverflow && button == 0) {
             if (mouseX >= chatTabArrowLeftX && mouseX < chatTabArrowLeftX + 11) {
                 chatTabScrollOffset = Math.max(0, chatTabScrollOffset - 1);
                 return -2;
@@ -12733,90 +13772,196 @@ public final class OjbsHelper {
             int w = chatTabLayW[i];
             if (mouseX >= x && mouseX < x + w) {
                 int t = chatTabLayIndex[i];
-                if (chatTabKinds[t] == CHAT_TAB_PLAYER && mouseX >= x + w - 8) {
+                if (chatTabKinds[t] == CHAT_TAB_PLAYER
+                        && (button == 2 || (button == 0 && mouseX >= x + w - 10))) {
                     removeChatTab(t);
                     return -4;
                 }
-                chatSelectTab(t);
-                return t;
+                if (button == 0) {
+                    chatSelectTab(t);
+                    return t;
+                }
+                return -1;
             }
         }
         return -1;
     }
 
+    /** Wheel over the tab strip: accumulates notches and scrolls the visible window. */
+    public static void chatTabWheel(float delta) {
+        if (!chatTabOverflow) {
+            chatTabScrollOffset = 0;
+            chatTabWheelAccum = 0.0f;
+            return;
+        }
+        chatTabWheelAccum += delta;
+        while (chatTabWheelAccum >= 1.0f) {
+            chatTabWheelAccum -= 1.0f;
+            chatTabScrollOffset++;
+        }
+        while (chatTabWheelAccum <= -1.0f) {
+            chatTabWheelAccum += 1.0f;
+            chatTabScrollOffset--;
+        }
+        chatTabScrollOffset = chatClampInt(chatTabScrollOffset, 0,
+                Math.max(0, getChatTabCount() - 1));
+    }
+
     /** Apollo button click, top-most first; returns the stored {@code action:value} or null. */
     public static String chatButtonClick(int mouseX, int mouseY, int sw, int sh) {
-        int w = Math.min(320, sw - 4);
-        for (int i = getChatButtonCount() - 1; i >= 0; i--) {
-            int y = sh - 36 - i * 22;
-            if (y < 0) {
-                continue;
-            }
-            if (mouseX >= 2 && mouseX < 2 + w && mouseY >= y && mouseY < y + 20) {
-                return getChatButtonAction(i);
+        if (!isChatOpen() || isChatBedScreen() || chatSuggestionOverlay) {
+            return null;
+        }
+        float baseY = chatButtonBaseY(sh);
+        synchronized (CHAT_LOCK) {
+            for (int i = chatButtonCount - 1; i >= 0; i--) {
+                if (chatButtonLabels[i] == null || chatButtonW[i] <= 0 || chatButtonH[i] <= 0) {
+                    continue;
+                }
+                float bx = 2.0f + chatButtonX[i];
+                float by = baseY + chatButtonY[i];
+                boolean hit;
+                if (chatButtonCircle[i]) {
+                    float cx = bx + chatButtonW[i] / 2.0f;
+                    float cy = by + chatButtonH[i] / 2.0f;
+                    float r = Math.min(chatButtonW[i], chatButtonH[i]) / 2.0f;
+                    float dx = mouseX - cx;
+                    float dy = mouseY - cy;
+                    hit = dx * dx + dy * dy <= r * r;
+                } else {
+                    hit = mouseX >= bx && mouseX <= bx + chatButtonW[i]
+                            && mouseY >= by && mouseY <= by + chatButtonH[i];
+                }
+                if (hit) {
+                    return chatButtonActions[i];
+                }
             }
         }
         return null;
     }
 
+    /**
+     * Popup hit test in insertion order: close box [186,200)x[0,16), option row, then the
+     * card body. Hidden cards are skipped; the hit card is left in {@link #chatPopupHitIndex}.
+     */
+    public static int chatPopupHit(avn fr, int mouseX, int mouseY, int sw, int sh) {
+        chatPopupHitIndex = -1;
+        if (fr == null || isChatBedScreen() || chatSuggestionOverlay) {
+            return CHAT_POPUP_HIT_NONE;
+        }
+        long now = System.currentTimeMillis();
+        chatPopupFrame(fr, sw, sh, now, false);
+        for (int n = 0; n < chatPopupTrackedCount; n++) {
+            if (chatPopupTrackedHidden[n]) {
+                continue;
+            }
+            float x = chatPopupDrawX[n];
+            float y = chatPopupDrawY[n];
+            int h = chatPopupTrackedH[n];
+            if (mouseX < x || mouseX >= x + CHAT_POPUP_WIDTH || mouseY < y || mouseY >= y + h) {
+                continue;
+            }
+            chatPopupHitIndex = chatPopupTracked[n];
+            if (mouseX >= x + 186.0f && mouseY < y + 16.0f) {
+                return CHAT_POPUP_HIT_CLOSE;
+            }
+            int options = chatPopupDrawOptionCount[n];
+            float buttonW = chatPopupDrawButtonW[n];
+            int optionY = chatPopupDrawOptionY[n];
+            if (mouseY >= optionY && mouseY < optionY + 12) {
+                for (int o = 0; o < options; o++) {
+                    float bx = x + 6.0f + o * (buttonW + 3.0f);
+                    if (mouseX >= bx && mouseX < bx + buttonW) {
+                        return o;
+                    }
+                }
+            }
+            return CHAT_POPUP_HIT_CARD;
+        }
+        return CHAT_POPUP_HIT_NONE;
+    }
+
     /** Popup option click; removes the popup and returns the option label, or null. */
     public static String chatPopupClick(avn fr, int mouseX, int mouseY, int sw, int sh) {
-        if (fr == null) {
+        int hit = chatPopupHit(fr, mouseX, mouseY, sw, sh);
+        int index = chatPopupHitIndex;
+        if (hit >= 0) {
+            String label = getChatPopupOption(index, hit);
+            chatRemovePopupAt(index);
+            return label;
+        }
+        if (hit == CHAT_POPUP_HIT_CLOSE) {
+            chatRemovePopupAt(index);
+        }
+        return null;
+    }
+
+    /**
+     * Y/N/none option keys and the X dismiss key on the oldest popup. Only with chat
+     * closed and a 250 ms debounce after an action.
+     */
+    public static boolean chatPopupKey(int keyCode) {
+        return chatPopupKeyOption(keyCode) != null;
+    }
+
+    /**
+     * Same dispatch as {@link #chatPopupKey}, returning the selected option label,
+     * {@code ""} for the dismiss key, or null when the key did nothing.
+     */
+    public static String chatPopupKeyOption(int keyCode) {
+        if (keyCode <= 0 || isChatOpen() || isChatBedScreen() || chatSuggestionOverlay) {
             return null;
         }
         long now = System.currentTimeMillis();
-        int shown = 0;
-        int max = chatClampInt(chatPopupsMaxShown, 1, 10);
-        int count = getChatPopupCount();
-        for (int i = 0; i < count && shown < max; i++) {
-            String title = getChatPopupTitle(i);
-            long end = getChatPopupEndMillis(i);
-            if (title == null || end <= now) {
-                continue;
-            }
-            int cardW = 180;
-            int cardH = chatPopupCardHeight(fr, i);
-            float x = chatPopupX(sw);
-            float y = chatPopupY(sh, shown, cardH);
-            shown++;
-            if (mouseX < x || mouseX >= x + cardW || mouseY < y || mouseY >= y + cardH) {
-                continue;
-            }
-            float rowY = y + 4 + fr.a + 1;
-            for (int o = 0; o < CHAT_MAX_POPUP_OPTIONS; o++) {
-                String option = getChatPopupOption(i, o);
-                if (option == null) {
-                    continue;
-                }
-                if (mouseY >= rowY && mouseY < rowY + fr.a + 1) {
-                    chatRemovePopupAt(i);
-                    return option;
-                }
-                rowY += fr.a + 1;
-            }
+        if (now < chatPopupKeyDebounceUntil) {
             return null;
+        }
+        int oldest = -1;
+        synchronized (CHAT_LOCK) {
+            for (int i = 0; i < chatPopupCount; i++) {
+                if (chatPopupTitles[i] != null && chatPopupEnds[i] > now) {
+                    oldest = i;
+                    break;
+                }
+            }
+        }
+        if (oldest < 0) {
+            return null;
+        }
+        if (keyCode == chatPopupsDismissKeybind) {
+            chatRemovePopupAt(oldest);
+            chatPopupKeyDebounceUntil = now + 250L;
+            return "";
+        }
+        for (int o = 0; o < CHAT_MAX_POPUP_OPTIONS; o++) {
+            int key = o == 0 ? chatPopupsFirstKeybind
+                    : (o == 1 ? chatPopupsSecondKeybind : chatPopupsThirdKeybind);
+            if (key != 0 && key == keyCode && getChatPopupOption(oldest, o) != null) {
+                String label = getChatPopupOption(oldest, o);
+                chatRemovePopupAt(oldest);
+                chatPopupKeyDebounceUntil = now + 250L;
+                return label;
+            }
         }
         return null;
     }
 
     private static void chatRemovePopupAt(int index) {
         synchronized (CHAT_LOCK) {
-            if (index < 0 || index >= chatPopupCount) {
-                return;
-            }
-            for (int i = index; i < chatPopupCount - 1; i++) {
-                chatPopupIds[i] = chatPopupIds[i + 1];
-                chatPopupTitles[i] = chatPopupTitles[i + 1];
-                chatPopupOptions[i] = chatPopupOptions[i + 1];
-                chatPopupEnds[i] = chatPopupEnds[i + 1];
-            }
-            int last = chatPopupCount - 1;
-            chatPopupIds[last] = null;
-            chatPopupTitles[last] = null;
-            chatPopupOptions[last] = null;
-            chatPopupEnds[last] = 0L;
-            chatPopupCount = last;
+            chatRemovePopupAtLocked(index);
         }
+    }
+
+    /** Caller holds CHAT_LOCK (or is inside chatPopupFrame's synchronized walk). */
+    private static void chatRemovePopupAtLocked(int index) {
+        if (index < 0 || index >= chatPopupCount) {
+            return;
+        }
+        for (int i = index; i < chatPopupCount - 1; i++) {
+            chatPopupShift(i + 1, i);
+        }
+        chatPopupClearSlot(chatPopupCount - 1);
+        chatPopupCount--;
     }
 
     // ---- Sound playback bridge -----------------------------------------------------------
