@@ -19,6 +19,9 @@
 //! - [`import`]: converts a raw length-prefixed packet log into a capture,
 //!   rebuilding handshake/status/login/play state from the traffic.
 //! - [`status`]: server list ping over `std::net`.
+//! - [`client`]: a blocking 1.8.9 client connection (handshake, status ping,
+//!   encrypted offline login, play loop with compression, keep-alive auto-reply,
+//!   a bounded event queue and a packet dispatch callback).
 //! - [`world`]: bounded client-side world tracker over the typed clientbound
 //!   play stream (player, entities, sparse chunks, scoreboard/teams).
 //! - [`crypto`]: AES-128, AES-128/CFB8, SHA-1, the Minecraft joinServer hash
@@ -36,6 +39,7 @@
 //! downloaded dependency.
 
 pub mod capture;
+pub mod client;
 pub mod crypto;
 pub mod frame;
 pub mod import;
@@ -64,6 +68,10 @@ pub use crypto::{
     encrypt_handshake_response, minecraft_server_hash, parse_public_key_der,
     random_shared_secret, rsa_encrypt_pkcs1, test_public_key_der, Aes128, Cfb8, Cfb8Reader,
     Cfb8Writer, CryptoError, RsaPublicKey, Sha1,
+};
+pub use client::{
+    join_world, login_offline, ping_server, ClientError, ClientEvent, EventQueue, EventStream,
+    Joined, LoginInfo, TcpClient, DEFAULT_EVENT_CAPACITY, DEFAULT_TIMEOUT,
 };
 pub use mock::{
     serve as serve_mock, spawn as spawn_mock, ApolloFixture, MockConfig, MockHandle, MockStats,
