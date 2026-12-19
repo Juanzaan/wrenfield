@@ -752,6 +752,18 @@ pub fn build_plan(req: &LaunchRequest, log: &mut dyn FnMut(&str)) -> Result<Laun
 
     // Game arguments.
     std::fs::create_dir_all(&req.game_dir)?;
+    // Lunar/OptiFine option defaults: seed on first run by default, overridable
+    // with -Dojbs.optionsWrite=seed|fill|reset|off in the extra JVM args.
+    let options_mode = options_mode_from_jvm_args(&req.extra_jvm_args);
+    if options_mode != OptionsMode::Off {
+        let options_plan = plan_options(&req.game_dir, options_mode)?;
+        if options_plan.will_write() {
+            for line in options_plan.plan_lines() {
+                log(&line);
+            }
+            log(&apply_options(&options_plan)?.summary());
+        }
+    }
     let game_args = game_arguments(
         &version,
         &req.account,
@@ -808,6 +820,862 @@ fn install_jre_legacy(mc_root: &Path, log: &mut dyn FnMut(&str)) -> Result<PathB
         report.files_downloaded
     ));
     Ok(report.java)
+}
+
+// ---------------------------------------------------------------------------
+// Lunar / OptiFine option defaults
+//
+// Lunar ships no options.txt of its own: vanilla settings live in the
+// instance's options.txt and OptiFine's in optionsof.txt (the 1.8.9 name; the
+// later ofOptions.txt naming is 1.14+). `assets/lunar-config/game/Default/`
+// therefore only carries Lunar's mod settings, and its sound_settings.txt has
+// no overrides (`{"version":44,"coreVersion":4}`), so every sound category is
+// the vanilla 1.0. What this section seeds:
+//   - options.txt: vanilla 1.8.9 defaults, the baseline Lunar starts from
+//     because it never rewrites the file;
+//   - optionsof.txt: the OptiFine values Lunar forces at runtime
+//     (research/70-lunar-performance-from-source.md §5).
+// Other OptiFine keys are deliberately absent: an absent key means "OptiFine's
+// own code default", which is exactly what Lunar's first run has too. Writing
+// a guessed default would move the instance away from parity, not toward it.
+// ---------------------------------------------------------------------------
+
+/// Vanilla 1.8.9 `options.txt` (the file Lunar leaves to the instance).
+pub const GAME_OPTIONS_FILE: &str = "options.txt";
+/// OptiFine 1.8.9 settings file (the later `ofOptions.txt` naming is 1.14+).
+pub const OPTIFINE_OPTIONS_FILE: &str = "optionsof.txt";
+/// Suffix of the backup kept next to a file before it is replaced.
+pub const OPTIONS_BACKUP_SUFFIX: &str = ".ojbs-bak";
+/// JVM property that selects the options write mode (`seed`, `fill`, `reset`, `off`).
+pub const OPTIONS_WRITE_PROPERTY: &str = "ojbs.optionsWrite";
+
+/// One `key:value` default for an options file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OptionDefault {
+    pub key: &'static str,
+    pub value: &'static str,
+}
+
+const fn opt(key: &'static str, value: &'static str) -> OptionDefault {
+    OptionDefault { key, value }
+}
+
+/// Vanilla 1.8.9 `options.txt` defaults, in the order the game saves them.
+/// `saturation` is OptiFine's slider, stored in the same file.
+pub const VANILLA_OPTIONS_DEFAULTS: &[OptionDefault] = &[
+    opt("invertYMouse", "false"),
+    opt("mouseSensitivity", "0.5"),
+    opt("fov", "0.0"),
+    opt("gamma", "0.0"),
+    opt("saturation", "0.0"),
+    opt("renderDistance", "8"),
+    opt("guiScale", "0"),
+    opt("particles", "0"),
+    opt("bobView", "true"),
+    opt("anaglyph3d", "false"),
+    opt("maxFps", "120"),
+    opt("fboEnable", "true"),
+    opt("difficulty", "2"),
+    opt("fancyGraphics", "true"),
+    opt("ao", "2"),
+    opt("renderClouds", "true"),
+    opt("resourcePacks", "[]"),
+    opt("incompatibleResourcePacks", "[]"),
+    opt("lastServer", ""),
+    opt("lang", "en_US"),
+    opt("chatVisibility", "0"),
+    opt("chatColors", "true"),
+    opt("chatLinks", "true"),
+    opt("chatLinksPrompt", "true"),
+    opt("chatOpacity", "1.0"),
+    opt("snooperEnabled", "true"),
+    opt("fullscreen", "false"),
+    opt("enableVsync", "false"),
+    opt("useVbo", "true"),
+    opt("hideServerAddress", "false"),
+    opt("advancedItemTooltips", "false"),
+    opt("pauseOnLostFocus", "true"),
+    opt("touchscreen", "false"),
+    opt("overrideWidth", "0"),
+    opt("overrideHeight", "0"),
+    opt("heldItemTooltips", "true"),
+    opt("chatHeightFocused", "1.0"),
+    opt("chatHeightUnfocused", "0.44366196"),
+    opt("chatScale", "1.0"),
+    opt("chatWidth", "1.0"),
+    opt("showInventoryAchievementHint", "false"),
+    opt("mipmapLevels", "4"),
+    opt("streamBytesPerPixel", "0.5"),
+    opt("streamMicVolume", "1.0"),
+    opt("streamSystemVolume", "1.0"),
+    opt("streamKbps", "0.5412844"),
+    opt("streamFps", "0.31690142"),
+    opt("streamCompression", "1"),
+    opt("streamSendMetadata", "true"),
+    opt("streamPreferredServer", ""),
+    opt("streamChatEnabled", "0"),
+    opt("streamChatUserFilter", "0"),
+    opt("streamMicToggleBehavior", "0"),
+    opt("forceUnicodeFont", "false"),
+    opt("allowBlockAlternatives", "true"),
+    opt("reducedDebugInfo", "false"),
+    opt("useNativeTransport", "true"),
+    opt("entityShadows", "true"),
+    opt("realmsNotifications", "true"),
+    opt("key_key.attack", "-100"),
+    opt("key_key.use", "-99"),
+    opt("key_key.forward", "17"),
+    opt("key_key.left", "30"),
+    opt("key_key.back", "31"),
+    opt("key_key.right", "32"),
+    opt("key_key.jump", "57"),
+    opt("key_key.sneak", "42"),
+    opt("key_key.sprint", "29"),
+    opt("key_key.drop", "16"),
+    opt("key_key.inventory", "18"),
+    opt("key_key.chat", "20"),
+    opt("key_key.playerlist", "15"),
+    opt("key_key.pickItem", "-98"),
+    opt("key_key.command", "53"),
+    opt("key_key.screenshot", "60"),
+    opt("key_key.togglePerspective", "63"),
+    opt("key_key.smoothCamera", "0"),
+    opt("key_key.streamStartStop", "64"),
+    opt("key_key.streamPauseUnpause", "65"),
+    opt("key_key.streamCommercial", "0"),
+    opt("key_key.streamToggleMic", "0"),
+    opt("key_key.fullscreen", "87"),
+    opt("key_key.spectatorOutlines", "0"),
+    opt("key_key.hotbar.1", "2"),
+    opt("key_key.hotbar.2", "3"),
+    opt("key_key.hotbar.3", "4"),
+    opt("key_key.hotbar.4", "5"),
+    opt("key_key.hotbar.5", "6"),
+    opt("key_key.hotbar.6", "19"),
+    opt("key_key.hotbar.7", "33"),
+    opt("key_key.hotbar.8", "9"),
+    opt("key_key.hotbar.9", "44"),
+    opt("soundCategory_master", "1.0"),
+    opt("soundCategory_music", "1.0"),
+    opt("soundCategory_record", "1.0"),
+    opt("soundCategory_weather", "1.0"),
+    opt("soundCategory_block", "1.0"),
+    opt("soundCategory_hostile", "1.0"),
+    opt("soundCategory_neutral", "1.0"),
+    opt("soundCategory_player", "1.0"),
+    opt("soundCategory_ambient", "1.0"),
+    opt("modelPart_cape", "true"),
+    opt("modelPart_jacket", "true"),
+    opt("modelPart_left_sleeve", "true"),
+    opt("modelPart_right_sleeve", "true"),
+    opt("modelPart_left_pants_leg", "true"),
+    opt("modelPart_right_pants_leg", "true"),
+    opt("modelPart_hat", "true"),
+];
+
+/// OptiFine 1.8.9 `optionsof.txt` values Lunar forces. Everything else is left
+/// to OptiFine's code defaults; see the section comment above.
+pub const OPTIFINE_OPTIONS_DEFAULTS: &[OptionDefault] = &[
+    // Lunar leaves Fast Render on when no shader or replay export needs the
+    // normal path; Fast Render is what makes 1.8.9 playable out of the box.
+    opt("ofFastRender", "true"),
+    // Lunar PerformanceSettings.renderRegions defaults to true and mirrors it
+    // into ofRenderRegions (research/70 §5 O2).
+    opt("ofRenderRegions", "true"),
+    // Fast Render forces antialiasing off; Lunar restores the saved level when
+    // it turns Fast Render back off (research/70 §5 O1/O3).
+    opt("ofAaLevel", "0"),
+    // Lunar's zoom mod drives OptiFine's zoom; the ZOOM mod is bound to LAlt
+    // (KEY_LMENU = 56 in LWJGL, the mods.json default) (research/70 §5 O4).
+    opt("key_of.key.zoom", "56"),
+];
+
+/// Line ending of an options file: preserved exactly on rewrite.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LineEnding {
+    Lf,
+    Crlf,
+}
+
+impl LineEnding {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Lf => "\n",
+            Self::Crlf => "\r\n",
+        }
+    }
+
+    /// CRLF when the bytes contain at least one; LF otherwise (and for empty input).
+    pub fn detect(bytes: &[u8]) -> Self {
+        if bytes.windows(2).any(|pair| pair == b"\r\n") {
+            Self::Crlf
+        } else {
+            Self::Lf
+        }
+    }
+}
+
+/// How the original bytes decoded. Java 8 on Windows writes options.txt in the
+/// platform charset, so a non-UTF-8 file is kept byte-for-byte through Latin-1
+/// (every byte maps to one char and back).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TextEncoding {
+    Utf8,
+    Latin1,
+}
+
+impl TextEncoding {
+    fn decode(bytes: &[u8]) -> (String, Self) {
+        match std::str::from_utf8(bytes) {
+            Ok(text) => (text.to_string(), Self::Utf8),
+            Err(_) => (
+                bytes.iter().map(|&byte| byte as char).collect(),
+                Self::Latin1,
+            ),
+        }
+    }
+
+    fn encode(self, text: &str) -> Vec<u8> {
+        match self {
+            Self::Utf8 => text.as_bytes().to_vec(),
+            Self::Latin1 => text
+                .chars()
+                .map(|ch| {
+                    if (ch as u32) < 256 {
+                        ch as u32 as u8
+                    } else {
+                        b'?'
+                    }
+                })
+                .collect(),
+        }
+    }
+}
+
+const UTF8_BOM: &[u8] = &[0xEF, 0xBB, 0xBF];
+
+/// One options file in memory: every original line kept in order, with its
+/// key/value split at the first colon (values may contain colons).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OptionsDocument {
+    bom: bool,
+    encoding: TextEncoding,
+    line_ending: LineEnding,
+    trailing_newline: bool,
+    lines: Vec<OptionsLine>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct OptionsLine {
+    raw: String,
+    key: Option<String>,
+    value: String,
+}
+
+impl OptionsLine {
+    fn parse(raw: &str) -> Self {
+        match raw.find(':') {
+            Some(colon) => Self {
+                raw: raw.to_string(),
+                key: Some(raw[..colon].to_string()),
+                value: raw[colon + 1..].to_string(),
+            },
+            None => Self {
+                raw: raw.to_string(),
+                key: None,
+                value: String::new(),
+            },
+        }
+    }
+
+    fn set_value(&mut self, value: &str) {
+        let Some(key) = self.key.clone() else {
+            return;
+        };
+        self.value = value.to_string();
+        self.raw = format!("{key}:{value}");
+    }
+}
+
+impl OptionsDocument {
+    pub fn new() -> Self {
+        Self {
+            bom: false,
+            encoding: TextEncoding::Utf8,
+            line_ending: LineEnding::Lf,
+            trailing_newline: true,
+            lines: Vec::new(),
+        }
+    }
+
+    pub fn parse(bytes: &[u8]) -> Self {
+        let bom = bytes.starts_with(UTF8_BOM);
+        let body = if bom { &bytes[UTF8_BOM.len()..] } else { bytes };
+        let line_ending = LineEnding::detect(body);
+        let (text, encoding) = TextEncoding::decode(body);
+        let trailing_newline = text.ends_with('\n');
+        let mut lines = Vec::new();
+        if !text.is_empty() {
+            let mut raw_lines: Vec<&str> = text.split('\n').collect();
+            if trailing_newline {
+                raw_lines.pop();
+            }
+            lines = raw_lines
+                .into_iter()
+                .map(|line| line.strip_suffix('\r').unwrap_or(line))
+                .map(OptionsLine::parse)
+                .collect();
+        }
+        Self {
+            bom,
+            encoding,
+            line_ending,
+            trailing_newline,
+            lines,
+        }
+    }
+
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let separator = self.line_ending.as_str();
+        let mut text = String::new();
+        for (index, line) in self.lines.iter().enumerate() {
+            if index > 0 {
+                text.push_str(separator);
+            }
+            text.push_str(&line.raw);
+        }
+        if self.trailing_newline && !self.lines.is_empty() {
+            text.push_str(separator);
+        }
+        let mut bytes = Vec::new();
+        if self.bom {
+            bytes.extend_from_slice(UTF8_BOM);
+        }
+        bytes.extend_from_slice(&self.encoding.encode(&text));
+        bytes
+    }
+
+    pub fn bom(&self) -> bool {
+        self.bom
+    }
+
+    pub fn line_ending(&self) -> LineEnding {
+        self.line_ending
+    }
+
+    /// Last value for `key`, like the game's map-based loader.
+    pub fn get(&self, key: &str) -> Option<&str> {
+        self.lines
+            .iter()
+            .rev()
+            .find(|line| line.key.as_deref() == Some(key))
+            .map(|line| line.value.as_str())
+    }
+
+    pub fn contains(&self, key: &str) -> bool {
+        self.lines.iter().any(|line| line.key.as_deref() == Some(key))
+    }
+
+    pub fn keys(&self) -> impl Iterator<Item = &str> {
+        self.lines.iter().filter_map(|line| line.key.as_deref())
+    }
+
+    /// Append `key:value` only when the key appears nowhere. False when present.
+    pub fn insert_missing(&mut self, key: &str, value: &str) -> bool {
+        if self.contains(key) {
+            return false;
+        }
+        self.lines.push(OptionsLine {
+            raw: format!("{key}:{value}"),
+            key: Some(key.to_string()),
+            value: value.to_string(),
+        });
+        true
+    }
+
+    /// Set every occurrence of `key`; returns how many lines actually changed.
+    pub fn set(&mut self, key: &str, value: &str) -> usize {
+        let mut changed = 0;
+        for line in &mut self.lines {
+            if line.key.as_deref() == Some(key) && line.value != value {
+                line.set_value(value);
+                changed += 1;
+            }
+        }
+        changed
+    }
+}
+
+impl Default for OptionsDocument {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+fn default_value(defaults: &[OptionDefault], key: &str) -> Option<&'static str> {
+    defaults
+        .iter()
+        .find(|default| default.key == key)
+        .map(|default| default.value)
+}
+
+/// What to do with the options files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OptionsMode {
+    /// Create the files when they are absent; leave existing files untouched.
+    Seed,
+    /// Fill in only the keys that are missing.
+    Fill,
+    /// Rewrite every known key to its default (unknown keys and order kept).
+    Reset,
+    /// Do not touch the files.
+    Off,
+}
+
+impl Default for OptionsMode {
+    fn default() -> Self {
+        Self::Seed
+    }
+}
+
+impl OptionsMode {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Seed => "seed",
+            Self::Fill => "fill",
+            Self::Reset => "reset",
+            Self::Off => "off",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "seed" | "first-run" | "firstrun" => Some(Self::Seed),
+            "fill" | "apply" | "on" => Some(Self::Fill),
+            "reset" => Some(Self::Reset),
+            "off" | "none" => Some(Self::Off),
+            _ => None,
+        }
+    }
+}
+
+/// The options flags as the CLI parses them. `main.rs` feeds each flag through
+/// [`OptionsFlags::apply_flag`]; the last flag wins, like every other CLI toggle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct OptionsFlags {
+    pub mode: OptionsMode,
+    /// True when one of the flags appeared.
+    pub explicit: bool,
+}
+
+impl OptionsFlags {
+    pub const APPLY_FLAG: &'static str = "--apply-lunar-defaults";
+    pub const RESET_FLAG: &'static str = "--reset-options";
+    pub const NO_WRITE_FLAG: &'static str = "--no-options-write";
+
+    /// Consume one flag; false when it is not an options flag.
+    pub fn apply_flag(&mut self, flag: &str) -> bool {
+        let mode = match flag {
+            Self::APPLY_FLAG => OptionsMode::Fill,
+            Self::RESET_FLAG => OptionsMode::Reset,
+            Self::NO_WRITE_FLAG => OptionsMode::Off,
+            _ => return false,
+        };
+        self.mode = mode;
+        self.explicit = true;
+        true
+    }
+
+    /// Parse a whole argument list, ignoring everything that is not ours.
+    pub fn parse(args: impl IntoIterator<Item = String>) -> Self {
+        let mut flags = Self::default();
+        for arg in args {
+            flags.apply_flag(&arg);
+        }
+        flags
+    }
+
+    pub fn usage() -> &'static [(&'static str, &'static str)] {
+        &[
+            (
+                Self::APPLY_FLAG,
+                "fill missing options.txt/optionsof.txt keys with the Lunar defaults (default: seed on first run)",
+            ),
+            (
+                Self::RESET_FLAG,
+                "rewrite every known options key to its default; the previous file is kept as .ojbs-bak",
+            ),
+            (Self::NO_WRITE_FLAG, "never write options.txt/optionsof.txt"),
+        ]
+    }
+}
+
+/// What happens to one planned key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OptionsAction {
+    Fill,
+    Reset,
+}
+
+/// One key the plan will touch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OptionsChange {
+    pub key: String,
+    pub previous: Option<String>,
+    pub value: String,
+    pub action: OptionsAction,
+}
+
+impl OptionsChange {
+    /// Compact form for a plan line: `key=value` or `key=old->new`.
+    pub fn preview(&self) -> String {
+        match (&self.previous, self.action) {
+            (Some(previous), OptionsAction::Reset) => {
+                format!("{}={}->{}", self.key, previous, self.value)
+            }
+            _ => format!("{}={}", self.key, self.value),
+        }
+    }
+}
+
+/// Planned work for one options file.
+#[derive(Debug, Clone)]
+pub struct OptionsFilePlan {
+    pub path: PathBuf,
+    pub label: &'static str,
+    pub existed: bool,
+    pub changes: Vec<OptionsChange>,
+    /// Known keys already present and left alone.
+    pub kept: usize,
+    /// Distinct keys the defaults table does not know about (always preserved).
+    pub unknown: usize,
+}
+
+impl OptionsFilePlan {
+    pub fn will_write(&self) -> bool {
+        !self.existed || !self.changes.is_empty()
+    }
+
+    pub fn backup_path(&self) -> PathBuf {
+        let name = self
+            .path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        self.path
+            .with_file_name(format!("{name}{OPTIONS_BACKUP_SUFFIX}"))
+    }
+
+    pub fn summary(&self) -> String {
+        let preview = |changes: &[OptionsChange]| {
+            let mut text = changes
+                .iter()
+                .take(6)
+                .map(OptionsChange::preview)
+                .collect::<Vec<_>>()
+                .join(", ");
+            if changes.len() > 6 {
+                text.push_str(&format!(", +{} more", changes.len() - 6));
+            }
+            text
+        };
+        if !self.existed {
+            return format!(
+                "{:<7} {} default key(s): {}",
+                "create",
+                self.changes.len(),
+                preview(&self.changes)
+            );
+        }
+        if self.changes.is_empty() {
+            return format!(
+                "{:<7} {} known key(s), {} unknown preserved",
+                "keep", self.kept, self.unknown
+            );
+        }
+        let action = if self
+            .changes
+            .iter()
+            .any(|change| change.action == OptionsAction::Reset)
+        {
+            "reset"
+        } else {
+            "fill"
+        };
+        format!(
+            "{:<7} {} change(s): {} (backup {})",
+            action,
+            self.changes.len(),
+            preview(&self.changes),
+            self.backup_path().display()
+        )
+    }
+
+    pub fn plan_line(&self) -> String {
+        format!("options     {:<13} {}", self.label, self.summary())
+    }
+}
+
+/// Everything the options step would do for one game directory.
+#[derive(Debug, Clone)]
+pub struct OptionsPlan {
+    pub game_dir: PathBuf,
+    pub mode: OptionsMode,
+    pub files: Vec<OptionsFilePlan>,
+}
+
+impl OptionsPlan {
+    pub fn plan_lines(&self) -> Vec<String> {
+        if self.mode == OptionsMode::Off {
+            return vec!["options     off".to_string()];
+        }
+        self.files.iter().map(OptionsFilePlan::plan_line).collect()
+    }
+
+    pub fn will_write(&self) -> bool {
+        self.files.iter().any(OptionsFilePlan::will_write)
+    }
+}
+
+/// One file that was written.
+#[derive(Debug, Clone)]
+pub struct OptionsWritten {
+    pub path: PathBuf,
+    pub filled: usize,
+    pub reset: usize,
+    pub backup: Option<PathBuf>,
+}
+
+/// Result of applying an [`OptionsPlan`].
+#[derive(Debug, Clone, Default)]
+pub struct OptionsReport {
+    pub written: Vec<OptionsWritten>,
+    pub skipped: Vec<PathBuf>,
+}
+
+impl OptionsReport {
+    pub fn changed(&self) -> usize {
+        self.written
+            .iter()
+            .map(|written| written.filled + written.reset)
+            .sum()
+    }
+
+    pub fn summary(&self) -> String {
+        if self.written.is_empty() {
+            return "options     no changes".to_string();
+        }
+        let filled: usize = self.written.iter().map(|written| written.filled).sum();
+        let reset: usize = self.written.iter().map(|written| written.reset).sum();
+        format!(
+            "options     {} file(s) written, {filled} filled, {reset} reset",
+            self.written.len()
+        )
+    }
+}
+
+fn plan_options_file(
+    path: PathBuf,
+    label: &'static str,
+    defaults: &[OptionDefault],
+    mode: OptionsMode,
+) -> Result<OptionsFilePlan> {
+    let existed = path.is_file();
+    let document = if existed {
+        OptionsDocument::parse(&std::fs::read(&path)?)
+    } else {
+        OptionsDocument::new()
+    };
+    let mut changes = Vec::new();
+    let mut kept = 0;
+    if !existed || mode != OptionsMode::Seed {
+        for default in defaults {
+            match document.get(default.key) {
+                None => changes.push(OptionsChange {
+                    key: default.key.to_string(),
+                    previous: None,
+                    value: default.value.to_string(),
+                    action: OptionsAction::Fill,
+                }),
+                Some(current) => {
+                    if mode == OptionsMode::Reset && current != default.value {
+                        changes.push(OptionsChange {
+                            key: default.key.to_string(),
+                            previous: Some(current.to_string()),
+                            value: default.value.to_string(),
+                            action: OptionsAction::Reset,
+                        });
+                    } else {
+                        kept += 1;
+                    }
+                }
+            }
+        }
+    } else {
+        kept = defaults
+            .iter()
+            .filter(|default| document.contains(default.key))
+            .count();
+    }
+    let mut unknown_keys: Vec<&str> = document
+        .keys()
+        .filter(|key| default_value(defaults, key).is_none())
+        .collect();
+    unknown_keys.sort_unstable();
+    unknown_keys.dedup();
+    Ok(OptionsFilePlan {
+        path,
+        label,
+        existed,
+        changes,
+        kept,
+        unknown: unknown_keys.len(),
+    })
+}
+
+/// Plan the options writes for `game_dir` without touching anything.
+pub fn plan_options(game_dir: &Path, mode: OptionsMode) -> Result<OptionsPlan> {
+    if mode == OptionsMode::Off {
+        return Ok(OptionsPlan {
+            game_dir: game_dir.to_path_buf(),
+            mode,
+            files: Vec::new(),
+        });
+    }
+    let files = vec![
+        plan_options_file(
+            game_dir.join(GAME_OPTIONS_FILE),
+            GAME_OPTIONS_FILE,
+            VANILLA_OPTIONS_DEFAULTS,
+            mode,
+        )?,
+        plan_options_file(
+            game_dir.join(OPTIFINE_OPTIONS_FILE),
+            OPTIFINE_OPTIONS_FILE,
+            OPTIFINE_OPTIONS_DEFAULTS,
+            mode,
+        )?,
+    ];
+    Ok(OptionsPlan {
+        game_dir: game_dir.to_path_buf(),
+        mode,
+        files,
+    })
+}
+
+/// Write `bytes` to `path` through a sibling temp file, keeping the previous
+/// contents as `<name>.ojbs-bak` when the file already existed.
+pub fn write_options_atomic(path: &Path, bytes: &[u8]) -> Result<Option<PathBuf>> {
+    use std::io::Write;
+
+    let parent = path.parent().ok_or_else(|| {
+        Error::Missing(format!("options path has no parent: {}", path.display()))
+    })?;
+    std::fs::create_dir_all(parent)?;
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .ok_or_else(|| Error::Missing(format!("options path has no file name: {}", path.display())))?;
+    let temp = parent.join(format!(".{name}.ojbs-tmp"));
+    {
+        let mut file = std::fs::File::create(&temp)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+    }
+    let backup = if path.is_file() {
+        let backup = parent.join(format!("{name}{OPTIONS_BACKUP_SUFFIX}"));
+        std::fs::copy(path, &backup)?;
+        Some(backup)
+    } else {
+        None
+    };
+    // rename replaces on Unix; Windows refuses an existing target, so the old
+    // file (already backed up) is dropped and the rename retried.
+    if std::fs::rename(&temp, path).is_err() {
+        if path.exists() {
+            std::fs::remove_file(path)?;
+        }
+        if let Err(error) = std::fs::rename(&temp, path) {
+            let _ = std::fs::remove_file(&temp);
+            return Err(Error::Io(error));
+        }
+    }
+    Ok(backup)
+}
+
+/// Apply a plan: fill missing keys, reset known keys where asked, keep unknown
+/// keys and line order, preserve BOM/CRLF/charset, back up before replacing.
+pub fn apply_options(plan: &OptionsPlan) -> Result<OptionsReport> {
+    let mut report = OptionsReport::default();
+    if plan.mode == OptionsMode::Off {
+        return Ok(report);
+    }
+    for file in &plan.files {
+        if !file.will_write() {
+            report.skipped.push(file.path.clone());
+            continue;
+        }
+        let mut document = if file.path.is_file() {
+            OptionsDocument::parse(&std::fs::read(&file.path)?)
+        } else {
+            OptionsDocument::new()
+        };
+        let mut filled = 0;
+        let mut reset = 0;
+        for change in &file.changes {
+            match change.action {
+                OptionsAction::Fill => {
+                    if document.insert_missing(&change.key, &change.value) {
+                        filled += 1;
+                    }
+                }
+                OptionsAction::Reset => {
+                    let changed = document.set(&change.key, &change.value);
+                    if changed == 0 {
+                        if document.insert_missing(&change.key, &change.value) {
+                            filled += 1;
+                        }
+                    } else {
+                        reset += changed;
+                    }
+                }
+            }
+        }
+        let backup = write_options_atomic(&file.path, &document.to_bytes())?;
+        report.written.push(OptionsWritten {
+            path: file.path.clone(),
+            filled,
+            reset,
+            backup,
+        });
+    }
+    Ok(report)
+}
+
+/// Plan, log the plan lines, then apply. The launcher calls this once the CLI
+/// has resolved the mode.
+pub fn ensure_lunar_defaults(
+    game_dir: &Path,
+    mode: OptionsMode,
+    log: &mut dyn FnMut(&str),
+) -> Result<OptionsReport> {
+    let plan = plan_options(game_dir, mode)?;
+    for line in plan.plan_lines() {
+        log(&line);
+    }
+    apply_options(&plan)
+}
+
+/// Mode from `-Dojbs.optionsWrite=...` in the extra JVM args (same property
+/// pattern as the Lunar menu switch). The last one wins; default is Seed.
+pub fn options_mode_from_jvm_args(jvm_args: &[String]) -> OptionsMode {
+    let prefix = format!("-D{OPTIONS_WRITE_PROPERTY}=");
+    jvm_args
+        .iter()
+        .rev()
+        .find_map(|arg| arg.strip_prefix(&prefix))
+        .and_then(OptionsMode::parse)
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -1114,5 +1982,257 @@ mod tests {
         assert!(summary.contains("144 Hz"), "{summary}");
         assert!(summary.contains("cap 141"), "{summary}");
         assert!(summary.contains("vsync off"), "{summary}");
+    }
+
+    // -- options.txt / optionsof.txt -----------------------------------------
+
+    fn temp_options_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("ojbs-options-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn options_document_roundtrips_bom_and_crlf() {
+        let bytes = b"\xEF\xBB\xBFrenderDistance:8\r\nkey_key.attack:-100\r\n";
+        let document = OptionsDocument::parse(bytes);
+        assert!(document.bom());
+        assert_eq!(document.line_ending(), LineEnding::Crlf);
+        assert_eq!(document.get("renderDistance"), Some("8"));
+        assert_eq!(document.to_bytes(), bytes.to_vec(), "bytes round-trip exactly");
+    }
+
+    #[test]
+    fn options_document_preserves_unknown_keys_and_order() {
+        let mut document = OptionsDocument::parse(b"first:1\ncustomThing:keep\nlast:2\n");
+        assert!(document.insert_missing("appended", "3"));
+        assert!(!document.insert_missing("customThing", "other"));
+        assert_eq!(
+            document.keys().collect::<Vec<_>>(),
+            vec!["first", "customThing", "last", "appended"],
+            "existing order kept, new keys appended"
+        );
+        assert_eq!(document.get("customThing"), Some("keep"));
+    }
+
+    #[test]
+    fn fill_adds_only_missing_keys() {
+        let dir = temp_options_dir("fill");
+        let path = dir.join(OPTIFINE_OPTIONS_FILE);
+        std::fs::write(&path, "ofFastRender:false\n").unwrap();
+        let plan = plan_options(&dir, OptionsMode::Fill).unwrap();
+        let file = plan
+            .files
+            .iter()
+            .find(|file| file.label == OPTIFINE_OPTIONS_FILE)
+            .unwrap();
+        let keys: Vec<&str> = file.changes.iter().map(|change| change.key.as_str()).collect();
+        assert_eq!(keys, vec!["ofRenderRegions", "ofAaLevel", "key_of.key.zoom"]);
+        apply_options(&plan).unwrap();
+        let document = OptionsDocument::parse(&std::fs::read(&path).unwrap());
+        assert_eq!(document.get("ofFastRender"), Some("false"), "user value kept");
+        assert_eq!(document.get("ofRenderRegions"), Some("true"));
+        assert_eq!(document.get("ofAaLevel"), Some("0"));
+        assert_eq!(document.get("key_of.key.zoom"), Some("56"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fill_never_overwrites_user_values() {
+        let dir = temp_options_dir("no-overwrite");
+        let path = dir.join(GAME_OPTIONS_FILE);
+        std::fs::write(&path, "renderDistance:16\nfov:0.5\n").unwrap();
+        let plan = plan_options(&dir, OptionsMode::Fill).unwrap();
+        apply_options(&plan).unwrap();
+        let document = OptionsDocument::parse(&std::fs::read(&path).unwrap());
+        assert_eq!(document.get("renderDistance"), Some("16"));
+        assert_eq!(document.get("fov"), Some("0.5"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reset_rewrites_known_keys_and_keeps_unknown() {
+        let dir = temp_options_dir("reset");
+        let path = dir.join(GAME_OPTIONS_FILE);
+        std::fs::write(&path, "renderDistance:16\nmyCustomKey:hello\nofFastRender:false\n").unwrap();
+        let original = std::fs::read(&path).unwrap();
+        let plan = plan_options(&dir, OptionsMode::Reset).unwrap();
+        let report = apply_options(&plan).unwrap();
+        let document = OptionsDocument::parse(&std::fs::read(&path).unwrap());
+        assert_eq!(document.get("renderDistance"), Some("8"), "known key reset");
+        assert_eq!(document.get("myCustomKey"), Some("hello"), "unknown key kept");
+        assert_eq!(
+            document.get("ofFastRender"),
+            Some("false"),
+            "optionsof key is unknown in options.txt and stays"
+        );
+        let backup = dir.join(format!("{GAME_OPTIONS_FILE}{OPTIONS_BACKUP_SUFFIX}"));
+        assert_eq!(std::fs::read(&backup).unwrap(), original);
+        assert!(report.written.iter().any(|written| {
+            written.path == path && written.backup.as_deref() == Some(backup.as_path())
+        }));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn seed_leaves_existing_files_alone() {
+        let dir = temp_options_dir("seed");
+        std::fs::write(dir.join(GAME_OPTIONS_FILE), "renderDistance:16\n").unwrap();
+        std::fs::write(dir.join(OPTIFINE_OPTIONS_FILE), "ofFastRender:false\n").unwrap();
+        let plan = plan_options(&dir, OptionsMode::Seed).unwrap();
+        assert!(plan.files.iter().all(|file| file.changes.is_empty()));
+        assert!(!plan.will_write());
+        let report = apply_options(&plan).unwrap();
+        assert!(report.written.is_empty());
+        assert_eq!(
+            std::fs::read_to_string(dir.join(GAME_OPTIONS_FILE)).unwrap(),
+            "renderDistance:16\n"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn off_writes_nothing() {
+        let dir = temp_options_dir("off");
+        let plan = plan_options(&dir, OptionsMode::Off).unwrap();
+        assert!(plan.files.is_empty());
+        assert_eq!(plan.plan_lines(), vec!["options     off".to_string()]);
+        let report = apply_options(&plan).unwrap();
+        assert!(report.written.is_empty());
+        assert!(std::fs::read_dir(&dir).unwrap().next().is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn atomic_write_keeps_a_backup_and_leaves_no_temp_file() {
+        let dir = temp_options_dir("atomic");
+        let path = dir.join(GAME_OPTIONS_FILE);
+        std::fs::write(&path, "renderDistance:16\n").unwrap();
+        let original = std::fs::read(&path).unwrap();
+        let backup = write_options_atomic(&path, b"renderDistance:8\n")
+            .unwrap()
+            .unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"renderDistance:8\n");
+        assert_eq!(std::fs::read(&backup).unwrap(), original);
+        let leftovers: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.contains("ojbs-tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn plan_lines_show_what_would_change() {
+        let dir = temp_options_dir("plan");
+        std::fs::write(dir.join(OPTIFINE_OPTIONS_FILE), "ofFastRender:false\n").unwrap();
+        let fill = plan_options(&dir, OptionsMode::Fill).unwrap();
+        let lines = fill.plan_lines().join("\n");
+        assert!(lines.contains(GAME_OPTIONS_FILE), "{lines}");
+        assert!(lines.contains("create"), "{lines}");
+        assert!(lines.contains(OPTIFINE_OPTIONS_FILE), "{lines}");
+        assert!(lines.contains("fill"), "{lines}");
+        assert!(lines.contains("ofRenderRegions=true"), "{lines}");
+
+        let reset = plan_options(&dir, OptionsMode::Reset).unwrap();
+        let lines = reset.plan_lines().join("\n");
+        assert!(lines.contains("reset"), "{lines}");
+        assert!(lines.contains("ofFastRender=false->true"), "{lines}");
+        assert!(lines.contains("backup"), "{lines}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn first_run_seeds_both_files() {
+        let dir = temp_options_dir("first-run");
+        let plan = plan_options(&dir, OptionsMode::Seed).unwrap();
+        assert!(plan.will_write());
+        let report = apply_options(&plan).unwrap();
+        assert_eq!(report.written.len(), 2);
+        assert!(
+            report.written.iter().all(|written| written.backup.is_none()),
+            "new files have nothing to back up"
+        );
+        let options = OptionsDocument::parse(&std::fs::read(dir.join(GAME_OPTIONS_FILE)).unwrap());
+        assert_eq!(options.get("renderDistance"), Some("8"));
+        assert_eq!(options.get("soundCategory_master"), Some("1.0"));
+        let of = OptionsDocument::parse(&std::fs::read(dir.join(OPTIFINE_OPTIONS_FILE)).unwrap());
+        assert_eq!(of.get("ofRenderRegions"), Some("true"));
+        assert_eq!(of.get("ofAaLevel"), Some("0"));
+        assert_eq!(of.get("key_of.key.zoom"), Some("56"));
+        let second = plan_options(&dir, OptionsMode::Seed).unwrap();
+        assert!(!second.will_write(), "the second run is a no-op");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn non_utf8_values_survive_a_rewrite() {
+        let dir = temp_options_dir("latin1");
+        let path = dir.join(GAME_OPTIONS_FILE);
+        let original = b"resourcePacks:[\"Caf\xE9\"]\r\n".to_vec();
+        std::fs::write(&path, &original).unwrap();
+        let plan = plan_options(&dir, OptionsMode::Fill).unwrap();
+        apply_options(&plan).unwrap();
+        let written = std::fs::read(&path).unwrap();
+        assert!(
+            written.starts_with(&original),
+            "the legacy-charset value stayed byte-exact"
+        );
+        for (index, byte) in written.iter().enumerate() {
+            if *byte == b'\n' {
+                assert!(index > 0 && written[index - 1] == b'\r', "CRLF preserved");
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn options_flags_parse_with_last_one_wins() {
+        let flags = OptionsFlags::parse(vec![
+            "--reset-options".to_string(),
+            "--no-options-write".to_string(),
+        ]);
+        assert_eq!(flags.mode, OptionsMode::Off);
+        assert!(flags.explicit);
+        let flags = OptionsFlags::parse(vec![
+            "--no-options-write".to_string(),
+            "--apply-lunar-defaults".to_string(),
+        ]);
+        assert_eq!(flags.mode, OptionsMode::Fill);
+        let flags = OptionsFlags::parse(Vec::<String>::new());
+        assert_eq!(flags.mode, OptionsMode::Seed);
+        assert!(!flags.explicit);
+        assert_eq!(OptionsFlags::usage().len(), 3);
+    }
+
+    #[test]
+    fn options_write_property_reads_the_last_value() {
+        assert_eq!(options_mode_from_jvm_args(&[]), OptionsMode::Seed);
+        let args = vec![
+            "-Dojbs.optionsWrite=reset".to_string(),
+            "-Dojbs.optionsWrite=off".to_string(),
+        ];
+        assert_eq!(options_mode_from_jvm_args(&args), OptionsMode::Off);
+        assert_eq!(
+            options_mode_from_jvm_args(&["-Dojbs.optionsWrite=nonsense".to_string()]),
+            OptionsMode::Seed
+        );
+        assert_eq!(OptionsMode::parse("first-run"), Some(OptionsMode::Seed));
+        assert_eq!(OptionsMode::parse("APPLY"), Some(OptionsMode::Fill));
+    }
+
+    #[test]
+    fn default_tables_have_no_duplicate_keys() {
+        for defaults in [VANILLA_OPTIONS_DEFAULTS, OPTIFINE_OPTIONS_DEFAULTS] {
+            let mut keys: Vec<&str> = defaults.iter().map(|default| default.key).collect();
+            keys.sort_unstable();
+            keys.dedup();
+            assert_eq!(keys.len(), defaults.len());
+        }
+        assert_eq!(VANILLA_OPTIONS_DEFAULTS.len(), 108);
+        assert_eq!(OPTIFINE_OPTIONS_DEFAULTS.len(), 4);
     }
 }
