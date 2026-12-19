@@ -18,6 +18,7 @@ pub mod classfile;
 pub mod emit;
 pub mod emit_classfile;
 pub mod graph_cli;
+pub mod index;
 pub mod jardiff;
 pub mod mappings;
 pub mod remap;

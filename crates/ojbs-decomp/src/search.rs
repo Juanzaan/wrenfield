@@ -691,6 +691,11 @@ pub fn parse_cli(raw: &[String]) -> Result<CliOptions, SearchError> {
 
 /// Entry point for `ojbs-decomp search ...`.
 pub fn run_cli(raw: &[String]) -> Result<(), String> {
+    // `--index` switches to the persisted corpus index ([`crate::index`]); the
+    // jar/dir target is not accepted in that mode.
+    if raw.iter().any(|arg| arg == "--index") {
+        return crate::index::run_search_cli(raw);
+    }
     let options = parse_cli(raw).map_err(|error| error.to_string())?;
     let index = SearchIndex::load(&options.target).map_err(|error| error.to_string())?;
     let report = index
@@ -720,8 +725,10 @@ pub fn run_cli(raw: &[String]) -> Result<(), String> {
 
 // ---------------------------------------------------------------- bounded regex subset
 
+/// Bounded regex subset, shared with [`crate::index`] so index queries use the
+/// same matcher (and the same step budget) as class searches.
 #[derive(Debug, Clone)]
-struct Regex {
+pub(crate) struct Regex {
     prog: Vec<Inst>,
     anchored: bool,
 }
@@ -804,7 +811,7 @@ enum Ast {
 }
 
 impl Regex {
-    fn parse(text: &str) -> Result<Self, String> {
+    pub(crate) fn parse(text: &str) -> Result<Self, String> {
         if text.chars().count() > MAX_REGEX_CHARS {
             return Err(format!("pattern is longer than {MAX_REGEX_CHARS} chars"));
         }
@@ -823,7 +830,7 @@ impl Regex {
         Ok(Regex { prog, anchored })
     }
 
-    fn is_match(&self, text: &str) -> bool {
+    pub(crate) fn is_match(&self, text: &str) -> bool {
         let chars: Vec<char> = text.chars().collect();
         let mut budget = MAX_MATCH_STEPS;
         for start in 0..=chars.len() {
