@@ -71,17 +71,21 @@
 //!                               with one log line and never aborts the VM. A rule that fails
 //!                               while patching leaves that class's original bytes in place.
 //!   replay=<file.mcpr|file.rewind>[,limit=<records>][,snapshot=<seconds>]
-//!                               record intercepted plugin messages (both directions) plus
+//!                               record intercepted packets (both directions) plus
 //!                               tick markers into a ReplayMod `.mcpr` or Lunar Rewind
 //!                               `.rewind` file (see `replay_recording`). `replay=` arms the
 //!                               tick hook; the session starts on world join, stops on world
-//!                               leave and is flushed on VM death / unload. Payload hooks are
-//!                               required for packets to be captured (`limit=` caps records,
-//!                               `snapshot=` sets the keyframe cadence). Capture is limited to
-//!                               what the armed breakpoints expose: every plugin message in
-//!                               both directions plus tick markers. Full S2C/C2S capture would
-//!                               need the generic `ek.channelRead0` inbound path and outbound
-//!                               `ff` serialization with the id from `el.a(fg, ff)`.
+//!                               leave and is flushed on VM death / unload. The inbound
+//!                               whole-packet breakpoint (`ek.a(ChannelHandlerContext, ff)`,
+//!                               armed by `replay=`) records every S2C packet with its id
+//!                               (`el.a(fg, ff)`), connection state (`el.a(ff).a()`) and body
+//!                               re-serialized by `ff.b(em)`; the outbound breakpoint
+//!                               (`bcy.a(ff)`) records every C2S packet the same way. Plugin
+//!                               messages fall back to the channel hook only while the
+//!                               whole-packet path is not armed (`limit=` caps records,
+//!                               `snapshot=` sets the keyframe cadence). Outbound capture
+//!                               rides the send breakpoint, so a `hooks=` list without
+//!                               `send`/`payload-out` records inbound packets only.
 //!
 //! Route A appearance metadata (`cosmetics=on`; default off — no network, no files):
 //!   cosmetics=on|off            enable periodic Route A appearance refresh (default off). Every
@@ -1126,6 +1130,9 @@ pub struct OjbsAgent {
     render_scene: Arc<Mutex<RenderSceneState>>,
     /// Replay capture (`replay=`): hooks only enqueue; the writer thread owns the file.
     replay: Mutex<ReplayState>,
+    /// Method ids armed only for replay's inbound packet capture
+    /// (`ek.a(ChannelHandlerContext, ff)`); not part of `HookKind`.
+    replay_in_methods: Mutex<HashSet<usize>>,
 }
 
 impl Default for OjbsAgent {
@@ -1153,6 +1160,7 @@ impl Default for OjbsAgent {
             appearance_display: Arc::new(Mutex::new(AppearanceDisplayState::default())),
             render_scene: Arc::new(Mutex::new(RenderSceneState::default())),
             replay: Mutex::new(ReplayState::new()),
+            replay_in_methods: Mutex::new(HashSet::new()),
         }
     }
 }
@@ -1385,6 +1393,10 @@ impl OjbsAgent {
                 .get_local_object(thread, 0, 0)
                 .ok()
                 .filter(|h| !h.is_null());
+            // Replay: the whole-packet hook records this packet when it is armed; the
+            // channel fallback below only runs when it did not.
+            let recorded =
+                self.replay_in_armed() && self.replay_packet(jni, Direction::Inbound, packet);
             jni.delete_local_ref(cls);
             jni.delete_local_ref(packet);
             let count = self
@@ -1399,12 +1411,15 @@ impl OjbsAgent {
                 .map(|b| b.to_string())
                 .unwrap_or_else(|| "?".into());
             eprintln!("[ojbs-agent] payload-in #{count} channel={channel} bytes={len_text}");
-            // Replay: every inbound plugin message, with the bytes already read above.
-            self.replay_payload(
-                Direction::Inbound,
-                &channel,
-                bytes.as_deref().or(replay_bytes.as_deref()),
-            );
+            // Replay: every inbound plugin message, with the bytes already read above,
+            // unless the whole-packet hook already recorded it.
+            if !recorded {
+                self.replay_payload(
+                    Direction::Inbound,
+                    &channel,
+                    bytes.as_deref().or(replay_bytes.as_deref()),
+                );
+            }
             if is_apollo {
                 match bytes {
                     Some(bytes) => match apollo::decode_any_ext(&bytes) {
@@ -1683,7 +1698,11 @@ impl OjbsAgent {
                 return;
             }
             let cls = jni.get_object_class(packet);
-            if !self.payload_out_class(jvmti, cls) {
+            let is_im = self.payload_out_class(jvmti, cls);
+            // Replay: every outbound packet, not only plugin messages. The plugin-message
+            // record below is skipped when this one took the packet.
+            let recorded = self.replay_packet(jni, Direction::Outbound, packet);
+            if !is_im {
                 jni.delete_local_ref(cls);
                 jni.delete_local_ref(packet);
                 return;
@@ -1718,9 +1737,11 @@ impl OjbsAgent {
                 "[ojbs-agent] payload-out #{count} channel={channel} bytes={}",
                 bytes.map(|b| b.to_string()).unwrap_or_else(|| "?".into())
             );
-            // Replay: every outbound plugin message, and the session opens on MC|Brand
+            // Replay: the outbound plugin message, and the session opens on MC|Brand
             // (the client's once-per-join marker, independent of the Apollo register).
-            self.replay_payload(Direction::Outbound, &channel, replay_bytes.as_deref());
+            if !recorded {
+                self.replay_payload(Direction::Outbound, &channel, replay_bytes.as_deref());
+            }
             if channel == "MC|Brand" && self.config().replay.is_some() {
                 let join = read_join_info(jni, net_handler.unwrap_or(std::ptr::null_mut()));
                 self.replay_join(join);
@@ -2019,6 +2040,97 @@ impl OjbsAgent {
         }
         state.closed = true;
         state.recorder = None;
+    }
+
+    /// Whether the inbound whole-packet breakpoint is armed. When it is, the
+    /// plugin-message path skips its own record so one packet is never recorded twice.
+    fn replay_in_armed(&self) -> bool {
+        self.replay_in_methods
+            .lock()
+            .map(|methods| !methods.is_empty())
+            .unwrap_or(false)
+    }
+
+    /// Arm the inbound whole-packet breakpoint (`ek.a(ChannelHandlerContext, ff)` head).
+    ///
+    /// This is replay's own producer, so it is tracked in `replay_in_methods` instead of
+    /// `HookState`/`HookKind`. A failure logs one line and leaves replay on the
+    /// plugin-message path; it never aborts the VM.
+    fn arm_replay_in(&self, jvmti: &JvmtiRef<'_>, jni: &JniEnvRef<'_>, class: jni::jclass) {
+        let mid = unsafe { jni.get_method_id_cstr(class, PACKET_IN_METHOD, PACKET_IN_SIGNATURE) };
+        let Some(mid) = mid else {
+            clear_exc(jni);
+            eprintln!(
+                "[ojbs-agent] replay: inbound hook not armed: ek.{}{} not found",
+                PACKET_IN_METHOD.to_string_lossy(),
+                PACKET_IN_SIGNATURE.to_string_lossy()
+            );
+            return;
+        };
+        let start = match unsafe { jvmti.get_method_location(mid) } {
+            Ok((start, _end)) => start,
+            Err(e) => {
+                eprintln!("[ojbs-agent] replay: inbound hook location failed: {e:?}");
+                return;
+            }
+        };
+        if let Err(e) = unsafe { jvmti.set_breakpoint(mid, start) } {
+            eprintln!("[ojbs-agent] replay: inbound hook set_breakpoint failed: {e:?}");
+            return;
+        }
+        if let Ok(mut methods) = self.replay_in_methods.lock() {
+            methods.insert(mid as usize);
+        }
+        eprintln!(
+            "[ojbs-agent] replay: inbound packet hook armed at ek.{}{}#{start}",
+            PACKET_IN_METHOD.to_string_lossy(),
+            PACKET_IN_SIGNATURE.to_string_lossy()
+        );
+    }
+
+    /// Inbound packet breakpoint: `ek.a(ChannelHandlerContext, ff)` head. Local slot 2 is
+    /// the `ff` packet; it is recorded (id + serialized body + state) and released.
+    /// Every failure is silent and leaves the game untouched.
+    fn on_packet_in(&self, jvmti: &JvmtiRef<'_>, jni: &JniEnvRef<'_>, thread: jni::jthread) {
+        if self.config().replay.is_none() {
+            return;
+        }
+        unsafe {
+            let Ok(packet) = jvmti.get_local_object(thread, 0, PACKET_IN_SLOT) else {
+                return;
+            };
+            if packet.is_null() {
+                return;
+            }
+            self.replay_packet(jni, Direction::Inbound, packet);
+            jni.delete_local_ref(packet);
+        }
+    }
+
+    /// Record one whole packet into the replay ring: id from `el.a(fg, ff)`, connection
+    /// state from `el.a(ff).a()`, body from `ff.b(em)` into a fresh bounded buffer.
+    ///
+    /// Returns whether the recorder accepted the record. Runs on the game thread and only
+    /// enqueues; any unreadable part drops the packet instead of throwing.
+    fn replay_packet(&self, jni: &JniEnvRef<'_>, direction: Direction, packet: jni::jobject) -> bool {
+        if !self.replay_recording() {
+            return false;
+        }
+        let Some(packet_id) = (unsafe { packet_id(jni, direction, packet) }) else {
+            return false;
+        };
+        let state = unsafe { packet_connection_state_id(jni, packet) }
+            .and_then(replay_recording::PacketState::from_connection_state_id)
+            .unwrap_or(replay_recording::PacketState::Play);
+        let body = unsafe { serialize_packet(jni, packet, replay_recording::MAX_RECORD_BYTES) };
+        let Some(body) = body else {
+            return false;
+        };
+        let mut recorded = false;
+        self.with_replay(|recorder| {
+            recorded = recorder.on_packet_state(direction, state, packet_id, &body);
+        });
+        recorded
     }
 
     /// Per-frame render helper at breakpoint on `ave.h()V` (`updateDisplay`, after world +
@@ -3463,9 +3575,30 @@ unsafe fn read_buffer_bytes(
         if buf.is_null() {
             return None;
         }
-        let mut refs: Vec<jni::jobject> = vec![buf];
+        let result = read_buffer_object_bytes(jni, buf, max_bytes);
+        jni.delete_local_ref(buf);
+        result
+    }
+}
+
+/// [`read_buffer_bytes`] for a Netty `ByteBuf` / `em` (PacketBuffer) already in hand:
+/// non-consuming `getBytes(readerIndex(), byte[])`, bounded by `max_bytes` before any
+/// allocation. The caller keeps ownership of `buf`; every reference created here is released.
+unsafe fn read_buffer_object_bytes(
+    jni: &JniEnvRef<'_>,
+    buf: jni::jobject,
+    max_bytes: usize,
+) -> Option<Vec<u8>> {
+    unsafe {
+        if buf.is_null() {
+            return None;
+        }
+        let mut refs: Vec<jni::jobject> = Vec::new();
         let result = (|| -> Option<Vec<u8>> {
             let buf_cls = jni.get_object_class(buf);
+            if buf_cls.is_null() {
+                return None;
+            }
             refs.push(buf_cls);
             let len_mid = jni.get_method_id_cstr(buf_cls, c"readableBytes", c"()I")?;
             let len = jni.call_int_method(buf, len_mid, &[]);
@@ -3662,6 +3795,205 @@ unsafe fn read_buffer_len(
         }
         jni.delete_local_ref(buf);
         Some(len)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Whole-packet capture (replay)
+// ---------------------------------------------------------------------------
+//
+// 1.8.9 names, verified with `javap` against the vanilla jar:
+// - `ek` = NetworkManager (`SimpleChannelInboundHandler<ff>`); its
+//   `a(ChannelHandlerContext, ff)` is the inbound `channelRead0` body. At the
+//   breakpoint the locals are 0 = `this`, 1 = ctx, 2 = the packet.
+// - `ff` = Packet: `a(em)` reads, `b(em)` writes the body, `a(ep)` handles.
+// - `em` = PacketBuffer (`extends io.netty.buffer.ByteBuf`), `em(ByteBuf)` ctor.
+// - `fg` = EnumPacketDirection: `a` = SERVERBOUND, `b` = CLIENTBOUND.
+// - `el` = EnumConnectionState: `a(fg, ff)` is the packet id (`Integer`, null
+//   when unregistered), `a(ff)` the packet's state, `a()` its state id.
+
+/// Inbound packet breakpoint target: `NetworkManager.channelRead0` body.
+const PACKET_IN_METHOD: &CStr = c"a";
+const PACKET_IN_SIGNATURE: &CStr = c"(Lio/netty/channel/ChannelHandlerContext;Lff;)V";
+/// Local slot of the `ff` packet in `ek.a(ChannelHandlerContext, ff)` (0 = this).
+const PACKET_IN_SLOT: jni::jint = 2;
+/// Initial size of the scratch `PacketBuffer` a packet body is re-serialized into.
+const PACKET_SCRATCH_BYTES: i32 = 1024;
+
+/// Static field of `fg` holding the enum constant for a packet direction.
+///
+/// `fg` = EnumPacketDirection, declared `SERVERBOUND` (`a`) then `CLIENTBOUND`
+/// (`b`); the pipeline builds its decoder with `fg.b` and its encoder with
+/// `fg.a` (verified in `ek$5`/`ek$6`).
+fn packet_direction_field(direction: Direction) -> &'static CStr {
+    match direction {
+        Direction::Inbound => c"b",
+        Direction::Outbound => c"a",
+    }
+}
+
+/// The `fg` enum constant for `direction` (`fg.a` / `fg.b`).
+unsafe fn packet_direction_constant(
+    jni: &JniEnvRef<'_>,
+    direction: Direction,
+) -> Option<jni::jobject> {
+    unsafe {
+        let Some(fg_cls) = jni.find_class_cstr(c"fg") else {
+            clear_exc(jni);
+            return None;
+        };
+        let value = (|| -> Option<jni::jobject> {
+            let fid =
+                jni.get_static_field_id_cstr(fg_cls, packet_direction_field(direction), c"Lfg;")?;
+            let value = jni.get_static_object_field(fg_cls, fid);
+            if value.is_null() {
+                None
+            } else {
+                Some(value)
+            }
+        })();
+        jni.delete_local_ref(fg_cls);
+        if value.is_none() {
+            clear_exc(jni);
+        }
+        value
+    }
+}
+
+/// The wire id of `packet` in `direction`: `el.a(fg, ff)` (null = unregistered).
+unsafe fn packet_id(
+    jni: &JniEnvRef<'_>,
+    direction: Direction,
+    packet: jni::jobject,
+) -> Option<i32> {
+    unsafe {
+        let mut refs: Vec<jni::jobject> = Vec::new();
+        let result = (|| -> Option<i32> {
+            let el_cls = jni.find_class_cstr(c"el")?;
+            refs.push(el_cls);
+            let id_mid =
+                jni.get_static_method_id_cstr(el_cls, c"a", c"(Lfg;Lff;)Ljava/lang/Integer;")?;
+            let fg = packet_direction_constant(jni, direction)?;
+            refs.push(fg);
+            let boxed = jni.call_static_object_method(
+                el_cls,
+                id_mid,
+                &[jni::jvalue { l: fg }, jni::jvalue { l: packet }],
+            );
+            if jni.exception_check() || boxed.is_null() {
+                return None;
+            }
+            refs.push(boxed);
+            let cls = jni.get_object_class(boxed);
+            refs.push(cls);
+            let int_value = jni.get_method_id_cstr(cls, c"intValue", c"()I")?;
+            let id = jni.call_int_method(boxed, int_value, &[]);
+            if jni.exception_check() {
+                return None;
+            }
+            Some(id)
+        })();
+        for r in refs.into_iter().rev() {
+            jni.delete_local_ref(r);
+        }
+        if result.is_none() {
+            clear_exc(jni);
+        }
+        result
+    }
+}
+
+/// The connection state `packet` belongs to: `el.a(ff).a()` (mapped by
+/// `replay_recording::PacketState::from_connection_state_id`).
+unsafe fn packet_connection_state_id(jni: &JniEnvRef<'_>, packet: jni::jobject) -> Option<i32> {
+    unsafe {
+        let mut refs: Vec<jni::jobject> = Vec::new();
+        let result = (|| -> Option<i32> {
+            let el_cls = jni.find_class_cstr(c"el")?;
+            refs.push(el_cls);
+            let state_mid = jni.get_static_method_id_cstr(el_cls, c"a", c"(Lff;)Lel;")?;
+            let state =
+                jni.call_static_object_method(el_cls, state_mid, &[jni::jvalue { l: packet }]);
+            if jni.exception_check() || state.is_null() {
+                return None;
+            }
+            refs.push(state);
+            let scls = jni.get_object_class(state);
+            refs.push(scls);
+            let id_mid = jni.get_method_id_cstr(scls, c"a", c"()I")?;
+            let id = jni.call_int_method(state, id_mid, &[]);
+            if jni.exception_check() {
+                return None;
+            }
+            Some(id)
+        })();
+        for r in refs.into_iter().rev() {
+            jni.delete_local_ref(r);
+        }
+        if result.is_none() {
+            clear_exc(jni);
+        }
+        result
+    }
+}
+
+/// Re-serialize `packet`'s body with `ff.b(em)` into a fresh `PacketBuffer` and copy it out,
+/// bounded by `max_bytes`.
+///
+/// The real packet is never touched: `b(em)` only writes into the scratch buffer, which is a
+/// new `Unpooled.buffer` wrapped in `em(ByteBuf)`. A write failure (any `IOException`) is
+/// cleared and yields `None`; every local reference is released on all paths.
+unsafe fn serialize_packet(
+    jni: &JniEnvRef<'_>,
+    packet: jni::jobject,
+    max_bytes: usize,
+) -> Option<Vec<u8>> {
+    unsafe {
+        let mut refs: Vec<jni::jobject> = Vec::new();
+        let result = (|| -> Option<Vec<u8>> {
+            let unpooled = jni.find_class_cstr(c"io/netty/buffer/Unpooled")?;
+            refs.push(unpooled);
+            let buffer_mid = jni.get_static_method_id_cstr(
+                unpooled,
+                c"buffer",
+                c"(I)Lio/netty/buffer/ByteBuf;",
+            )?;
+            let byte_buf = jni.call_static_object_method(
+                unpooled,
+                buffer_mid,
+                &[jni::jvalue {
+                    i: PACKET_SCRATCH_BYTES,
+                }],
+            );
+            if jni.exception_check() || byte_buf.is_null() {
+                return None;
+            }
+            refs.push(byte_buf);
+            let em_cls = jni.find_class_cstr(c"em")?;
+            refs.push(em_cls);
+            let em_ctor =
+                jni.get_method_id_cstr(em_cls, c"<init>", c"(Lio/netty/buffer/ByteBuf;)V")?;
+            let em = jni.new_object(em_cls, em_ctor, &[jni::jvalue { l: byte_buf }])?;
+            if jni.exception_check() {
+                return None;
+            }
+            refs.push(em);
+            let packet_cls = jni.get_object_class(packet);
+            refs.push(packet_cls);
+            let write_mid = jni.get_method_id_cstr(packet_cls, c"b", c"(Lem;)V")?;
+            jni.call_void_method(packet, write_mid, &[jni::jvalue { l: em }]);
+            if jni.exception_check() {
+                return None;
+            }
+            read_buffer_object_bytes(jni, em, max_bytes)
+        })();
+        for r in refs.into_iter().rev() {
+            jni.delete_local_ref(r);
+        }
+        if result.is_none() {
+            clear_exc(jni);
+        }
+        result
     }
 }
 
@@ -3868,6 +4200,13 @@ impl Agent for OjbsAgent {
                     self.arm(jvmti, jni, class, c"h", c"()V", HookKind::Frame);
                 }
             }
+            // NetworkManager: the inbound packet stream. Only armed for replay, which is
+            // the only consumer of whole packets.
+            "ek" => {
+                if config.replay.is_some() {
+                    self.arm_replay_in(jvmti, jni, class);
+                }
+            }
             // RenderManager per-entity dispatcher: one breakpoint per rendered entity with
             // the interpolated camera-relative position already computed. `biv.a` (generic
             // Render.doRender) and `bln.a` (RenderPlayer.doRender) are called from inside
@@ -3890,26 +4229,33 @@ impl Agent for OjbsAgent {
 
     fn breakpoint(&self, context: CallbackContext<'_>, event: LocationEvent) {
         let method = event.method() as usize;
-        let Some(kind) = self
+        let kind = self
             .hooks
             .lock()
             .ok()
-            .and_then(|state| state.lookup(method))
-        else {
+            .and_then(|state| state.lookup(method));
+        let replay_in = kind.is_none()
+            && self
+                .replay_in_methods
+                .lock()
+                .map(|methods| methods.contains(&method))
+                .unwrap_or(false);
+        if kind.is_none() && !replay_in {
             return;
-        };
+        }
         let Some(jni) = context.jni() else {
             return;
         };
         let jvmti = context.jvmti();
         let thread = event.thread();
         match kind {
-            HookKind::Chat => self.on_chat(jvmti, jni, thread),
-            HookKind::PayloadIn => self.on_payload_in(jvmti, jni, thread),
-            HookKind::PayloadOut => self.on_payload_out(jvmti, jni, thread),
-            HookKind::Tick => self.on_tick(jvmti, jni, thread),
-            HookKind::Frame => self.on_frame(jvmti, jni, thread),
-            HookKind::EntityRender => self.on_entity_render(jvmti, jni, thread),
+            Some(HookKind::Chat) => self.on_chat(jvmti, jni, thread),
+            Some(HookKind::PayloadIn) => self.on_payload_in(jvmti, jni, thread),
+            Some(HookKind::PayloadOut) => self.on_payload_out(jvmti, jni, thread),
+            Some(HookKind::Tick) => self.on_tick(jvmti, jni, thread),
+            Some(HookKind::Frame) => self.on_frame(jvmti, jni, thread),
+            Some(HookKind::EntityRender) => self.on_entity_render(jvmti, jni, thread),
+            None => self.on_packet_in(jvmti, jni, thread),
         }
     }
 
@@ -4206,6 +4552,28 @@ mod tests {
             replay_action(false, world_presence(false, false)),
             ReplayAction::None
         );
+    }
+
+    // -- whole-packet replay capture -----------------------------------------
+    //
+    // Headless limits: the JNI half (`packet_id`, `packet_connection_state_id`,
+    // `serialize_packet`, `on_packet_in`) needs a live 1.8.9 JVM with the agent attached,
+    // so it has no unit test here; the recorder half it feeds is covered by
+    // `replay_recording`'s mock clock/sink tests. The pure constants are pinned below.
+
+    #[test]
+    fn packet_capture_target_and_direction_fields_are_pinned() {
+        // `ek.a(ChannelHandlerContext, ff)` is an instance method: this = 0, ctx = 1,
+        // packet = 2.
+        assert_eq!(PACKET_IN_METHOD.to_bytes(), b"a");
+        assert_eq!(
+            PACKET_IN_SIGNATURE.to_bytes(),
+            b"(Lio/netty/channel/ChannelHandlerContext;Lff;)V"
+        );
+        assert_eq!(PACKET_IN_SLOT, 2);
+        // fg = EnumPacketDirection: a = SERVERBOUND (encoder), b = CLIENTBOUND (decoder).
+        assert_eq!(packet_direction_field(Direction::Inbound).to_bytes(), b"b");
+        assert_eq!(packet_direction_field(Direction::Outbound).to_bytes(), b"a");
     }
 
     #[test]

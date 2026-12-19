@@ -36,9 +36,11 @@
 //!
 //! - `.rewind`: every packet is a group-0 `RawNetwork` event
 //!   ([`RAW_NETWORK`]) built with [`ojbs_replay::loader::encode_raw_network`]
-//!   (`varint mc_id, byte[] data, direction, state`).
+//!   (`varint mc_id, byte[] data, direction, state`). The state is the
+//!   connection state the packet was captured in ([`PacketState`]).
 //! - `.mcpr`: the record is the Minecraft packet id and body verbatim, which
-//!   is what ReplayMod's `recording.tmcpr` stores.
+//!   is what ReplayMod's `recording.tmcpr` stores. That container carries no
+//!   state or direction per record, so both are dropped there.
 //!
 //! # Bounds
 //!
@@ -54,9 +56,14 @@
 //!
 //! The JNI callbacks in `lib.rs` are the only producers:
 //!
+//! - `on_packet_in` (inbound, breakpoint on `ek.a(ChannelHandlerContext, ff)`)
+//!   and the outbound branch of `on_payload_out` (breakpoint on
+//!   `bcy.a(Lff;)V`): [`ReplayRecorder::on_packet_state`] with the packet id
+//!   from `el.a(fg, ff)`, the connection state from `el.a(ff).a()` and the
+//!   body from `ff.b(em)` serialized into a fresh `PacketBuffer`,
 //! - `on_payload_in` / `on_payload_out`: [`ReplayRecorder::on_custom_payload`]
-//!   with the `gg` / `im` channel and byte buffer,
-//! - a full-packet stream hook: [`ReplayRecorder::on_packet`],
+//!   with the `gg` / `im` channel and byte buffer, used only while the
+//!   full-packet hook for that direction is not armed,
 //! - `on_tick`: [`ReplayRecorder::on_tick`],
 //! - world join / leave: [`ReplayRecorder::on_world_join`] /
 //!   [`ReplayRecorder::stop`] with [`StopReason::WorldLeave`],
@@ -299,6 +306,49 @@ impl Direction {
         match self {
             Self::Inbound => DIRECTION_CLIENTBOUND,
             Self::Outbound => DIRECTION_SERVERBOUND,
+        }
+    }
+}
+
+/// Connection state a captured packet belongs to.
+///
+/// The JVM reports it as `el.a(ff).a()` (`EnumConnectionState`), whose ids are
+/// `-1` handshake, `0` play, `1` status, `2` login; [`Self::replay_state`] maps
+/// those onto MCProtocolLib's `NetworkState` ordinals, which is what a
+/// `RawNetwork` event carries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PacketState {
+    Handshake,
+    Status,
+    Login,
+    Play,
+}
+
+/// MCProtocolLib `NetworkState` ordinals: `HANDSHAKING, STATUS, LOGIN, PLAY`.
+pub const STATE_HANDSHAKE: i32 = 0;
+pub const STATE_STATUS: i32 = 1;
+pub const STATE_LOGIN: i32 = 2;
+
+impl PacketState {
+    /// Map `EnumConnectionState.stateId` (see the type doc) to a packet state.
+    /// An id outside the four known ones has no state and is refused.
+    pub fn from_connection_state_id(id: i32) -> Option<Self> {
+        match id {
+            -1 => Some(Self::Handshake),
+            0 => Some(Self::Play),
+            1 => Some(Self::Status),
+            2 => Some(Self::Login),
+            _ => None,
+        }
+    }
+
+    /// `RawNetwork`'s state ordinal.
+    pub fn replay_state(self) -> i32 {
+        match self {
+            Self::Handshake => STATE_HANDSHAKE,
+            Self::Status => STATE_STATUS,
+            Self::Login => STATE_LOGIN,
+            Self::Play => STATE_PLAY,
         }
     }
 }
@@ -620,8 +670,21 @@ impl<C: Clock, S: RecordSink> ReplayRecorder<C, S> {
         true
     }
 
-    /// One raw Minecraft packet (id plus body) from the packet hook.
+    /// One raw Minecraft packet (id plus body) from the packet hook. State is
+    /// `Play`; use [`Self::on_packet_state`] when the packet was captured in
+    /// another connection state (login, status, handshake).
     pub fn on_packet(&mut self, direction: Direction, packet_id: i32, data: &[u8]) -> bool {
+        self.on_packet_state(direction, PacketState::Play, packet_id, data)
+    }
+
+    /// One raw Minecraft packet with the connection state it was captured in.
+    pub fn on_packet_state(
+        &mut self,
+        direction: Direction,
+        state: PacketState,
+        packet_id: i32,
+        data: &[u8],
+    ) -> bool {
         if self.state != RecorderState::Recording {
             return false;
         }
@@ -633,7 +696,7 @@ impl<C: Clock, S: RecordSink> ReplayRecorder<C, S> {
         if !self.reserve(time, data.len()) {
             return false;
         }
-        let record = self.record_for(time, direction, packet_id, data);
+        let record = self.record_for(time, direction, state, packet_id, data);
         if record.body.len() > MAX_RECORD_BYTES {
             self.mark_drop(time, data.len());
             return false;
@@ -753,7 +816,8 @@ impl<C: Clock, S: RecordSink> ReplayRecorder<C, S> {
 
     fn after_record(&mut self) -> bool {
         if self.summary.records >= self.spec.limit {
-            self.stop(StopReason::Limit);
+            // Detached: the game thread must never wait for the final file write.
+            self.stop_detached(StopReason::Limit);
             return true;
         }
         if self.ring.len() >= self.flush_threshold() {
@@ -802,6 +866,7 @@ impl<C: Clock, S: RecordSink> ReplayRecorder<C, S> {
         &self,
         time: i64,
         direction: Direction,
+        state: PacketState,
         packet_id: i32,
         data: &[u8],
     ) -> StreamRecord {
@@ -811,7 +876,7 @@ impl<C: Clock, S: RecordSink> ReplayRecorder<C, S> {
                     packet_id,
                     data: data.to_vec(),
                     direction: direction.replay_ordinal(),
-                    state: STATE_PLAY,
+                    state: state.replay_state(),
                 };
                 StreamRecord::new(time, RAW_NETWORK, loader::encode_raw_network(&raw))
             }
@@ -1601,6 +1666,78 @@ mod tests {
         assert_eq!(record.body[0], 1, "channel length");
         assert_eq!(&record.body[1..2], b"X");
         assert_eq!(&record.body[2..], &[7]);
+    }
+
+    // -- full-packet capture (id + serialized body + state) ------------------
+
+    #[test]
+    fn packet_state_ids_follow_the_jvm_and_mcprotocollib() {
+        // RawNetwork carries MCProtocolLib NetworkState ordinals.
+        assert_eq!(PacketState::Handshake.replay_state(), STATE_HANDSHAKE);
+        assert_eq!(PacketState::Status.replay_state(), STATE_STATUS);
+        assert_eq!(PacketState::Login.replay_state(), STATE_LOGIN);
+        assert_eq!(PacketState::Play.replay_state(), STATE_PLAY);
+
+        // EnumConnectionState stateId: -1 handshake, 0 play, 1 status, 2 login.
+        assert_eq!(
+            PacketState::from_connection_state_id(-1),
+            Some(PacketState::Handshake)
+        );
+        assert_eq!(
+            PacketState::from_connection_state_id(0),
+            Some(PacketState::Play)
+        );
+        assert_eq!(
+            PacketState::from_connection_state_id(1),
+            Some(PacketState::Status)
+        );
+        assert_eq!(
+            PacketState::from_connection_state_id(2),
+            Some(PacketState::Login)
+        );
+        assert_eq!(
+            PacketState::from_connection_state_id(3),
+            None,
+            "no fifth connection state exists"
+        );
+    }
+
+    #[test]
+    fn records_keep_the_captured_direction_and_state() {
+        let mut rec = recorder("C:/replays/run.rewind");
+        rec.on_world_join(join());
+        assert!(rec.on_packet_state(Direction::Inbound, PacketState::Login, 0x02, &[0xAA]));
+        assert!(rec.on_packet_state(Direction::Outbound, PacketState::Play, 0x17, &[0xBB]));
+        // on_packet is the play-state shorthand used by the plugin-message path.
+        assert!(rec.on_packet(Direction::Inbound, S3F_CUSTOM_PAYLOAD, &[0xCC]));
+        rec.stop(StopReason::WorldLeave);
+
+        let decoded: Vec<_> = rec
+            .sink()
+            .pushed
+            .iter()
+            .map(|record| loader::decode_raw_network(&record.body).unwrap())
+            .collect();
+        assert_eq!(decoded.len(), 3);
+        assert_eq!(decoded[0].packet_id, 0x02);
+        assert_eq!(decoded[0].direction, DIRECTION_CLIENTBOUND);
+        assert_eq!(decoded[0].state, STATE_LOGIN);
+        assert_eq!(decoded[0].data, vec![0xAA]);
+        assert_eq!(decoded[1].packet_id, C17_CUSTOM_PAYLOAD);
+        assert_eq!(decoded[1].direction, DIRECTION_SERVERBOUND);
+        assert_eq!(decoded[1].state, STATE_PLAY);
+        assert_eq!(decoded[2].state, STATE_PLAY);
+    }
+
+    #[test]
+    fn mcpr_keeps_id_and_body_but_has_no_state_field() {
+        let mut rec = recorder("C:/replays/run.mcpr");
+        rec.on_world_join(join());
+        assert!(rec.on_packet_state(Direction::Outbound, PacketState::Login, 0x01, &[9, 9]));
+        rec.stop(StopReason::WorldLeave);
+        let record = &rec.sink().pushed[0];
+        assert_eq!(record.packet_id, 0x01);
+        assert_eq!(record.body, vec![9, 9]);
     }
 
     // -- writer sink end to end (synthetic records) --------------------------
