@@ -14,12 +14,14 @@ import ojbs.ingame.Boot;
  * lives in this one source file as top-level-class methods.
  *
  * Layout follows Lunar's mod menu (research/52 section 3): a centred 492x303 panel (falling
- * back to the full screen below 320x180), a 32 px header with a centred tab strip (16 px
- * tabs, font+16 wide, 8 px gaps) and a 16x16 close at (w-24, 8), a 105 px profile rail on the
- * left of the Lunar root pages (list panel at y+42, footer panel, 8 profiles), and the
- * content region at (x+110, y+42, w-115, h-48). The mods page is a 3-column 115x112 card grid
- * (115x22 compact) with category chips, sort/layout icons and a search field, opening into a
- * detail pane with a 25 px header, 2-column half options and a 15 px indent. Settings is
+ * back to the full screen below 320x180), a 32 px header with the moon glyph, the LUNAR
+ * CLIENT wordmark and Lunar's root tab strip (outlined 11 px boxes for MODS / SETTINGS /
+ * WAYPOINTS, every other page under the overflow box) plus a 16x16 close at (w-24, 8), a
+ * 105 px profile rail on the left of the Lunar root pages (full-width neutral rows, three
+ * stacked footer buttons), and the content region at (x+110, y+42, w-115, h-48). The mods
+ * page is a 3-column 115x120 card grid (115x22 compact) with one row of five colour-coded
+ * chips, layout/sort icons and a right-aligned search field, opening into a detail pane
+ * with a 25 px header, 2-column half options and a 15 px indent. Settings is
  * Lunar's three-chip shell (GENERAL / PERFORMANCE / CONTROLS, research/87): a nested card with
  * a 32 px header, 16 px tabs at y+8 with 8 px gaps, a close at (w-24, 8), two-column option
  * rows fed from the pushed option table (general.json / performance.json / controls.json
@@ -41,9 +43,12 @@ import ojbs.ingame.Boot;
  * edit-ring import/export. Every widget is plain avp quads: no textures, no GL state, no new
  * classes.
  *
- * Visual language mirrors Lunar Client's mod menu (rounded glass panel, header tab strip with
- * an active underline, ~105 px sidebar, badge/toggle/option rows) built only from avp quads and
- * avn text; the palette is sampled from Lunar's GUI textures and documented in the colour block.
+ * Visual language mirrors Lunar Client's mod menu (rounded glass panel, header strip of
+ * outlined tab boxes, ~105 px sidebar, glyph/status card rows with an always-visible OPTIONS
+ * strip) built only from avp quads and avn text; the palette is sampled from Lunar's GUI
+ * textures and documented in the colour block. Text stays on the Minecraft pixel font:
+ * Lunar's geometric sans is a TTF and this helper has no runtime font loader (no new
+ * classes allowed by the Boot contract), so tracking + uppercase carry the weight instead.
  *
  * Menu model: the helper cannot read the Rust registry, so {@link OjbsHelper} carries the
  * pushed mod table, per-mod option specs and the pending edit ring that Rust drains. This
@@ -168,6 +173,16 @@ public class OjbsScreen extends axu {
     private static final int CARD_OVERLAY = 0x20E2E2E2;
     private static final int CARD_HOVER = 0x28FFFFFF;
     private static final int CARD_SELECTED = 0x3E4F94FC;
+    // 125 P1/P2 pass: Lunar's chip fills (ALL = accent, NEW = green, categories = steel blue),
+    // the card status bar green/crimson, and the card's 1 px light border over glass.
+    private static final int CHIP_ALL = 0xFF4F94FC;
+    private static final int CHIP_NEW = 0xFF476A22;
+    private static final int[] CHIP_CATEGORY = {0xFF445A7D, 0xFF4F678D, 0xFF4B648B};
+    private static final int STATUS_ENABLED = 0xFF30A86A;
+    private static final int STATUS_DISABLED = 0xFFB53455;
+    private static final int CARD_BORDER = 0x38FFFFFF;
+    private static final int CARD_OPTIONS_FILL = 0x24FFFFFF;
+    private static final int RAIL_BUTTON_ACCENT = 0xFF5788D2;
 
     private static final int[] BADGE_COLORS = {
         0xFF5788D2, 0xFF779DD9, 0xFF3DDC84, 0xFFA83A46,
@@ -184,7 +199,8 @@ public class OjbsScreen extends axu {
     private static final int OPTION_ROW_H = 14;
     private static final int CHIP_H = 14;
     private static final int SEARCH_H = 14;
-    private static final int TAB_H = 16;
+    /** Lunar's tab boxes are 22 px tall = 11 GUI units (research/125 section 2). */
+    private static final int TAB_H = 11;
     private static final int TOGGLE_W = 12;
     private static final int TOGGLE_H = 6;
     private static final int KNOB = 4;
@@ -225,14 +241,14 @@ public class OjbsScreen extends axu {
     private static final int PROFILE_PITCH = 16;
     private static final int PROFILE_ROW_H = 14;
     private static final int PROFILE_MAX = 8;
-    private static final int PROFILE_BTN_W = 94;
     private static final int PROFILE_BTN_H = 12;
     /** Pencil icon sits at x+95 with a hit box out to x+104 (both click and hover). */
     private static final int PROFILE_PENCIL_X = 95;
     /** Mods tab cards (research/52 section 3.3): 115x112, 115x22 compact, 8 px gaps. */
     private static final int CARD_COLS = 3;
     private static final int CARD_W = 115;
-    private static final int CARD_H = 112;
+    /** Lunar's card is 240 px = 120 GUI units tall (research/125 section 5). */
+    private static final int CARD_H = 120;
     private static final int CARD_H_COMPACT = 22;
     private static final int CARD_GAP = 8;
     /** Detail pane (research/52 section 3.4): 25 px header, 15 px indent, 2-column halves. */
@@ -569,6 +585,8 @@ public class OjbsScreen extends axu {
     private static final int FILTER_OFF = 2;
     /** One chip per category in the pushed table plus "All"; the HUD rail uses the first 4. */
     private static final int CHIP_COUNT = 8;
+    /** Lunar's mods chip row: ALL, NEW and three category chips, one row (125 section 4). */
+    private static final int MOD_CHIP_COUNT = 5;
     /**
      * Settings page chips (research/87 section 2.3): Lunar's global settings rail is three
      * containers - GENERAL / PERFORMANCE / CONTROLS - not the 26-value SettingsPage enum,
@@ -830,6 +848,17 @@ public class OjbsScreen extends axu {
     private final int[] tabX = new int[TABS.length];
     private final int[] tabW = new int[TABS.length];
     private int tabStartX;
+    /** Tabs in the strip are Lunar's root three; the rest live under the overflow box. */
+    private boolean tabTracked = true;
+    private int tabOverflowX;
+    private int tabOverflowW;
+    private boolean overflowOpen;
+    private int overflowHoverTab = -1;
+    private int overflowPanelW;
+    private int overflowPanelY;
+    private int overflowPanelH;
+    private final int[] overflowRowY = new int[TABS.length];
+    private static final int TAB_OVERFLOW_ROW = 12;
     private int closeX;
     private int closeY;
     private int closeW;
@@ -1722,12 +1751,8 @@ public class OjbsScreen extends axu {
     private int profileBtnX;
     private int profileBtnSaveY;
     private int profileBtnShareY;
-    private int profileBtnImportY;
-    private boolean profileSharing;
-    private int hudEditBtnX;
     private int hudEditBtnY;
     private int hudEditBtnW;
-    private int hudEditBtnH;
     private String toastText = "";
     private int toastUntil;
 
@@ -1741,6 +1766,8 @@ public class OjbsScreen extends axu {
     private int cardVisibleRows;
     private int cardRowCount;
     private int cardCols = CARD_COLS;
+    /** Live card width: 115 at the reference panel, shrunk to keep 3 columns on small ones. */
+    private int cardW = CARD_W;
     private final int[] cardX = new int[OjbsHelper.MAX_MODS];
     private final int[] cardY = new int[OjbsHelper.MAX_MODS];
     private final boolean[] modFavourite = new boolean[OjbsHelper.MAX_MODS];
@@ -1757,6 +1784,10 @@ public class OjbsScreen extends axu {
     private int layoutBtnH;
     private int categoryFilter;
     private final String[] chipLabels = new String[CHIP_COUNT];
+    /** Chip role on the mods toolbar: 0 = all, 1 = new, 2 = category filter. */
+    private final int[] chipKind = new int[CHIP_COUNT];
+    /** Letter tracking on the mods chips, dropped when the row has to fit a narrow panel. */
+    private boolean chipTracked = true;
     private int chipActiveCount = 4;
 
     // ---- Detail pane packing (research/52 section 3.4) -----------------------------------
@@ -2090,10 +2121,13 @@ public class OjbsScreen extends axu {
     }
 
     private void drawHeader() {
-        String version = "v" + OjbsHelper.VERSION;
-        int versionY = tabY + (tabH - this.q.a) / 2 + 1;
-        if (tabStartX - (panelX + 6) > this.q.a(version) + 4) {
-            this.q.a(version, panelX + 6, versionY, TEXT_DISABLED);
+        // Lunar's header is the moon glyph plus the LUNAR CLIENT wordmark; the version moved
+        // to the profile-rail footer (research/125 section 2).
+        int moonSize = Math.max(7, Math.min(9, headerH - 6));
+        drawMoonGlyph(panelX + 6, panelY + (headerH - moonSize) / 2, moonSize, WHITE);
+        String mark = "LUNAR CLIENT";
+        if (tabStartX - (panelX + 20) > this.q.a(mark) + 6) {
+            this.q.a(mark, panelX + 20, tabY + (tabH - this.q.a) / 2 + 1, WHITE);
         }
         drawTabs();
         // Close: 16x16 at (w-24, 8), Lunar's exit icon.
@@ -2102,26 +2136,78 @@ public class OjbsScreen extends axu {
                 hoverClose ? WHITE : TEXT_DIM);
     }
 
+    /** Crescent moon: disc rows, with the upper-right edge bitten away. */
+    private void drawMoonGlyph(int x, int y, int size, int argb) {
+        int r = Math.max(1, size / 2);
+        for (int dy = 0; dy < size; dy++) {
+            int d = Math.abs(dy - r);
+            int inset = (d * d + d) / (2 * r);
+            int w = size - inset * 2;
+            int cut = dy <= r ? r - dy + 1 : 0;
+            fill(x + inset, y + dy, Math.max(1, w - cut), 1, argb);
+        }
+    }
+
     private void drawTabs() {
         int fh = this.q.a;
         for (int i = 0; i < TABS.length; i++) {
-            if (!tabVisible(i) || tabW[i] < 4) {
+            if (!tabInStrip(i) || !tabVisible(i) || tabW[i] < 4) {
                 continue;
             }
             boolean selected = i == selectedTab;
             boolean hover = i == hoverTab;
-            if (selected || hover) {
-                roundRect(tabX[i], tabY, tabW[i], tabH, RADIUS_CHIP,
-                        selected ? TAB_BG_SELECTED : TAB_BG);
+            // 125: outlined boxes only - no solid pill, no active underline.
+            if (hover || selected) {
+                roundRect(tabX[i], tabY, tabW[i], tabH, RADIUS_CHIP, selected ? 0x18FFFFFF : 0x0CFFFFFF);
             }
-            if (selected) {
-                // Active underline, Lunar's EditableLabelWidget active state.
-                roundRect(tabX[i] + 4, tabY + tabH - 2, Math.max(1, tabW[i] - 8), 2, 1, ACCENT);
-            }
-            String label = fit(TABS[i], tabW[i] - 6);
+            roundedOutline(tabX[i], tabY, tabW[i], tabH, RADIUS_CHIP,
+                    selected ? 0x90FFFFFF : (hover ? 0x60FFFFFF : 0x38FFFFFF));
+            String label = fit(tabLabel(i), tabW[i] - 4);
             this.q.a(label, tabX[i] + (tabW[i] - this.q.a(label)) / 2,
                     tabY + (tabH - fh) / 2 + 1,
-                    selected ? WHITE : (hover ? TEXT : TEXT_DIM));
+                    selected ? WHITE : (hover ? TEXT : 0xFF9A9A9A));
+        }
+        drawTabOverflow();
+    }
+
+    /** Overflow box plus its dropdown: HUD, cosmetics, emotes, Apollo and staff live here. */
+    private void drawTabOverflow() {
+        if (tabOverflowW < 4) {
+            return;
+        }
+        boolean active = !tabInStrip(selectedTab);
+        boolean hover = inRect(lastMouseX, lastMouseY, tabOverflowX, tabY, tabOverflowW, tabH);
+        if (overflowOpen || hover) {
+            roundRect(tabOverflowX, tabY, tabOverflowW, tabH, RADIUS_CHIP,
+                    overflowOpen ? 0x18FFFFFF : 0x0CFFFFFF);
+        }
+        roundedOutline(tabOverflowX, tabY, tabOverflowW, tabH, RADIUS_CHIP,
+                overflowOpen ? 0x90FFFFFF : (hover ? 0x60FFFFFF : 0x38FFFFFF));
+        String dots = "...";
+        this.q.a(dots, tabOverflowX + (tabOverflowW - this.q.a(dots)) / 2,
+                tabY + (tabH - this.q.a) / 2 + 1,
+                active || overflowOpen ? WHITE : 0xFF9A9A9A);
+        if (active) {
+            fill(tabOverflowX + tabOverflowW - 5, tabY + tabH - 4, 2, 2, ACCENT);
+        }
+        if (!overflowOpen || overflowPanelH <= 4) {
+            return;
+        }
+        roundRect(tabOverflowX, overflowPanelY, overflowPanelW, overflowPanelH, RADIUS_CHIP, 0xF01A1818);
+        roundedOutline(tabOverflowX, overflowPanelY, overflowPanelW, overflowPanelH,
+                RADIUS_CHIP, 0x60FFFFFF);
+        for (int i = 0; i < TABS.length; i++) {
+            if (overflowRowY[i] < 0) {
+                continue;
+            }
+            boolean sel = i == selectedTab;
+            boolean hov = i == overflowHoverTab;
+            if (sel || hov) {
+                roundRect(tabOverflowX + 1, overflowRowY[i], overflowPanelW - 2,
+                        TAB_OVERFLOW_ROW, 2, sel ? 0x2E4F94FC : ROW_HOVER);
+            }
+            this.q.a(fit(letterSpace(TABS[i].toUpperCase(java.util.Locale.ROOT)), overflowPanelW - 12),
+                    tabOverflowX + 6, overflowRowY[i] + 2, sel ? WHITE : TEXT_DIM);
         }
     }
 
@@ -2212,6 +2298,8 @@ public class OjbsScreen extends axu {
         if (focusArea == AREA_TABS) {
             if (tabW[selectedTab] > 0) {
                 ring(tabX[selectedTab], tabY, tabW[selectedTab], tabH);
+            } else {
+                ring(tabOverflowX, tabY, tabOverflowW, tabH);
             }
             return;
         }
@@ -2234,7 +2322,7 @@ public class OjbsScreen extends axu {
                         }
                     } else if (selectedMod >= 0 && cardX[selectedMod] >= 0) {
                         int ch = cardCompact ? CARD_H_COMPACT : CARD_H;
-                        ring(cardX[selectedMod], cardY[selectedMod], CARD_W, ch);
+                        ring(cardX[selectedMod], cardY[selectedMod], cardW, ch);
                     }
                 }
                 break;
@@ -2375,6 +2463,7 @@ public class OjbsScreen extends axu {
 
     private void drawProfileRail() {
         int panelBottom = panelY + panelH;
+        int railWClamped = Math.min(RAIL_W, panelW);
         roundRect(profileListX, profileListY, profileListW, profileListH, RADIUS_RAIL, 0x50000000);
         roundRect(profileListX + 1, profileListY + 1, profileListW - 2, profileListH - 2,
                 RADIUS_RAIL - 1, 0x1EFFFFFF);
@@ -2385,13 +2474,15 @@ public class OjbsScreen extends axu {
             }
             boolean selected = i == profileIndex;
             boolean hover = i == hoverProfile;
+            // 125: full-bleed band, neutral selected fill (Lunar #4F5154), hairline under it.
             if (selected || hover) {
-                roundRect(profileListX + 1, ry, profileListW - 2, PROFILE_ROW_H, RADIUS_ROW,
-                        selected ? ROW_SELECTED : ROW_HOVER);
+                fill(profileListX + 1, ry, profileListW - 2, PROFILE_ROW_H,
+                        selected ? 0x5C4F5154 : ROW_HOVER);
             }
-            fill(profileListX + 2, ry + 3, 8, 8, profileColor(i));
+            fill(profileListX + 2, ry + PROFILE_ROW_H, profileListW - 4, 1, LUNAR_HAIRLINE);
+            drawProfileGlyph(i, profileListX + 3, ry + 3, selected ? WHITE : TEXT_DIM);
             int pencilX = profileListX + PROFILE_PENCIL_X;
-            int labelX = profileListX + 12;
+            int labelX = profileListX + 13;
             int labelW = Math.max(1, pencilX - labelX - 2);
             if (profileEditing && i == profileEditIndex) {
                 String shown = profileEditText + ((tick / 10) % 2 == 0 ? "_" : "");
@@ -2403,46 +2494,62 @@ public class OjbsScreen extends axu {
             drawPencil(pencilX, ry + 3, hoverPencil == i ? WHITE : TEXT_DISABLED);
         }
 
-        // Footer panel (0, h-66, 105, 38), radius 8; 52 high when sharing exists.
-        int railWClamped = Math.min(RAIL_W, panelW);
-        int footerPanelH = profileSharing ? 52 : 38;
-        int footerPanelY = panelBottom - (profileSharing ? 80 : 66);
-        roundRect(panelX, footerPanelY, railWClamped, footerPanelH, RADIUS_RAIL, 0x50000000);
-        roundRect(panelX + 1, footerPanelY + 1, railWClamped - 2, footerPanelH - 2,
-                RADIUS_RAIL - 1, 0x1EFFFFFF);
-        drawProfileButton(profileBtnX, profileBtnSaveY, PROFILE_BTN_W, PROFILE_BTN_H,
-                "New Profile", true);
-        if (profileSharing) {
-            drawProfileButton(profileBtnX, profileBtnShareY, PROFILE_BTN_W, PROFILE_BTN_H,
-                    "Profile Sharing", true);
-            drawProfileButton(profileBtnX, profileBtnImportY, PROFILE_BTN_W, PROFILE_BTN_H,
-                    "Import Profile", true);
-        }
+        // Footer: three stacked full-rail-width buttons directly on the rail (no extra card):
+        // PROFILE SHARING and SAVE AS NEW PROFILE outlined, EDIT HUD LAYOUT filled blue.
+        drawRailButton(profileBtnShareY, "PROFILE SHARING", 0, 0x40FFFFFF, TEXT_DIM);
+        drawRailButton(profileBtnSaveY, "SAVE AS NEW PROFILE", 0, 0x40FFFFFF, TEXT_DIM);
+        drawRailButton(hudEditBtnY, "EDIT HUD LAYOUT", RAIL_BUTTON_ACCENT, 0, WHITE);
 
-        // Edit HUD layout 88x11 at (8, h-15.5).
-        boolean hudHover = inRect(lastMouseX, lastMouseY, hudEditBtnX, hudEditBtnY,
-                hudEditBtnW, hudEditBtnH);
-        roundRect(hudEditBtnX, hudEditBtnY, hudEditBtnW, hudEditBtnH, RADIUS_CHIP,
-                hudHover ? TAB_BG_SELECTED : TAB_BG);
-        String hudLabel = fit("Edit HUD Layout", hudEditBtnW - 4);
-        this.q.a(hudLabel, hudEditBtnX + (hudEditBtnW - this.q.a(hudLabel)) / 2,
-                hudEditBtnY + 1, hudHover ? WHITE : TEXT_DIM);
-
-        // Pending edits under the footer panel.
+        // Pending edits and the version line (moved out of the header) above the buttons.
         String status = fit(editStatus(), railWClamped - 6);
-        this.q.a(status, panelX + 3, panelBottom - 26,
+        this.q.a(status, panelX + 3, panelBottom - 58,
                 OjbsHelper.getModEditCount() > 0 ? OK : TEXT_DISABLED);
+        String version = "v" + OjbsHelper.VERSION;
+        this.q.a(version, panelX + Math.max(3, railWClamped - 3 - this.q.a(version)),
+                panelBottom - 68, TEXT_DISABLED);
     }
 
-    private void drawProfileButton(int x, int y, int w, int h, String label, boolean enabled) {
-        boolean hover = enabled && inRect(lastMouseX, lastMouseY, x, y, w, h);
-        roundRect(x, y, w, h, RADIUS_CHIP, hover ? TAB_BG_SELECTED : TAB_BG);
-        if (hover) {
-            roundedOutline(x, y, w, h, RADIUS_CHIP, 0x40FFFFFF);
+    /** One full-rail-width button; {@code fillArgb} 0 keeps it outlined. */
+    private void drawRailButton(int y, String label, int fillArgb, int outlineArgb, int textArgb) {
+        int x = profileBtnX;
+        int w = hudEditBtnW;
+        int h = PROFILE_BTN_H;
+        boolean hover = inRect(lastMouseX, lastMouseY, x, y, w, h);
+        roundRect(x, y, w, h, RADIUS_CHIP,
+                fillArgb != 0 ? fillArgb : (hover ? 0x26FFFFFF : 0x0FFFFFFF));
+        roundedOutline(x, y, w, h, RADIUS_CHIP, hover ? 0x80FFFFFF : outlineArgb);
+        String text = letterSpace(label);
+        if (this.q.a(text) > w - 4) {
+            text = label;
         }
-        String text = fit(label, w - 4);
-        this.q.a(text, x + (w - this.q.a(text)) / 2, y + 2,
-                enabled ? (hover ? WHITE : TEXT_DIM) : TEXT_DISABLED);
+        text = fit(text, w - 4);
+        this.q.a(text, x + (w - this.q.a(text)) / 2, y + 2, hover ? WHITE : textArgb);
+    }
+
+    /** 8x8 monochrome leading glyph per profile row: head, swords, star, then a diamond. */
+    private void drawProfileGlyph(int index, int x, int y, int argb) {
+        int kind = index == 0 ? 0 : (index % 3);
+        switch (kind) {
+            case 0:
+                fill(x + 2, y, 4, 4, argb);
+                fill(x + 1, y + 5, 6, 2, argb);
+                break;
+            case 1:
+                for (int i = 0; i < 6; i++) {
+                    fill(x + i, y + 5 - i, 1, 1, argb);
+                    fill(x + 5 - i, y + 5 - i, 1, 1, argb);
+                }
+                fill(x, y + 6, 2, 1, argb);
+                fill(x + 6, y + 6, 2, 1, argb);
+                break;
+            case 2:
+                drawStar(x + 1, y + 1, 6, argb);
+                break;
+            default:
+                fill(x + 3, y + 1, 2, 6, argb);
+                fill(x + 1, y + 3, 6, 2, argb);
+                break;
+        }
     }
 
     /** Small 8x8 pencil glyph for the profile rows. */
@@ -2467,10 +2574,6 @@ public class OjbsScreen extends axu {
             sb.append(text.charAt(i));
         }
         return sb.toString();
-    }
-
-    private int profileColor(int index) {
-        return BADGE_COLORS[index % BADGE_COLORS.length];
     }
 
     private void toast(String message) {
@@ -2555,19 +2658,15 @@ public class OjbsScreen extends axu {
                 return true;
             }
         }
+        if (profileRailButtonClick(mouseX, mouseY, profileBtnShareY)) {
+            toast("Profile sharing is not wired");
+            return true;
+        }
         if (profileRailButtonClick(mouseX, mouseY, profileBtnSaveY)) {
             profileNew();
             return true;
         }
-        if (profileSharing && profileRailButtonClick(mouseX, mouseY, profileBtnShareY)) {
-            toast("Profile sharing is not wired");
-            return true;
-        }
-        if (profileSharing && profileRailButtonClick(mouseX, mouseY, profileBtnImportY)) {
-            toast("Profile import is not wired");
-            return true;
-        }
-        if (inRect(mouseX, mouseY, hudEditBtnX, hudEditBtnY, hudEditBtnW, hudEditBtnH)) {
+        if (profileRailButtonClick(mouseX, mouseY, hudEditBtnY)) {
             switchTab(TAB_HUD);
             hudOpenEditor();
             return true;
@@ -2581,7 +2680,7 @@ public class OjbsScreen extends axu {
     }
 
     private boolean profileRailButtonClick(int mouseX, int mouseY, int buttonY) {
-        return inRect(mouseX, mouseY, profileBtnX, buttonY, PROFILE_BTN_W, PROFILE_BTN_H);
+        return inRect(mouseX, mouseY, profileBtnX, buttonY, hudEditBtnW, PROFILE_BTN_H);
     }
 
     // ======================================================================================
@@ -2768,28 +2867,32 @@ public class OjbsScreen extends axu {
     }
 
     private void drawModToolbar() {
+        int fh = this.q.a;
         for (int i = 0; i < chipActiveCount; i++) {
             boolean on = isChipOn(i);
             boolean hover = i == hoverChip;
+            int base = chipColor(i) & 0x00FFFFFF;
             roundRect(chipX[i], chipY[i], chipW[i], CHIP_H, RADIUS_CHIP,
-                    on ? CHIP_BG_ON : (hover ? 0x30A2A2A2 : CHIP_BG));
-            String label = fit(chipLabel(i), chipW[i] - 6);
-            this.q.a(label, chipX[i] + (chipW[i] - this.q.a(label)) / 2, chipY[i] + 3,
-                    on ? WHITE : TEXT_DIM);
+                    base | (on ? 0xC8000000 : (hover ? 0x78000000 : 0x54000000)));
+            if (on) {
+                roundedOutline(chipX[i], chipY[i], chipW[i], CHIP_H, RADIUS_CHIP, 0x40FFFFFF);
+            }
+            String label = fit(chipDisplayLabel(i), chipW[i] - 6);
+            this.q.a(label, chipX[i] + (chipW[i] - this.q.a(label)) / 2,
+                    chipY[i] + (CHIP_H - fh) / 2 + 1, on ? WHITE : 0xB0FFFFFF);
         }
-        boolean sortHover = inRect(lastMouseX, lastMouseY, sortX, sortY, sortW, sortH);
-        roundRect(sortX, sortY, sortW, sortH, RADIUS_CHIP, sortHover ? TAB_BG_SELECTED : TAB_BG);
-        drawSortGlyph(sortX + 3, sortY + 4, sortHover ? WHITE : TEXT_DIM);
+        // 125: Lunar's order, no boxes - nine-dot layout first, then the sort arrows.
         boolean layoutHover = inRect(lastMouseX, lastMouseY, layoutBtnX, layoutBtnY,
                 layoutBtnW, layoutBtnH);
-        roundRect(layoutBtnX, layoutBtnY, layoutBtnW, layoutBtnH, RADIUS_CHIP,
-                layoutHover ? TAB_BG_SELECTED : TAB_BG);
-        drawLayoutGlyph(layoutBtnX + 3, layoutBtnY + 4, cardCompact, layoutHover ? WHITE : TEXT_DIM);
+        drawLayoutGlyph(layoutBtnX + 3, layoutBtnY + 3, cardCompact, layoutHover ? WHITE : TEXT_DIM);
+        boolean sortHover = inRect(lastMouseX, lastMouseY, sortX, sortY, sortW, sortH);
+        drawSortArrows(sortX + 3, sortY + 2, sortHover ? WHITE : TEXT_DIM);
 
         if (searchW > 8) {
-            roundRect(searchX, searchY, searchW, searchH, RADIUS_CHIP, FIELD_BG);
+            // Lunar's search sits right-aligned in the same row with a lighter fill/border.
+            roundRect(searchX, searchY, searchW, searchH, RADIUS_CHIP, 0xB033353A);
             roundedOutline(searchX, searchY, searchW, searchH, RADIUS_CHIP,
-                    focusArea == AREA_SEARCH ? ACCENT : PANEL_BORDER);
+                    focusArea == AREA_SEARCH ? ACCENT : 0xFF4A4C50);
             drawMagnifier(searchX + 4, searchY + (searchH - 7) / 2,
                     focusArea == AREA_SEARCH ? ACCENT_LIGHT : TEXT_DIM);
             String shown = searchQuery.length() == 0
@@ -2798,6 +2901,32 @@ public class OjbsScreen extends axu {
                     searchY + (searchH - this.q.a) / 2 + 1,
                     searchQuery.length() == 0 ? TEXT_DISABLED : TEXT);
         }
+    }
+
+    /** Up/down arrows for the sort control (Lunar's order control, research/125 section 4). */
+    private void drawSortArrows(int x, int y, int argb) {
+        fill(x + 2, y, 1, 1, argb);
+        fill(x + 1, y + 1, 3, 1, argb);
+        fill(x, y + 2, 5, 1, argb);
+        fill(x, y + 5, 5, 1, argb);
+        fill(x + 1, y + 6, 3, 1, argb);
+        fill(x + 2, y + 7, 1, 1, argb);
+    }
+
+    /** The mods chip fill: ALL accent, NEW green, categories steel blue (125 section 4). */
+    private int chipColor(int index) {
+        if (index <= 0 || chipKind[index] == 0) {
+            return CHIP_ALL;
+        }
+        if (chipKind[index] == 1) {
+            return CHIP_NEW;
+        }
+        return CHIP_CATEGORY[Math.max(0, index - 2) % CHIP_CATEGORY.length];
+    }
+
+    private String chipDisplayLabel(int index) {
+        String text = chipLabel(index).toUpperCase(java.util.Locale.ROOT);
+        return chipTracked ? letterSpace(text) : text;
     }
 
     /** Nine-dot glyph for the compact-mode button (Lunar's nine-dot menu icon). */
@@ -2837,57 +2966,242 @@ public class OjbsScreen extends axu {
     private void drawCard(int index) {
         int x = cardX[index];
         int y = cardY[index];
+        int w = cardW;
         boolean selected = index == selectedMod;
         boolean hover = index == hoverCard;
         if (cardCompact) {
-            roundRect(x, y, CARD_W, CARD_H_COMPACT, 3, hover ? CARD_HOVER : CARD_FILL_BOTTOM);
+            roundRect(x, y, w, CARD_H_COMPACT, 3, hover ? CARD_HOVER : CARD_FILL_BOTTOM);
+            roundedOutline(x, y, w, CARD_H_COMPACT, 3, CARD_BORDER);
             if (selected) {
-                roundedOutline(x, y, CARD_W, CARD_H_COMPACT, 3, ACCENT);
+                roundedOutline(x, y, w, CARD_H_COMPACT, 3, ACCENT);
             }
-            roundRect(x + 6, y + 6, 10, 10, 2, badgeColor(modIds[index]));
-            String letter = badgeLetter(index);
-            this.q.a(letter, x + 6 + (10 - this.q.a(letter)) / 2, y + 6, 0xFF10141A);
-            this.q.a(fit(modNames[index], CARD_W - 46), x + 20,
+            drawModGlyph(index, x + 9, y + 11, 10, 0xFFFFFFFF);
+            this.q.a(fit(modNames[index], w - 46), x + 20,
                     y + (CARD_H_COMPACT - this.q.a) / 2 + 1,
                     modEnabled[index] ? 0xFFB5B5B5 : TEXT_DISABLED);
-            drawCardToggle(x + CARD_W - 23, y + 7, modEnabled[index]);
+            drawCardToggle(x + w - 23, y + 7, modEnabled[index]);
             return;
         }
-        roundRectGradient(x, y, CARD_W, CARD_H, 6, CARD_FILL_TOP, CARD_FILL_BOTTOM);
-        roundRect(x, y, CARD_W, CARD_H, 6, CARD_OVERLAY);
-        if (hover || selected) {
-            roundRect(x, y, CARD_W, CARD_H, 6, selected ? CARD_SELECTED : CARD_HOVER);
+        // Glass: gradient, overlay wash, hover, then the 1 px light border (125 section 6).
+        roundRectGradient(x, y, w, CARD_H, 6, CARD_FILL_TOP, CARD_FILL_BOTTOM);
+        roundRect(x, y, w, CARD_H, 6, CARD_OVERLAY);
+        if (hover) {
+            roundRect(x, y, w, CARD_H, 6, CARD_HOVER);
+        }
+        roundedOutline(x, y, w, CARD_H, 6, CARD_BORDER);
+        if (selected) {
+            roundedOutline(x, y, w, CARD_H, 6, 0x804F94FC);
         }
         // Favourite star 11x11 at (x+3, y+3); visible on hover or when set.
         if (hover || modFavourite[index]) {
             drawStar(x + 3, y + 3, 11, modFavourite[index] ? 0xFFFFD24A : TEXT_DISABLED);
         }
-        // Icon 26x26 centred at y+h/2-40.
-        int iconY = y + CARD_H / 2 - 40;
-        roundRect(x + CARD_W / 2 - 13, iconY, 26, 26, 5, badgeColor(modIds[index]));
-        String letter = badgeLetter(index);
-        this.q.a(letter, x + (CARD_W - this.q.a(letter)) / 2, iconY + (26 - this.q.a) / 2, 0xFF10141A);
-        // Name centred at y+h/2-3.
-        String name = fit(modNames[index], CARD_W - 8);
-        this.q.a(name, x + (CARD_W - this.q.a(name)) / 2, y + CARD_H / 2 - 3,
-                modEnabled[index] ? WHITE : TEXT_DIM);
-        // Gear row 20 high at y+h-40.
-        if (hover) {
-            drawGearGlyph(x + CARD_W - 14, y + CARD_H - 35);
+        // White vector glyph, no plate (Lunar's 44 px icon at 2 px/unit).
+        drawModGlyph(index, x + w / 2, y + 21, 24, 0xFFFFFFFF);
+        // Name centred under the glyph.
+        String name = fit(modNames[index], w - 8);
+        this.q.a(name, x + (w - this.q.a(name)) / 2, y + 55,
+                modEnabled[index] ? 0xFFB0B0B0 : TEXT_DIM);
+        // OPTIONS strip: always visible, uppercase, divider, gear at the right.
+        int optY = y + CARD_H - 40;
+        fill(x + 1, optY, w - 2, 20, CARD_OPTIONS_FILL);
+        fill(x + 1, optY, w - 2, 1, LUNAR_HAIRLINE);
+        String opts = letterSpace("OPTIONS");
+        if (this.q.a(opts) > w - 22) {
+            opts = "OPTIONS";
         }
-        // Enable pill full width, 20 high at y+h-20.
-        int pillY = y + CARD_H - 20;
-        roundRect(x + 1, pillY, CARD_W - 2, 20, 5, modEnabled[index] ? SWITCH_ON : SWITCH_OFF);
+        this.q.a(fit(opts, w - 22), x + 5, optY + 6, TEXT_DIM);
+        fill(x + w - 16, optY + 4, 1, 12, LUNAR_HAIRLINE);
+        drawGearRing(x + w - 13, optY + 6, hoverCardGear == index ? WHITE : TEXT_DIM);
+        // Status bar: full width, bottom corners only, uppercase tracked.
+        int barY = y + CARD_H - 20;
+        int barCol = modEnabled[index] ? STATUS_ENABLED : STATUS_DISABLED;
+        roundRect(x, barY, w, 20, 5, barCol);
+        fill(x, barY, w, 5, barCol);
+        String pill = letterSpace(modEnabled[index] ? "ENABLED" : "DISABLED");
+        if (this.q.a(pill) > w - 6) {
+            pill = modEnabled[index] ? "ENABLED" : "DISABLED";
+        }
+        pill = fit(pill, w - 6);
+        this.q.a(pill, x + (w - this.q.a(pill)) / 2, barY + 6, WHITE);
         if (hoverCardPill == index) {
-            roundedOutline(x + 1, pillY, CARD_W - 2, 20, 5, 0x60FFFFFF);
+            roundedOutline(x, barY, w, 20, 5, 0x60FFFFFF);
         }
-        String pill = modEnabled[index] ? "Enabled" : "Disabled";
-        this.q.a(pill, x + (CARD_W - this.q.a(pill)) / 2, pillY + 6, WHITE);
     }
 
-    private String badgeLetter(int index) {
-        String name = modNames[index] == null ? "" : modNames[index];
-        return name.length() > 0 ? name.substring(0, 1).toUpperCase(java.util.Locale.ROOT) : "?";
+    /**
+     * White monochrome vector glyph for a mod card (125 section 6: Lunar draws a large glyph,
+     * no plate). Shapes are plain quads; the set is bounded and keyed by the mod's name
+     * first, then its category, with a wireframe cube as the fallback.
+     */
+    private void drawModGlyph(int index, int cx, int cy, int size, int argb) {
+        int s = Math.max(8, size);
+        int x = cx - s / 2;
+        int y = cy - s / 2;
+        String n = modNames[index] == null ? "" : modNames[index].toLowerCase(java.util.Locale.ROOT);
+        String c = modCategories[index] == null ? "" : modCategories[index].toLowerCase(java.util.Locale.ROOT);
+        if (n.contains("fps") || n.contains("ping") || n.contains("clock") || n.contains("timer")) {
+            drawGlyphGauge(x, y, s, argb);
+        } else if (n.contains("cps") || n.contains("click") || n.contains("keystroke")) {
+            drawGlyphCursor(x, y, s, argb);
+        } else if (n.contains("crosshair") || n.contains("combo") || n.contains("reach")
+                || n.contains("hitbox") || c.contains("combat")) {
+            drawGlyphCrosshair(x, y, s, argb);
+        } else if (n.contains("zoom") || n.contains("gamma") || n.contains("bright")
+                || n.contains("fov") || c.contains("render")) {
+            drawGlyphEye(x, y, s, argb);
+        } else if (n.contains("armor") || n.contains("durability") || n.contains("health")
+                || n.contains("shield")) {
+            drawGlyphShield(x, y, s, argb);
+        } else if (n.contains("potion") || n.contains("effect")) {
+            drawGlyphFlask(x, y, s, argb);
+        } else if (n.contains("chat") || n.contains("copy")) {
+            drawGlyphChat(x, y, s, argb);
+        } else if (n.contains("coord") || n.contains("waypoint") || n.contains("spawn")) {
+            drawGlyphPin(x, y, s, argb);
+        } else if (n.contains("sprint") || n.contains("toggle") || n.contains("sneak")
+                || n.contains("speed")) {
+            drawGlyphBolt(x, y, s, argb);
+        } else if (n.contains("scoreboard") || n.contains("tab") || n.contains("nametag")
+                || n.contains("list")) {
+            drawGlyphList(x, y, s, argb);
+        } else if (n.contains("freelook") || n.contains("camera") || n.contains("perspective")) {
+            drawGlyphCamera(x, y, s, argb);
+        } else if (c.contains("hud")) {
+            drawGlyphBars(x, y, s, argb);
+        } else {
+            drawGlyphCube(x, y, s, argb);
+        }
+    }
+
+    private void drawGlyphGauge(int x, int y, int s, int argb) {
+        fill(x + s / 4, y + s / 4, s / 2, 1, argb);
+        fill(x + s / 4 - 1, y + s / 4 + 1, 1, s / 4, argb);
+        fill(x + s / 4 + s / 2, y + s / 4 + 1, 1, s / 4, argb);
+        fill(x + s / 2, y + s / 4 + 1, 1, s / 4, argb);
+        fill(x + s / 4, y + s / 2 + s / 6, s / 2, 1, argb);
+        fill(x + s / 8, y + s / 2 + s / 6 - 1, 1, 1, argb);
+        fill(x + s - s / 8 - 1, y + s / 2 + s / 6 - 1, 1, 1, argb);
+    }
+
+    private void drawGlyphCursor(int x, int y, int s, int argb) {
+        int h = Math.max(5, s * 3 / 4);
+        for (int i = 0; i < h; i++) {
+            fill(x + s / 4 + i / 2, y + i, 1, 1, argb);
+        }
+        fill(x + s / 4, y + h, s / 3, 1, argb);
+        fill(x + s / 4 + s / 3, y + h - 1, 1, 2, argb);
+    }
+
+    private void drawGlyphCrosshair(int x, int y, int s, int argb) {
+        int m = s / 2;
+        fill(x + m, y, 1, s / 3, argb);
+        fill(x + m, y + s - s / 3, 1, s / 3, argb);
+        fill(x, y + m, s / 3, 1, argb);
+        fill(x + s - s / 3, y + m, s / 3, 1, argb);
+        fill(x + m - 1, y + m - 1, 2, 2, argb);
+    }
+
+    private void drawGlyphEye(int x, int y, int s, int argb) {
+        int m = s / 2;
+        fill(x + s / 4, y + m - 2, s / 2, 1, argb);
+        fill(x + s / 4, y + m + 1, s / 2, 1, argb);
+        fill(x + s / 4 - 1, y + m - 1, 1, 2, argb);
+        fill(x + s / 4 + s / 2, y + m - 1, 1, 2, argb);
+        fill(x + m - 1, y + m - 1, 2, 2, argb);
+    }
+
+    private void drawGlyphShield(int x, int y, int s, int argb) {
+        fill(x + s / 4, y + s / 5, s / 2, 1, argb);
+        fill(x + s / 4, y + s / 5, 1, s / 2, argb);
+        fill(x + s / 4 + s / 2 - 1, y + s / 5, 1, s / 2, argb);
+        fill(x + s / 4 + 1, y + s / 5 + s / 2, s / 2 - 2, 1, argb);
+        fill(x + s / 4 + 2, y + s / 5 + s / 2 + 1, s / 2 - 4, 1, argb);
+        fill(x + s / 2 - 1, y + s / 5 + 2, 2, s / 3, argb);
+    }
+
+    private void drawGlyphFlask(int x, int y, int s, int argb) {
+        fill(x + s / 2 - 1, y + s / 5, 2, s / 4, argb);
+        fill(x + s / 2 - 3, y + s / 5 + s / 4, 6, 1, argb);
+        fill(x + s / 2 - 4, y + s / 5 + s / 4 + 1, 1, s / 3, argb);
+        fill(x + s / 2 + 3, y + s / 5 + s / 4 + 1, 1, s / 3, argb);
+        fill(x + s / 2 - 3, y + s / 5 + s / 4 + s / 3, 6, 1, argb);
+        fill(x + s / 2 - 2, y + s / 5 + s / 4 + 3, 4, 2, argb);
+    }
+
+    private void drawGlyphChat(int x, int y, int s, int argb) {
+        fill(x + s / 4, y + s / 4, s / 2, 1, argb);
+        fill(x + s / 4, y + s / 4 + s / 3 - 1, s / 2, 1, argb);
+        fill(x + s / 4, y + s / 4, 1, s / 3, argb);
+        fill(x + s / 4 + s / 2 - 1, y + s / 4, 1, s / 3, argb);
+        fill(x + s / 4 + 1, y + s / 4 + s / 3, 2, 2, argb);
+        fill(x + s / 4 + 2, y + s / 4 + 2, s / 2 - 4, 1, argb);
+    }
+
+    private void drawGlyphPin(int x, int y, int s, int argb) {
+        int m = s / 2;
+        roundRect(x + m - 2, y + s / 5, 4, 4, 2, argb);
+        fill(x + m - 1, y + s / 5 + 4, 2, s / 3, argb);
+        fill(x + m - 3, y + s / 5 + s / 3 + 3, 6, 1, argb);
+    }
+
+    private void drawGlyphBolt(int x, int y, int s, int argb) {
+        int m = s / 2;
+        fill(x + m, y + s / 5, s / 3, 2, argb);
+        fill(x + m - 3, y + s / 5 + 2, s / 3, 2, argb);
+        fill(x + m - 5, y + s / 5 + 4, s / 3, 2, argb);
+        fill(x + m - 1, y + s / 5 + 6, 2, s / 4, argb);
+    }
+
+    private void drawGlyphList(int x, int y, int s, int argb) {
+        for (int r = 0; r < 3; r++) {
+            fill(x + s / 5, y + s / 4 + r * 3, 2, 2, argb);
+            fill(x + s / 5 + 4, y + s / 4 + r * 3 + 1, s / 2, 1, argb);
+        }
+    }
+
+    private void drawGlyphCamera(int x, int y, int s, int argb) {
+        int w = s * 2 / 3;
+        fill(x + s / 6, y + s / 3, w, 1, argb);
+        fill(x + s / 6, y + s / 3 + s / 3 - 1, w, 1, argb);
+        fill(x + s / 6, y + s / 3, 1, s / 3, argb);
+        fill(x + s / 6 + w - 1, y + s / 3, 1, s / 3, argb);
+        fill(x + s / 3, y + s / 4, s / 4, 2, argb);
+        fill(x + s / 2 - 1, y + s / 2, 2, 2, argb);
+    }
+
+    private void drawGlyphBars(int x, int y, int s, int argb) {
+        fill(x + s / 4, y + s / 2, 2, s / 4, argb);
+        fill(x + s / 2 - 1, y + s / 3, 2, s / 3, argb);
+        fill(x + s - s / 4 - 2, y + s / 5, 2, s - s / 5 - s / 4, argb);
+    }
+
+    private void drawGlyphCube(int x, int y, int s, int argb) {
+        int m = s / 2;
+        int top = y + s / 5;
+        int mid = top + s / 5;
+        int bot = mid + s / 4;
+        fill(x + m - 1, top, 2, 1, argb);
+        fill(x + m - s / 4, mid, s / 4, 1, argb);
+        fill(x + m + 1, mid, s / 4, 1, argb);
+        fill(x + m - s / 4, mid, 1, bot - mid, argb);
+        fill(x + m + s / 4 - 1, mid, 1, bot - mid, argb);
+        fill(x + m, mid, 1, bot - mid + 1, argb);
+        fill(x + m - s / 4, bot, s / 2, 1, argb);
+    }
+
+    /** 8x8 gear ring for the card OPTIONS strip (the 4x4 detail gear is too small there). */
+    private void drawGearRing(int x, int y, int argb) {
+        fill(x + 2, y, 4, 1, argb);
+        fill(x + 2, y + 7, 4, 1, argb);
+        fill(x, y + 2, 1, 4, argb);
+        fill(x + 7, y + 2, 1, 4, argb);
+        fill(x + 1, y + 1, 2, 1, argb);
+        fill(x + 5, y + 1, 2, 1, argb);
+        fill(x + 1, y + 6, 2, 1, argb);
+        fill(x + 5, y + 6, 2, 1, argb);
+        fill(x + 1, y + 2, 1, 4, argb);
+        fill(x + 6, y + 2, 1, 4, argb);
     }
 
     /** 14 px tall switch used by the option rows and compact cards. */
@@ -12415,53 +12729,96 @@ public class OjbsScreen extends axu {
             closeY = panelY + Math.max(0, (headerH - closeH) / 2);
         }
 
-        int total = 0;
-        int count = 0;
+        // 125: the strip is Lunar's root three (MODS / SETTINGS / WAYPOINTS); every other page
+        // lives under the overflow box, so no label is ever truncated to fit.
         for (int i = 0; i < TABS.length; i++) {
-            if (!tabVisible(i)) {
-                tabW[i] = 0;
-                continue;
-            }
-            tabW[i] = this.q != null ? this.q.a(TABS[i]) + TAB_PAD_X : 30;
-            total += tabW[i];
-            count++;
+            tabW[i] = 0;
         }
-        total += Math.max(0, count - 1) * TAB_GAP;
         int available = Math.max(40, panelW - 8 - CLOSE_RIGHT);
-        if (total > available && total > 0) {
-            for (int i = 0; i < TABS.length; i++) {
-                if (!tabVisible(i)) {
-                    continue;
-                }
-                tabW[i] = Math.max(10, tabW[i] * available / total);
-            }
-            total = 0;
-            count = 0;
-            for (int i = 0; i < TABS.length; i++) {
-                if (!tabVisible(i)) {
-                    continue;
-                }
-                total += tabW[i];
-                count++;
-            }
-            total += Math.max(0, count - 1) * TAB_GAP;
+        tabTracked = true;
+        int total = tabStripWidth();
+        if (total > available) {
+            tabTracked = false;
+            total = tabStripWidth();
         }
-        tabStartX = panelX + (panelW - total) / 2;
-        if (tabStartX < panelX + 4) {
-            tabStartX = panelX + 4;
+        if (total > available) {
+            int sum = 0;
+            for (int i = 0; i < TABS.length; i++) {
+                if (tabInStrip(i) && tabVisible(i)) {
+                    sum += tabW[i];
+                }
+            }
+            for (int i = 0; i < TABS.length; i++) {
+                if (tabInStrip(i) && tabVisible(i)) {
+                    tabW[i] = Math.max(10, tabW[i] * available / Math.max(1, sum));
+                }
+            }
         }
-        int limit = panelX + panelW - CLOSE_RIGHT - 4;
+        tabStartX = panelX + Math.max(4, (panelW - tabStripWidth()) / 2);
         int tx = tabStartX;
         for (int i = 0; i < TABS.length; i++) {
-            if (!tabVisible(i)) {
+            if (!tabInStrip(i) || !tabVisible(i)) {
                 continue;
             }
             tabX[i] = tx;
-            if (tabX[i] + tabW[i] > limit) {
-                tabW[i] = Math.max(0, limit - tabX[i]);
-            }
             tx += tabW[i] + TAB_GAP;
         }
+        tabOverflowX = tx;
+        tabOverflowW = this.q != null ? this.q.a("...") + TAB_PAD_X : 24;
+        int limit = panelX + panelW - CLOSE_RIGHT - 4;
+        if (tabOverflowX + tabOverflowW > limit) {
+            tabOverflowW = Math.max(10, limit - tabOverflowX);
+        }
+        // Overflow dropdown geometry: one 12 px row per page not in the strip.
+        int widest = 40;
+        int rows = 0;
+        for (int i = 0; i < TABS.length; i++) {
+            overflowRowY[i] = -1;
+            if (tabInStrip(i) || !tabVisible(i)) {
+                continue;
+            }
+            widest = Math.max(widest, this.q != null
+                    ? this.q.a(letterSpace(TABS[i].toUpperCase(java.util.Locale.ROOT))) + 16 : 40);
+            rows++;
+        }
+        overflowPanelW = Math.min(widest, Math.max(10, panelX + panelW - 4 - tabOverflowX));
+        overflowPanelY = tabY + tabH + 2;
+        overflowPanelH = rows * TAB_OVERFLOW_ROW + 4;
+        int orow = 0;
+        for (int i = 0; i < TABS.length; i++) {
+            if (tabInStrip(i) || !tabVisible(i)) {
+                continue;
+            }
+            overflowRowY[i] = overflowPanelY + 2 + orow * TAB_OVERFLOW_ROW;
+            orow++;
+        }
+    }
+
+    /** Strip width including the overflow box; also refills tabW from the current labels. */
+    private int tabStripWidth() {
+        int total = 0;
+        int count = 0;
+        for (int i = 0; i < TABS.length; i++) {
+            if (!tabInStrip(i) || !tabVisible(i)) {
+                continue;
+            }
+            tabW[i] = this.q != null ? this.q.a(tabLabel(i)) + TAB_PAD_X : 30;
+            total += tabW[i];
+            count++;
+        }
+        total += Math.max(1, count) * TAB_GAP;
+        total += this.q != null ? this.q.a("...") + TAB_PAD_X : 24;
+        return total;
+    }
+
+    /** Lunar's root strip: MODS / SETTINGS / WAYPOINTS (research/125 section 2). */
+    private boolean tabInStrip(int index) {
+        return index == TAB_MODS || index == TAB_SETTINGS || index == TAB_WAYPOINTS;
+    }
+
+    private String tabLabel(int index) {
+        String text = TABS[index].toUpperCase(java.util.Locale.ROOT);
+        return tabTracked ? letterSpace(text) : text;
     }
 
     /** Tabs that draw the Lunar root: profile rail on the left, content on the right. */
@@ -12484,15 +12841,11 @@ public class OjbsScreen extends axu {
         profileListW = Math.min(RAIL_W, panelW);
         profileListH = Math.max(0, panelH - PROFILE_LIST_H_OFF);
         int bottom = panelY + panelH;
-        profileSharing = false; // no profile sharing/import path in the fixed helper set
-        profileBtnX = panelX + 5;
-        profileBtnSaveY = bottom - 46;
-        profileBtnShareY = bottom - 60;
-        profileBtnImportY = bottom - 74;
-        hudEditBtnX = panelX + 8;
-        hudEditBtnY = bottom - 16;
-        hudEditBtnW = 88;
-        hudEditBtnH = 11;
+        profileBtnX = panelX + 2;
+        hudEditBtnW = Math.max(20, Math.min(RAIL_W, panelW) - 4);
+        profileBtnShareY = bottom - 46;
+        profileBtnSaveY = bottom - 30;
+        hudEditBtnY = bottom - 14;
         if (profileCount == 0) {
             profileNames[0] = OjbsHelper.getProfileName();
             if (profileNames[0] == null || profileNames[0].length() == 0) {
@@ -12502,19 +12855,6 @@ public class OjbsScreen extends axu {
             profileIndex = 0;
         }
         profileIndex = clampInt(profileIndex, 0, profileCount - 1);
-    }
-
-    private int tabTotalWidth() {
-        int total = 0;
-        int count = 0;
-        for (int i = 0; i < TABS.length; i++) {
-            if (!tabVisible(i)) {
-                continue;
-            }
-            total += tabW[i];
-            count++;
-        }
-        return Math.max(0, total + Math.max(0, count - 1) * TAB_GAP);
     }
 
     private void layoutRail() {
@@ -12575,49 +12915,61 @@ public class OjbsScreen extends axu {
         rowW = Math.max(1, railW - 6);
     }
 
-    /** Toolbar row (chips, sort, layout, search) and card viewport of the Mods tab. */
+    /** Toolbar row (chips, layout/sort icons, search) and card viewport of the Mods tab. */
     private void layoutModsTab() {
         int x = contentX;
         int y = contentY;
         int w = contentW;
         chipActiveCount = categoryChipCount;
+        chipTracked = true;
+        int gap = 4;
+        int rowY = y + 1;
+        int searchMin = 60;
+        int iconRoom = 14 + 4 + 14;   // layout + sort glyphs after the chips
+        int chipTotal = chipRowWidth() + gap * Math.max(0, chipActiveCount - 1);
+        if (chipTotal + iconRoom + gap + searchMin > w) {
+            chipTracked = false;
+            chipTotal = chipRowWidth() + gap * Math.max(0, chipActiveCount - 1);
+        }
+        int availChips = Math.max(48, w - iconRoom - gap - searchMin);
         int cx = x;
-        int cy = y + 1;
         for (int i = 0; i < chipActiveCount; i++) {
-            int cw = this.q.a(chipLabels[i]) + 16;
-            if (cx + cw > x + w && cx > x) {
-                cx = x;
-                cy += CHIP_H + 3;
+            int cw = this.q.a(chipDisplayLabel(i)) + 16;
+            if (chipTotal > availChips) {
+                cw = Math.max(14, cw * availChips / Math.max(1, chipTotal));
             }
             chipX[i] = cx;
-            chipY[i] = cy;
+            chipY[i] = rowY;
             chipW[i] = cw;
-            cx += cw + 4;
+            cx += cw + gap;
         }
-        int rowBottom = cy + CHIP_H;
-        int iconsX = cx;
-        int iconsY = cy;
-        if (iconsX + 14 + 4 + 14 + 4 + 40 > x + w) {
-            iconsX = x;
-            iconsY = rowBottom + 3;
-        }
-        sortX = iconsX;
-        sortY = iconsY;
-        sortW = 14;
-        sortH = 14;
-        layoutBtnX = sortX + 18;
-        layoutBtnY = iconsY;
+        // Lunar's order: nine-dot layout, then the sort arrows, then the search field.
+        layoutBtnX = cx;
+        layoutBtnY = rowY;
         layoutBtnW = 14;
-        layoutBtnH = 14;
-        searchX = layoutBtnX + 18;
-        searchY = iconsY;
-        searchW = Math.max(0, x + w - searchX);
-        searchH = 14;
-        int cardsTop = Math.max(rowBottom, iconsY + 14) + 7;
+        layoutBtnH = CHIP_H;
+        sortX = layoutBtnX + 18;
+        sortY = rowY;
+        sortW = 14;
+        sortH = CHIP_H;
+        searchH = SEARCH_H;
+        int searchRight = x + w;
+        searchW = Math.min(114, Math.max(0, searchRight - (sortX + 18) - 4));
+        searchX = searchRight - searchW;
+        searchY = rowY;
+        int cardsTop = rowY + CHIP_H + 7;
         cardAreaX = x;
         cardAreaY = cardsTop;
         cardAreaW = w;
         cardAreaH = Math.max(0, contentY + contentH - cardsTop);
+    }
+
+    private int chipRowWidth() {
+        int sum = 0;
+        for (int i = 0; i < chipActiveCount; i++) {
+            sum += this.q.a(chipDisplayLabel(i)) + 16;
+        }
+        return sum;
     }
 
     /** Settings shell: three page tabs in the nested header, then the option viewport. */
@@ -12797,9 +13149,14 @@ public class OjbsScreen extends axu {
         }
     }
 
-    /** Card grid viewport: 3 columns of 115 wide, 8 px gaps, scrolled by whole rows. */
+    /** Card grid viewport: 3 columns (125), the card narrowed before a column is dropped. */
     private void layoutCards() {
-        cardCols = Math.max(1, Math.min(CARD_COLS, (cardAreaW + CARD_GAP) / (CARD_W + CARD_GAP)));
+        cardCols = CARD_COLS;
+        int usable = Math.max(1, cardAreaW - (cardCols - 1) * CARD_GAP);
+        cardW = Math.max(56, Math.min(CARD_W, usable / cardCols));
+        if (cardW * cardCols + (cardCols - 1) * CARD_GAP > cardAreaW) {
+            cardCols = Math.max(1, (cardAreaW + CARD_GAP) / (cardW + CARD_GAP));
+        }
         int cardH = cardCompact ? CARD_H_COMPACT : CARD_H;
         cardVisibleRows = Math.max(0, (cardAreaH + CARD_GAP) / (cardH + CARD_GAP));
         cardRowCount = (visibleCount + cardCols - 1) / cardCols;
@@ -12816,7 +13173,7 @@ public class OjbsScreen extends axu {
                     break;
                 }
                 int index = visible[vi];
-                cardX[index] = cardAreaX + c * (CARD_W + CARD_GAP);
+                cardX[index] = cardAreaX + c * (cardW + CARD_GAP);
                 cardY[index] = cardAreaY + r * (cardH + CARD_GAP);
             }
         }
@@ -13263,6 +13620,15 @@ public class OjbsScreen extends axu {
             }
         }
         hoverClose = inRect(mouseX, mouseY, closeX, closeY, closeW, closeH);
+        overflowHoverTab = -1;
+        if (overflowOpen) {
+            for (int i = 0; i < TABS.length; i++) {
+                if (overflowRowY[i] >= 0 && inRect(mouseX, mouseY, tabOverflowX, overflowRowY[i],
+                        Math.max(1, overflowPanelW), TAB_OVERFLOW_ROW)) {
+                    overflowHoverTab = i;
+                }
+            }
+        }
         hoverChip = -1;
         for (int i = 0; i < chipActiveCount; i++) {
             if (inRect(mouseX, mouseY, chipX[i], chipY[i], chipW[i], CHIP_H)) {
@@ -13352,22 +13718,22 @@ public class OjbsScreen extends axu {
                     continue;
                 }
                 int h = cardCompact ? CARD_H_COMPACT : CARD_H;
-                if (!inRect(mouseX, mouseY, cardX[i], cardY[i], CARD_W, h)) {
+                if (!inRect(mouseX, mouseY, cardX[i], cardY[i], cardW, h)) {
                     continue;
                 }
                 hoverCard = i;
                 if (cardCompact) {
-                    if (inRect(mouseX, mouseY, cardX[i] + CARD_W - 23, cardY[i] + 4, 18, 14)) {
+                    if (inRect(mouseX, mouseY, cardX[i] + cardW - 23, cardY[i] + 4, 18, 14)) {
                         hoverCardPill = i;
                     }
                 } else {
-                    if (inRect(mouseX, mouseY, cardX[i] + 1, cardY[i] + CARD_H - 20, CARD_W - 2, 20)) {
+                    if (inRect(mouseX, mouseY, cardX[i], cardY[i] + CARD_H - 20, cardW, 20)) {
                         hoverCardPill = i;
                     }
                     if (inRect(mouseX, mouseY, cardX[i] + 3, cardY[i] + 3, 11, 11)) {
                         hoverCardStar = i;
                     }
-                    if (inRect(mouseX, mouseY, cardX[i] + CARD_W - 16, cardY[i] + CARD_H - 38, 14, 16)) {
+                    if (inRect(mouseX, mouseY, cardX[i] + cardW - 16, cardY[i] + CARD_H - 38, 14, 18)) {
                         hoverCardGear = i;
                     }
                 }
@@ -13472,33 +13838,57 @@ public class OjbsScreen extends axu {
         }
     }
 
-    /** "All" plus one chip per distinct category of the pushed mod table. */
+    /** ALL + NEW + up to three categories, Lunar's five-chip row (HUD/SERVER/MECHANIC first). */
     private void buildCategoryLabels() {
-        chipLabels[0] = "All";
-        int n = 1;
-        for (int i = 0; i < modCount && n < CHIP_COUNT; i++) {
+        chipKind[0] = 0;
+        chipLabels[0] = "ALL";
+        chipKind[1] = 1;
+        chipLabels[1] = "NEW";
+        int n = 2;
+        // Lunar's own order first, then any other pushed category, deduped case-insensitively.
+        String[] prefer = {"HUD", "SERVER", "MECHANIC"};
+        for (int p = 0; p < prefer.length && n < MOD_CHIP_COUNT; p++) {
+            if (hasCategory(prefer[p])) {
+                chipKind[n] = 2;
+                chipLabels[n++] = prefer[p];
+            }
+        }
+        for (int i = 0; i < modCount && n < MOD_CHIP_COUNT; i++) {
             String cat = modCategories[i] == null || modCategories[i].length() == 0
                     ? "Misc" : modCategories[i];
             boolean seen = false;
-            for (int k = 1; k < n; k++) {
+            for (int k = 2; k < n; k++) {
                 if (cat.equalsIgnoreCase(chipLabels[k])) {
                     seen = true;
                     break;
                 }
             }
             if (!seen) {
+                chipKind[n] = 2;
                 chipLabels[n++] = cat;
             }
         }
         categoryChipCount = n;
-        if (categoryFilter >= categoryChipCount) {
+        if (categoryFilter >= categoryChipCount || categoryFilter < 0) {
             categoryFilter = 0;
         }
+    }
+
+    private boolean hasCategory(String name) {
+        for (int i = 0; i < modCount; i++) {
+            if (name.equalsIgnoreCase(modCategories[i])) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private boolean matchesCategory(int i) {
         if (categoryFilter <= 0 || categoryFilter >= categoryChipCount) {
             return true;
+        }
+        if (chipKind[categoryFilter] == 1) {
+            return modNew[i];
         }
         String cat = chipLabels[categoryFilter];
         return cat != null && cat.equalsIgnoreCase(modCategories[i]);
@@ -17480,6 +17870,7 @@ public class OjbsScreen extends axu {
             return;
         }
         selectedTab = index;
+        overflowOpen = false;
         focusArea = AREA_TABS;
         capturingKey = false;
         captureOption = -1;
@@ -17513,6 +17904,10 @@ public class OjbsScreen extends axu {
     }
 
     private void handleEscape() {
+        if (overflowOpen) {
+            overflowOpen = false;
+            return;
+        }
         if (selectedTab == TAB_WAYPOINTS && keyWaypointsEscape()) {
             return;
         }
@@ -17618,6 +18013,21 @@ public class OjbsScreen extends axu {
         if (inRect(mouseX, mouseY, closeX, closeY, closeW, closeH)) {
             closeScreen();
             return;
+        }
+        if (inRect(mouseX, mouseY, tabOverflowX, tabY, tabOverflowW, tabH)) {
+            overflowOpen = !overflowOpen;
+            return;
+        }
+        if (overflowOpen) {
+            for (int i = 0; i < TABS.length; i++) {
+                if (overflowRowY[i] >= 0 && inRect(mouseX, mouseY, tabOverflowX, overflowRowY[i],
+                        Math.max(1, overflowPanelW), TAB_OVERFLOW_ROW)) {
+                    overflowOpen = false;
+                    switchTab(i);
+                    return;
+                }
+            }
+            overflowOpen = false;
         }
         for (int i = 0; i < TABS.length; i++) {
             if (!tabVisible(i) || tabW[i] <= 0) {
@@ -17774,16 +18184,16 @@ public class OjbsScreen extends axu {
                 continue;
             }
             int h = cardCompact ? CARD_H_COMPACT : CARD_H;
-            if (!inRect(mouseX, mouseY, cardX[i], cardY[i], CARD_W, h)) {
+            if (!inRect(mouseX, mouseY, cardX[i], cardY[i], cardW, h)) {
                 continue;
             }
             if (cardCompact) {
-                if (inRect(mouseX, mouseY, cardX[i] + CARD_W - 23, cardY[i] + 4, 18, 14)) {
+                if (inRect(mouseX, mouseY, cardX[i] + cardW - 23, cardY[i] + 4, 18, 14)) {
                     toggleMod(i);
                     return;
                 }
             } else {
-                if (inRect(mouseX, mouseY, cardX[i] + 1, cardY[i] + CARD_H - 20, CARD_W - 2, 20)) {
+                if (inRect(mouseX, mouseY, cardX[i], cardY[i] + CARD_H - 20, cardW, 20)) {
                     toggleMod(i);
                     return;
                 }
@@ -17791,7 +18201,7 @@ public class OjbsScreen extends axu {
                     modFavourite[i] = !modFavourite[i];
                     return;
                 }
-                if (inRect(mouseX, mouseY, cardX[i] + CARD_W - 16, cardY[i] + CARD_H - 38, 14, 16)) {
+                if (inRect(mouseX, mouseY, cardX[i] + cardW - 16, cardY[i] + CARD_H - 38, 14, 18)) {
                     selectMod(i);
                     detailOpen = true;
                     focusArea = AREA_DETAIL;
