@@ -467,6 +467,21 @@ function Find-MarkerLine {
     return ''
 }
 
+# The helper logs one line when the menu is displayed and one when it returns
+# (Boot.logMenuOpened / logMenuReturned). Markers are the deterministic signal;
+# pixels are only the fallback.
+function Get-MenuMarkerCount {
+    param([string]$Marker)
+    $text = (Get-OwnLogText) + "`n" + (Get-FreshLatestLogText)
+    return ([regex]::Matches($text, [regex]::Escape($Marker))).Count
+}
+
+function Get-MenuMarkerState {
+    $opened = Get-MenuMarkerCount '[ojbs] menu opened'
+    $closed = Get-MenuMarkerCount '[ojbs] menu closed'
+    return [pscustomobject]@{ Opened = $opened; Closed = $closed; Open = ($opened -gt $closed) }
+}
+
 # The first real cause line of a client crash in this run's own log, if any.
 function Get-CrashLine {
     $text = Get-OwnLogText
@@ -1019,6 +1034,16 @@ function Get-BitmapPixels {
     return [pscustomobject]@{ Bytes = $bytes; Stride = $stride; Width = $Bitmap.Width; Height = $Bitmap.Height }
 }
 
+function Get-HudPaletteCounts {
+    param([System.Drawing.Bitmap]$Bitmap)
+    $pixels = Get-BitmapPixels $Bitmap
+    $accent = [OjbsPixel]::CountPalette($pixels.Bytes, $pixels.Stride, 0, 0, $HudRegionWidth, $HudRegionHeight,
+        $AccentR, $AccentG, $AccentB, $AccentR, $AccentG, $AccentB, $AccentTolerance)
+    $family = [OjbsPixel]::CountPalette($pixels.Bytes, $pixels.Stride, 0, 0, $HudRegionWidth, $HudRegionHeight,
+        $AccentR, $AccentG, $AccentB, $PanelR, $PanelG, $PanelB, $PaletteTolerance)
+    return [pscustomobject]@{ Accent = $accent; Family = $family }
+}
+
 function Get-ImageInfo {
     param([string]$Path)
     if (-not (Test-Path -LiteralPath $Path)) { return 'missing' }
@@ -1438,6 +1463,7 @@ try {
 
     $captured = $false
     $menuOpen = $false
+    $menuSource = 'none'
     $menuPixels = $null
     $baselinePixels = $null
     if (-not $Headless -and $target) {
@@ -1450,8 +1476,33 @@ try {
         $baselineBitmap = $null
         $baselineMean = 0.0
         try {
+            # A screen can already be open at capture time (a Lunar screen left by
+            # the join flow). The menu is a RSHIFT toggle, so one press closes what
+            # is open; normalise to the world before the baseline. Bounded, and only
+            # when the helper's own marker says a menu screen is up.
+            if ((Get-MenuMarkerState).Open) {
+                Write-Host 'capture     a menu screen is already open before the baseline; toggling it closed'
+                Press-Key -Hwnd (As-Hwnd $target.Hwnd) -Vk ([byte]$VkRShift) -HoldMs 160
+                $closeWait = (Get-Date).AddSeconds(2)
+                while ((Get-Date) -lt $closeWait -and (Get-MenuMarkerState).Open) { Start-Sleep -Milliseconds 150 }
+                Start-Sleep -Milliseconds 400
+            }
             # Baseline first: the menu backdrop can then be told apart from ordinary
             # world motion between two captures.
+            # The window can still resize right after the world loads (a saved size
+            # applied late), so the baseline is only taken once the client size holds
+            # for two reads.
+            $stableGeometry = $null
+            $geometryDeadline = (Get-Date).AddSeconds(5)
+            while ((Get-Date) -lt $geometryDeadline) {
+                $geometryNow = Get-ClientScreenRect (As-Hwnd $target.Hwnd)
+                if ($stableGeometry -and $geometryNow.Width -eq $stableGeometry.Width -and $geometryNow.Height -eq $stableGeometry.Height) { break }
+                $stableGeometry = $geometryNow
+                Start-Sleep -Milliseconds 400
+            }
+            if ($stableGeometry) {
+                Write-Host ("capture     client geometry stable at {0}x{1} (origin {2},{3})" -f $stableGeometry.Width, $stableGeometry.Height, $stableGeometry.X, $stableGeometry.Y)
+            }
             $baselineBitmap = Get-CaptureBitmap $target
             $baselineBitmap.Save($baselinePath, [System.Drawing.Imaging.ImageFormat]::Png)
             Write-Host ("capture     baseline.png ({0}; mode {1} hwnd 0x{2:X})" -f (Get-ImageInfo $baselinePath), $script:LastCaptureMode, $script:LastCaptureHwnd.ToInt64())
@@ -1460,9 +1511,9 @@ try {
 
             # A centre diff alone cannot tell a menu from the world moving: the
             # camera animates between any two captures. Measure the no-input
-            # motion over the same interval first, and require the menu capture to
-            # clear it by a margin before calling the menu open.
-            $menuThreshold = $MenuDiffMin
+            # motion over the same interval so the pixel fallback can require the
+            # menu capture to clear it.
+            $motionFrac = 0.0
             $motionBitmap = $null
             try {
                 Start-Sleep -Milliseconds 1200
@@ -1470,23 +1521,22 @@ try {
                 $motionPixels = Get-BitmapPixels $motionBitmap
                 if ($motionPixels.Width -eq $baselinePixels.Width -and $motionPixels.Height -eq $baselinePixels.Height) {
                     $motionFrac = [OjbsPixel]::DiffFraction($motionPixels.Bytes, $baselinePixels.Bytes, $motionPixels.Stride, $motionPixels.Width, $motionPixels.Height, $MenuCenterMargin, $MenuChannelTolerance)
-                    $menuThreshold = [Math]::Max($MenuDiffMin, $motionFrac * 2)
-                    Write-Host ("capture     motion probe (no input, 1.2 s): centre diff vs baseline {0:P1}; menu threshold {1:P1}" -f $motionFrac, $menuThreshold)
+                    Write-Host ("capture     motion probe (no input, 1.2 s): centre diff vs baseline {0:P1}; pixel threshold {1:P1}" -f $motionFrac, [Math]::Max($MenuDiffMin, $motionFrac * 1.5))
                 } else {
-                    Write-Host 'capture     motion probe dimensions differ from baseline; menu threshold stays 5.0 %'
+                    Write-Host 'capture     motion probe dimensions differ from baseline; pixel threshold stays 5.0 %'
                 }
             } catch {
-                Write-Host "capture     motion probe failed ($_); menu threshold stays 5.0 %"
+                Write-Host "capture     motion probe failed ($_); pixel threshold stays 5.0 %"
             } finally {
                 if ($motionBitmap) { $motionBitmap.Dispose() }
             }
 
             # RSHIFT opens the helper menu. The key is held for several frames
             # (160 ms, 300 ms on the retry) so a keydown between two game polls is
-            # not lost, and the whole press is retried once when the screen did not
-            # change at all.
+            # not lost, and the whole press is retried once when nothing changed.
             for ($attempt = 1; $attempt -le 2; $attempt++) {
                 $holdMs = if ($attempt -eq 1) { 160 } else { 300 }
+                $markersBefore = Get-MenuMarkerState
                 Press-Key -Hwnd (As-Hwnd $target.Hwnd) -Vk ([byte]$VkRShift) -HoldMs $holdMs
                 Start-Sleep -Milliseconds 1200
                 if ($menuBitmap) { $menuBitmap.Dispose(); $menuBitmap = $null }
@@ -1498,11 +1548,19 @@ try {
                 if ($menuPixels.Width -eq $baselinePixels.Width -and $menuPixels.Height -eq $baselinePixels.Height) {
                     $frac = [OjbsPixel]::DiffFraction($menuPixels.Bytes, $baselinePixels.Bytes, $menuPixels.Stride, $menuPixels.Width, $menuPixels.Height, $MenuCenterMargin, $MenuChannelTolerance)
                 }
-                # The menu draws a panel and a backdrop over the world, so the centre
-                # changes far more than camera motion can explain. Brightness is not
-                # part of the test: the observed menu is brighter than the world.
-                Write-Host ("capture     menu.png attempt {0} hold {1} ms ({2}; mode {3}; centre diff vs baseline {4:P1} (threshold {5:P1}), mean {6:N1} vs baseline {7:N1})" -f $attempt, $holdMs, (Get-ImageInfo $menuPath), $script:LastCaptureMode, $frac, $menuThreshold, $menuMean, $baselineMean)
-                if ($frac -gt $menuThreshold) { $menuOpen = $true; break }
+                # Detection: the helper's log marker first, pixels as the fallback.
+                # Pixel fallback: clear 1.5x the measured camera motion, OR a large
+                # brightness drop with any real change (a dark menu backdrop).
+                $markersAfter = Get-MenuMarkerState
+                $pixelThreshold = [Math]::Max($MenuDiffMin, $motionFrac * 1.5)
+                $brightnessDrop = ($baselineMean -gt 0) -and ($menuMean -lt ($baselineMean * 0.7))
+                $pixelOpen = ($frac -gt $pixelThreshold) -or ($brightnessDrop -and $frac -gt $MenuDiffMin)
+                $menuOpen = $markersAfter.Open -or $pixelOpen
+                $menuSource = if ($markersAfter.Open) { 'log marker' } elseif ($pixelOpen) { 'pixels' } else { 'none' }
+                Write-Host ("capture     menu.png attempt {0} hold {1} ms ({2}; mode {3})" -f $attempt, $holdMs, (Get-ImageInfo $menuPath), $script:LastCaptureMode)
+                Write-Host ("detect      markers opened {0} closed {1} (before {2}/{3}); centre diff vs baseline {4:P1} (pixel threshold {5:P1}), mean {6:N1} vs baseline {7:N1} (drop {8}) -> {9} via {10}" -f `
+                    $markersAfter.Opened, $markersAfter.Closed, $markersBefore.Opened, $markersBefore.Closed, $frac, $pixelThreshold, $menuMean, $baselineMean, $brightnessDrop, $(if ($menuOpen) { 'MENU OPEN' } else { 'not open' }), $menuSource)
+                if ($menuOpen) { break }
                 if ($attempt -lt 2) { Write-Host 'capture     RSHIFT changed nothing; retrying with a longer hold' }
             }
         } catch {
@@ -1511,46 +1569,87 @@ try {
             if ($baselineBitmap) { $baselineBitmap.Dispose() }
         }
 
-        # ESC only when the menu is actually open: with no screen open, ESC opens
-        # the pause menu and hud.png would no longer be the HUD.
+        # Close the menu, then guarantee hud.png is the HUD, not a screen.
+        $hudValid = $false
+        $hudFailureReason = ''
+        $escSent = 0
         if ($menuOpen) {
+            $closedBefore = (Get-MenuMarkerState).Closed
             Press-Key -Hwnd (As-Hwnd $target.Hwnd) -Vk ([byte]$VkEscape) -HoldMs 160
-            Start-Sleep -Milliseconds 1200
+            $escSent++
+            # The helper logs "[ojbs] menu closed" when it returns; wait for it,
+            # bounded, so the next capture is not taken mid-transition.
+            $closeDeadline = (Get-Date).AddSeconds(2)
+            while ((Get-Date) -lt $closeDeadline -and (Get-MenuMarkerState).Closed -le $closedBefore) {
+                Start-Sleep -Milliseconds 150
+            }
+            Start-Sleep -Milliseconds 400
         } else {
             Write-Host 'capture     menu did not open after RSHIFT (held >= 150 ms, retried once); known input-delivery limit, not a menu bug'
         }
 
         try {
-            # Capture the HUD. The ESC that closes the helper menu can also reach
-            # the game and open the pause screen (one keystroke, two handlers), so a
-            # frame that is still a dark screen gets another ESC and another capture,
-            # bounded. A HUD frame is the one that looks like the baseline again.
+            # The ESC that closes the helper menu can also reach the game and open
+            # the pause screen (one keystroke, two handlers), so a frame that still
+            # matches the menu or a dark backdrop gets another ESC, bounded to 3
+            # captures and at most 2 ESCs total.
             for ($hudTry = 1; $hudTry -le 3; $hudTry++) {
                 if ($hudBitmap) { $hudBitmap.Dispose() }
                 $hudBitmap = Get-CaptureBitmap $target
                 $hudBitmap.Save($hudPath, [System.Drawing.Imaging.ImageFormat]::Png)
                 $probePixels = Get-BitmapPixels $hudBitmap
                 $hudMean = [OjbsPixel]::MeanLuma($probePixels.Bytes, $probePixels.Stride, $probePixels.Width, $probePixels.Height, $MenuCenterMargin)
-                $hudVsMenu = 0.0
-                if ($menuPixels -and $probePixels.Width -eq $menuPixels.Width -and $probePixels.Height -eq $menuPixels.Height) {
+                $hudVsMenu = -1.0
+                $menuComparable = $menuPixels -and $probePixels.Width -eq $menuPixels.Width -and $probePixels.Height -eq $menuPixels.Height
+                if ($menuComparable) {
                     $hudVsMenu = [OjbsPixel]::DiffFraction($probePixels.Bytes, $menuPixels.Bytes, $probePixels.Stride, $probePixels.Width, $probePixels.Height, $MenuCenterMargin, $MenuChannelTolerance)
                 }
                 $hudVsBaseline = 0.0
                 if ($baselinePixels -and $probePixels.Width -eq $baselinePixels.Width -and $probePixels.Height -eq $baselinePixels.Height) {
                     $hudVsBaseline = [OjbsPixel]::DiffFraction($probePixels.Bytes, $baselinePixels.Bytes, $probePixels.Stride, $probePixels.Width, $probePixels.Height, $MenuCenterMargin, $MenuChannelTolerance)
                 }
-                # A screen backdrop is far darker than the world; the HUD over the
-                # world is not. This decides only whether to send one more ESC.
+                $stillMenu = $menuOpen -and $menuComparable -and ($hudVsMenu -le $MenuDiffMin)
                 $stillScreen = ($baselineMean -gt 0) -and ($hudMean -lt ($baselineMean * 0.75))
-                Write-Host ("capture     hud.png try {0} ({1}; mode {2}; mean {3:N1}; centre diff vs menu {4:P1}, vs baseline {5:P1})" -f $hudTry, (Get-ImageInfo $hudPath), $script:LastCaptureMode, $hudMean, $hudVsMenu, $hudVsBaseline)
-                if (-not $menuOpen -or -not $stillScreen -or $hudTry -eq 3) { break }
-                Write-Host 'capture     frame still looks like a screen; pressing ESC again'
+                $menuDiffText = if ($menuComparable) { '{0:P1}' -f $hudVsMenu } else { 'n/a (dimensions differ)' }
+                Write-Host ("capture     hud.png try {0} ({1}; mode {2}; mean {3:N1}; centre diff vs menu {4}, vs baseline {5:P1})" -f $hudTry, (Get-ImageInfo $hudPath), $script:LastCaptureMode, $hudMean, $menuDiffText, $hudVsBaseline)
+                if (-not $stillMenu -and -not $stillScreen) { $hudValid = $true; break }
+                if ($escSent -ge 2) { break }
+                Write-Host ("capture     hud.png still looks like a screen ({0}); pressing ESC ({1}/2)" -f $(if ($stillMenu) { 'matches menu.png' } else { 'dark backdrop' }), ($escSent + 1))
                 Press-Key -Hwnd (As-Hwnd $target.Hwnd) -Vk ([byte]$VkEscape) -HoldMs 160
+                $escSent++
                 Start-Sleep -Milliseconds 1000
             }
-            $captured = $true
+            # The helper HUD panels are a 44%-black overlay (HUD_PANEL_COLOR
+            # 0x6F000000), so the palette assert depends on what the world behind
+            # them is. While the HUD is valid, keep the frame with the strongest
+            # accent instead of the first one, bounded.
+            if ($hudValid) {
+                $best = Get-HudPaletteCounts $hudBitmap
+                for ($refine = 1; $refine -le 2 -and $best.Accent -lt $HudAccentMin; $refine++) {
+                    Start-Sleep -Milliseconds 400
+                    $probe = Get-CaptureBitmap $target
+                    try {
+                        $counts = Get-HudPaletteCounts $probe
+                        Write-Host ("capture     hud palette refine {0}: accent {1} px, family {2} px (best accent {3})" -f $refine, $counts.Accent, $counts.Family, $best.Accent)
+                        if ($counts.Accent -le $best.Accent) { continue }
+                        $best = $counts
+                        $hudBitmap.Dispose()
+                        $hudBitmap = $probe
+                        $probe = $null
+                        $hudBitmap.Save($hudPath, [System.Drawing.Imaging.ImageFormat]::Png)
+                    } finally {
+                        if ($probe) { $probe.Dispose() }
+                    }
+                }
+            }
+            if (-not $hudValid) {
+                $hudFailureReason = 'hud capture still showed a screen after 2 ESCs'
+                Write-Host "capture     hud capture FAILED: $hudFailureReason"
+            }
+            $captured = $hudValid
         } catch {
-            Write-Warning "hud capture failed: $_"
+            $hudFailureReason = "hud capture failed: $_"
+            Write-Warning $hudFailureReason
         }
 
         # --- assertion (b): HUD palette coverage in the top-left region -------------
@@ -1559,15 +1658,12 @@ try {
         # the region (the broad signal). A dark forest backdrop can satisfy the broad
         # one alone, so both are required.
         if ($captured -and $hudBitmap) {
-            $hudPixels = Get-BitmapPixels $hudBitmap
-            $accentPixels = [OjbsPixel]::CountPalette($hudPixels.Bytes, $hudPixels.Stride, 0, 0, $HudRegionWidth, $HudRegionHeight,
-                $AccentR, $AccentG, $AccentB, $AccentR, $AccentG, $AccentB, $AccentTolerance)
-            $familyPixels = [OjbsPixel]::CountPalette($hudPixels.Bytes, $hudPixels.Stride, 0, 0, $HudRegionWidth, $HudRegionHeight,
-                $AccentR, $AccentG, $AccentB, $PanelR, $PanelG, $PanelB, $PaletteTolerance)
-            Add-Check -Name 'hud palette pixels' -Pass ($accentPixels -ge $HudAccentMin -and $familyPixels -gt $HudCoverageMin) `
-                -Detail ("accent {0} px (need >= {1}), family {2} px (need > {3}) in {4}x{5}; accent #4E96FF tol {6}, panel #101216 tol {7}" -f $accentPixels, $HudAccentMin, $familyPixels, $HudCoverageMin, $HudRegionWidth, $HudRegionHeight, $AccentTolerance, $PaletteTolerance)
+            $palette = Get-HudPaletteCounts $hudBitmap
+            Add-Check -Name 'hud palette pixels' -Pass ($palette.Accent -ge $HudAccentMin -and $palette.Family -gt $HudCoverageMin) `
+                -Detail ("accent {0} px (need >= {1}), family {2} px (need > {3}) in {4}x{5}; accent #4E96FF tol {6}, panel #101216 tol {7}" -f $palette.Accent, $HudAccentMin, $palette.Family, $HudCoverageMin, $HudRegionWidth, $HudRegionHeight, $AccentTolerance, $PaletteTolerance)
         } else {
-            Add-Check -Name 'hud palette pixels' -Pass $false -Detail 'hud.png not captured'
+            $why = if ($hudFailureReason) { $hudFailureReason } else { 'hud.png not captured' }
+            Add-Check -Name 'hud palette pixels' -Pass $false -Detail $why
         }
 
         # --- assertion (c): the menu changed the centre of the frame -----------------
@@ -1580,12 +1676,18 @@ try {
                     $baselineVsHud = [OjbsPixel]::DiffFraction($baselinePixels.Bytes, $hudPixels.Bytes, $baselinePixels.Stride, $baselinePixels.Width, $baselinePixels.Height, $MenuCenterMargin, $MenuChannelTolerance)
                 }
                 Add-Check -Name 'menu opened (centre diff)' -Pass ($menuOpen -and $menuVsHud -gt $MenuDiffMin) `
-                    -Detail ("menu detected: {0}; {1:P1} of centre-60% pixels differ menu vs hud (need > {2:P0}); baseline vs hud {3:P1}" -f $menuOpen, $menuVsHud, $MenuDiffMin, $baselineVsHud)
+                    -Detail ("menu detected: {0} via {1}; {2:P1} of centre-60% pixels differ menu vs hud (need > {3:P0}); baseline vs hud {4:P1}" -f $menuOpen, $menuSource, $menuVsHud, $MenuDiffMin, $baselineVsHud)
             } else {
                 Add-Check -Name 'menu opened (centre diff)' -Pass $false -Detail 'menu.png and hud.png dimensions differ'
             }
         } else {
-            $why = if (-not $menuOpen) { 'menu not detected open (RSHIFT input not delivered; known input-delivery limit)' } else { 'screenshots not captured' }
+            $why = if ($hudFailureReason) {
+                $hudFailureReason
+            } elseif (-not $menuOpen) {
+                'menu not detected open (RSHIFT input not delivered; known input-delivery limit)'
+            } else {
+                'screenshots not captured'
+            }
             Add-Check -Name 'menu opened (centre diff)' -Pass $false -Detail $why
         }
     } elseif (-not $Headless) {

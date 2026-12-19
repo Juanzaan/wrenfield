@@ -126,6 +126,8 @@ public final class Boot {
     private static int lunarHeldKey = -1;
     private static long lunarHeldSince;
     private static long lunarLastRepeat;
+    /** Last screen seen by logMenuState, for the opened/closed markers the rig reads. */
+    private static Object menuScreen;
 
     // Lunar names are per-release (research/52 section 1.2); a miss is caught and falls back.
     private static final String LUNAR_SCREEN =
@@ -826,6 +828,7 @@ public final class Boot {
         // Runs after the helper: the RSHIFT edge that opens the Lunar menu is handled inside it,
         // so the first poll of a session already sees the new screen.
         lunarInputTick(minecraft);
+        logMenuState(minecraft);
     }
 
     /**
@@ -846,6 +849,36 @@ public final class Boot {
             }
         } catch (Throwable t) {
             System.err.println("[ojbs-helper] Boot.openMenu failed: " + t);
+        }
+    }
+
+    /** True for the ojbs menu screen and Lunar's mod-menu wrapper. */
+    private static boolean isMenuScreen(Object screen) {
+        if (screen == null) {
+            return false;
+        }
+        String name = screen.getClass().getName();
+        return name.startsWith("Ojbs") || name.indexOf("moonsworth") >= 0
+                || name.toLowerCase().indexOf("lunar") >= 0;
+    }
+
+    /**
+     * One deterministic marker per menu display and per return, read by the rig from the game
+     * log: "[ojbs] menu opened <screen>" / "[ojbs] menu closed". Polled from onFrame, so it
+     * covers every path that shows the menu, not just openMenu.
+     */
+    private static void logMenuState(Object minecraft) {
+        try {
+            Object screen = readObject(currentScreenField(minecraft), minecraft);
+            boolean isMenu = isMenuScreen(screen);
+            boolean wasMenu = isMenuScreen(menuScreen);
+            if (isMenu && screen != menuScreen) {
+                System.out.println("[ojbs] menu opened " + screen.getClass().getName());
+            } else if (!isMenu && wasMenu) {
+                System.out.println("[ojbs] menu closed");
+            }
+            menuScreen = screen;
+        } catch (Throwable ignored) {
         }
     }
 
