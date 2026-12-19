@@ -22,8 +22,10 @@ import org.lwjgl.input.Mouse;
  * a 32 px header, 16 px tabs at y+8 with 8 px gaps, a close at (w-24, 8), two-column option
  * rows fed from the pushed option table (general.json / performance.json / controls.json
  * equivalents), and the keybind editor with capture, modifier-aware display, clash badges and
- * per-row reset. Waypoints and staff are placeholder pages with a real path into the matching
- * mod's options. HUD, cosmetics, emotes and Apollo keep their rail+content layout and the
+ * per-row reset. Waypoints is a placeholder page with a real path into the matching mod's
+ * options; Staff is the staff page (research/102): XRAY/BHOP/NAMETAGS cards with
+ * unlocked/enabled/armed chips, rank and equipped badge, nametag/tab display toggles and the
+ * badge grid, all fed by optional helper getters and written through the edit ring. HUD, cosmetics, emotes and Apollo keep their rail+content layout and the
  * 18 px footer with key hints. Every metric is an integer in GUI-scaled units.
  *
  * Editor parity (research/52 section 3-4, research/58 section 3, research/12):
@@ -740,8 +742,83 @@ public class OjbsScreen extends axu {
     private int modCount;
     private int parsedTableRevision = -1;
     private long touchClock;
-    /** Staff tab only exists while a staff mod is enabled (research/52 3.2). */
+    /** Staff tab only exists while a staff mod is enabled (research/52 3.2, research/102). */
     private boolean staffTabVisible;
+
+    // ---- Staff tab (research/102) --------------------------------------------------------
+    // Staff state, rank/badge and display settings are read from the optional helper
+    // getters below by reflection, so this file keeps compiling (and the tab keeps working
+    // off the mod table) until the OjbsHelper bridge adds them:
+    //   OjbsHelper.getStaffState()      -> String[] "mod|unlocked|enabled|armed"
+    //   OjbsHelper.getStaffDisplay()    -> String[] "rank|id|name|colorHex",
+    //                                      "badge|equippedId|name", "display|key|true|false"
+    //   OjbsHelper.getBadgeCatalogue()  -> String[] "id|name|owned|equipped"
+    // Every write goes through the existing edit ring:
+    //   staff|<mod>|true|false, staff|display-<key>|true|false,
+    //   badge|equip|<id>, badge|clear|true.
+    private static final int STAFF_MOD_COUNT = 3;
+    private static final String[] STAFF_MOD_KEYS = {"xray", "bhop", "nametags"};
+    private static final String[] STAFF_MOD_LABELS = {"XRAY", "BHOP", "NAMETAGS"};
+    private static final int STAFF_DISPLAY_COUNT = 6;
+    private static final String[] STAFF_DISPLAY_KEYS = {
+        "nametag_logo", "nametag_plus", "nametag_badge", "tab_logo", "tab_plus", "tab_badge"
+    };
+    private static final String[] STAFF_DISPLAY_LABELS = {
+        "NT Logo", "NT Plus", "NT Badge", "TAB Logo", "TAB Plus", "TAB Badge"
+    };
+    private static final int STAFF_BADGE_MAX = 64;
+    private static final int STAFF_GETTERS = 3;
+    private static final int STAFF_GETTER_STATE = 0;
+    private static final int STAFF_GETTER_DISPLAY = 1;
+    private static final int STAFF_GETTER_BADGES = 2;
+    private static final String[] STAFF_GETTER_NAMES = {
+        "getStaffState", "getStaffDisplay", "getBadgeCatalogue"
+    };
+    /** Re-probe a missing getter every this many ticks (10 s at 20 tps). */
+    private static final int STAFF_PROBE_TICKS = 200;
+    /** Space kept below the staff card grid for rank, display settings and badges. */
+    private static final int STAFF_INFO_RESERVE = 96;
+    private final int[] staffModIndex = new int[STAFF_MOD_COUNT];
+    private final boolean[] staffUnlocked = new boolean[STAFF_MOD_COUNT];
+    private final boolean[] staffEnabled = new boolean[STAFF_MOD_COUNT];
+    private final boolean[] staffArmed = new boolean[STAFF_MOD_COUNT];
+    private final boolean[] staffStatePushed = new boolean[STAFF_MOD_COUNT];
+    /** Optimistic toggle value kept for 100 ticks after a click writes to the ring. */
+    private final boolean[] staffOverrideOn = new boolean[STAFF_MOD_COUNT];
+    private final int[] staffOverrideUntil = new int[STAFF_MOD_COUNT];
+    private String staffRankId = "";
+    private String staffRankName = "";
+    private int staffRankColor = TEXT_DIM;
+    private int staffBadgeId = -1;
+    private String staffBadgeName = "";
+    private final boolean[] staffDisplayOn = new boolean[STAFF_DISPLAY_COUNT];
+    private final boolean[] staffDisplayPushed = new boolean[STAFF_DISPLAY_COUNT];
+    private final String[] staffBadgeIds = new String[STAFF_BADGE_MAX];
+    private final String[] staffBadgeNames = new String[STAFF_BADGE_MAX];
+    private final boolean[] staffBadgeOwned = new boolean[STAFF_BADGE_MAX];
+    private final boolean[] staffBadgeEquipped = new boolean[STAFF_BADGE_MAX];
+    private int staffBadgeCount;
+    private final java.lang.reflect.Method[] staffGetters =
+            new java.lang.reflect.Method[STAFF_GETTERS];
+    private boolean staffGettersProbed;
+    private int staffGettersRevision = -1;
+    private int staffGettersTick = -STAFF_PROBE_TICKS;
+    private final int[] staffCardX = new int[STAFF_MOD_COUNT];
+    private final int[] staffCardY = new int[STAFF_MOD_COUNT];
+    private int staffCardW = CARD_W;
+    private int staffCardH = CARD_H;
+    private int staffInfoY;
+    private int staffDisplayY;
+    private int staffBadgeTop;
+    private int staffBadgeBottom;
+    private final int[] staffBadgeCellX = new int[STAFF_BADGE_MAX];
+    private final int[] staffBadgeCellY = new int[STAFF_BADGE_MAX];
+    private int staffBadgeCellW;
+    private int staffBadgeCellH;
+    private int staffClearX;
+    private int staffClearY;
+    private int staffClearW;
+    private int staffClearH;
 
     // ---- view state ----------------------------------------------------------------------
     private final int[] visible = new int[OjbsHelper.MAX_MODS];
@@ -1602,7 +1679,7 @@ public class OjbsScreen extends axu {
                     drawAuxTab(TAB_WAYPOINTS);
                     break;
                 case TAB_STAFF:
-                    drawAuxTab(TAB_STAFF);
+                    drawStaffTab();
                     break;
                 default:
                     break;
@@ -6519,8 +6596,719 @@ public class OjbsScreen extends axu {
     }
 
     // ======================================================================================
-    // Emotes tab and radial wheel
+    // Staff tab (research/102)
     // ======================================================================================
+    //
+    // Three sections, all bounded and all readable when nothing is pushed:
+    //   1. staff mod cards  - XRAY / BHOP / NAMETAGS with unlocked/enabled/armed chips;
+    //                         the pill writes staff|<mod>|true|false to the edit ring.
+    //   2. rank / badge     - rank colour and equipped badge from getStaffDisplay() or,
+    //                         when that getter is absent, a "rank=... badge=..." line in
+    //                         the pushed appearance panel.
+    //   3. display settings - nametag/tab logo, plus and badge toggles
+    //                         (staff|display-<key>|true|false), then the badge grid from
+    //                         getBadgeCatalogue() with badge|equip|<id> / badge|clear|true.
+    //
+    // The helper bridge is not in this file; the exact getters are named on the field
+    // block above. Without them the tab is driven by the mod table (a staff mod row's
+    // enabled flag stands in for unlocked+armed) and the rank/badge/display sections draw
+    // their inert state instead of failing.
+
+    /** Optional helper getters are probed by reflection so the file compiles either way. */
+    private void probeStaffGetters() {
+        int revision = OjbsHelper.getModTableRevision();
+        boolean stale = tick - staffGettersTick >= STAFF_PROBE_TICKS;
+        if (staffGettersProbed && revision == staffGettersRevision && !stale) {
+            return;
+        }
+        staffGettersProbed = true;
+        staffGettersRevision = revision;
+        staffGettersTick = tick;
+        for (int i = 0; i < STAFF_GETTERS; i++) {
+            try {
+                staffGetters[i] = OjbsHelper.class.getMethod(STAFF_GETTER_NAMES[i]);
+            } catch (Throwable ignored) {
+                staffGetters[i] = null;
+            }
+        }
+    }
+
+    /** One optional getter's rows, or null when the bridge does not expose it (yet). */
+    private String[] staffHelperRows(int slot) {
+        if (slot < 0 || slot >= STAFF_GETTERS) {
+            return null;
+        }
+        probeStaffGetters();
+        java.lang.reflect.Method method = staffGetters[slot];
+        if (method == null) {
+            return null;
+        }
+        try {
+            Object out = method.invoke(null);
+            return out instanceof String[] ? (String[]) out : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static boolean staffBool(String value) {
+        return "true".equalsIgnoreCase(value) || "1".equals(value)
+                || "on".equalsIgnoreCase(value) || "yes".equalsIgnoreCase(value);
+    }
+
+    /** Mod key or Apollo ordinal to the 0..2 staff slot, -1 when unknown. */
+    private static int staffKeyKind(String key) {
+        if (key == null) {
+            return -1;
+        }
+        String k = key.trim().toLowerCase(java.util.Locale.ROOT);
+        if (k.startsWith("staff")) {
+            k = k.substring(5);
+        }
+        if (k.startsWith("_") || k.startsWith("-")) {
+            k = k.substring(1);
+        }
+        if ("xray".equals(k) || "x_ray".equals(k) || "1".equals(k)) {
+            return 0;
+        }
+        if ("bhop".equals(k) || "b_hop".equals(k) || "2".equals(k)) {
+            return 1;
+        }
+        if ("nametags".equals(k) || "nametag".equals(k) || "3".equals(k)) {
+            return 2;
+        }
+        return -1;
+    }
+
+    /** Table index of a staff mod, or -1. Exact ids are only trusted while the tab exists. */
+    private int staffModKind(int index) {
+        return staffModKind(index, staffTabVisible);
+    }
+
+    /**
+     * Strict pass ({@code trustExact} false) only accepts rows labelled Staff; the second
+     * pass may also take exact ids ({@code xray}, {@code bhop}, {@code nametags}) once the
+     * staff tab exists, so a plain HUD "nametag" row is never pulled in by mistake.
+     */
+    private int staffModKind(int index, boolean trustExact) {
+        if (index < 0 || index >= modCount) {
+            return -1;
+        }
+        String id = modIds[index] == null ? "" : modIds[index].toLowerCase(java.util.Locale.ROOT);
+        String name = modNames[index] == null ? "" : modNames[index].toLowerCase(java.util.Locale.ROOT);
+        boolean labelledStaff = id.indexOf("staff") >= 0 || name.indexOf("staff") >= 0;
+        for (int k = 0; k < STAFF_MOD_COUNT; k++) {
+            String key = STAFF_MOD_KEYS[k];
+            if (id.indexOf("staff" + key) >= 0 || id.indexOf("staff_" + key) >= 0
+                    || name.indexOf(key) >= 0 && labelledStaff) {
+                return k;
+            }
+        }
+        if (labelledStaff) {
+            if (name.indexOf("xray") >= 0 || name.indexOf("x-ray") >= 0) {
+                return 0;
+            }
+            if (name.indexOf("bhop") >= 0 || name.indexOf("b-hop") >= 0) {
+                return 1;
+            }
+            if (name.indexOf("nametag") >= 0) {
+                return 2;
+            }
+        }
+        if (trustExact) {
+            if ("xray".equals(id)) {
+                return 0;
+            }
+            if ("bhop".equals(id)) {
+                return 1;
+            }
+            if ("nametags".equals(id) || "staffnametags".equals(id)) {
+                return 2;
+            }
+        }
+        return -1;
+    }
+
+    /** Normalises the optional pushes into the staff page's model. Never throws. */
+    private void refreshStaffModel() {
+        for (int k = 0; k < STAFF_MOD_COUNT; k++) {
+            staffModIndex[k] = -1;
+            staffUnlocked[k] = false;
+            staffEnabled[k] = false;
+            staffArmed[k] = false;
+            staffStatePushed[k] = false;
+        }
+        for (int pass = 0; pass < 2; pass++) {
+            boolean trustExact = pass == 1 && staffTabVisible;
+            if (pass == 1 && !trustExact) {
+                break;
+            }
+            for (int i = 0; i < modCount; i++) {
+                int kind = staffModKind(i, trustExact);
+                if (kind >= 0 && staffModIndex[kind] < 0) {
+                    staffModIndex[kind] = i;
+                }
+            }
+        }
+        for (int k = 0; k < STAFF_MOD_COUNT; k++) {
+            int index = staffModIndex[k];
+            boolean on = index >= 0 && modEnabled[index];
+            staffUnlocked[k] = on;
+            staffEnabled[k] = on;
+            staffArmed[k] = on;
+        }
+        String[] state = staffHelperRows(STAFF_GETTER_STATE);
+        if (state != null) {
+            for (int r = 0; r < state.length && r < 64; r++) {
+                String[] f = staffFields(state[r]);
+                int kind = staffKeyKind(field(f, 0, ""));
+                if (kind < 0) {
+                    continue;
+                }
+                staffStatePushed[kind] = true;
+                staffUnlocked[kind] = staffBool(field(f, 1, "false"));
+                staffEnabled[kind] = staffBool(field(f, 2, "false"));
+                staffArmed[kind] = staffBool(field(f, 3, "false"));
+            }
+        }
+        staffRankId = "";
+        staffRankName = "";
+        staffRankColor = TEXT_DIM;
+        staffBadgeId = -1;
+        staffBadgeName = "";
+        staffBadgeCount = 0;
+        for (int k = 0; k < STAFF_DISPLAY_COUNT; k++) {
+            staffDisplayOn[k] = true;
+            staffDisplayPushed[k] = false;
+        }
+        String[] display = staffHelperRows(STAFF_GETTER_DISPLAY);
+        if (display != null) {
+            parseStaffDisplay(display);
+        }
+        String[] badges = staffHelperRows(STAFF_GETTER_BADGES);
+        if (badges != null) {
+            parseStaffBadges(badges);
+        }
+        if (display == null && badges == null) {
+            parseStaffPanelFallback();
+        }
+        // Keep the grid's equipped highlight in step with the equipped id from either push.
+        if (staffBadgeCount > 0 && staffBadgeId > 0) {
+            for (int k = 0; k < staffBadgeCount; k++) {
+                staffBadgeEquipped[k] = parseInt(staffBadgeIds[k], -1) == staffBadgeId;
+            }
+        }
+        // A click already wrote to the ring; keep its optimistic value for a moment so the
+        // unpushed table does not snap the toggle back on the next frame.
+        for (int k = 0; k < STAFF_MOD_COUNT; k++) {
+            if (staffOverrideUntil[k] > tick) {
+                staffEnabled[k] = staffOverrideOn[k];
+                staffArmed[k] = staffEnabled[k] && staffUnlocked[k];
+            }
+        }
+    }
+
+    private static String[] staffFields(String row) {
+        return row == null ? new String[0] : row.split("\\|", -1);
+    }
+
+    private void parseStaffDisplay(String[] rows) {
+        for (int r = 0; r < rows.length && r < 128; r++) {
+            String[] f = staffFields(rows[r]);
+            String tag = field(f, 0, "").toLowerCase(java.util.Locale.ROOT);
+            if ("rank".equals(tag)) {
+                staffRankId = field(f, 1, "");
+                staffRankName = field(f, 2, staffRankId);
+                staffRankColor = parseColor(field(f, 3, ""), TEXT_DIM);
+            } else if ("badge".equals(tag)) {
+                staffBadgeId = parseInt(field(f, 1, "-1"), -1);
+                staffBadgeName = field(f, 2, "");
+            } else if ("display".equals(tag)) {
+                String key = staffNormKey(field(f, 1, ""));
+                boolean on = staffBool(field(f, 2, "true"));
+                for (int k = 0; k < STAFF_DISPLAY_COUNT; k++) {
+                    if (staffNormKey(STAFF_DISPLAY_KEYS[k]).equals(key)) {
+                        staffDisplayOn[k] = on;
+                        staffDisplayPushed[k] = true;
+                    }
+                }
+            }
+        }
+    }
+
+    private static String staffNormKey(String key) {
+        if (key == null) {
+            return "";
+        }
+        String out = key.toLowerCase(java.util.Locale.ROOT);
+        StringBuilder sb = new StringBuilder(out.length());
+        for (int i = 0; i < out.length(); i++) {
+            char c = out.charAt(i);
+            if (c != '_' && c != '-' && c != ' ') {
+                sb.append(c);
+            }
+        }
+        return sb.toString();
+    }
+
+    private void parseStaffBadges(String[] rows) {
+        for (int r = 0; r < rows.length && staffBadgeCount < STAFF_BADGE_MAX; r++) {
+            String[] f = staffFields(rows[r]);
+            int id = parseInt(field(f, 0, "-1"), -1);
+            if (id <= 0) {
+                continue;
+            }
+            String name = field(f, 1, "#" + id);
+            boolean owned = f.length > 2 ? staffBool(f[2]) : true;
+            boolean equipped = f.length > 3 && staffBool(f[3]);
+            staffBadgeIds[staffBadgeCount] = String.valueOf(id);
+            staffBadgeNames[staffBadgeCount] = name;
+            staffBadgeOwned[staffBadgeCount] = owned;
+            staffBadgeEquipped[staffBadgeCount] = equipped;
+            if (equipped) {
+                staffBadgeId = id;
+                staffBadgeName = name;
+            }
+            staffBadgeCount++;
+        }
+    }
+
+    /** Last resort: rank=/badge= fields in the pushed appearance panel text. */
+    private void parseStaffPanelFallback() {
+        String panel = OjbsHelper.getCosmeticsPanel();
+        if (panel == null || panel.length() == 0) {
+            return;
+        }
+        int start = 0;
+        for (int line = 0; line < 64 && start < panel.length(); line++) {
+            int nl = panel.indexOf('\n', start);
+            String text = nl < 0 ? panel.substring(start) : panel.substring(start, nl);
+            start = nl < 0 ? panel.length() : nl + 1;
+            int rank = staffFindField(text, "rank");
+            if (rank >= 0 && staffRankName.length() == 0) {
+                String value = staffFieldValue(text, rank + 4);
+                staffRankName = staffCap(value, 40);
+                int hash = value.indexOf('#');
+                if (hash >= 0 && hash + 7 <= value.length()) {
+                    staffRankColor = parseColor(value.substring(hash, hash + 7), TEXT_DIM);
+                }
+            }
+            int badge = staffFindField(text, "badge");
+            if (badge >= 0 && staffBadgeId < 0) {
+                String value = staffFieldValue(text, badge + 5);
+                int id = staffLeadingInt(value);
+                if (id > 0) {
+                    staffBadgeId = id;
+                    staffBadgeName = staffCap(value, 40);
+                }
+            }
+        }
+    }
+
+    /** Index of a whole-word {@code key} in a panel line, or -1. */
+    private static int staffFindField(String text, String key) {
+        if (text == null) {
+            return -1;
+        }
+        String lower = text.toLowerCase(java.util.Locale.ROOT);
+        int from = 0;
+        while (from < lower.length()) {
+            int at = lower.indexOf(key, from);
+            if (at < 0) {
+                return -1;
+            }
+            int end = at + key.length();
+            boolean leftOk = at == 0 || !Character.isLetterOrDigit(lower.charAt(at - 1));
+            boolean rightOk = end >= lower.length() || !Character.isLetterOrDigit(lower.charAt(end));
+            if (leftOk && rightOk) {
+                return at;
+            }
+            from = end;
+        }
+        return -1;
+    }
+
+    /** Value after {@code key=}, {@code key:} or a bare key; capped, never null. */
+    private static String staffFieldValue(String text, int from) {
+        int i = from;
+        while (i < text.length() && (text.charAt(i) == ' ' || text.charAt(i) == '\t')) {
+            i++;
+        }
+        if (i < text.length() && (text.charAt(i) == '=' || text.charAt(i) == ':')) {
+            i++;
+        }
+        while (i < text.length() && text.charAt(i) == ' ') {
+            i++;
+        }
+        return text.substring(i).trim();
+    }
+
+    private static int staffLeadingInt(String value) {
+        if (value == null) {
+            return -1;
+        }
+        int i = 0;
+        while (i < value.length() && !Character.isDigit(value.charAt(i))) {
+            i++;
+        }
+        int start = i;
+        while (i < value.length() && Character.isDigit(value.charAt(i)) && i - start < 9) {
+            i++;
+        }
+        return start == i ? -1 : parseInt(value.substring(start, i), -1);
+    }
+
+    private static String staffCap(String value, int max) {
+        if (value == null) {
+            return "";
+        }
+        String text = value.trim();
+        return text.length() <= max ? text : text.substring(0, Math.max(0, max - 3)) + "...";
+    }
+
+    // ---- staff page layout ---------------------------------------------------------------
+
+    private void layoutStaffTab() {
+        refreshStaffModel();
+        if (this.q == null) {
+            return;
+        }
+        int x = contentX;
+        int y = contentY;
+        int w = contentW;
+        int limit = contentY + contentH;
+        int cardTop = y + 16;
+        int maxCardH = Math.max(0, limit - cardTop - STAFF_INFO_RESERVE);
+        staffCardH = Math.min(CARD_H, maxCardH);
+        int cols = 3;
+        if (w < CARD_W * 3 + CARD_GAP * 2) {
+            cols = w < CARD_W ? 1 : 2;
+        }
+        staffCardW = Math.min(CARD_W, Math.max(20, (w - (cols - 1) * CARD_GAP) / cols));
+        for (int k = 0; k < STAFF_MOD_COUNT; k++) {
+            staffCardX[k] = -1;
+            staffCardY[k] = -1;
+        }
+        if (staffCardH >= 40) {
+            for (int k = 0; k < STAFF_MOD_COUNT; k++) {
+                int cx = x + (k % cols) * (staffCardW + CARD_GAP);
+                int cy = cardTop + (k / cols) * (staffCardH + CARD_GAP);
+                if (cx + staffCardW > x + w || cy + staffCardH > limit) {
+                    continue;
+                }
+                staffCardX[k] = cx;
+                staffCardY[k] = cy;
+            }
+        }
+        int rows = Math.max(1, (STAFF_MOD_COUNT + cols - 1) / cols);
+        staffInfoY = staffCardH >= 40
+                ? cardTop + rows * staffCardH + (rows - 1) * CARD_GAP + 4
+                : cardTop + 2;
+        staffDisplayY = staffInfoY + 24;
+        staffBadgeTop = staffDisplayY + 24;
+        staffBadgeBottom = limit;
+        if (staffBadgeTop > limit) {
+            staffBadgeTop = limit;
+        }
+        staffClearH = 10;
+        staffClearW = this.q.a("Clear") + 8;
+        staffClearX = x + w - staffClearW;
+        staffClearY = staffBadgeTop;
+    }
+
+    // ---- staff page draw -----------------------------------------------------------------
+
+    private void drawStaffTab() {
+        refreshStaffModel();
+        int x = contentX;
+        int y = contentY;
+        int w = contentW;
+        if (detailOpen && selectedMod >= 0 && selectedMod < modCount) {
+            drawModDetail();
+            return;
+        }
+        this.q.a("Staff", x, y, ACCENT_LIGHT);
+        fill(x, y + 11, w, 1, PANEL_DIVIDER);
+        for (int k = 0; k < STAFF_MOD_COUNT; k++) {
+            drawStaffCard(k);
+        }
+        drawStaffRankCard();
+        drawStaffDisplaySettings();
+        drawStaffBadgeGrid();
+    }
+
+    private void drawStaffCard(int kind) {
+        int x = staffCardX[kind];
+        int y = staffCardY[kind];
+        if (x < 0 || y < 0 || staffCardW < 20 || staffCardH < 24) {
+            return;
+        }
+        boolean hover = inRect(lastMouseX, lastMouseY, x, y, staffCardW, staffCardH);
+        roundRectGradient(x, y, staffCardW, staffCardH, 6, CARD_FILL_TOP, CARD_FILL_BOTTOM);
+        roundRect(x, y, staffCardW, staffCardH, 6, CARD_OVERLAY);
+        if (hover) {
+            roundRect(x, y, staffCardW, staffCardH, 6, CARD_HOVER);
+        }
+        int icon = 18;
+        int iconColor = staffStatePushed[kind] ? ACCENT_DARK
+                : (staffUnlocked[kind] ? ACCENT : 0xFF3A3F4A);
+        roundRect(x + 5, y + 6, icon, icon, 3, iconColor);
+        String letter = STAFF_MOD_LABELS[kind].substring(0, 1);
+        this.q.a(letter, x + 5 + (icon - this.q.a(letter)) / 2,
+                y + 6 + (icon - this.q.a) / 2, WHITE);
+        this.q.a(fit(STAFF_MOD_LABELS[kind], staffCardW - icon - 12), x + icon + 9,
+                y + 11, TEXT);
+
+        int chipX = x + 5;
+        int chipW = Math.max(10, staffCardW - 10);
+        int chipY = y + 30;
+        int chipH = 11;
+        if (chipY + chipH * 3 + 4 <= y + staffCardH - 18) {
+            drawStaffChip(chipX, chipY, chipW, "UNLOCKED", staffUnlocked[kind], OK);
+            drawStaffChip(chipX, chipY + chipH + 2, chipW, "ENABLED", staffEnabled[kind],
+                    SWITCH_ON);
+            drawStaffChip(chipX, chipY + (chipH + 2) * 2, chipW, "ARMED", staffArmed[kind],
+                    ACCENT_LIGHT);
+        }
+
+        int pillY = y + staffCardH - 18;
+        boolean on = staffEnabled[kind];
+        roundRect(x + 1, pillY, staffCardW - 2, 17, 4, on ? SWITCH_ON : SWITCH_OFF);
+        if (inRect(lastMouseX, lastMouseY, x + 1, pillY, staffCardW - 2, 17)) {
+            roundedOutline(x + 1, pillY, staffCardW - 2, 17, 4, 0x60FFFFFF);
+        }
+        String pill = !staffUnlocked[kind] && staffStatePushed[kind]
+                ? "Locked" : (on ? "Enabled" : "Disabled");
+        this.q.a(pill, x + (staffCardW - this.q.a(pill)) / 2, pillY + 5, WHITE);
+    }
+
+    private void drawStaffChip(int x, int y, int w, String label, boolean on, int onColor) {
+        roundRect(x, y, w, 11, 3, on ? withAlpha(onColor, 0x40) : ROW_BG);
+        if (on) {
+            roundedOutline(x, y, w, 11, 3, withAlpha(onColor, 0x80));
+        }
+        this.q.a(fit(label, w - 4), x + 2, y + 2, on ? onColor : TEXT_DISABLED);
+    }
+
+    private void drawStaffRankCard() {
+        int limit = contentY + contentH;
+        if (staffInfoY + 20 > limit) {
+            return;
+        }
+        int x = contentX;
+        int w = contentW;
+        roundRect(x, staffInfoY, w, 20, RADIUS_ROW, ROW_BG);
+        roundedOutline(x, staffInfoY, w, 20, RADIUS_ROW, PANEL_EDGE);
+        int swatch = 8;
+        roundRect(x + 6, staffInfoY + 6, swatch, swatch, 2, staffRankColor);
+        String rank = staffRankName.length() > 0 ? staffRankName
+                : (staffRankId.length() > 0 ? staffRankId : "rank not pushed");
+        String rankHex = staffRankName.length() > 0 || staffRankId.length() > 0
+                ? " " + formatColorHex(staffRankColor) : "";
+        this.q.a(fit(rank + rankHex, w / 2 - 10), x + 20, staffInfoY + 6, staffRankColor);
+        String badge = staffBadgeId > 0
+                ? "Badge #" + staffBadgeId + (staffBadgeName.length() > 0
+                        ? " " + staffBadgeName : "")
+                : "No badge equipped";
+        String shown = fit(badge, w / 2 - 8);
+        this.q.a(shown, x + w - 6 - this.q.a(shown), staffInfoY + 6,
+                staffBadgeId > 0 ? TEXT : TEXT_DISABLED);
+    }
+
+    private void drawStaffDisplaySettings() {
+        int limit = contentY + contentH;
+        if (staffDisplayY + 11 > limit) {
+            return;
+        }
+        int x = contentX;
+        int w = contentW;
+        this.q.a("Nametag / Tab", x, staffDisplayY, TEXT_DIM);
+        int cellW = Math.max(20, w / STAFF_DISPLAY_COUNT);
+        for (int k = 0; k < STAFF_DISPLAY_COUNT; k++) {
+            int dx = x + k * cellW;
+            int dy = staffDisplayY + 10;
+            if (dx + cellW > x + w || dy + 11 > limit) {
+                break;
+            }
+            boolean hover = inRect(lastMouseX, lastMouseY, dx, dy, cellW - 2, 11);
+            if (hover) {
+                roundRect(dx, dy, cellW - 2, 11, 3, ROW_HOVER);
+            }
+            this.q.a(fit(STAFF_DISPLAY_LABELS[k], cellW - 16), dx + 1, dy + 2,
+                    staffDisplayPushed[k] ? TEXT : TEXT_DIM);
+            drawCardToggle(dx + cellW - 13, dy + 2, staffDisplayOn[k]);
+        }
+    }
+
+    private void drawStaffBadgeGrid() {
+        int limit = contentY + contentH;
+        if (staffBadgeTop + 12 > limit) {
+            return;
+        }
+        int x = contentX;
+        int w = contentW;
+        this.q.a("Badges", x, staffBadgeTop, TEXT_DIM);
+        if (staffBadgeCount > 0) {
+            boolean clearHover = inRect(lastMouseX, lastMouseY, staffClearX, staffClearY,
+                    staffClearW, staffClearH);
+            roundRect(staffClearX, staffClearY, staffClearW, staffClearH, RADIUS_CHIP,
+                    clearHover ? TAB_BG_SELECTED : TAB_BG);
+            this.q.a("Clear", staffClearX + 4, staffClearY + 2,
+                    clearHover ? WHITE : TEXT_DIM);
+        }
+        for (int k = 0; k < STAFF_BADGE_MAX; k++) {
+            staffBadgeCellX[k] = -1;
+            staffBadgeCellY[k] = -1;
+        }
+        int gridTop = staffBadgeTop + 12;
+        if (staffBadgeCount == 0) {
+            this.q.a(fit("No badge catalogue pushed", w), x, gridTop, TEXT_DISABLED);
+            return;
+        }
+        int cols = Math.max(1, Math.min(8, w / 34));
+        staffBadgeCellW = Math.max(1, w / cols);
+        staffBadgeCellH = 10;
+        int rows = Math.max(0, (staffBadgeBottom - gridTop) / staffBadgeCellH);
+        for (int r = 0; r < rows; r++) {
+            for (int c = 0; c < cols; c++) {
+                int index = r * cols + c;
+                if (index >= staffBadgeCount) {
+                    break;
+                }
+                int cx = x + c * staffBadgeCellW;
+                int cy = gridTop + r * staffBadgeCellH;
+                staffBadgeCellX[index] = cx;
+                staffBadgeCellY[index] = cy;
+                drawStaffBadgeCell(index, cx, cy);
+            }
+        }
+    }
+
+    private void drawStaffBadgeCell(int index, int x, int y) {
+        int w = staffBadgeCellW;
+        int h = staffBadgeCellH;
+        if (w < 10) {
+            return;
+        }
+        boolean hover = inRect(lastMouseX, lastMouseY, x, y, w - 1, h - 1);
+        boolean equipped = staffBadgeEquipped[index];
+        roundRect(x, y, w - 1, h - 1, 2, equipped ? ROW_SELECTED : (hover ? ROW_HOVER : ROW_BG));
+        if (equipped) {
+            roundedOutline(x, y, w - 1, h - 1, 2, ACCENT);
+        }
+        String label = "[" + staffBadgeIds[index] + "] " + staffBadgeNames[index];
+        this.q.a(fit(label, w - 5), x + 2, y + 2,
+                staffBadgeOwned[index] ? TEXT : TEXT_DISABLED);
+    }
+
+    // ---- staff page input ----------------------------------------------------------------
+
+    private void mouseStaff(int mouseX, int mouseY, int mouseButton) {
+        if (profileRailClick(mouseX, mouseY, mouseButton)) {
+            return;
+        }
+        if (detailOpen) {
+            mouseModDetail(mouseX, mouseY, mouseButton, true);
+            return;
+        }
+        for (int k = 0; k < STAFF_MOD_COUNT; k++) {
+            int x = staffCardX[k];
+            int y = staffCardY[k];
+            if (x < 0 || !inRect(mouseX, mouseY, x, y, staffCardW, staffCardH)) {
+                continue;
+            }
+            if (inRect(mouseX, mouseY, x + 1, y + staffCardH - 20, staffCardW - 2, 20)) {
+                toggleStaffMod(k);
+                return;
+            }
+            int index = staffModIndex[k];
+            if (index >= 0) {
+                selectMod(index);
+                detailOpen = true;
+                focusArea = AREA_DETAIL;
+            }
+            return;
+        }
+        if (staffBadgeCount > 0 && inRect(mouseX, mouseY, staffClearX, staffClearY,
+                staffClearW, staffClearH)) {
+            clearStaffBadge();
+            return;
+        }
+        for (int k = 0; k < staffBadgeCount; k++) {
+            if (staffBadgeCellX[k] >= 0 && inRect(mouseX, mouseY, staffBadgeCellX[k],
+                    staffBadgeCellY[k], staffBadgeCellW, staffBadgeCellH)) {
+                equipStaffBadge(k);
+                return;
+            }
+        }
+        int cellW = Math.max(20, contentW / STAFF_DISPLAY_COUNT);
+        for (int k = 0; k < STAFF_DISPLAY_COUNT; k++) {
+            int dx = contentX + k * cellW;
+            int dy = staffDisplayY + 10;
+            if (inRect(mouseX, mouseY, dx, dy, cellW - 2, 11)) {
+                toggleStaffDisplay(k);
+                return;
+            }
+        }
+    }
+
+    private void toggleStaffMod(int kind) {
+        if (kind < 0 || kind >= STAFF_MOD_COUNT) {
+            return;
+        }
+        boolean next = !staffEnabled[kind];
+        if (next && staffStatePushed[kind] && !staffUnlocked[kind]) {
+            toast("Locked by the server");
+            return;
+        }
+        staffEnabled[kind] = next;
+        staffArmed[kind] = next && staffUnlocked[kind];
+        staffOverrideOn[kind] = next;
+        staffOverrideUntil[kind] = tick + 100;
+        int index = staffModIndex[kind];
+        if (index >= 0) {
+            modEnabled[index] = next;
+            modTouched[index] = ++touchClock;
+        }
+        OjbsHelper.addModEdit("staff", STAFF_MOD_KEYS[kind], String.valueOf(next));
+        viewDirty = true;
+    }
+
+    private void toggleStaffDisplay(int slot) {
+        if (slot < 0 || slot >= STAFF_DISPLAY_COUNT) {
+            return;
+        }
+        boolean next = !staffDisplayOn[slot];
+        staffDisplayOn[slot] = next;
+        OjbsHelper.addModEdit("staff", "display-" + STAFF_DISPLAY_KEYS[slot],
+                String.valueOf(next));
+    }
+
+    private void equipStaffBadge(int index) {
+        if (index < 0 || index >= staffBadgeCount) {
+            return;
+        }
+        String id = staffBadgeIds[index];
+        OjbsHelper.addModEdit("badge", "equip", id);
+        for (int k = 0; k < staffBadgeCount; k++) {
+            staffBadgeEquipped[k] = k == index;
+        }
+        staffBadgeId = parseInt(id, -1);
+        staffBadgeName = staffBadgeNames[index];
+        toast("Badge " + id + " equipped");
+    }
+
+    private void clearStaffBadge() {
+        OjbsHelper.addModEdit("badge", "clear", "true");
+        for (int k = 0; k < staffBadgeCount; k++) {
+            staffBadgeEquipped[k] = false;
+        }
+        staffBadgeId = -1;
+        staffBadgeName = "";
+        toast("Badge cleared");
+    }
+
+
 
     private void drawRailEmotes() {
         int y = railY + PAD;
@@ -7295,7 +8083,11 @@ public class OjbsScreen extends axu {
             layoutSettingsTab();
             return;
         }
-        if (selectedTab == TAB_WAYPOINTS || selectedTab == TAB_STAFF) {
+        if (selectedTab == TAB_STAFF) {
+            layoutStaffTab();
+            return;
+        }
+        if (selectedTab == TAB_WAYPOINTS) {
             return;
         }
         int x = railX + PAD;
@@ -8087,20 +8879,17 @@ public class OjbsScreen extends axu {
         viewDirty = true;
     }
 
-    /** Staff tab exists only while a staff mod is enabled (research/52 3.2). */
+    /** Staff tab exists only while a staff mod is enabled (research/52 3.2, research/102). */
     private void updateStaffTab() {
-        staffTabVisible = false;
-        for (int i = 0; i < modCount; i++) {
-            if (!modEnabled[i]) {
-                continue;
-            }
-            String id = modIds[i] == null ? "" : modIds[i].toLowerCase(java.util.Locale.ROOT);
-            String name = modNames[i] == null ? "" : modNames[i].toLowerCase(java.util.Locale.ROOT);
-            if (id.indexOf("staff") >= 0 || name.indexOf("staff") >= 0) {
-                staffTabVisible = true;
+        refreshStaffModel();
+        boolean any = false;
+        for (int k = 0; k < STAFF_MOD_COUNT; k++) {
+            if (staffEnabled[k]) {
+                any = true;
                 break;
             }
         }
+        staffTabVisible = any;
         if (selectedTab == TAB_STAFF && !staffTabVisible) {
             selectedTab = TAB_MODS;
         }
@@ -11626,8 +12415,10 @@ public class OjbsScreen extends axu {
                 mouseSettings(mouseX, mouseY, mouseButton);
                 break;
             case TAB_WAYPOINTS:
-            case TAB_STAFF:
                 mouseAux(mouseX, mouseY);
+                break;
+            case TAB_STAFF:
+                mouseStaff(mouseX, mouseY, mouseButton);
                 break;
             case TAB_APOLLO:
                 for (int i = 0; i < APOLLO_SECTIONS; i++) {
