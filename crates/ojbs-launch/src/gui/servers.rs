@@ -23,6 +23,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::config::atomic_write;
+use super::lunar_assets;
+use super::render::RgbaImage;
 
 /// Default Minecraft port used when an entry has no explicit `port`.
 pub const DEFAULT_PORT: u16 = 25565;
@@ -385,6 +387,8 @@ impl PingKey {
 #[derive(Debug, Clone, Default)]
 pub struct PingCache {
     entries: HashMap<PingKey, PingState>,
+    /// When each cached result landed (drives the "pinged Ns ago" caption).
+    times: HashMap<PingKey, Instant>,
 }
 
 impl PingCache {
@@ -411,17 +415,27 @@ impl PingCache {
             Ok(status) => PingState::Online(status),
             Err(error) => PingState::Offline(error),
         };
-        self.entries.insert(PingKey::for_entry(entry), state.clone());
+        let key = PingKey::for_entry(entry);
+        self.times.insert(key.clone(), Instant::now());
+        self.entries.insert(key, state.clone());
         state
+    }
+
+    /// When the cached result for `entry` landed, if it ever did.
+    pub fn last_ping(&self, entry: &ServerEntry) -> Option<Instant> {
+        self.times.get(&PingKey::for_entry(entry)).copied()
     }
 
     /// Drop one cached result (the next read is `Idle`).
     pub fn invalidate(&mut self, entry: &ServerEntry) {
-        self.entries.remove(&PingKey::for_entry(entry));
+        let key = PingKey::for_entry(entry);
+        self.entries.remove(&key);
+        self.times.remove(&key);
     }
 
     pub fn clear(&mut self) {
         self.entries.clear();
+        self.times.clear();
     }
 
     /// Ping an entry with an injected implementation, replacing the cached result.
@@ -677,6 +691,398 @@ pub fn strip_color_codes(text: &str) -> String {
         }
     }
     out
+}
+
+// ---------------------------------------------------------------------------
+// Lunar-style list presentation: MOTD segments, favicon, latency bars, sorting
+// ---------------------------------------------------------------------------
+
+/// Lines the MOTD block shows in one server row.
+pub const MOTD_MAX_LINES: usize = 2;
+
+/// One colour of the legacy 1.8 chat palette (`§0`-`§f`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MotdColor {
+    Black,
+    DarkBlue,
+    DarkGreen,
+    DarkAqua,
+    DarkRed,
+    DarkPurple,
+    Gold,
+    Gray,
+    DarkGray,
+    Blue,
+    Green,
+    Aqua,
+    Red,
+    LightPurple,
+    Yellow,
+    White,
+}
+
+impl Default for MotdColor {
+    fn default() -> Self {
+        Self::White
+    }
+}
+
+impl MotdColor {
+    /// Colour for a `§` code character, case-insensitive.
+    pub fn from_code(code: char) -> Option<Self> {
+        Some(match code.to_ascii_lowercase() {
+            '0' => Self::Black,
+            '1' => Self::DarkBlue,
+            '2' => Self::DarkGreen,
+            '3' => Self::DarkAqua,
+            '4' => Self::DarkRed,
+            '5' => Self::DarkPurple,
+            '6' => Self::Gold,
+            '7' => Self::Gray,
+            '8' => Self::DarkGray,
+            '9' => Self::Blue,
+            'a' => Self::Green,
+            'b' => Self::Aqua,
+            'c' => Self::Red,
+            'd' => Self::LightPurple,
+            'e' => Self::Yellow,
+            'f' => Self::White,
+            _ => return None,
+        })
+    }
+
+    /// The vanilla 1.8 RGB value for this colour.
+    pub fn rgb(self) -> (u8, u8, u8) {
+        match self {
+            Self::Black => (0x00, 0x00, 0x00),
+            Self::DarkBlue => (0x00, 0x00, 0xAA),
+            Self::DarkGreen => (0x00, 0xAA, 0x00),
+            Self::DarkAqua => (0x00, 0xAA, 0xAA),
+            Self::DarkRed => (0xAA, 0x00, 0x00),
+            Self::DarkPurple => (0xAA, 0x00, 0xAA),
+            Self::Gold => (0xFF, 0xAA, 0x00),
+            Self::Gray => (0xAA, 0xAA, 0xAA),
+            Self::DarkGray => (0x55, 0x55, 0x55),
+            Self::Blue => (0x55, 0x55, 0xFF),
+            Self::Green => (0x55, 0xFF, 0x55),
+            Self::Aqua => (0x55, 0xFF, 0xFF),
+            Self::Red => (0xFF, 0x55, 0x55),
+            Self::LightPurple => (0xFF, 0x55, 0xFF),
+            Self::Yellow => (0xFF, 0xFF, 0x55),
+            Self::White => (0xFF, 0xFF, 0xFF),
+        }
+    }
+}
+
+/// Colour plus the formatting flags a `§` code turns on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MotdStyle {
+    pub color: MotdColor,
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+    pub strikethrough: bool,
+    pub obfuscated: bool,
+}
+
+impl Default for MotdStyle {
+    fn default() -> Self {
+        Self {
+            color: MotdColor::default(),
+            bold: false,
+            italic: false,
+            underline: false,
+            strikethrough: false,
+            obfuscated: false,
+        }
+    }
+}
+
+/// A run of MOTD text that shares one style.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MotdSegment {
+    pub text: String,
+    pub style: MotdStyle,
+}
+
+/// Split a raw MOTD (`motd_raw`, `§` codes kept) into styled runs.
+///
+/// Colour codes (`0`-`9`, `a`-`f`) reset the formatting flags like the client does;
+/// `k`-`o` turn one flag on, `r` resets colour and flags. Unknown codes are dropped.
+pub fn parse_motd_segments(raw: &str) -> Vec<MotdSegment> {
+    let mut out: Vec<MotdSegment> = Vec::new();
+    let mut style = MotdStyle::default();
+    let mut text = String::new();
+    let flush = |out: &mut Vec<MotdSegment>, text: &mut String, style: MotdStyle| {
+        if !text.is_empty() {
+            out.push(MotdSegment {
+                text: std::mem::take(text),
+                style,
+            });
+        }
+    };
+    let mut chars = raw.chars();
+    while let Some(ch) = chars.next() {
+        if ch != '§' {
+            text.push(ch);
+            continue;
+        }
+        let Some(code) = chars.next() else {
+            break;
+        };
+        flush(&mut out, &mut text, style);
+        if let Some(color) = MotdColor::from_code(code) {
+            style = MotdStyle {
+                color,
+                ..MotdStyle::default()
+            };
+        } else {
+            match code.to_ascii_lowercase() {
+                'k' => style.obfuscated = true,
+                'l' => style.bold = true,
+                'm' => style.strikethrough = true,
+                'n' => style.underline = true,
+                'o' => style.italic = true,
+                'r' => style = MotdStyle::default(),
+                _ => {}
+            }
+        }
+    }
+    flush(&mut out, &mut text, style);
+    out
+}
+
+/// Wrap a raw MOTD into at most [`MOTD_MAX_LINES`] lines of `max_chars` characters
+/// each, keeping styles. Explicit `\n` breaks start a new line; overflow ends the
+/// last line with `…`.
+pub fn motd_lines(raw: &str, max_chars: usize) -> Vec<Vec<MotdSegment>> {
+    let max_chars = max_chars.max(1);
+    let mut logical: Vec<Vec<(char, MotdStyle)>> = vec![Vec::new()];
+    for segment in parse_motd_segments(raw) {
+        for ch in segment.text.chars() {
+            match ch {
+                '\n' => logical.push(Vec::new()),
+                '\r' => {}
+                _ => logical.last_mut().expect("logical line").push((ch, segment.style)),
+            }
+        }
+    }
+    let mut wrapped: Vec<Vec<(char, MotdStyle)>> = Vec::new();
+    for line in logical {
+        if line.is_empty() {
+            wrapped.push(Vec::new());
+        } else {
+            let mut rest = line.as_slice();
+            while !rest.is_empty() {
+                let take = rest.len().min(max_chars);
+                wrapped.push(rest[..take].to_vec());
+                rest = &rest[take..];
+            }
+        }
+    }
+    let overflow = wrapped.len() > MOTD_MAX_LINES;
+    wrapped.truncate(MOTD_MAX_LINES);
+    if overflow {
+        if let Some(last) = wrapped.last_mut() {
+            if last.len() >= max_chars {
+                last.pop();
+            }
+            let style = last.last().map(|(_, style)| *style).unwrap_or_default();
+            last.push(('…', style));
+        }
+    }
+    wrapped
+        .into_iter()
+        .map(|line| {
+            let mut segments: Vec<MotdSegment> = Vec::new();
+            for (ch, style) in line {
+                match segments.last_mut() {
+                    Some(segment) if segment.style == style => segment.text.push(ch),
+                    _ => segments.push(MotdSegment {
+                        text: ch.to_string(),
+                        style,
+                    }),
+                }
+            }
+            segments
+        })
+        .collect()
+}
+
+/// Largest favicon payload accepted from a status response (base64 characters).
+pub const MAX_FAVICON_CHARS: usize = 512 * 1024;
+
+/// Decode standard base64 (padding optional, whitespace ignored).
+pub fn decode_base64(text: &str) -> Result<Vec<u8>, String> {
+    let mut out = Vec::with_capacity(text.len() * 3 / 4);
+    let mut acc: u32 = 0;
+    let mut bits: u32 = 0;
+    let mut padding = 0usize;
+    for ch in text.chars() {
+        if ch.is_whitespace() {
+            continue;
+        }
+        if ch == '=' {
+            padding += 1;
+            continue;
+        }
+        if padding > 0 {
+            return Err("base64 padding before the end".to_string());
+        }
+        let value = match ch {
+            'A'..='Z' => ch as u32 - 'A' as u32,
+            'a'..='z' => ch as u32 - 'a' as u32 + 26,
+            '0'..='9' => ch as u32 - '0' as u32 + 52,
+            '+' => 62,
+            '/' => 63,
+            other => return Err(format!("invalid base64 character {other:?}")),
+        };
+        acc = (acc << 6) | value;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+            acc &= (1 << bits) - 1;
+        }
+    }
+    Ok(out)
+}
+
+/// Decode the status `favicon` (`data:image/png;base64,...`) into an image.
+///
+/// `None` on a missing / oversized / malformed payload or a PNG the bounded
+/// decoder in [`lunar_assets`] rejects; the caller draws its placeholder icon.
+pub fn favicon_image(favicon: Option<&str>) -> Option<RgbaImage> {
+    let raw = favicon?.trim();
+    if raw.is_empty() || raw.len() > MAX_FAVICON_CHARS {
+        return None;
+    }
+    let payload = if raw.get(..5).map(|p| p.eq_ignore_ascii_case("data:")) == Some(true) {
+        raw.split_once(',').map(|(_, payload)| payload)?
+    } else {
+        raw
+    };
+    let bytes = decode_base64(payload).ok()?;
+    lunar_assets::decode_png(&bytes).ok()
+}
+
+/// Upper latency bound (ms) for each bar count, best first: `≤80` is five bars.
+pub const LATENCY_BAR_THRESHOLDS_MS: [u64; 5] = [80, 160, 300, 600, 1000];
+
+/// Filled bars (1-5) for a measured latency; offline rows draw zero.
+pub fn latency_bars(ms: u64) -> u8 {
+    for (step, limit) in LATENCY_BAR_THRESHOLDS_MS.iter().enumerate() {
+        if ms <= *limit {
+            return 5 - step as u8;
+        }
+    }
+    1
+}
+
+/// Short "N ago" caption for a ping timestamp.
+pub fn ago_label(seconds: u64) -> String {
+    match seconds {
+        0..=4 => "just now".to_string(),
+        5..=59 => format!("{seconds}s ago"),
+        60..=3599 => format!("{}m ago", seconds / 60),
+        _ => format!("{}h ago", seconds / 3600),
+    }
+}
+
+/// Order of the saved-server list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ServerSort {
+    #[default]
+    Saved,
+    Name,
+    Players,
+    Latency,
+}
+
+impl ServerSort {
+    pub const ALL: [ServerSort; 4] = [
+        ServerSort::Saved,
+        ServerSort::Name,
+        ServerSort::Players,
+        ServerSort::Latency,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ServerSort::Saved => "Saved",
+            ServerSort::Name => "Name",
+            ServerSort::Players => "Players",
+            ServerSort::Latency => "Latency",
+        }
+    }
+
+    /// Next order in [`ServerSort::ALL`], wrapping.
+    pub fn next(self) -> Self {
+        let all = Self::ALL;
+        let index = all.iter().position(|sort| *sort == self).unwrap_or(0);
+        all[(index + 1) % all.len()]
+    }
+}
+
+/// Filter `servers` by a search query and order them, returning indices into `servers`.
+///
+/// Every whitespace-separated query token must appear (case-insensitively) in the
+/// name, address, note, MOTD or version. `state` supplies the cached ping so the
+/// player / latency orders can put unreachable rows last.
+pub fn filter_sort_servers<F>(
+    servers: &[ServerEntry],
+    query: &str,
+    sort: ServerSort,
+    state: F,
+) -> Vec<usize>
+where
+    F: Fn(&ServerEntry) -> PingState,
+{
+    let query = query.trim().to_ascii_lowercase();
+    let mut indices: Vec<usize> = servers
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| {
+            if query.is_empty() {
+                return true;
+            }
+            let mut haystack = format!(
+                "{} {} {}",
+                entry.name,
+                entry.address,
+                entry.note.as_deref().unwrap_or("")
+            )
+            .to_ascii_lowercase();
+            if let PingState::Online(status) = state(entry) {
+                haystack.push(' ');
+                haystack.push_str(&status.motd.to_ascii_lowercase());
+                haystack.push(' ');
+                haystack.push_str(&status.version_name.to_ascii_lowercase());
+            }
+            query.split_whitespace().all(|token| haystack.contains(token))
+        })
+        .map(|(index, _)| index)
+        .collect();
+    let name_key = |index: usize| servers[index].name.to_ascii_lowercase();
+    match sort {
+        ServerSort::Saved => {}
+        ServerSort::Name => indices.sort_by_key(|&index| name_key(index)),
+        ServerSort::Players => indices.sort_by(|&a, &b| {
+            let key = |index: usize| match state(&servers[index]) {
+                PingState::Online(status) => (0i64, -i64::from(status.players_online)),
+                _ => (1, 0),
+            };
+            key(a).cmp(&key(b)).then_with(|| name_key(a).cmp(&name_key(b)))
+        }),
+        ServerSort::Latency => indices.sort_by(|&a, &b| {
+            let key = |index: usize| match state(&servers[index]) {
+                PingState::Online(status) => (0u64, status.latency_ms),
+                _ => (1, u64::MAX),
+            };
+            key(a).cmp(&key(b)).then_with(|| name_key(a).cmp(&name_key(b)))
+        }),
+    }
+    indices
 }
 
 // Wiring note for `app.rs` / `worker.rs` (owned by the parent session, not edited here):
@@ -1010,6 +1416,182 @@ mod tests {
     }
 
     #[test]
+    fn motd_segments_support_colours_and_formatting() {
+        let segments = parse_motd_segments("§aWelcome §lhome§r §c§oRed");
+        assert_eq!(segments.len(), 4, "{segments:?}");
+        assert_eq!(segments[0].text, "Welcome ");
+        assert_eq!(segments[0].style.color, MotdColor::Green);
+        assert!(!segments[0].style.bold);
+        assert_eq!(segments[1].text, "home");
+        assert_eq!(segments[1].style.color, MotdColor::Green);
+        assert!(segments[1].style.bold);
+        assert_eq!(segments[2].text, " ");
+        assert_eq!(segments[2].style, MotdStyle::default());
+        assert_eq!(segments[3].text, "Red");
+        assert_eq!(segments[3].style.color, MotdColor::Red);
+        assert!(segments[3].style.italic);
+
+        // A colour code clears formatting, k-o set flags, r resets everything.
+        let segments = parse_motd_segments("§l§kb§mite§n§a§bbig");
+        assert_eq!(segments[0].style.obfuscated && segments[0].style.bold, true);
+        let italic = segments.iter().find(|s| s.text == "ite").unwrap();
+        assert!(italic.style.strikethrough && italic.style.bold && italic.style.obfuscated);
+        let after = segments.last().unwrap();
+        assert_eq!(after.text, "big");
+        assert_eq!(after.style.color, MotdColor::Aqua);
+        assert!(!after.style.underline && !after.style.strikethrough);
+
+        // Unknown codes are dropped, a trailing § is ignored, hex codes keep the palette.
+        assert_eq!(parse_motd_segments("§za§"), parse_motd_segments("a"));
+        assert_eq!(MotdColor::from_code('A'), Some(MotdColor::Green));
+        assert_eq!(MotdColor::from_code('g'), None);
+        assert_eq!(MotdColor::from_code('x'), None);
+        assert_eq!(MotdColor::Green.rgb(), (0x55, 0xFF, 0x55));
+        assert_eq!(MotdColor::default(), MotdColor::White);
+    }
+
+    #[test]
+    fn motd_wraps_to_two_styled_lines_with_ellipsis() {
+        let lines = motd_lines("§aabcdef", 3);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0][0].text, "abc");
+        assert_eq!(lines[1][0].text, "def");
+        assert_eq!(lines[0][0].style.color, MotdColor::Green);
+
+        // Explicit newline starts the second line.
+        let lines = motd_lines("one\ntwo", 10);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[1][0].text, "two");
+
+        // Overflow truncates the second line with an ellipsis keeping its style.
+        let lines = motd_lines("§c123456789", 3);
+        assert_eq!(lines.len(), 2);
+        let last: String = lines[1].iter().map(|s| s.text.clone()).collect();
+        assert_eq!(last, "45…");
+        assert_eq!(lines[1][0].style.color, MotdColor::Red);
+
+        assert_eq!(motd_lines("", 4), vec![Vec::<MotdSegment>::new()]);
+        assert_eq!(MOTD_MAX_LINES, 2);
+    }
+
+    fn tiny_png() -> Vec<u8> {
+        // 1x1 opaque red RGBA PNG with a stored deflate block.
+        let raw = [0u8, 255, 0, 0, 255];
+        let mut z = vec![0x78, 0x01, 0x01, raw.len() as u8, 0x00, !(raw.len() as u8), 0xFF];
+        z.extend_from_slice(&raw);
+        let (mut a, mut b) = (1u32, 0u32);
+        for byte in raw {
+            a = (a + byte as u32) % 65521;
+            b = (b + a) % 65521;
+        }
+        z.extend_from_slice(&((b << 16) | a).to_be_bytes());
+        let mut png = vec![0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1A, b'\n'];
+        png.extend_from_slice(&13u32.to_be_bytes());
+        png.extend_from_slice(b"IHDR");
+        png.extend_from_slice(&1u32.to_be_bytes());
+        png.extend_from_slice(&1u32.to_be_bytes());
+        png.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0]);
+        png.extend_from_slice(&(z.len() as u32).to_be_bytes());
+        png.extend_from_slice(b"IDAT");
+        png.extend_from_slice(&z);
+        png.extend_from_slice(&[0; 4]);
+        png.extend_from_slice(&0u32.to_be_bytes());
+        png.extend_from_slice(b"IEND");
+        png.extend_from_slice(&[0; 4]);
+        png
+    }
+
+    fn b64(data: &[u8]) -> String {
+        const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut out = String::new();
+        for chunk in data.chunks(3) {
+            let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
+            let n = (b[0] as u32) << 16 | (b[1] as u32) << 8 | b[2] as u32;
+            out.push(TABLE[(n >> 18) as usize & 63] as char);
+            out.push(TABLE[(n >> 12) as usize & 63] as char);
+            out.push(if chunk.len() > 1 { TABLE[(n >> 6) as usize & 63] as char } else { '=' });
+            out.push(if chunk.len() > 2 { TABLE[n as usize & 63] as char } else { '=' });
+        }
+        out
+    }
+
+    #[test]
+    fn favicon_data_url_decodes_and_falls_back() {
+        assert_eq!(decode_base64("aGVsbG8=").unwrap(), b"hello");
+        assert_eq!(decode_base64("aGVs\nbG8").unwrap(), b"hello");
+        assert!(decode_base64("****").is_err());
+        assert!(decode_base64("a=b").is_err());
+
+        // A valid PNG data URL decodes to its 1x1 pixel.
+        let url = format!("data:image/png;base64,{}", b64(&tiny_png()));
+        let image = favicon_image(Some(&url)).expect("valid favicon decodes");
+        assert_eq!(image.dimensions(), (1, 1));
+        assert_eq!(image.pixel(0, 0), Some([255, 0, 0, 255]));
+        // Prefix case does not matter, bare base64 is accepted too.
+        assert!(favicon_image(Some(&format!("DATA:image/png;base64,{}", b64(&tiny_png())))).is_some());
+        assert!(favicon_image(Some(&b64(&tiny_png()))).is_some());
+
+        // Missing, empty, junk, non-PNG and oversized payloads fall back to None.
+        assert!(favicon_image(None).is_none());
+        assert!(favicon_image(Some("  ")).is_none());
+        assert!(favicon_image(Some("data:image/png;base64,!!!!")).is_none());
+        assert!(favicon_image(Some(&format!("data:image/png;base64,{}", b64(b"not a png")))).is_none());
+        assert!(favicon_image(Some(&"A".repeat(MAX_FAVICON_CHARS + 1))).is_none());
+    }
+
+    #[test]
+    fn latency_bars_follow_the_thresholds() {
+        assert_eq!(LATENCY_BAR_THRESHOLDS_MS, [80, 160, 300, 600, 1000]);
+        for (ms, bars) in [
+            (0, 5), (80, 5), (81, 4), (160, 4), (161, 3), (300, 3), (301, 2), (600, 2),
+            (601, 1), (1000, 1), (5000, 1),
+        ] {
+            assert_eq!(latency_bars(ms), bars, "{ms} ms");
+        }
+        assert_eq!(ago_label(0), "just now");
+        assert_eq!(ago_label(42), "42s ago");
+        assert_eq!(ago_label(125), "2m ago");
+        assert_eq!(ago_label(7200), "2h ago");
+    }
+
+    #[test]
+    fn filter_and_sort_orders_by_name_players_latency() {
+        let entries = vec![
+            ServerEntry { name: "Beta".into(), address: "b.example".into(), port: None, note: None },
+            ServerEntry { name: "alpha".into(), address: "a.example".into(), port: None, note: Some("hub".into()) },
+            ServerEntry { name: "Offline".into(), address: "off.example".into(), port: None, note: None },
+            ServerEntry { name: "Gamma".into(), address: "g.example".into(), port: None, note: None },
+        ];
+        let state = |entry: &ServerEntry| match entry.name.as_str() {
+            "Beta" => PingState::Online(ServerStatus { players_online: 5, players_max: 100, latency_ms: 300, motd: "chill".into(), version_name: "1.8.9".into(), ..Default::default() }),
+            "alpha" => PingState::Online(ServerStatus { players_online: 40, players_max: 100, latency_ms: 40, motd: "welcome".into(), version_name: "1.8.9".into(), ..Default::default() }),
+            "Gamma" => PingState::Online(ServerStatus { players_online: 10, players_max: 100, latency_ms: 120, ..Default::default() }),
+            _ => PingState::Offline("refused".into()),
+        };
+        assert_eq!(filter_sort_servers(&entries, "", ServerSort::Saved, state), vec![0, 1, 2, 3]);
+        assert_eq!(filter_sort_servers(&entries, "", ServerSort::Name, state), vec![1, 0, 3, 2]);
+        assert_eq!(filter_sort_servers(&entries, "", ServerSort::Players, state), vec![1, 3, 0, 2]);
+        assert_eq!(filter_sort_servers(&entries, "", ServerSort::Latency, state), vec![1, 3, 0, 2]);
+        // Offline rows always sort last, whatever the tie.
+        assert_eq!(filter_sort_servers(&entries, "", ServerSort::Latency, state).last(), Some(&2));
+
+        // Search covers name, address, note, MOTD and version; tokens AND together.
+        assert_eq!(filter_sort_servers(&entries, "alpha", ServerSort::Saved, state), vec![1]);
+        assert_eq!(filter_sort_servers(&entries, "hub", ServerSort::Saved, state), vec![1]);
+        assert_eq!(filter_sort_servers(&entries, "off.example", ServerSort::Saved, state), vec![2]);
+        assert_eq!(filter_sort_servers(&entries, "welcome 1.8.9", ServerSort::Saved, state), vec![1]);
+        assert!(filter_sort_servers(&entries, "welcome nope", ServerSort::Saved, state).is_empty());
+
+        // The cycle covers every order and wraps.
+        let mut sort = ServerSort::Saved;
+        for _ in 0..ServerSort::ALL.len() {
+            sort = sort.next();
+        }
+        assert_eq!(sort, ServerSort::Saved);
+        assert_eq!(ServerSort::ALL.map(ServerSort::label), ["Saved", "Name", "Players", "Latency"]);
+    }
+
+    #[test]
     fn cache_marks_pinging_caches_results_and_refreshes() {
         let entry = ServerEntry {
             name: "Local".into(),
@@ -1057,8 +1639,10 @@ mod tests {
         assert!(!cache.mark_pinging(&entry));
         assert_eq!(cache.state(&entry), PingState::Pinging);
         assert!(cache.state(&entry).is_pinging());
+        assert!(cache.last_ping(&entry).is_some(), "a stored result carries its time");
         cache.invalidate(&entry);
         assert_eq!(cache.state(&entry), PingState::Idle);
+        assert!(cache.last_ping(&entry).is_none());
         cache.clear();
     }
 

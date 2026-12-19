@@ -5,7 +5,7 @@
 //! launch or refresh workers, after-launch window action) are queued as [`External`] values
 //! and drained by `win32.rs`.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::TryRecvError;
@@ -104,6 +104,7 @@ pub enum Field {
     ServerAddress,
     ServerPort,
     ServerNote,
+    ServerSearch,
     ExtraJvmArgs,
     ProfileName,
     ProfileSettingKey,
@@ -128,6 +129,7 @@ impl Field {
             Field::ServerAddress => Field::ServerPort,
             Field::ServerPort => Field::ServerNote,
             Field::ServerNote => Field::ServerName,
+            Field::ServerSearch => Field::ServerName,
             Field::ExtraJvmArgs => Field::ExtraJvmArgs,
             Field::ProfileName => Field::ProfileName,
             Field::ProfileSettingKey => Field::ProfileSettingValue,
@@ -148,6 +150,7 @@ impl Field {
             Field::ServerAddress => servers::MAX_ADDRESS_LEN,
             Field::ServerPort => 5,
             Field::ServerNote => servers::MAX_NOTE_LEN,
+            Field::ServerSearch => 64,
             Field::ExtraJvmArgs => super::config::MAX_EXTRA_JVM_ARGS_CHARS,
             Field::ProfileName => profiles::MAX_PROFILE_NAME_CHARS,
             Field::ProfileSettingKey => profiles::MAX_SETTING_KEY_CHARS,
@@ -188,6 +191,27 @@ impl ServerForm {
             note: entry.note.clone().unwrap_or_default(),
         }
     }
+}
+
+/// Row context menu: which saved server it targets and where it was opened.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ServerMenu {
+    index: usize,
+    x: i32,
+    y: i32,
+}
+
+/// Everything one painted server row needs, copied out of `App` before drawing.
+#[derive(Debug, Clone)]
+struct ServerRowView {
+    index: usize,
+    name: String,
+    address: String,
+    note: String,
+    state: PingState,
+    status: Option<ServerStatus>,
+    last_ping: Option<Instant>,
+    favicon_key: String,
 }
 
 /// Every clickable region is registered with one of these during paint.
@@ -231,6 +255,13 @@ pub enum Action {
     JoinServer(usize),
     PingServer(usize),
     RefreshServerPings,
+    CycleServerSort,
+    OpenServerMenu(usize),
+    CloseServerMenu,
+    ServerMenuJoin(usize),
+    ServerMenuEdit(usize),
+    ServerMenuRemove(usize),
+    ServerMenuRefresh(usize),
     SaveServer,
     NewServer,
     RemoveServer,
@@ -785,6 +816,19 @@ pub struct App {
     pub servers_notice: Option<(Tone, String)>,
     pub selected_server: Option<usize>,
     pub server_form: ServerForm,
+    /// Search text over the saved rows (transient, like the Settings search).
+    pub server_search: String,
+    /// Current list order (Saved / Name / Players / Latency).
+    pub server_sort: servers::ServerSort,
+    /// First visible row of the filtered list.
+    server_scroll: usize,
+    server_scroll_max: usize,
+    /// Row rectangles from the last paint (anchors the keyboard context menu).
+    server_row_rects: Vec<(usize, Rect)>,
+    /// Decoded favicons by `address:port`, filled lazily while painting.
+    favicon_cache: HashMap<String, Option<RgbaImage>>,
+    /// Row context menu (right click / Apps key).
+    server_menu: Option<ServerMenu>,
     /// MOTD/players/latency per saved entry, keyed by address and effective port.
     pub ping_cache: servers::PingCache,
     /// In-flight ping threads; drained on the pulse timer.
@@ -878,6 +922,13 @@ impl App {
             servers_notice: None,
             selected_server: None,
             server_form: ServerForm::default(),
+            server_search: String::new(),
+            server_sort: servers::ServerSort::default(),
+            server_scroll: 0,
+            server_scroll_max: 0,
+            server_row_rects: Vec::new(),
+            favicon_cache: HashMap::new(),
+            server_menu: None,
             ping_cache: servers::PingCache::default(),
             ping_handles: Vec::new(),
             ping_fn: servers::ping_server,
@@ -1528,6 +1579,8 @@ impl App {
         let Some(entry) = entry else {
             return;
         };
+        self.favicon_cache
+            .remove(&entry.address_label().to_ascii_lowercase());
         let state = self.ping_cache.store(&entry, event.result);
         if let PingState::Online(status) = &state {
             self.servers_notice = Some((
@@ -2071,6 +2124,7 @@ impl App {
             Field::ServerAddress => &self.server_form.address,
             Field::ServerPort => &self.server_form.port,
             Field::ServerNote => &self.server_form.note,
+            Field::ServerSearch => &self.server_search,
             Field::ExtraJvmArgs => &self.config.extra_jvm_args,
             Field::ProfileName => &self.profile_name_input,
             Field::ProfileSettingKey => &self.profile_setting_key,
@@ -2091,6 +2145,7 @@ impl App {
             Field::ServerAddress => &mut self.server_form.address,
             Field::ServerPort => &mut self.server_form.port,
             Field::ServerNote => &mut self.server_form.note,
+            Field::ServerSearch => &mut self.server_search,
             Field::ExtraJvmArgs => &mut self.config.extra_jvm_args,
             Field::ProfileName => &mut self.profile_name_input,
             Field::ProfileSettingKey => &mut self.profile_setting_key,
@@ -2118,6 +2173,9 @@ impl App {
         if field == Field::SettingsSearch {
             self.settings_scroll = 0;
         }
+        if field == Field::ServerSearch {
+            self.server_scroll = 0;
+        }
         let max = field.max_len();
         let text = self.field_text_mut(field);
         if text.chars().count() >= max {
@@ -2133,8 +2191,12 @@ impl App {
         const VK_TAB: u32 = 0x09;
         const VK_RETURN: u32 = 0x0D;
         const VK_ESCAPE: u32 = 0x1B;
+        const VK_APPS: u32 = 0x5D;
         match vk {
             VK_ESCAPE => {
+                if self.server_menu.take().is_some() {
+                    return true;
+                }
                 if self.version_menu_open {
                     self.version_menu_open = false;
                     return true;
@@ -2155,6 +2217,9 @@ impl App {
                 if let Some(field) = self.focus {
                     if field == Field::SettingsSearch {
                         self.settings_scroll = 0;
+                    }
+                    if field == Field::ServerSearch {
+                        self.server_scroll = 0;
                     }
                     self.field_text_mut(field).pop();
                     true
@@ -2184,6 +2249,7 @@ impl App {
                         | Field::UpdateChannel
                         | Field::LogSearch
                         | Field::SettingsSearch => self.persist_config_quiet(),
+                        Field::ServerSearch => {}
                         Field::ProfileName => self.commit_profile_rename(),
                         Field::ProfileExtraJvmArgs => self.commit_profile_extra_args(),
                         Field::ProfileSettingKey | Field::ProfileSettingValue => {}
@@ -2192,6 +2258,31 @@ impl App {
                 } else {
                     false
                 }
+            }
+            VK_APPS => {
+                if self.screen != Screen::Servers {
+                    return false;
+                }
+                if self.server_menu.take().is_some() {
+                    return true;
+                }
+                let target = self.selected_server.or_else(|| {
+                    self.server_row_rects.first().map(|(index, _)| *index)
+                });
+                if let Some(index) = target {
+                    let anchor = self
+                        .server_row_rects
+                        .iter()
+                        .find(|(row, _)| *row == index)
+                        .map(|(_, rect)| (rect.x + rect.w / 2, rect.y + rect.h / 2))
+                        .unwrap_or((0, 0));
+                    self.server_menu = Some(ServerMenu {
+                        index,
+                        x: anchor.0,
+                        y: anchor.1,
+                    });
+                }
+                true
             }
             _ => false,
         }
@@ -2281,7 +2372,31 @@ impl App {
         true
     }
 
-    /// Mouse wheel over the Accounts drawer: scroll the list by whole notches.
+    /// Right click on a Servers row opens its context menu.
+    ///
+    /// `win32.rs` forwards only left clicks today, so the live trigger in this
+    /// build is the Apps key (`on_key_down(0x5D)`); this entry point is what a
+    /// `WM_RBUTTONUP` forward would call.
+    pub fn on_right_mouse_up(&mut self, x: i32, y: i32) -> bool {
+        if self.screen != Screen::Servers {
+            return false;
+        }
+        let hit = self
+            .server_row_rects
+            .iter()
+            .find(|(_, rect)| rect.contains(x, y))
+            .map(|(index, _)| *index);
+        match hit {
+            Some(index) => {
+                self.selected_server = Some(index);
+                self.server_menu = Some(ServerMenu { index, x, y });
+                true
+            }
+            None => self.server_menu.take().is_some(),
+        }
+    }
+
+
     /// Returns true when the offset changed and the frame needs repainting.
     pub fn on_mouse_wheel(&mut self, wheel_delta: i32) -> bool {
         const WHEEL_DELTA: i32 = 120;
@@ -2298,6 +2413,15 @@ impl App {
             self.accounts_scroll = next;
             return true;
         }
+        if self.screen == Screen::Servers {
+            let next = (self.server_scroll as i32 - notches)
+                .clamp(0, self.server_scroll_max as i32) as usize;
+            if next == self.server_scroll {
+                return false;
+            }
+            self.server_scroll = next;
+            return true;
+        }
         if self.screen == Screen::Settings {
             let next = (self.settings_scroll - notches * SETTINGS_SCROLL_STEP)
                 .clamp(0, self.settings_scroll_max);
@@ -2312,6 +2436,17 @@ impl App {
 
     /// Run a click action. Public so tests can drive it without a window.
     pub fn perform(&mut self, action: Action) {
+        if !matches!(
+            &action,
+            Action::OpenServerMenu(_)
+                | Action::CloseServerMenu
+                | Action::ServerMenuJoin(_)
+                | Action::ServerMenuEdit(_)
+                | Action::ServerMenuRemove(_)
+                | Action::ServerMenuRefresh(_)
+        ) {
+            self.server_menu = None;
+        }
         if !matches!(&action, Action::FocusField(_)) {
             let commit_config = matches!(
                 self.focus,
@@ -2475,6 +2610,33 @@ impl App {
             Action::SelectServer(index) => self.do_select_server(index),
             Action::PingServer(index) => self.do_ping_server(index),
             Action::RefreshServerPings => self.do_refresh_server_pings(),
+            Action::CycleServerSort => {
+                self.server_sort = self.server_sort.next();
+                self.server_scroll = 0;
+            }
+            Action::OpenServerMenu(index) => {
+                self.do_select_server(index);
+                self.server_menu = Some(ServerMenu { index, x: 0, y: 0 });
+            }
+            Action::CloseServerMenu => self.server_menu = None,
+            Action::ServerMenuJoin(index) => {
+                self.server_menu = None;
+                self.do_join_server(index);
+            }
+            Action::ServerMenuEdit(index) => {
+                self.server_menu = None;
+                self.do_select_server(index);
+                self.focus = Some(Field::ServerName);
+            }
+            Action::ServerMenuRemove(index) => {
+                self.server_menu = None;
+                self.do_select_server(index);
+                self.do_remove_server();
+            }
+            Action::ServerMenuRefresh(index) => {
+                self.server_menu = None;
+                self.do_ping_server(index);
+            }
             Action::NewServer => {
                 self.selected_server = None;
                 self.server_form = ServerForm::default();
@@ -5778,7 +5940,7 @@ impl App {
         if body_h < m.px(80) {
             return;
         }
-        let list_w = m.px(300).min(inner.w - m.px(260)).max(m.px(200));
+        let list_w = m.px(388).min(inner.w - m.px(260)).max(m.px(240));
         let list = Rect::new(inner.x, y, list_w, body_h);
         let detail = Rect::new(list.right() + gap, y, (inner.w - list_w - gap).max(0), body_h);
         let pad = m.px(14);
@@ -5806,47 +5968,93 @@ impl App {
         );
         ly += eyebrow_h + m.px(8);
 
+        // Search + sort cycle.
+        let bar_h = m.px(30);
+        let sort_w = m.px(102);
+        let search_w = (lw - sort_w - m.px(8)).max(0);
+        self.paint_input_field(
+            r,
+            Rect::new(lx, ly, search_w, bar_h),
+            Field::ServerSearch,
+            "Search servers",
+            FontRole::Body,
+        );
+        let sort_label = format!("Sort: {}", self.server_sort.label());
+        self.button(
+            r,
+            Rect::new(lx + search_w + m.px(8), ly, sort_w, bar_h),
+            &sort_label,
+            ButtonKind::Secondary,
+            FontRole::CaptionSemibold,
+            Action::CycleServerSort,
+        );
+        ly += bar_h + m.px(8);
+
         let btn_h = m.px(30);
         let footer_h = btn_h + m.px(8) + m.px(16) + m.px(16);
         let footer_y = list.bottom() - pad - footer_h;
         let rows_bottom = (footer_y - m.px(8)).max(ly);
         let rows_area = Rect::new(lx, ly, lw, (rows_bottom - ly).max(0));
         let saved_clip = r.push_clip(rows_area);
-        let row_h = m.px(56);
+        let row_h = m.px(86);
         let can_play = self.can_play();
-        let entries: Vec<(usize, String, String, String, String, COLORREF, bool)> = self
-            .servers
+
+        // Filtered + sorted view of the saved list (indices stay in saved-space).
+        let order = servers::filter_sort_servers(
+            &self.servers,
+            &self.server_search,
+            self.server_sort,
+            |entry| self.ping_cache.state(entry),
+        );
+        let visible = (rows_area.h / row_h).max(1) as usize;
+        self.server_scroll_max = order.len().saturating_sub(visible);
+        self.server_scroll = self.server_scroll.min(self.server_scroll_max);
+        self.server_row_rects.clear();
+        let rows: Vec<ServerRowView> = order
             .iter()
-            .enumerate()
-            .map(|(i, s)| {
-                let state = self.ping_cache.state(s);
-                (
-                    i,
-                    s.name.clone(),
-                    s.address_label(),
-                    s.note.clone().unwrap_or_default(),
-                    state.label(),
-                    ping_tone(&state),
-                    state.is_pinging(),
-                )
+            .skip(self.server_scroll)
+            .take(visible)
+            .map(|&index| {
+                let entry = &self.servers[index];
+                let state = self.ping_cache.state(entry);
+                let status = state.status().cloned();
+                ServerRowView {
+                    index,
+                    name: entry.name.clone(),
+                    address: entry.address_label(),
+                    note: entry.note.clone().unwrap_or_default(),
+                    state,
+                    status,
+                    last_ping: self.ping_cache.last_ping(entry),
+                    favicon_key: entry.address_label().to_ascii_lowercase(),
+                }
             })
             .collect();
-        let mut ry = rows_area.y;
-        if entries.is_empty() {
+
+        if order.is_empty() {
+            let message = if self.servers.is_empty() {
+                "No servers saved yet. Fill the form on the right and press Add server."
+            } else {
+                "No server matches the search."
+            };
             r.text_block(
-                "No servers saved yet. Fill the form on the right and press Add server.",
-                Rect::new(rows_area.x, ry, rows_area.w, m.px(40)),
+                message,
+                Rect::new(rows_area.x, rows_area.y, rows_area.w, m.px(40)),
                 FontRole::Caption,
                 theme::TEXT_MUTED,
             );
         }
-        for (i, name, address, note, ping_label, ping_tone, pinging) in entries {
-            if ry + row_h > rows_area.bottom() + m.px(4) {
-                break;
-            }
-            let row = Rect::new(rows_area.x, ry, rows_area.w, row_h - m.px(6));
-            let selected = self.selected_server == Some(i);
-            let row_action = Action::SelectServer(i);
+
+        for (slot, row) in rows.iter().enumerate() {
+            let rect = Rect::new(
+                rows_area.x,
+                rows_area.y + slot as i32 * row_h,
+                rows_area.w,
+                row_h - m.px(4),
+            );
+            self.server_row_rects.push((row.index, rect));
+            let selected = self.selected_server == Some(row.index);
+            let row_action = Action::SelectServer(row.index);
             let (hovered, pressed) = self.button_state(&row_action);
             if selected || hovered || pressed {
                 let bg = if selected {
@@ -5856,74 +6064,190 @@ impl App {
                 } else {
                     theme::HOVER
                 };
-                r.fill_round_rect(row, m.px(6), bg);
+                r.fill_round_rect(rect, m.px(6), bg);
             }
-            let jw = m.px(64);
-            let join_rect = Rect::new(
-                row.right() - m.px(8) - jw,
-                row.y + (row.h - m.px(28)) / 2,
-                jw,
-                m.px(28),
+            self.register(rect, row_action);
+
+            // 32x32 favicon from the status response, placeholder otherwise.
+            let icon = Rect::new(rect.x + m.px(10), rect.y + m.px(10), m.px(32), m.px(32));
+            let favicon = if let Some(status) = &row.status {
+                match self.favicon_cache.get(&row.favicon_key).cloned() {
+                    Some(cached) => cached,
+                    None => {
+                        let decoded = servers::favicon_image(status.favicon.as_deref());
+                        self.favicon_cache
+                            .insert(row.favicon_key.clone(), decoded.clone());
+                        decoded
+                    }
+                }
+            } else {
+                None
+            };
+            match &favicon {
+                Some(image) => {
+                    r.draw_rgba(image, icon, RgbaFit::Contain);
+                }
+                None => self.paint_server_placeholder_icon(r, icon),
+            }
+
+            let text_x = icon.right() + m.px(10);
+            let text_w = (rect.right() - m.px(10) - text_x).max(0);
+            let ping_w = m.px(44);
+            let ping_rect = Rect::new(
+                rect.right() - m.px(10) - ping_w,
+                rect.y + m.px(6),
+                ping_w,
+                m.px(20),
             );
-            let pw = m.px(52);
-            let ping_rect = Rect::new(join_rect.x - m.px(8) - pw, join_rect.y, pw, m.px(28));
-            let text_w = (ping_rect.x - m.px(10) - (row.x + m.px(12))).max(0);
             r.text(
-                &name,
-                Rect::new(row.x + m.px(12), row.y + m.px(5), text_w, m.px(18)),
+                &row.name,
+                Rect::new(
+                    text_x,
+                    rect.y + m.px(5),
+                    (text_w - ping_w - m.px(6)).max(0),
+                    m.px(16),
+                ),
                 FontRole::BodySemibold,
                 theme::TEXT,
                 Align::Left,
             );
-            let sub = if note.is_empty() {
-                address
-            } else {
-                format!("{address}  ·  {note}")
-            };
-            r.text(
-                &sub,
-                Rect::new(row.x + m.px(12), row.y + m.px(22), text_w, m.px(14)),
-                FontRole::Caption,
-                theme::TEXT_DIM,
-                Align::Left,
-            );
-            r.text(
-                &ping_label,
-                Rect::new(row.x + m.px(12), row.y + m.px(35), text_w, m.px(14)),
-                FontRole::Caption,
-                ping_tone,
-                Align::Left,
-            );
-            self.register(row, row_action);
-            if pinging {
+
+            match &row.state {
+                PingState::Online(status) => {
+                    self.paint_motd(
+                        r,
+                        &status.motd_raw,
+                        Rect::new(text_x, rect.y + m.px(23), text_w, m.px(28)),
+                    );
+                    let meta_y = rect.y + m.px(53);
+                    r.text(
+                        &status.players_label(),
+                        Rect::new(text_x, meta_y, m.px(58), m.px(13)),
+                        FontRole::Caption,
+                        theme::TEXT_DIM,
+                        Align::Left,
+                    );
+                    r.text(
+                        &status.version_name,
+                        Rect::new(text_x + m.px(60), meta_y, m.px(62), m.px(13)),
+                        FontRole::Caption,
+                        theme::TEXT_MUTED,
+                        Align::Left,
+                    );
+                    if let Some(at) = row.last_ping {
+                        r.text(
+                            &servers::ago_label(at.elapsed().as_secs()),
+                            Rect::new(text_x + m.px(124), meta_y, m.px(64), m.px(13)),
+                            FontRole::Caption,
+                            theme::TEXT_MUTED,
+                            Align::Left,
+                        );
+                    }
+                    let ms = status.latency_label();
+                    let ms_w = r.text_width(&ms, FontRole::Caption);
+                    let bars_w = m.px(30);
+                    let bars_x = rect.right() - m.px(10) - bars_w;
+                    r.text(
+                        &ms,
+                        Rect::new(bars_x - m.px(4) - ms_w, meta_y, ms_w + m.px(2), m.px(13)),
+                        FontRole::Caption,
+                        theme::TEXT_MUTED,
+                        Align::Right,
+                    );
+                    let bars = servers::latency_bars(status.latency_ms);
+                    self.paint_latency_bars(
+                        r,
+                        Rect::new(bars_x, meta_y + m.px(2), bars_w, m.px(10)),
+                        bars,
+                        latency_color(bars),
+                    );
+                }
+                PingState::Pinging => {
+                    let dots = ".".repeat(self.pulse as usize % 3 + 1);
+                    r.text(
+                        &row.address,
+                        Rect::new(text_x, rect.y + m.px(23), text_w, m.px(13)),
+                        FontRole::Caption,
+                        theme::TEXT_DIM,
+                        Align::Left,
+                    );
+                    r.text(
+                        &format!("Pinging{dots}"),
+                        Rect::new(text_x, rect.y + m.px(38), text_w, m.px(13)),
+                        FontRole::Caption,
+                        theme::ACCENT,
+                        Align::Left,
+                    );
+                }
+                PingState::Offline(error) => {
+                    r.text(
+                        "Offline",
+                        Rect::new(text_x, rect.y + m.px(23), text_w, m.px(13)),
+                        FontRole::Caption,
+                        theme::DANGER,
+                        Align::Left,
+                    );
+                    let line = r.ellipsize(error, text_w, FontRole::Caption);
+                    r.text(
+                        &line,
+                        Rect::new(text_x, rect.y + m.px(38), text_w, m.px(13)),
+                        FontRole::Caption,
+                        theme::TEXT_MUTED,
+                        Align::Left,
+                    );
+                    r.text(
+                        &row.address,
+                        Rect::new(text_x, rect.y + m.px(53), text_w, m.px(13)),
+                        FontRole::Caption,
+                        theme::TEXT_MUTED,
+                        Align::Left,
+                    );
+                }
+                PingState::Idle => {
+                    r.text(
+                        &row.address,
+                        Rect::new(text_x, rect.y + m.px(23), text_w, m.px(13)),
+                        FontRole::Caption,
+                        theme::TEXT_DIM,
+                        Align::Left,
+                    );
+                    if !row.note.is_empty() {
+                        let line = r.ellipsize(&row.note, text_w, FontRole::Caption);
+                        r.text(
+                            &line,
+                            Rect::new(text_x, rect.y + m.px(38), text_w, m.px(13)),
+                            FontRole::Caption,
+                            theme::TEXT_MUTED,
+                            Align::Left,
+                        );
+                    }
+                    r.text(
+                        "Not pinged",
+                        Rect::new(text_x, rect.y + m.px(53), text_w, m.px(13)),
+                        FontRole::Caption,
+                        theme::TEXT_MUTED,
+                        Align::Left,
+                    );
+                }
+            }
+
+            if row.state.is_pinging() {
                 self.paint_disabled_button(r, ping_rect, "…", FontRole::CaptionSemibold);
             } else {
                 self.button(
                     r,
                     ping_rect,
                     "Ping",
-                    ButtonKind::Secondary,
+                    ButtonKind::Ghost,
                     FontRole::CaptionSemibold,
-                    Action::PingServer(i),
+                    Action::PingServer(row.index),
                 );
             }
-            if can_play {
-                self.button(
-                    r,
-                    join_rect,
-                    "Join",
-                    ButtonKind::Primary,
-                    FontRole::BodySemibold,
-                    Action::JoinServer(i),
-                );
-            } else {
-                self.paint_disabled_button(r, join_rect, "Join", FontRole::BodySemibold);
-            }
-            ry += row_h;
         }
         r.pop_clip(saved_clip);
 
-        let new_rect = Rect::new(lx, footer_y, m.px(76), btn_h);
+
+        let new_rect = Rect::new(lx, footer_y, m.px(64), btn_h);
         self.button(
             r,
             new_rect,
@@ -5932,7 +6256,7 @@ impl App {
             FontRole::BodySemibold,
             Action::NewServer,
         );
-        let rm_rect = Rect::new(new_rect.right() + m.px(8), footer_y, m.px(84), btn_h);
+        let rm_rect = Rect::new(new_rect.right() + m.px(8), footer_y, m.px(72), btn_h);
         if self.selected_server.is_some() {
             self.button(
                 r,
@@ -5945,7 +6269,19 @@ impl App {
         } else {
             self.paint_disabled_button(r, rm_rect, "Remove", FontRole::BodySemibold);
         }
-        let ping_all_rect = Rect::new(rm_rect.right() + m.px(8), footer_y, m.px(84), btn_h);
+        let join_rect = Rect::new(rm_rect.right() + m.px(8), footer_y, m.px(56), btn_h);
+        match self.selected_server.filter(|index| *index < self.servers.len()) {
+            Some(index) if can_play => self.button(
+                r,
+                join_rect,
+                "Join",
+                ButtonKind::Primary,
+                FontRole::BodySemibold,
+                Action::JoinServer(index),
+            ),
+            _ => self.paint_disabled_button(r, join_rect, "Join", FontRole::BodySemibold),
+        }
+        let ping_all_rect = Rect::new(join_rect.right() + m.px(8), footer_y, m.px(76), btn_h);
         self.button(
             r,
             ping_all_rect,
@@ -5965,7 +6301,7 @@ impl App {
         let (hint, hint_tone) = match &self.servers_notice {
             Some((tone, message)) => (message.clone(), tone_color(*tone)),
             None => (
-                "Click a row to edit; Join launches with --server/--port.".to_string(),
+                "Click a row to edit; Join launches with --server/--port. Right-click (or the Apps key) opens the row menu.".to_string(),
                 theme::TEXT_MUTED,
             ),
         };
@@ -6079,6 +6415,132 @@ impl App {
                 FontRole::Caption,
                 theme::TEXT_MUTED,
             );
+        }
+
+        self.paint_server_menu(r, l);
+    }
+
+    /// MOTD block with per-segment colours, wrapped to two lines by character budget.
+    fn paint_motd(&mut self, r: &mut Renderer, raw: &str, rect: Rect) -> i32 {
+        let m = r.metrics();
+        let line_h = m.px(13);
+        let char_w = r.text_width("M", FontRole::Caption).max(1);
+        let max_chars = (rect.w / char_w).max(1) as usize;
+        let lines = servers::motd_lines(raw, max_chars);
+        let visible = (rect.h / line_h).max(0) as usize;
+        for (line_index, line) in lines.iter().take(visible).enumerate() {
+            let mut x = rect.x;
+            for segment in line {
+                if segment.text.is_empty() || x >= rect.right() {
+                    continue;
+                }
+                let role = if segment.style.bold {
+                    FontRole::CaptionSemibold
+                } else {
+                    FontRole::Caption
+                };
+                let width = r.text_width(&segment.text, role);
+                let (red, green, blue) = segment.style.color.rgb();
+                r.text(
+                    &segment.text,
+                    Rect::new(x, rect.y + line_index as i32 * line_h, (rect.right() - x).min(width + m.px(2)), line_h),
+                    role,
+                    theme::rgb(red, green, blue),
+                    Align::Left,
+                );
+                x += width;
+            }
+        }
+        lines.len() as i32 * line_h
+    }
+
+    /// Five ascending bars, the first `filled` in `color`.
+    fn paint_latency_bars(&mut self, r: &mut Renderer, rect: Rect, filled: u8, color: COLORREF) {
+        let gap = (rect.w / 20).max(1);
+        let bar_w = ((rect.w - gap * 4) / 5).max(1);
+        for step in 0..5i32 {
+            let percent = 35 + step * 65 / 4;
+            let h = (rect.h * percent / 100).max(1);
+            let bar = Rect::new(
+                rect.x + step * (bar_w + gap),
+                rect.bottom() - h,
+                bar_w,
+                h,
+            );
+            r.fill_rect(
+                bar,
+                if (step as u8) < filled {
+                    color
+                } else {
+                    theme::BORDER
+                },
+            );
+        }
+    }
+
+    /// Vector globe shown when a status has no decodable favicon.
+    fn paint_server_placeholder_icon(&mut self, r: &mut Renderer, rect: Rect) {
+        let m = r.metrics();
+        r.fill_round_rect(rect, m.px(4), theme::RAISED);
+        let cx = rect.x + rect.w / 2;
+        let cy = rect.y + rect.h / 2;
+        let radius = (rect.w.min(rect.h) / 2 - m.px(5)).max(2);
+        r.stroke_circle(cx, cy, radius, theme::TEXT_MUTED, m.px(1).max(1));
+        r.line(cx - radius, cy, cx + radius, cy, theme::TEXT_MUTED);
+        r.line(cx, cy - radius, cx, cy + radius, theme::TEXT_MUTED);
+    }
+
+    /// Row context menu (Join / Edit / Remove / Refresh) over the list.
+    fn paint_server_menu(&mut self, r: &mut Renderer, l: &Layout) {
+        let Some(menu) = self.server_menu else {
+            return;
+        };
+        if menu.index >= self.servers.len() {
+            self.server_menu = None;
+            return;
+        }
+        let m = l.m;
+        // Dismiss layer under the items: any click outside the menu closes it.
+        self.register(Rect::new(0, 0, l.w, l.h), Action::CloseServerMenu);
+        let items: [(&str, Action, COLORREF); 4] = [
+            ("Join", Action::ServerMenuJoin(menu.index), theme::TEXT),
+            ("Edit", Action::ServerMenuEdit(menu.index), theme::TEXT),
+            ("Remove", Action::ServerMenuRemove(menu.index), theme::DANGER),
+            ("Refresh", Action::ServerMenuRefresh(menu.index), theme::TEXT),
+        ];
+        let pad = m.px(6);
+        let item_h = m.px(28);
+        let menu_w = m.px(140);
+        let menu_h = pad * 2 + item_h * items.len() as i32;
+        let x = menu.x.clamp(m.px(8), (l.w - menu_w - m.px(8)).max(m.px(8)));
+        let y = menu.y.clamp(m.px(8), (l.h - menu_h - m.px(8)).max(m.px(8)));
+        let rect = Rect::new(x, y, menu_w, menu_h);
+        r.round_rect(
+            rect,
+            m.px(theme::RADIUS_BUTTON),
+            theme::RAISED,
+            Some(theme::BORDER),
+        );
+        let mut iy = rect.y + pad;
+        for (label, action, color) in items {
+            let row = Rect::new(rect.x + m.px(4), iy, rect.w - m.px(8), item_h);
+            let (hovered, pressed) = self.button_state(&action);
+            if hovered || pressed {
+                r.fill_round_rect(
+                    row,
+                    m.px(4),
+                    if pressed { theme::RAISED } else { theme::HOVER },
+                );
+            }
+            r.text(
+                label,
+                Rect::new(row.x + m.px(8), row.y, row.w - m.px(16), row.h),
+                FontRole::Body,
+                color,
+                Align::Left,
+            );
+            self.register(row, action);
+            iy += item_h;
         }
     }
 
@@ -7176,13 +7638,13 @@ fn next_profile_name(store: &ProfileStore) -> String {
     "New Profile".to_string()
 }
 
-/// Row caption colour for a server's ping state.
-fn ping_tone(state: &PingState) -> COLORREF {
-    match state {
-        PingState::Idle => theme::TEXT_MUTED,
-        PingState::Pinging => theme::ACCENT,
-        PingState::Online(_) => theme::SUCCESS,
-        PingState::Offline(_) => theme::DANGER,
+/// Latency bar colour: green when fast, gold in the middle, red when slow.
+fn latency_color(bars: u8) -> COLORREF {
+    match bars {
+        5 | 4 => theme::SUCCESS,
+        3 => theme::WARNING,
+        2 => theme::WARNING,
+        _ => theme::DANGER,
     }
 }
 
@@ -7256,6 +7718,7 @@ fn field_placeholder(field: Field) -> &'static str {
         Field::ServerAddress => "mc.hypixel.net",
         Field::ServerPort => "25565",
         Field::ServerNote => "Hypixel Network",
+        Field::ServerSearch => "Search servers…",
         Field::ExtraJvmArgs => r#"-XX:+UseG1GC -Dfoo="bar baz""#,
         Field::ProfileName => "Profile name",
         Field::ProfileSettingKey => "e.g. FPS.enabled",
@@ -9185,6 +9648,112 @@ mod tests {
         app.perform(Action::SelectServer(1));
         app.perform(Action::RemoveServer);
         assert_eq!(app.ping_cache.state(&second), PingState::Idle);
+    }
+
+    #[test]
+    fn server_search_sort_and_context_menu_actions() {
+        let (_root, _paths, mut app) = fresh_app("server-menu");
+        app.screen = Screen::Servers;
+        app.ping_fn = fake_ping;
+        let Ok(mut r) = Renderer::new(1120, 720, 96) else {
+            return;
+        };
+        fn has(app: &App, f: impl Fn(&Action) -> bool) -> bool {
+            app.hits.iter().any(|hit| f(&hit.action))
+        }
+
+        app.paint(&mut r, 1120, 720);
+        assert!(has(&app, |a| matches!(a, Action::FocusField(Field::ServerSearch))));
+        assert!(has(&app, |a| matches!(a, Action::CycleServerSort)));
+        assert!(has(&app, |a| matches!(a, Action::PingServer(0))));
+
+        // The Apps key opens the row menu for the first visible row.
+        assert!(app.on_key_down(0x5D));
+        assert_eq!(app.server_menu.map(|menu| menu.index), Some(0));
+        app.paint(&mut r, 1120, 720);
+        for expected in [
+            Action::ServerMenuJoin(0),
+            Action::ServerMenuEdit(0),
+            Action::ServerMenuRemove(0),
+            Action::ServerMenuRefresh(0),
+        ] {
+            assert!(has(&app, |a| *a == expected), "{expected:?}");
+        }
+        // Escape closes the menu before anything else.
+        assert!(app.on_key_down(0x1B));
+        assert!(app.server_menu.is_none());
+
+        // The right-click entry point (once win32 forwards it) opens the same menu.
+        let row = app.server_row_rects[0].1;
+        assert!(app.on_right_mouse_up(row.x + m_px(&r, 4), row.y + m_px(&r, 4)));
+        assert_eq!(app.server_menu.map(|menu| menu.index), Some(0));
+
+        // Edit targets the form, refresh pings through the worker.
+        app.perform(Action::ServerMenuEdit(0));
+        assert_eq!(app.focus, Some(Field::ServerName));
+        assert_eq!(app.server_form.name, "Hypixel");
+        app.perform(Action::ServerMenuRefresh(0));
+        wait_for_pings(&mut app);
+        let first = app.servers[0].clone();
+        assert!(matches!(app.ping_cache.state(&first), PingState::Online(_)));
+        assert!(app.ping_cache.last_ping(&first).is_some(), "last ping time recorded");
+
+        // Search narrows the painted rows; the sort cycle resets to the top.
+        app.server_search = "astral".into();
+        app.paint(&mut r, 1120, 720);
+        assert_eq!(app.server_row_rects.len(), 1);
+        assert_eq!(app.server_row_rects[0].0, 1);
+        app.perform(Action::CycleServerSort);
+        assert_eq!(app.server_sort, servers::ServerSort::Name);
+        assert_eq!(app.server_scroll, 0);
+        app.server_search.clear();
+
+        // Remove through the menu selects the row first, then deletes it.
+        let len = app.servers.len();
+        app.perform(Action::ServerMenuRemove(1));
+        assert_eq!(app.servers.len(), len - 1);
+        assert_eq!(app.selected_server, None);
+    }
+
+    /// DIP helper for tests that click inside a painted rectangle.
+    fn m_px(r: &Renderer, dip: i32) -> i32 {
+        r.metrics().px(dip)
+    }
+
+    #[test]
+    fn paint_servers_draws_online_motd_and_favicon_fallback() {
+        let (_root, _paths, mut app) = fresh_app("server-motd");
+        let entry = app.servers[0].clone();
+        app.ping_cache.store(
+            &entry,
+            Ok(ServerStatus {
+                motd: "Hi there\nsecond line".into(),
+                motd_raw: "§aHi §lthere\n§csecond line".into(),
+                players_online: 7,
+                players_max: 42,
+                latency_ms: 42,
+                version_name: "1.8.9".into(),
+                favicon: None,
+                ..Default::default()
+            }),
+        );
+        app.screen = Screen::Servers;
+        let Ok(mut r) = Renderer::new(1120, 720, 96) else {
+            return;
+        };
+        app.paint(&mut r, 1120, 720);
+        let key = entry.address_label().to_ascii_lowercase();
+        assert_eq!(app.favicon_cache.get(&key), Some(&None), "no favicon caches the fallback");
+        assert_eq!(app.server_row_rects.len(), 2);
+
+        // A junk favicon also falls back instead of panicking.
+        app.favicon_cache.clear();
+        app.ping_cache.store(
+            &entry,
+            Ok(ServerStatus { favicon: Some("data:image/png;base64,!!!!".into()), ..Default::default() }),
+        );
+        app.paint(&mut r, 1120, 720);
+        assert_eq!(app.favicon_cache.get(&key), Some(&None));
     }
 
     #[test]
