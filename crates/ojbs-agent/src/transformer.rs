@@ -2132,7 +2132,11 @@ impl MixinRule {
                 }
             }
         }
-        point.set_ordinal(ordinal)?;
+        // A point may already carry an ordinal (`return:1`); only an explicit
+        // `ordinal=` option overrides it.
+        if ordinal.is_some() {
+            point.set_ordinal(ordinal)?;
+        }
         if cancellable && mode != MixinMode::Inject {
             return Err(rejected("cancellable=true only applies to mode=inject"));
         }
@@ -2345,15 +2349,22 @@ impl MixinRule {
         let (out, callback_index) = append_callback(bytes, &callback)?;
         let floor = method_return_slots(&self.target.descriptor).unwrap_or(0);
         let mut patcher = MethodPatcher::new(&out, self.target.clone())?;
+        // The return value is already on the stack and the callback takes it as its
+        // last argument: park it in a fresh local while the receiver and arguments
+        // are pushed under it, load it back on top, then call. The callback's result
+        // is what the return instruction sees afterwards.
+        let parked = body.code.max_locals;
         let mut insertions = Vec::with_capacity(offsets.len());
         for &offset in offsets {
             let mut code = Vec::new();
+            push_store(&mut code, ret, parked)?;
             self.emit_callback_args(&mut code, instance)?;
+            push_load(&mut code, ret, parked)?;
             code.push(0xB8);
             code.extend_from_slice(&callback_index.to_be_bytes());
             insertions.push((offset, code, floor));
         }
-        patcher.insert_many(&insertions)?;
+        patcher.insert_many_parking(&insertions)?;
         Ok(patcher.finish())
     }
 
@@ -4853,13 +4864,31 @@ impl MethodPatcher {
         &mut self,
         insertions: &[(u32, Vec<u8>, u16)],
     ) -> Result<(), TransformError> {
+        self.insert_many_with(insertions, false)
+    }
+
+    /// [`insert_many`](Self::insert_many) for sequences that park a value in a fresh
+    /// local (a slot at or past `max_locals`) before reading it back - the
+    /// ModifyReturnValue shuffle.
+    fn insert_many_parking(
+        &mut self,
+        insertions: &[(u32, Vec<u8>, u16)],
+    ) -> Result<(), TransformError> {
+        self.insert_many_with(insertions, true)
+    }
+
+    fn insert_many_with(
+        &mut self,
+        insertions: &[(u32, Vec<u8>, u16)],
+        allow_fresh_locals: bool,
+    ) -> Result<(), TransformError> {
         let mut prepared: Vec<Insertion> = insertions
             .iter()
             .map(|(at, code, floor)| Insertion {
                 at: *at as usize,
                 code: code.clone(),
                 stack_floor: *floor,
-                allow_fresh_locals: false,
+                allow_fresh_locals,
             })
             .collect();
         prepared.sort_by_key(|insertion| insertion.at);
@@ -5004,9 +5033,10 @@ impl MethodPatcher {
         }
 
         // Cumulative shift of an absolute offset. Strictly-before for branch targets,
-        // exception entries and frames (a target exactly at an insertion keeps
-        // pointing at the inserted code); at-or-before for line numbers and local
-        // variable ranges (they describe the instruction that moved).
+        // exception entries, frames and local-variable range ends (an offset exactly at
+        // an insertion keeps pointing at the inserted code); at-or-before for line
+        // numbers and local-variable range starts (they describe the instruction that
+        // moved).
         let shift_before = |offset: i64| -> i64 {
             let mut shifted = offset;
             for insertion in &insertions {
@@ -5089,19 +5119,31 @@ impl MethodPatcher {
                 let count = read_u2(&variables, 0)? as usize;
                 for entry in 0..count {
                     let at_entry = 2 + entry * 10;
-                    let start = read_u2(&variables, at_entry)? as usize;
-                    let length = read_u2(&variables, at_entry + 2)? as usize;
-                    for insertion in &insertions {
-                        if start < insertion.at && insertion.at < start + length {
-                            return Err(rejected(
-                                "insertion inside a local variable range would split it",
-                            ));
-                        }
+                    let start = read_u2(&variables, at_entry)? as i64;
+                    let end = start + read_u2(&variables, at_entry + 2)? as i64;
+                    // A range follows the same label semantics as ASM: an insertion
+                    // at its start moves the start (the variable's first
+                    // instruction moved), an insertion at its end stays outside it
+                    // (the range ends where the inserted code begins), and one
+                    // strictly inside extends it (the variable is still live across
+                    // the inserted code).
+                    let (new_start, new_end) = if end > start {
+                        (shift_at_or_before(start), shift_before(end))
+                    } else {
+                        let shifted = shift_at_or_before(start);
+                        (shifted, shifted)
+                    };
+                    if new_end < new_start || new_end > new_len as i64 {
+                        return Err(rejected(format!(
+                            "local variable range {start}..{end} does not survive the insertion"
+                        )));
                     }
-                    let shifted = shift_at_or_before(start as i64) as usize;
-                    let shifted = u16::try_from(shifted)
+                    let new_length = u16::try_from(new_end - new_start)
+                        .map_err(|_| rejected("local variable length does not fit u2"))?;
+                    let new_start = u16::try_from(new_start)
                         .map_err(|_| rejected("local variable offset does not fit u2"))?;
-                    write_u2(&mut variables, at_entry, shifted);
+                    write_u2(&mut variables, at_entry, new_start);
+                    write_u2(&mut variables, at_entry + 2, new_length);
                 }
                 code.attributes[index].body = variables;
             }
@@ -8223,6 +8265,259 @@ mod tests {
         verify_body(&out, &method_ref(BOOT, "setBeam", descriptor)).expect("still verifies");
     }
 
+    // ------------------------------------------------------------ local variable ranges
+
+    /// Reads `LocalVariableTable` entries back as
+    /// `(start, length, name, descriptor, slot)`.
+    fn local_variables(
+        bytes: &[u8],
+        name: &str,
+        descriptor: &str,
+    ) -> Vec<(u16, u16, String, String, u16)> {
+        let (class, _, code) = code_of(bytes, name, descriptor);
+        let Some(index) = code.find_attr(&class.pool, "LocalVariableTable") else {
+            return Vec::new();
+        };
+        let body = &code.attributes[index].body;
+        let count = read_u2(body, 0).expect("count") as usize;
+        let mut out = Vec::with_capacity(count);
+        for entry in 0..count {
+            let at = 2 + entry * 10;
+            let read = |offset: usize| read_u2(body, at + offset).expect("u2");
+            out.push((
+                read(0),
+                read(2),
+                class.pool.utf8(read(4)).unwrap_or("?").to_string(),
+                class.pool.utf8(read(6)).unwrap_or("?").to_string(),
+                read(8),
+            ));
+        }
+        out
+    }
+
+    /// One-method synthetic target: body, caps and `LocalVariableTable` entries.
+    fn class_with_locals(
+        name: &str,
+        method: &str,
+        descriptor: &str,
+        code: Vec<u8>,
+        max_stack: u16,
+        max_locals: u16,
+        locals: &[(u16, u16, &str, &str, u16)],
+    ) -> Vec<u8> {
+        let mut class = TestClass::new(name);
+        let index = class.add_method(0x0001, method, descriptor, code, max_stack, max_locals);
+        for local in locals {
+            class.add_local(index, local.0, local.1, local.2, local.3, local.4);
+        }
+        class.encode()
+    }
+
+    /// `bjl.a(Lpr;)Z`: `flag = 1; return flag;` with parameter ranges that span the
+    /// return instruction - the shape a javac `-g` build emits.
+    fn can_render_name_class() -> Vec<u8> {
+        class_with_locals(
+            "bjl",
+            "a",
+            "(Lpr;)Z",
+            vec![0x04, 0x3C, 0x1B, 0xAC], // iconst_1; istore_2; iload_2; ireturn
+            1,
+            3,
+            &[
+                (0, 4, "this", "Lbjl;", 0),
+                (0, 4, "entity", "Lpr;", 1),
+                (2, 2, "flag", "Z", 2),
+                (0, 3, "ending", "I", 2),
+            ],
+        )
+    }
+
+    #[test]
+    fn return_patch_extends_local_ranges_instead_of_splitting_them() {
+        let bytes = can_render_name_class();
+        let method = method_ref("bjl", "a", "(Lpr;)Z");
+        let rule = mixin("bjl#a(Lpr;)Z:return:OjbsHooks.onCanRenderName:this=true:mode=return");
+        // Before the fix this was "insertion inside a local variable range would split it".
+        let out = rule.transform(&bytes).expect("return patch");
+        // 11 inserted bytes: istore 3; aload 0; aload 1; iload 3; invokestatic.
+        assert_eq!(
+            local_variables(&out, "a", "(Lpr;)Z"),
+            vec![
+                (0, 15, "this".to_string(), "Lbjl;".to_string(), 0),
+                (0, 15, "entity".to_string(), "Lpr;".to_string(), 1),
+                (2, 13, "flag".to_string(), "Z".to_string(), 2),
+                // Ended exactly at the return: still ends where the inserted code starts.
+                (0, 3, "ending".to_string(), "I".to_string(), 2),
+            ]
+        );
+        verify_body(&out, &method).expect("still verifies");
+    }
+
+    #[test]
+    fn return_mode_parks_the_value_so_the_callback_replaces_it() {
+        let bytes = can_render_name_class();
+        let rule = mixin("bjl#a(Lpr;)Z:return:OjbsHooks.onCanRenderName:this=true:mode=return");
+        let out = rule.transform(&bytes).expect("return patch");
+        let insns = instructions(&out, "a", "(Lpr;)Z");
+        let call = insns
+            .iter()
+            .position(|insn| insn.mnemonic == "invokestatic")
+            .expect("callback");
+        assert_eq!(
+            insns[call..].iter().map(|insn| insn.mnemonic).collect::<Vec<_>>(),
+            vec!["invokestatic", "ireturn"],
+            "the callback result is what the return consumes"
+        );
+        // value parked, receiver and argument pushed under it, value loaded on top
+        assert_eq!(insns[call - 4].mnemonic, "istore");
+        assert_eq!(insns[call - 4].operand, Operand::U1(3));
+        assert_eq!(insns[call - 3].mnemonic, "aload");
+        assert_eq!(insns[call - 3].operand, Operand::U1(0));
+        assert_eq!(insns[call - 2].mnemonic, "aload");
+        assert_eq!(insns[call - 2].operand, Operand::U1(1));
+        assert_eq!(insns[call - 1].mnemonic, "iload");
+        assert_eq!(insns[call - 1].operand, Operand::U1(3));
+    }
+
+    #[test]
+    fn return_ordinal_patches_one_return_and_extends_its_ranges() {
+        // Two returns and no branch between them: ordinal 1 names the second.
+        let bytes = class_with_locals(
+            "multi",
+            "a",
+            "(I)Z",
+            vec![0x1B, 0xAC, 0x1B, 0xAC], // iload_1; ireturn; iload_1; ireturn
+            1,
+            2,
+            &[
+                (0, 4, "this", "Lmulti;", 0),
+                (0, 4, "arg", "I", 1),
+            ],
+        );
+        let rule = mixin("multi#a(I)Z:return:1:OjbsHooks.onSecond:this=true:mode=return");
+        let out = rule.transform(&bytes).expect("second return");
+        assert_eq!(
+            callback_calls(&out, "a", "(I)Z", "OjbsHooks", "onSecond").len(),
+            1,
+            "only the second return was patched"
+        );
+        let insns = instructions(&out, "a", "(I)Z");
+        assert_eq!(insns[1].mnemonic, "ireturn", "the first return is untouched");
+        assert_eq!(insns[insns.len() - 1].mnemonic, "ireturn");
+        assert_eq!(insns[insns.len() - 2].mnemonic, "invokestatic");
+        assert_eq!(
+            local_variables(&out, "a", "(I)Z"),
+            vec![
+                (0, 15, "this".to_string(), "Lmulti;".to_string(), 0),
+                (0, 15, "arg".to_string(), "I".to_string(), 1),
+            ]
+        );
+        verify_body(&out, &method_ref("multi", "a", "(I)Z")).expect("still verifies");
+    }
+
+    #[test]
+    fn return_patch_works_without_a_local_variable_table() {
+        let bytes = class_with_locals("plain", "a", "()Z", vec![0x04, 0xAC], 1, 1, &[]);
+        let rule = mixin("plain#a()Z:return:OjbsHooks.onPlain:mode=return");
+        let out = rule.transform(&bytes).expect("patch without LVT");
+        assert!(local_variables(&out, "a", "()Z").is_empty());
+        assert_eq!(
+            callback_calls(&out, "a", "()Z", "OjbsHooks", "onPlain"),
+            vec![(5, "(Z)Z".to_string())]
+        );
+        verify_body(&out, &method_ref("plain", "a", "()Z")).expect("still verifies");
+    }
+
+    #[test]
+    fn real_return_rules_patch_methods_with_spanning_local_ranges() {
+        // bjl.a(Lpr;)Z - boolean return, receiver in the callback.
+        let bjl = can_render_name_class();
+        let out = mixin("bjl#a(Lpr;)Z:return:ojbs.Hooks.onCanRenderName:this=true:mode=return")
+            .transform(&bjl)
+            .expect("bjl");
+        assert_eq!(
+            callback_calls(&out, "a", "(Lpr;)Z", "ojbs/Hooks", "onCanRenderName"),
+            vec![(11, "(Lbjl;Lpr;Z)Z".to_string())]
+        );
+        verify_body(&out, &method_ref("bjl", "a", "(Lpr;)Z")).expect("bjl verifies");
+
+        // bfk.a(FZ)F - float return, float and boolean arguments.
+        let bfk = class_with_locals(
+            "bfk",
+            "a",
+            "(FZ)F",
+            vec![0x23, 0xAE], // fload_1; freturn
+            1,
+            3,
+            &[
+                (0, 2, "this", "Lbfk;", 0),
+                (0, 2, "partialTicks", "F", 1),
+                (0, 2, "hand", "Z", 2),
+            ],
+        );
+        let out = mixin("bfk#a(FZ)F:return:ojbs.Hooks.onGetFOV:this=true:mode=return")
+            .transform(&bfk)
+            .expect("bfk");
+        assert_eq!(
+            callback_calls(&out, "a", "(FZ)F", "ojbs/Hooks", "onGetFOV"),
+            vec![(11, "(Lbfk;FZF)F".to_string())]
+        );
+        verify_body(&out, &method_ref("bfk", "a", "(FZ)F")).expect("bfk verifies");
+
+        // avo.a(F)V - void return, plain inject at the return point (the shipped
+        // rule has no mode=return): the callback returns nothing, nothing to replace.
+        let avo = class_with_locals(
+            "avo",
+            "a",
+            "(F)V",
+            vec![0x23, 0xB1], // fload_1; return
+            1,
+            2,
+            &[(0, 2, "this", "Lavo;", 0), (0, 2, "partialTicks", "F", 1)],
+        );
+        let out = mixin("avo#a(F)V:return:ojbs.Hooks.onRenderOverlayReturn:this=true")
+            .transform(&avo)
+            .expect("avo");
+        assert_eq!(
+            callback_calls(&out, "a", "(F)V", "ojbs/Hooks", "onRenderOverlayReturn"),
+            vec![(5, "(Lavo;F)V".to_string())]
+        );
+        assert_eq!(
+            local_variables(&out, "a", "(F)V"),
+            vec![
+                (0, 9, "this".to_string(), "Lavo;".to_string(), 0),
+                (0, 9, "partialTicks".to_string(), "F".to_string(), 1),
+            ]
+        );
+        verify_body(&out, &method_ref("avo", "a", "(F)V")).expect("avo verifies");
+
+        // Void has no value for mode=return to replace: fail closed, never a bad patch.
+        assert!(matches!(
+            mixin("avo#a(F)V:return:ojbs.Hooks.onRenderOverlayReturn:this=true:mode=return")
+                .transform(&avo),
+            Err(TransformError::CallbackMismatch { .. })
+        ));
+    }
+
+    #[test]
+    fn local_range_that_cannot_survive_the_insertion_fails_closed() {
+        // A range past the end of the body cannot be remapped: reject the whole patch.
+        let bytes = class_with_locals(
+            "broken",
+            "a",
+            "()Z",
+            vec![0x04, 0xAC],
+            1,
+            1,
+            &[(0, 60_000, "bogus", "I", 0)],
+        );
+        let rule = mixin("broken#a()Z:return:OjbsHooks.onBroken:mode=return");
+        assert!(matches!(
+            rule.transform(&bytes),
+            Err(TransformError::PatchRejected { .. })
+        ));
+    }
+
     #[test]
     fn modify_arg_replaces_one_argument() {
         let bytes = boot_class();
@@ -8403,12 +8698,13 @@ mod tests {
 
     // ------------------------------------------------------------ unit rules
 
-    /// Minimal class-file writer for unit passes: a constant pool, methods with raw
-    /// bytecode and no attributes beyond `Code` (the synthetic bodies are straight-line,
-    /// so no `StackMapTable` is needed).
+    /// Minimal class-file writer for unit and mixin tests: a constant pool, methods
+    /// with raw bytecode, an optional `LocalVariableTable` and nothing else (the
+    /// synthetic bodies are straight-line, so no `StackMapTable` is needed).
     struct TestClass {
         entries: Vec<Vec<u8>>,
         code_name: u16,
+        lvt_name: u16,
         this_class: u16,
         super_class: u16,
         methods: Vec<TestMethod>,
@@ -8421,6 +8717,16 @@ mod tests {
         max_stack: u16,
         max_locals: u16,
         code: Vec<u8>,
+        locals: Vec<TestLocal>,
+    }
+
+    /// One `LocalVariableTable` entry: half-open `[start, start + length)`.
+    struct TestLocal {
+        start: u16,
+        length: u16,
+        name: u16,
+        descriptor: u16,
+        index: u16,
     }
 
     impl TestClass {
@@ -8428,6 +8734,7 @@ mod tests {
             let mut class = Self {
                 entries: Vec::new(),
                 code_name: 0,
+                lvt_name: 0,
                 this_class: 0,
                 super_class: 0,
                 methods: Vec::new(),
@@ -8472,6 +8779,7 @@ mod tests {
             self.push(reference)
         }
 
+        /// Adds a method and returns its index for [`add_local`](Self::add_local).
         fn add_method(
             &mut self,
             access: u16,
@@ -8480,7 +8788,7 @@ mod tests {
             code: Vec<u8>,
             max_stack: u16,
             max_locals: u16,
-        ) {
+        ) -> usize {
             let name = self.utf8(name);
             let descriptor = self.utf8(descriptor);
             self.methods.push(TestMethod {
@@ -8490,6 +8798,32 @@ mod tests {
                 max_stack,
                 max_locals,
                 code,
+                locals: Vec::new(),
+            });
+            self.methods.len() - 1
+        }
+
+        /// Appends one `LocalVariableTable` entry to a method.
+        fn add_local(
+            &mut self,
+            method: usize,
+            start: u16,
+            length: u16,
+            name: &str,
+            descriptor: &str,
+            index: u16,
+        ) {
+            let name = self.utf8(name);
+            let descriptor = self.utf8(descriptor);
+            if self.lvt_name == 0 {
+                self.lvt_name = self.utf8("LocalVariableTable");
+            }
+            self.methods[method].locals.push(TestLocal {
+                start,
+                length,
+                name,
+                descriptor,
+                index,
             });
         }
 
@@ -8513,7 +8847,24 @@ mod tests {
                 out.extend_from_slice(&method.name.to_be_bytes());
                 out.extend_from_slice(&method.descriptor.to_be_bytes());
                 out.extend_from_slice(&1u16.to_be_bytes()); // one attribute
-                let body_len = 2 + 2 + 4 + method.code.len() + 2 + 2;
+                let mut code_attributes = Vec::new();
+                let attribute_count: u16 = if method.locals.is_empty() { 0 } else { 1 };
+                code_attributes.extend_from_slice(&attribute_count.to_be_bytes());
+                if attribute_count == 1 {
+                    code_attributes.extend_from_slice(&self.lvt_name.to_be_bytes());
+                    code_attributes
+                        .extend_from_slice(&(10 * method.locals.len() as u32 + 2).to_be_bytes());
+                    code_attributes
+                        .extend_from_slice(&(method.locals.len() as u16).to_be_bytes());
+                    for local in &method.locals {
+                        code_attributes.extend_from_slice(&local.start.to_be_bytes());
+                        code_attributes.extend_from_slice(&local.length.to_be_bytes());
+                        code_attributes.extend_from_slice(&local.name.to_be_bytes());
+                        code_attributes.extend_from_slice(&local.descriptor.to_be_bytes());
+                        code_attributes.extend_from_slice(&local.index.to_be_bytes());
+                    }
+                }
+                let body_len = 2 + 2 + 4 + method.code.len() + 2 + code_attributes.len();
                 out.extend_from_slice(&self.code_name.to_be_bytes());
                 out.extend_from_slice(&(body_len as u32).to_be_bytes());
                 out.extend_from_slice(&method.max_stack.to_be_bytes());
@@ -8521,7 +8872,7 @@ mod tests {
                 out.extend_from_slice(&(method.code.len() as u32).to_be_bytes());
                 out.extend_from_slice(&method.code);
                 out.extend_from_slice(&0u16.to_be_bytes()); // exception table
-                out.extend_from_slice(&0u16.to_be_bytes()); // code attributes
+                out.extend_from_slice(&code_attributes);
             }
             out.extend_from_slice(&0u16.to_be_bytes()); // class attributes
             out
