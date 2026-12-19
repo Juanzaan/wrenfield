@@ -7,6 +7,7 @@ pub mod apollo;
 pub mod clock;
 pub mod commands;
 pub mod chat_patterns;
+pub mod colour;
 pub mod config;
 pub mod cosmetics;
 pub mod game_state;
@@ -30,6 +31,7 @@ pub mod waypoint;
 pub mod waypoints;
 
 pub use clock::{format_clock, LocalTime};
+pub use colour::{Chroma, ChromaType, ColourValue};
 pub use config::{Config, ConfigError, GeneralConfig, HotkeyAction, HudConfig, ModuleConfig, Theme};
 pub use game_state::{GameState, PotionEffect};
 pub use hcf::{
