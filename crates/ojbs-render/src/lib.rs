@@ -14,6 +14,7 @@ pub mod cloth;
 pub mod display_model;
 pub mod easing;
 pub mod emote_anim;
+pub mod font;
 pub mod gecko;
 mod image;
 pub mod model_parts;

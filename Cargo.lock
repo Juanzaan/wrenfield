@@ -466,6 +466,7 @@ dependencies = [
 name = "ojbs-render"
 version = "0.1.0"
 dependencies = [
+ "fontdue",
  "image-webp",
  "serde",
  "serde_json",
