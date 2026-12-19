@@ -8619,6 +8619,7 @@ public final class OjbsHelper {
             if (chatOverlayEnabled && mc.m == null) {
                 try {
                     renderChatOverlay(mc);
+                    chatInputTick(mc);
                 } catch (Throwable ignored) {
                     // Chat is decorative: never let it trip the helper fail-safe.
                 }
@@ -9579,6 +9580,27 @@ public final class OjbsHelper {
     private static String chatServerBrand = "";
     private static boolean chatSingleplayer;
     private static int chatServerMaxLength;
+
+    // Live input routing: onFrame polls LWJGL state instead of draining its event queues,
+    // so the game keeps every key and click. One bounded edge table, one repeat slot, one
+    // outgoing-line slot and one popup/button result slot.
+    private static final int CHAT_KEY_COUNT = 256; // Keyboard.KEYBOARD_SIZE in LWJGL 2.9.4
+    private static final long CHAT_KEY_REPEAT_DELAY_MILLIS = 400L;
+    private static final long CHAT_KEY_REPEAT_INTERVAL_MILLIS = 40L;
+    private static final int CHAT_PENDING_MAX = 256;
+    private static final boolean[] chatKeyDown = new boolean[CHAT_KEY_COUNT];
+    private static final char[] chatKeyChar = new char[CHAT_KEY_COUNT];
+    private static final char[] chatKeyCharShift = new char[CHAT_KEY_COUNT];
+    private static boolean chatKeyMapBuilt;
+    private static boolean chatInputWasOpen;
+    private static boolean chatEdgesStale = true;
+    private static boolean chatLastLeftDown;
+    private static boolean chatLastRightDown;
+    private static boolean chatLastMiddleDown;
+    private static int chatRepeatKey = -1;
+    private static long chatRepeatNextMillis;
+    private static String chatOutgoing;
+    private static String chatPendingAction;
 
     // Popups.
     private static final String[] chatPopupIds = new String[CHAT_MAX_POPUPS];
@@ -11767,6 +11789,18 @@ public final class OjbsHelper {
         }
     }
 
+    /**
+     * One routed key: the special-key path first, then the printable character.
+     * Returns the same CHAT_INPUT_* codes as {@link #chatInputKey(int)}.
+     */
+    public static int chatInputKey(char c, int keyCode) {
+        int result = chatInputKey(keyCode);
+        if (result == CHAT_INPUT_IGNORED && chatInputOpen && chatInputChar(c)) {
+            return CHAT_INPUT_CONSUMED;
+        }
+        return result;
+    }
+
     /** Inserts one printable character at the cursor; false when full or not open. */
     public static boolean chatInputChar(char c) {
         if (!chatInputOpen || c < ' ' || c == '\u007f') {
@@ -11802,6 +11836,326 @@ public final class OjbsHelper {
         chatRecordSent(full);
         closeChatInput();
         return full;
+    }
+
+    // ---- Lunar chat: live input routing --------------------------------------------------
+    // onFrame polls LWJGL state instead of draining its event queues, so the game keeps
+    // every key and click. Routing runs only while the overlay is active and no screen is
+    // open (mc.m == null): the vanilla GuiChat is a screen, so it can never double-handle
+    // with this path. Cancelling the game's own event needs an agent hook; until then a
+    // routed click still reaches the world (see the chat UI report).
+
+    /**
+     * Pops the line submitted through the routed chat input, or null when nothing was sent.
+     * The agent bridge is the sender: the helper owns the field, not the connection.
+     */
+    public static String pollChatOutgoing() {
+        String out = chatOutgoing;
+        chatOutgoing = null;
+        return out;
+    }
+
+    /**
+     * Pops the last routed popup/button result: {@code popup:<label>},
+     * {@code popup-close}, or {@code button:<action>}; null when nothing was clicked.
+     */
+    public static String pollChatPendingAction() {
+        String out = chatPendingAction;
+        chatPendingAction = null;
+        return out;
+    }
+
+    /**
+     * Routes live mouse and keyboard input into the chat UI once per frame. Called from
+     * {@link #onFrame(Object)} under the overlay gate.
+     *
+     * Priority while chat is open: popup card (insertion order), Apollo buttons (reverse
+     * order), tabs, input field. While chat is closed only the popup option keys run; that
+     * dispatch lives inside {@link #chatInputKey(int)}. Never throws.
+     */
+    private static void chatInputTick(ave mc) {
+        if (mc == null || mc.m != null || !chatOverlayEnabled || chatHidden) {
+            // Vanilla screen (or hidden overlay): drop the edge baseline so the first
+            // frame back does not fire a key held through the screen.
+            chatEdgesStale = true;
+            return;
+        }
+        try {
+            avn fr = mc.k;
+            if (fr == null) {
+                return;
+            }
+            avr sr = new avr(mc);
+            int sw = sr.a();
+            int sh = sr.b();
+            if (sw <= 0 || sh <= 0) {
+                return;
+            }
+            chatEnsureKeyMap();
+            int mouseX = -1;
+            int mouseY = -1;
+            try {
+                int dw = Math.max(1, mc.d);
+                int dh = Math.max(1, mc.e);
+                mouseX = Mouse.getX() * sw / dw;
+                mouseY = sh - Mouse.getY() * sh / dh - 1;
+            } catch (Throwable ignored) {
+                // No mouse on this thread: clicks stay off, keys still route.
+            }
+            if (chatEdgesStale || (chatInputOpen && !chatInputWasOpen)) {
+                chatSeedHeldState();
+            }
+            chatEdgesStale = false;
+            chatInputWasOpen = chatInputOpen;
+            chatPollMouse(fr, mouseX, mouseY, sw, sh);
+            chatPollKeys();
+            chatRepeatTick();
+        } catch (Throwable ignored) {
+            // UI input only: never let a routing failure reach the helper fail-safe.
+        }
+    }
+
+    private static void chatPollMouse(avn fr, int mouseX, int mouseY, int sw, int sh) {
+        boolean left = chatMouseHeld(0);
+        boolean right = chatMouseHeld(1);
+        boolean middle = chatMouseHeld(2);
+        boolean leftEdge = left && !chatLastLeftDown;
+        boolean rightEdge = right && !chatLastRightDown;
+        boolean middleEdge = middle && !chatLastMiddleDown;
+        chatLastLeftDown = left;
+        chatLastRightDown = right;
+        chatLastMiddleDown = middle;
+        if (!isChatOpen() || mouseX < 0 || (!leftEdge && !rightEdge && !middleEdge)) {
+            return;
+        }
+        // LWJGL order is 0 left, 1 right, 2 middle; the chat API speaks Lunar's
+        // 0 left, 1 middle, 2 right.
+        int button = leftEdge ? 0 : (rightEdge ? 2 : 1);
+        if (leftEdge) {
+            int hit = chatPopupHit(fr, mouseX, mouseY, sw, sh);
+            if (hit != CHAT_POPUP_HIT_NONE) {
+                int index = chatPopupHitIndex;
+                String label = hit >= 0 ? getChatPopupOption(index, hit) : null;
+                chatPopupClick(fr, mouseX, mouseY, sw, sh);
+                if (hit == CHAT_POPUP_HIT_CLOSE) {
+                    chatPendingAction = "popup-close";
+                } else if (label != null) {
+                    chatPendingAction = truncate("popup:" + label, CHAT_PENDING_MAX);
+                }
+                return;
+            }
+            String action = chatButtonClick(mouseX, mouseY, sw, sh);
+            if (action != null) {
+                chatPendingAction = truncate("button:" + action, CHAT_PENDING_MAX);
+                return;
+            }
+        }
+        if (chatTabsActive && chatTabClick(fr, mouseX, mouseY, sw, sh, button) != -1) {
+            return;
+        }
+        if (leftEdge && chatInputOpen && mouseY >= sh - 14 && mouseY < sh - 2) {
+            chatPlaceCaret(fr, mouseX, sw);
+        }
+    }
+
+    private static void chatPollKeys() {
+        try {
+            // One probe: a missing keyboard would otherwise throw on all 256 reads.
+            Keyboard.isKeyDown(Keyboard.KEY_A);
+        } catch (Throwable t) {
+            return;
+        }
+        for (int key = 1; key < CHAT_KEY_COUNT; key++) {
+            boolean down = chatKeyHeld(key);
+            boolean was = chatKeyDown[key];
+            chatKeyDown[key] = down;
+            if (down && !was) {
+                chatHandleKeyEdge(key);
+            }
+        }
+    }
+
+    private static void chatHandleKeyEdge(int key) {
+        if (!chatInputOpen) {
+            // Closed: chatInputKey feeds the popup Y/N/none/X path, which owns the
+            // 250 ms debounce and requires no modifiers.
+            if (!chatModifiersDown()) {
+                chatInputKey(key);
+            }
+            return;
+        }
+        int result = chatInputKey(chatCharForKey(key), key);
+        if (result == CHAT_INPUT_SUBMIT) {
+            String line = chatInputSubmit();
+            if (line != null && !line.isEmpty()) {
+                chatOutgoing = truncate(line, CHAT_PENDING_MAX);
+            }
+            chatRepeatKey = -1;
+        } else if (result == CHAT_INPUT_CONSUMED) {
+            chatRepeatKey = key;
+            chatRepeatNextMillis = System.currentTimeMillis() + CHAT_KEY_REPEAT_DELAY_MILLIS;
+        } else {
+            chatRepeatKey = -1;
+        }
+    }
+
+    /** Key repeat for the one held key: backspace, arrows and typed characters. */
+    private static void chatRepeatTick() {
+        if (!chatInputOpen || chatRepeatKey <= 0) {
+            chatRepeatKey = -1;
+            return;
+        }
+        if (!chatKeyHeld(chatRepeatKey)) {
+            chatRepeatKey = -1;
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (now < chatRepeatNextMillis) {
+            return;
+        }
+        chatRepeatNextMillis = now + CHAT_KEY_REPEAT_INTERVAL_MILLIS;
+        if (chatInputKey(chatCharForKey(chatRepeatKey), chatRepeatKey) != CHAT_INPUT_CONSUMED) {
+            chatRepeatKey = -1;
+        }
+    }
+
+    /** Marks every held key and button as already down, so opening types nothing. */
+    private static void chatSeedHeldState() {
+        for (int key = 1; key < CHAT_KEY_COUNT; key++) {
+            chatKeyDown[key] = chatKeyHeld(key);
+        }
+        chatLastLeftDown = chatMouseHeld(0);
+        chatLastRightDown = chatMouseHeld(1);
+        chatLastMiddleDown = chatMouseHeld(2);
+        chatRepeatKey = -1;
+    }
+
+    private static boolean chatKeyHeld(int key) {
+        try {
+            return key > 0 && key < CHAT_KEY_COUNT && Keyboard.isKeyDown(key);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private static boolean chatMouseHeld(int button) {
+        try {
+            return Mouse.isButtonDown(button);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private static boolean chatModifiersDown() {
+        return chatKeyHeld(Keyboard.KEY_LSHIFT) || chatKeyHeld(Keyboard.KEY_RSHIFT)
+                || chatKeyHeld(Keyboard.KEY_LCONTROL) || chatKeyHeld(Keyboard.KEY_RCONTROL)
+                || chatKeyHeld(Keyboard.KEY_LMENU) || chatKeyHeld(Keyboard.KEY_RMENU);
+    }
+
+    /** US-layout character for a key, 0 when the key types nothing. Shift picks the pair. */
+    private static char chatCharForKey(int key) {
+        if (key <= 0 || key >= CHAT_KEY_COUNT) {
+            return 0;
+        }
+        boolean shift = chatKeyHeld(Keyboard.KEY_LSHIFT) || chatKeyHeld(Keyboard.KEY_RSHIFT);
+        return shift ? chatKeyCharShift[key] : chatKeyChar[key];
+    }
+
+    /**
+     * US-layout key-to-character table, built once. Non-US layouts and IME composition
+     * need the event character, which would mean draining the game's queue - an agent
+     * hook concern, not this poll path.
+     */
+    private static void chatEnsureKeyMap() {
+        if (chatKeyMapBuilt) {
+            return;
+        }
+        chatKeyMapBuilt = true;
+        int[] letterKeys = {
+            Keyboard.KEY_A, Keyboard.KEY_B, Keyboard.KEY_C, Keyboard.KEY_D, Keyboard.KEY_E,
+            Keyboard.KEY_F, Keyboard.KEY_G, Keyboard.KEY_H, Keyboard.KEY_I, Keyboard.KEY_J,
+            Keyboard.KEY_K, Keyboard.KEY_L, Keyboard.KEY_M, Keyboard.KEY_N, Keyboard.KEY_O,
+            Keyboard.KEY_P, Keyboard.KEY_Q, Keyboard.KEY_R, Keyboard.KEY_S, Keyboard.KEY_T,
+            Keyboard.KEY_U, Keyboard.KEY_V, Keyboard.KEY_W, Keyboard.KEY_X, Keyboard.KEY_Y,
+            Keyboard.KEY_Z
+        };
+        String lower = "abcdefghijklmnopqrstuvwxyz";
+        String upper = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+        for (int i = 0; i < letterKeys.length; i++) {
+            chatKeyChar[letterKeys[i]] = lower.charAt(i);
+            chatKeyCharShift[letterKeys[i]] = upper.charAt(i);
+        }
+        int[] digitKeys = {
+            Keyboard.KEY_0, Keyboard.KEY_1, Keyboard.KEY_2, Keyboard.KEY_3, Keyboard.KEY_4,
+            Keyboard.KEY_5, Keyboard.KEY_6, Keyboard.KEY_7, Keyboard.KEY_8, Keyboard.KEY_9
+        };
+        int[] numpadKeys = {
+            Keyboard.KEY_NUMPAD0, Keyboard.KEY_NUMPAD1, Keyboard.KEY_NUMPAD2,
+            Keyboard.KEY_NUMPAD3, Keyboard.KEY_NUMPAD4, Keyboard.KEY_NUMPAD5,
+            Keyboard.KEY_NUMPAD6, Keyboard.KEY_NUMPAD7, Keyboard.KEY_NUMPAD8,
+            Keyboard.KEY_NUMPAD9
+        };
+        String digits = "0123456789";
+        String shiftedDigits = ")!@#$%^&*(";
+        for (int i = 0; i < digitKeys.length; i++) {
+            chatKeyChar[digitKeys[i]] = digits.charAt(i);
+            chatKeyCharShift[digitKeys[i]] = shiftedDigits.charAt(i);
+            chatKeyChar[numpadKeys[i]] = digits.charAt(i);
+        }
+        chatKeyChar[Keyboard.KEY_SPACE] = ' ';
+        chatKeyCharShift[Keyboard.KEY_SPACE] = ' ';
+        chatKeyChar[Keyboard.KEY_MINUS] = '-';
+        chatKeyCharShift[Keyboard.KEY_MINUS] = '_';
+        chatKeyChar[Keyboard.KEY_EQUALS] = '=';
+        chatKeyCharShift[Keyboard.KEY_EQUALS] = '+';
+        chatKeyChar[Keyboard.KEY_LBRACKET] = '[';
+        chatKeyCharShift[Keyboard.KEY_LBRACKET] = '{';
+        chatKeyChar[Keyboard.KEY_RBRACKET] = ']';
+        chatKeyCharShift[Keyboard.KEY_RBRACKET] = '}';
+        chatKeyChar[Keyboard.KEY_BACKSLASH] = '\\';
+        chatKeyCharShift[Keyboard.KEY_BACKSLASH] = '|';
+        chatKeyChar[Keyboard.KEY_SEMICOLON] = ';';
+        chatKeyCharShift[Keyboard.KEY_SEMICOLON] = ':';
+        chatKeyChar[Keyboard.KEY_APOSTROPHE] = '\'';
+        chatKeyCharShift[Keyboard.KEY_APOSTROPHE] = '"';
+        chatKeyChar[Keyboard.KEY_COMMA] = ',';
+        chatKeyCharShift[Keyboard.KEY_COMMA] = '<';
+        chatKeyChar[Keyboard.KEY_PERIOD] = '.';
+        chatKeyCharShift[Keyboard.KEY_PERIOD] = '>';
+        chatKeyChar[Keyboard.KEY_SLASH] = '/';
+        chatKeyCharShift[Keyboard.KEY_SLASH] = '?';
+        chatKeyChar[Keyboard.KEY_GRAVE] = '`';
+        chatKeyCharShift[Keyboard.KEY_GRAVE] = '~';
+        chatKeyChar[Keyboard.KEY_MULTIPLY] = '*';
+        chatKeyChar[Keyboard.KEY_ADD] = '+';
+        chatKeyChar[Keyboard.KEY_SUBTRACT] = '-';
+        chatKeyChar[Keyboard.KEY_DECIMAL] = '.';
+        chatKeyChar[Keyboard.KEY_DIVIDE] = '/';
+    }
+
+    /** Places the input caret at the clicked column; clicks past the text land at its end. */
+    private static void chatPlaceCaret(avn fr, int mouseX, int sw) {
+        int textX = chatEmojiPickerButton && chatEmojiPickerSide == CHAT_PICKER_LEFT ? 18 : 4;
+        String text = chatInput.toString();
+        int maxWidth = sw - 4 - textX;
+        int start = 0;
+        while (start < chatInputCursor
+                && fr.a(text.substring(start, chatInputCursor)) > maxWidth) {
+            start++;
+        }
+        int target = mouseX - textX + fr.a(text.substring(0, start));
+        int width = 0;
+        for (int i = start; i < text.length(); i++) {
+            char ch = text.charAt(i);
+            String glyph = ch < HUD_ASCII.length ? HUD_ASCII[ch] : String.valueOf(ch);
+            int next = width + fr.a(glyph);
+            if (target < next) {
+                chatInputCursor = i;
+                return;
+            }
+            width = next;
+        }
+        chatInputCursor = text.length();
     }
 
     private static void chatSetInput(String text) {
