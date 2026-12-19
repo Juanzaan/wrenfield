@@ -150,7 +150,27 @@ mixin=bjl#a(Lpr;)Z:return:ojbs.Hooks.onCanRenderName:this=true:mode=return
 mixin=bjl#a(Lpr;FFFFFFF)V:head:ojbs.Hooks.onRenderLayers:this=true
 # setBrightness RETURN (59 L704)
 mixin=bjl#a(Lpr;FZ)Z:return:ojbs.Hooks.onSetBrightness:this=true:mode=return
+# renderName HEAD cancellable: nametag override (OjbsWorld.renderNametagOverride)
+# The callback reaches the child-loader renderer through Hooks.registerRenderer(Class);
+# OjbsWorld's static initializer must call it once (Hooks cannot name a child-loader class).
+mixin=bjl#b(Lpr;DDD)V:head:ojbs.Hooks.onRenderName:cancellable=true
 member=bjl#interface:ojbs/RendererLivingBridge
+
+# =====================================================================
+# bbj - net/minecraft/client/model/ModelBiped  (ModelBase.render)
+# =====================================================================
+# render HEAD: hide masked limbs and save their visibility (OjbsWorld.applyLimbMasks)
+mixin=bbj#a(Lpk;FFFFFF)V:head:ojbs.Hooks.applyLimbMasks:this=true
+# every return: restore the saved part visibility (void method, so inject at the returns)
+mixin=bbj#a(Lpk;FFFFFF)V:return:ojbs.Hooks.restoreLimbMasks:this=true
+# Glow is not armed separately: OjbsWorld.beginStencil/drawStencilOutline are private. The
+# public pair applyModelRender/restoreModelRender does the stencil ref at head and the halo
+# at return, but it also applies limb masks and the flip - arming it beside the limb pair
+# above would double-push the model stack. Arm it INSTEAD when glow matters:
+#   mixin=bbj#a(Lpk;FFFFFF)V:head:ojbs.Hooks.applyModelRender:this=true
+#   mixin=bbj#a(Lpk;FFFFFF)V:return:ojbs.Hooks.restoreModelRender:this=true
+# (with Hooks callbacks forwarding to applyModelRender(Object,Object,FFFFFF)V and
+# restoreModelRender(Object)V).
 
 # =====================================================================
 # bln - net/minecraft/client/renderer/entity/RenderPlayer  (research/59 sec 6.8)

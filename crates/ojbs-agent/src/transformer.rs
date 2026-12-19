@@ -9188,12 +9188,12 @@ mod tests {
             );
         }
         let (registry, report) = arm_rules(&lines);
-        // 57 mixin rules arm; the 16 interface merges are skipped because the helper
+        // 60 mixin rules arm; the 16 interface merges are skipped because the helper
         // does not define the bridge interfaces yet.
-        assert_eq!(registry.len(), 57);
-        assert_eq!(report.armed_count(), 57);
+        assert_eq!(registry.len(), 60);
+        assert_eq!(report.armed_count(), 60);
         assert_eq!(report.skipped_count(), 16);
-        assert_eq!(report.classes(), 16);
+        assert_eq!(report.classes(), 17);
         assert_eq!(report.per_class["ave"].armed, 11);
         assert_eq!(report.per_class["ave"].skipped, 1);
         assert_eq!(report.max_rules, MAX_RULES);
@@ -9205,7 +9205,7 @@ mod tests {
                 && skipped.reason.contains("interface")));
         let summary = report.summary_lines();
         assert!(
-            summary[0].starts_with("rules: armed=57 skipped=16 classes=16"),
+            summary[0].starts_with("rules: armed=60 skipped=16 classes=17"),
             "{}",
             summary[0]
         );
@@ -9226,7 +9226,7 @@ mod tests {
                 checked += 1;
             }
         }
-        assert_eq!(checked, 57);
+        assert_eq!(checked, 60);
     }
 
     #[test]

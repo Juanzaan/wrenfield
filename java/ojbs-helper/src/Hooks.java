@@ -1,4 +1,6 @@
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 
 import io.netty.channel.ChannelHandlerContext;
 import org.lwjgl.input.Keyboard;
@@ -778,6 +780,93 @@ public final class Hooks {
             lastEntityY = y;
             lastEntityZ = z;
             cacheEntityWorld(entity);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Render-rule callbacks: bjl#b(Lpr;DDD)V (renderName) and
+    // bbj#a(Lpk;FFFFFF)V (ModelBase.render)
+    // ------------------------------------------------------------------
+    // The drawing half of these hooks lives in the child-loader renderer, which this
+    // class cannot name (it is defined in a child of this class's loader). The renderer
+    // registers its own Class once and the callbacks reach it through cached Methods:
+    // the constant pool here only ever mentions Object, Class and Method.
+
+    /** Renderer methods cached by {@link #registerRenderer(Class)}; null when absent. */
+    private static volatile Method rendererNametag;
+    private static volatile Method rendererApplyLimbMasks;
+    private static volatile Method rendererRestoreLimbMasks;
+
+    /**
+     * Registers the in-world renderer class so the render-rule callbacks can reach it.
+     * Called once by the renderer's static initializer with its own {@code Class}; a
+     * method the embedded build does not declare leaves that callback inert. Never throws.
+     */
+    public static void registerRenderer(Class<?> renderer) {
+        if (renderer == null) {
+            return;
+        }
+        rendererNametag = findStatic(renderer, "renderNametagOverride", Object.class,
+                double.class, double.class, double.class);
+        rendererApplyLimbMasks = findStatic(renderer, "applyLimbMasks", Object.class,
+                Object.class);
+        rendererRestoreLimbMasks = findStatic(renderer, "restoreLimbMasks", Object.class);
+    }
+
+    /** One public static method of {@code owner}, or null (missing or not static). */
+    private static Method findStatic(Class<?> owner, String name, Class<?>... params) {
+        try {
+            Method method = owner.getMethod(name, params);
+            return Modifier.isStatic(method.getModifiers()) ? method : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    /**
+     * {@code bjl#b(Lpr;DDD)V} (renderName) head, cancellable: true cancels the vanilla
+     * nametag. The renderer draws its own replacement (or hides the tag) when the entity
+     * has Apollo nametag data; without a registered renderer, or without data, false lets
+     * vanilla draw.
+     */
+    public static boolean onRenderName(pr entity, double x, double y, double z) {
+        try {
+            Method method = rendererNametag;
+            if (method == null) {
+                return false;
+            }
+            Object result = method.invoke(null, entity, Double.valueOf(x), Double.valueOf(y),
+                    Double.valueOf(z));
+            return Boolean.TRUE.equals(result);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /**
+     * {@code bbj#a(Lpk;FFFFFF)V} (ModelBase.render) head: hides the body parts masked for
+     * the entity and saves their visibility.
+     */
+    public static void applyLimbMasks(bbj model, pk entity, float f0, float f1, float f2,
+            float f3, float f4, float f5) {
+        try {
+            Method method = rendererApplyLimbMasks;
+            if (method != null) {
+                method.invoke(null, model, entity);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** {@code bbj#a(Lpk;FFFFFF)V} return: restores the visibility saved at the head. */
+    public static void restoreLimbMasks(bbj model, pk entity, float f0, float f1, float f2,
+            float f3, float f4, float f5) {
+        try {
+            Method method = rendererRestoreLimbMasks;
+            if (method != null) {
+                method.invoke(null, model);
+            }
         } catch (Throwable ignored) {
         }
     }

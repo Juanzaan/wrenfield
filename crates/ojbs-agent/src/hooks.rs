@@ -466,6 +466,28 @@ mod tests {
             vec![1, 2, 4, 6, 8, 9]
         );
 
+        // bjl.b(Lpr;DDD)V - renderName (nametag rule): receiver, entity, three doubles.
+        let render_name = EntityRenderSlots::descriptor_params("(Lpr;DDD)V").expect("bjl parses");
+        assert_eq!(
+            render_name.iter().map(|p| p.ty).collect::<Vec<_>>(),
+            vec!['L', 'D', 'D', 'D']
+        );
+        assert_eq!(
+            render_name.iter().map(|p| p.slot).collect::<Vec<_>>(),
+            vec![1, 2, 4, 6]
+        );
+
+        // bbj.a(Lpk;FFFFFF)V - ModelBase.render (limb/glow rules): receiver, entity, six floats.
+        let model = EntityRenderSlots::descriptor_params("(Lpk;FFFFFF)V").expect("bbj parses");
+        assert_eq!(
+            model.iter().map(|p| p.ty).collect::<Vec<_>>(),
+            vec!['L', 'F', 'F', 'F', 'F', 'F', 'F']
+        );
+        assert_eq!(
+            model.iter().map(|p| p.slot).collect::<Vec<_>>(),
+            vec![1, 2, 3, 4, 5, 6, 7]
+        );
+
         // long takes two slots too; a static descriptor would start at 0 (not used here).
         let long = EntityRenderSlots::descriptor_params("(JIF)V").expect("long parses");
         assert_eq!(

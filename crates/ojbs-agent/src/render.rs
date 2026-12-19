@@ -1875,6 +1875,29 @@ mod tests {
         }
     }
 
+    /// The render-rule callbacks must carry exactly the descriptors the rules derive:
+    /// `bbj.a(Lpk;FFFFFF)V` head/return injects (`this=true`) and `bjl.b(Lpr;DDD)V` head
+    /// cancellable (no receiver). Arming only checks the callback *name*, so a wrong
+    /// descriptor would pass the rules test and die with NoSuchMethodError in game.
+    #[test]
+    fn render_rule_callbacks_match_the_derived_descriptors() {
+        let class =
+            ojbs_decomp::classfile::ClassFile::parse(HOOKS_CLASS).expect("Hooks.class parses");
+        let expected = [
+            ("onRenderName", "(Lpr;DDD)Z"),
+            ("applyLimbMasks", "(Lbbj;Lpk;FFFFFF)V"),
+            ("restoreLimbMasks", "(Lbbj;Lpk;FFFFFF)V"),
+        ];
+        for (name, descriptor) in expected {
+            assert!(
+                declared(&class, name).contains(&descriptor),
+                "Hooks.{name}{descriptor} is missing (rule callback descriptor mismatch)"
+            );
+        }
+        // The bridge is what lets the app-loader callback reach the child-loader renderer.
+        assert!(declared(&class, "registerRenderer").contains(&"(Ljava/lang/Class;)V"));
+    }
+
     /// Every callback the embedded rule set arms must be a class this module defines in the
     /// game loader. A rule naming a callback we never define is the `NoClassDefFoundError`
     /// crash this path exists to prevent.
