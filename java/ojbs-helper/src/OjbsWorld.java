@@ -918,8 +918,9 @@ public final class OjbsWorld {
 
     /**
      * Wire token -> draw path. Flat quads are {@code cloak} (back), {@code wings} (wide
-     * back) and {@code head}; {@code model} is the posed GeckoLib path. Any future or
-     * unknown token falls back to the flat back quad instead of disappearing.
+     * back) and {@code head} (everything worn on the head: hats, masks, glasses,
+     * bandannas, halos, neckwear); {@code model} is the posed GeckoLib path. Any future
+     * or unknown token falls back to the flat back quad instead of disappearing.
      */
     private static String normalizeAttachmentKind(String kind) {
         if ("model".equals(kind)) {
@@ -929,7 +930,8 @@ public final class OjbsWorld {
             return "wings";
         }
         if ("head".equals(kind) || "hat".equals(kind) || "mask".equals(kind)
-                || "bandanna".equals(kind)) {
+                || "bandanna".equals(kind) || "glasses".equals(kind)
+                || "halo".equals(kind) || "neckwear".equals(kind)) {
             return "head";
         }
         return "cloak";
@@ -1455,7 +1457,7 @@ public final class OjbsWorld {
                 GL11.glTranslatef(0.0f, 0.2f, 0.0f);
             }
             try {
-                drawAttachmentList(list, px, py, pz, yaw);
+                drawAttachmentList(list, e, pt, px, py, pz, yaw);
             } finally {
                 if (sneaking) {
                     GL11.glPopMatrix();
@@ -1475,8 +1477,8 @@ public final class OjbsWorld {
     }
 
     /** Draw one player's queued attachments (flat quads or posed models). */
-    private static void drawAttachmentList(List<Object[]> list, double px, double py, double pz,
-            float yaw) {
+    private static void drawAttachmentList(List<Object[]> list, pk entity, float partialTicks,
+            double px, double py, double pz, float yaw) {
         for (int a = 0; a < list.size(); a++) {
             Object[] att = list.get(a);
             String kind = (String) att[1];
@@ -1496,7 +1498,7 @@ public final class OjbsWorld {
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, ids[fi]);
             // Stagger co-planar flat layers so a second cosmetic of the same kind on one
             // player cannot z-fight the first (index is stable inside one push).
-            drawQuad(kind, px, py, pz, yaw, a * 0.012);
+            drawQuad(kind, entity, partialTicks, px, py, pz, yaw, a * 0.012);
         }
     }
 
@@ -1569,7 +1571,7 @@ public final class OjbsWorld {
                     GL11.glEnable(GL11.GL_BLEND);
                     GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
                     GL11.glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
-                    drawAttachmentList(list, x, y, z, yaw);
+                    drawAttachmentList(list, e, pt, x, y, z, yaw);
                     rememberDrawn(uuid);
                 }
                 if (hasApollo) {
@@ -1734,8 +1736,18 @@ public final class OjbsWorld {
         }
     }
 
-    private static void drawQuad(String kind, double px, double py, double pz, float yawDeg,
-            double layerOffset) {
+    /**
+     * One flat attachment quad. Headwear goes through the live head transform
+     * ({@link #drawHeadQuad}); the back and wing quads stay body-yaw billboards. When the
+     * head transform cannot be built the head falls back to the upright quad, so a bad
+     * pose read never removes the cosmetic.
+     */
+    private static void drawQuad(String kind, pk entity, float partialTicks, double px,
+            double py, double pz, float yawDeg, double layerOffset) {
+        if ("head".equals(kind)
+                && drawHeadQuad(entity, partialTicks, px, py, pz, yawDeg, layerOffset)) {
+            return;
+        }
         double yaw = Math.toRadians(yawDeg);
         double fx = -Math.sin(yaw);
         double fz = Math.cos(yaw);
@@ -1754,7 +1766,8 @@ public final class OjbsWorld {
             backTop = 0.16;
             backBottom = 0.19;
         } else if ("head".equals(kind)) {
-            // Headwear sits on the head axis (no back offset) at the vanilla head pivot.
+            // Fallback only (the head transform above normally draws): upright quad at the
+            // vanilla head pivot, on the head axis.
             w = 0.5;
             h = 0.5;
             topY = 1.85;
@@ -1797,6 +1810,154 @@ public final class OjbsWorld {
         GL11.glTexCoord2f(0.0f, 0.0f);
         GL11.glVertex3d(tlx, topYY, tlz);
         GL11.glEnd();
+    }
+
+    // ---- Head-anchored flat cosmetics -------------------------------------------------------
+    //
+    // ModelRenderer renders one part as T(pivot * 0.0625) * Rz * Ry * Rx and
+    // RendererLivingEntity renders the model under
+    // R_y(180 - bodyYaw) * S(-1, -1, 1) * T(0, -1.5078125, 0). Both are read from the
+    // 1.8.9 bytecode: bct#a(F)V for the part transform (c/d/e pivot, f/g/h angles) and
+    // bjl#a(T,DDDFF)V for the model placement. The flat head quad is authored in the same
+    // head space and mapped through that exact chain.
+
+    /** One model unit in blocks: the scale every ModelRenderer part is rendered with. */
+    private static final float MODEL_UNIT = 0.0625f;
+    /** Model-space origin above the feet: RendererLivingEntity's post-flip translate. */
+    private static final float MODEL_ORIGIN_Y = 1.5078125f;
+    /** Bound on a reflected head pivot, model units (the vanilla head pivot is 0). */
+    private static final float MAX_HEAD_PIVOT = 64.0f;
+    /** Quad plane in head units: head box front (-4), clear of the 0.5-unit hat layer. */
+    private static final float HEAD_QUAD_Z = -4.75f;
+    /** Quad extents in head units: exactly the 8x8 front face of the head box. */
+    private static final float HEAD_QUAD_HALF_WIDTH = 4.0f;
+    private static final float HEAD_QUAD_TOP = -8.0f;
+    private static final float HEAD_QUAD_BOTTOM = 0.0f;
+
+    // Rest-pose head parts, built once and never mutated: bbj is the 64x32 ModelBiped,
+    // bbr the 64x64 ModelPlayer (classic or slim arms).
+    private static boolean headProbeFailed;
+    private static bbj headProbeLegacy;
+    private static bbr headProbeModern;
+    private static bbr headProbeSlim;
+
+    /**
+     * Rest-pose head part ({@code bbj.e}) for the model the entity renders with:
+     * ModelBiped (64x32) for non-players, ModelPlayer (64x64) for players, slim when the
+     * skin is Alex. Cached; null when the model classes cannot be built (the caller then
+     * falls back to the vanilla zero pivot).
+     */
+    private static bct headPart(pk entity) {
+        if (headProbeFailed) {
+            return null;
+        }
+        try {
+            if (!(entity instanceof pr)) {
+                if (headProbeLegacy == null) {
+                    headProbeLegacy = new bbj(0.0f);
+                }
+                return headProbeLegacy.e;
+            }
+            if (isSlimModel(entity)) {
+                if (headProbeSlim == null) {
+                    headProbeSlim = new bbr(0.0f, true);
+                }
+                return headProbeSlim.e;
+            }
+            if (headProbeModern == null) {
+                headProbeModern = new bbr(0.0f, false);
+            }
+            return headProbeModern.e;
+        } catch (Throwable t) {
+            headProbeFailed = true;
+            return null;
+        }
+    }
+
+    /** Bounded finite pivot coordinate; unreadable values fall back to the vanilla 0. */
+    private static float headPivot(bct head, int axis) {
+        if (head == null) {
+            return 0.0f;
+        }
+        float value = axis == 0 ? head.c : (axis == 1 ? head.d : head.e);
+        return isFinite(value) && value >= -MAX_HEAD_PIVOT && value <= MAX_HEAD_PIVOT
+                ? value : 0.0f;
+    }
+
+    /** Four world-space head-quad corners, filled and validated before any vertex. */
+    private static final float[] headQuadScratch = new float[12];
+
+    /**
+     * Draws one head-anchored flat quad through the head transform and returns true.
+     * Returns false without emitting anything when an input is unreadable, so the caller
+     * keeps the upright fallback.
+     *
+     * <p>Head-space point {@code v} (model units) goes through
+     * {@code T(pivot/16) * Ry(headYaw) * Rx(headPitch)}; the resulting block-space point
+     * {@code p} sits in the entity frame {@code R_y(180 - bodyYaw) * S(-1,-1,1)} at the
+     * model origin: {@code world = pos + (-p.x, -p.y, p.z)} in that rotated frame, plus
+     * {@link #MODEL_ORIGIN_Y}. {@code bct.i} (mirror) reverses the quad's U.
+     */
+    private static boolean drawHeadQuad(pk entity, float partialTicks, double px, double py,
+            double pz, float bodyYawDeg, double layerOffset) {
+        if (entity == null || !isFinite(px) || !isFinite(py) || !isFinite(pz)
+                || !isFinite(bodyYawDeg)) {
+            return false;
+        }
+        bct head = headPart(entity);
+        float pivotX = headPivot(head, 0);
+        float pivotY = headPivot(head, 1);
+        float pivotZ = headPivot(head, 2);
+        boolean mirrored = head != null && head.i;
+        float headYaw = getHeadYaw(entity, partialTicks);
+        float headPitch = getHeadPitch(entity, partialTicks);
+        if (!isFinite(headYaw) || !isFinite(headPitch)) {
+            return false;
+        }
+        double yaw = Math.toRadians(headYaw);
+        double pitch = Math.toRadians(headPitch);
+        float cosYaw = (float) Math.cos(yaw);
+        float sinYaw = (float) Math.sin(yaw);
+        float cosPitch = (float) Math.cos(pitch);
+        float sinPitch = (float) Math.sin(pitch);
+        double body = Math.toRadians(bodyYawDeg);
+        float rightX = (float) -Math.cos(body);
+        float rightZ = (float) -Math.sin(body);
+        float backX = (float) Math.sin(body);
+        float backZ = (float) -Math.cos(body);
+        float localZ = HEAD_QUAD_Z * MODEL_UNIT - (float) layerOffset;
+        for (int i = 0; i < 4; i++) {
+            float localX = i == 1 || i == 2 ? HEAD_QUAD_HALF_WIDTH : -HEAD_QUAD_HALF_WIDTH;
+            float localY = i < 2 ? HEAD_QUAD_TOP : HEAD_QUAD_BOTTOM;
+            // ModelRenderer post-multiplies Rz * Ry * Rx, so X rotates first.
+            float y1 = localY * cosPitch - localZ * sinPitch;
+            float z1 = localY * sinPitch + localZ * cosPitch;
+            float x2 = localX * cosYaw + z1 * sinYaw;
+            float y2 = y1;
+            float z2 = -localX * sinYaw + z1 * cosYaw;
+            float mx = (pivotX + x2) * MODEL_UNIT;
+            float my = (pivotY + y2) * MODEL_UNIT;
+            float mz = (pivotZ + z2) * MODEL_UNIT;
+            double wx = px - (double) mx * rightX + (double) mz * backX;
+            double wy = py + MODEL_ORIGIN_Y - my;
+            double wz = pz - (double) mx * rightZ + (double) mz * backZ;
+            if (!isFinite(wx) || !isFinite(wy) || !isFinite(wz)) {
+                return false;
+            }
+            headQuadScratch[i * 3] = (float) wx;
+            headQuadScratch[i * 3 + 1] = (float) wy;
+            headQuadScratch[i * 3 + 2] = (float) wz;
+        }
+        GL11.glBegin(GL11.GL_QUADS);
+        for (int i = 0; i < 4; i++) {
+            float u = i == 0 || i == 3 ? 0.0f : 1.0f;
+            float v = i < 2 ? 0.0f : 1.0f;
+            GL11.glTexCoord2f(mirrored ? 1.0f - u : u, v);
+            GL11.glVertex3f(headQuadScratch[i * 3], headQuadScratch[i * 3 + 1],
+                    headQuadScratch[i * 3 + 2]);
+        }
+        GL11.glEnd();
+        return true;
     }
 
     // ------------------------------------------------------------------------------------------
