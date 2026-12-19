@@ -1989,11 +1989,253 @@ impl Default for OptionsDocument {
     }
 }
 
-fn default_value(defaults: &[OptionDefault], key: &str) -> Option<&'static str> {
+/// Longest accepted key (characters) in a per-key options override.
+pub const OPTION_OVERRIDE_KEY_MAX_CHARS: usize = 64;
+/// Longest accepted value (characters) in a per-key options override.
+pub const OPTION_OVERRIDE_VALUE_MAX_CHARS: usize = 256;
+
+/// Where an override key belongs among the two options files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OverrideTarget {
+    Vanilla,
+    OptiFine,
+    Unknown,
+}
+
+fn override_target(key: &str) -> OverrideTarget {
+    if VANILLA_OPTIONS_DEFAULTS.iter().any(|default| default.key == key) {
+        OverrideTarget::Vanilla
+    } else if OPTIFINE_OPTIONS_DEFAULTS
+        .iter()
+        .any(|default| default.key == key)
+        || key.starts_with("of")
+    {
+        // `of*` keys live in optionsof.txt; this also admits the extra
+        // OptiFine keys the settings GUI writes (ofSmoothFps, ofChunkUpdates).
+        OverrideTarget::OptiFine
+    } else {
+        OverrideTarget::Unknown
+    }
+}
+
+fn validate_option_key(key: &str) -> Result<()> {
+    if key.is_empty() {
+        return Err(Error::Missing("option override key is empty".to_string()));
+    }
+    if key.chars().count() > OPTION_OVERRIDE_KEY_MAX_CHARS {
+        return Err(Error::Missing(format!(
+            "option override key exceeds {OPTION_OVERRIDE_KEY_MAX_CHARS} characters"
+        )));
+    }
+    if key.contains(':') {
+        return Err(Error::Missing(format!(
+            "option override key contains ':': {key:?}"
+        )));
+    }
+    if key.chars().any(|ch| ch.is_control() || ch.is_whitespace()) {
+        return Err(Error::Missing(format!(
+            "option override key contains control or whitespace: {key:?}"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_option_value(key: &str, value: &str) -> Result<()> {
+    if value.chars().count() > OPTION_OVERRIDE_VALUE_MAX_CHARS {
+        return Err(Error::Missing(format!(
+            "option override value for '{key}' exceeds {OPTION_OVERRIDE_VALUE_MAX_CHARS} characters"
+        )));
+    }
+    if value.chars().any(char::is_control) {
+        return Err(Error::Missing(format!(
+            "option override value for '{key}' contains a control character"
+        )));
+    }
+    Ok(())
+}
+
+/// Validate and dedupe per-key overrides. Repeated keys keep the last value
+/// (at the first key's position). Keys reject empty, `:`, whitespace/control
+/// characters and more than [`OPTION_OVERRIDE_KEY_MAX_CHARS`]; values reject
+/// control characters and more than [`OPTION_OVERRIDE_VALUE_MAX_CHARS`].
+pub fn normalize_option_overrides<K: AsRef<str>, V: AsRef<str>>(
+    overrides: &[(K, V)],
+) -> Result<Vec<(String, String)>> {
+    let mut normalized: Vec<(String, String)> = Vec::new();
+    for (raw_key, raw_value) in overrides {
+        let key = raw_key.as_ref();
+        let value = raw_value.as_ref();
+        validate_option_key(key)?;
+        validate_option_value(key, value)?;
+        if let Some(entry) = normalized.iter_mut().find(|(existing, _)| existing == key) {
+            entry.1 = value.to_string();
+        } else {
+            normalized.push((key.to_string(), value.to_string()));
+        }
+    }
+    Ok(normalized)
+}
+
+fn effective_defaults(
+    defaults: &[OptionDefault],
+    overrides: &[(String, String)],
+) -> Vec<(String, String)> {
+    let mut table: Vec<(String, String)> = defaults
+        .iter()
+        .map(|default| (default.key.to_string(), default.value.to_string()))
+        .collect();
+    for (key, value) in overrides {
+        if let Some(entry) = table.iter_mut().find(|(existing, _)| existing == key) {
+            entry.1 = value.clone();
+        } else {
+            table.push((key.clone(), value.clone()));
+        }
+    }
+    table
+}
+
+fn default_value<'a>(defaults: &'a [(String, String)], key: &str) -> Option<&'a str> {
     defaults
         .iter()
-        .find(|default| default.key == key)
-        .map(|default| default.value)
+        .find(|(existing, _)| existing == key)
+        .map(|(_, value)| value.as_str())
+}
+
+fn plan_options_file(
+    path: PathBuf,
+    label: &'static str,
+    defaults: &[(String, String)],
+    mode: OptionsMode,
+) -> Result<OptionsFilePlan> {
+    let existed = path.is_file();
+    let document = if existed {
+        OptionsDocument::parse(&std::fs::read(&path)?)
+    } else {
+        OptionsDocument::new()
+    };
+    let mut changes = Vec::new();
+    let mut kept = 0;
+    if !existed || mode != OptionsMode::Seed {
+        for (key, value) in defaults {
+            match document.get(key) {
+                None => changes.push(OptionsChange {
+                    key: key.clone(),
+                    previous: None,
+                    value: value.clone(),
+                    action: OptionsAction::Fill,
+                }),
+                Some(current) => {
+                    if mode == OptionsMode::Reset && current != value {
+                        changes.push(OptionsChange {
+                            key: key.clone(),
+                            previous: Some(current.to_string()),
+                            value: value.clone(),
+                            action: OptionsAction::Reset,
+                        });
+                    } else {
+                        kept += 1;
+                    }
+                }
+            }
+        }
+    } else {
+        kept = defaults
+            .iter()
+            .filter(|(key, _)| document.contains(key))
+            .count();
+    }
+    let mut unknown_keys: Vec<&str> = document
+        .keys()
+        .filter(|key| default_value(defaults, key).is_none())
+        .collect();
+    unknown_keys.sort_unstable();
+    unknown_keys.dedup();
+    Ok(OptionsFilePlan {
+        path,
+        label,
+        existed,
+        changes,
+        kept,
+        unknown: unknown_keys.len(),
+    })
+}
+
+/// Plan the options writes for `game_dir` with per-key overrides merged over the
+/// default tables. Vanilla keys (`VANILLA_OPTIONS_DEFAULTS`) land in `options.txt`;
+/// OptiFine keys (`OPTIFINE_OPTIONS_DEFAULTS` or any `of*` key) land in
+/// `optionsof.txt`. Unknown keys are reported in [`OptionsPlan::unknown_overrides`]
+/// and in [`OptionsPlan::plan_lines`] without failing. Empty `overrides` is
+/// identical to [`plan_options`].
+///
+/// GUI wiring (one line, e.g. from `gui::worker` before `build_plan`):
+/// `ensure_lunar_defaults_with_overrides(game_dir, mode, &cfg.optifine.option_overrides(), &mut log)?;`
+pub fn plan_options_with_overrides<K: AsRef<str>, V: AsRef<str>>(
+    game_dir: &Path,
+    mode: OptionsMode,
+    overrides: &[(K, V)],
+) -> Result<OptionsPlan> {
+    let normalized = normalize_option_overrides(overrides)?;
+    let mut vanilla: Vec<(String, String)> = Vec::new();
+    let mut optifine: Vec<(String, String)> = Vec::new();
+    let mut unknown_overrides: Vec<String> = Vec::new();
+    for (key, value) in normalized {
+        match override_target(&key) {
+            OverrideTarget::Vanilla => vanilla.push((key, value)),
+            OverrideTarget::OptiFine => optifine.push((key, value)),
+            OverrideTarget::Unknown => {
+                if !unknown_overrides.contains(&key) {
+                    unknown_overrides.push(key);
+                }
+            }
+        }
+    }
+    if mode == OptionsMode::Off {
+        return Ok(OptionsPlan {
+            game_dir: game_dir.to_path_buf(),
+            mode,
+            files: Vec::new(),
+            unknown_overrides,
+        });
+    }
+    let vanilla_defaults = effective_defaults(VANILLA_OPTIONS_DEFAULTS, &vanilla);
+    let optifine_defaults = effective_defaults(OPTIFINE_OPTIONS_DEFAULTS, &optifine);
+    let files = vec![
+        plan_options_file(
+            game_dir.join(GAME_OPTIONS_FILE),
+            GAME_OPTIONS_FILE,
+            &vanilla_defaults,
+            mode,
+        )?,
+        plan_options_file(
+            game_dir.join(OPTIFINE_OPTIONS_FILE),
+            OPTIFINE_OPTIONS_FILE,
+            &optifine_defaults,
+            mode,
+        )?,
+    ];
+    Ok(OptionsPlan {
+        game_dir: game_dir.to_path_buf(),
+        mode,
+        files,
+        unknown_overrides,
+    })
+}
+
+/// Plan the options writes for `game_dir` without touching anything.
+pub fn plan_options(game_dir: &Path, mode: OptionsMode) -> Result<OptionsPlan> {
+    plan_options_with_overrides::<&str, &str>(game_dir, mode, &[])
+}
+
+/// Plan options using the GUI's persisted OptiFine toggles as per-key overrides
+/// (mirrors `OptiFineConfig::option_overrides()` in `gui::config`).
+#[cfg(windows)]
+pub fn plan_options_for_optifine_config(
+    game_dir: &Path,
+    mode: OptionsMode,
+    config: &crate::gui::config::OptiFineConfig,
+) -> Result<OptionsPlan> {
+    let overrides = config.option_overrides();
+    plan_options_with_overrides(game_dir, mode, &overrides)
 }
 
 /// What to do with the options files.
@@ -2199,14 +2441,35 @@ pub struct OptionsPlan {
     pub game_dir: PathBuf,
     pub mode: OptionsMode,
     pub files: Vec<OptionsFilePlan>,
+    /// Override keys that belong to neither table (reported, never written).
+    pub unknown_overrides: Vec<String>,
 }
 
 impl OptionsPlan {
+    fn unknown_overrides_line(&self) -> String {
+        format!(
+            "options     ignored unknown override key(s): {}",
+            self.unknown_overrides.join(", ")
+        )
+    }
+
     pub fn plan_lines(&self) -> Vec<String> {
         if self.mode == OptionsMode::Off {
-            return vec!["options     off".to_string()];
+            let mut lines = vec!["options     off".to_string()];
+            if !self.unknown_overrides.is_empty() {
+                lines.push(self.unknown_overrides_line());
+            }
+            return lines;
         }
-        self.files.iter().map(OptionsFilePlan::plan_line).collect()
+        let mut lines: Vec<String> = self
+            .files
+            .iter()
+            .map(OptionsFilePlan::plan_line)
+            .collect();
+        if !self.unknown_overrides.is_empty() {
+            lines.push(self.unknown_overrides_line());
+        }
+        lines
     }
 
     pub fn will_write(&self) -> bool {
@@ -2249,95 +2512,6 @@ impl OptionsReport {
             self.written.len()
         )
     }
-}
-
-fn plan_options_file(
-    path: PathBuf,
-    label: &'static str,
-    defaults: &[OptionDefault],
-    mode: OptionsMode,
-) -> Result<OptionsFilePlan> {
-    let existed = path.is_file();
-    let document = if existed {
-        OptionsDocument::parse(&std::fs::read(&path)?)
-    } else {
-        OptionsDocument::new()
-    };
-    let mut changes = Vec::new();
-    let mut kept = 0;
-    if !existed || mode != OptionsMode::Seed {
-        for default in defaults {
-            match document.get(default.key) {
-                None => changes.push(OptionsChange {
-                    key: default.key.to_string(),
-                    previous: None,
-                    value: default.value.to_string(),
-                    action: OptionsAction::Fill,
-                }),
-                Some(current) => {
-                    if mode == OptionsMode::Reset && current != default.value {
-                        changes.push(OptionsChange {
-                            key: default.key.to_string(),
-                            previous: Some(current.to_string()),
-                            value: default.value.to_string(),
-                            action: OptionsAction::Reset,
-                        });
-                    } else {
-                        kept += 1;
-                    }
-                }
-            }
-        }
-    } else {
-        kept = defaults
-            .iter()
-            .filter(|default| document.contains(default.key))
-            .count();
-    }
-    let mut unknown_keys: Vec<&str> = document
-        .keys()
-        .filter(|key| default_value(defaults, key).is_none())
-        .collect();
-    unknown_keys.sort_unstable();
-    unknown_keys.dedup();
-    Ok(OptionsFilePlan {
-        path,
-        label,
-        existed,
-        changes,
-        kept,
-        unknown: unknown_keys.len(),
-    })
-}
-
-/// Plan the options writes for `game_dir` without touching anything.
-pub fn plan_options(game_dir: &Path, mode: OptionsMode) -> Result<OptionsPlan> {
-    if mode == OptionsMode::Off {
-        return Ok(OptionsPlan {
-            game_dir: game_dir.to_path_buf(),
-            mode,
-            files: Vec::new(),
-        });
-    }
-    let files = vec![
-        plan_options_file(
-            game_dir.join(GAME_OPTIONS_FILE),
-            GAME_OPTIONS_FILE,
-            VANILLA_OPTIONS_DEFAULTS,
-            mode,
-        )?,
-        plan_options_file(
-            game_dir.join(OPTIFINE_OPTIONS_FILE),
-            OPTIFINE_OPTIONS_FILE,
-            OPTIFINE_OPTIONS_DEFAULTS,
-            mode,
-        )?,
-    ];
-    Ok(OptionsPlan {
-        game_dir: game_dir.to_path_buf(),
-        mode,
-        files,
-    })
 }
 
 /// Write `bytes` to `path` through a sibling temp file, keeping the previous
@@ -2437,8 +2611,21 @@ pub fn ensure_lunar_defaults(
     mode: OptionsMode,
     log: &mut dyn FnMut(&str),
 ) -> Result<OptionsReport> {
-    let plan = plan_options(game_dir, mode)?;
-    if plan.will_write() || mode == OptionsMode::Off {
+    ensure_lunar_defaults_with_overrides::<&str, &str>(game_dir, mode, &[], log)
+}
+
+/// [`ensure_lunar_defaults`] with per-key overrides merged over the default
+/// tables (see [`plan_options_with_overrides`]). The GUI worker calls this once
+/// per launch with `&cfg.optifine.option_overrides()`:
+/// `ensure_lunar_defaults_with_overrides(game_dir, mode, &cfg.optifine.option_overrides(), &mut log)?;`
+pub fn ensure_lunar_defaults_with_overrides<K: AsRef<str>, V: AsRef<str>>(
+    game_dir: &Path,
+    mode: OptionsMode,
+    overrides: &[(K, V)],
+    log: &mut dyn FnMut(&str),
+) -> Result<OptionsReport> {
+    let plan = plan_options_with_overrides(game_dir, mode, overrides)?;
+    if plan.will_write() || mode == OptionsMode::Off || !plan.unknown_overrides.is_empty() {
         for line in plan.plan_lines() {
             log(&line);
         }
@@ -2448,6 +2635,19 @@ pub fn ensure_lunar_defaults(
         log(&report.summary());
     }
     Ok(report)
+}
+
+/// [`ensure_lunar_defaults_with_overrides`] fed from the GUI's persisted
+/// OptiFine toggles (`gui::config::OptiFineConfig::option_overrides`).
+#[cfg(windows)]
+pub fn ensure_lunar_defaults_for_optifine_config(
+    game_dir: &Path,
+    mode: OptionsMode,
+    config: &crate::gui::config::OptiFineConfig,
+    log: &mut dyn FnMut(&str),
+) -> Result<OptionsReport> {
+    let overrides = config.option_overrides();
+    ensure_lunar_defaults_with_overrides(game_dir, mode, &overrides, log)
 }
 
 /// Mode from `-Dojbs.optionsWrite=...` in the extra JVM args (same property
@@ -3395,5 +3595,310 @@ mod tests {
         }
         assert_eq!(VANILLA_OPTIONS_DEFAULTS.len(), 108);
         assert_eq!(OPTIFINE_OPTIONS_DEFAULTS.len(), 4);
+    }
+
+    // -- per-key overrides ----------------------------------------------------
+
+    #[test]
+    fn empty_overrides_are_identical_to_plan_options() {
+        let dir = temp_options_dir("overrides-empty");
+        std::fs::write(dir.join(OPTIFINE_OPTIONS_FILE), "ofFastRender:false\n").unwrap();
+        for mode in [OptionsMode::Seed, OptionsMode::Fill, OptionsMode::Reset, OptionsMode::Off] {
+            let plain = plan_options(&dir, mode).unwrap();
+            let with_empty: OptionsPlan =
+                plan_options_with_overrides(&dir, mode, &[] as &[(&str, &str)]).unwrap();
+            assert_eq!(with_empty.mode, plain.mode);
+            assert_eq!(with_empty.plan_lines(), plain.plan_lines());
+            assert_eq!(with_empty.will_write(), plain.will_write());
+            assert!(with_empty.unknown_overrides.is_empty());
+            assert_eq!(with_empty.files.len(), plain.files.len());
+            for (a, b) in with_empty.files.iter().zip(plain.files.iter()) {
+                assert_eq!(a.path, b.path);
+                assert_eq!(a.label, b.label);
+                assert_eq!(a.existed, b.existed);
+                assert_eq!(a.changes, b.changes);
+                assert_eq!(a.kept, b.kept);
+                assert_eq!(a.unknown, b.unknown);
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn each_override_is_applied_to_its_file() {
+        let dir = temp_options_dir("overrides-apply");
+        let overrides = [
+            ("ofFastRender", "false"),
+            ("ofAaLevel", "8"),
+            ("ofSmoothFps", "true"),
+            ("mipmapLevels", "2"),
+            ("useVbo", "false"),
+            ("renderDistance", "12"),
+        ];
+        let plan = plan_options_with_overrides(&dir, OptionsMode::Fill, &overrides).unwrap();
+        assert!(plan.unknown_overrides.is_empty(), "{:?}", plan.unknown_overrides);
+        apply_options(&plan).unwrap();
+
+        let of = OptionsDocument::parse(&std::fs::read(dir.join(OPTIFINE_OPTIONS_FILE)).unwrap());
+        assert_eq!(of.get("ofFastRender"), Some("false"));
+        assert_eq!(of.get("ofAaLevel"), Some("8"));
+        assert_eq!(of.get("ofSmoothFps"), Some("true"));
+        assert_eq!(of.get("ofRenderRegions"), Some("true"), "untouched default kept");
+        assert_eq!(of.get("key_of.key.zoom"), Some("56"), "untouched default kept");
+
+        let vanilla = OptionsDocument::parse(&std::fs::read(dir.join(GAME_OPTIONS_FILE)).unwrap());
+        assert_eq!(vanilla.get("mipmapLevels"), Some("2"));
+        assert_eq!(vanilla.get("useVbo"), Some("false"));
+        assert_eq!(vanilla.get("renderDistance"), Some("12"));
+        assert_eq!(vanilla.get("fov"), Some("0.0"), "untouched default kept");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn duplicate_override_keys_dedupe_with_last_winner() {
+        let dir = temp_options_dir("overrides-dedupe");
+        let overrides = [
+            ("ofFastRender", "false"),
+            ("ofAaLevel", "4"),
+            ("ofFastRender", "true"),
+        ];
+        let normalized = normalize_option_overrides(&overrides).unwrap();
+        assert_eq!(
+            normalized,
+            vec![
+                ("ofFastRender".to_string(), "true".to_string()),
+                ("ofAaLevel".to_string(), "4".to_string()),
+            ]
+        );
+        let plan = plan_options_with_overrides(&dir, OptionsMode::Fill, &overrides).unwrap();
+        let of = plan
+            .files
+            .iter()
+            .find(|file| file.label == OPTIFINE_OPTIONS_FILE)
+            .unwrap();
+        let fast: Vec<_> = of
+            .changes
+            .iter()
+            .filter(|change| change.key == "ofFastRender")
+            .collect();
+        assert_eq!(fast.len(), 1);
+        assert_eq!(fast[0].value, "true");
+        apply_options(&plan).unwrap();
+        let document =
+            OptionsDocument::parse(&std::fs::read(dir.join(OPTIFINE_OPTIONS_FILE)).unwrap());
+        assert_eq!(document.get("ofFastRender"), Some("true"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn invalid_override_keys_and_values_are_rejected() {
+        let dir = temp_options_dir("overrides-invalid");
+        let long_key = "k".repeat(OPTION_OVERRIDE_KEY_MAX_CHARS + 1);
+        let long_value = "v".repeat(OPTION_OVERRIDE_VALUE_MAX_CHARS + 1);
+        let bad: Vec<(&str, &str)> = vec![
+            ("", "true"),
+            ("of:FastRender", "true"),
+            ("ofFast\nRender", "true"),
+            ("ofFast\rRender", "true"),
+            ("ofFastRender\t", "true"),
+            ("ofFastRender ", "true"),
+            ("ofFast\0Render", "true"),
+            (long_key.as_str(), "true"),
+            ("ofFastRender", "false\nrenderDistance:16"),
+            ("ofFastRender", "false\r"),
+            ("ofFastRender", "false\0"),
+            ("ofFastRender", long_value.as_str()),
+        ];
+        for (key, value) in bad {
+            let error = plan_options_with_overrides(&dir, OptionsMode::Fill, &[(key, value)])
+                .expect_err(&format!("must reject key={key:?} value={value:?}"));
+            assert!(matches!(error, Error::Missing(_)), "{error:?}");
+        }
+        // Boundary lengths are accepted and do not fail planning.
+        let boundary_key = "k".repeat(OPTION_OVERRIDE_KEY_MAX_CHARS);
+        let boundary_value = "v".repeat(OPTION_OVERRIDE_VALUE_MAX_CHARS);
+        let plan =
+            plan_options_with_overrides(&dir, OptionsMode::Fill, &[(boundary_key.as_str(), boundary_value.as_str())])
+                .unwrap();
+        assert_eq!(plan.unknown_overrides.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn plan_lines_show_overrides_and_report_unknown_keys() {
+        let dir = temp_options_dir("overrides-plan");
+        std::fs::write(dir.join(OPTIFINE_OPTIONS_FILE), "ofFastRender:false\n").unwrap();
+        let overrides = [
+            ("ofFastRender", "true"),
+            ("ofAaLevel", "8"),
+            ("ofSmoothFps", "true"),
+            ("mysteryKey", "1"),
+            ("mysteryKey", "2"),
+        ];
+        let plan = plan_options_with_overrides(&dir, OptionsMode::Fill, &overrides).unwrap();
+        assert_eq!(plan.unknown_overrides, vec!["mysteryKey".to_string()]);
+        let lines = plan.plan_lines().join("\n");
+        assert!(lines.contains("ofAaLevel=8"), "{lines}");
+        assert!(lines.contains("ofSmoothFps=true"), "{lines}");
+        assert!(
+            lines.contains("ignored unknown override key(s): mysteryKey"),
+            "{lines}"
+        );
+        assert!(!lines.contains("mysteryKey=2"), "{lines}");
+
+        let report = apply_options(&plan).unwrap();
+        assert!(!report.written.is_empty());
+        let of = OptionsDocument::parse(&std::fs::read(dir.join(OPTIFINE_OPTIONS_FILE)).unwrap());
+        assert_eq!(
+            of.get("ofFastRender"),
+            Some("false"),
+            "fill keeps an existing user value"
+        );
+        assert_eq!(of.get("ofAaLevel"), Some("8"));
+        assert_eq!(of.get("ofSmoothFps"), Some("true"));
+        assert!(!of.contains("mysteryKey"));
+        let vanilla = OptionsDocument::parse(&std::fs::read(dir.join(GAME_OPTIONS_FILE)).unwrap());
+        assert!(!vanilla.contains("mysteryKey"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reset_mode_resets_to_overridden_values() {
+        let dir = temp_options_dir("overrides-reset");
+        let path = dir.join(OPTIFINE_OPTIONS_FILE);
+        std::fs::write(
+            &path,
+            "ofFastRender:true\nofAaLevel:4\nkey_of.key.zoom:56\n",
+        )
+        .unwrap();
+        let overrides = [("ofFastRender", "false"), ("ofAaLevel", "8")];
+        let plan = plan_options_with_overrides(&dir, OptionsMode::Reset, &overrides).unwrap();
+        let lines = plan.plan_lines().join("\n");
+        assert!(lines.contains("ofFastRender=true->false"), "{lines}");
+        assert!(lines.contains("ofAaLevel=4->8"), "{lines}");
+        assert!(lines.contains("reset"), "{lines}");
+
+        apply_options(&plan).unwrap();
+        let document = OptionsDocument::parse(&std::fs::read(&path).unwrap());
+        assert_eq!(document.get("ofFastRender"), Some("false"));
+        assert_eq!(document.get("ofAaLevel"), Some("8"));
+        assert_eq!(document.get("key_of.key.zoom"), Some("56"));
+        let backup = dir.join(format!("{OPTIFINE_OPTIONS_FILE}{OPTIONS_BACKUP_SUFFIX}"));
+        assert!(backup.is_file());
+
+        // A reset to a value already present produces no change for that key.
+        let again = plan_options_with_overrides(&dir, OptionsMode::Reset, &overrides).unwrap();
+        let of = again
+            .files
+            .iter()
+            .find(|file| file.label == OPTIFINE_OPTIONS_FILE)
+            .unwrap();
+        assert!(!of.changes.iter().any(|change| change.key == "ofFastRender"));
+        assert!(!of.changes.iter().any(|change| change.key == "ofAaLevel"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn seed_leaves_existing_files_alone_with_overrides() {
+        let dir = temp_options_dir("overrides-seed");
+        let path = dir.join(OPTIFINE_OPTIONS_FILE);
+        std::fs::write(dir.join(GAME_OPTIONS_FILE), "renderDistance:16\n").unwrap();
+        std::fs::write(&path, "ofFastRender:false\n").unwrap();
+        let plan = plan_options_with_overrides(
+            &dir,
+            OptionsMode::Seed,
+            &[("ofFastRender", "true")],
+        )
+        .unwrap();
+        assert!(plan.files.iter().all(|file| file.changes.is_empty()));
+        assert!(!plan.will_write());
+        apply_options(&plan).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "ofFastRender:false\n");
+        assert_eq!(
+            std::fs::read_to_string(dir.join(GAME_OPTIONS_FILE)).unwrap(),
+            "renderDistance:16\n"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ensure_lunar_defaults_with_overrides_writes_and_logs() {
+        let dir = temp_options_dir("overrides-ensure");
+        let mut lines = Vec::new();
+        let mut log = |line: &str| lines.push(line.to_string());
+        ensure_lunar_defaults_with_overrides(
+            &dir,
+            OptionsMode::Fill,
+            &[("ofFastRender", "false"), ("ofSmoothFps", "true")],
+            &mut log,
+        )
+        .unwrap();
+        let text = lines.join("\n");
+        assert!(text.contains("ofFastRender=false"), "{text}");
+        assert!(text.contains("ofSmoothFps=true"), "{text}");
+        assert!(text.contains("file(s) written"), "{text}");
+        let of = OptionsDocument::parse(&std::fs::read(dir.join(OPTIFINE_OPTIONS_FILE)).unwrap());
+        assert_eq!(of.get("ofFastRender"), Some("false"));
+        assert_eq!(of.get("ofSmoothFps"), Some("true"));
+
+        // The plain entry point still behaves like an empty override list.
+        let mut plain_lines = Vec::new();
+        let mut plain_log = |line: &str| plain_lines.push(line.to_string());
+        ensure_lunar_defaults(&dir, OptionsMode::Fill, &mut plain_log).unwrap();
+        assert!(plain_lines.is_empty(), "second fill writes nothing: {plain_lines:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn options_write_property_route_still_plans_without_overrides() {
+        let dir = temp_options_dir("overrides-property");
+        let mode = options_mode_from_jvm_args(&["-Dojbs.optionsWrite=fill".to_string()]).unwrap();
+        assert_eq!(mode, OptionsMode::Fill);
+        let plan = plan_options(&dir, mode).unwrap();
+        assert!(plan.unknown_overrides.is_empty());
+        apply_options(&plan).unwrap();
+        let of = OptionsDocument::parse(&std::fs::read(dir.join(OPTIFINE_OPTIONS_FILE)).unwrap());
+        assert_eq!(of.get("ofFastRender"), Some("true"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn gui_optifine_config_values_flow_into_the_plan() {
+        let dir = temp_options_dir("overrides-gui");
+        let config = crate::gui::config::OptiFineConfig {
+            fast_render: false,
+            render_regions: false,
+            aa_level: 8,
+            smooth_fps: true,
+            chunk_updates: 3,
+            mipmap_levels: 2,
+            use_vbo: false,
+        };
+        let plan = plan_options_for_optifine_config(&dir, OptionsMode::Fill, &config).unwrap();
+        assert!(plan.unknown_overrides.is_empty(), "{:?}", plan.unknown_overrides);
+        apply_options(&plan).unwrap();
+
+        let of = OptionsDocument::parse(&std::fs::read(dir.join(OPTIFINE_OPTIONS_FILE)).unwrap());
+        assert_eq!(of.get("ofFastRender"), Some("false"));
+        assert_eq!(of.get("ofRenderRegions"), Some("false"));
+        assert_eq!(of.get("ofAaLevel"), Some("8"));
+        assert_eq!(of.get("ofSmoothFps"), Some("true"));
+        assert_eq!(of.get("ofChunkUpdates"), Some("3"));
+        let vanilla = OptionsDocument::parse(&std::fs::read(dir.join(GAME_OPTIONS_FILE)).unwrap());
+        assert_eq!(vanilla.get("mipmapLevels"), Some("2"));
+        assert_eq!(vanilla.get("useVbo"), Some("false"));
+
+        let mut lines = Vec::new();
+        let mut log = |line: &str| lines.push(line.to_string());
+        let second = ensure_lunar_defaults_for_optifine_config(
+            &dir,
+            OptionsMode::Reset,
+            &config,
+            &mut log,
+        )
+        .unwrap();
+        assert_eq!(second.changed(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
