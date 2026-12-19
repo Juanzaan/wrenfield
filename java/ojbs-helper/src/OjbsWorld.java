@@ -75,6 +75,18 @@ import org.lwjgl.opengl.GL11;
  */
 public final class OjbsWorld {
 
+    static {
+        // ojbs.Hooks runs in the game/app loader and cannot see this child-loader class by
+        // name; it reaches the renderer through this registered Class and cached Methods.
+        // Reflective because the relocated ojbs.Hooks name does not exist at compile time.
+        try {
+            Class.forName("ojbs.Hooks")
+                    .getMethod("registerRenderer", Class.class)
+                    .invoke(null, OjbsWorld.class);
+        } catch (Throwable ignored) {
+        }
+    }
+
     public static final String VERSION = "0.1.0";
 
     private static final int MAX_ERRORS = 5;
