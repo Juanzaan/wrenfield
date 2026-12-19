@@ -9,6 +9,7 @@ import java.net.URLClassLoader;
 
 import org.lwjgl.input.Keyboard;
 import org.lwjgl.input.Mouse;
+import org.lwjgl.opengl.GL11;
 
 /**
  * Agent boot shim: defines the default-package helper classes in one dedicated child
@@ -829,6 +830,8 @@ public final class Boot {
         // so the first poll of a session already sees the new screen.
         lunarInputTick(minecraft);
         logMenuState(minecraft);
+        // Lunar's real HUD draws on top of our 2D pass (research/116).
+        lunarHudFrame(minecraft);
     }
 
     /**
@@ -1675,6 +1678,660 @@ public final class Boot {
             System.err.println("[ojbs-helper] Boot.openLunarMenu " + call
                     + " failed, falling back to the ojbs screen: " + t);
         }
+    }
+
+    // ---- Lunar HUD (research/116) --------------------------------------------------------
+    // Lunar's own HUD elements, rendered by Lunar's own registry handler. The spike in
+    // research/116 proved the element render path offscreen; here the same objects are built
+    // over the live platform (legacy poviz, bridge context, mouse) and the handler is invoked
+    // after our 2D HUD pass in onFrame. Every Lunar name is per-release and every failure
+    // falls back to the ojbs HUD. All of it is reflective and Java 8, so this class still
+    // loads on a Java 8 game where the Lunar jars are absent.
+
+    private static final String LUNAR_HUD_ELEMENTS =
+            "com.moonsworth.lunar.client.szqtukmelnhzeu.bxnpicdzzudabz.fffhzjqphggrtu";
+    private static final String LUNAR_HUD_EVENT =
+            "com.moonsworth.lunar.client.bxsnzbdupcdlde.ivkaurthiagujx.nmqvdnitcdvjmw.getssrglmerver";
+    private static final String LUNAR_HUD_POVIZ =
+            "com.moonsworth.lunar.dqzijtbjmcqnnv.kqsgbmqrcnszsl.tlvrtqfpxbycdb.povizmdrmipxwd";
+    private static final String LUNAR_HUD_LEGACY_POVIZ =
+            "com.moonsworth.lunar.dqzijtbjmcqnnv.kqsgbmqrcnszsl.tlvrtqfpxbycdb.mmsgztdcwgslzo";
+    private static final String LUNAR_HUD_CTX =
+            "com.moonsworth.lunar.dqzijtbjmcqnnv.kqsgbmqrcnszsl.tlvrtqfpxbycdb.autmcgsxualkju.ozjbauwgdiyvzb";
+    private static final String LUNAR_HUD_LEGACY_CTX =
+            "com.moonsworth.lunar.dqzijtbjmcqnnv.kqsgbmqrcnszsl.tlvrtqfpxbycdb.autmcgsxualkju.xtdubqtyfagkfe";
+    private static final String LUNAR_HUD_MOUSE =
+            "com.moonsworth.lunar.client.ui.hwlvbzukbwyzzc$jwrfjzbrxnwvrj";
+    private static final String LUNAR_HUD_RENDERER =
+            "com.moonsworth.lunar.dqzijtbjmcqnnv.kqsgbmqrcnszsl.rkpqyrmmjgnvwb.jaulzgjknckmal";
+    private static final String LUNAR_HUD_SCALED =
+            "com.moonsworth.lunar.client.util.qpasbndpcabich";
+    private static final String LUNAR_HUD_SCALED_OWNER =
+            "com.moonsworth.lunar.client.ui.dvrqlycmoiurbq";
+    private static final String LUNAR_KEYSTROKES =
+            "com.moonsworth.lunar.client.szqtukmelnhzeu.nfqkzzifmvsonp.mcbprrhorsyjvs.qbktdjeawytlvh";
+    private static final String LUNAR_MOD_MANAGER =
+            "com.moonsworth.lunar.client.fezrnkshcocqyz.ptqluowbnpxkso.ymcojylhbgyccw";
+    private static final String LUNAR_MOD_REGISTRY =
+            "com.moonsworth.lunar.client.fezrnkshcocqyz.rcbefujmxdxvps";
+    private static final String LUNAR_OPTION_KEYS =
+            "com.moonsworth.lunar.client.szqtukmelnhzeu.vcpaphjctnfutn";
+    private static final int MAX_LUNAR_HUD_FAILURES = 3;
+    /** Iteration cap over Lunar's mod registry (hundreds of features, never unbounded). */
+    private static final int LUNAR_MOD_LIMIT = 5000;
+    /** Default key box in GUI units when the keystrokes element stays uninitialised. */
+    private static final float LUNAR_KEYSTROKE_BOX = 18.0f;
+
+    private static Boolean lunarHudEnabled;
+    private static boolean lunarHudSkipLogged;
+    private static boolean lunarHudReady;
+    private static int lunarHudFailures;
+    private static boolean lunarHudFailureLogged;
+    private static boolean lunarHudDisabledLogged;
+    private static Method lunarHudHandler;
+    private static Constructor<?> lunarHudEventCtor;
+    private static Constructor<?> lunarHudCtxCtor;
+    private static Constructor<?> lunarHudLegacyCtxCtor;
+    private static Constructor<?> lunarHudMouseCtor;
+    private static Method lunarPovizFactory;
+    private static Constructor<?> lunarPovizLegacyCtor;
+    private static Class<?> lunarPovizType;
+    private static Class<?> lunarMcType;
+    private static Method lunarPartialTickMethod;
+    private static Method lunarTimerMethod;
+    private static Method lunarTimerPartialTickMethod;
+    private static Method lunarDisplayWidthMethod;
+    private static Method lunarDisplayHeightMethod;
+    private static Method lunarGuiScaleMethod;
+    private static Method lunarScaledGetMethod;
+    private static Method lunarScaledWidthMethod;
+    private static Method lunarScaledHeightMethod;
+    private static Object lunarRenderer;
+    private static Class<?> lunarRendererType;
+    private static boolean lunarKeystrokesResolved;
+    private static int lunarKeystrokesAttempts;
+    private static Object lunarKeystrokesElement;
+    private static Object lunarKeystrokesManager;
+    private static Method lunarKeystrokesInit;
+    private static Method lunarKeystrokesKeys;
+    private static Method lunarKeystrokesSetSize;
+    private static Method lunarKeystrokesWidth;
+    private static Method lunarKeystrokesHeight;
+    private static boolean lunarKeystrokesForcedLogged;
+    private static Field mcGameSettings;
+    private static Field gameSettingsHideGui;
+
+    /**
+     * Reads the toggle once: {@code -Dojbs.lunarHud=on|off} wins, otherwise the real HUD is on
+     * only on Java 17+ with Lunar jars on the classpath (the configuration research/116 proved).
+     */
+    private static boolean lunarHudEnabled() {
+        if (lunarHudEnabled != null) {
+            return lunarHudEnabled.booleanValue();
+        }
+        String value = null;
+        try {
+            value = System.getProperty("ojbs.lunarHud");
+        } catch (Throwable ignored) {
+        }
+        boolean enabled = false;
+        if (value != null) {
+            String normalized = value.trim().toLowerCase(java.util.Locale.ROOT);
+            if (normalized.equals("off") || normalized.equals("false")
+                    || normalized.equals("0") || normalized.equals("no")) {
+                enabled = false;
+                lunarHudEnabled = Boolean.FALSE;
+            } else if (normalized.equals("on") || normalized.equals("true")
+                    || normalized.equals("1") || normalized.equals("yes")) {
+                enabled = true;
+                lunarHudEnabled = Boolean.TRUE;
+            }
+        }
+        if (lunarHudEnabled == null) {
+            enabled = javaAtLeast17() && lunarJarsPresent();
+            lunarHudEnabled = Boolean.valueOf(enabled);
+        }
+        if (!enabled && !lunarHudSkipLogged) {
+            lunarHudSkipLogged = true;
+            System.out.println("[ojbs-helper] Lunar HUD off (ojbs.lunarHud=" + value
+                    + ", java=" + System.getProperty("java.specification.version") + ")");
+        }
+        return enabled;
+    }
+
+    private static boolean javaAtLeast17() {
+        try {
+            String version = System.getProperty("java.specification.version", "8");
+            if (version.startsWith("1.")) {
+                version = version.substring(2);
+            }
+            int dot = version.indexOf('.');
+            if (dot >= 0) {
+                version = version.substring(0, dot);
+            }
+            return Integer.parseInt(version) >= 17;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private static boolean lunarJarsPresent() {
+        try {
+            return lunarJarUrls().length > 0;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /**
+     * One frame of Lunar's real HUD, called right after {@code OjbsHelper.onFrame} so Lunar
+     * draws on top of ours. Skipped under any open screen (the vanilla GUI pass owns that
+     * frame) and while the world is not loaded (menu HUD is not the ticket). The handler is
+     * invoked directly rather than through the event bus so a throwing element reaches the
+     * failure counter; {@code fffhzjqphggrtu#kgbmejgwxxfzyq} is the same handler the bus
+     * would dispatch to. Never throws into the game.
+     */
+    private static void lunarHudFrame(Object minecraft) {
+        if (minecraft == null || !lunarHudEnabled()
+                || lunarHudFailures >= MAX_LUNAR_HUD_FAILURES) {
+            return;
+        }
+        try {
+            if (readObject(currentScreenField(minecraft), minecraft) != null) {
+                return;
+            }
+            if (lunarHideGui(minecraft)) {
+                return;
+            }
+            if (!lunarHudReady && !initLunarHud()) {
+                return;
+            }
+            if (!lunarWorldLoaded(minecraft)) {
+                return;
+            }
+            int[] size = lunarGuiSize(minecraft);
+            if (size[0] <= 0 || size[1] <= 0) {
+                return;
+            }
+            Object event = buildLunarHudEvent(minecraft, size);
+            if (event == null) {
+                throw new IllegalStateException("Lunar HUD event could not be built");
+            }
+            lunarHudPushGuiOrtho(size[0], size[1]);
+            try {
+                lunarHudHandler.invoke(null, event);
+            } finally {
+                lunarHudPopGuiOrtho();
+            }
+            lunarHudFailures = 0;
+            lunarKeystrokesGuard();
+        } catch (Throwable t) {
+            lunarHudFailures++;
+            if (!lunarHudFailureLogged) {
+                lunarHudFailureLogged = true;
+                System.err.println("[ojbs-helper] Boot lunar HUD failed, falling back to the"
+                        + " ojbs HUD after " + MAX_LUNAR_HUD_FAILURES + " errors: " + t);
+            }
+            if (lunarHudFailures >= MAX_LUNAR_HUD_FAILURES && !lunarHudDisabledLogged) {
+                lunarHudDisabledLogged = true;
+                System.err.println("[ojbs-helper] Lunar HUD disabled after "
+                        + lunarHudFailures + " consecutive failures; the ojbs HUD stays");
+            }
+        }
+    }
+
+    private static boolean lunarWorldLoaded(Object minecraft) {
+        try {
+            return lunarMcType.getMethod("bridge$getWorld").invoke(minecraft) != null;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** F1 hide-GUI, read the same way {@code OjbsHelper.drawHud} does ({@code mc.t.aA}). */
+    private static boolean lunarHideGui(Object minecraft) {
+        try {
+            if (mcGameSettings == null) {
+                mcGameSettings = minecraft.getClass().getField("t");
+            }
+            Object settings = mcGameSettings.get(minecraft);
+            if (settings == null) {
+                return false;
+            }
+            if (gameSettingsHideGui == null) {
+                gameSettingsHideGui = settings.getClass().getField("aA");
+            }
+            return gameSettingsHideGui.getBoolean(settings);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /**
+     * Resolves the one-time surface: handler, event ctor, poviz, ctx, mouse and platform
+     * accessors. Called again after a failure until the counter disables the path, so a
+     * platform that is not ready on the first frame still gets its chance.
+     */
+    private static boolean initLunarHud() throws Exception {
+        ClassLoader loader = lunarLoader();
+        lunarMcType = Class.forName(LUNAR_MC_BRIDGE, false, loader);
+        Class<?> handlerType = Class.forName(LUNAR_HUD_ELEMENTS, true, loader);
+        Method handler = methodByCount(handlerType, "kgbmejgwxxfzyq", 1);
+        if (handler == null) {
+            throw new NoSuchMethodException(LUNAR_HUD_ELEMENTS + "#kgbmejgwxxfzyq");
+        }
+        handler.setAccessible(true);
+        lunarHudHandler = handler;
+
+        Class<?> eventType = Class.forName(LUNAR_HUD_EVENT, false, loader);
+        lunarPovizType = Class.forName(LUNAR_HUD_POVIZ, false, loader);
+        Class<?> ctxType = Class.forName(LUNAR_HUD_CTX, false, loader);
+        Class<?> mouseType = Class.forName(LUNAR_HUD_MOUSE, false, loader);
+        lunarHudEventCtor = compatibleCtor(eventType, lunarPovizType,
+                ctxType.getSuperclass(), mouseType);
+        if (lunarHudEventCtor == null) {
+            throw new NoSuchMethodException(LUNAR_HUD_EVENT + " ctor");
+        }
+        lunarHudMouseCtor = mouseType.getConstructor(double.class, double.class);
+
+        // Legacy (1.8.9) poviz: the public factory with a live partial tick, or the
+        // protected (float) constructor the spike used.
+        try {
+            lunarPovizFactory = lunarPovizType.getMethod("vyttibbnekrmnq", float.class);
+        } catch (Throwable missingFactory) {
+            lunarPovizFactory = null;
+        }
+        if (lunarPovizFactory == null) {
+            Class<?> legacy = Class.forName(LUNAR_HUD_LEGACY_POVIZ, false, loader);
+            lunarPovizLegacyCtor = compatibleCtor(legacy, float.class);
+        }
+        lunarHudLegacyCtxCtor = compatibleCtor(
+                Class.forName(LUNAR_HUD_LEGACY_CTX, false, loader), lunarPovizType);
+
+        lunarRendererType = Class.forName(LUNAR_HUD_RENDERER, false, loader);
+        lunarRenderer = resolveLunarRenderer(loader);
+        if (lunarRenderer != null) {
+            lunarHudCtxCtor = compatibleCtor(ctxType, lunarRendererType);
+        }
+        if (lunarHudCtxCtor == null && lunarHudLegacyCtxCtor == null) {
+            throw new NoSuchMethodException("no Lunar HUD context constructor");
+        }
+
+        lunarPartialTickMethod = findMethodLoose(lunarMcType, "bridge$getGamePartialTick");
+        lunarDisplayWidthMethod = findMethodLoose(lunarMcType, "bridge$displayWidth");
+        lunarDisplayHeightMethod = findMethodLoose(lunarMcType, "bridge$displayHeight");
+        lunarGuiScaleMethod = findMethodLoose(lunarMcType, "bridge$getGuiScale");
+        lunarTimerMethod = findMethodLoose(lunarMcType, "bridge$getTimer");
+        if (lunarTimerMethod != null) {
+            lunarTimerPartialTickMethod =
+                    findMethodLoose(lunarTimerMethod.getReturnType(), "bridge$partialTick");
+        }
+        try {
+            Class<?> scaledOwner = Class.forName(LUNAR_HUD_SCALED_OWNER, false, loader);
+            Class<?> scaledType = Class.forName(LUNAR_HUD_SCALED, false, loader);
+            lunarScaledGetMethod = scaledOwner.getMethod("jilskpldzgnnuu");
+            lunarScaledWidthMethod = scaledType.getMethod("dnilcivniimlsq");
+            lunarScaledHeightMethod = scaledType.getMethod("akiorblhdyrcty");
+        } catch (Throwable ignored) {
+            lunarScaledGetMethod = null;
+        }
+        lunarHudReady = true;
+        System.out.println("[ojbs-helper] Lunar HUD ready (renderer="
+                + (lunarRenderer != null) + ")");
+        return true;
+    }
+
+    /**
+     * The live 2D renderer from the platform handle. Two accessors exist per release and the
+     * 1.8.9 module is not part of the shipped jars, so both names are tried and then any
+     * no-arg accessor whose return type is the renderer interface [INFERRED: which accessor
+     * is the 2D one is confirmed by the first live run, not by the jars].
+     */
+    private static Object resolveLunarRenderer(ClassLoader loader) {
+        try {
+            Class<?> holder = Class.forName(LUNAR_PLATFORM_HOLDER, false, loader);
+            Object handle = holder.getMethod("dcimwkxwvahmke").invoke(null);
+            if (handle == null) {
+                return null;
+            }
+            Class<?> handleType = Class.forName(LUNAR_HANDLE, false, loader);
+            String[] accessors = {"awdmkmviinpjpl", "qhscbplsfphnft"};
+            for (int i = 0; i < accessors.length; i++) {
+                try {
+                    Method method = handleType.getMethod(accessors[i]);
+                    if (!lunarRendererType.isAssignableFrom(method.getReturnType())) {
+                        continue;
+                    }
+                    Object value = method.invoke(handle);
+                    if (value != null) {
+                        return value;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            Method[] methods = handleType.getMethods();
+            for (int i = 0; i < methods.length; i++) {
+                Method method = methods[i];
+                if (method.getParameterCount() != 0
+                        || !lunarRendererType.isAssignableFrom(method.getReturnType())) {
+                    continue;
+                }
+                try {
+                    Object value = method.invoke(handle);
+                    if (value != null) {
+                        return value;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    /** Builds the per-frame event: legacy poviz with live ticks, ctx, mouse in GUI units. */
+    private static Object buildLunarHudEvent(Object minecraft, int[] size) {
+        try {
+            float partial = lunarPartialTick(minecraft);
+            Object poviz = lunarPovizFactory != null
+                    ? lunarPovizFactory.invoke(null, Float.valueOf(partial))
+                    : lunarPovizLegacyCtor.newInstance(Float.valueOf(partial));
+            if (poviz == null) {
+                return null;
+            }
+            Object ctx = lunarHudCtxCtor != null
+                    ? lunarHudCtxCtor.newInstance(lunarRenderer)
+                    : lunarHudLegacyCtxCtor.newInstance(poviz);
+            if (ctx == null) {
+                return null;
+            }
+            double[] mouse = lunarMouse(minecraft, size);
+            Object mouseObject = lunarHudMouseCtor.newInstance(
+                    Double.valueOf(mouse[0]), Double.valueOf(mouse[1]));
+            return lunarHudEventCtor.newInstance(poviz, ctx, mouseObject);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static float lunarPartialTick(Object minecraft) {
+        try {
+            if (lunarPartialTickMethod != null) {
+                Object value = lunarPartialTickMethod.invoke(minecraft);
+                if (value instanceof Number) {
+                    return ((Number) value).floatValue();
+                }
+            }
+            if (lunarTimerMethod != null && lunarTimerPartialTickMethod != null) {
+                Object timer = lunarTimerMethod.invoke(minecraft);
+                if (timer != null) {
+                    Object value = lunarTimerPartialTickMethod.invoke(timer);
+                    if (value instanceof Number) {
+                        return ((Number) value).floatValue();
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return 0.0f;
+    }
+
+    /** Mouse position in GUI units (the space the HUD elements and the editor use). */
+    private static double[] lunarMouse(Object minecraft, int[] size) {
+        int displayWidth = lunarInt(invokeQuietly(lunarDisplayWidthMethod, minecraft));
+        int displayHeight = lunarInt(invokeQuietly(lunarDisplayHeightMethod, minecraft));
+        try {
+            if (displayWidth > 0 && displayHeight > 0) {
+                int mouseX = Mouse.getX();
+                int mouseY = Mouse.getY();
+                double x = (double) mouseX * size[0] / displayWidth;
+                double y = size[1] - (double) mouseY * size[1] / displayHeight - 1.0;
+                return new double[]{x, y};
+            }
+        } catch (Throwable ignored) {
+        }
+        return new double[]{size[0] / 2.0, size[1] / 2.0};
+    }
+
+    private static int lunarInt(Object value) {
+        return value instanceof Number ? ((Number) value).intValue() : 0;
+    }
+
+    /** GUI-space size for the HUD ortho: Lunar's scaled resolution, else display / gui scale. */
+    private static int[] lunarGuiSize(Object minecraft) {
+        int displayWidth = lunarInt(lunarDisplayWidthMethod == null ? null
+                : invokeQuietly(lunarDisplayWidthMethod, minecraft));
+        int displayHeight = lunarInt(lunarDisplayHeightMethod == null ? null
+                : invokeQuietly(lunarDisplayHeightMethod, minecraft));
+        try {
+            if (lunarScaledGetMethod != null) {
+                Object scaled = lunarScaledGetMethod.invoke(null);
+                if (scaled != null) {
+                    int width = (int) ((Number) lunarScaledWidthMethod.invoke(scaled)).doubleValue();
+                    int height = (int) ((Number) lunarScaledHeightMethod.invoke(scaled)).doubleValue();
+                    if (width > 0 && height > 0) {
+                        return new int[]{width, height};
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        int guiScale = lunarInt(lunarGuiScaleMethod == null ? null
+                : invokeQuietly(lunarGuiScaleMethod, minecraft));
+        if (displayWidth > 0 && displayHeight > 0 && guiScale > 1) {
+            return new int[]{displayWidth / guiScale, displayHeight / guiScale};
+        }
+        return new int[]{displayWidth, displayHeight};
+    }
+
+    private static Object invokeQuietly(Method method, Object target) {
+        try {
+            return method.invoke(target);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** Minecraft's overlay ortho (bfk.j()): GUI units, origin top-left, depth layer at -2000. */
+    private static void lunarHudPushGuiOrtho(int width, int height) {
+        GL11.glMatrixMode(GL11.GL_PROJECTION);
+        GL11.glPushMatrix();
+        GL11.glLoadIdentity();
+        GL11.glOrtho(0.0, width, height, 0.0, 1000.0, 3000.0);
+        GL11.glMatrixMode(GL11.GL_MODELVIEW);
+        GL11.glPushMatrix();
+        GL11.glLoadIdentity();
+        GL11.glTranslatef(0.0f, 0.0f, -2000.0f);
+        GL11.glDisable(GL11.GL_DEPTH_TEST);
+        GL11.glDisable(GL11.GL_LIGHTING);
+        GL11.glDisable(GL11.GL_ALPHA_TEST);
+        GL11.glDisable(GL11.GL_CULL_FACE);
+        GL11.glDisable(GL11.GL_SCISSOR_TEST);
+        GL11.glEnable(GL11.GL_BLEND);
+        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+        GL11.glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+    }
+
+    private static void lunarHudPopGuiOrtho() {
+        GL11.glMatrixMode(GL11.GL_MODELVIEW);
+        GL11.glPopMatrix();
+        GL11.glMatrixMode(GL11.GL_PROJECTION);
+        GL11.glPopMatrix();
+        GL11.glMatrixMode(GL11.GL_MODELVIEW);
+        GL11.glDisable(GL11.GL_TEXTURE_2D);
+        GL11.glEnable(GL11.GL_BLEND);
+        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+        GL11.glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+    }
+
+    /**
+     * NPE ladder #6 (research/116 section 5): the keystrokes element's width/height come from
+     * the key renderer manager, and offscreen it had no entries and no editor bounds. In-game
+     * the mod manager has already loaded mods.json, so the real manager is used first; only a
+     * still-empty manager gets its init() retried, and only then are the element bounds forced
+     * (they anchor the next frame, since the element recomputes them while drawing).
+     */
+    private static void lunarKeystrokesGuard() {
+        try {
+            if (!lunarKeystrokesResolved) {
+                if (lunarKeystrokesAttempts >= 3) {
+                    return;
+                }
+                lunarKeystrokesAttempts++;
+                resolveLunarKeystrokes();
+            }
+            if (lunarKeystrokesElement == null || lunarKeystrokesWidth == null
+                    || lunarKeystrokesHeight == null) {
+                return;
+            }
+            float width = ((Number) lunarKeystrokesWidth.invoke(lunarKeystrokesElement)).floatValue();
+            float height = ((Number) lunarKeystrokesHeight.invoke(lunarKeystrokesElement)).floatValue();
+            if (width > 0.0f && height > 0.0f && !Float.isNaN(width) && !Float.isInfinite(width)
+                    && !Float.isNaN(height) && !Float.isInfinite(height)) {
+                return;
+            }
+            if (lunarKeystrokesManager != null && lunarKeystrokesInit != null) {
+                lunarKeystrokesInit.invoke(lunarKeystrokesManager);
+            }
+            boolean populated = false;
+            if (lunarKeystrokesManager != null && lunarKeystrokesKeys != null) {
+                Object keys = lunarKeystrokesKeys.invoke(lunarKeystrokesManager);
+                populated = keys instanceof java.util.Collection
+                        && !((java.util.Collection<?>) keys).isEmpty();
+            }
+            if (populated || lunarKeystrokesSetSize == null) {
+                return;
+            }
+            lunarKeystrokesSetSize.invoke(lunarKeystrokesElement,
+                    Float.valueOf(LUNAR_KEYSTROKE_BOX * 3.0f),
+                    Float.valueOf(LUNAR_KEYSTROKE_BOX * 4.0f));
+            if (!lunarKeystrokesForcedLogged) {
+                lunarKeystrokesForcedLogged = true;
+                System.err.println("[ojbs-helper] Keystrokes HUD bounds forced"
+                        + " (key manager still empty in this session)");
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** Finds the KEYSTROKES mod in Lunar's registry and caches its element and manager. */
+    private static void resolveLunarKeystrokes() {
+        try {
+            ClassLoader loader = lunarLoader();
+            Class<?> registry = Class.forName(LUNAR_MOD_REGISTRY, false, loader);
+            Class<?> managerType = Class.forName(LUNAR_MOD_MANAGER, false, loader);
+            Object registryInstance = registry.getMethod("rinmafwnklutqs", Class.class)
+                    .invoke(null, managerType);
+            if (!(registryInstance instanceof Iterable)) {
+                return;
+            }
+            Object keystrokes = null;
+            int seen = 0;
+            for (Object mod : (Iterable<?>) registryInstance) {
+                if (mod == null) {
+                    continue;
+                }
+                if (++seen > LUNAR_MOD_LIMIT) {
+                    break;
+                }
+                Method id = findMethodLoose(mod.getClass(), "getId");
+                if (id != null && "KEYSTROKES".equals(id.invoke(mod))) {
+                    keystrokes = mod;
+                    break;
+                }
+            }
+            if (keystrokes == null) {
+                return;
+            }
+            Class<?> keystrokesType = Class.forName(LUNAR_KEYSTROKES, false, loader);
+            if (!keystrokesType.isInstance(keystrokes)) {
+                return;
+            }
+            Class<?> optionKeys = Class.forName(LUNAR_OPTION_KEYS, false, loader);
+            Object hudKey = optionKeys.getField("lkslfrrzcsmmci").get(null);
+            Method lookup = null;
+            Method[] methods = keystrokesType.getMethods();
+            for (int i = 0; i < methods.length; i++) {
+                if ("eabkrsiqksurjn".equals(methods[i].getName())
+                        && methods[i].getParameterCount() == 1) {
+                    lookup = methods[i];
+                    break;
+                }
+            }
+            if (lookup == null) {
+                return;
+            }
+            lunarKeystrokesElement = lookup.invoke(keystrokes, hudKey);
+            Field managerField = findFieldLoose(keystrokesType, "ptohyquxmhrttz");
+            if (managerField != null) {
+                lunarKeystrokesManager = managerField.get(keystrokes);
+            }
+            if (lunarKeystrokesManager != null) {
+                lunarKeystrokesInit = findMethodLoose(lunarKeystrokesManager.getClass(), "init");
+                lunarKeystrokesKeys =
+                        findMethodLoose(lunarKeystrokesManager.getClass(), "ryqmaexqzsiyfw");
+            }
+            if (lunarKeystrokesElement != null) {
+                Class<?> elementType = lunarKeystrokesElement.getClass();
+                lunarKeystrokesWidth = findMethodLoose(elementType, "getWidth");
+                lunarKeystrokesHeight = findMethodLoose(elementType, "getHeight");
+                lunarKeystrokesSetSize =
+                        findMethodLoose(elementType, "tpbylmlnywwnpg", float.class, float.class);
+            }
+            lunarKeystrokesResolved = lunarKeystrokesElement != null;
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static Method methodByCount(Class<?> type, String name, int parameterCount) {
+        for (Class<?> current = type; current != null; current = current.getSuperclass()) {
+            Method[] methods = current.getDeclaredMethods();
+            for (int i = 0; i < methods.length; i++) {
+                if (methods[i].getName().equals(name)
+                        && methods[i].getParameterCount() == parameterCount) {
+                    return methods[i];
+                }
+            }
+        }
+        return null;
+    }
+
+    /** First declared constructor whose parameters accept {@code values} in order. */
+    private static Constructor<?> compatibleCtor(Class<?> type, Class<?>... values) {
+        if (type == null) {
+            return null;
+        }
+        Constructor<?>[] ctors = type.getDeclaredConstructors();
+        for (int i = 0; i < ctors.length; i++) {
+            Class<?>[] params = ctors[i].getParameterTypes();
+            if (params.length != values.length) {
+                continue;
+            }
+            boolean fits = true;
+            for (int p = 0; p < params.length; p++) {
+                if (values[p] == null || !params[p].isAssignableFrom(values[p])) {
+                    fits = false;
+                    break;
+                }
+            }
+            if (fits) {
+                ctors[i].setAccessible(true);
+                return ctors[i];
+            }
+        }
+        return null;
+    }
+
+    private static Field findFieldLoose(Class<?> type, String name) {
+        for (Class<?> current = type; current != null; current = current.getSuperclass()) {
+            try {
+                Field field = current.getDeclaredField(name);
+                field.setAccessible(true);
+                return field;
+            } catch (Throwable ignored) {
+            }
+        }
+        return null;
     }
 
     // ---- Agent JNI bridge (low-latency) --------------------------------------------------
