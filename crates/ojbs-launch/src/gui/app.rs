@@ -19,9 +19,11 @@ use super::accounts::{
     self, AccountRow, ExpiryState, RefreshEvent, RefreshHandle, SignInEvent, SignInHandle,
 };
 use super::config::{
-    ConfigPaths, GuiConfig, JvmTuningField, LowLatencyConfig, COLLECTOR_G1, COLLECTOR_ZGC,
-    GAME_HEIGHT_MAX, GAME_HEIGHT_MIN, GAME_RES_STEP, GAME_WIDTH_MAX, GAME_WIDTH_MIN,
-    LOG_SEARCH_MAX_CHARS, MEMORY_MAX_MB, MEMORY_MIN_MB, MEMORY_STEP_MB,
+    ConfigPaths, GuiConfig, JvmTuningField, LowLatencyConfig, OptiFineConfig, OptiFineField,
+    COLLECTOR_G1, COLLECTOR_ZGC, GAME_HEIGHT_MAX, GAME_HEIGHT_MIN, GAME_RES_STEP, GAME_WIDTH_MAX,
+    GAME_WIDTH_MIN, LOG_SEARCH_MAX_CHARS, MEMORY_MAX_MB, MEMORY_MIN_MB, MEMORY_STEP_MB,
+    OPTIFINE_AA_LEVEL_MAX, OPTIFINE_CHUNK_UPDATES_MAX, OPTIFINE_CHUNK_UPDATES_MIN,
+    OPTIFINE_MIPMAP_LEVELS_MAX,
 };
 use super::integration::{self, UpdateLevel};
 use super::launch_options::{self, ProfileLaunchOptions};
@@ -309,6 +311,29 @@ pub enum Action {
     JvmPauseDown,
     JvmPauseUp,
     JvmCollectorCycle,
+    // -- OptiFine performance --
+    OptiFineToggle(OptiFineField),
+    OptifineToggle(OptiFineField),
+    OptiFineAaDown,
+    OptiFineAaUp,
+    OptiFineAaLevelDown,
+    OptiFineAaLevelUp,
+    OptiFineChunkUpdatesDown,
+    OptiFineChunkUpdatesUp,
+    OptiFineChunkUpdateDown,
+    OptiFineChunkUpdateUp,
+    OptiFineMipmapsDown,
+    OptiFineMipmapsUp,
+    OptiFineMipmapDown,
+    OptiFineMipmapUp,
+    OptiFineMipmapLevelsDown,
+    OptiFineMipmapLevelsUp,
+    OptiFineReset,
+    ResetOptiFine,
+    ResetOptiFineToLunar,
+    ResetOptiFineToLunarDefaults,
+    ResetOptiFineDefaults,
+    ResetOptiFineFromLunar,
     ToggleAfterLaunch,
     ToggleHideToTray,
     ToggleAutoUpdate,
@@ -526,6 +551,17 @@ pub enum SettingControl {
     JvmTuningToggle(JvmTuningField),
     JvmPauseStepper,
     JvmCollectorCycle,
+    // -- OptiFine --
+    OptiFineToggle(OptiFineField),
+    OptifineToggle(OptiFineField),
+    OptiFineAaStepper,
+    OptiFineAaLevelStepper,
+    OptiFineChunkUpdatesStepper,
+    OptiFineChunkUpdateStepper,
+    OptiFineMipmapsStepper,
+    OptiFineMipmapStepper,
+    OptiFineMipmapLevelsStepper,
+    ResetOptiFine,
     JavaPathInput,
     JavaAutoDownloadToggle,
     JavaStore,
@@ -584,6 +620,16 @@ const SETTINGS_ROWS: &[SettingSpec] = &[
     SettingSpec { section: "PERFORMANCE", name: "Thread priority policy", description: "Experiment: -XX:ThreadPriorityPolicy=1.", keywords: &["performance", "gc", "priority", "threads", "jvm"], control: SettingControl::JvmTuningToggle(JvmTuningField::ThreadPriority) },
     SettingSpec { section: "PERFORMANCE", name: "Disable JVM attach", description: "JVM tuning: -XX:+DisableAttachMechanism (secure mode by default).", keywords: &["performance", "gc", "attach", "jvm"], control: SettingControl::JvmTuningToggle(JvmTuningField::Attach) },
     SettingSpec { section: "PERFORMANCE", name: "GC log", description: "Write logs/gc.log with rotated GC logging.", keywords: &["performance", "gc", "log", "jvm"], control: SettingControl::JvmTuningToggle(JvmTuningField::GcLog) },
+    // -- OPTIFINE --
+    SettingSpec { section: "OPTIFINE", name: "Fast Render", description: "OptiFine chunk render path.", keywords: &["optifine", "performance", "fast", "render"], control: SettingControl::OptiFineToggle(OptiFineField::FastRender) },
+    SettingSpec { section: "OPTIFINE", name: "Render Regions", description: "OptiFine region-based chunk visibility.", keywords: &["optifine", "performance", "regions"], control: SettingControl::OptiFineToggle(OptiFineField::RenderRegions) },
+    SettingSpec { section: "OPTIFINE", name: "AA level", description: "Antialiasing level (0 = off).", keywords: &["optifine", "aa", "antialiasing"], control: SettingControl::OptiFineAaStepper },
+    SettingSpec { section: "OPTIFINE", name: "Smooth FPS", description: "OptiFine smooth FPS limiter.", keywords: &["optifine", "smooth", "fps"], control: SettingControl::OptiFineToggle(OptiFineField::SmoothFps) },
+    SettingSpec { section: "OPTIFINE", name: "Chunk updates", description: "Chunk update passes per frame.", keywords: &["optifine", "chunk", "updates"], control: SettingControl::OptiFineChunkUpdatesStepper },
+    SettingSpec { section: "OPTIFINE", name: "Mipmaps", description: "Mipmap levels for textures.", keywords: &["optifine", "mipmap", "textures"], control: SettingControl::OptiFineMipmapsStepper },
+    SettingSpec { section: "OPTIFINE", name: "VBOs", description: "Use vertex buffer objects.", keywords: &["optifine", "vbo", "vertex"], control: SettingControl::OptiFineToggle(OptiFineField::UseVbo) },
+    SettingSpec { section: "OPTIFINE", name: "VBOs", description: "Use vertex buffer objects.", keywords: &["optifine", "vbo", "vertex"], control: SettingControl::OptiFineToggle(OptiFineField::Vbo) },
+    SettingSpec { section: "OPTIFINE", name: "Reset OptiFine to Lunar defaults", description: "Restore OptiFine performance values to Lunar defaults.", keywords: &["reset", "optifine", "defaults", "lunar"], control: SettingControl::ResetOptiFine },
     // -- JAVA --
     SettingSpec { section: "JAVA", name: "Java executable", description: "Explicit java.exe; empty auto-detects a Java 8 runtime.", keywords: &["java", "jre", "jdk", "path"], control: SettingControl::JavaPathInput },
     SettingSpec { section: "JAVA", name: "Download Java automatically", description: "Install the Mojang jre-legacy runtime when missing.", keywords: &["java", "jre", "download", "runtime"], control: SettingControl::JavaAutoDownloadToggle },
@@ -2945,6 +2991,21 @@ impl App {
             Action::JvmPauseDown => self.step_jvm_pause(-(JVM_PAUSE_STEP as i32)),
             Action::JvmPauseUp => self.step_jvm_pause(JVM_PAUSE_STEP as i32),
             Action::JvmCollectorCycle => self.cycle_jvm_collector(),
+            // -- OptiFine --
+            Action::OptiFineToggle(field) => self.toggle_optifine(field),
+            Action::OptifineToggle(field) => self.toggle_optifine(field),
+            Action::OptiFineAaDown | Action::OptiFineAaLevelDown => self.step_optifine_aa(-(1 as i32)),
+            Action::OptiFineAaUp | Action::OptiFineAaLevelUp => self.step_optifine_aa(1),
+            Action::OptiFineChunkUpdatesDown | Action::OptiFineChunkUpdateDown => self.step_optifine_chunk_updates(-1),
+            Action::OptiFineChunkUpdatesUp | Action::OptiFineChunkUpdateUp => self.step_optifine_chunk_updates(1),
+            Action::OptiFineMipmapsDown | Action::OptiFineMipmapDown | Action::OptiFineMipmapLevelsDown => self.step_optifine_mipmaps(-1),
+            Action::OptiFineMipmapsUp | Action::OptiFineMipmapUp | Action::OptiFineMipmapLevelsUp => self.step_optifine_mipmaps(1),
+            Action::OptiFineReset
+            | Action::ResetOptiFine
+            | Action::ResetOptiFineToLunar
+            | Action::ResetOptiFineToLunarDefaults
+            | Action::ResetOptiFineDefaults
+            | Action::ResetOptiFineFromLunar => self.reset_optifine_to_lunar(),
             Action::ToggleAfterLaunch => self.cycle_after_launch(),
             Action::ToggleHideToTray => {
                 self.config.hide_to_tray = !self.config.hide_to_tray;
@@ -3627,6 +3688,55 @@ impl App {
             "GC collector {}.",
             if zgc { "G1" } else { "ZGC" }
         ));
+    }
+
+    fn toggle_optifine(&mut self, field: OptiFineField) {
+        let next = !field.get(&self.config.optifine);
+        field.set(&mut self.config.optifine, next);
+        self.config.optifine.sanitize();
+        self.persist(&format!("{} {}.", field.label(), if next { "on" } else { "off" }));
+    }
+
+    fn step_optifine_aa(&mut self, delta: i32) {
+        let current = self.config.optifine.aa_level as i64;
+        let next = (current + delta as i64).clamp(0, OPTIFINE_AA_LEVEL_MAX as i64) as u32;
+        if self.config.optifine.aa_level == next {
+            return;
+        }
+        self.config.optifine.aa_level = next;
+        self.config.optifine.sanitize();
+        self.persist(&format!("AA level {next}."));
+    }
+
+    fn step_optifine_chunk_updates(&mut self, delta: i32) {
+        let current = self.config.optifine.chunk_updates as i64;
+        let next = (current + delta as i64).clamp(
+            OPTIFINE_CHUNK_UPDATES_MIN as i64,
+            OPTIFINE_CHUNK_UPDATES_MAX as i64,
+        ) as u32;
+        if self.config.optifine.chunk_updates == next {
+            return;
+        }
+        self.config.optifine.chunk_updates = next;
+        self.config.optifine.sanitize();
+        self.persist(&format!("Chunk updates {next}."));
+    }
+
+    fn step_optifine_mipmaps(&mut self, delta: i32) {
+        let current = self.config.optifine.mipmap_levels as i64;
+        let next = (current + delta as i64).clamp(0, OPTIFINE_MIPMAP_LEVELS_MAX as i64) as u32;
+        if self.config.optifine.mipmap_levels == next {
+            return;
+        }
+        self.config.optifine.mipmap_levels = next;
+        self.config.optifine.sanitize();
+        self.persist(&format!("Mipmaps {next}."));
+    }
+
+    fn reset_optifine_to_lunar(&mut self) {
+        self.config.optifine = OptiFineConfig::default();
+        self.config.optifine.sanitize();
+        self.persist("OptiFine reset to Lunar defaults.");
     }
 
     fn step_fps_cap(&mut self, delta: i32) {
@@ -7811,6 +7921,78 @@ impl App {
                     Action::JvmCollectorCycle,
                 );
             }
+            SettingControl::OptiFineToggle(field) => {
+                let on = field.get(&self.config.optifine);
+                self.chip_button(
+                    r,
+                    rect,
+                    if on { "On" } else { "Off" },
+                    on,
+                    Action::OptiFineToggle(field),
+                );
+            }
+            SettingControl::OptifineToggle(field) => {
+                let on = field.get(&self.config.optifine);
+                self.chip_button(
+                    r,
+                    rect,
+                    if on { "On" } else { "Off" },
+                    on,
+                    Action::OptifineToggle(field),
+                );
+            }
+            SettingControl::OptiFineAaStepper | SettingControl::OptiFineAaLevelStepper => {
+                let level = self.config.optifine.aa_level;
+                self.paint_stepper(
+                    r,
+                    rect,
+                    &level.to_string(),
+                    Action::OptiFineAaDown,
+                    Action::OptiFineAaUp,
+                    level > 0,
+                    level < OPTIFINE_AA_LEVEL_MAX,
+                    m.px(48),
+                );
+            }
+            SettingControl::OptiFineChunkUpdatesStepper | SettingControl::OptiFineChunkUpdateStepper => {
+                let n = self.config.optifine.chunk_updates;
+                self.paint_stepper(
+                    r,
+                    rect,
+                    &n.to_string(),
+                    Action::OptiFineChunkUpdatesDown,
+                    Action::OptiFineChunkUpdatesUp,
+                    n > OPTIFINE_CHUNK_UPDATES_MIN,
+                    n < OPTIFINE_CHUNK_UPDATES_MAX,
+                    m.px(48),
+                );
+            }
+            SettingControl::OptiFineMipmapsStepper
+            | SettingControl::OptiFineMipmapStepper
+            | SettingControl::OptiFineMipmapLevelsStepper => {
+                let n = self.config.optifine.mipmap_levels;
+                self.paint_stepper(
+                    r,
+                    rect,
+                    &n.to_string(),
+                    Action::OptiFineMipmapsDown,
+                    Action::OptiFineMipmapsUp,
+                    n > 0,
+                    n < OPTIFINE_MIPMAP_LEVELS_MAX,
+                    m.px(48),
+                );
+            }
+            SettingControl::ResetOptiFine => {
+                let btn = Rect::new(rect.x, rect.y, m.px(190).min(rect.w), rect.h);
+                self.button(
+                    r,
+                    btn,
+                    "Reset to Lunar defaults",
+                    ButtonKind::Secondary,
+                    FontRole::CaptionSemibold,
+                    Action::ResetOptiFineToLunar,
+                );
+            }
             SettingControl::FpsStepper => {
                 let cap = self.config.low_latency.fps_cap;
                 let text = if cap == 0 { "auto".to_string() } else { cap.to_string() };
@@ -8058,6 +8240,15 @@ impl App {
             SettingControl::FpsStepper | SettingControl::PreRenderStepper => m.px(130),
             SettingControl::JvmPauseStepper => m.px(150),
             SettingControl::JvmCollectorCycle => m.px(80),
+            SettingControl::OptiFineToggle(_) | SettingControl::OptifineToggle(_) => m.px(64),
+            SettingControl::OptiFineAaStepper
+            | SettingControl::OptiFineAaLevelStepper
+            | SettingControl::OptiFineChunkUpdatesStepper
+            | SettingControl::OptiFineChunkUpdateStepper
+            | SettingControl::OptiFineMipmapsStepper
+            | SettingControl::OptiFineMipmapStepper
+            | SettingControl::OptiFineMipmapLevelsStepper => m.px(130),
+            SettingControl::ResetOptiFine => m.px(190),
             SettingControl::JavaStore => m.px(300),
             SettingControl::AfterLaunchCycle => m.px(110),
             SettingControl::UpdateButtons => m.px(280),
@@ -8752,6 +8943,55 @@ mod tests {
                 field.label()
             );
         }
+    }
+
+    #[test]
+    fn optifine_actions_dispatch_and_persist() {
+        let (_root, paths, mut app) = fresh_app("optifine-actions");
+        for field in OptiFineField::ALL {
+            let before = field.get(&app.config.optifine);
+            app.perform(Action::OptiFineToggle(field));
+            assert_eq!(
+                field.get(&app.config.optifine),
+                !before,
+                "{}",
+                field.label()
+            );
+            assert!(
+                SETTINGS_ROWS
+                    .iter()
+                    .any(|spec| spec.control == SettingControl::OptiFineToggle(field)),
+                "{} has no Settings row",
+                field.label()
+            );
+        }
+        app.perform(Action::OptiFineAaUp);
+        assert_eq!(app.config.optifine.aa_level, 1);
+        app.perform(Action::OptiFineAaDown);
+        assert_eq!(app.config.optifine.aa_level, 0);
+        app.perform(Action::OptiFineChunkUpdatesUp);
+        assert_eq!(app.config.optifine.chunk_updates, 2);
+        app.perform(Action::OptiFineMipmapsUp);
+        assert_eq!(app.config.optifine.mipmap_levels, 5.min(OPTIFINE_MIPMAP_LEVELS_MAX));
+
+        let reset_variants = [
+            Action::OptiFineReset,
+            Action::ResetOptiFine,
+            Action::ResetOptiFineToLunar,
+            Action::ResetOptiFineToLunarDefaults,
+            Action::ResetOptiFineDefaults,
+            Action::ResetOptiFineFromLunar,
+        ];
+        app.config.optifine.fast_render = false;
+        app.config.optifine.aa_level = 7;
+        for action in reset_variants {
+            app.perform(action);
+            assert!(app.config.optifine.fast_render);
+            assert_eq!(app.config.optifine.aa_level, 0);
+        }
+
+        let saved = GuiConfig::load(&paths.own, &paths.lunar_settings);
+        assert_eq!(saved.optifine, app.config.optifine);
     }
 
     #[test]

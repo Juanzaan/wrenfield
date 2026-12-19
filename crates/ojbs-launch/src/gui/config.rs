@@ -355,6 +355,115 @@ impl JvmTuningField {
     }
 }
 
+/// OptiFine performance toggles persisted in `launcher.json` (Settings tab).
+/// Mirrors the `optionsof.txt` / `options.txt` keys Lunar forces; the launch code owns
+/// the actual file writes and this type only owns the JSON shape and its clamping.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct OptiFineConfig {
+    pub fast_render: bool,
+    pub render_regions: bool,
+    /// 0 = off, otherwise 2/4/8/16.
+    pub aa_level: u32,
+    pub smooth_fps: bool,
+    /// 1..=5 chunk update passes per frame.
+    pub chunk_updates: u32,
+    /// 0..=4 mipmap levels (vanilla `mipmapLevels`).
+    pub mipmap_levels: u32,
+    pub use_vbo: bool,
+}
+
+impl Default for OptiFineConfig {
+    fn default() -> Self {
+        Self {
+            fast_render: true,
+            render_regions: true,
+            aa_level: 0,
+            smooth_fps: false,
+            chunk_updates: 1,
+            mipmap_levels: 4,
+            use_vbo: true,
+        }
+    }
+}
+
+impl OptiFineConfig {
+    pub fn sanitize(&mut self) {
+        self.aa_level = self.aa_level.min(OPTIFINE_AA_LEVEL_MAX);
+        self.chunk_updates = self
+            .chunk_updates
+            .clamp(OPTIFINE_CHUNK_UPDATES_MIN, OPTIFINE_CHUNK_UPDATES_MAX);
+        self.mipmap_levels = self.mipmap_levels.min(OPTIFINE_MIPMAP_LEVELS_MAX);
+    }
+
+    /// Per-key overrides for the options writer (`launch.rs` consumes these when an
+    /// override API is available; today they are reported for wiring).
+    pub fn option_overrides(&self) -> Vec<(String, String)> {
+        vec![
+            ("ofFastRender".to_string(), self.fast_render.to_string()),
+            ("ofRenderRegions".to_string(), self.render_regions.to_string()),
+            ("ofAaLevel".to_string(), self.aa_level.to_string()),
+            ("ofSmoothFps".to_string(), self.smooth_fps.to_string()),
+            ("ofChunkUpdates".to_string(), self.chunk_updates.to_string()),
+            ("mipmapLevels".to_string(), self.mipmap_levels.to_string()),
+            ("useVbo".to_string(), self.use_vbo.to_string()),
+        ]
+    }
+}
+
+pub const OPTIFINE_AA_LEVEL_MAX: u32 = 16;
+pub const OPTIFINE_CHUNK_UPDATES_MIN: u32 = 1;
+pub const OPTIFINE_CHUNK_UPDATES_MAX: u32 = 5;
+pub const OPTIFINE_MIPMAP_LEVELS_MAX: u32 = 4;
+
+/// Boolean sub-options of the OptiFine profile, each one a Settings toggle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OptiFineField {
+    FastRender,
+    RenderRegions,
+    SmoothFps,
+    UseVbo,
+    Vbo,
+}
+
+impl OptiFineField {
+    pub const ALL: [Self; 5] = [
+        Self::FastRender,
+        Self::RenderRegions,
+        Self::SmoothFps,
+        Self::UseVbo,
+        Self::Vbo,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::FastRender => "Fast Render",
+            Self::RenderRegions => "Render Regions",
+            Self::SmoothFps => "Smooth FPS",
+            Self::UseVbo => "VBOs",
+            Self::Vbo => "VBOs",
+        }
+    }
+
+    pub fn get(self, cfg: &OptiFineConfig) -> bool {
+        match self {
+            Self::FastRender => cfg.fast_render,
+            Self::RenderRegions => cfg.render_regions,
+            Self::SmoothFps => cfg.smooth_fps,
+            Self::UseVbo | Self::Vbo => cfg.use_vbo,
+        }
+    }
+
+    pub fn set(self, cfg: &mut OptiFineConfig, value: bool) {
+        match self {
+            Self::FastRender => cfg.fast_render = value,
+            Self::RenderRegions => cfg.render_regions = value,
+            Self::SmoothFps => cfg.smooth_fps = value,
+            Self::UseVbo | Self::Vbo => cfg.use_vbo = value,
+        }
+    }
+}
+
 /// Full GUI configuration document. Unknown keys are rejected on purpose? No: serde ignores
 /// unknown keys by default, so a newer launcher's file still loads on an older build.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -387,6 +496,8 @@ pub struct GuiConfig {
     pub low_latency: LowLatencyConfig,
     /// Opt-in JVM tuning on top of the low-latency preset (Settings tab).
     pub jvm_tuning: JvmTuningConfig,
+    /// OptiFine performance toggles (Settings tab).
+    pub optifine: OptiFineConfig,
     /// Logs tab search text (substring, or a regex when [`Self::log_regex`] is set).
     pub log_search: String,
     /// Treat `logSearch` as a regex instead of a plain substring.
@@ -422,6 +533,7 @@ impl Default for GuiConfig {
             window: WindowConfig::default(),
             low_latency: LowLatencyConfig::default(),
             jvm_tuning: JvmTuningConfig::default(),
+            optifine: OptiFineConfig::default(),
             log_search: String::new(),
             log_regex: false,
             update_manifest_path: String::new(),
@@ -478,6 +590,7 @@ impl GuiConfig {
         self.window.height = self.window.height.clamp(WINDOW_MIN_H, WINDOW_MAX_H);
         self.low_latency.sanitize();
         self.jvm_tuning.sanitize();
+        self.optifine.sanitize();
         if self.log_search.chars().count() > LOG_SEARCH_MAX_CHARS {
             self.log_search = self.log_search.chars().take(LOG_SEARCH_MAX_CHARS).collect();
         }
@@ -1073,6 +1186,59 @@ mod tests {
         let cfg = GuiConfig::load(&own, &tmp.path().join("absent.json"));
         assert_eq!(cfg.jvm_tuning, JvmTuningConfig::default());
         assert!(cfg.low_latency.enabled, "the older block still loads");
+    }
+
+    #[test]
+    fn optifine_defaults_and_round_trip() {
+        let cfg = GuiConfig::default();
+        assert_eq!(cfg.optifine, OptiFineConfig::default());
+        assert!(cfg.optifine.fast_render);
+        assert!(cfg.optifine.render_regions);
+        assert_eq!(cfg.optifine.aa_level, 0);
+        assert!(!cfg.optifine.smooth_fps);
+        assert_eq!(cfg.optifine.chunk_updates, 1);
+        assert_eq!(cfg.optifine.mipmap_levels, 4);
+        assert!(cfg.optifine.use_vbo);
+
+        let tmp = TempDir::new("optifine");
+        let own = tmp.path().join("launcher.json");
+        let mut cfg = GuiConfig::default();
+        cfg.optifine.fast_render = false;
+        cfg.optifine.render_regions = false;
+        cfg.optifine.aa_level = 8;
+        cfg.optifine.smooth_fps = true;
+        cfg.optifine.chunk_updates = 3;
+        cfg.optifine.mipmap_levels = 2;
+        cfg.optifine.use_vbo = false;
+        cfg.save(&own).unwrap();
+        let loaded = GuiConfig::load(&own, &tmp.path().join("absent.json"));
+        assert_eq!(loaded.optifine, cfg.optifine);
+    }
+
+    #[test]
+    fn optifine_sanitizes_ranges() {
+        let mut cfg = GuiConfig::default();
+        cfg.optifine.aa_level = u32::MAX;
+        cfg.optifine.chunk_updates = 0;
+        cfg.optifine.mipmap_levels = u32::MAX;
+        cfg.sanitize();
+        assert_eq!(cfg.optifine.aa_level, OPTIFINE_AA_LEVEL_MAX);
+        assert_eq!(cfg.optifine.chunk_updates, OPTIFINE_CHUNK_UPDATES_MIN);
+        assert_eq!(cfg.optifine.mipmap_levels, OPTIFINE_MIPMAP_LEVELS_MAX);
+
+        cfg.optifine.chunk_updates = 999;
+        cfg.sanitize();
+        assert_eq!(cfg.optifine.chunk_updates, OPTIFINE_CHUNK_UPDATES_MAX);
+    }
+
+    #[test]
+    fn optifine_fields_toggle_the_config() {
+        let mut cfg = OptiFineConfig::default();
+        for field in OptiFineField::ALL {
+            let before = field.get(&cfg);
+            field.set(&mut cfg, !before);
+            assert_eq!(field.get(&cfg), !before, "{}", field.label());
+        }
     }
 
     #[test]
