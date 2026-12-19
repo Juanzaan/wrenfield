@@ -355,7 +355,7 @@ public final class OjbsHelper {
     //  15  SERVER_ADDRESS                     -> server-address / 13           DRAW
     //  16  COOLDOWNS                          -> cooldowns / 67                DRAW
     //  17  TITLES                             -> titles / 36                   PARTIAL (Apollo title source)
-    //  18  TEAM_VIEW                          -> team-view / 39                PARTIAL (roster text)
+    //  18  TEAM_VIEW                          -> team-view / 39                DRAW (marker rows, health bar, edge arrows)
     //  19  WEATHER_CHANGER                    -> weather-changer / 40          PARTIAL (readout only)
     //  20  MEMORY                             -> memory / 14                   DRAW
     //  21  CLOCK                              -> clock / 1                     DRAW
@@ -399,7 +399,7 @@ public final class OjbsHelper {
     //   potion-timers / 62, arrow-counter / 63.
     //
     // Counts before the second parity pass (66 elements): 0 DRAW, 48 PARTIAL, 4 MISSING,
-    // 17 OURS (+1 alias). Counts after (70 elements): 26 DRAW, 26 PARTIAL, 0 MISSING,
+    // 17 OURS (+1 alias). Counts after (70 elements): 27 DRAW, 25 PARTIAL, 0 MISSING,
     // 17 OURS (+1 alias). DRAW is content only; the editor/option surface of a row can
     // still be PARTIAL, which is exactly the matrix's "none reaches FULL".
     // ---- Source map: element id -> Lunar source -> our draw -> status --------------------
@@ -440,7 +440,7 @@ public final class OjbsHelper {
     //   item-physics (38)  ItemPhysics                          case 38           INERT - render transform, not a HUD panel
     //   cooldowns (67)     Cooldowns (Apollo)                   case 67           INERT - needs Apollo cooldown payload
     //   titles editor      see titles above
-    //   team-view (39)     TeamView                             case 39           INERT - roster text only (Apollo team payload)
+    //   team-view (39)     TeamView                             case 39           DRAW - marker rows, health bars, edge arrows (ojbs-core teamview semantics)
     //   weather-changer(40)WeatherChanger                       case 40           INERT - world effect, no HUD element in Lunar
     //   fov (42)           Fov (FOV changer, no HUD element)    case 42           OURS
     //   velocity (16)      Momentum                             case 16           INERT - Lunar format not in tree; helper getter needed
@@ -757,6 +757,15 @@ public final class OjbsHelper {
     /** Bracket wrapper around a text element (Lunar's shared template, default on). */
     public static final int OPT_BRACKETS = 46;
 
+    // Team view reads shared slots; the alias names document what each slot means there.
+    // Presentation options (background, scale, anchor/offsets, text-shadow) come from the
+    // shared wire columns and need no slot of their own.
+    private static final int OPT_TEAM_SHOW_HEALTH = OPT_SHOW_ICON;      // 8
+    private static final int OPT_TEAM_SHOW_DISTANCE = OPT_SHOW_NAME;    // 9
+    private static final int OPT_TEAM_SHOW_DIMENSION = OPT_SHOW_TYPES;  // 22
+    private static final int OPT_TEAM_SORT = OPT_TYPE;                  // 24
+    private static final int OPT_TEAM_SHOW_EDGES = OPT_SHOW_TITLE;      // 25
+
     // TPS: sample the world tick counter once per second into an 8-slot ring.
     private static long hudTpsLastTicks;
     private static long hudTpsLastMillis;
@@ -923,6 +932,43 @@ public final class OjbsHelper {
     private static final int[] hudPotionTimerLeft = new int[HUD_POTION_TIMER_MAX];
     private static final int[] hudPotionTimerTop = new int[HUD_POTION_TIMER_MAX];
     private static int hudPotionTimerCount;
+
+    // ---- Team view: in-world team markers -> HUD list + screen-edge arrows ---------------
+    // Rows come from OjbsWorld's team marker store (uuid|name|x|y|z|health|maxHealth|
+    // colorArgb|dimension), read once per layout pass into fixed parallel arrays. The list
+    // is sorted into a bounded index order and drawn as one text row per teammate plus a
+    // health bar; off-view teammates get a small arrow on the screen border. Semantics
+    // mirror crates/ojbs-core/src/teamview.rs: yaw-relative bearing, dimension mismatch
+    // means no distance/bearing, 0.5/0.25 health thresholds, nearest-first order (the
+    // distance here is the full 3D separation, like OjbsWorld's own team labels).
+    private static final int TEAM_VIEW_MAX = 64;
+    private static final int TEAM_VIEW_DIM_ANY = Integer.MIN_VALUE;
+    private static final int TEAM_VIEW_DIM_UNKNOWN = Integer.MAX_VALUE;
+    private static final int TEAM_VIEW_SORT_DISTANCE = 0;
+    private static final int TEAM_VIEW_SORT_NAME = 1;
+    private static final int TEAM_VIEW_SORT_HEALTH = 2;
+    private static final int TEAM_VIEW_SIDES = 4;
+    private static final int TEAM_VIEW_EDGE_MARGIN = 12;
+    private static final float TEAM_VIEW_ARROW = 6.0f;
+
+    private static final String[] teamViewNames = new String[TEAM_VIEW_MAX];
+    private static final String[] teamViewLabels = new String[TEAM_VIEW_MAX];
+    private static final int[] teamViewColors = new int[TEAM_VIEW_MAX];
+    private static final float[] teamViewDistances = new float[TEAM_VIEW_MAX];
+    private static final float[] teamViewHealth = new float[TEAM_VIEW_MAX];
+    private static final float[] teamViewBearings = new float[TEAM_VIEW_MAX];
+    private static final boolean[] teamViewHasBearing = new boolean[TEAM_VIEW_MAX];
+    private static final int[] teamViewOrder = new int[TEAM_VIEW_MAX];
+    private static final int[] teamViewSideCount = new int[TEAM_VIEW_SIDES];
+    private static int teamViewCount;
+    private static double teamViewLocalX;
+    private static double teamViewLocalY;
+    private static double teamViewLocalZ;
+    private static float teamViewYaw;
+    private static int teamViewPlayerDimension = TEAM_VIEW_DIM_UNKNOWN;
+    private static boolean teamViewLocalKnown;
+    private static boolean teamViewShowHealth;
+    private static final StringBuilder TEAM_VIEW_SCRATCH = new StringBuilder(96);
 
     private static boolean hudItemPrevTexture;
     private static boolean hudItemPrevDepth;
@@ -1128,6 +1174,11 @@ public final class OjbsHelper {
         hudOptionDefault(37, OPT_COMBINE, "true");          // gridStretch
         hudOptionDefault(38, OPT_ROTATION, "0.5");          // rotationSpeed
         hudOptionDefault(39, OPT_MAX_ENTRIES, "12");
+        hudOptionDefault(39, OPT_TEAM_SHOW_HEALTH, "true");
+        hudOptionDefault(39, OPT_TEAM_SHOW_DISTANCE, "true");
+        hudOptionDefault(39, OPT_TEAM_SHOW_DIMENSION, "true");
+        hudOptionDefault(39, OPT_TEAM_SORT, "distance");
+        hudOptionDefault(39, OPT_TEAM_SHOW_EDGES, "true");
         hudOptionDefault(41, OPT_INTERVAL, "4000");         // combo timeout ms (80 ticks)
         hudOptionDefault(42, OPT_DECIMALS, "0");
         hudOptionDefault(43, OPT_TYPE, "HOTBAR");
@@ -2210,10 +2261,31 @@ public final class OjbsHelper {
             }
         } else {
             int slot = hudOptionSlotForKey(norm);
+            if (slot < 0 && i == 39) {
+                slot = hudTeamOptionSlotForKey(norm);
+            }
             if (slot >= 0) {
                 hudOptionSlot(i, slot, stored);
             }
         }
+    }
+
+    /**
+     * Team-view's own option names, folded onto the shared slots the element reads. Only
+     * consulted for element 39, so a generic key on another element keeps its old meaning.
+     */
+    private static int hudTeamOptionSlotForKey(String norm) {
+        if ("showhealth".equals(norm) || "healthbar".equals(norm)) return OPT_TEAM_SHOW_HEALTH;
+        if ("showdistance".equals(norm) || "distance".equals(norm)) return OPT_TEAM_SHOW_DISTANCE;
+        if ("showdimension".equals(norm) || "dimension".equals(norm)) {
+            return OPT_TEAM_SHOW_DIMENSION;
+        }
+        if ("sort".equals(norm) || "sortmode".equals(norm)) return OPT_TEAM_SORT;
+        if ("showedges".equals(norm) || "edges".equals(norm)
+                || "edgeindicators".equals(norm)) {
+            return OPT_TEAM_SHOW_EDGES;
+        }
+        return -1;
     }
 
     private static void hudApplyChroma(int i, boolean chroma, int speed, int type) {
@@ -5281,8 +5353,8 @@ public final class OjbsHelper {
     private static byte hudElementPathOf(int i) {
         switch (i) {
             case 3: case 7: case 8: case 10: case 18: case 20: case 21: case 22: case 24:
-            case 32: case 33: case 34: case 37: case 38: case 44: case 46: case 50: case 51:
-            case 53: case 54: case 58: case 59: case 60: case 61: case 62: case 65:
+            case 32: case 33: case 34: case 37: case 38: case 39: case 44: case 46: case 50:
+            case 51: case 53: case 54: case 58: case 59: case 60: case 61: case 62: case 65:
                 return HUD_PATH_GEOMETRY;
             case 5: case 36:
                 return HUD_PATH_BODY;
@@ -5362,6 +5434,9 @@ public final class OjbsHelper {
                 break;
             case 38:
                 hudDrawItemPhysics(fr, mc, x, y);
+                break;
+            case 39:
+                hudDrawTeamView(fr, mc, x, y, w, h);
                 break;
             case 44:
                 hudDrawTabList(fr, x, y, w, h);
@@ -6075,9 +6150,11 @@ public final class OjbsHelper {
                 hudElementContentHeight = 16;
                 hudMeasureFinish(fr, i);
                 return;
-            case 39: // team view
-                hudTeamLines();
-                break;
+            case 39: // team view: bounded marker rows, list + edge arrows
+                hudTeamPrepare(mc);
+                hudMeasureTeamView(fr);
+                hudMeasureFinish(fr, i);
+                return;
             case 40: // weather changer
                 hudAddLine(hudWeatherText(), hudElementTextColor[40]);
                 break;
@@ -7257,58 +7334,422 @@ public final class OjbsHelper {
         hudElementContentHeight = 16;
     }
 
-    private static void hudTeamLines() {
-        ave mc = ave.A();
-        int max = hudOptInt(39, OPT_MAX_ENTRIES, 12);
-        max = max < 1 ? 1 : (max > 24 ? 24 : max);
-        boolean showTeam = hudOptBool(39, OPT_SHOW_TITLE, true);
-        int shown = 0;
-        // Live players first: name, team colour and where they are, which is what
-        // Lunar's TEAM_VIEW is for.
-        if (mc != null && mc.f != null && mc.f.j != null && mc.h != null) {
-            bew self = mc.h;
-            for (int i = 0; i < mc.f.j.size() && shown < max; i++) {
-                wn other = mc.f.j.get(i);
-                if (other == null || other == self) {
-                    continue;
-                }
-                auq team = null;
-                try {
-                    team = other.bO();
-                } catch (Throwable ignored) {
-                }
-                double dx = other.s - self.s;
-                double dy = other.t - self.t;
-                double dz = other.u - self.u;
-                int distance = (int) Math.sqrt(dx * dx + dy * dy + dz * dz);
-                String prefix = team == null ? "" : hudSafe(team.d(other.e_())); // prefix+name+suffix
-                int color = team == null || team.i() == null ? -1 : team.i().f;
-                hudAddLine((showTeam && team != null ? "[" + hudShort(team.b()) + "] " : "")
-                        + prefix + " " + distance + "m", color);
-                shown++;
+    // ---- Team view ---------------------------------------------------------------------
+
+    /** Team marker count from OjbsWorld; 0 when the world renderer is not loaded. */
+    private static int hudTeamMarkerCount() {
+        try {
+            int count = OjbsWorld.getTeamMarkerCount();
+            return count < 0 ? 0 : (count > TEAM_VIEW_MAX ? TEAM_VIEW_MAX : count);
+        } catch (Throwable ignored) {
+            return 0;
+        }
+    }
+
+    /** One marker row from OjbsWorld, or null. */
+    private static String[] hudTeamMarker(int index) {
+        try {
+            return OjbsWorld.getTeamMarker(index);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    /**
+     * Reads the marker store into the bounded row arrays. Runs once per layout pass; the
+     * draw pass only reads what this produced. Never throws: a broken marker row is
+     * skipped, a missing world renderer leaves the element empty.
+     */
+    private static void hudTeamPrepare(ave mc) {
+        teamViewCount = 0;
+        teamViewLocalKnown = false;
+        teamViewPlayerDimension = TEAM_VIEW_DIM_UNKNOWN;
+        teamViewYaw = 0.0f;
+        teamViewShowHealth = hudOptBool(39, OPT_TEAM_SHOW_HEALTH, true);
+        bew self = mc == null ? null : mc.h;
+        if (self != null) {
+            teamViewLocalX = self.s;
+            teamViewLocalY = self.t;
+            teamViewLocalZ = self.u;
+            teamViewYaw = self.y;
+            teamViewLocalKnown = true;
+        }
+        if (mc != null && mc.f != null && mc.f.t != null) {
+            // Same read as OjbsWorld.currentDimension: World -> WorldProvider#q().
+            try {
+                teamViewPlayerDimension = mc.f.t.q();
+            } catch (Throwable ignored) {
+                teamViewPlayerDimension = TEAM_VIEW_DIM_UNKNOWN;
             }
         }
-        if (shown == 0 && mc != null && mc.u() != null) {
-            java.util.Collection<bdc> players = mc.u().d();
-            if (players != null) {
-                for (bdc info : players) {
-                    if (info == null) {
-                        continue;
-                    }
-                    if (shown >= max) {
-                        break;
-                    }
-                    String name = info.f();
-                    if (name == null) {
-                        name = "?";
-                    }
-                    aul team = info.i();
-                    int color = team == null || team.i() == null ? -1 : team.i().f;
-                    hudAddLine((showTeam && team != null
-                            ? "[" + hudShort(team.b()) + "] " : "") + name, color);
-                    shown++;
+        int markers = hudTeamMarkerCount();
+        boolean showDistance = hudOptBool(39, OPT_TEAM_SHOW_DISTANCE, true);
+        boolean showDimension = hudOptBool(39, OPT_TEAM_SHOW_DIMENSION, true);
+        for (int m = 0; m < markers && teamViewCount < TEAM_VIEW_MAX; m++) {
+            String[] row = hudTeamMarker(m);
+            if (row == null || row.length < 9) {
+                continue;
+            }
+            float x = hudParseFloat(row[2], Float.NaN);
+            float y = hudParseFloat(row[3], Float.NaN);
+            float z = hudParseFloat(row[4], Float.NaN);
+            if (Float.isNaN(x) || Float.isNaN(y) || Float.isNaN(z)) {
+                continue;
+            }
+            int dimension = hudParseInt(row[8], TEAM_VIEW_DIM_ANY);
+            boolean mismatch = dimension != TEAM_VIEW_DIM_ANY
+                    && dimension != TEAM_VIEW_DIM_UNKNOWN
+                    && teamViewPlayerDimension != TEAM_VIEW_DIM_UNKNOWN
+                    && dimension != teamViewPlayerDimension;
+            float distance = -1.0f;
+            float bearing = 0.0f;
+            boolean hasBearing = false;
+            if (!mismatch && teamViewLocalKnown) {
+                double dx = x - teamViewLocalX;
+                double dy = y - teamViewLocalY;
+                double dz = z - teamViewLocalZ;
+                distance = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
+                if (Float.isNaN(distance) || Float.isInfinite(distance)) {
+                    distance = -1.0f;
+                }
+                double horizontal = Math.sqrt(dx * dx + dz * dz);
+                if (horizontal > 1.0E-4) {
+                    bearing = hudTeamWrapDegrees(
+                            hudTeamAbsoluteBearing(dx, dz) - teamViewYaw);
+                    hasBearing = true;
                 }
             }
+            float maxHealth = hudParseFloat(row[6], 20.0f);
+            if (!(maxHealth > 0.0f) || maxHealth > 100000.0f) {
+                maxHealth = 20.0f;
+            }
+            float healthValue = hudParseFloat(row[5], maxHealth);
+            if (!(healthValue >= 0.0f)) {
+                healthValue = 0.0f;
+            } else if (healthValue > maxHealth) {
+                healthValue = maxHealth;
+            }
+            float fraction = healthValue / maxHealth;
+            if (fraction < 0.0f) {
+                fraction = 0.0f;
+            } else if (fraction > 1.0f) {
+                fraction = 1.0f;
+            }
+            int color = hudParseColor(row[7], 0xFFFFFFFF);
+            if (color == 0) {
+                color = hudTeamHealthColor(fraction);
+            } else if ((color >>> 24) == 0) {
+                color |= 0xFF000000;
+            }
+            String name = hudTeamName(row);
+            TEAM_VIEW_SCRATCH.setLength(0);
+            TEAM_VIEW_SCRATCH.append(name);
+            if (showDistance && distance >= 0.0f) {
+                TEAM_VIEW_SCRATCH.append(' ').append(Math.round(distance)).append('m');
+            }
+            if (showDimension && mismatch) {
+                TEAM_VIEW_SCRATCH.append(" [").append(hudTeamDimensionTag(dimension))
+                        .append(']');
+            }
+            teamViewNames[teamViewCount] = name;
+            teamViewLabels[teamViewCount] = TEAM_VIEW_SCRATCH.toString();
+            teamViewColors[teamViewCount] = color;
+            teamViewDistances[teamViewCount] = distance;
+            teamViewHealth[teamViewCount] = fraction;
+            teamViewBearings[teamViewCount] = bearing;
+            teamViewHasBearing[teamViewCount] = hasBearing;
+            teamViewCount++;
+        }
+        hudTeamSort();
+    }
+
+    /** Display name: marker name, then uuid, then a literal; stripped and capped. */
+    private static String hudTeamName(String[] row) {
+        String name = hudStripFormatting(row[1]).trim();
+        if (name.isEmpty()) {
+            name = hudStripFormatting(row[0]).trim();
+        }
+        if (name.isEmpty()) {
+            name = "teammate";
+        }
+        return name.length() > 24 ? name.substring(0, 21) + "..." : name;
+    }
+
+    /** Same names as OjbsWorld's in-world tag, so HUD and world read alike. */
+    private static String hudTeamDimensionTag(int dimension) {
+        if (dimension == -1) {
+            return "NETHER";
+        }
+        if (dimension == 0) {
+            return "OVERWORLD";
+        }
+        if (dimension == 1) {
+            return "END";
+        }
+        return "DIM " + dimension;
+    }
+
+    /** Green above 50%, yellow above 25%, red below (the health bar thresholds). */
+    private static int hudTeamHealthColor(float fraction) {
+        if (fraction > 0.5f) {
+            return 0xFF55FF55;
+        }
+        if (fraction > 0.25f) {
+            return 0xFFFFFF55;
+        }
+        return 0xFFFF5555;
+    }
+
+    /** Compass bearing of a direction in degrees, 0 = +Z, Minecraft convention. */
+    private static float hudTeamAbsoluteBearing(double dx, double dz) {
+        return hudTeamNormalize360((float) Math.toDegrees(Math.atan2(-dx, dz)));
+    }
+
+    /** Wraps to (-180, 180]; non-finite input wraps to 0 (matches ojbs-core). */
+    private static float hudTeamWrapDegrees(float degrees) {
+        if (Float.isNaN(degrees) || Float.isInfinite(degrees)) {
+            return 0.0f;
+        }
+        float wrapped = degrees % 360.0f;
+        if (wrapped > 180.0f) {
+            wrapped -= 360.0f;
+        } else if (wrapped <= -180.0f) {
+            wrapped += 360.0f;
+        }
+        return wrapped;
+    }
+
+    /** Wraps to [0, 360); non-finite input wraps to 0. */
+    private static float hudTeamNormalize360(float degrees) {
+        if (Float.isNaN(degrees) || Float.isInfinite(degrees)) {
+            return 0.0f;
+        }
+        float wrapped = degrees % 360.0f;
+        return wrapped < 0.0f ? wrapped + 360.0f : wrapped;
+    }
+
+    private static int hudTeamSortMode() {
+        String value = hudOptString(39, OPT_TEAM_SORT, "distance").trim();
+        if ("name".equalsIgnoreCase(value)) {
+            return TEAM_VIEW_SORT_NAME;
+        }
+        if ("health".equalsIgnoreCase(value)) {
+            return TEAM_VIEW_SORT_HEALTH;
+        }
+        return TEAM_VIEW_SORT_DISTANCE;
+    }
+
+    /** Insertion sort over the index order; bounded by TEAM_VIEW_MAX, no allocation. */
+    private static void hudTeamSort() {
+        int sort = hudTeamSortMode();
+        for (int i = 0; i < teamViewCount; i++) {
+            teamViewOrder[i] = i;
+        }
+        for (int i = 1; i < teamViewCount; i++) {
+            int key = teamViewOrder[i];
+            int j = i - 1;
+            while (j >= 0 && hudTeamCompare(teamViewOrder[j], key, sort) > 0) {
+                teamViewOrder[j + 1] = teamViewOrder[j];
+                j--;
+            }
+            teamViewOrder[j + 1] = key;
+        }
+    }
+
+    /** Distance ties break by name; a row without a distance sorts after one with. */
+    private static int hudTeamCompare(int a, int b, int sort) {
+        if (sort == TEAM_VIEW_SORT_NAME) {
+            int byName = teamViewNames[a].compareToIgnoreCase(teamViewNames[b]);
+            if (byName != 0) {
+                return byName;
+            }
+        } else if (sort == TEAM_VIEW_SORT_HEALTH) {
+            float healthA = teamViewHealth[a] < 0.0f ? 2.0f : teamViewHealth[a];
+            float healthB = teamViewHealth[b] < 0.0f ? 2.0f : teamViewHealth[b];
+            int byHealth = Float.compare(healthA, healthB);
+            if (byHealth != 0) {
+                return byHealth;
+            }
+        }
+        boolean hasDistanceA = teamViewDistances[a] >= 0.0f;
+        boolean hasDistanceB = teamViewDistances[b] >= 0.0f;
+        if (hasDistanceA != hasDistanceB) {
+            return hasDistanceA ? -1 : 1;
+        }
+        if (hasDistanceA) {
+            int byDistance = Float.compare(teamViewDistances[a], teamViewDistances[b]);
+            if (byDistance != 0) {
+                return byDistance;
+            }
+        }
+        return teamViewNames[a].compareToIgnoreCase(teamViewNames[b]);
+    }
+
+    private static int hudTeamMaxEntries() {
+        int max = hudOptInt(39, OPT_MAX_ENTRIES, 12);
+        return max < 1 ? 1 : (max > TEAM_VIEW_MAX ? TEAM_VIEW_MAX : max);
+    }
+
+    private static boolean hudTeamRowHasBar(int row) {
+        return teamViewShowHealth && teamViewHealth[row] >= 0.0f;
+    }
+
+    private static int hudTeamRowHeight(avn fr, int row) {
+        int fontHeight = fr == null ? 9 : fr.a;
+        return fontHeight + (hudTeamRowHasBar(row) ? 3 : 1);
+    }
+
+    /** Content size for the sorted list: widest label, one row plus optional bar per entry. */
+    private static void hudMeasureTeamView(avn fr) {
+        int rows = Math.min(teamViewCount, hudTeamMaxEntries());
+        if (rows <= 0) {
+            hudElementContentWidth = 0;
+            hudElementContentHeight = 0;
+            hudElementVisible = false;
+            return;
+        }
+        int width = 0;
+        int height = 0;
+        for (int r = 0; r < rows; r++) {
+            int i = teamViewOrder[r];
+            int labelWidth = hudWidth(fr, teamViewLabels[i]);
+            if (labelWidth > width) {
+                width = labelWidth;
+            }
+            height += hudTeamRowHeight(fr, i);
+        }
+        hudElementContentWidth = Math.max(width, 60);
+        hudElementContentHeight = height;
+    }
+
+    /** One row per teammate: coloured name (distance, dimension), health bar under it. */
+    private static void hudDrawTeamView(avn fr, ave mc, float x, float y, int w, int h) {
+        if (fr == null) {
+            return;
+        }
+        int fontHeight = fr.a;
+        int inset = hudElementBackground[39] ? 4 : 0;
+        int rows = Math.min(teamViewCount, hudTeamMaxEntries());
+        float rowY = y + inset;
+        boolean shadow = hudElementShadow[39];
+        for (int r = 0; r < rows; r++) {
+            int i = teamViewOrder[r];
+            String label = teamViewLabels[i];
+            if (label != null) {
+                float textX = x + inset;
+                int labelW = hudWidth(fr, label);
+                if (hudElementAlign[39] == HUD_ALIGN_CENTER) {
+                    textX = x + (w - labelW) / 2.0f;
+                } else if (hudElementAlign[39] == HUD_ALIGN_RIGHT) {
+                    textX = x + w - inset - labelW;
+                }
+                hudDrawText(fr, label, textX, rowY, teamViewColors[i], shadow, false, 40,
+                        HUD_CHROMA_WAVE, w, h);
+            }
+            if (hudTeamRowHasBar(i)) {
+                float fraction = teamViewHealth[i];
+                if (fraction < 0.0f) {
+                    fraction = 0.0f;
+                } else if (fraction > 1.0f) {
+                    fraction = 1.0f;
+                }
+                float barW = w - inset * 2.0f;
+                if (barW > 0.0f) {
+                    hudRoundedRect(x + inset, rowY + fontHeight, barW, 2.0f, 0.0f, 0xA0000000);
+                    if (fraction > 0.0f) {
+                        hudRoundedRect(x + inset, rowY + fontHeight, barW * fraction, 2.0f,
+                                0.0f, hudTeamHealthColor(fraction));
+                    }
+                }
+            }
+            rowY += hudTeamRowHeight(fr, i);
+        }
+    }
+
+    /** True when the edge pass has something to draw (also forces a full HUD repaint). */
+    private static boolean hudTeamEdgesVisible() {
+        return hudElementEnabled[39] && hudOptBool(39, OPT_TEAM_SHOW_EDGES, true)
+                && hudTeamMarkerCount() > 0;
+    }
+
+    /**
+     * Screen-border arrows for teammates outside the forward view. Without the camera FOV
+     * the honest test is the forward half-plane: |relative bearing| >= 90 degrees (the
+     * same approximation ojbs-core teamview uses). Draws in display pixels after the
+     * element pass, so it is independent of the element's anchor and scale.
+     */
+    private static void hudDrawTeamEdges(avn fr, ave mc, int sw, int sh) {
+        if (mc == null || sw <= 0 || sh <= 0 || teamViewCount == 0
+                || !hudElementEnabled[39] || !hudOptBool(39, OPT_TEAM_SHOW_EDGES, true)) {
+            return;
+        }
+        for (int side = 0; side < TEAM_VIEW_SIDES; side++) {
+            teamViewSideCount[side] = 0;
+        }
+        float centerX = sw / 2.0f;
+        float centerY = sh / 2.0f;
+        float halfW = Math.max(1.0f, centerX - TEAM_VIEW_EDGE_MARGIN);
+        float halfH = Math.max(1.0f, centerY - TEAM_VIEW_EDGE_MARGIN);
+        for (int r = 0; r < teamViewCount; r++) {
+            int i = teamViewOrder[r];
+            if (!teamViewHasBearing[i] || Math.abs(teamViewBearings[i]) < 90.0f) {
+                continue;
+            }
+            float angle = hudTeamNormalize360(teamViewBearings[i]);
+            float ux = (float) Math.sin(Math.toRadians(angle));
+            float uy = -(float) Math.cos(Math.toRadians(angle));
+            int side = (angle >= 45.0f && angle < 135.0f) ? 1
+                    : (angle >= 135.0f && angle < 225.0f) ? 2
+                    : (angle >= 225.0f && angle < 315.0f) ? 3 : 0;
+            int slot = teamViewSideCount[side]++;
+            // Stack several arrows on one side instead of drawing them exactly on top.
+            float along = ((slot % 5) - 2) * 12.0f;
+            float reachX = Math.abs(ux) < 1.0E-4f ? Float.MAX_VALUE : halfW / Math.abs(ux);
+            float reachY = Math.abs(uy) < 1.0E-4f ? Float.MAX_VALUE : halfH / Math.abs(uy);
+            float reach = Math.min(reachX, reachY);
+            float px = centerX + ux * reach;
+            float py = centerY + uy * reach;
+            if (side == 0 || side == 2) {
+                px += along;
+            } else {
+                py += along;
+            }
+            px = px < TEAM_VIEW_EDGE_MARGIN ? TEAM_VIEW_EDGE_MARGIN
+                    : (px > sw - TEAM_VIEW_EDGE_MARGIN ? sw - TEAM_VIEW_EDGE_MARGIN : px);
+            py = py < TEAM_VIEW_EDGE_MARGIN ? TEAM_VIEW_EDGE_MARGIN
+                    : (py > sh - TEAM_VIEW_EDGE_MARGIN ? sh - TEAM_VIEW_EDGE_MARGIN : py);
+            int rgb = teamViewColors[i] & 0xFFFFFF;
+            hudDrawTeamArrow(px, py, ux, uy, 0xFF000000 | (rgb == 0 ? 0xFFFFFF : rgb));
+        }
+        setColor(0xFFFFFFFF);
+    }
+
+    /** Small filled triangle pointing along (ux, uy), with a dark backing for contrast. */
+    private static void hudDrawTeamArrow(float x, float y, float ux, float uy, int color) {
+        float perpX = -uy;
+        float perpY = ux;
+        float tipX = x + ux * TEAM_VIEW_ARROW;
+        float tipY = y + uy * TEAM_VIEW_ARROW;
+        float baseX = x - ux * TEAM_VIEW_ARROW * 0.5f;
+        float baseY = y - uy * TEAM_VIEW_ARROW * 0.5f;
+        hudTriangle(tipX + ux, tipY + uy, baseX + perpX * 5.0f, baseY + perpY * 5.0f,
+                baseX - perpX * 5.0f, baseY - perpY * 5.0f, 0xC0000000);
+        hudTriangle(tipX, tipY, baseX + perpX * 4.0f, baseY + perpY * 4.0f,
+                baseX - perpX * 4.0f, baseY - perpY * 4.0f, color);
+    }
+
+    /** One flat triangle; glEnd always runs so a throw cannot leave glBegin open. */
+    private static void hudTriangle(float x1, float y1, float x2, float y2, float x3, float y3,
+            int argb) {
+        hudFlushSolid();
+        setColor(argb);
+        GL11.glBegin(GL11.GL_TRIANGLES);
+        try {
+            GL11.glVertex2f(x1, y1);
+            GL11.glVertex2f(x2, y2);
+            GL11.glVertex2f(x3, y3);
+        } finally {
+            GL11.glEnd();
         }
     }
 
@@ -11009,6 +11450,8 @@ public final class OjbsHelper {
             case 62: // potion timers
             case 64: // chat fade
                 return true;
+            case 39: // team view: only while teammates are actually pushed
+                return hudTeamMarkerCount() > 0;
             default:
                 return false;
         }
@@ -11075,7 +11518,8 @@ public final class OjbsHelper {
         String tailCosmetics = hudCosmetics;
         boolean tailVisible = (tailCosmetics != null && !tailCosmetics.isEmpty())
                 || apolloDebugLineOrNull() != null;
-        if (hudChromaVisible() || hudFadingPanelsVisible() || tailVisible) {
+        if (hudChromaVisible() || hudFadingPanelsVisible() || tailVisible
+                || hudTeamEdgesVisible()) {
             hudFullRedraw = true;
         }
         if (mc != null) {
@@ -11109,6 +11553,9 @@ public final class OjbsHelper {
             GL11.glDisable(GL11.GL_SCISSOR_TEST);
             hudPartialRedrawActive = false;
         }
+        // Team-view edge arrows sit on the screen border, outside the element rect: drawn
+        // here in display pixels, with a full repaint forced above while they are visible.
+        hudDrawTeamEdges(fr, mc, sw, sh);
         int nextY = 34;
 
         // Second compact panel under the watermark: Route A cosmetics summary (single line;
