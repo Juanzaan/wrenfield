@@ -669,8 +669,13 @@ public final class Hooks {
         }
     }
 
-    /** {@code bjl#a(Lpr;FZ)Z} return-mode (setBrightness): value unchanged. */
-    public static boolean onSetBrightness(bjl renderer, pr entity, float brightness, boolean value) {
+    /**
+     * {@code bjl#a(Lpr;FZ)Z} return-mode (setBrightness): the target's {@code combineTextures}
+     * flag comes first, the original return value is the trailing argument, and it is handed
+     * back unchanged.
+     */
+    public static boolean onSetBrightness(bjl renderer, pr entity, float brightness,
+            boolean combineTextures, boolean value) {
         return value;
     }
 
