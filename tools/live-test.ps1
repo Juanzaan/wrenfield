@@ -121,6 +121,9 @@ $script:GameJavaStartTime = [datetime]::MinValue
 $script:GameJavaPath = ''
 $script:LauncherStartTime = [datetime]::MinValue
 $script:LauncherPath = ''
+$script:LastCaptureHwnd = [IntPtr]::Zero
+$script:LastCaptureMode = ''
+$script:GameExitReason = ''
 $script:OutLog = Join-Path $OutDir 'game-out.log'
 $script:ErrLog = Join-Path $OutDir 'game-err.log'
 
@@ -143,6 +146,10 @@ public static class OjbsNative {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int count);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hWnd, StringBuilder text, int count);
     [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr hWnd, out OjbsRect rect);
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out OjbsRect rect);
+    [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hWnd, IntPtr hdc, uint flags);
     [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr hWnd, ref OjbsPoint point);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
     [DllImport("user32.dll")] public static extern IntPtr SetFocus(IntPtr hWnd);
@@ -174,6 +181,43 @@ public static class OjbsNative {
             return false;
         }, IntPtr.Zero);
         return found;
+    }
+
+    // Every titled top-level window as "hwnd|pid|visible|iconic|class|title", for
+    // the failure dump when a capture cannot resolve the game window.
+    public static string[] ListWindows(int max) {
+        System.Collections.Generic.List<string> rows = new System.Collections.Generic.List<string>();
+        EnumWindows(delegate(IntPtr hWnd, IntPtr lParam) {
+            StringBuilder title = new StringBuilder(256);
+            GetWindowText(hWnd, title, title.Capacity);
+            if (title.Length == 0) return true;
+            StringBuilder cls = new StringBuilder(256);
+            GetClassName(hWnd, cls, cls.Capacity);
+            uint pid;
+            GetWindowThreadProcessId(hWnd, out pid);
+            rows.Add(string.Format("0x{0:X}|pid {1}|visible {2}|iconic {3}|{4}|\"{5}\"",
+                hWnd.ToInt64(), pid, IsWindowVisible(hWnd), IsIconic(hWnd), cls, title));
+            return rows.Count < max;
+        }, IntPtr.Zero);
+        return rows.ToArray();
+    }
+
+    // Every top-level window of one process, titled or not, for the failure dump.
+    public static string[] ListProcessWindows(int processId, int max) {
+        System.Collections.Generic.List<string> rows = new System.Collections.Generic.List<string>();
+        EnumWindows(delegate(IntPtr hWnd, IntPtr lParam) {
+            uint pid;
+            GetWindowThreadProcessId(hWnd, out pid);
+            if ((int)pid != processId) return true;
+            StringBuilder title = new StringBuilder(256);
+            GetWindowText(hWnd, title, title.Capacity);
+            StringBuilder cls = new StringBuilder(256);
+            GetClassName(hWnd, cls, cls.Capacity);
+            rows.Add(string.Format("0x{0:X}|visible {1}|iconic {2}|{3}|\"{4}\"",
+                hWnd.ToInt64(), IsWindowVisible(hWnd), IsIconic(hWnd), cls, title));
+            return rows.Count < max;
+        }, IntPtr.Zero);
+        return rows.ToArray();
     }
 
     public static bool ForceForeground(IntPtr hWnd) {
@@ -356,6 +400,32 @@ function Find-MarkerLine {
     return ''
 }
 
+# The first real cause line of a client crash in this run's own log, if any.
+function Get-CrashLine {
+    $text = Get-OwnLogText
+    $line = Find-MarkerLine $text '^\s*java\.(lang|util)\.[A-Za-z0-9_$]+(Error|Exception):'
+    if ($line) { return $line }
+    $line = Find-MarkerLine $text 'Description: '
+    if ($line) { return $line }
+    $line = Find-MarkerLine $text '^\s*exit\s+exit code:'
+    return $line
+}
+
+function Test-GameProcessAlive {
+    if ($script:GameJavaProcess) {
+        try {
+            $script:GameJavaProcess.Refresh()
+            if (-not $script:GameJavaProcess.HasExited) { return $true }
+            return $false
+        } catch { }
+    }
+    if ($script:GamePid -gt 0) {
+        $proc = Get-Process -Id $script:GamePid -ErrorAction SilentlyContinue
+        if ($proc) { return (-not $proc.HasExited) }
+    }
+    return $false
+}
+
 function Write-LogTail {
     param([string]$Label, [string]$Path, [int]$Lines = 25)
     if (-not (Test-Path -LiteralPath $Path)) { return }
@@ -434,8 +504,16 @@ function New-LaunchArgs {
     return ($parts -join ' ')
 }
 
+function As-Hwnd {
+    param($Value)
+    if ($null -eq $Value) { return [IntPtr]::Zero }
+    if ($Value -is [IntPtr]) { return $Value }
+    return [IntPtr]$Value
+}
+
 function Get-ClientScreenRect {
-    param([IntPtr]$Hwnd)
+    param($Hwnd)
+    $Hwnd = As-Hwnd $Hwnd
     $rect = New-Object OjbsRect
     if (-not [OjbsNative]::GetClientRect($Hwnd, [ref]$rect)) { throw 'GetClientRect failed' }
     $point = New-Object OjbsPoint
@@ -450,24 +528,214 @@ function Get-ClientScreenRect {
     }
 }
 
-function New-WindowBitmap {
+# Everything the summary needs to explain a capture: the handle, whether the
+# window still exists, whether it can be seen at all, and both rects.
+function Get-WindowDiagnostics {
     param([IntPtr]$Hwnd)
-    $rect = Get-ClientScreenRect $Hwnd
-    if ($rect.Width -le 0 -or $rect.Height -le 0) { throw 'game window client rect is empty' }
-    $bitmap = New-Object System.Drawing.Bitmap $rect.Width, $rect.Height
+    $Hwnd = As-Hwnd $Hwnd
+    $exists = [OjbsNative]::IsWindow($Hwnd)
+    $visible = $false
+    $iconic = $false
+    $windowRect = 'n/a'
+    $clientRect = 'n/a'
+    if ($exists) {
+        $visible = [OjbsNative]::IsWindowVisible($Hwnd)
+        $iconic = [OjbsNative]::IsIconic($Hwnd)
+        $wr = New-Object OjbsRect
+        if ([OjbsNative]::GetWindowRect($Hwnd, [ref]$wr)) {
+            $windowRect = "{0},{1} {2}x{3}" -f $wr.Left, $wr.Top, ($wr.Right - $wr.Left), ($wr.Bottom - $wr.Top)
+        } else {
+            $windowRect = 'GetWindowRect failed'
+        }
+        $cr = New-Object OjbsRect
+        if ([OjbsNative]::GetClientRect($Hwnd, [ref]$cr)) {
+            $clientRect = "{0}x{1}" -f ($cr.Right - $cr.Left), ($cr.Bottom - $cr.Top)
+        } else {
+            $clientRect = 'GetClientRect failed'
+        }
+    }
+    return [pscustomobject]@{
+        Hwnd       = $Hwnd
+        IsWindow   = $exists
+        Visible    = $visible
+        Iconic     = $iconic
+        WindowRect = $windowRect
+        ClientRect = $clientRect
+    }
+}
+
+function Format-WindowDiagnostics {
+    param($Diag)
+    return ("hwnd 0x{0:X} IsWindow {1} visible {2} iconic {3} rect {4} client {5}" -f `
+        $Diag.Hwnd.ToInt64(), $Diag.IsWindow, $Diag.Visible, $Diag.Iconic, $Diag.WindowRect, $Diag.ClientRect)
+}
+
+# The handle found at world load is not identity: the game recreates its window
+# on a display-mode change and can hide or minimise it, so it is re-resolved
+# right before every capture. Order: the old handle while it is still a window,
+# a fresh enum by process id + title/class, a title/class enum without the pid
+# filter, then the process MainWindowHandle.
+function Resolve-GameHwnd {
+    param([IntPtr]$Hwnd = [IntPtr]::Zero, [int]$TimeoutSec = 10)
+    $Hwnd = As-Hwnd $Hwnd
+    $deadline = (Get-Date).AddSeconds($TimeoutSec)
+    $candidate = [IntPtr]::Zero
+    $lastReason = ''
+    while ((Get-Date) -lt $deadline) {
+        if ($Hwnd -ne [IntPtr]::Zero -and [OjbsNative]::IsWindow($Hwnd)) {
+            $candidate = $Hwnd
+            $lastReason = 'stored hwnd still valid'
+            break
+        }
+        $lastReason = 'stored hwnd is not a window'
+        $found = As-Hwnd ([OjbsNative]::FindGameWindow($WindowTitlePart, $WindowClassPart, $script:GamePid))
+        if ($found -ne [IntPtr]::Zero) {
+            $candidate = $found
+            $lastReason = 'enum match by title/class/pid'
+            break
+        }
+        $found = As-Hwnd ([OjbsNative]::FindGameWindow($WindowTitlePart, $WindowClassPart, 0))
+        if ($found -ne [IntPtr]::Zero) {
+            $candidate = $found
+            $lastReason = 'enum match by title/class (pid filter dropped)'
+            break
+        }
+        $lastReason = 'no window matches title/class'
+        $main = [IntPtr]::Zero
+        if ($script:GameJavaProcess) {
+            try {
+                $script:GameJavaProcess.Refresh()
+                $main = As-Hwnd $script:GameJavaProcess.MainWindowHandle
+            } catch {
+                $main = [IntPtr]::Zero
+            }
+        }
+        if ($main -eq [IntPtr]::Zero -and $script:GamePid -gt 0) {
+            $proc = Get-Process -Id $script:GamePid -ErrorAction SilentlyContinue
+            if ($proc) {
+                try { $main = As-Hwnd $proc.MainWindowHandle } catch { $main = [IntPtr]::Zero }
+            }
+        }
+        if ($main -ne [IntPtr]::Zero -and [OjbsNative]::IsWindow($main)) {
+            $candidate = $main
+            $lastReason = 'process MainWindowHandle'
+            break
+        }
+        $lastReason = "$lastReason and no MainWindowHandle"
+        if ($script:GameProcess -and $script:GameProcess.HasExited) { break }
+        Start-Sleep -Milliseconds 300
+    }
+    if ($candidate -eq [IntPtr]::Zero) {
+        Write-Host "window      unresolved after ${TimeoutSec}s ($lastReason)"
+        $proc = if ($script:GamePid -gt 0) { Get-Process -Id $script:GamePid -ErrorAction SilentlyContinue } else { $null }
+        $alive = if ($proc) { -not $proc.HasExited } else { $false }
+        $mainHandle = if ($proc) { (As-Hwnd $proc.MainWindowHandle).ToInt64() } else { 0 }
+        Write-Host ("window      game pid {0} alive {1} MainWindowHandle 0x{2:X}" -f $script:GamePid, $alive, $mainHandle)
+        if ($script:GamePid -gt 0) {
+            $rows = @([OjbsNative]::ListProcessWindows($script:GamePid, 20))
+            Write-Host ("window      top-level windows of pid {0}: {1}" -f $script:GamePid, $(if ($rows.Count) { '' } else { 'none' }))
+            foreach ($row in $rows) { Write-Host "              $row" }
+        }
+        $titleMatches = @([OjbsNative]::ListWindows(200) | Where-Object { $_ -match 'Minecraft|LWJGL' })
+        Write-Host ("window      titled windows matching Minecraft/LWJGL: {0}" -f $(if ($titleMatches.Count) { '' } else { 'none' }))
+        foreach ($row in $titleMatches) { Write-Host "              $row" }
+        return [IntPtr]::Zero
+    }
+    if ($candidate -ne $Hwnd) {
+        Write-Host ("window      re-resolved hwnd 0x{0:X} (was 0x{1:X}; {2})" -f $candidate.ToInt64(), $Hwnd.ToInt64(), $lastReason)
+    }
+    # A hidden or minimised window has no drawable client area; bring it back.
+    if ([OjbsNative]::IsIconic($candidate)) {
+        [void][OjbsNative]::ShowWindow($candidate, 9)   # SW_RESTORE
+        Start-Sleep -Milliseconds 300
+    }
+    if (-not [OjbsNative]::IsWindowVisible($candidate)) {
+        [void][OjbsNative]::ShowWindow($candidate, 5)   # SW_SHOW
+        Start-Sleep -Milliseconds 300
+    }
+    return $candidate
+}
+
+function New-PrintWindowBitmap {
+    param($Hwnd)
+    $Hwnd = As-Hwnd $Hwnd
+    $wr = New-Object OjbsRect
+    if (-not [OjbsNative]::GetWindowRect($Hwnd, [ref]$wr)) { throw 'GetWindowRect failed for PrintWindow fallback' }
+    $width = $wr.Right - $wr.Left
+    $height = $wr.Bottom - $wr.Top
+    if ($width -le 0 -or $height -le 0) { throw 'game window rect is empty for PrintWindow fallback' }
+    $bitmap = New-Object System.Drawing.Bitmap $width, $height
     try {
         $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
         try {
-            $size = New-Object System.Drawing.Size $rect.Width, $rect.Height
-            $graphics.CopyFromScreen($rect.X, $rect.Y, 0, 0, $size)
+            $hdc = $graphics.GetHdc()
+            try {
+                # flags 2 = PW_RENDERFULLCONTENT: renders DWM-composited windows,
+                # including ones that CopyFromScreen cannot see.
+                $ok = [OjbsNative]::PrintWindow($Hwnd, $hdc, 2)
+            } finally {
+                $graphics.ReleaseHdc($hdc)
+            }
         } finally {
             $graphics.Dispose()
         }
+        if (-not $ok) { throw 'PrintWindow returned false' }
     } catch {
         $bitmap.Dispose()
         throw
     }
+    $script:LastCaptureMode = 'PrintWindow'
+    # PrintWindow renders the whole window (border and title bar included); the
+    # palette and menu checks assume the client area, so crop it back out when the
+    # offsets line up.
+    try {
+        $client = Get-ClientScreenRect $Hwnd
+        $offsetX = $client.X - $wr.Left
+        $offsetY = $client.Y - $wr.Top
+        if ($offsetX -ge 0 -and $offsetY -ge 0 -and
+            $offsetX + $client.Width -le $bitmap.Width -and
+            $offsetY + $client.Height -le $bitmap.Height -and
+            $client.Width -gt 0 -and $client.Height -gt 0) {
+            $cropRect = New-Object System.Drawing.Rectangle $offsetX, $offsetY, $client.Width, $client.Height
+            $cropped = $bitmap.Clone($cropRect, $bitmap.PixelFormat)
+            $bitmap.Dispose()
+            return $cropped
+        }
+        Write-Host ("capture     PrintWindow kept the full window bitmap; client offset {0},{1} size {2}x{3} does not fit {4}x{5}" -f $offsetX, $offsetY, $client.Width, $client.Height, $bitmap.Width, $bitmap.Height)
+    } catch {
+        Write-Host "capture     PrintWindow kept the full window bitmap; client rect unavailable ($_)"
+    }
     return $bitmap
+}
+
+function New-WindowBitmap {
+    param($Hwnd)
+    $Hwnd = As-Hwnd $Hwnd
+    $resolved = Resolve-GameHwnd -Hwnd $Hwnd -TimeoutSec 15
+    if ($resolved -eq [IntPtr]::Zero) { throw 'game window not resolvable (not a window, no enum match, no MainWindowHandle)' }
+    $script:LastCaptureHwnd = $resolved
+    $script:LastCaptureMode = 'CopyFromScreen'
+    try {
+        $rect = Get-ClientScreenRect $resolved
+        if ($rect.Width -le 0 -or $rect.Height -le 0) { throw 'game window client rect is empty' }
+        $bitmap = New-Object System.Drawing.Bitmap $rect.Width, $rect.Height
+        try {
+            $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+            try {
+                $size = New-Object System.Drawing.Size $rect.Width, $rect.Height
+                $graphics.CopyFromScreen($rect.X, $rect.Y, 0, 0, $size)
+            } finally {
+                $graphics.Dispose()
+            }
+        } catch {
+            $bitmap.Dispose()
+            throw
+        }
+        return $bitmap
+    } catch {
+        Write-Host "capture     CopyFromScreen path failed ($_); capturing with PrintWindow(hwnd, hdc, 2) at the window rect"
+        return New-PrintWindowBitmap $resolved
+    }
 }
 
 function Get-BitmapPixels {
@@ -503,7 +771,10 @@ function Wait-ForWindow {
     while ((Get-Date) -lt $deadline) {
         if ($script:GameProcess -and $script:GameProcess.HasExited) { return [IntPtr]::Zero }
         $hwnd = [OjbsNative]::FindGameWindow($WindowTitlePart, $WindowClassPart, $script:GamePid)
-        if ($hwnd -ne [IntPtr]::Zero) { return $hwnd }
+        if ($hwnd -ne [IntPtr]::Zero) {
+            Write-Host ("window      found hwnd 0x{0:X} for java pid {1}" -f $hwnd.ToInt64(), $script:GamePid)
+            return $hwnd
+        }
         Start-Sleep -Milliseconds 500
     }
     return [IntPtr]::Zero
@@ -811,20 +1082,42 @@ try {
     Add-Check -Name 'game window found' -Pass $windowOk -Detail $(if ($windowOk) { "title '$WindowTitlePart' class '$WindowClassPart'" } else { 'not seen before timeout' })
 
     if ($hwnd -ne [IntPtr]::Zero) {
+        # The handle from world load may be stale by now (window recreated on a
+        # display-mode change, hidden or minimised); re-resolve before touching it.
+        $hwnd = Resolve-GameHwnd -Hwnd $hwnd -TimeoutSec 15
         $focused = $false
-        for ($i = 0; $i -lt 6 -and -not $focused; $i++) {
-            [void][OjbsNative]::ForceForeground($hwnd)
-            Start-Sleep -Milliseconds 400
-            $focused = ([OjbsNative]::GetForegroundWindow() -eq $hwnd)
+        if ($hwnd -ne [IntPtr]::Zero) {
+            for ($i = 0; $i -lt 6 -and -not $focused; $i++) {
+                [void][OjbsNative]::ForceForeground($hwnd)
+                Start-Sleep -Milliseconds 400
+                $focused = ([OjbsNative]::GetForegroundWindow() -eq $hwnd)
+            }
         }
         $focusText = if ($focused) { 'game window is foreground' } else { 'could not confirm foreground; sending keys anyway' }
         Write-Host "focus       $focusText"
+    }
+
+    # A dead game explains every capture failure that follows; say it out loud.
+    $script:GameExitReason = ''
+    if (-not (Test-GameProcessAlive)) {
+        $script:GameExitReason = Get-CrashLine
+        $codeText = ''
+        try {
+            if ($script:GameJavaProcess -and $script:GameJavaProcess.HasExited -and $null -ne $script:GameJavaProcess.ExitCode) {
+                $codeText = " (exit code $($script:GameJavaProcess.ExitCode))"
+            }
+        } catch {
+            $codeText = ''
+        }
+        Write-Host "game        java exited${codeText}: $(if ($script:GameExitReason) { $script:GameExitReason } else { 'no crash line in the log' })"
     }
 
     $captured = $false
     $menuOpen = $false
     $menuPixels = $null
     if (-not $Headless -and $hwnd -ne [IntPtr]::Zero) {
+        $diag = Get-WindowDiagnostics $hwnd
+        Write-Host "window      $(Format-WindowDiagnostics $diag)"
         $menuPath = Join-Path $OutDir 'menu.png'
         $hudPath = Join-Path $OutDir 'hud.png'
         $baselinePath = Join-Path $OutDir 'baseline.png'
@@ -835,6 +1128,7 @@ try {
             # world motion between two captures.
             $baselineBitmap = New-WindowBitmap $hwnd
             $baselineBitmap.Save($baselinePath, [System.Drawing.Imaging.ImageFormat]::Png)
+            Write-Host ("capture     baseline.png ({0}; mode {1} hwnd 0x{2:X})" -f (Get-ImageInfo $baselinePath), $script:LastCaptureMode, $script:LastCaptureHwnd.ToInt64())
             $baselinePixels = Get-BitmapPixels $baselineBitmap
             $baselineMean = [OjbsPixel]::MeanLuma($baselinePixels.Bytes, $baselinePixels.Stride, $baselinePixels.Width, $baselinePixels.Height, $MenuCenterMargin)
 
@@ -853,7 +1147,7 @@ try {
                 # The screen paints a 75%-black backdrop, so an open menu darkens the
                 # centre far beyond what camera/world motion can do.
                 $darkened = $menuMean -lt ($baselineMean * 0.75)
-                Write-Host ("capture     menu.png attempt {0} ({1}; centre diff {2:P1}, mean {3:N1} vs baseline {4:N1})" -f $attempt, (Get-ImageInfo $menuPath), $frac, $menuMean, $baselineMean)
+                Write-Host ("capture     menu.png attempt {0} ({1}; mode {2}; centre diff {3:P1}, mean {4:N1} vs baseline {5:N1})" -f $attempt, (Get-ImageInfo $menuPath), $script:LastCaptureMode, $frac, $menuMean, $baselineMean)
                 if ($frac -gt $MenuDiffMin -and $darkened) { $menuOpen = $true; break }
             }
         } catch {
@@ -882,7 +1176,7 @@ try {
                 $probePixels = Get-BitmapPixels $hudBitmap
                 $hudMean = [OjbsPixel]::MeanLuma($probePixels.Bytes, $probePixels.Stride, $probePixels.Width, $probePixels.Height, $MenuCenterMargin)
                 $stillDark = ($baselineMean -gt 0) -and ($hudMean -lt ($baselineMean * 0.75))
-                Write-Host ("capture     hud.png try {0} ({1}; mean {2:N1} vs baseline {3:N1})" -f $hudTry, (Get-ImageInfo $hudPath), $hudMean, $baselineMean)
+                Write-Host ("capture     hud.png try {0} ({1}; mode {2}; mean {3:N1} vs baseline {4:N1})" -f $hudTry, (Get-ImageInfo $hudPath), $script:LastCaptureMode, $hudMean, $baselineMean)
                 if (-not $stillDark -or $hudTry -eq 2) { break }
                 Write-Host 'capture     screen still open; pressing ESC again'
                 [OjbsNative]::PressKey([byte]$VkEscape, 160)
@@ -965,6 +1259,11 @@ if (-not $Headless) {
     Write-Host "baseline.png $(Get-ImageInfo (Join-Path $OutDir 'baseline.png'))"
     Write-Host "menu.png    $(Get-ImageInfo (Join-Path $OutDir 'menu.png'))"
     Write-Host "hud.png     $(Get-ImageInfo (Join-Path $OutDir 'hud.png'))"
+    if ($script:LastCaptureHwnd -ne [IntPtr]::Zero) {
+        $finalDiag = Get-WindowDiagnostics $script:LastCaptureHwnd
+        Write-Host "capture     mode $($script:LastCaptureMode); $(Format-WindowDiagnostics $finalDiag)"
+    }
+    if ($script:GameExitReason) { Write-Host "game        exited: $($script:GameExitReason)" }
 }
 Write-Host "artifacts   $OutDir"
 
@@ -978,6 +1277,11 @@ if (-not $Headless) {
     $summary.Add("baseline.png $(Get-ImageInfo (Join-Path $OutDir 'baseline.png'))")
     $summary.Add("menu.png    $(Get-ImageInfo (Join-Path $OutDir 'menu.png'))")
     $summary.Add("hud.png     $(Get-ImageInfo (Join-Path $OutDir 'hud.png'))")
+    if ($script:LastCaptureHwnd -ne [IntPtr]::Zero) {
+        $finalDiag = Get-WindowDiagnostics $script:LastCaptureHwnd
+        $summary.Add("capture     mode $($script:LastCaptureMode); $(Format-WindowDiagnostics $finalDiag)")
+    }
+    if ($script:GameExitReason) { $summary.Add("game        exited: $($script:GameExitReason)") }
 }
 [System.IO.File]::WriteAllText((Join-Path $OutDir 'summary.txt'), (($summary -join "`r`n") + "`r`n"))
 
