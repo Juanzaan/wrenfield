@@ -19,17 +19,22 @@
 //! - [`import`]: converts a raw length-prefixed packet log into a capture,
 //!   rebuilding handshake/status/login/play state from the traffic.
 //! - [`status`]: server list ping over `std::net`.
-//! - [`mock`]: a minimal 1.8.9 mock server (status, offline login, join, flat
-//!   chunk, keep-alives, scripted Apollo/chat traffic) for exercising clients
-//!   without a real server.
+//! - [`crypto`]: AES-128, AES-128/CFB8, SHA-1, the Minecraft joinServer hash
+//!   and RSA-1024 PKCS#1 v1.5 with the mock server's fixed test keypair.
+//! - [`mock`]: a minimal 1.8.9 mock server (status, encrypted login with
+//!   optional online verification and zlib compression, join, flat chunk,
+//!   keep-alives, scripted Apollo/chat traffic) for exercising clients without
+//!   a real server.
 //!
-//! Deferred on purpose: AES-128-CFB8 stream encryption (needs crypto crates the
-//! workspace does not carry yet), DNS SRV record lookup for server addresses,
-//! and the Mojang session join (owned by `ojbs-accounts`). Compression uses
-//! `flate2`, which is already in the workspace graph via `ojbs-decomp`, so this
-//! crate adds no new dependency.
+//! Deferred on purpose: DNS SRV record lookup for server addresses, and the
+//! Microsoft/Mojang account login flow (owned by `ojbs-accounts`). Compression
+//! uses `flate2`, which is already in the workspace graph via `ojbs-decomp`;
+//! `ureq` (for `--online` hasJoined) and `getrandom` are already in the
+//! workspace lock via `ojbs-accounts`/`ring`, so this crate adds no new
+//! downloaded dependency.
 
 pub mod capture;
+pub mod crypto;
 pub mod frame;
 pub mod import;
 pub mod inspect;
@@ -52,8 +57,14 @@ pub use import::{import_raw_log, raw_log_to_capture, ImportError, ImportReport};
 pub use inspect::{
     capture_json, decode_record, decode_records, DecodeSummary, DecodedBody, DecodedRecord,
 };
+pub use crypto::{
+    encrypt_handshake_response, minecraft_server_hash, parse_public_key_der,
+    random_shared_secret, rsa_encrypt_pkcs1, test_public_key_der, Aes128, Cfb8, Cfb8Reader,
+    Cfb8Writer, CryptoError, RsaPublicKey, Sha1,
+};
 pub use mock::{
     serve as serve_mock, spawn as spawn_mock, ApolloFixture, MockConfig, MockHandle, MockStats,
+    DEFAULT_COMPRESSION_THRESHOLD, DEFAULT_SESSION_SERVER, MOCK_PORT,
 };
 pub use packet::{
     Direction, NextState, Packet, PacketError, RawPacket, State, MAX_SERVER_ADDRESS_CHARS,

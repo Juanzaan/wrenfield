@@ -6,8 +6,11 @@ use std::io::{ErrorKind, Read, Write};
 use std::net::TcpStream;
 use std::time::{Duration, Instant};
 
+mod common;
+use common::LoginClient as Client;
+
 use ojbs_proto::frame::{read_frame, FrameCodec, MAX_PACKET_SIZE};
-use ojbs_proto::mock::{self, ApolloFixture, MockConfig, MockHandle};
+use ojbs_proto::mock::{self, ApolloFixture, MockConfig};
 use ojbs_proto::packet::{Direction, NextState, Packet, State};
 use ojbs_proto::play::{ChatPosition, ClientboundPacket, ServerboundPacket};
 use ojbs_proto::status::ping;
@@ -18,62 +21,8 @@ fn test_config() -> MockConfig {
         port: 0,
         script_delay: Duration::from_millis(5),
         keep_alive_interval: Duration::from_millis(15),
+        verbose: std::env::var_os("MOCK_VERBOSE").is_some(),
         ..MockConfig::default()
-    }
-}
-
-struct Client {
-    stream: TcpStream,
-    codec: FrameCodec,
-}
-
-impl Client {
-    /// Handshake into login, send Login Start, and expect Login Success.
-    fn login(server: &MockHandle, name: &str) -> Self {
-        let mut stream = TcpStream::connect(server.addr()).expect("connect");
-        stream
-            .set_read_timeout(Some(Duration::from_secs(5)))
-            .expect("read timeout");
-        let codec = FrameCodec::new();
-        write_packet(
-            &mut stream,
-            &codec,
-            &Packet::handshake("127.0.0.1", server.port(), NextState::Login),
-        );
-        write_packet(
-            &mut stream,
-            &codec,
-            &Packet::LoginStart { name: name.to_string() },
-        );
-        let mut client = Self { stream, codec };
-        match client.read_login() {
-            Packet::LoginSuccess { username, uuid } => {
-                assert_eq!(username, name);
-                assert_eq!(uuid.len(), 36);
-            }
-            other => panic!("expected login success, got {other:?}"),
-        }
-        client
-    }
-
-    fn read_login(&mut self) -> Packet {
-        let frame = read_frame(&mut self.stream, &self.codec).expect("read login");
-        Packet::decode(State::Login, Direction::Clientbound, frame.id, &frame.payload)
-            .expect("decode login")
-    }
-
-    fn read_play(&mut self) -> ClientboundPacket {
-        let frame = read_frame(&mut self.stream, &self.codec).expect("read play");
-        ClientboundPacket::decode(frame.id, &frame.payload).expect("decode play")
-    }
-
-    fn send_play(&mut self, packet: &ServerboundPacket) {
-        let payload = packet.encode().expect("encode serverbound");
-        let wire = self
-            .codec
-            .encode(packet.id(), &payload)
-            .expect("frame serverbound");
-        self.stream.write_all(&wire).expect("write serverbound");
     }
 }
 

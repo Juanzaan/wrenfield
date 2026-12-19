@@ -22,7 +22,7 @@ usage:
   ojbs-proto capture <capture> [--json]
   ojbs-proto replay <capture> [--to <file>]
   ojbs-proto import <raw-log> [--out <capture>]
-  ojbs-proto mock-server [--port <port>] [--motd <text>] [--apollo-fixture <name>]... [--chat <line>]... [--keep-alive]
+  ojbs-proto mock-server [--port <port>] [--motd <text>] [--apollo-fixture <name>]... [--chat <line>]... [--keep-alive] [--online] [--username <name>] [--uuid <uuid>] [--compression-threshold <n>]
   ojbs-proto --help
 
 status options:
@@ -54,6 +54,16 @@ mock-server options:
   --no-keep-alive     disable keep-alives
   --keep-alive-interval <secs>  seconds between keep-alives (default 2)
   --script-delay <ms> delay between scripted packets after join (default 100)
+  --online            verify the joinServer hash with Mojang's session server
+                      (default: offline, any valid encryption response accepted)
+  --username <name>   override the username in Login Success (also seeds the
+                      offline UUID when --uuid is absent)
+  --uuid <uuid>       override the UUID in Login Success (dashed or 32 hex)
+  --compression-threshold <n>  Set Compression threshold (default 256;
+                      negative keeps the packet but disables compression)
+  --no-compression    omit Set Compression entirely
+  --session-server <url>  session server base URL for --online (default
+                      https://sessionserver.mojang.com; http:// for tests)
   --quiet             no per-connection logging
 
 Capture format: magic b\"OJBSPCAP\", version u16 LE, then records of direction
@@ -386,6 +396,37 @@ fn run_mock_server(args: &[String]) -> Result<(), String> {
                 config.script_delay = Duration::from_millis(millis);
             }
             "--quiet" => config.verbose = false,
+            "--online" => config.online = true,
+            "--username" => {
+                index += 1;
+                let value = args.get(index).ok_or("--username needs a name")?;
+                if value.is_empty() || value.chars().count() > 16 {
+                    return Err(format!("invalid username {value:?} (1-16 chars)"));
+                }
+                config.username = Some(value.clone());
+            }
+            "--uuid" => {
+                index += 1;
+                let value = args.get(index).ok_or("--uuid needs a UUID")?;
+                config.uuid = Some(normalize_uuid(value)?);
+            }
+            "--compression-threshold" => {
+                index += 1;
+                let value = args.get(index).ok_or("--compression-threshold needs a number")?;
+                let threshold: i32 = value
+                    .parse()
+                    .map_err(|_| format!("invalid compression threshold {value:?}"))?;
+                config.compression_threshold = Some(threshold);
+            }
+            "--no-compression" => config.compression_threshold = None,
+            "--session-server" => {
+                index += 1;
+                let value = args.get(index).ok_or("--session-server needs a URL")?;
+                if !(value.starts_with("http://") || value.starts_with("https://")) {
+                    return Err(format!("invalid session server URL {value:?}"));
+                }
+                config.session_server = value.clone();
+            }
             flag if flag.starts_with('-') => return Err(format!("unknown flag {flag:?}")),
             value => return Err(format!("unexpected argument {value:?}")),
         }
@@ -393,6 +434,24 @@ fn run_mock_server(args: &[String]) -> Result<(), String> {
     }
 
     mock::serve(config).map_err(|err| format!("mock-server: {err}"))
+}
+
+/// Accept a dashed (36-char) or undashed (32-hex) UUID and return the dashed
+/// lowercase form 1.8.9 expects in `Login Success`.
+fn normalize_uuid(value: &str) -> Result<String, String> {
+    let compact: String = value.chars().filter(|c| *c != '-').collect();
+    if compact.len() != 32 || !compact.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(format!("invalid UUID {value:?}"));
+    }
+    let lower = compact.to_ascii_lowercase();
+    Ok(format!(
+        "{}-{}-{}-{}-{}",
+        &lower[0..8],
+        &lower[8..12],
+        &lower[12..16],
+        &lower[16..20],
+        &lower[20..32]
+    ))
 }
 
 /// Read a file, refusing anything over the capture byte cap before allocating.
@@ -499,6 +558,30 @@ mod tests {
         assert!(run(vec!["mock-server".into(), "--apollo-fixture".into(), "nope".into()]).is_err());
         assert!(run(vec!["mock-server".into(), "--keep-alive-interval".into(), "0".into()]).is_err());
         assert!(run(vec!["mock-server".into(), "--script-delay".into(), "x".into()]).is_err());
+        assert!(run(vec!["mock-server".into(), "--username".into()]).is_err());
+        assert!(run(vec!["mock-server".into(), "--username".into(), "".into()]).is_err());
+        assert!(run(vec!["mock-server".into(), "--username".into(), "seventeencharacters".into()]).is_err());
+        assert!(run(vec!["mock-server".into(), "--uuid".into()]).is_err());
+        assert!(run(vec!["mock-server".into(), "--uuid".into(), "not-a-uuid".into()]).is_err());
+        assert!(run(vec!["mock-server".into(), "--uuid".into(), "069a79f444e94726a5befca90e38aaf5".into(), "--bogus".into()]).is_err());
+        assert!(run(vec!["mock-server".into(), "--compression-threshold".into()]).is_err());
+        assert!(run(vec!["mock-server".into(), "--compression-threshold".into(), "x".into()]).is_err());
+        assert!(run(vec!["mock-server".into(), "--session-server".into()]).is_err());
+        assert!(run(vec!["mock-server".into(), "--session-server".into(), "ftp://x".into()]).is_err());
+    }
+
+    #[test]
+    fn normalizes_uuids() {
+        assert_eq!(
+            normalize_uuid("069a79f444e94726a5befca90e38aaf5").unwrap(),
+            "069a79f4-44e9-4726-a5be-fca90e38aaf5"
+        );
+        assert_eq!(
+            normalize_uuid("069A79F4-44E9-4726-A5BE-FCA90E38AAF5").unwrap(),
+            "069a79f4-44e9-4726-a5be-fca90e38aaf5"
+        );
+        assert!(normalize_uuid("069a79f4-44e9-4726-a5be-fca90e38aaf").is_err());
+        assert!(normalize_uuid("zzzzzzzz-44e9-4726-a5be-fca90e38aaf5").is_err());
     }
 
     #[test]

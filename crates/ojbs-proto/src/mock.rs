@@ -6,13 +6,17 @@
 //! 1. **Status** - the server list ping: handshake, status request, the JSON
 //!    response (version, players, MOTD, optional favicon), then the ping/pong
 //!    round trip. The connection closes after the pong.
-//! 2. **Login** - offline mode, without encryption. Vanilla servers answer
-//!    `Login Start` with `Encryption Request` even in offline mode; this mock
-//!    skips straight to `Login Success` so the whole exchange needs no crypto.
-//!    A client that insists on the encryption round trip will reject this,
-//!    which is why the supported client here is our own `ojbs-proto` framing
-//!    and decoders (see the integration tests). No `Set Compression` is sent,
-//!    so the frame codec stays plain for the whole connection.
+//! 2. **Login** - `Login Start`, then `Encryption Request` (fixed RSA-1024 test
+//!    keypair, random 4-byte verify token), `Encryption Response` decrypted and
+//!    checked, AES-128/CFB8 enabled on both directions from the shared secret
+//!    (IV = key = shared secret, as in vanilla 1.8), optional `Set Compression`
+//!    and `Login Success`. Offline by default: any well-formed response is
+//!    accepted and the UUID is derived from the username (or `--uuid`). With
+//!    `--online` the joinServer hash is checked against the Mojang session
+//!    server (`--session-server` overrides the base URL for tests) and a
+//!    failed or unreachable verification sends an encrypted `Login Disconnect`.
+//!    Every later frame in both directions goes through the active cipher and
+//!    the negotiated zlib threshold.
 //! 3. **Play** - `Join Game`, `Spawn Position`, one flat chunk column and
 //!    `Player Position And Look`, then the scripted traffic: a `REGISTER`
 //!    exchange, Apollo fixtures on `lunar:apollo`, chat lines, and an optional
@@ -33,6 +37,10 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use crate::crypto::{
+    constant_time_eq, minecraft_server_hash, random_verify_token, test_private_key_decrypt,
+    test_public_key_der, Cfb8,
+};
 use crate::frame::{read_frame, Frame, FrameCodec, FrameError, MAX_PACKET_SIZE};
 use crate::packet::{Direction, NextState, Packet, State, PROTOCOL_VERSION};
 use crate::play::{
@@ -52,8 +60,14 @@ pub use apollo::{
 const SPAWN_POSITION_ID: i32 = 0x05;
 /// The flat floor is four blocks tall: bedrock, two dirt, grass.
 const FLOOR_TOP: i32 = 4;
+/// How long login waits for a slow client (RSA handshake + online lookup).
+const LOGIN_READ_TIMEOUT: Duration = Duration::from_secs(5);
 /// Default mock port: away from the real-server default 25565.
 pub const MOCK_PORT: u16 = 25599;
+/// Default zlib threshold sent in `Set Compression` (vanilla's 256 bytes).
+pub const DEFAULT_COMPRESSION_THRESHOLD: i32 = 256;
+/// Mojang's session server base URL used when `--online` is set.
+pub const DEFAULT_SESSION_SERVER: &str = "https://sessionserver.mojang.com";
 
 /// Settings for one mock server.
 #[derive(Debug, Clone)]
@@ -85,6 +99,20 @@ pub struct MockConfig {
     pub max_connections: usize,
     /// Per-connection logging to stdout.
     pub verbose: bool,
+    /// Verify the joinServer hash against `session_server` instead of accepting
+    /// the decrypted shared secret unconditionally.
+    pub online: bool,
+    /// Override the username sent back in `Login Success` (and used for the
+    /// offline UUID when `uuid` is not set).
+    pub username: Option<String>,
+    /// Override the UUID sent back in `Login Success` (dashed, 36 chars).
+    pub uuid: Option<String>,
+    /// `Set Compression` threshold. `Some(256)` by default; `None` skips the
+    /// packet entirely; a negative `Some(n)` disables compression the way
+    /// 1.8 treats it (the packet is still sent with `n`).
+    pub compression_threshold: Option<i32>,
+    /// Base URL for the `hasJoined` check when `online` is true.
+    pub session_server: String,
 }
 
 impl Default for MockConfig {
@@ -110,6 +138,11 @@ impl Default for MockConfig {
             write_timeout: Duration::from_secs(5),
             max_connections: 16,
             verbose: false,
+            online: false,
+            username: None,
+            uuid: None,
+            compression_threshold: Some(DEFAULT_COMPRESSION_THRESHOLD),
+            session_server: DEFAULT_SESSION_SERVER.to_string(),
         }
     }
 }
@@ -133,6 +166,12 @@ pub struct MockStats {
     pub chunks_sent: usize,
     /// Known-id packets whose payload did not decode.
     pub malformed_received: usize,
+    /// Login handshakes that reached a decrypted `Encryption Response`.
+    pub encryptions: usize,
+    /// `Encryption Response` packets rejected (bad padding, token, key size).
+    pub rejected_encryptions: usize,
+    /// `--online` joinServer checks that returned a profile.
+    pub online_verified: usize,
 }
 
 /// A running mock server, bound to an ephemeral or chosen port.
@@ -318,7 +357,60 @@ fn log(config: &MockConfig, message: impl AsRef<str>) {
 // Connection
 // ---------------------------------------------------------------------------
 
+/// Serverbound byte stream: counts wire bytes and decrypts once the handshake
+/// switches the connection to AES-128/CFB8.
+struct InStream {
+    inner: CountingReader<TcpStream>,
+    cipher: Option<Cfb8>,
+}
+
+impl InStream {
+    fn consumed(&self) -> u64 {
+        self.inner.consumed
+    }
+}
+
+impl Read for InStream {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let read = self.inner.read(buf)?;
+        if let Some(cipher) = &mut self.cipher {
+            cipher.process(&mut buf[..read]);
+        }
+        Ok(read)
+    }
+}
+
+/// Clientbound byte stream: encrypts with AES-128/CFB8 once the handshake
+/// switches encryption on. The writer thread gets its own clone plus a clone of
+/// the cipher state at the split point, so both sides of the socket stay in step.
+struct OutStream {
+    stream: TcpStream,
+    cipher: Option<Cfb8>,
+}
+
+impl Write for OutStream {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        match &mut self.cipher {
+            Some(cipher) => {
+                let mut encrypted = buf.to_vec();
+                cipher.process(&mut encrypted);
+                self.stream.write_all(&encrypted)?;
+            }
+            None => self.stream.write_all(buf)?,
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.stream.flush()
+    }
+}
+
 fn handle_client(stream: TcpStream, shared: Shared) {
+    let peer_ip = stream
+        .peer_addr()
+        .map(|addr| addr.ip().to_string())
+        .unwrap_or_else(|_| "?".to_string());
     let peer = stream
         .peer_addr()
         .map(|addr| addr.to_string())
@@ -327,18 +419,24 @@ fn handle_client(stream: TcpStream, shared: Shared) {
     let _ = stream.set_read_timeout(Some(shared.config.read_timeout));
     let _ = stream.set_write_timeout(Some(shared.config.write_timeout));
 
-    let mut reader = CountingReader {
-        inner: match stream.try_clone() {
-            Ok(clone) => clone,
-            Err(err) => {
-                log(&shared.config, format!("{peer} clone failed: {err}"));
-                return;
-            }
+    let mut reader = InStream {
+        inner: CountingReader {
+            inner: match stream.try_clone() {
+                Ok(clone) => clone,
+                Err(err) => {
+                    log(&shared.config, format!("{peer} clone failed: {err}"));
+                    return;
+                }
+            },
+            consumed: 0,
         },
-        consumed: 0,
+        cipher: None,
     };
     let codec = FrameCodec::new();
-    let mut stream = stream;
+    let mut stream = OutStream {
+        stream,
+        cipher: None,
+    };
 
     let frame = match read_frame(&mut reader, &codec) {
         Ok(frame) => frame,
@@ -380,13 +478,13 @@ fn handle_client(stream: TcpStream, shared: Shared) {
 
     match handshake.3 {
         NextState::Status => handle_status(&mut stream, &mut reader, &codec, &shared, &peer),
-        NextState::Login => handle_login(stream, reader, codec, shared, peer),
+        NextState::Login => handle_login(stream, reader, codec, shared, peer, peer_ip),
     }
 }
 
 fn handle_status(
-    stream: &mut TcpStream,
-    reader: &mut CountingReader<TcpStream>,
+    stream: &mut OutStream,
+    reader: &mut InStream,
     codec: &FrameCodec,
     shared: &Shared,
     peer: &str,
@@ -444,16 +542,32 @@ fn handle_status(
         Ok(other) => log(&shared.config, format!("{peer} expected ping, got {other:?}")),
         Err(err) => log(&shared.config, format!("{peer} bad ping: {err}")),
     }
-    let _ = stream.shutdown(Shutdown::Both);
+    let _ = stream.stream.shutdown(Shutdown::Both);
+}
+
+fn send_login_disconnect(stream: &mut OutStream, codec: &FrameCodec, reason: &str) {
+    let _ = send_packet(
+        stream,
+        codec,
+        &Packet::LoginDisconnect {
+            reason: chat_component(reason),
+        },
+    );
 }
 
 fn handle_login(
-    mut stream: TcpStream,
-    mut reader: CountingReader<TcpStream>,
-    codec: FrameCodec,
+    mut stream: OutStream,
+    mut reader: InStream,
+    mut codec: FrameCodec,
     shared: Shared,
     peer: String,
+    peer_ip: String,
 ) {
+    // The 50 ms play poll timeout is too tight for a client doing RSA in debug
+    // builds or for the session server round trip; login gets a real timeout,
+    // and read_play switches back once the join sequence is out.
+    let _ = stream.stream.set_read_timeout(Some(LOGIN_READ_TIMEOUT));
+    let _ = reader.inner.inner.set_read_timeout(Some(LOGIN_READ_TIMEOUT));
     let frame = match read_frame(&mut reader, &codec) {
         Ok(frame) => frame,
         Err(err) => {
@@ -469,34 +583,156 @@ fn handle_login(
         }
         Err(err) => {
             log(&shared.config, format!("{peer} bad login start: {err}"));
-            let _ = send_packet(
-                &mut stream,
-                &codec,
-                &Packet::LoginDisconnect {
-                    reason: chat_component("malformed login start"),
-                },
-            );
+            send_login_disconnect(&mut stream, &codec, "malformed login start");
             return;
         }
     };
     shared.stat(|stats| stats.logins += 1);
 
-    // Offline-mode shortcut: no Encryption Request, no Encryption Response.
-    // A vanilla client will accept Login Success here only when it is not
-    // waiting on encryption; our own client does.
-    let uuid = offline_uuid(&name);
+    // Encryption Request: empty server id (vanilla 1.8), fixed test RSA key,
+    // fresh 4-byte verify token per connection.
+    let verify_token = match random_verify_token() {
+        Ok(token) => token,
+        Err(err) => {
+            log(&shared.config, format!("{peer} verify token failed: {err}"));
+            return;
+        }
+    };
+    let server_id = String::new();
+    let public_key = test_public_key_der();
+    if let Err(err) = send_packet(
+        &mut stream,
+        &codec,
+        &Packet::EncryptionRequest {
+            server_id: server_id.clone(),
+            public_key: public_key.clone(),
+            verify_token: verify_token.to_vec(),
+        },
+    ) {
+        log(&shared.config, format!("{peer} encryption request failed: {err}"));
+        return;
+    }
+
+    let frame = match read_frame(&mut reader, &codec) {
+        Ok(frame) => frame,
+        Err(err) => {
+            log(&shared.config, format!("{peer} encryption response read failed: {err}"));
+            return;
+        }
+    };
+    let (encrypted_secret, encrypted_token) = match Packet::decode(
+        State::Login,
+        Direction::Serverbound,
+        frame.id,
+        &frame.payload,
+    ) {
+        Ok(Packet::EncryptionResponse {
+            shared_secret,
+            verify_token,
+        }) => (shared_secret, verify_token),
+        Ok(other) => {
+            log(&shared.config, format!("{peer} expected encryption response, got {other:?}"));
+            shared.stat(|stats| stats.rejected_encryptions += 1);
+            send_login_disconnect(&mut stream, &codec, "malformed encryption response");
+            return;
+        }
+        Err(err) => {
+            log(&shared.config, format!("{peer} bad encryption response: {err}"));
+            shared.stat(|stats| stats.rejected_encryptions += 1);
+            send_login_disconnect(&mut stream, &codec, "malformed encryption response");
+            return;
+        }
+    };
+
+    // RSA PKCS#1 v1.5 decrypt both fields; any padding or length failure fails closed.
+    let shared_secret = match test_private_key_decrypt(&encrypted_secret) {
+        Ok(secret) if secret.len() == 16 => secret,
+        Ok(_) => {
+            log(&shared.config, format!("{peer} encryption response: shared secret is not 16 bytes"));
+            shared.stat(|stats| stats.rejected_encryptions += 1);
+            send_login_disconnect(&mut stream, &codec, "Invalid encryption response");
+            return;
+        }
+        Err(err) => {
+            log(&shared.config, format!("{peer} encryption response: shared secret decrypt failed: {err}"));
+            shared.stat(|stats| stats.rejected_encryptions += 1);
+            send_login_disconnect(&mut stream, &codec, "Invalid encryption response");
+            return;
+        }
+    };
+    let decrypted_token = match test_private_key_decrypt(&encrypted_token) {
+        Ok(token) => token,
+        Err(err) => {
+            log(&shared.config, format!("{peer} encryption response: verify token decrypt failed: {err}"));
+            shared.stat(|stats| stats.rejected_encryptions += 1);
+            send_login_disconnect(&mut stream, &codec, "Invalid verify token");
+            return;
+        }
+    };
+    if !constant_time_eq(&decrypted_token, &verify_token) {
+        log(&shared.config, format!("{peer} encryption response: verify token mismatch"));
+        shared.stat(|stats| stats.rejected_encryptions += 1);
+        send_login_disconnect(&mut stream, &codec, "Invalid verify token");
+        return;
+    }
+    let mut key = [0u8; 16];
+    key.copy_from_slice(&shared_secret);
+    // Both directions use the shared secret as key and IV (1.8 behaviour).
+    stream.cipher = Some(Cfb8::encryptor(&key, &key));
+    reader.cipher = Some(Cfb8::decryptor(&key, &key));
+    shared.stat(|stats| stats.encryptions += 1);
+    log(&shared.config, format!("{peer} encryption enabled"));
+
+    let mut username = shared.config.username.clone().unwrap_or_else(|| name.clone());
+    let mut uuid = shared
+        .config
+        .uuid
+        .clone()
+        .unwrap_or_else(|| offline_uuid(&username));
+
+    if shared.config.online {
+        let server_hash = minecraft_server_hash(&server_id, &key, &public_key);
+        match verify_online(&shared.config, &name, &server_hash, &peer_ip) {
+            Ok(profile) => {
+                if shared.config.username.is_none() {
+                    username = profile.name;
+                }
+                if shared.config.uuid.is_none() {
+                    uuid = profile.uuid;
+                }
+                shared.stat(|stats| stats.online_verified += 1);
+                log(&shared.config, format!("{peer} online verified {username} uuid={uuid}"));
+            }
+            Err(detail) => {
+                shared.stat(|stats| stats.rejected_encryptions += 1);
+                log(&shared.config, format!("{peer} online verification failed: {detail}"));
+                send_login_disconnect(&mut stream, &codec, "Failed to verify username!");
+                return;
+            }
+        }
+    }
+
+    if let Some(threshold) = shared.config.compression_threshold {
+        if let Err(err) = send_packet(&mut stream, &codec, &Packet::SetCompression { threshold }) {
+            log(&shared.config, format!("{peer} set compression failed: {err}"));
+            return;
+        }
+        codec.apply_compression(threshold);
+        log(&shared.config, format!("{peer} compression threshold={threshold}"));
+    }
+
     if let Err(err) = send_packet(
         &mut stream,
         &codec,
         &Packet::LoginSuccess {
             uuid: uuid.clone(),
-            username: name.clone(),
+            username: username.clone(),
         },
     ) {
         log(&shared.config, format!("{peer} login success failed: {err}"));
         return;
     }
-    log(&shared.config, format!("{peer} login {name} uuid={uuid}"));
+    log(&shared.config, format!("{peer} login {username} uuid={uuid}"));
 
     if let Err(err) = send_join(&mut stream, &codec, &shared) {
         log(&shared.config, format!("{peer} join sequence failed: {err}"));
@@ -507,9 +743,13 @@ fn handle_login(
     let writer = {
         let control = control.clone();
         let shared = shared.clone();
-        match stream.try_clone() {
+        match stream.stream.try_clone() {
             Ok(writer_stream) => {
                 let codec = codec.clone();
+                let writer_stream = OutStream {
+                    stream: writer_stream,
+                    cipher: stream.cipher.clone(),
+                };
                 Some(thread::spawn(move || {
                     writer_loop(writer_stream, codec, shared, control)
                 }))
@@ -521,16 +761,102 @@ fn handle_login(
         }
     };
 
+    let _ = reader
+        .inner
+        .inner
+        .set_read_timeout(Some(shared.config.read_timeout));
     read_play(&mut reader, &codec, &shared);
     control.stop();
     if let Some(writer) = writer {
         let _ = writer.join();
     }
-    let _ = stream.shutdown(Shutdown::Both);
+    let _ = stream.stream.shutdown(Shutdown::Both);
     log(&shared.config, format!("{peer} disconnected"));
 }
 
-fn send_join(stream: &mut TcpStream, codec: &FrameCodec, shared: &Shared) -> Result<(), String> {
+struct OnlineProfile {
+    uuid: String,
+    name: String,
+}
+
+/// Ask the session server whether `username` joined with `server_hash`.
+/// 200 returns the profile; 204, any other status, or a transport error is a
+/// rejection (fail closed, never accept on a failed lookup).
+fn verify_online(
+    config: &MockConfig,
+    username: &str,
+    server_hash: &str,
+    peer_ip: &str,
+) -> Result<OnlineProfile, String> {
+    let base = config.session_server.trim_end_matches('/');
+    let url = format!(
+        "{base}/session/minecraft/hasJoined?username={}&serverId={}&ip={}",
+        percent_encode(username),
+        percent_encode(server_hash),
+        percent_encode(peer_ip)
+    );
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(5))
+        .timeout(Duration::from_secs(5))
+        .build();
+    let response = match agent.get(&url).call() {
+        Ok(response) => response,
+        Err(ureq::Error::Status(status, _)) => {
+            return Err(format!("session server answered HTTP {status}"));
+        }
+        Err(ureq::Error::Transport(err)) => return Err(format!("session server unreachable: {err}")),
+    };
+    if response.status() != 200 {
+        return Err(format!("session server answered HTTP {}", response.status()));
+    }
+    let body = response
+        .into_string()
+        .map_err(|err| format!("session server body: {err}"))?;
+    let value: serde_json::Value =
+        serde_json::from_str(&body).map_err(|err| format!("session server JSON: {err}"))?;
+    let id = value
+        .get("id")
+        .and_then(|id| id.as_str())
+        .ok_or_else(|| "session server profile has no id".to_string())?;
+    let name = value
+        .get("name")
+        .and_then(|name| name.as_str())
+        .ok_or_else(|| "session server profile has no name".to_string())?;
+    let uuid = uuid_from_undashed(id).ok_or_else(|| format!("session server id {id:?} is not 32 hex"))?;
+    Ok(OnlineProfile {
+        uuid,
+        name: name.to_string(),
+    })
+}
+
+fn percent_encode(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+fn uuid_from_undashed(hex: &str) -> Option<String> {
+    if hex.len() != 32 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    let lower = hex.to_ascii_lowercase();
+    Some(format!(
+        "{}-{}-{}-{}-{}",
+        &lower[0..8],
+        &lower[8..12],
+        &lower[12..16],
+        &lower[16..20],
+        &lower[20..32]
+    ))
+}
+
+fn send_join(stream: &mut OutStream, codec: &FrameCodec, shared: &Shared) -> Result<(), String> {
     let config = &shared.config;
     send_packet(
         stream,
@@ -643,7 +969,7 @@ fn build_script(config: &MockConfig) -> std::collections::VecDeque<ScriptStep> {
 }
 
 fn writer_loop(
-    mut stream: TcpStream,
+    mut stream: OutStream,
     codec: FrameCodec,
     shared: Shared,
     control: Arc<StopFlag>,
@@ -691,7 +1017,7 @@ fn writer_loop(
 }
 
 fn send_step(
-    stream: &mut TcpStream,
+    stream: &mut OutStream,
     codec: &FrameCodec,
     shared: &Shared,
     step: &ScriptStep,
@@ -730,18 +1056,18 @@ fn send_step(
     Ok(())
 }
 
-fn read_play(reader: &mut CountingReader<TcpStream>, codec: &FrameCodec, shared: &Shared) {
+fn read_play(reader: &mut InStream, codec: &FrameCodec, shared: &Shared) {
     loop {
         if shared.stopped() {
             return;
         }
-        let before = reader.consumed;
+        let before = reader.consumed();
         match read_frame(reader, codec) {
             Ok(frame) => handle_serverbound(frame, shared),
             Err(FrameError::Io {
                 kind: ErrorKind::WouldBlock | ErrorKind::TimedOut,
                 ..
-            }) if reader.consumed == before => continue,
+            }) if reader.consumed() == before => continue,
             Err(FrameError::Io {
                 kind: ErrorKind::UnexpectedEof | ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted,
                 ..
@@ -864,7 +1190,7 @@ impl WirePacket for ClientboundPacket {
 }
 
 fn send_packet<T: WirePacket>(
-    stream: &mut TcpStream,
+    stream: &mut impl Write,
     codec: &FrameCodec,
     packet: &T,
 ) -> Result<(), String> {
@@ -873,7 +1199,7 @@ fn send_packet<T: WirePacket>(
 }
 
 fn send_raw(
-    stream: &mut TcpStream,
+    stream: &mut impl Write,
     codec: &FrameCodec,
     id: i32,
     payload: &[u8],
