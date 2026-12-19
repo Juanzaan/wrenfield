@@ -21,6 +21,7 @@ pub mod graph_cli;
 pub mod jardiff;
 pub mod mappings;
 pub mod remap;
+pub mod vineflower;
 pub mod zip;
 
 use std::io;
