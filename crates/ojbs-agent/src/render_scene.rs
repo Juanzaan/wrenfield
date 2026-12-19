@@ -31,6 +31,7 @@ use ojbs_render::gecko::{
     self, AnimFile, AnimLoop, BoneChannels, GekDescriptor, GeoModel, KeyframeAxis,
     SelectionInputs, StateMachine,
 };
+use ojbs_render::model_parts::{transform_point, BodyPart, PartRig, ALL_PARTS};
 use ojbs_render::molang::MolangContext;
 use ojbs_render::skin::{self, SkinInfluences};
 use serde_json::Value;
@@ -580,6 +581,79 @@ fn anchor_y(descriptor: &GekDescriptor) -> f32 {
 /// animation value) and would rasterize as a screen-filling polygon.
 pub const MAX_MODEL_EXTENT_BLOCKS: f32 = 8.0;
 
+/// Entity pose inputs for GeckoLib model attachments: the head pose and skin variant that the
+/// live player render context carries but the appearance snapshot does not.
+///
+/// [`build_scene`] uses [`ModelPoseInputs::default`] (head facing forward, classic skin).
+/// The agent-side entity hook fills these from the player being rendered:
+///
+/// - [`head_yaw`](Self::head_yaw): vanilla `netHeadYaw` in degrees
+///   (`rotationYawHead - renderYawOffset`, wrapped to `-180..180`), the `headYaw`
+///   argument of `RenderPlayer.renderEquippedItems` / Lunar's `lunar$renderHat` breakpoint.
+/// - [`head_pitch`](Self::head_pitch): vanilla `headPitch` in degrees (positive looks down),
+///   the matching `headPitch` argument.
+/// - [`slim`](Self::slim): `ModelPlayer.smallArms` (Lunar's `bridge$isSlim()`), surfaced to
+///   Molang as `query.is_slim_model`.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct ModelPoseInputs {
+    /// Head yaw relative to the body, in degrees. Positive turns the face toward -X.
+    pub head_yaw: f32,
+    /// Head pitch in degrees. Positive looks down.
+    pub head_pitch: f32,
+    /// Slim (Alex) skin variant: 3-wide arms instead of 4-wide.
+    pub slim: bool,
+}
+
+/// Lunar's verified per-part X scale for arm wear (`research/20` §2.4).
+pub const ARM_X_SCALE: f32 = 0.998;
+/// Fixed per-part Y scale (`research/20` §2.4).
+pub const PART_Y_SCALE: f32 = 1.035;
+/// Bedrock slim arm width over classic: a slim arm is 3 model units wide, not 4.
+pub const SLIM_ARM_X_SCALE: f32 = 0.75;
+
+/// Bedrock player-model joint of one part, in model units.
+///
+/// Vanilla `ModelBiped` rotation points are expressed in a space whose origin is the neck and
+/// whose +Y points down (`RendererLivingEntity` draws the model under `scale(-1,-1,1)`);
+/// Bedrock geometry is +Y up with the feet at 0. The joint is the vanilla pivot reflected
+/// about the neck line, `y = 24 - y_vanilla` (`research/38` §6, `research/62` §7.3), with
+/// x/z unchanged: head/body `(0,24,0)`, arms `(±5,22,0)`, legs `(±1.9,12,0)`.
+fn bedrock_joint(part: BodyPart) -> [f32; 3] {
+    let pivot = part.default_pivot();
+    [pivot[0], 24.0 - pivot[1], pivot[2]]
+}
+
+/// The entity-driven part rig: every part pivoted on its Bedrock joint, the head carrying the
+/// entity's yaw/pitch and headwear riding the head.
+///
+/// The hierarchy is flat except headwear, because in Bedrock model space every limb rotates
+/// about its own joint; the vanilla model shares one origin and has no parent chain. Head
+/// rotations use vanilla `ModelBiped` values directly (`rotateAngleY = netHeadYaw`,
+/// `rotateAngleX = headPitch`): Bedrock space is the vanilla space reflected in Y, so yaw keeps
+/// its sign and pitch flips (`Rx(φ)` reflected is `Rx(-φ)`).
+fn part_rig(inputs: &ModelPoseInputs) -> PartRig {
+    let mut rig = PartRig::new();
+    for part in ALL_PARTS {
+        rig.part_mut(part).set_pivot(bedrock_joint(part));
+    }
+    rig.head.parent = None;
+    rig.right_arm.parent = None;
+    rig.left_arm.parent = None;
+    rig.headwear.parent = Some(BodyPart::Head);
+    // Headwear has no joint of its own: its world matrix is the head's.
+    rig.headwear.set_pivot([0.0, 0.0, 0.0]);
+    rig.head
+        .set_rotate_angle_y(inputs.head_yaw.to_radians())
+        .set_rotate_angle_x(-inputs.head_pitch.to_radians());
+    rig
+}
+
+/// Which body part a posed cube belongs to: its bone name first, then the descriptor's
+/// `attached_bone` (Lunar's `AttachedBone.byName` fallback for unnamed cosmetic bones).
+fn part_for_bone(bone_name: &str, attached_bone: &str) -> Option<BodyPart> {
+    BodyPart::from_bone_name(bone_name).or_else(|| BodyPart::from_attached_bone(attached_bone))
+}
+
 /// A posed corner is usable only when every component is finite and inside the extent cap.
 fn corner_is_sane(corner: &[f32; 3]) -> bool {
     corner
@@ -1116,15 +1190,28 @@ fn quad_normal(corners: &[[f32; 3]; 4]) -> [f32; 3] {
 /// with the incoming state's [`EasingType`]); everything else keeps the plain
 /// [`GekDescriptor::animation_at`] selection. Models with `vw` weights are CPU-skinned
 /// before upload; the rest keep the unskinned quads.
-fn pose_model(loaded: &LoadedModel, time_seconds: f32) -> Vec<SceneQuad> {
+///
+/// Every cube is then attached to a [`BodyPart`] (its bone name first, the descriptor's
+/// `attached_bone` second) and transformed by that part's live [`PartRig`] matrix, so
+/// headwear follows the entity's head yaw/pitch and arm wear rotates about the shoulder
+/// instead of riding one fixed height constant. Cubes whose bone maps to no part keep the
+/// old per-part nudge; the returned anchor is `0` once the rig is used (the nudge is baked
+/// into those quads) and the descriptor nudge otherwise, so the flat path is unchanged.
+fn pose_model(
+    loaded: &LoadedModel,
+    time_seconds: f32,
+    inputs: &ModelPoseInputs,
+) -> (Vec<SceneQuad>, f32) {
     let time = if time_seconds.is_finite() {
         time_seconds.max(0.0)
     } else {
         0.0
     };
+    let nudge = anchor_y(&loaded.descriptor);
     let mut ctx = MolangContext::new();
     ctx.set_query("life_time", time);
     ctx.set_query("is_in_gui", 0.0);
+    ctx.set_query("is_slim_model", if inputs.slim { 1.0 } else { 0.0 });
 
     let layers: Vec<PoseLayer> = match animation_plan(
         &loaded.descriptor,
@@ -1144,21 +1231,29 @@ fn pose_model(loaded: &LoadedModel, time_seconds: f32) -> Vec<SceneQuad> {
         }
     };
     if layers.is_empty() {
-        return Vec::new();
+        return (Vec::new(), nudge);
     }
     let Some(posed) = pose_layers(loaded, &layers, &mut ctx) else {
-        return Vec::new();
+        return (Vec::new(), nudge);
     };
     let tex_w = posed.texture_width.max(1.0);
     let tex_h = posed.texture_height.max(1.0);
-    // Per-body-part scale from research/20 §2.4: y is fixed 1.035, x is 0.998 for the
-    // arms only (the slim variant 0.499 needs ModelPlayer.smallArms, unreachable here).
     let attached = loaded.descriptor.attached_bone.trim().to_ascii_uppercase();
-    let scale_x = match attached.as_str() {
-        "LEFT_ARM" | "RIGHT_ARM" | "ARMS" => 0.998f32,
-        _ => 1.0f32,
-    };
-    let scale_y = 1.035f32;
+    // Bone -> body part for every posed cube; the rig exists only when at least one cube
+    // maps (otherwise the model keeps the flat nudge path unchanged).
+    let cube_parts: Vec<Option<BodyPart>> = posed
+        .cubes
+        .iter()
+        .map(|cube| {
+            loaded
+                .model
+                .bones
+                .get(cube.bone)
+                .and_then(|bone| part_for_bone(&bone.name, &loaded.descriptor.attached_bone))
+        })
+        .collect();
+    let rig = cube_parts.iter().any(Option::is_some).then(|| part_rig(inputs));
+    let matrices = rig.as_ref().and_then(|rig| rig.matrices().ok());
     // Bind and pose bone matrices are only built when the model carries weights; each
     // base bone's palette is then shared by every cube that bone owns.
     let skin = loaded.skin.as_ref().and_then(|weights| {
@@ -1170,6 +1265,7 @@ fn pose_model(loaded: &LoadedModel, time_seconds: f32) -> Vec<SceneQuad> {
         let mut skin_ctx = MolangContext::new();
         skin_ctx.set_query("life_time", time);
         skin_ctx.set_query("is_in_gui", 0.0);
+        skin_ctx.set_query("is_slim_model", if inputs.slim { 1.0 } else { 0.0 });
         let pose = bone_matrices(&loaded.model, &layers, &loaded.anims, &mut skin_ctx).ok()?;
         Some((bind, pose))
     });
@@ -1200,6 +1296,21 @@ fn pose_model(loaded: &LoadedModel, time_seconds: f32) -> Vec<SceneQuad> {
             .skin
             .as_ref()
             .and_then(|weights| weights.influences(cube_index));
+        // Only mapped cubes use the rig; an unmapped cube keeps the descriptor nudge.
+        let part = matrices
+            .as_ref()
+            .and(cube_parts.get(cube_index).copied().flatten());
+        let joint = part.map(|part| {
+            let joint = bedrock_joint(part);
+            [
+                joint[0] / gecko::UNITS_PER_BLOCK,
+                joint[1] / gecko::UNITS_PER_BLOCK,
+                joint[2] / gecko::UNITS_PER_BLOCK,
+            ]
+        });
+        let arm_pivot_x = part
+            .map(|part| bedrock_joint(part)[0] / gecko::UNITS_PER_BLOCK)
+            .unwrap_or(0.0);
         for quad in &cube.quads {
             let [u, v, w, h] = quad.uv;
             if !(u.is_finite() && v.is_finite() && w.is_finite() && h.is_finite()) {
@@ -1218,9 +1329,41 @@ fn pose_model(loaded: &LoadedModel, time_seconds: f32) -> Vec<SceneQuad> {
                 }
                 _ => quad.corners,
             };
+            // Attach the quad to its body part: the posed geometry is absolute Bedrock
+            // space and the part matrix already carries the joint translation, so the
+            // joint is subtracted first and the rotation lands around the joint.
+            if let (Some(part), Some(matrices), Some(joint)) = (part, matrices.as_ref(), joint) {
+                let matrix = &matrices[part.index()];
+                for corner in &mut corners {
+                    *corner = transform_point(
+                        matrix,
+                        [
+                            corner[0] - joint[0],
+                            corner[1] - joint[1],
+                            corner[2] - joint[2],
+                        ],
+                    );
+                }
+            }
+            // Lunar's per-part post transform (research/20 §2.4): x scale for arm wear
+            // (narrowed to the Bedrock 3-wide slim arm on a slim skin), fixed y scale.
+            let is_arm = part.map_or_else(
+                || matches!(attached.as_str(), "LEFT_ARM" | "RIGHT_ARM" | "ARMS"),
+                |part| matches!(part, BodyPart::RightArm | BodyPart::LeftArm),
+            );
             for corner in &mut corners {
-                corner[0] *= scale_x;
-                corner[1] *= scale_y;
+                if is_arm {
+                    corner[0] *= ARM_X_SCALE;
+                    if inputs.slim {
+                        corner[0] = arm_pivot_x + (corner[0] - arm_pivot_x) * SLIM_ARM_X_SCALE;
+                    }
+                }
+                corner[1] *= PART_Y_SCALE;
+                // The rig replaced the fixed anchor; an unmapped cube keeps the nudge,
+                // baked into its quads because the model anchor is now zero.
+                if part.is_none() && matrices.is_some() {
+                    corner[1] += nudge;
+                }
             }
             if !corners.iter().all(corner_is_sane) {
                 continue;
@@ -1231,7 +1374,10 @@ fn pose_model(loaded: &LoadedModel, time_seconds: f32) -> Vec<SceneQuad> {
             });
         }
     }
-    quads
+    // Once the rig is in play the geometry is joint-anchored: the old per-part nudge is
+    // either baked into unmapped quads above or replaced by the part matrix.
+    let anchor = if matrices.is_some() { 0.0 } else { nudge };
+    (quads, anchor)
 }
 
 enum CacheEntry {
@@ -1622,7 +1768,8 @@ fn build_scene(
                 }
             }
         }
-        let quads = pose_model(&loaded, time_seconds);
+        let (quads, model_anchor_y) =
+            pose_model(&loaded, time_seconds, &ModelPoseInputs::default());
         if quads.is_empty() {
             continue;
         }
@@ -1630,7 +1777,7 @@ fn build_scene(
         model_list.push(SceneModel {
             slot,
             texture_slot,
-            anchor_y: anchor_y(&loaded.descriptor),
+            anchor_y: model_anchor_y,
             quads,
         });
         model_slots.insert(candidate.gek_path.clone(), slot);
@@ -2298,6 +2445,285 @@ mod tests {
         assert!((anchor("ARMS") - 0.4 / gecko::UNITS_PER_BLOCK).abs() < 1e-6);
         assert!((anchor("LEGS") + 0.2 / gecko::UNITS_PER_BLOCK).abs() < 1e-6);
         assert!(anchor("NONE").abs() < 1e-6);
+    }
+
+    fn assert_close3(a: [f32; 3], b: [f32; 3]) {
+        for axis in 0..3 {
+            assert!(
+                (a[axis] - b[axis]).abs() < 1e-5,
+                "expected {b:?}, got {a:?} (axis {axis})"
+            );
+        }
+    }
+
+    #[test]
+    fn head_part_matrix_follows_yaw_and_pitch() {
+        let joint = [0.0, 1.5, 0.0];
+        let apply = |inputs: ModelPoseInputs, point: [f32; 3]| -> [f32; 3] {
+            let rig = part_rig(&inputs);
+            let matrix = rig.matrix(BodyPart::Head).unwrap();
+            transform_point(
+                &matrix,
+                [point[0] - joint[0], point[1] - joint[1], point[2] - joint[2]],
+            )
+        };
+
+        // Rest: joint-anchored identity on the head's geometry.
+        assert_close3(
+            apply(ModelPoseInputs::default(), [0.3, 1.9, -0.2]),
+            [0.3, 1.9, -0.2],
+        );
+        // Yaw 90: a point +X of the joint swings to -Z, height stays.
+        assert_close3(
+            apply(
+                ModelPoseInputs {
+                    head_yaw: 90.0,
+                    ..Default::default()
+                },
+                [0.25, 1.5, 0.0],
+            ),
+            [0.0, 1.5, -0.25],
+        );
+        // Yaw -90 mirrors it.
+        assert_close3(
+            apply(
+                ModelPoseInputs {
+                    head_yaw: -90.0,
+                    ..Default::default()
+                },
+                [0.25, 1.5, 0.0],
+            ),
+            [0.0, 1.5, 0.25],
+        );
+        // Pitch 90 (looking down) tips the top of the head toward the face (-Z).
+        assert_close3(
+            apply(
+                ModelPoseInputs {
+                    head_pitch: 90.0,
+                    ..Default::default()
+                },
+                [0.0, 1.75, 0.0],
+            ),
+            [0.0, 1.5, -0.25],
+        );
+        // Pitch -90 (looking up) tips it back.
+        assert_close3(
+            apply(
+                ModelPoseInputs {
+                    head_pitch: -90.0,
+                    ..Default::default()
+                },
+                [0.0, 1.75, 0.0],
+            ),
+            [0.0, 1.5, 0.25],
+        );
+        // X applies first, then Y: pitch (0.25,0.25,0) -> (0.25,0,-0.25), yaw 90 -> (-0.25,0,-0.25).
+        assert_close3(
+            apply(
+                ModelPoseInputs {
+                    head_yaw: 90.0,
+                    head_pitch: 90.0,
+                    slim: false,
+                },
+                [0.25, 1.75, 0.0],
+            ),
+            [-0.25, 1.5, -0.25],
+        );
+
+        // Headwear has no joint of its own: its matrix is exactly the head's.
+        let rig = part_rig(&ModelPoseInputs {
+            head_yaw: 45.0,
+            head_pitch: 20.0,
+            slim: false,
+        });
+        let matrices = rig.matrices().unwrap();
+        for row in 0..4 {
+            for col in 0..4 {
+                assert!(
+                    (matrices[BodyPart::Head.index()][row][col]
+                        - matrices[BodyPart::Headwear.index()][row][col])
+                        .abs()
+                        < 1e-6
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn part_mapping_falls_back_from_bone_name_to_attached_bone() {
+        assert_eq!(part_for_bone("head", "NONE"), Some(BodyPart::Head));
+        assert_eq!(part_for_bone("left_arm", "NONE"), Some(BodyPart::LeftArm));
+        assert_eq!(part_for_bone("mystery", "LEFT_ARM"), Some(BodyPart::LeftArm));
+        assert_eq!(part_for_bone("mystery", "SHOULDER"), Some(BodyPart::Body));
+        assert_eq!(part_for_bone("mystery", "NONE"), None);
+        assert_eq!(part_for_bone("", ""), None);
+        // A recognised bone wins over the descriptor's attachment.
+        assert_eq!(part_for_bone("right_leg", "HEAD"), Some(BodyPart::RightLeg));
+    }
+
+    #[test]
+    fn posed_head_quads_follow_the_entity_head_pose() {
+        let dir = fake_path("head-pose");
+        let _ = std::fs::remove_dir_all(&dir);
+        let (gek, _texture) = write_model_set(&dir, 1);
+        // A head-sized cube owned by a bone named "head".
+        let geo = "{\"format_version\": \"1.12.0\", \"minecraft:geometry\": [{ \
+            \"description\": {\"identifier\": \"geometry.t\", \"texture_width\": 16, \"texture_height\": 16}, \
+            \"bones\": [{\"name\": \"head\", \"pivot\": [0, 24, 0], \"cubes\": [\
+                {\"origin\": [-2, 24, -2], \"size\": [4, 4, 4], \"uv\": [0, 0]}]}] }]}";
+        std::fs::write(dir.join("model.geo.json"), geo).unwrap();
+        let mut models = ModelCache::default();
+        let loaded = models.load(&gek, None).unwrap();
+
+        let (rest, anchor) = pose_model(&loaded, 0.0, &ModelPoseInputs::default());
+        assert_eq!(anchor, 0.0, "the rig replaces the fixed anchor");
+        assert!(!rest.is_empty());
+        // Every rest corner is the raw head cube with the fixed y scale: y 1.5..1.75.
+        let y_range = rest
+            .iter()
+            .flat_map(|quad| quad.corners.iter())
+            .fold((f32::MAX, f32::MIN), |(lo, hi), c| (lo.min(c[1]), hi.max(c[1])));
+        assert!(
+            (y_range.0 - 1.5 * PART_Y_SCALE).abs() < 1e-6
+                && (y_range.1 - 1.75 * PART_Y_SCALE).abs() < 1e-6,
+            "{y_range:?}"
+        );
+
+        // Pitch 90 about the neck: the head tips forward (-Z), top of the cube reaching -0.25.
+        let (pitched, _) = pose_model(
+            &loaded,
+            0.0,
+            &ModelPoseInputs {
+                head_pitch: 90.0,
+                ..Default::default()
+            },
+        );
+        let z_min = pitched
+            .iter()
+            .flat_map(|quad| quad.corners.iter())
+            .map(|c| c[2])
+            .fold(f32::MAX, f32::min);
+        assert!((z_min + 0.25).abs() < 1e-5, "{z_min}");
+        // Yaw 90: the cube is symmetric in X/Z, so its X extent becomes the old Z extent.
+        let (yawed, _) = pose_model(
+            &loaded,
+            0.0,
+            &ModelPoseInputs {
+                head_yaw: 90.0,
+                ..Default::default()
+            },
+        );
+        let x_extent = |quads: &[SceneQuad]| {
+            let xs: Vec<f32> = quads.iter().flat_map(|q| q.corners.iter()).map(|c| c[0]).collect();
+            xs.iter().fold(f32::MIN, |a, &b| a.max(b)) - xs.iter().fold(f32::MAX, |a, &b| a.min(b))
+        };
+        assert!((x_extent(&yawed) - 0.25).abs() < 1e-5);
+        assert!((x_extent(&rest) - 0.25).abs() < 1e-5, "cube is square in X/Z");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn slim_arms_are_three_quarters_wide_and_the_query_reaches_molang() {
+        let dir = fake_path("slim-arms");
+        let _ = std::fs::remove_dir_all(&dir);
+        let (gek, _texture) = write_model_set(&dir, 1);
+        // Attach to the left arm and drive the pose from q.is_slim_model.
+        let text = std::fs::read_to_string(&gek)
+            .unwrap()
+            .replace("\"HEAD\"", "\"LEFT_ARM\"");
+        std::fs::write(&gek, text).unwrap();
+        std::fs::write(
+            dir.join("model.anim.json"),
+            r#"{"format_version":"1.8.0","animations":{"main":{"loop":true,"animation_length":2.0,"bones":{"root":{"rotation":{"vector":[0,"q.is_slim_model * 90",0]}}}}}}"#,
+        )
+        .unwrap();
+        let mut models = ModelCache::default();
+        let loaded = models.load(&gek, None).unwrap();
+
+        let pose = |slim: bool| {
+            pose_model(
+                &loaded,
+                0.0,
+                &ModelPoseInputs {
+                    slim,
+                    ..Default::default()
+                },
+            )
+            .0
+        };
+        let width = |quads: &[SceneQuad]| {
+            let xs: Vec<f32> = quads.iter().flat_map(|q| q.corners.iter()).map(|c| c[0]).collect();
+            xs.iter().fold(f32::MIN, |a, &b| a.max(b)) - xs.iter().fold(f32::MAX, |a, &b| a.min(b))
+        };
+        let classic = pose(false);
+        let slim = pose(true);
+        assert!(!classic.is_empty() && !slim.is_empty());
+        assert!(
+            (width(&slim) / width(&classic) - SLIM_ARM_X_SCALE).abs() < 1e-4,
+            "{} vs {}",
+            width(&slim),
+            width(&classic)
+        );
+        // The slim query is live in Molang: the slim pose yaws the bone 90 degrees.
+        assert_ne!(classic[0].corners, slim[0].corners);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn flat_and_unmapped_paths_keep_their_old_placement() {
+        // Flat headwear is still a head attachment with no posed model.
+        let mut cache = TextureCache::default();
+        let hat = fake_path("flat-hat.webp");
+        cache.insert_test_texture(hat.clone(), tex(8, 8, 1));
+        let snap = snapshot(vec![profile(
+            SELF,
+            vec![cosmetic(31, "hat", "lunar:cosmetics/hats/h.webp", hat.to_str(), false)],
+        )]);
+        let scene = build_test_scene(&snap, &mut cache);
+        assert_eq!(scene.attachments.len(), 1);
+        assert_eq!(scene.attachments[0].kind, RenderKind::Head);
+        assert!(scene.models.is_empty(), "no rig, no model quads");
+
+        // A GeckoLib model whose bone maps to no part keeps the raw (y-scaled) quads; the
+        // anchor stays the only placement, as before the rig.
+        let dir = fake_path("no-rig-model");
+        let _ = std::fs::remove_dir_all(&dir);
+        let (gek, _texture) = write_model_set(&dir, 1);
+        let text = std::fs::read_to_string(&gek)
+            .unwrap()
+            .replace("\"HEAD\"", "\"NONE\"");
+        std::fs::write(&gek, text).unwrap();
+        let geo = std::fs::read_to_string(dir.join("model.geo.json"))
+            .unwrap()
+            .replace("\"name\": \"root\"", "\"name\": \"mystery\"");
+        std::fs::write(dir.join("model.geo.json"), geo).unwrap();
+        let mut models = ModelCache::default();
+        let loaded = models.load(&gek, None).unwrap();
+        let (quads, anchor) = pose_model(&loaded, 0.0, &ModelPoseInputs::default());
+        assert!(!quads.is_empty());
+        assert!(anchor.abs() < 1e-6, "NONE has no part nudge: {anchor}");
+        let mut ctx = MolangContext::new();
+        let anim = loaded.anims.animations.get("main").unwrap();
+        let posed = gecko::evaluate_pose(&loaded.model, Some(anim), 0.0, &mut ctx).unwrap();
+        let raw: Vec<[[f32; 3]; 4]> = posed
+            .cubes
+            .iter()
+            .flat_map(|cube| cube.quads.iter().map(|quad| quad.corners))
+            .collect();
+        assert_eq!(quads.len(), raw.len());
+        for (quad, raw) in quads.iter().zip(&raw) {
+            for corner in 0..4 {
+                for axis in 0..3 {
+                    let expected = if axis == 1 {
+                        raw[corner][axis] * PART_Y_SCALE
+                    } else {
+                        raw[corner][axis]
+                    };
+                    assert!((quad.corners[corner][axis] - expected).abs() < 1e-6);
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
