@@ -2,9 +2,13 @@ package ojbs.ingame;
 
 import java.io.File;
 import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.net.URL;
 import java.net.URLClassLoader;
+
+import org.lwjgl.input.Keyboard;
+import org.lwjgl.input.Mouse;
 
 /**
  * Agent boot shim: defines the default-package helper classes in one dedicated child
@@ -86,6 +90,43 @@ public final class Boot {
     private static boolean lunarMenuFailureLogged;
     private static int lunarMenuFailures;
 
+    // ---- Lunar menu input state (research/97) -------------------------------------------
+    // The adapter is a real GuiScreen, so vanilla feeds it whenever it is the current screen.
+    // These fields exist for the other case: the menu is displayed but the adapter is not
+    // mc.m, so nothing in the vanilla input path reaches it.
+    private static Object lunarScreen;
+    private static Object lunarWrapper;
+    private static Object lunarReturnBridge;
+    private static Object lunarOpenedFrom;
+    private static Method lunarDisplayMethod;
+    private static Method lunarWheelMethod;
+    private static Constructor<?> lunarPositionCtor;
+    private static Method lunarAdapterKey;
+    private static Method lunarAdapterClick;
+    private static Method lunarAdapterRelease;
+    private static Method lunarAdapterClose;
+    private static Method lunarHasTextFocus;
+    private static Method lunarScreenEditing;
+    private static Field lunarWrapperWidth;
+    private static Field lunarWrapperHeight;
+    private static Field mcCurrentScreen;
+    private static Field mcDisplayWidth;
+    private static Field mcDisplayHeight;
+    private static boolean lunarInputReady;
+    private static boolean lunarWrapperCurrent;
+    private static boolean lunarRawSuspended;
+    private static boolean lunarRawUnavailable;
+    private static boolean lunarInputFailureLogged;
+    /** Polled mouse buttons 0..4 (left, right, middle, back, forward). */
+    private static final int LUNAR_MOUSE_BUTTONS = 5;
+    /** LWJGL key indices polled for press edges; 255 is the end of its table. */
+    private static final int LUNAR_KEY_LIMIT = 255;
+    private static final boolean[] lunarButtonsDown = new boolean[LUNAR_MOUSE_BUTTONS];
+    private static final boolean[] lunarKeysDown = new boolean[LUNAR_KEY_LIMIT + 1];
+    private static int lunarHeldKey = -1;
+    private static long lunarHeldSince;
+    private static long lunarLastRepeat;
+
     // Lunar names are per-release (research/52 section 1.2); a miss is caught and falls back.
     private static final String LUNAR_SCREEN =
             "com.moonsworth.lunar.client.bhpewoijxhvutg.qzccivjzzflgzg.sexwudjluyhhpl";
@@ -102,6 +143,24 @@ public final class Boot {
     private static final String LUNAR_VIEW =
             "com.moonsworth.lunar.dqzijtbjmcqnnv.kqsgbmqrcnszsl.rkpqyrmmjgnvwb.viyeftxhtqjajc";
     private static final int MAX_LUNAR_MENU_FAILURES = 3;
+
+    // Lunar menu input surface (research/97). Names are per-release like the class names above;
+    // each one is resolved once at open and a miss only disables that channel.
+    /** Lunar screen wheel event {@code njsmnwasucjiom(int, pos)} (research/97 section 3.7). */
+    private static final String LUNAR_M_WHEEL = "njsmnwasucjiom";
+    /** Lunar screen "a child widget is editing" test {@code dwggilfigqynlw()} (section 3.6). */
+    private static final String LUNAR_M_EDITING = "dwggilfigqynlw";
+    /** Vanilla {@code axu} keyTyped / mouseClicked / mouseReleased, overridden by the adapter. */
+    private static final String ADAPTER_KEY_TYPED = "a";
+    private static final String ADAPTER_MOUSE_CLICKED = "a";
+    private static final String ADAPTER_MOUSE_RELEASED = "b";
+    /** {@code axu} itself; an override declared here is the vanilla no-op, not the Lunar one. */
+    private static final String VANILLA_GUI_SCREEN = "axu";
+    /** Wheel is delivered raw; Lunar accumulates delta/3 and quantises to 5 px steps. */
+    private static final int LUNAR_WHEEL_LIMIT = 1200;
+    /** Held-key repeat, matching the OS shape Lunar expects (500 ms / ~30 Hz). */
+    private static final long LUNAR_REPEAT_DELAY_NANOS = 500000000L;
+    private static final long LUNAR_REPEAT_PERIOD_NANOS = 33000000L;
 
     private Boot() {}
 
@@ -764,6 +823,9 @@ public final class Boot {
         } catch (Throwable t) {
             System.err.println("[ojbs-helper] Boot.onFrame failed: " + t);
         }
+        // Runs after the helper: the RSHIFT edge that opens the Lunar menu is handled inside it,
+        // so the first poll of a session already sees the new screen.
+        lunarInputTick(minecraft);
     }
 
     /**
@@ -796,7 +858,9 @@ public final class Boot {
      * screen bridge and {@code MOD_MENU_KEYBIND}, then shown through
      * {@code bridge$displayScreen} (the Lunar screen is not a vanilla {@code axu}, so
      * {@code mc.a((axu) screen)} would throw a ClassCastException; research/52 section 1.2).
-     * {@code init()} runs after the display because the root widget is created by initGui.
+     * The display runs {@code setWorldAndResolution -> initGui -> init} itself, so the screen is
+     * laid out once; a second {@code init()} is only issued when the adapter never got a size
+     * (research/97 section 8.1).
      *
      * <p>Any Throwable is logged once, counted, and answered with false so the caller falls
      * back to the ojbs screen.
@@ -838,14 +902,14 @@ public final class Boot {
             // The 1.8.9 Minecraft bridge casts displayScreen's argument to a GuiScreen, which the
             // Lunar screen is not; the platform handle wraps it into the GuiScreen adapter first
             // (research/96 section 4). Fall back to the raw screen when the handle is absent.
+            Object previous = readObject(currentScreenField(minecraft), minecraft);
             Object shown = wrapLunarScreen(loader, screen);
             Method display = mcBridgeClass.getMethod("bridge$displayScreen", screenBridgeClass);
             display.invoke(minecraft, shown);
-            try {
-                screenClass.getMethod("init").invoke(screen);
-            } catch (Throwable initFailure) {
-                logLunarMenuFailure("init", initFailure);
-            }
+            // displayScreen already ran setWorldAndResolution -> initGui -> init (research/97
+            // section 3.3), so the screen is laid out; lunarAttach only re-runs init when the
+            // adapter never got a size (older platform bridge).
+            lunarAttach(loader, screen, shown, bridge, previous, display);
             lunarMenuFailures = 0;
             return true;
         } catch (Throwable t) {
@@ -877,6 +941,650 @@ public final class Boot {
             return wrapped != null ? wrapped : screen;
         } catch (Throwable t) {
             return screen;
+        }
+    }
+
+    // ---- Lunar menu input (research/97) --------------------------------------------------
+    // Two input paths, never both at once:
+    //   1. vanilla feeds the GuiScreen adapter whenever it is the current screen (mc.m);
+    //   2. otherwise this section polls LWJGL and drives the adapter / Lunar screen directly.
+    // Press and release only: Lunar has no drag event, every drag is a render-loop poll of
+    // Mouse.isButtonDown(0) inside the widget itself (research/97 section 4), so a forwarded
+    // mouseClickMove would double-apply every slider, picker and scrollbar drag.
+
+    /** Records the displayed Lunar menu and resolves its input surface. Never throws. */
+    private static void lunarAttach(ClassLoader loader, Object screen, Object wrapper,
+            Object returnBridge, Object previous, Method display) {
+        try {
+            lunarScreen = screen;
+            lunarWrapper = wrapper;
+            lunarReturnBridge = returnBridge;
+            lunarOpenedFrom = previous;
+            lunarDisplayMethod = display;
+            lunarWrapperCurrent = false;
+            lunarInputReady = false;
+            lunarHeldKey = -1;
+            seedDownState();
+            Class<?> screenClass = screen.getClass();
+            Class<?> wrapperClass = wrapper.getClass();
+            // GuiScreen 1.8.9 width/height (research/97 section 8.2), public on axu.
+            lunarWrapperWidth = publicField(wrapperClass, "l");
+            lunarWrapperHeight = publicField(wrapperClass, "m");
+            lunarAdapterKey = adapterMethod(wrapperClass, ADAPTER_KEY_TYPED, char.class, int.class);
+            lunarAdapterClick = adapterMethod(wrapperClass, ADAPTER_MOUSE_CLICKED,
+                    int.class, int.class, int.class);
+            lunarAdapterRelease = adapterMethod(wrapperClass, ADAPTER_MOUSE_RELEASED,
+                    int.class, int.class, int.class);
+            lunarAdapterClose = findMethodLoose(wrapperClass, "bridge$close");
+            lunarHasTextFocus = findMethodLoose(wrapperClass, "bridge$hasTextFieldFocused");
+            lunarScreenEditing = findMethodLoose(screenClass, LUNAR_M_EDITING);
+            lunarWheelMethod = wheelMethod(screenClass);
+            lunarPositionCtor = lunarWheelMethod == null ? null
+                    : positionCtor(lunarWheelMethod.getParameterTypes()[1], screenClass, loader);
+            lunarInputReady = lunarAdapterKey != null
+                    && (lunarAdapterClick != null || lunarWheelMethod != null);
+            // research/97 section 8.1: display already ran setWorldAndResolution -> initGui ->
+            // init; a second init only when the wrapper never received a size (older bridge).
+            if (readInt(lunarWrapperWidth, wrapper) <= 0) {
+                Method init = findMethodLoose(screenClass, "init");
+                if (init != null) {
+                    try {
+                        init.invoke(screen);
+                    } catch (Throwable initFailure) {
+                        logLunarMenuFailure("init", initFailure);
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            logLunarInputFailure(t);
+            lunarForgetScreen();
+        }
+    }
+
+    /**
+     * One frame of Lunar menu input. Returns immediately while vanilla is feeding the adapter,
+     * so the two paths never both deliver an event. Fail-safe: any Throwable drops the menu
+     * state (and hands raw mouse input back) instead of touching the game's input.
+     */
+    private static void lunarInputTick(Object minecraft) {
+        if (!ready || lunarScreen == null || minecraft == null) {
+            return;
+        }
+        try {
+            Object current = readObject(currentScreenField(minecraft), minecraft);
+            if (current == lunarWrapper) {
+                lunarWrapperCurrent = true;
+                lunarSuspendRawInput();
+                return;
+            }
+            if (current != null && current != lunarOpenedFrom) {
+                lunarForgetScreen();          // another screen took over
+                return;
+            }
+            if (lunarWrapperCurrent) {
+                lunarForgetScreen();          // the adapter was current and is gone
+                return;
+            }
+            lunarSuspendRawInput();
+            if (!lunarInputReady) {
+                return;
+            }
+            int width = readInt(lunarWrapperWidth, lunarWrapper);
+            int height = readInt(lunarWrapperHeight, lunarWrapper);
+            int displayWidth = displayWidthOf(minecraft);
+            int displayHeight = displayHeightOf(minecraft);
+            if (width <= 0 || height <= 0 || displayWidth <= 0 || displayHeight <= 0) {
+                return;
+            }
+            // The adapter's own handleMouseInput wrap (research/97 section 2): vanilla GUI
+            // pixels, never pre-multiplied; the position class divides by its own scale.
+            int mouseX = Mouse.getX() * width / displayWidth;
+            int mouseY = height - Mouse.getY() * height / displayHeight - 1;
+            lunarPollButtons(mouseX, mouseY);
+            lunarPollWheel(mouseX, mouseY);
+            lunarPollKeys(minecraft);
+        } catch (Throwable t) {
+            logLunarInputFailure(t);
+            lunarForgetScreen();
+        }
+    }
+
+    /** Polled button edges: mouseClicked on the press edge, mouseReleased on the release. */
+    private static void lunarPollButtons(int mouseX, int mouseY) {
+        for (int button = 0; button < lunarButtonsDown.length; button++) {
+            boolean down;
+            try {
+                down = Mouse.isButtonDown(button);
+            } catch (Throwable unsupported) {
+                return;
+            }
+            if (down == lunarButtonsDown[button]) {
+                continue;
+            }
+            lunarButtonsDown[button] = down;
+            invokeMouse(down ? lunarAdapterClick : lunarAdapterRelease, mouseX, mouseY, button);
+        }
+    }
+
+    private static void invokeMouse(Method method, int mouseX, int mouseY, int button) {
+        if (method == null) {
+            return;
+        }
+        try {
+            method.invoke(lunarWrapper, Integer.valueOf(mouseX), Integer.valueOf(mouseY),
+                    Integer.valueOf(button));
+        } catch (Throwable t) {
+            logLunarInputFailure(t);
+        }
+    }
+
+    /**
+     * Wheel: the raw delta goes to the Lunar screen's own wheel event; the widget accumulates
+     * delta / 3 and quantises to 5 px steps itself (research/97 section 3.7), so nothing here
+     * pre-splits or scales it.
+     */
+    private static void lunarPollWheel(int mouseX, int mouseY) {
+        if (lunarWheelMethod == null || lunarPositionCtor == null) {
+            return;
+        }
+        int wheel = Mouse.getDWheel();
+        if (wheel == 0) {
+            return;
+        }
+        if (wheel > LUNAR_WHEEL_LIMIT) {
+            wheel = LUNAR_WHEEL_LIMIT;
+        } else if (wheel < -LUNAR_WHEEL_LIMIT) {
+            wheel = -LUNAR_WHEEL_LIMIT;
+        }
+        Object position = newPosition(mouseX, mouseY);
+        if (position == null) {
+            return;
+        }
+        try {
+            lunarWheelMethod.invoke(lunarScreen, Integer.valueOf(wheel), position);
+        } catch (Throwable t) {
+            logLunarInputFailure(t);
+        }
+    }
+
+    /** Polled key edges; ESC is gated on the edit state, held keys repeat on the repeat toggle. */
+    private static void lunarPollKeys(Object minecraft) {
+        if (lunarAdapterKey == null) {
+            return;
+        }
+        boolean shift = Keyboard.isKeyDown(Keyboard.KEY_LSHIFT)
+                || Keyboard.isKeyDown(Keyboard.KEY_RSHIFT);
+        boolean caps = Keyboard.isKeyDown(Keyboard.KEY_CAPITAL);
+        for (int code = 1; code < lunarKeysDown.length; code++) {
+            boolean down;
+            try {
+                down = Keyboard.isKeyDown(code);
+            } catch (Throwable unsupported) {
+                break;
+            }
+            if (down == lunarKeysDown[code]) {
+                continue;
+            }
+            lunarKeysDown[code] = down;
+            if (!down) {
+                continue;
+            }
+            if (code == Keyboard.KEY_ESCAPE) {
+                lunarEscape(minecraft);
+                continue;
+            }
+            forwardKey(code, shift, caps);
+            lunarHeldKey = code;
+            lunarHeldSince = System.nanoTime();
+            lunarLastRepeat = lunarHeldSince;
+        }
+        // Lunar's mods page toggles Keyboard.enableRepeatEvents (research/97 section 3.6) and
+        // relies on repeats arriving as more keyTyped calls; poll mode has no event stream, so
+        // synthesise the same shape only while that toggle is on.
+        if (lunarHeldKey <= 0 || !isRepeatable(lunarHeldKey)
+                || !Keyboard.areRepeatEventsEnabled() || !Keyboard.isKeyDown(lunarHeldKey)) {
+            return;
+        }
+        long now = System.nanoTime();
+        if (now - lunarHeldSince < LUNAR_REPEAT_DELAY_NANOS
+                || now - lunarLastRepeat < LUNAR_REPEAT_PERIOD_NANOS) {
+            return;
+        }
+        lunarLastRepeat = now;
+        forwardKey(lunarHeldKey, shift, caps);
+    }
+
+    /** Forwards one key to the adapter's own keyTyped (KeyCode mapping + widget broadcast). */
+    private static void forwardKey(int keyCode, boolean shift, boolean caps) {
+        try {
+            lunarAdapterKey.invoke(lunarWrapper, Character.valueOf(lunarChar(keyCode, shift, caps)),
+                    Integer.valueOf(keyCode));
+        } catch (Throwable t) {
+            logLunarInputFailure(t);
+        }
+    }
+
+    /** ESC: a focused text widget consumes it; otherwise the screen closes (section 3.6). */
+    private static void lunarEscape(Object minecraft) {
+        if (lunarEditing()) {
+            forwardKey(Keyboard.KEY_ESCAPE, false, false);
+            return;
+        }
+        lunarClose(minecraft);
+    }
+
+    /** True while a widget reports it is editing; unknown answers as "not editing". */
+    private static boolean lunarEditing() {
+        try {
+            if (lunarHasTextFocus != null) {
+                return Boolean.TRUE.equals(lunarHasTextFocus.invoke(lunarWrapper));
+            }
+            if (lunarScreenEditing != null) {
+                return Boolean.TRUE.equals(lunarScreenEditing.invoke(lunarScreen));
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    /** Runs Lunar's own screen close once, then restores the screen the menu came from. */
+    private static void lunarClose(Object minecraft) {
+        Object wrapper = lunarWrapper;
+        boolean wrapperIsCurrent = false;
+        try {
+            wrapperIsCurrent = readObject(currentScreenField(minecraft), minecraft) == wrapper;
+        } catch (Throwable ignored) {
+        }
+        if (!wrapperIsCurrent && lunarAdapterClose != null) {
+            try {
+                lunarAdapterClose.invoke(wrapper);
+            } catch (Throwable t) {
+                logLunarMenuFailure("close", t);
+            }
+        }
+        try {
+            if (lunarDisplayMethod != null) {
+                lunarDisplayMethod.invoke(minecraft, lunarReturnBridge);
+            }
+        } catch (Throwable t) {
+            logLunarMenuFailure("restore", t);
+        }
+        lunarForgetScreen();
+    }
+
+    private static void lunarForgetScreen() {
+        lunarScreen = null;
+        lunarWrapper = null;
+        lunarReturnBridge = null;
+        lunarOpenedFrom = null;
+        lunarDisplayMethod = null;
+        lunarInputReady = false;
+        lunarWrapperCurrent = false;
+        lunarHeldKey = -1;
+        lunarRestoreRawInput();
+    }
+
+    /**
+     * Seed the polled state from the live devices so a button or key already held when the menu
+     * opens does not fire a phantom edge into it.
+     */
+    private static void seedDownState() {
+        for (int i = 0; i < lunarButtonsDown.length; i++) {
+            boolean down = false;
+            try {
+                down = Mouse.isButtonDown(i);
+            } catch (Throwable ignored) {
+            }
+            lunarButtonsDown[i] = down;
+        }
+        for (int code = 0; code < lunarKeysDown.length; code++) {
+            boolean down = false;
+            try {
+                down = Keyboard.isKeyDown(code);
+            } catch (Throwable unsupported) {
+                down = false;
+            }
+            lunarKeysDown[code] = down;
+        }
+    }
+
+    /**
+     * Raw input only feeds camera deltas; Lunar reads LWJGL Mouse for every hover, click, wheel
+     * and drag, so leaving raw registered while the menu is up desyncs the cursor
+     * (research/97 section 8.1). Disables only what was actually on; restore puts it back.
+     */
+    private static void lunarSuspendRawInput() {
+        if (lunarRawSuspended || lunarRawUnavailable) {
+            return;
+        }
+        try {
+            if (rawDX() == Integer.MIN_VALUE) {
+                return;                      // raw input already off
+            }
+            long hwnd = gameWindowHandle();
+            if (hwnd == 0L) {
+                return;
+            }
+            if (registerRawInput(hwnd, false)) {
+                lunarRawSuspended = true;
+            }
+        } catch (Throwable t) {
+            lunarRawUnavailable = true;      // agent without the raw-input natives
+        }
+    }
+
+    private static void lunarRestoreRawInput() {
+        if (!lunarRawSuspended) {
+            return;
+        }
+        lunarRawSuspended = false;
+        try {
+            long hwnd = gameWindowHandle();
+            if (hwnd != 0L) {
+                registerRawInput(hwnd, true);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** HWND of the LWJGL window via WindowsDisplay.hwnd (the same field OjbsHelper reads). */
+    private static long gameWindowHandle() {
+        try {
+            Class<?> windowsDisplay = Class.forName("org.lwjgl.opengl.WindowsDisplay", false,
+                    Boot.class.getClassLoader());
+            Field current = windowsDisplay.getDeclaredField("current_display");
+            current.setAccessible(true);
+            Object display = current.get(null);
+            if (display == null) {
+                return 0L;
+            }
+            Field hwnd = windowsDisplay.getDeclaredField("hwnd");
+            hwnd.setAccessible(true);
+            return hwnd.getLong(display);
+        } catch (Throwable ignored) {
+            return 0L;
+        }
+    }
+
+    /** Builds the Lunar position wrapper from vanilla GUI pixels; the class applies its scale. */
+    private static Object newPosition(double x, double y) {
+        Constructor<?> ctor = lunarPositionCtor;
+        if (ctor == null) {
+            return null;
+        }
+        try {
+            Class<?>[] types = ctor.getParameterTypes();
+            return ctor.newInstance(boxNumber(types[0], x), boxNumber(types[1], y));
+        } catch (Throwable t) {
+            logLunarInputFailure(t);
+            return null;
+        }
+    }
+
+    private static Object boxNumber(Class<?> type, double value) {
+        if (type == int.class) {
+            return Integer.valueOf((int) Math.round(value));
+        }
+        if (type == long.class) {
+            return Long.valueOf(Math.round(value));
+        }
+        if (type == float.class) {
+            return Float.valueOf((float) value);
+        }
+        if (type == short.class) {
+            return Short.valueOf((short) Math.round(value));
+        }
+        if (type == byte.class) {
+            return Byte.valueOf((byte) Math.round(value));
+        }
+        return Double.valueOf(value);
+    }
+
+    /**
+     * Resolves the position wrapper constructor. The event method may declare the mouse-position
+     * interface (mzrgplpociobhm); the concrete space class (seyehkvefyjkep and its siblings) is
+     * then looked up by name next to it in the same package, and its divisor
+     * (scaleFactor / DPI, or scaleFactor * LunarScale / DPI) does the wrapping.
+     */
+    private static Constructor<?> positionCtor(Class<?> posType, Class<?> screenClass,
+            ClassLoader loader) {
+        Constructor<?> direct = numericCtor(posType);
+        if (direct != null) {
+            return direct;
+        }
+        String[] names = {
+            "seyehkvefyjkep", "hwlvbzukbwyzzc", "jwrfjzbrxnwvrj", "xwaedvoezzaokd",
+            "ahaawxrxgnocgw", "ywejlsakcyvtoo"
+        };
+        String[] packages = {packageOf(posType), packageOf(screenClass)};
+        for (int p = 0; p < packages.length; p++) {
+            if (packages[p] == null) {
+                continue;
+            }
+            for (int n = 0; n < names.length; n++) {
+                try {
+                    Class<?> candidate = Class.forName(packages[p] + names[n], false, loader);
+                    if (!posType.isAssignableFrom(candidate)) {
+                        continue;
+                    }
+                    Constructor<?> ctor = numericCtor(candidate);
+                    if (ctor != null) {
+                        return ctor;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        return null;
+    }
+
+    private static String packageOf(Class<?> type) {
+        String name = type == null ? "" : type.getName();
+        int dot = name.lastIndexOf('.');
+        return dot < 0 ? null : name.substring(0, dot + 1);
+    }
+
+    private static Constructor<?> numericCtor(Class<?> type) {
+        if (type == null || type.isInterface()) {
+            return null;
+        }
+        Constructor<?>[] ctors = type.getDeclaredConstructors();
+        for (int i = 0; i < ctors.length; i++) {
+            Class<?>[] params = ctors[i].getParameterTypes();
+            if (params.length == 2 && isNumeric(params[0]) && isNumeric(params[1])) {
+                ctors[i].setAccessible(true);
+                return ctors[i];
+            }
+        }
+        return null;
+    }
+
+    private static boolean isNumeric(Class<?> type) {
+        return type == double.class || type == float.class || type == int.class
+                || type == long.class || type == short.class || type == byte.class;
+    }
+
+    /** Lunar screen wheel event: (int delta, position). Found by name, then by shape. */
+    private static Method wheelMethod(Class<?> screenClass) {
+        Method fallback = null;
+        Method[] methods = screenClass.getMethods();
+        for (int i = 0; i < methods.length; i++) {
+            Method method = methods[i];
+            if (method.getParameterCount() != 2) {
+                continue;
+            }
+            Class<?>[] params = method.getParameterTypes();
+            if (params[0] != int.class || params[1].isPrimitive()) {
+                continue;
+            }
+            if (LUNAR_M_WHEEL.equals(method.getName())) {
+                return method;
+            }
+            if (fallback == null) {
+                fallback = method;
+            }
+        }
+        return fallback;
+    }
+
+    /** Printable character for a LWJGL key code (US layout), or '\0' for action keys. */
+    private static char lunarChar(int keyCode, boolean shift, boolean caps) {
+        boolean upper = shift ^ caps;
+        if (keyCode >= Keyboard.KEY_1 && keyCode <= Keyboard.KEY_0) {
+            int index = keyCode - Keyboard.KEY_1;          // 0..9, KEY_0 is the last
+            return shift ? "!@#$%^&*()".charAt(index) : "1234567890".charAt(index);
+        }
+        if (keyCode >= Keyboard.KEY_Q && keyCode <= Keyboard.KEY_P) {
+            return letter("qwertyuiop", keyCode - Keyboard.KEY_Q, upper);
+        }
+        if (keyCode >= Keyboard.KEY_A && keyCode <= Keyboard.KEY_L) {
+            return letter("asdfghjkl", keyCode - Keyboard.KEY_A, upper);
+        }
+        if (keyCode >= Keyboard.KEY_Z && keyCode <= Keyboard.KEY_M) {
+            return letter("zxcvbnm", keyCode - Keyboard.KEY_Z, upper);
+        }
+        switch (keyCode) {
+            case Keyboard.KEY_SPACE: return ' ';
+            case Keyboard.KEY_MINUS: return shift ? '_' : '-';
+            case Keyboard.KEY_EQUALS: return shift ? '+' : '=';
+            case Keyboard.KEY_LBRACKET: return shift ? '{' : '[';
+            case Keyboard.KEY_RBRACKET: return shift ? '}' : ']';
+            case Keyboard.KEY_BACKSLASH: return shift ? '|' : '\\';
+            case Keyboard.KEY_SEMICOLON: return shift ? ':' : ';';
+            case Keyboard.KEY_APOSTROPHE: return shift ? '"' : '\'';
+            case Keyboard.KEY_GRAVE: return shift ? '~' : '`';
+            case Keyboard.KEY_COMMA: return shift ? '<' : ',';
+            case Keyboard.KEY_PERIOD: return shift ? '>' : '.';
+            case Keyboard.KEY_SLASH: return shift ? '?' : '/';
+            case Keyboard.KEY_MULTIPLY: return '*';
+            case Keyboard.KEY_DIVIDE: return '/';
+            case Keyboard.KEY_SUBTRACT: return '-';
+            case Keyboard.KEY_ADD: return '+';
+            case Keyboard.KEY_DECIMAL: return '.';
+            case Keyboard.KEY_NUMPAD0: return '0';
+            case Keyboard.KEY_NUMPAD1: return '1';
+            case Keyboard.KEY_NUMPAD2: return '2';
+            case Keyboard.KEY_NUMPAD3: return '3';
+            case Keyboard.KEY_NUMPAD4: return '4';
+            case Keyboard.KEY_NUMPAD5: return '5';
+            case Keyboard.KEY_NUMPAD6: return '6';
+            case Keyboard.KEY_NUMPAD7: return '7';
+            case Keyboard.KEY_NUMPAD8: return '8';
+            case Keyboard.KEY_NUMPAD9: return '9';
+            default: return '\0';
+        }
+    }
+
+    private static char letter(String row, int index, boolean upper) {
+        if (index < 0 || index >= row.length()) {
+            return '\0';
+        }
+        char c = row.charAt(index);
+        return upper ? Character.toUpperCase(c) : c;
+    }
+
+    /** Keys Lunar's text fields act on while held (text, backspace, delete, arrows, home/end). */
+    private static boolean isRepeatable(int keyCode) {
+        switch (keyCode) {
+            case Keyboard.KEY_BACK:
+            case Keyboard.KEY_DELETE:
+            case Keyboard.KEY_LEFT:
+            case Keyboard.KEY_RIGHT:
+            case Keyboard.KEY_HOME:
+            case Keyboard.KEY_END:
+            case Keyboard.KEY_UP:
+            case Keyboard.KEY_DOWN:
+                return true;
+            default:
+                return lunarChar(keyCode, false, false) != '\0';
+        }
+    }
+
+    private static Field currentScreenField(Object minecraft) {
+        Field field = mcCurrentScreen;
+        if (field == null && minecraft != null) {
+            field = publicField(minecraft.getClass(), "m");
+            mcCurrentScreen = field;
+        }
+        return field;
+    }
+
+    private static int displayWidthOf(Object minecraft) {
+        Field field = mcDisplayWidth;
+        if (field == null) {
+            field = publicField(minecraft.getClass(), "d");
+            mcDisplayWidth = field;
+        }
+        return readInt(field, minecraft);
+    }
+
+    private static int displayHeightOf(Object minecraft) {
+        Field field = mcDisplayHeight;
+        if (field == null) {
+            field = publicField(minecraft.getClass(), "e");
+            mcDisplayHeight = field;
+        }
+        return readInt(field, minecraft);
+    }
+
+    private static Field publicField(Class<?> type, String name) {
+        try {
+            return type.getField(name);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static Object readObject(Field field, Object target) {
+        if (field == null || target == null) {
+            return null;
+        }
+        try {
+            return field.get(target);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static int readInt(Field field, Object target) {
+        if (field == null || target == null) {
+            return 0;
+        }
+        try {
+            return field.getInt(target);
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+
+    private static Method findMethodLoose(Class<?> type, String name, Class<?>... params) {
+        for (Class<?> current = type; current != null; current = current.getSuperclass()) {
+            try {
+                Method method = current.getDeclaredMethod(name, params);
+                method.setAccessible(true);
+                return method;
+            } catch (Throwable ignored) {
+            }
+        }
+        return null;
+    }
+
+    /**
+     * GuiScreen method overridden by the adapter. A method still declared by {@code axu} itself
+     * is the vanilla empty body, not Lunar's forwarder, so it is refused.
+     */
+    private static Method adapterMethod(Class<?> wrapperClass, String name, Class<?>... params) {
+        Method method = findMethodLoose(wrapperClass, name, params);
+        if (method == null || VANILLA_GUI_SCREEN.equals(method.getDeclaringClass().getName())) {
+            return null;
+        }
+        return method;
+    }
+
+    private static void logLunarInputFailure(Throwable t) {
+        if (!lunarInputFailureLogged) {
+            lunarInputFailureLogged = true;
+            System.err.println("[ojbs-helper] Boot lunar menu input disabled: " + t);
         }
     }
 
