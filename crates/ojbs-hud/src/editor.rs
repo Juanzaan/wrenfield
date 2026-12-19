@@ -9,8 +9,9 @@ use ojbs_core::{Config, ModuleConfig, Theme};
 
 use crate::canvas::{Canvas, ElementRect};
 use crate::hud::{
-    anchor_origin, anchor_pivot, element_scale, effective_scale, lunar_anchor, next_lunar_anchor,
-    panel_index, position_for_pivot, resolve_position, set_lunar_anchor, set_panel_index, PAD,
+    anchor_origin, anchor_pivot, element_scale, effective_scale, lunar_anchor, LunarAnchor,
+    next_lunar_anchor, panel_index, position_for_pivot, resolve_position, set_lunar_anchor,
+    set_panel_index, PAD,
 };
 
 /// Absolute per-element scale limits, regardless of what the config block asks for.
@@ -71,6 +72,7 @@ pub enum PanelAction {
     CycleAnchor,
     PanelIndexDown,
     PanelIndexUp,
+    Reset,
     NudgeX(i32),
     NudgeY(i32),
 }
@@ -80,6 +82,8 @@ pub enum PanelAction {
 pub struct UndoStack {
     undo: Vec<Config>,
     redo: Vec<Config>,
+    last_burst_at: Option<Instant>,
+    last_burst_key: String,
 }
 
 impl UndoStack {
@@ -89,6 +93,30 @@ impl UndoStack {
             self.undo.remove(0);
         }
         self.redo.clear();
+        self.last_burst_at = None;
+        self.last_burst_key.clear();
+    }
+
+    /// Burst-coalescing record: folds repeated gestures of the same kind and selection
+    /// within 700 ms into a single undo step.
+    pub fn record_burst(&mut self, before: Config, now: Instant, key: &str) {
+        let burst = self
+            .last_burst_at
+            .map(|t| now.saturating_duration_since(t) <= Duration::from_millis(700))
+            .unwrap_or(false)
+            && self.last_burst_key == key
+            && !self.undo.is_empty();
+        if burst {
+            self.last_burst_at = Some(now);
+            return;
+        }
+        self.undo.push(before);
+        if self.undo.len() > UNDO_DEPTH {
+            self.undo.remove(0);
+        }
+        self.redo.clear();
+        self.last_burst_at = Some(now);
+        self.last_burst_key = key.to_string();
     }
 
     pub fn undo(&mut self, current: &mut Config) -> bool {
@@ -136,6 +164,97 @@ impl Debounce {
     pub fn pending(&self) -> bool {
         self.pending_at.is_some()
     }
+}
+
+/// Snap adjustment for one axis while dragging. Returns `(adjustment, guide_line)`.
+/// Anchors, screen centre, element edges/centres and 4 px padding are considered
+/// with a 5 px tolerance on centres and 2 px on edges; equal-gap candidates use 2 px.
+pub fn snap_axis(
+    pos: f32,
+    size: f32,
+    canvas: f32,
+    bounds: &[ElementRect],
+    self_id: &str,
+    horizontal: bool,
+) -> (f32, Option<f32>) {
+    const CENTER_TOL: f32 = 5.0;
+    const EDGE_TOL: f32 = 2.0;
+    let mut best_adjust = 0.0f32;
+    let mut best_dist = f32::MAX;
+    let mut best_guide: Option<f32> = None;
+
+    let mut consider = |target: f32, target_center: bool, mine_offset: f32, mine_center: bool| {
+        let mine = pos + mine_offset;
+        let d = (mine - target).abs();
+        let limit = if target_center || mine_center {
+            CENTER_TOL
+        } else {
+            EDGE_TOL
+        };
+        if d <= limit && d + 0.01 < best_dist {
+            best_dist = d;
+            best_adjust = target - mine;
+            best_guide = Some(target);
+        }
+    };
+
+    // Screen padding edges and centre.
+    consider(4.0, false, 0.0, false);
+    consider(canvas - 4.0, false, size, false);
+    consider(canvas * 0.5, true, size * 0.5, true);
+
+    // Anchors (all ten).
+    for a in LunarAnchor::ALL {
+        let (ax, ay) = anchor_origin(a, if horizontal { size } else { 0.0 }, if horizontal { 0.0 } else { size }, if horizontal { canvas } else { canvas }, if horizontal { canvas } else { canvas });
+        let origin = if horizontal { ax } else { ay };
+        consider(origin, false, 0.0, false); // edge
+        consider(origin + size * 0.5, true, size * 0.5, true); // centre
+    }
+
+    // Other elements: edges / centres, plus equal-gap candidates.
+    for o in bounds {
+        if o.id == self_id {
+            continue;
+        }
+        let (ox, ow) = if horizontal { (o.x, o.w) } else { (o.y, o.h) };
+        // edges / centres
+        consider(ox, false, 0.0, false);
+        consider(ox, false, size, false);
+        consider(ox + ow * 0.5, true, size * 0.5, true);
+        consider(ox + ow, false, 0.0, false);
+        consider(ox + ow, false, size, false);
+        // equal gap (2 px touch)
+        consider(ox - 2.0, false, size, false); // guide at ox-2, mine right edge
+        consider(ox + ow + 2.0, false, 0.0, false); // guide at ox+ow+2, mine left edge
+    }
+
+    // Grid fallback handled by caller; here if nothing matched keep 0.
+    if best_guide.is_none() {
+        return (0.0, None);
+    }
+    (best_adjust, best_guide)
+}
+
+/// Alias for [`snap_axis`] on the horizontal axis.
+pub fn snap_adjust_x(
+    pos: f32,
+    size: f32,
+    canvas: f32,
+    bounds: &[ElementRect],
+    self_id: &str,
+) -> (f32, Option<f32>) {
+    snap_axis(pos, size, canvas, bounds, self_id, true)
+}
+
+/// Alias for [`snap_axis`] on the vertical axis.
+pub fn snap_adjust_y(
+    pos: f32,
+    size: f32,
+    canvas: f32,
+    bounds: &[ElementRect],
+    self_id: &str,
+) -> (f32, Option<f32>) {
+    snap_axis(pos, size, canvas, bounds, self_id, false)
 }
 
 /// Rounds `v` to the nearest multiple of `grid`; a zero grid just rounds to whole pixels.
@@ -339,6 +458,15 @@ struct PanelRow {
     value: String,
 }
 
+/// Measurement overlay gaps for one element while dragging.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Measurement {
+    pub left: f32,
+    pub right: f32,
+    pub top: f32,
+    pub bottom: f32,
+}
+
 #[derive(Debug, Default)]
 pub struct Editor {
     pub active: bool,
@@ -350,6 +478,9 @@ pub struct Editor {
     marquee: Option<MarqueeDrag>,
     scale_drag: Option<ScaleDrag>,
     snap_preview: Option<ElementRect>,
+    /// Live snap guide lines (x, y) shown while dragging.
+    pub snap_guide_x: Option<f32>,
+    pub snap_guide_y: Option<f32>,
     panel_hits: Vec<(PanelAction, (f32, f32, f32, f32))>,
     undo: UndoStack,
     dirty: bool,
@@ -358,6 +489,11 @@ pub struct Editor {
     canvas_h: f32,
     /// Canvas size the layout was last clamped for; `None` forces a clamp on open.
     clamped_at: Option<(u32, u32)>,
+    /// Burst coalescing state for keyboard nudges (700 ms window).
+    last_nudge_at: Option<Instant>,
+    last_nudge_selection: String,
+    /// Current search query for the element list.
+    pub search_query: String,
 }
 
 impl Editor {
@@ -368,6 +504,128 @@ impl Editor {
     /// First selected module, in id order; the options panel edits this one and shows it.
     pub fn primary(&self) -> Option<&String> {
         self.selected.iter().next()
+    }
+
+    /// Number of selected modules.
+    pub fn selected_count(&self) -> usize {
+        self.selected.len()
+    }
+
+    /// Live snap guide lines while dragging.
+    pub fn snap_guides(&self) -> (Option<f32>, Option<f32>) {
+        (self.snap_guide_x, self.snap_guide_y)
+    }
+
+    /// Clears the live snap guides.
+    pub fn clear_snap_guides(&mut self) {
+        self.snap_guide_x = None;
+        self.snap_guide_y = None;
+    }
+
+    /// All element ids in draw order.
+    pub fn elements(&self) -> Vec<String> {
+        self.bounds.iter().map(|b| b.id.to_string()).collect()
+    }
+
+    /// Searchable element list: case-insensitive substring filter over element ids.
+    /// Alias for [`search_elements`].
+    pub fn search(&self, query: &str) -> Vec<String> {
+        self.search_elements(query)
+    }
+
+    pub fn search_elements(&self, query: &str) -> Vec<String> {
+        let q = query.to_ascii_lowercase();
+        self.bounds
+            .iter()
+            .filter(|b| q.is_empty() || b.id.to_ascii_lowercase().contains(&q))
+            .map(|b| b.id.to_string())
+            .collect()
+    }
+
+    /// Sets the current search query for the element list.
+    pub fn set_search_query(&mut self, query: String) {
+        self.search_query = query;
+    }
+
+    pub fn search_query(&self) -> &str {
+        &self.search_query
+    }
+
+    /// Measurement overlay: gaps from the element to the nearest neighbour or the
+    /// 4 px screen padding on each side. Returns `None` when the element is unknown.
+    pub fn measurement(&self, id: &str) -> Option<Measurement> {
+        let b = self.bounds.iter().find(|b| b.id == id)?;
+        let pad = 4.0;
+        let mut left_edge = pad;
+        let mut right_edge = self.canvas_w - pad;
+        let mut top_edge = pad;
+        let mut bottom_edge = self.canvas_h - pad;
+        for o in &self.bounds {
+            if o.id == b.id {
+                continue;
+            }
+            if o.y < b.y + b.h && o.y + o.h > b.y {
+                if o.x + o.w <= b.x && o.x + o.w > left_edge {
+                    left_edge = o.x + o.w;
+                }
+                if o.x >= b.x + b.w && o.x < right_edge {
+                    right_edge = o.x;
+                }
+            }
+            if o.x < b.x + b.w && o.x + o.w > b.x {
+                if o.y + o.h <= b.y && o.y + o.h > top_edge {
+                    top_edge = o.y + o.h;
+                }
+                if o.y >= b.y + b.h && o.y < bottom_edge {
+                    bottom_edge = o.y;
+                }
+            }
+        }
+        Some(Measurement {
+            left: (b.x - left_edge).max(0.0),
+            right: (right_edge - (b.x + b.w)).max(0.0),
+            top: (b.y - top_edge).max(0.0),
+            bottom: (bottom_edge - (b.y + b.h)).max(0.0),
+        })
+    }
+
+    /// Per-element reset: nearest anchor to the element's current drawn rect, then
+    /// zero offsets (Lunar's RMB reset). One undo step for the whole selection.
+    /// Alias for [`reset_selected_to_closest`].
+    pub fn reset_selected(&mut self, cfg: &mut Config) -> bool {
+        self.reset_selected_to_closest(cfg)
+    }
+
+    pub fn reset_selected_to_closest(&mut self, cfg: &mut Config) -> bool {
+        let ids: Vec<String> = self.selected.iter().cloned().collect();
+        if ids.is_empty() {
+            return false;
+        }
+        let before = cfg.clone();
+        for id in &ids {
+            let Some(b) = self.bounds.iter().find(|b| b.id == id).copied() else {
+                continue;
+            };
+            let Some(m) = cfg.modules.get_mut(id) else {
+                continue;
+            };
+            let mut best = lunar_anchor(m);
+            let mut best_dist = f32::MAX;
+            for a in LunarAnchor::ALL {
+                let (ax, ay) = anchor_origin(a, b.w, b.h, self.canvas_w, self.canvas_h);
+                let d = (ax - b.x).abs() + (ay - b.y).abs();
+                if d < best_dist {
+                    best_dist = d;
+                    best = a;
+                }
+            }
+            set_lunar_anchor(m, best);
+            m.dx = 0;
+            m.dy = 0;
+        }
+        self.undo.record(before);
+        self.mark_dirty();
+        true
     }
 
     /// Marks a config change for the debounced save.
@@ -391,6 +649,8 @@ impl Editor {
         self.marquee = None;
         self.scale_drag = None;
         self.snap_preview = None;
+        self.snap_guide_x = None;
+        self.snap_guide_y = None;
         self.clamped_at = None;
         if !want {
             self.hover = None;
@@ -595,18 +855,47 @@ impl Editor {
         let grid = cfg.hud.editor.grid;
         let mut corr_x = 0.0;
         let mut corr_y = 0.0;
+        let mut guide_x = None;
+        let mut guide_y = None;
         if let Some(&(_, px, py, pw, ph)) =
             drag.origins.iter().find(|(id, ..)| *id == drag.primary)
         {
             if cfg.hud.editor.snap {
-                let tx = snap_value(px + rdx, grid) - (px + rdx);
-                let ty = snap_value(py + rdy, grid) - (py + rdy);
-                let limit = cfg.hud.editor.snap_threshold.max(0.0);
-                if tx.abs() <= limit {
-                    corr_x = tx;
+                // Anchors + screen centre + other element edges/centres, 5 px centre / 2 px edges.
+                let (ax, gx) = snap_axis(
+                    px + rdx,
+                    pw,
+                    self.canvas_w,
+                    &self.bounds,
+                    drag.primary,
+                    true,
+                );
+                let (ay, gy) = snap_axis(
+                    py + rdy,
+                    ph,
+                    self.canvas_h,
+                    &self.bounds,
+                    drag.primary,
+                    false,
+                );
+                corr_x = ax;
+                corr_y = ay;
+                guide_x = gx;
+                guide_y = gy;
+                // Grid fallback when nothing magnetic is in range.
+                if guide_x.is_none() {
+                    let tx = snap_value(px + rdx, grid) - (px + rdx);
+                    let limit = cfg.hud.editor.snap_threshold.max(0.0);
+                    if tx.abs() <= limit {
+                        corr_x = tx;
+                    }
                 }
-                if ty.abs() <= limit {
-                    corr_y = ty;
+                if guide_y.is_none() {
+                    let ty = snap_value(py + rdy, grid) - (py + rdy);
+                    let limit = cfg.hud.editor.snap_threshold.max(0.0);
+                    if ty.abs() <= limit {
+                        corr_y = ty;
+                    }
                 }
             }
             self.snap_preview = Some(ElementRect {
@@ -617,6 +906,8 @@ impl Editor {
                 h: ph,
             });
         }
+        self.snap_guide_x = guide_x;
+        self.snap_guide_y = guide_y;
         let hud_scale = cfg.hud.scale;
         for (id, ox, oy, w, h) in &drag.origins {
             if let Some(m) = cfg.modules.get_mut(*id) {
@@ -672,11 +963,18 @@ impl Editor {
             }
         }
         self.snap_preview = None;
+        self.snap_guide_x = None;
+        self.snap_guide_y = None;
     }
 
     // ------------------------------------------------------------------
     // Keyboard
     // ------------------------------------------------------------------
+
+    /// Alias for [`key`].
+    pub fn apply_key(&mut self, cfg: &mut Config, key: EditorKey) -> bool {
+        self.key(cfg, key)
+    }
 
     /// Applies an editor key. Returns true when it changed something that must be saved.
     pub fn key(&mut self, cfg: &mut Config, key: EditorKey) -> bool {
@@ -740,6 +1038,9 @@ impl Editor {
                         }
                     }
                 }
+                self.undo.record(before);
+                self.mark_dirty();
+                true
             }
             EditorKey::Delete => {
                 for id in &ids {
@@ -747,6 +1048,9 @@ impl Editor {
                         m.enabled = false;
                     }
                 }
+                self.undo.record(before);
+                self.mark_dirty();
+                true
             }
             EditorKey::Nudge { dx, dy } => {
                 for id in &ids {
@@ -755,15 +1059,26 @@ impl Editor {
                         m.dy = m.dy.saturating_add(dy).clamp(-POSITION_LIMIT, POSITION_LIMIT);
                     }
                 }
+                let sel_key: String = ids.join(",");
+                let burst = self
+                    .last_nudge_at
+                    .map(|t| t.elapsed() <= Duration::from_millis(700))
+                    .unwrap_or(false)
+                    && self.last_nudge_selection == sel_key;
+                if !burst {
+                    self.undo.record(before);
+                }
+                self.last_nudge_at = Some(Instant::now());
+                self.last_nudge_selection = sel_key;
+                self.mark_dirty();
+                true
             }
             EditorKey::Undo | EditorKey::Redo => {
-                return self.apply_history(cfg, key == EditorKey::Undo);
+                self.last_nudge_at = None;
+                self.apply_history(cfg, key == EditorKey::Undo)
             }
-            _ => return false,
+            _ => false,
         }
-        self.undo.record(before);
-        self.mark_dirty();
-        true
     }
 
     fn apply_history(&mut self, cfg: &mut Config, undo: bool) -> bool {
@@ -876,6 +1191,10 @@ impl Editor {
         if ids.is_empty() {
             return;
         }
+        if action == PanelAction::Reset {
+            self.reset_selected_to_closest(cfg);
+            return;
+        }
         let range = scale_range(cfg.hud.editor.scale_min, cfg.hud.editor.scale_max);
         let step = cfg.hud.editor.scale_step.max(0.001);
         let hud_scale = cfg.hud.scale;
@@ -900,6 +1219,7 @@ impl Editor {
                 PanelAction::ToggleShadow => toggle_bool_option(m, "textShadow", true),
                 PanelAction::ToggleBackground => toggle_bool_option(m, "background", true),
                 PanelAction::CycleAnchor => set_lunar_anchor(m, next_lunar_anchor(lunar_anchor(m))),
+                PanelAction::Reset => {}
                 PanelAction::PanelIndexDown => {
                     set_panel_index(m, panel_index(m).saturating_sub(1));
                 }
@@ -1402,6 +1722,54 @@ mod tests {
         );
         assert!(x <= 1280.0 - 140.0, "extra clamped on screen, got {x}");
         assert_eq!(ed.undo.depth(), 1, "one clamp gesture is one snapshot");
+    }
+
+    #[test]
+    fn snap_axis_centers_and_edges() {
+        let bounds = [rect("other", 100.0, 100.0, 40.0, 20.0)];
+        let (adj, guide) = snap_axis(98.0, 40.0, 1280.0, &bounds, "self", true);
+        assert!(guide.is_some());
+        // edge within 2 px
+        assert!(adj.abs() <= 2.0);
+    }
+
+    #[test]
+    fn search_elements_filters_case_insensitively() {
+        let mut ed = open();
+        assert_eq!(ed.search_elements("FP"), vec!["fps"]);
+        assert_eq!(ed.search_elements(""), vec!["fps", "cps"]);
+    }
+
+    #[test]
+    fn measurement_returns_gaps() {
+        let mut ed = open();
+        let m = ed.measurement("fps").unwrap();
+        assert!(m.left >= 0.0 && m.right >= 0.0);
+    }
+
+    #[test]
+    fn reset_selected_to_closest_records_undo() {
+        let mut cfg = Config::new();
+        let mut ed = open();
+        ed.mouse_down(&mut cfg, 120.0, 110.0, Modifiers::default());
+        ed.mouse_up();
+        cfg.modules.get_mut("fps").unwrap().dx = 50;
+        let before = cfg.module("fps").unwrap().dx;
+        assert!(ed.reset_selected_to_closest(&mut cfg));
+        assert_eq!(cfg.module("fps").unwrap().dx, 0);
+        assert!(ed.undo.depth() >= 1);
+        let _ = before;
+    }
+
+    #[test]
+    fn nudge_burst_coalesces_within_window() {
+        let mut cfg = Config::new();
+        let mut ed = open();
+        ed.mouse_down(&mut cfg, 120.0, 110.0, Modifiers::default());
+        ed.mouse_up();
+        ed.key(&mut cfg, EditorKey::Nudge { dx: 1, dy: 0 });
+        ed.key(&mut cfg, EditorKey::Nudge { dx: 1, dy: 0 });
+        assert_eq!(ed.undo.depth(), 1, "two nudges coalesce into one undo step");
     }
 
     #[test]
