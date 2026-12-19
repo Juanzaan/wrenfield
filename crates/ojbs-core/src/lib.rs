@@ -21,6 +21,7 @@ pub mod mods_spec;
 pub mod options;
 pub mod server_mappings;
 pub mod sound;
+pub mod warp;
 pub mod waypoint;
 pub mod waypoints;
 
@@ -35,5 +36,6 @@ pub use keybinds::{
 pub use modules::{find, Anchor, Category, ModuleDef, REGISTRY};
 pub use options::{ConstOptionSpec, FactoryMethod, OptionType, OptionValue};
 pub use sound::{SoundCatalog, SoundEvent, SoundIdMap, SoundOption, SoundOptionKind};
+pub use warp::{Approx2d, Camera, CameraPair, Depth, Reprojection, WarpParams};
 pub use waypoint::{ApolloWaypointBridge, LcWaypointFile, LunarWaypointStore, WaypointChatPatterns};
 pub use waypoints::{Location, RenderConfig, Waypoint, WaypointGroup, WaypointStore};
