@@ -75,7 +75,8 @@ param(
     [switch]$Headless,
     [switch]$DryRun,
     [switch]$NoRefresh,
-    [switch]$SelfTestKillGuard
+    [switch]$SelfTestKillGuard,
+    [switch]$SelfTestInput
 )
 
 $ErrorActionPreference = 'Stop'
@@ -125,6 +126,15 @@ $script:LastCaptureHwnd = [IntPtr]::Zero
 $script:LastCaptureMode = ''
 $script:LastCaptureDiag = ''
 $script:GameExitReason = ''
+# Window identity: hwnd alone is never trusted, the tuple is (pid, creation
+# time, image path) revalidated before every action (research/109 section 1.1).
+$script:WindowTarget = $null
+# Input backend enum: SendInput (real input stream) is preferred; PostMessage is
+# only the fallback when SendInput is UIPI-blocked (research/109 section 4.6).
+$script:InputBackend = 'unset'
+$script:QpcFrequency = 0L
+$script:TimerPeriodRaised = $false
+$script:WgcHelperPath = Join-Path $PSScriptRoot 'wgc-capture.exe'
 $script:OutLog = Join-Path $OutDir 'game-out.log'
 $script:ErrLog = Join-Path $OutDir 'game-err.log'
 
@@ -142,7 +152,7 @@ public struct OjbsPoint { public int X; public int Y; }
 public static class OjbsNative {
     public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
 
-    [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+    [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr value);
     [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int count);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hWnd, StringBuilder text, int count);
@@ -160,10 +170,40 @@ public static class OjbsNative {
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
     [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
     [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
-    [DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
-    [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint uCode, uint uMapType);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern uint MapVirtualKey(uint uCode, uint uMapType);
+    [DllImport("user32.dll", SetLastError = true)] public static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
+    [DllImport("user32.dll", SetLastError = true)] public static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")] public static extern IntPtr GetDC(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
+    [DllImport("gdi32.dll")] public static extern bool BitBlt(IntPtr hdcDest, int xDest, int yDest, int w, int h, IntPtr hdcSrc, int xSrc, int ySrc, uint rop);
+    [DllImport("kernel32.dll")] public static extern bool QueryPerformanceFrequency(out long frequency);
+    [DllImport("kernel32.dll")] public static extern bool QueryPerformanceCounter(out long counter);
+    [DllImport("winmm.dll")] public static extern uint timeBeginPeriod(uint milliseconds);
+    [DllImport("winmm.dll")] public static extern uint timeEndPeriod(uint milliseconds);
     [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr hWnd);
     [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint flags);
+
+    public const int WM_KEYDOWN = 0x0100;
+    public const int WM_KEYUP = 0x0101;
+    public const int WM_SYSKEYDOWN = 0x0104;
+    public const int WM_SYSKEYUP = 0x0105;
+    public const uint SRCCOPY_CAPTUREBLT = 0x00CC0020u | 0x40000000u;
+    public const uint MAPVK_VK_TO_VSC_EX = 4;
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MOUSEINPUT { public int dx; public int dy; public uint mouseData; public uint dwFlags; public uint time; public IntPtr dwExtraInfo; }
+    [StructLayout(LayoutKind.Sequential)]
+    public struct KEYBDINPUT { public ushort wVk; public ushort wScan; public uint dwFlags; public uint time; public IntPtr dwExtraInfo; }
+    [StructLayout(LayoutKind.Sequential)]
+    public struct HARDWAREINPUT { public uint uMsg; public ushort wParamL; public ushort wParamH; }
+    [StructLayout(LayoutKind.Explicit)]
+    public struct INPUTUNION {
+        [FieldOffset(0)] public MOUSEINPUT mi;
+        [FieldOffset(0)] public KEYBDINPUT ki;
+        [FieldOffset(0)] public HARDWAREINPUT hi;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    public struct INPUT { public uint type; public INPUTUNION u; }
 
     public static IntPtr FindGameWindow(string titlePart, string classPart, int processId) {
         IntPtr found = IntPtr.Zero;
@@ -222,45 +262,48 @@ public static class OjbsNative {
         return rows.ToArray();
     }
 
-    public static bool ForceForeground(IntPtr hWnd) {
-        if (hWnd == IntPtr.Zero) return false;
-        if (IsIconic(hWnd)) ShowWindow(hWnd, 9);   // SW_RESTORE
-        ShowWindow(hWnd, 5);                        // SW_SHOW
-        BringWindowToTop(hWnd);
-        SetWindowPos(hWnd, IntPtr.Zero, 0, 0, 0, 0, 0x0040 | 0x0001 | 0x0002); // SWP_SHOWWINDOW, NOSIZE, NOMOVE
-        // Tapping ALT makes the shell treat this as user input, which releases the
-        // foreground lock that keeps a background console from stealing focus.
-        keybd_event(0x12, 0, 0, UIntPtr.Zero);
-        bool ok = SetForegroundWindow(hWnd);
-        keybd_event(0x12, 0, 2, UIntPtr.Zero);
-        if (!ok) {
-            uint fgPid;
-            uint fgThread = GetWindowThreadProcessId(GetForegroundWindow(), out fgPid);
-            uint thisThread = GetCurrentThreadId();
-            if (fgThread != 0 && fgThread != thisThread) {
-                AttachThreadInput(thisThread, fgThread, true);
-                ok = SetForegroundWindow(hWnd);
-                BringWindowToTop(hWnd);
-                SetFocus(hWnd);
-                AttachThreadInput(thisThread, fgThread, false);
-            } else {
-                SetFocus(hWnd);
-            }
-        } else {
-            SetFocus(hWnd);
-        }
-        return ok;
+    // lParam for WM_KEYDOWN/WM_KEYUP: repeat 1, scan code, extended bit,
+    // previous state, transition. A key-up with lParam 0 is read as a key-down
+    // by LWJGL (bit 31 is the transition flag), so this is built, never zero.
+    // MapVirtualKey's VSC_EX mode returns the 0xE0 prefix only on some systems
+    // (this one returns 0x004B for VK_LEFT), so the extended bit also comes from
+    // the documented extended-key set.
+    private static bool IsExtendedVirtualKey(byte vk) {
+        return (vk >= 0x21 && vk <= 0x28) || vk == 0x2D || vk == 0x2E || vk == 0x90 ||
+               vk == 0x6F || vk == 0xA3 || vk == 0xA5 || vk == 0x5B || vk == 0x5C || vk == 0x5D;
     }
 
-    public static void PressKey(byte vk, int holdMs) {
-        // The scan code comes from the vk, not from the caller: LWJGL's keyboard
-        // state is indexed by the message's scan code, and a zero scan makes
-        // keybd_event input invisible to Keyboard.isKeyDown even though the
-        // window message reaches the game (ESC via vanilla still works).
-        byte scan = (byte)MapVirtualKey(vk, 0);
-        keybd_event(vk, scan, 0, UIntPtr.Zero);       // key down
-        System.Threading.Thread.Sleep(holdMs);
-        keybd_event(vk, scan, 2, UIntPtr.Zero);       // KEYEVENTF_KEYUP
+    public static IntPtr BuildKeyLParam(byte vk, bool up, bool previousDown) {
+        uint scanEx = MapVirtualKey(vk, MAPVK_VK_TO_VSC_EX);
+        uint scan = scanEx & 0xFF;
+        bool extended = (((scanEx >> 8) & 0xFF) == 0xE0) || IsExtendedVirtualKey(vk);
+        uint lp = 1u | (scan << 16) | (extended ? (1u << 24) : 0u);
+        if (previousDown) lp |= 1u << 30;
+        if (up) lp |= (1u << 30) | (1u << 31);
+        return (IntPtr)(int)lp;
+    }
+
+    // Real input stream: updates async key state and raw input, unlike a message.
+    public static bool SendKeyInput(byte vk, bool down) {
+        INPUT[] inputs = new INPUT[1];
+        inputs[0].type = 1; // INPUT_KEYBOARD
+        uint scanEx = MapVirtualKey(vk, MAPVK_VK_TO_VSC_EX);
+        inputs[0].u.ki.wVk = vk;
+        inputs[0].u.ki.wScan = (ushort)(scanEx & 0xFF);
+        uint flags = down ? 0u : 2u;                       // KEYEVENTF_KEYUP
+        if ((((scanEx >> 8) & 0xFF) == 0xE0) || IsExtendedVirtualKey(vk)) flags |= 1u; // KEYEVENTF_EXTENDEDKEY
+        inputs[0].u.ki.dwFlags = flags;
+        inputs[0].u.ki.dwExtraInfo = IntPtr.Zero;
+        return SendInput(1, inputs, Marshal.SizeOf(typeof(INPUT))) == 1;
+    }
+
+    // Message-queue path for a target that never gets real input.
+    public static bool PostKeyMessage(IntPtr hwnd, byte vk, bool up) {
+        bool alt = vk == 0x12 || vk == 0xA4 || vk == 0xA5; // ALT arrives as SYSKEY
+        uint msg = (uint)(up ? (alt ? WM_SYSKEYUP : WM_KEYUP) : (alt ? WM_SYSKEYDOWN : WM_KEYDOWN));
+        IntPtr lp = BuildKeyLParam(vk, up, false);
+        if (alt) lp = (IntPtr)((int)lp | (1 << 29));       // context code
+        return PostMessage(hwnd, msg, (IntPtr)vk, lp);
     }
 }
 '@
@@ -315,6 +358,20 @@ public static class OjbsPixel {
         return total == 0 ? 0.0 : (double)diff / total;
     }
 
+    // True when the frame carries real content: a non-trivial luma range and
+    // something brighter than near-black. A uniform or all-black PrintWindow
+    // result returns true from the API but fails here.
+    public static bool HasContent(byte[] data, int stride, int minLumaRange, int minMaxLuma) {
+        if (data == null || stride <= 0) return false;
+        int min = 255, max = 0;
+        for (int i = 0; i + 3 < data.Length; i += 16) {
+            int l = (data[i] + data[i + 1] + data[i + 2]) / 3;
+            if (l < min) min = l;
+            if (l > max) max = l;
+        }
+        return max >= minMaxLuma && (max - min) >= minLumaRange;
+    }
+
     // Mean luminance of the centre region, used to tell the menu backdrop (a 75%
     // black overlay) from ordinary world motion.
     public static double MeanLuma(byte[] data, int stride, int width, int height, double margin) {
@@ -340,7 +397,10 @@ public static class OjbsPixel {
 
 if (-not ('OjbsNative' -as [type])) { Add-Type -TypeDefinition $NativeSource }
 if (-not ('OjbsPixel' -as [type])) { Add-Type -TypeDefinition $PixelSource }
-[void][OjbsNative]::SetProcessDPIAware()
+# PerMonitorV2 on this thread before any HWND is touched: every coordinate the
+# rig reads is then a physical desktop pixel (item 2 of research/109 section 8).
+$script:DpiContext = [OjbsNative]::SetThreadDpiAwarenessContext([IntPtr](-4))
+Write-Host ("dpi         thread context PerMonitorV2 (previous {0})" -f $script:DpiContext)
 
 # --- small helpers -----------------------------------------------------------
 function Add-Check {
@@ -577,172 +637,371 @@ function Format-WindowDiagnostics {
         $Diag.Hwnd.ToInt64(), $Diag.IsWindow, $Diag.Visible, $Diag.Iconic, $Diag.WindowRect, $Diag.ClientRect)
 }
 
-# The handle found at world load is not identity: the game recreates its window
-# on a display-mode change and can hide or minimise it, so it is re-resolved
-# right before every capture. Order: the old handle while it is still a window,
-# a fresh enum by process id + title/class, a title/class enum without the pid
-# filter, then the process MainWindowHandle.
-function Resolve-GameHwnd {
-    param([IntPtr]$Hwnd = [IntPtr]::Zero, [int]$TimeoutSec = 10)
+# --- window identity ---------------------------------------------------------
+# A bare hwnd or pid is never identity: the window can be recreated and the pid
+# recycled. The target tuple is (hwnd, pid, image path, creation time), captured
+# once and revalidated before every focus or capture (research/109 section 1.1).
+function New-WindowTarget {
+    param($Hwnd)
     $Hwnd = As-Hwnd $Hwnd
+    if ($Hwnd -eq [IntPtr]::Zero -or -not [OjbsNative]::IsWindow($Hwnd)) { return $null }
+    $procId = 0
+    [void][OjbsNative]::GetWindowThreadProcessId($Hwnd, [ref]$procId)
+    if ($procId -le 0) { return $null }
+    $proc = Get-Process -Id $procId -ErrorAction SilentlyContinue
+    if (-not $proc) { return $null }
+    $path = ''
+    try { $path = $proc.MainModule.FileName } catch { $path = '' }
+    return [pscustomobject]@{
+        Hwnd         = $Hwnd
+        Pid          = [int]$procId
+        ImagePath    = $path
+        CreationTime = $proc.StartTime
+    }
+}
+
+function Format-WindowTarget {
+    param($Target)
+    if (-not $Target) { return 'none' }
+    return ("hwnd 0x{0:X} pid {1} created {2:o} image '{3}'" -f `
+        (As-Hwnd $Target.Hwnd).ToInt64(), $Target.Pid, $Target.CreationTime, $Target.ImagePath)
+}
+
+function Test-WindowTarget {
+    param($Target)
+    if (-not $Target) { return $false }
+    $hwnd = As-Hwnd $Target.Hwnd
+    if ($hwnd -eq [IntPtr]::Zero -or -not [OjbsNative]::IsWindow($hwnd)) { return $false }
+    $procId = 0
+    [void][OjbsNative]::GetWindowThreadProcessId($hwnd, [ref]$procId)
+    if ([int]$procId -ne [int]$Target.Pid) { return $false }
+    $proc = Get-Process -Id $Target.Pid -ErrorAction SilentlyContinue
+    if (-not $proc) { return $false }
+    try {
+        if ($proc.StartTime -ne $Target.CreationTime) { return $false }
+        if ($Target.ImagePath) {
+            $path = $proc.MainModule.FileName
+            if (-not [string]::Equals($path, $Target.ImagePath, [System.StringComparison]::OrdinalIgnoreCase)) { return $false }
+        }
+    } catch {
+        return $false
+    }
+    return $true
+}
+
+function Format-UnresolvedWindow {
+    Write-Host 'window      target unresolved; running process and window dump'
+    $proc = if ($script:GamePid -gt 0) { Get-Process -Id $script:GamePid -ErrorAction SilentlyContinue } else { $null }
+    $alive = if ($proc) { -not $proc.HasExited } else { $false }
+    $mainHandle = if ($proc) { (As-Hwnd $proc.MainWindowHandle).ToInt64() } else { 0 }
+    Write-Host ("window      game pid {0} alive {1} MainWindowHandle 0x{2:X}" -f $script:GamePid, $alive, $mainHandle)
+    if ($script:GamePid -gt 0) {
+        $rows = @([OjbsNative]::ListProcessWindows($script:GamePid, 20))
+        Write-Host ("window      top-level windows of pid {0}: {1}" -f $script:GamePid, $(if ($rows.Count) { '' } else { 'none' }))
+        foreach ($row in $rows) { Write-Host "              $row" }
+    }
+    $titleMatches = @([OjbsNative]::ListWindows(200) | Where-Object { $_ -match 'Minecraft|LWJGL' })
+    Write-Host ("window      titled windows matching Minecraft/LWJGL: {0}" -f $(if ($titleMatches.Count) { '' } else { 'none' }))
+    foreach ($row in $titleMatches) { Write-Host "              $row" }
+}
+
+# Revalidate the target, or re-enumerate the same window by title/class/pid and
+# process MainWindowHandle. Never trusts the stored handle without the tuple.
+function Resolve-WindowTarget {
+    param($Target = $null, [int]$TimeoutSec = 15)
     $deadline = (Get-Date).AddSeconds($TimeoutSec)
-    $candidate = [IntPtr]::Zero
     $lastReason = ''
     while ((Get-Date) -lt $deadline) {
-        if ($Hwnd -ne [IntPtr]::Zero -and [OjbsNative]::IsWindow($Hwnd)) {
-            $candidate = $Hwnd
-            $lastReason = 'stored hwnd still valid'
-            break
-        }
-        $lastReason = 'stored hwnd is not a window'
-        $found = As-Hwnd ([OjbsNative]::FindGameWindow($WindowTitlePart, $WindowClassPart, $script:GamePid))
-        if ($found -ne [IntPtr]::Zero) {
-            $candidate = $found
-            $lastReason = 'enum match by title/class/pid'
-            break
-        }
-        $found = As-Hwnd ([OjbsNative]::FindGameWindow($WindowTitlePart, $WindowClassPart, 0))
-        if ($found -ne [IntPtr]::Zero) {
-            $candidate = $found
-            $lastReason = 'enum match by title/class (pid filter dropped)'
-            break
-        }
-        $lastReason = 'no window matches title/class'
-        $main = [IntPtr]::Zero
-        if ($script:GameJavaProcess) {
-            try {
-                $script:GameJavaProcess.Refresh()
-                $main = As-Hwnd $script:GameJavaProcess.MainWindowHandle
-            } catch {
+        if (Test-WindowTarget $Target) {
+            $script:WindowTarget = $Target
+            $hwnd = As-Hwnd $Target.Hwnd
+            $reason = 'identity revalidated'
+        } else {
+            $reason = 'stored target invalid or absent'
+            $hwnd = [IntPtr]::Zero
+            $found = As-Hwnd ([OjbsNative]::FindGameWindow($WindowTitlePart, $WindowClassPart, $script:GamePid))
+            if ($found -ne [IntPtr]::Zero) {
+                $hwnd = $found
+                $reason = 'enum match by title/class/pid'
+            } else {
+                $found = As-Hwnd ([OjbsNative]::FindGameWindow($WindowTitlePart, $WindowClassPart, 0))
+                if ($found -ne [IntPtr]::Zero) {
+                    $hwnd = $found
+                    $reason = 'enum match by title/class (pid filter dropped)'
+                }
+            }
+            if ($hwnd -eq [IntPtr]::Zero) {
                 $main = [IntPtr]::Zero
+                if ($script:GameJavaProcess) {
+                    try {
+                        $script:GameJavaProcess.Refresh()
+                        $main = As-Hwnd $script:GameJavaProcess.MainWindowHandle
+                    } catch {
+                        $main = [IntPtr]::Zero
+                    }
+                }
+                if ($main -eq [IntPtr]::Zero -and $script:GamePid -gt 0) {
+                    $proc = Get-Process -Id $script:GamePid -ErrorAction SilentlyContinue
+                    if ($proc) {
+                        try { $main = As-Hwnd $proc.MainWindowHandle } catch { $main = [IntPtr]::Zero }
+                    }
+                }
+                if ($main -ne [IntPtr]::Zero -and [OjbsNative]::IsWindow($main)) {
+                    $hwnd = $main
+                    $reason = 'process MainWindowHandle'
+                }
             }
-        }
-        if ($main -eq [IntPtr]::Zero -and $script:GamePid -gt 0) {
-            $proc = Get-Process -Id $script:GamePid -ErrorAction SilentlyContinue
-            if ($proc) {
-                try { $main = As-Hwnd $proc.MainWindowHandle } catch { $main = [IntPtr]::Zero }
+            if ($hwnd -eq [IntPtr]::Zero) {
+                $lastReason = 'no window matches title/class and no MainWindowHandle'
+                if ($script:GameProcess -and $script:GameProcess.HasExited) { break }
+                Start-Sleep -Milliseconds 300
+                continue
             }
+            $Target = New-WindowTarget $hwnd
+            if (-not $Target) {
+                $lastReason = 'window has no owning process'
+                Start-Sleep -Milliseconds 300
+                continue
+            }
+            Write-Host ("window      {0} ({1})" -f (Format-WindowTarget $Target), $reason)
         }
-        if ($main -ne [IntPtr]::Zero -and [OjbsNative]::IsWindow($main)) {
-            $candidate = $main
-            $lastReason = 'process MainWindowHandle'
-            break
+        $script:WindowTarget = $Target
+        $hwnd = As-Hwnd $Target.Hwnd
+        # Hidden or minimised has no drawable client area; restore before use.
+        if ([OjbsNative]::IsIconic($hwnd)) {
+            [void][OjbsNative]::ShowWindow($hwnd, 9)   # SW_RESTORE
+            Start-Sleep -Milliseconds 300
         }
-        $lastReason = "$lastReason and no MainWindowHandle"
-        if ($script:GameProcess -and $script:GameProcess.HasExited) { break }
-        Start-Sleep -Milliseconds 300
-    }
-    if ($candidate -eq [IntPtr]::Zero) {
-        Write-Host "window      unresolved after ${TimeoutSec}s ($lastReason)"
-        $proc = if ($script:GamePid -gt 0) { Get-Process -Id $script:GamePid -ErrorAction SilentlyContinue } else { $null }
-        $alive = if ($proc) { -not $proc.HasExited } else { $false }
-        $mainHandle = if ($proc) { (As-Hwnd $proc.MainWindowHandle).ToInt64() } else { 0 }
-        Write-Host ("window      game pid {0} alive {1} MainWindowHandle 0x{2:X}" -f $script:GamePid, $alive, $mainHandle)
-        if ($script:GamePid -gt 0) {
-            $rows = @([OjbsNative]::ListProcessWindows($script:GamePid, 20))
-            Write-Host ("window      top-level windows of pid {0}: {1}" -f $script:GamePid, $(if ($rows.Count) { '' } else { 'none' }))
-            foreach ($row in $rows) { Write-Host "              $row" }
+        if (-not [OjbsNative]::IsWindowVisible($hwnd)) {
+            [void][OjbsNative]::ShowWindow($hwnd, 5)   # SW_SHOW
+            Start-Sleep -Milliseconds 300
         }
-        $titleMatches = @([OjbsNative]::ListWindows(200) | Where-Object { $_ -match 'Minecraft|LWJGL' })
-        Write-Host ("window      titled windows matching Minecraft/LWJGL: {0}" -f $(if ($titleMatches.Count) { '' } else { 'none' }))
-        foreach ($row in $titleMatches) { Write-Host "              $row" }
-        return [IntPtr]::Zero
+        return $Target
     }
-    if ($candidate -ne $Hwnd) {
-        Write-Host ("window      re-resolved hwnd 0x{0:X} (was 0x{1:X}; {2})" -f $candidate.ToInt64(), $Hwnd.ToInt64(), $lastReason)
+    Write-Host "window      unresolved after ${TimeoutSec}s ($lastReason)"
+    Format-UnresolvedWindow
+    return $null
+}
+
+# --- timing harness ----------------------------------------------------------
+# QPF once, QPC deltas everywhere; timeBeginPeriod(1) is scoped to the run.
+function Get-QpcTicks {
+    $counter = 0L
+    if (-not [OjbsNative]::QueryPerformanceCounter([ref]$counter)) { throw 'QueryPerformanceCounter failed' }
+    return $counter
+}
+
+function Get-ElapsedMs {
+    param([long]$StartTicks)
+    if ($script:QpcFrequency -le 0) { return 0.0 }
+    $now = Get-QpcTicks
+    return [Math]::Round(1000.0 * ($now - $StartTicks) / $script:QpcFrequency, 1)
+}
+
+# --- input backend -----------------------------------------------------------
+# SendInput writes the real input stream (async key state, raw input, foreground
+# queue); PostMessage only reaches one window queue and is the fallback when
+# SendInput is blocked (UIPI). The choice is logged, never silent.
+function Send-KeyInput {
+    param([IntPtr]$Hwnd, [byte]$Vk, [bool]$Down)
+    $sent = $false
+    try { $sent = [OjbsNative]::SendKeyInput($Vk, $Down) } catch { $sent = $false }
+    if ($sent) {
+        if ($script:InputBackend -ne 'SendInput') {
+            $script:InputBackend = 'SendInput'
+            Write-Host 'input       backend SendInput (real input stream)'
+        }
+        return 'SendInput'
     }
-    # A hidden or minimised window has no drawable client area; bring it back.
-    if ([OjbsNative]::IsIconic($candidate)) {
-        [void][OjbsNative]::ShowWindow($candidate, 9)   # SW_RESTORE
-        Start-Sleep -Milliseconds 300
+    if ($script:InputBackend -ne 'PostMessage') {
+        $script:InputBackend = 'PostMessage'
+        Write-Host 'input       SendInput returned 0 (UIPI-blocked or no foreground queue); backend PostMessage'
     }
-    if (-not [OjbsNative]::IsWindowVisible($candidate)) {
-        [void][OjbsNative]::ShowWindow($candidate, 5)   # SW_SHOW
-        Start-Sleep -Milliseconds 300
+    [void][OjbsNative]::PostKeyMessage((As-Hwnd $Hwnd), $Vk, (-not $Down))
+    return 'PostMessage'
+}
+
+function Press-Key {
+    param($Hwnd, [byte]$Vk, [int]$HoldMs)
+    $start = Get-QpcTicks
+    $backend = Send-KeyInput -Hwnd (As-Hwnd $Hwnd) -Vk $Vk -Down $true
+    Start-Sleep -Milliseconds $HoldMs
+    [void](Send-KeyInput -Hwnd (As-Hwnd $Hwnd) -Vk $Vk -Down $false)
+    Write-Host ("input       vk 0x{0:X} hold {1} ms via {2} ({3} ms)" -f $Vk, $HoldMs, $backend, (Get-ElapsedMs $start))
+}
+
+# --- focus acquisition -------------------------------------------------------
+# SetForegroundWindow is a permission system: direct, then the ALT nudge, then
+# AttachThreadInput as a bounded last resort that always detaches.
+function Invoke-FocusAcquire {
+    param($Target, [int]$TimeoutSec = 8)
+    $deadline = (Get-Date).AddSeconds($TimeoutSec)
+    $Target = Resolve-WindowTarget -Target $Target -TimeoutSec $TimeoutSec
+    if (-not $Target) { return 'no-window' }
+    $hwnd = As-Hwnd $Target.Hwnd
+
+    [void][OjbsNative]::SetForegroundWindow($hwnd)
+    Start-Sleep -Milliseconds 150
+    if ([OjbsNative]::GetForegroundWindow() -eq $hwnd) { return 'SetForegroundWindow' }
+
+    Write-Host 'focus       SetForegroundWindow did not take; trying the ALT nudge via SendInput'
+    [void](Send-KeyInput -Hwnd $hwnd -Vk 0x12 -Down $true)
+    Start-Sleep -Milliseconds 60
+    [void][OjbsNative]::SetForegroundWindow($hwnd)
+    [void](Send-KeyInput -Hwnd $hwnd -Vk 0x12 -Down $false)
+    Start-Sleep -Milliseconds 150
+    if ([OjbsNative]::GetForegroundWindow() -eq $hwnd) { return 'ALT nudge' }
+
+    Write-Host 'focus       ALT nudge did not take; AttachThreadInput as the last resort (bounded)'
+    $foreground = [OjbsNative]::GetForegroundWindow()
+    $foregroundPid = 0
+    $foregroundThread = [OjbsNative]::GetWindowThreadProcessId($foreground, [ref]$foregroundPid)
+    $thisThread = [OjbsNative]::GetCurrentThreadId()
+    $attached = $false
+    try {
+        if ($foregroundThread -ne 0 -and $foregroundThread -ne $thisThread) {
+            $attached = [OjbsNative]::AttachThreadInput($thisThread, $foregroundThread, $true)
+        }
+        for ($i = 0; $i -lt 5 -and (Get-Date) -lt $deadline; $i++) {
+            [void][OjbsNative]::BringWindowToTop($hwnd)
+            [void][OjbsNative]::SetForegroundWindow($hwnd)
+            [void][OjbsNative]::SetFocus($hwnd)
+            Start-Sleep -Milliseconds 200
+            if ([OjbsNative]::GetForegroundWindow() -eq $hwnd) { return 'AttachThreadInput' }
+        }
+    } finally {
+        if ($attached) { [void][OjbsNative]::AttachThreadInput($thisThread, $foregroundThread, $false) }
     }
-    return $candidate
+    return 'none'
+}
+
+# --- capture ladder ----------------------------------------------------------
+function Test-BitmapContent {
+    param([System.Drawing.Bitmap]$Bitmap)
+    $pixels = Get-BitmapPixels $Bitmap
+    return [OjbsPixel]::HasContent($pixels.Bytes, $pixels.Stride, 8, 12)
 }
 
 function New-PrintWindowBitmap {
-    param($Hwnd)
+    param($Hwnd, $Geometry, [uint32]$Flags)
     $Hwnd = As-Hwnd $Hwnd
-    $wr = New-Object OjbsRect
-    if (-not [OjbsNative]::GetWindowRect($Hwnd, [ref]$wr)) { throw 'GetWindowRect failed for PrintWindow fallback' }
-    $width = $wr.Right - $wr.Left
-    $height = $wr.Bottom - $wr.Top
-    if ($width -le 0 -or $height -le 0) { throw 'game window rect is empty for PrintWindow fallback' }
-    $bitmap = New-Object System.Drawing.Bitmap $width, $height
+    if ($Geometry.Width -le 0 -or $Geometry.Height -le 0) { throw 'game window client rect is empty' }
+    $bitmap = New-Object System.Drawing.Bitmap $Geometry.Width, $Geometry.Height
     try {
         $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
         try {
             $hdc = $graphics.GetHdc()
             try {
-                # flags 2 = PW_RENDERFULLCONTENT: renders DWM-composited windows,
-                # including ones that CopyFromScreen cannot see.
-                $ok = [OjbsNative]::PrintWindow($Hwnd, $hdc, 2)
+                $ok = [OjbsNative]::PrintWindow($Hwnd, $hdc, $Flags)
             } finally {
                 $graphics.ReleaseHdc($hdc)
             }
         } finally {
             $graphics.Dispose()
         }
-        if (-not $ok) { throw 'PrintWindow returned false' }
+        if (-not $ok) { throw ("PrintWindow flags 0x{0} returned false" -f $Flags.ToString('X')) }
     } catch {
         $bitmap.Dispose()
         throw
     }
-    $script:LastCaptureMode = 'PrintWindow'
-    # PrintWindow renders the whole window (border and title bar included); the
-    # palette and menu checks assume the client area, so crop it back out when the
-    # offsets line up.
+    return $bitmap
+}
+
+function New-ScreenBitBltBitmap {
+    param($Geometry)
+    if ($Geometry.Width -le 0 -or $Geometry.Height -le 0) { throw 'game window client rect is empty' }
+    $bitmap = New-Object System.Drawing.Bitmap $Geometry.Width, $Geometry.Height
     try {
-        $client = Get-ClientScreenRect $Hwnd
-        $offsetX = $client.X - $wr.Left
-        $offsetY = $client.Y - $wr.Top
-        if ($offsetX -ge 0 -and $offsetY -ge 0 -and
-            $offsetX + $client.Width -le $bitmap.Width -and
-            $offsetY + $client.Height -le $bitmap.Height -and
-            $client.Width -gt 0 -and $client.Height -gt 0) {
-            $cropRect = New-Object System.Drawing.Rectangle $offsetX, $offsetY, $client.Width, $client.Height
-            $cropped = $bitmap.Clone($cropRect, $bitmap.PixelFormat)
-            $bitmap.Dispose()
-            return $cropped
+        $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+        try {
+            $hdcDest = $graphics.GetHdc()
+            try {
+                $hdcScreen = [OjbsNative]::GetDC([IntPtr]::Zero)
+                try {
+                    if ($hdcScreen -eq [IntPtr]::Zero) { throw 'GetDC(NULL) failed' }
+                    $ok = [OjbsNative]::BitBlt($hdcDest, 0, 0, $Geometry.Width, $Geometry.Height, $hdcScreen, $Geometry.X, $Geometry.Y, [OjbsNative]::SRCCOPY_CAPTUREBLT)
+                } finally {
+                    [void][OjbsNative]::ReleaseDC([IntPtr]::Zero, $hdcScreen)
+                }
+            } finally {
+                $graphics.ReleaseHdc($hdcDest)
+            }
+        } finally {
+            $graphics.Dispose()
         }
-        Write-Host ("capture     PrintWindow kept the full window bitmap; client offset {0},{1} size {2}x{3} does not fit {4}x{5}" -f $offsetX, $offsetY, $client.Width, $client.Height, $bitmap.Width, $bitmap.Height)
+        if (-not $ok) { throw 'BitBlt from the screen DC returned false' }
     } catch {
-        Write-Host "capture     PrintWindow kept the full window bitmap; client rect unavailable ($_)"
+        $bitmap.Dispose()
+        throw
     }
     return $bitmap
 }
 
-function New-WindowBitmap {
-    param($Hwnd)
-    $Hwnd = As-Hwnd $Hwnd
-    $resolved = Resolve-GameHwnd -Hwnd $Hwnd -TimeoutSec 15
-    if ($resolved -eq [IntPtr]::Zero) { throw 'game window not resolvable (not a window, no enum match, no MainWindowHandle)' }
-    $script:LastCaptureHwnd = $resolved
-    $script:LastCaptureMode = 'CopyFromScreen'
-    try {
-        $rect = Get-ClientScreenRect $resolved
-        if ($rect.Width -le 0 -or $rect.Height -le 0) { throw 'game window client rect is empty' }
-        $bitmap = New-Object System.Drawing.Bitmap $rect.Width, $rect.Height
+function Invoke-WgcCapture {
+    param($Target, [string]$OutPath)
+    & $script:WgcHelperPath --hwnd (As-Hwnd $Target.Hwnd).ToInt64() --out $OutPath 2>&1 | ForEach-Object { Write-Host "wgc         $_" }
+    if ($LASTEXITCODE -ne 0) { throw "wgc helper exited $LASTEXITCODE" }
+    if (-not (Test-Path -LiteralPath $OutPath)) { throw "wgc helper wrote no file at $OutPath" }
+    $image = [System.Drawing.Image]::FromFile($OutPath)
+    try { return [System.Drawing.Bitmap]::new($image) } finally { $image.Dispose() }
+}
+
+# One entry point: revalidate identity, take the physical client geometry from
+# the single geometry function, then walk the ladder until a rung validates.
+function Get-CaptureBitmap {
+    param($Target)
+    $start = Get-QpcTicks
+    $Target = Resolve-WindowTarget -Target $Target -TimeoutSec 15
+    if (-not $Target) { throw 'game window target is gone (identity invalid, no enum match, no MainWindowHandle)' }
+    $hwnd = As-Hwnd $Target.Hwnd
+    $script:LastCaptureHwnd = $hwnd
+    $geometry = Get-ClientScreenRect $hwnd
+    if ($geometry.Width -le 0 -or $geometry.Height -le 0) { throw 'game window client rect is empty' }
+
+    # Rung 1: PrintWindow, PW_RENDERFULLCONTENT first, client-only variant second.
+    foreach ($flags in @([uint32]2, [uint32]3)) {
         try {
-            $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
-            try {
-                $size = New-Object System.Drawing.Size $rect.Width, $rect.Height
-                $graphics.CopyFromScreen($rect.X, $rect.Y, 0, 0, $size)
-            } finally {
-                $graphics.Dispose()
+            $bitmap = New-PrintWindowBitmap $hwnd $geometry $flags
+            if (Test-BitmapContent $bitmap) {
+                $script:LastCaptureMode = "printwindow(0x$($flags.ToString('X')))"
+                Write-Host ("capture     rung 1 PrintWindow flags 0x{0}: content ok ({1} ms)" -f $flags.ToString('X'), (Get-ElapsedMs $start))
+                return $bitmap
             }
-        } catch {
+            Write-Host ("capture     rung 1 PrintWindow flags 0x{0}: rejected, uniform or black bitmap" -f $flags.ToString('X'))
             $bitmap.Dispose()
-            throw
+        } catch {
+            Write-Host ("capture     rung 1 PrintWindow flags 0x{0}: {1}" -f $flags.ToString('X'), $_)
         }
-        return $bitmap
-    } catch {
-        Write-Host "capture     CopyFromScreen path failed ($_); capturing with PrintWindow(hwnd, hdc, 2) at the window rect"
-        return New-PrintWindowBitmap $resolved
     }
+
+    # Rung 2: Windows.Graphics.Capture, only when a helper is present.
+    if (Test-Path -LiteralPath $script:WgcHelperPath) {
+        try {
+            $out = Join-Path $OutDir ("wgc-{0}.png" -f $PID)
+            $bitmap = Invoke-WgcCapture -Target $Target -OutPath $out
+            if ($bitmap -and (Test-BitmapContent $bitmap)) {
+                $script:LastCaptureMode = 'wgc'
+                Write-Host ("capture     rung 2 WGC: content ok ({0} ms)" -f (Get-ElapsedMs $start))
+                return $bitmap
+            }
+            if ($bitmap) { $bitmap.Dispose() }
+            Write-Host 'capture     rung 2 WGC: rejected, uniform or black bitmap'
+        } catch {
+            Write-Host "capture     rung 2 WGC failed: $_"
+        }
+    } else {
+        Write-Host "capture     rung 2 WGC skipped: no helper at $script:WgcHelperPath"
+    }
+
+    # Rung 3: screen BitBlt of the client rect; includes anything on top.
+    $bitmap = New-ScreenBitBltBitmap $geometry
+    if (-not (Test-BitmapContent $bitmap)) {
+        $bitmap.Dispose()
+        throw 'all capture rungs returned an empty image'
+    }
+    $script:LastCaptureMode = 'screen-bitblt'
+    Write-Host ("capture     rung 3 screen BitBlt: content ok ({0} ms)" -f (Get-ElapsedMs $start))
+    return $bitmap
 }
 
 function Get-BitmapPixels {
@@ -928,7 +1187,57 @@ if ($SelfTestKillGuard) {
     exit 1
 }
 
+function Invoke-InputSelfTest {
+    Write-Host 'self-test: key lParam builder'
+    $checks = New-Object System.Collections.Generic.List[object]
+    $cases = @(
+        @{ Name = 'A key-down'; Vk = [byte]0x41; Up = $false; Prev = $false },
+        @{ Name = 'A key-up'; Vk = [byte]0x41; Up = $true; Prev = $false },
+        @{ Name = 'A autorepeat'; Vk = [byte]0x41; Up = $false; Prev = $true },
+        @{ Name = 'RSHIFT key-down'; Vk = [byte]0xA1; Up = $false; Prev = $false },
+        @{ Name = 'RSHIFT key-up'; Vk = [byte]0xA1; Up = $true; Prev = $false },
+        @{ Name = 'LEFT key-down (extended)'; Vk = [byte]0x25; Up = $false; Prev = $false },
+        @{ Name = 'LEFT key-up (extended)'; Vk = [byte]0x25; Up = $true; Prev = $false }
+    )
+    foreach ($case in $cases) {
+        $lp = [int64]([OjbsNative]::BuildKeyLParam($case.Vk, $case.Up, $case.Prev)).ToInt64() -band 0xFFFFFFFFL
+        $scan = ([OjbsNative]::MapVirtualKey($case.Vk, [OjbsNative]::MAPVK_VK_TO_VSC_EX)) -band 0xFF
+        $expectedExtended = if ($case.Vk -eq 0x25) { 1 } else { 0 }
+        $repeat = $lp -band 0xFFFF
+        $scanByte = ($lp -shr 16) -band 0xFF
+        $extended = ($lp -shr 24) -band 1
+        $prevBit = ($lp -shr 30) -band 1
+        $upBit = ($lp -shr 31) -band 1
+        $ok = ($repeat -eq 1) -and ($scanByte -eq $scan) -and ($extended -eq $expectedExtended) -and
+            ($upBit -eq $(if ($case.Up) { 1 } else { 0 })) -and
+            ($prevBit -eq $(if ($case.Up -or $case.Prev) { 1 } else { 0 }))
+        $checks.Add([pscustomobject]@{
+            Name = $case.Name
+            Pass = $ok
+            Detail = ("lParam 0x{0:X8} repeat {1} scan 0x{2:X2} extended {3} prev {4} up {5}" -f $lp, $repeat, $scanByte, $extended, $prevBit, $upBit)
+        })
+    }
+    $failed = 0
+    foreach ($check in $checks) {
+        $tag = if ($check.Pass) { 'PASS' } else { 'FAIL' }
+        if (-not $check.Pass) { $failed++ }
+        Write-Host ("[{0}] {1} - {2}" -f $tag, $check.Name, $check.Detail)
+    }
+    Write-Host ("self-test: {0} passed, {1} failed" -f ($checks.Count - $failed), $failed)
+    return ($failed -eq 0)
+}
+
+if ($SelfTestInput) {
+    $ok = Invoke-InputSelfTest
+    if ($ok) { exit 0 }
+    exit 1
+}
+
 # --- plan --------------------------------------------------------------------
+$frequency = 0L
+if (-not [OjbsNative]::QueryPerformanceFrequency([ref]$frequency)) { throw 'QueryPerformanceFrequency failed' }
+$script:QpcFrequency = $frequency
+Write-Host "timing      QPF $frequency Hz; QPC deltas for every capture and key send"
 $ResolvedOptions = Build-AgentOptions $AgentOptions
 $LaunchArgs = New-LaunchArgs $ResolvedOptions
 $NewestSource = Get-NewestSourceTime
@@ -999,6 +1308,12 @@ $script:Deadline = (Get-Date).AddSeconds($TimeoutSec)
 $script:StartTime = Get-Date
 
 try {
+    # 1 ms timer resolution for the sleep-heavy parts (key holds, settles), scoped
+    # to this run and always matched in the finally below.
+    if ([OjbsNative]::timeBeginPeriod(1) -eq 0) {
+        $script:TimerPeriodRaised = $true
+        Write-Host 'timing      timeBeginPeriod(1) raised for this run'
+    }
     # The Lunar account file is shared with any other launcher on the machine; a
     # concurrent refresh can lock it for a moment, so an early io failure retries.
     $launchAttempts = 3
@@ -1088,20 +1403,22 @@ try {
     $windowOk = $hwnd -ne [IntPtr]::Zero
     Add-Check -Name 'game window found' -Pass $windowOk -Detail $(if ($windowOk) { "title '$WindowTitlePart' class '$WindowClassPart'" } else { 'not seen before timeout' })
 
-    if ($hwnd -ne [IntPtr]::Zero) {
-        # The handle from world load may be stale by now (window recreated on a
-        # display-mode change, hidden or minimised); re-resolve before touching it.
-        $hwnd = Resolve-GameHwnd -Hwnd $hwnd -TimeoutSec 15
-        $focused = $false
-        if ($hwnd -ne [IntPtr]::Zero) {
-            for ($i = 0; $i -lt 6 -and -not $focused; $i++) {
-                [void][OjbsNative]::ForceForeground($hwnd)
-                Start-Sleep -Milliseconds 400
-                $focused = ([OjbsNative]::GetForegroundWindow() -eq $hwnd)
-            }
+    $target = $null
+    if ($windowOk) {
+        # Identity, not the handle: (hwnd, pid, image path, creation time), kept in
+        # $script:WindowTarget and revalidated before every focus and capture.
+        $target = Resolve-WindowTarget -Target $null -TimeoutSec 15
+        if ($target) {
+            $hwnd = As-Hwnd $target.Hwnd
+            Write-Host ("window      target {0}" -f (Format-WindowTarget $target))
+            $focusStart = Get-QpcTicks
+            $focusMethod = Invoke-FocusAcquire -Target $target
+            $focused = ($focusMethod -ne 'none' -and $focusMethod -ne 'no-window')
+            Write-Host ("focus       {0} via {1} ({2} ms)" -f $(if ($focused) { 'game window is foreground' } else { 'could not confirm foreground; sending keys anyway' }), $focusMethod, (Get-ElapsedMs $focusStart))
+        } else {
+            Write-Host 'window      no identity-checked target; skipping focus and captures'
+            $hwnd = [IntPtr]::Zero
         }
-        $focusText = if ($focused) { 'game window is foreground' } else { 'could not confirm foreground; sending keys anyway' }
-        Write-Host "focus       $focusText"
     }
 
     # A dead game explains every capture failure that follows; say it out loud.
@@ -1123,7 +1440,7 @@ try {
     $menuOpen = $false
     $menuPixels = $null
     $baselinePixels = $null
-    if (-not $Headless -and $hwnd -ne [IntPtr]::Zero) {
+    if (-not $Headless -and $target) {
         $diag = Get-WindowDiagnostics $hwnd
         $script:LastCaptureDiag = Format-WindowDiagnostics $diag
         Write-Host "window      $($script:LastCaptureDiag)"
@@ -1135,7 +1452,7 @@ try {
         try {
             # Baseline first: the menu backdrop can then be told apart from ordinary
             # world motion between two captures.
-            $baselineBitmap = New-WindowBitmap $hwnd
+            $baselineBitmap = Get-CaptureBitmap $target
             $baselineBitmap.Save($baselinePath, [System.Drawing.Imaging.ImageFormat]::Png)
             Write-Host ("capture     baseline.png ({0}; mode {1} hwnd 0x{2:X})" -f (Get-ImageInfo $baselinePath), $script:LastCaptureMode, $script:LastCaptureHwnd.ToInt64())
             $baselinePixels = Get-BitmapPixels $baselineBitmap
@@ -1149,7 +1466,7 @@ try {
             $motionBitmap = $null
             try {
                 Start-Sleep -Milliseconds 1200
-                $motionBitmap = New-WindowBitmap $hwnd
+                $motionBitmap = Get-CaptureBitmap $target
                 $motionPixels = Get-BitmapPixels $motionBitmap
                 if ($motionPixels.Width -eq $baselinePixels.Width -and $motionPixels.Height -eq $baselinePixels.Height) {
                     $motionFrac = [OjbsPixel]::DiffFraction($motionPixels.Bytes, $baselinePixels.Bytes, $motionPixels.Stride, $motionPixels.Width, $motionPixels.Height, $MenuCenterMargin, $MenuChannelTolerance)
@@ -1170,10 +1487,10 @@ try {
             # change at all.
             for ($attempt = 1; $attempt -le 2; $attempt++) {
                 $holdMs = if ($attempt -eq 1) { 160 } else { 300 }
-                [OjbsNative]::PressKey([byte]$VkRShift, $holdMs)
+                Press-Key -Hwnd (As-Hwnd $target.Hwnd) -Vk ([byte]$VkRShift) -HoldMs $holdMs
                 Start-Sleep -Milliseconds 1200
                 if ($menuBitmap) { $menuBitmap.Dispose(); $menuBitmap = $null }
-                $menuBitmap = New-WindowBitmap $hwnd
+                $menuBitmap = Get-CaptureBitmap $target
                 $menuBitmap.Save($menuPath, [System.Drawing.Imaging.ImageFormat]::Png)
                 $menuPixels = Get-BitmapPixels $menuBitmap
                 $menuMean = [OjbsPixel]::MeanLuma($menuPixels.Bytes, $menuPixels.Stride, $menuPixels.Width, $menuPixels.Height, $MenuCenterMargin)
@@ -1197,7 +1514,7 @@ try {
         # ESC only when the menu is actually open: with no screen open, ESC opens
         # the pause menu and hud.png would no longer be the HUD.
         if ($menuOpen) {
-            [OjbsNative]::PressKey([byte]$VkEscape, 160)
+            Press-Key -Hwnd (As-Hwnd $target.Hwnd) -Vk ([byte]$VkEscape) -HoldMs 160
             Start-Sleep -Milliseconds 1200
         } else {
             Write-Host 'capture     menu did not open after RSHIFT (held >= 150 ms, retried once); known input-delivery limit, not a menu bug'
@@ -1210,7 +1527,7 @@ try {
             # bounded. A HUD frame is the one that looks like the baseline again.
             for ($hudTry = 1; $hudTry -le 3; $hudTry++) {
                 if ($hudBitmap) { $hudBitmap.Dispose() }
-                $hudBitmap = New-WindowBitmap $hwnd
+                $hudBitmap = Get-CaptureBitmap $target
                 $hudBitmap.Save($hudPath, [System.Drawing.Imaging.ImageFormat]::Png)
                 $probePixels = Get-BitmapPixels $hudBitmap
                 $hudMean = [OjbsPixel]::MeanLuma($probePixels.Bytes, $probePixels.Stride, $probePixels.Width, $probePixels.Height, $MenuCenterMargin)
@@ -1228,7 +1545,7 @@ try {
                 Write-Host ("capture     hud.png try {0} ({1}; mode {2}; mean {3:N1}; centre diff vs menu {4:P1}, vs baseline {5:P1})" -f $hudTry, (Get-ImageInfo $hudPath), $script:LastCaptureMode, $hudMean, $hudVsMenu, $hudVsBaseline)
                 if (-not $menuOpen -or -not $stillScreen -or $hudTry -eq 3) { break }
                 Write-Host 'capture     frame still looks like a screen; pressing ESC again'
-                [OjbsNative]::PressKey([byte]$VkEscape, 160)
+                Press-Key -Hwnd (As-Hwnd $target.Hwnd) -Vk ([byte]$VkEscape) -HoldMs 160
                 Start-Sleep -Milliseconds 1000
             }
             $captured = $true
@@ -1297,6 +1614,10 @@ try {
         Stop-GameProcesses -LauncherProcess $gameProcess
     } elseif ($gameProcess) {
         Write-Host "keep-open   game left running (launcher pid $($gameProcess.Id))"
+    }
+    if ($script:TimerPeriodRaised) {
+        [void][OjbsNative]::timeEndPeriod(1)
+        $script:TimerPeriodRaised = $false
     }
 }
 
