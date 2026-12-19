@@ -41,6 +41,12 @@ Sibling skills (each has its own folder and scripts):
 
 Everything extracted or downloaded goes to `%TEMP%`, never the repo.
 
+### Installed class tree (the truth for names)
+
+`%TEMP%\lunar-re` is the extracted installed `lunar.jar` (2.23.41, 19,499 classes). The Reversal
+tree below is older (2.22.35-2637): algorithms and constants transfer, exact names do not.
+When a name disagrees, the installed jar wins.
+
 ### Readable Lunar source tree
 
 `%TEMP%\swarm\web\Lunar-Client-Reversal` is a sparse, renamed Lunar 2.22.35-2637 tree:
@@ -74,6 +80,8 @@ Pure Rust; parses class files without a JVM. Run it as
 | `dump <jar> <class> [--no-insns]` | disassemble one class |
 | `json <jar> [--insns] -o FILE` / `gen <jar> --out DIR` | structured export |
 | `graph --dir DIR [--focus CLASS] [--hops N] [--dot\|--svg]` | class dependency graph |
+| `search <jar\|dir> [--string S]... [--class REGEX] [--member NAME] [--descriptor SUBSTR] [--method-body REGEX] [--limit N] [--json]` | find classes by string, class/member name, descriptor or method-body regex |
+| `verify <jar\|dir> claims.json [--json] [--limit N]` | check a claims ledger (class/method/field/string/constant/extends/implements); non-zero exit on FAIL |
 | `mappings <mappings.kin> [--format tsrg\|tiny\|tiny1\|srg]` | render a `.kin` mapping set |
 | `remap <jar\|dir> <mappings.kin> --out <path> [--format tsrg\|tiny\|srg]` | remap a jar or tree |
 | `export <jar> [--format ...]` | mappings implied by a jar |
@@ -84,7 +92,10 @@ Pure Rust; parses class files without a JVM. Run it as
 
 The numbered run `research/46` onward is the Lunar RE corpus. Read first: `60` (tree map),
 `61` (data harvest), `74` (patch rules), `77` (hot render sites), `93` (proto inventory),
-`106` (bytecode tooling). `46` is the gap register; `49` verifies it.
+`106` (bytecode tooling), `104` (internal-name glossary). `46` is the gap register; `49` verifies it.
+Recent per-surface reads: `95-98` (chat geometry, menu render bridge, menu input, fix list),
+`102` (staff ranks/badges), `108` (option widgets), `114` (cosmetic render categories),
+`115-117` (HUD visual diff, real-HUD spike, HUD defaults table).
 
 ## 1. Extract
 
@@ -113,6 +124,14 @@ Needle table:
 | Apollo | `lunar:apollo`, `apollo:json`, `lunarclient:pm` |
 | Texture loading | `webp`, `imageio`, `textures/assets`, `lunar-jit` |
 | OptiFine | `net/optifine`, `Config`, `FastRender` |
+| Chat/menu | `chatTabUnreadBadge`, `visibilityOptions`, `nameHighlightingOptions`, `submitDynamic`, `MenuButtonWidget` |
+| Staff/rank | `EnableStaffModsMessage`, `Staffxray`, `lunarPlus`, `logoColor`, `equippedBadge` |
+
+**Four naming layers** (`research/104`): one feature appears as a lang id (`HYPIXEL_BEDWARS`),
+an Apollo module id (`hypixel-bedwars`), a class/package (`ModHypixelBedwars`), and a game-data
+key (`BEDWARS`). Search all four spellings before concluding a feature is absent. Historical
+renames are the trap: Warlords serialises as `Battleground`, Cops and Crims as `MCGO`,
+Mega Walls as `Walls3`, Blitz SG as `HungerGames`.
 
 ## 3. Read bytecode
 
@@ -123,6 +142,23 @@ $javap = "C:\Users\jpzan\tools\jdk-21.0.12.1+1\bin\javap.exe"
 
 Numbers in bytecode are truth: `0.0625` = 1/16 model unit, `16.0` = Bedrock block
 scale. Resolve names through `minecraft-189-re` and `research/mcp/1.8.9/joined.srg`.
+
+### Cosmetic taxonomy (three enums decide everything)
+
+From `research/114` - classify a cosmetic before hunting its renderer:
+
+| Enum | Values | Meaning |
+|---|---|---|
+| `CosmeticType` (`renderAs`) | `HAT, CLOAK, BODYWEAR, WINGS, GECKOLIB` | selects the render route |
+| `CosmeticCategoryType` | 27 nodes, 9 roots | UI category tree (`dragon_wings` maps to `WINGS`) |
+| `CosmeticSlot` / `AttachedBone` | 6 slots / 7 bones | anchor: `HEAD, BODY, LEFT_ARM, RIGHT_ARM, LEFT_LEG, RIGHT_LEG`; bone names `head`, `low_body`, `left_arm`, ... |
+
+Layer order per `RenderPlayer`: `COSMETICS`, `EMOTES`, `CAPES`, `COMPANIONS`, then vanilla layers.
+`HOLOGRAMS` and `SELF_DUMMY` are preview-only. `attached_bone` comes from `.gek.json`.
+
+HUD defaults are tabulated in `research/117` with a machine-readable twin at
+`research/data/lunar-hud-defaults.json` (112 elements, 1,213 option specs, three shipped
+profiles). Do not hand-copy HUD defaults from memory - read the table.
 
 ## 4. Decompile
 
@@ -144,4 +180,7 @@ See `java-remap` for Atlas+Merc Lorenz route and Tiny Remapper.
 - Extracted classes, sources, mappings and tools live in `%TEMP%`, not the repo.
 - Docs quote signatures, constants and behavior; never Lunar's code bodies.
 - Tag findings `[LOCAL]` or `[INFERRED]`, cite class + method.
+- When the Reversal tree and the installed jar disagree, the jar wins; record both.
+- A negative finding is a result: "no HCF class in jar or Reversal (full scan)" beats silence.
+- Claims that ship in a doc or a build go in a claims ledger and pass `ojbs-decomp verify`.
 - Skip `accounts.json` and any token/secret files.

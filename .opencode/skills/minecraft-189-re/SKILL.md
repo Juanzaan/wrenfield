@@ -57,6 +57,21 @@ Select-String -Path research\mcp\mcp_stable-22-1.8.9\fields.csv -Pattern '^field
 | Scoreboard | `adm.Z()Lauo;`, objective `auo.a(1)`, title `auk.d()`, scores `auo.i(auk)` |
 | Tab list | `bcy.d()` collection of `bdc`, profile `bdc.a()` |
 | Sneaking | `pk.av()` |
+| Chat packet | `fy` (`S02PacketChat`), text `fy.a` (`eu` `IChatComponent`) |
+| Custom payload in/out | `gg` (inbound, `a` channel / `b` buffer), `im` (outbound, `C17PacketCustomPayload`) |
+| Send queue | `bcy.a(ff)` generic outbound overload; network manager `bcy.a()` (`ek`) |
+| Packet buffer | `em` (`PacketBuffer`, wraps a Netty `ByteBuf`) |
+| Handler interfaces | `fj` (`INetHandlerPlayClient`), `ic` (`INetHandlerPlayServer`) |
+| RenderHelper | `bfl` (static `E()`, `m(int)`), used in `runGameLoop` |
+| Camera view entity/world | `bhc.g` (`pk`), `bhc.f` (`adm`) |
+| Debug FPS | `ave.ao` (static int) |
+| Current server | `ave.Q` (`bde`), IP `bde.b`, ping `bde.e` |
+| FoodStats | `wn.bl` (protected), getter `wn.cl()` -> `xg`, food `xg.a`, saturation `xg.b` |
+| Potion effects | `pr.bl()` -> `Collection<pf>`; `pf.a/b/c()` = id/duration/amplifier |
+| Dimension | `ave.f` -> `adm.t` (`anm` provider) -> `anm.q()` (int) |
+| World name / time | `adm.x` (`ato`), `ato.k()` name, `ato.g()` total ticks |
+| Player UUID | `pk.aq` (protected), fallback `pk.aK()`; profile `wn.bH`/`wn.cd()` |
+| World players | `adm.f` (`List<pk>`), read via `toArray()` and cap the copy |
 
 ## Hooks and render order
 
@@ -102,9 +117,37 @@ win. Static instruction counts from `javap -c` (complexity, not a profile):
   four program stages (`GBUFFERS`, `SHADOW`, `DEFERRED`, `COMPOSITE`) plus `final`, and
   34 named programs. Inventory in `research/101-intel-1889-modding.md` section 2.2;
   our own shader/post findings in `research/72-lunar-shaders-post-re.md`.
+- The 1.8.9 OptiFine line is frozen: M5 is the last final, M6_pre2 the newest preview and
+  what Lunar ships. Shaders are merged into OptiFine on 1.8.9 - there is no separate
+  ShadersMod. `-Dshaders.debug.save=true` dumps active shaders to `shaderpacks/debug`.
+- Forge 1.8.9 ends at `11.15.1.2318`; the working toolchain is Gradle 2.7 + ForgeGradle 2.1
+  on Java 8 (`research/101`).
+
+## Crash signatures (1.8.9)
+
+Top engines: OptiFine class replacement, Mixin injection mismatch, memory exhaustion
+(`research/111`, 60 signatures + 22 detection assertions).
+
+- `AbstractMethodError: ...ModelRotation.apply(...)` or `NoSuchMethodError: TextureMap.<init>` -
+  OptiFine replaced a class another mod compiled against; match OptiFine to the Forge build.
+- `NoClassDefFoundError: net/optifine/gui/GuiScreenOF` - wrong OptiFine build for the MC line.
+- `1281`/`1282` are `GL_INVALID_VALUE`/`GL_INVALID_OPERATION`, **not** OOM. OOM is `1285`.
+- Duplicate ASM/Mixin generations surface as `NoSuchMethodError` on an ASM class or
+  `ClassNotFoundException: org.objectweb.asm.commons.ClassRemapper`.
+- `jre-legacy` is 8u51: it has the `invokedynamic`/`newInvokeSpecial` bug (JDK-8051045) and an
+  old CA store. Prefer a current Java 8 for development; the launcher downloads Mojang's.
+- Read a crash report by `Description:` phase (`Initializing game`, `Ticking screen`,
+  `Rendering entity in world`), then `-- Head --`, then the deepest `Caused by`.
+- Lunar runs 1.8.9 on Java 17 (Zulu 17.0.21.1); our launcher pins Java 8 (`jre-legacy`).
+  Test on both when a bug is Java-version shaped (`research/100`).
 
 ## Rules
 
 - Read-only jars; extract copies to `%TEMP%`.
 - Cite class + method for every claim, tag `[LOCAL]` or `[INFERRED]`.
 - Never paste decompiled Minecraft source into the repo; signatures and field facts only.
+- The 1.8.9 jar is signed. A harness class in the default package next to it throws
+  `SecurityException: signer information does not match`; put harness classes in their own package.
+- GetFieldID/GetMethodID on a subclass resolve inherited members; only fields declared on the
+  class itself need that exact class.
+- Verify a field's role by descriptor and call site, not by name: `wn.a` is ender chest, not FoodStats.

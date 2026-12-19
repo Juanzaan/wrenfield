@@ -11,7 +11,8 @@ distillation with evidence tags is `research/112-lunar-design-language.md`; this
 the working rule set. Load 112 for the measured details, never re-derive them.
 
 Backing dossiers: `research/112` (primary), plus `13`, `52`, `56`, `65`, `78`, `87`, `90`,
-`95`.
+`95`, `97`, `108`, `115`, `117`. HUD numeric defaults live in `research/117` and
+`research/data/lunar-hud-defaults.json` - load them, never re-derive them by eye.
 
 Reference assets (read-only, private use - never redistribute):
 `crates/ojbs-launch/assets/lunar-ui/**` (launcher) and
@@ -142,6 +143,35 @@ Keep the ladder 3/4/5/6/8/12; an outer radius is 0.75-1 px larger than its inner
 | Scrollbar | 4 wide at `x+w-6`; track `0x203D3D3D`, thumb `0x20E2E2E2` (hover `0x60`); thumb `max(min(h*h/content, h), min(16, h/2))`; wheel rounds in steps of 5 |
 | Icon button | glyph box 8/14/16/17/18/20/24; white mask tinted at draw time; hit box icon + 2 px; hover +1 tint step, press +2 or accent |
 
+### Corrections from `research/108` (read before re-deriving a widget)
+
+- 42 `OptionFactory` methods are not 42 widgets: they collapse into 21 wired widget classes plus
+  four no-widget families (#33-42). Five "dropdown" factories are arrow cyclers;
+  `multiNumber` is a row of 16x12 text fields, not a multi-slider.
+- Slider track is `0xFF1A1B1B` (`-15066341`), not `0xFF1A2323`.
+- Main toggle animation is 100 ms; the reset-icon toggle is 125 ms.
+- The favourite swatch is always drawn; the reset icon at `x+w-8` only when non-default.
+- No min/max slider label text draw exists in the Reversal tree - do not invent one.
+- Lunar's `HudSize.method1(a,b,c,d,e,f)` is `minHeight, height, maxHeight, minWidth, width, maxWidth`.
+
+### Menu input model (`research/97`)
+
+Lunar has **no drag event and no focus manager**. Input is a small event surface (press, click,
+release, wheel, keyTyped) fanned over a flat widget list, plus **frame-polled button state** for
+every drag (sliders, colour picker, scrollbar thumbs, card reorder, HUD editor, panel moves).
+One class owns text editing (cursor, selection, scroll, focus, blink). ESC is cancellable: it
+closes the screen only when no widget reports `isEditing()`. Our `OjbsScreen` is event-driven
+(`mouseClickMove` for drags, append-only text) - structurally different even where pixels match.
+
+### Chat geometry (`research/95`)
+
+Tab row is `[H-27, H-15)`, 12 px high; tab width `round(w)+7`, gap 2, player tabs +9 for the
+close `x`; overflow arrows are 11 px and drawn outside the scissor; unread dot r=2 at
+`(tab.right-1, rowY+1)` `0xFFED4245`. Apollo buttons sit in one 320x20 container at `(2, y)`
+with `y = H - (tabsActive ? 28 : 16) - 20`; popup card is 200 px wide with title, wrapped
+description (max 5 lines), countdown, progress bar, equal-width option buttons, close and a
+`+N more` pill. Read 95 before moving any chat pixel.
+
 ## 7. Icon sizes
 
 Working set 8, 12, 14, 16, 17, 18, 20, 24, 32, 40, 52, 64. 8x8 inline actions (pencil,
@@ -182,12 +212,43 @@ originY: TOP -> 2 | MIDDLE -> H/2-h/2 | BOTTOM -> H-h-2
 scalePivot = origin - edgeRate * scale
 ```
 
-Offsets are applied at `1/scale` while the origin is in unscaled GUI space, so an element
-grows away from its anchor edge. `fromMouse` picks the anchor by screen thirds (bottom
-middle split at `W/3 + W/6`). Element chrome: radius 4, text inset 4, baseline
+The two bottom-centre anchors are **not mirrors**: `bottomCenterLeft` is right-aligned at
+`W/2 - w + 30`, `bottomCenterRight` is left-aligned at `W/2 - 30`. Offsets are applied at
+`1/scale` while the origin is in unscaled GUI space, so an element grows away from its
+anchor edge. `fromMouse` picks the anchor by screen thirds (bottom middle split at
+`W/3 + W/6`). Element chrome: radius 4, text inset 4, baseline
 `y + h/1.88 - lineH/2 + 0.5`, alpha floor 4. HUD editor: handles 8x8, scale handle 5x5
 `0xFF7FFFD4`, snap centre 5 / edges 2, guide `0xFFD93CFF`, drag threshold 3, 2 px keep-on-screen,
 undo cap 50.
+
+### HUD scale path - the P0 correction
+
+Lunar renders HUD elements **inside the GUI-scaled overlay**, then an extra
+`LcuiScreen.getScale()` push, and divides by its **HUD-scale option** (default 2):
+`element scale = scale option / HUD scale`. Our helper renders into a raw framebuffer ortho
+and divides by the **Minecraft GUI scale**, so at GUI scale 2 ours is 0.5 where Lunar is 1.0 -
+text cells ~4 raw px vs Lunar's ~8. Do not copy our divisor into new code; see
+`research/115-hud-visual-diff.md` §4.
+
+### Framework defaults (`research/117`)
+
+| Fact | Value |
+|---|---|
+| Scale default | 1.0 (no element overrides it; editor range 0.25..5.0) |
+| Background default | on; border default **off**, thickness 0.5 (range 0.5..3.0) |
+| Text shadow / text colour | on / `-1` (white) |
+| Panel / border colour | `0x6F000000` / `0x9F000000` |
+| Chroma | off by default; speed 40 (1..100); types `wave`, `shift` |
+| Background adds | 8 px to width **and** height |
+| Row pitch | font height + 1 |
+
+Most HUDs sit at `0,0`; only BOSSBAR (0,1), POTION_COUNTER (0,62), ACTION_BAR (0,-61) and the
+knockback graphs have non-zero defaults. FPS, CPS, MEMORY, CLOCK, KEYSTROKES and most SkyBlock
+HUDs ship **off**; COORDINATES, PING, SCOREBOARD, DIRECTION_HUD, COOLDOWNS, BOSSBAR, TITLES and
+RADIO ship on. The owner's real profile turns backgrounds off for almost everything - the
+shipped look is sparse and mostly chromeless, not 23 stacked panels.
+`HudElementBase.method4()` saves `x*2`/`y*2` but `load()` reads raw values; store Lunar's raw
+offsets and never convert to inward-positive.
 
 ## 10. Do / Don't
 
@@ -223,3 +284,5 @@ baking colour into a logo; decorative elements with no state.
 18. In-game text integer-aligned, no anti-aliasing.
 19. No opaque overlap without an occlusion strategy.
 20. Lunar assets are used read-only and never redistributed.
+21. HUD defaults come from `research/117` / `lunar-hud-defaults.json`, not from hand-copied numbers.
+22. HUD text is centred in a fixed box sized `text + 8` when the background is on; brackets default true.

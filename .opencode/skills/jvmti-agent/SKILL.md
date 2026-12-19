@@ -149,6 +149,37 @@ Verify with `-Xlog:class+load`: `ojbs.Hooks` must be loaded by the game's loader
 - Caps: 64 rules, 64 MiB in/out, 16 transforms per class, 32 patches per method, 4 KiB
   inserted per method, 65,535 instructions scanned per method.
 
+## Java runtime pitfalls (`research/110`)
+
+- `GetStaticMethodID` **initialises the class** (JLS 12.4.1); `GetMethodID` does not. A lookup
+  before the GL context/window exists can permanently poison a class with
+  `NoClassDefFoundError: Could not initialize class X` - defer static lookups until the game is up.
+- Check every lookup result and clear the pending exception; `ExceptionDescribe` prints and clears.
+- There is no JVMTI `DefineClass`: that is JNI. A `NULL` loader means bootstrap, not "caller's loader";
+  pass the game/app loader for helper code. Parent-first delegation is one-way.
+- Never define a class that is already loaded: `LinkageError: loader constraint violation`.
+- After retransform, a cached `jmethodID` is re-pointed at the new version; the old version gets a
+  new id (`IsMethodObsolete`). Breakpoints in the class are cleared.
+- Retransform may change bodies, constants and attributes only. Error codes: 60 bad format,
+  62 fails verification, 63 method added, 64 schema changed, 66 hierarchy changed, 67 method
+  deleted, 68 unsupported version, 70 class modifiers, 71 method modifiers, 79 unmodifiable,
+  101 absent information (e.g. no LocalVariableTable). Atomic per call.
+- `javac` does not emit a `LocalVariableTable` by default; never depend on it at runtime.
+- Breakpoints rewrite bytecode to `_breakpoint`, deoptimise the method and block JIT while set.
+  A no-op `MethodEntry` callback measured ~71 ns vs 1.44 ns baseline (~50x); `MethodEntry` +
+  `MethodExit` costs thousands of percent. Use them for debugging, clear them after, and use
+  instrumented guards in production.
+- JNI: local refs live until the native method returns - `DeleteLocalRef` per loop or
+  `PushLocalFrame`/`PopLocalFrame`; pair every `NewGlobalRef`; after an exception only
+  Exception*/Release*/Delete*/MonitorExit/Push|PopLocalFrame are legal; `GetPrimitiveArrayCritical`
+  sections must not call JNI or block - copy, release, then work.
+- `JNIEnv*` belongs to one thread; native threads must attach and detach.
+- `hs_err` triage: `Problematic frame` first (`C` our DLL, `V`/`v` VM, `j`/`J` Java), then
+  `Current thread` state, `siginfo` address, Java frames, VM arguments. Run `-Xcheck:jni`.
+- `jvmtiEventCallbacks` is 280 bytes on JDK 8..17 (JDK 21+ is larger); `can_generate_all_class_hook_events`
+  is bit 26 of capabilities word 0; `GetLoadedClasses` returns 112 (`NOT_AVAILABLE`) inside
+  `Agent_OnLoad` - use the `VM_INIT` callback instead.
+
 ## Files, build, tests
 
 | Path | Role |
@@ -174,3 +205,13 @@ Rules: never lower a cap to make a rule fit; a rule that cannot bind is skipped,
 fatal; one failing rule leaves the class unchanged; rules target vanilla notch names, so
 OptiFine-suffixed methods (`$v1_8`) need OptiFine applied first; cite class + method with
 `[LOCAL]`/`[INFERRED]`; never paste Lunar code bodies into the repo.
+
+- Run a dev launch with `-Xcheck:jni`; it catches pending-exception misuse, wrong-thread envs,
+  invalid ids and critical-section violations before they become `hs_err` files.
+- The game lane is Java 8 (`jre-legacy`, 8u51): G1 flags are experimental there and need
+  `-XX:+UnlockExperimentalVMOptions`. Lunar's own 1.8.9 runtime is Zulu 17 - test behaviour on
+  both when the bug is version-shaped.
+- Verify every transformed class (see `jvm-bytecode-verification`); a `VerifyError` in game is
+  a failed build, not a runtime mystery.
+- Prefer the dry-run harness (`cargo test -p ojbs-agent --offline dryrun`) over a live launch for
+  a rule change; use `tools\live-test.ps1` only for the integration path.

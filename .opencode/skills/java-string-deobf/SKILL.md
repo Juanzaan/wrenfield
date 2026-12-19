@@ -76,3 +76,10 @@ Maven artifact, so pass the built jar with `-DeobfJar`.
 - Some decryptors need the class's static initializer to run; the java-deobfuscator framework
   handles that in its own sandbox, do not replicate it by executing the jar yourself.
 - Re-decompile after every transformer run; a "clean" jar still needs a human read.
+- Constant-pool edits share UTF8 entries: clone before retargeting or a literal changes too.
+  Our `StringConstantRule` only rewrites `String` constants and re-parses the class; keep it
+  that narrow.
+- A transformer that changes frames, branches or descriptors is a bytecode edit - verify it
+  (see `jvm-bytecode-verification`), never just diff the class count.
+- GPL transformer sources (`java-classfile`, `java-remapper`, Threadtear) are read-only
+  references; do not copy their code into our crates.

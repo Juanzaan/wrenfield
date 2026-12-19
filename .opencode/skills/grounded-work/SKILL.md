@@ -65,10 +65,19 @@ first source's failure mode:
   shape;
 - static offset vs. a runtime read (Cheat Engine / live probe) for game data;
 - doc page vs. the actual binary for a protocol constant;
-- two separate captures for a network field.
+- two separate captures for a network field;
+- the older readable source tree (`Lunar-Client-Reversal`) vs. the installed jar
+  (`%TEMP%\lunar-re`) for a name - and when they disagree, the installed jar wins;
+- our hand-written table vs. the machine-readable JSON twin (`research/117` vs.
+  `research/data/lunar-hud-defaults.json`) - a table generated from one source and
+  checked by a staleness test beats two hand-copied tables.
 
 If the two disagree, ship neither value; record the disagreement and the
 measurement that would resolve it.
+
+A number is a claim too: counts in READMEs and dossiers drift. Quote the command
+that produced a count, or re-run it (`GET /v2/...`, `jar tf | Measure`,
+`cargo test ... | Select-String 'test result:'`).
 
 ## 5. Record negative findings
 
@@ -76,6 +85,8 @@ A search that finds nothing is a result, not an absence. Record it:
 
 - "no `getfield` of `renderDistance` in `ChunkRenderer` (scanned 4 methods)"
 - "string `SECRET` not present in any class of `foo.jar` (12 classes indexed)"
+- "`TypedHudRowLayout` does not exist in the Reversal tree or the jar; the layout type is `HudRowLayout` (both artifacts scanned)"
+- "no HCF-named class in the jar or Reversal tree (full class-name and constant-pool scan); nearest is TeamView"
 
 Negative findings prevent the next agent from re-running the same search and
 reaching the opposite conclusion.
@@ -109,6 +120,9 @@ For any JVM artifact, the ledger is checked mechanically:
 ```
 ojbs-decomp verify <jar|dir> claims.json [--json] [--limit N]
 ```
+
+Locate the evidence first with
+`ojbs-decomp search <jar|dir> --string S --class REGEX --member NAME --descriptor SUBSTR --method-body REGEX`.
 
 - Exit code non-zero if any claim is `FAIL` — do not ship.
 - `UNKNOWN` means the check could not be performed (malformed class, missing

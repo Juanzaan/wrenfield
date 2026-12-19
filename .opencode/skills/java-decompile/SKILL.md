@@ -31,12 +31,16 @@ Whole-jar decompiles produce hundreds of MB of noise. Work in batches:
 
 ## Local tools
 
-- Vineflower is already downloaded: `%TEMP%\lunar-tools\vineflower.jar`.
+- Vineflower is already downloaded: `%TEMP%\lunar-tools\vineflower.jar` (1.11.1 is what the
+  recent Lunar extracts used).
 - JDK 21: `C:\Users\jpzan\tools\jdk-21.0.12.1+1\bin\java.exe` (pass it with `-Java` when the
   script cannot find a JVM).
-- `ojbs-decomp` is pure Rust: `list`, `stat`, `dump`, `json`, `verify`, `graph` and `diff`
-  parse class files with no JVM at all. Reach for it first when you only need signatures,
-  constants or a dependency graph.
+- `ojbs-decomp` is pure Rust: `list`, `stat`, `dump`, `json`, `verify`, `graph`, `search` and
+  `diff` parse class files with no JVM at all. Reach for it first when you only need
+  signatures, constants or a dependency graph:
+  `cargo run -p ojbs-decomp -- search <jar|dir> --string cosmetics/models --limit 20`.
+- For attributes (`StackMapTable`, `LocalVariableTable`, line numbers) use
+  `javap -v -p`; a decompiler hides exactly the details a bytecode edit needs.
 
 ## Script
 
@@ -51,6 +55,7 @@ Or drive the local Vineflower through our own CLI:
 cargo run -p ojbs-decomp -- decompile "$env:TEMP\lunar-hits" --out "$env:TEMP\lunar-src" `
     --vineflower "$env:TEMP\lunar-tools\vineflower.jar" `
     --java "C:\Users\jpzan\tools\jdk-21.0.12.1+1\bin\java.exe"
+# useful limits: --keep-names --no-comments --max-classes N
 ```
 
 The script downloads the chosen decompiler into `%TEMP%\lunar-tools` once, then runs it.
@@ -61,3 +66,15 @@ The script downloads the chosen decompiler into `%TEMP%\lunar-tools` once, then 
 - Constant numbers are the payload: `0.0625` = 1/16, `16.0` = Bedrock block scale, `1e-5`/`5e-4` = solver tolerances.
 - Decompilers sometimes produce invalid Java for hostile bytecode. If Vineflower fails, try CFR, then Procyon; if all fail, read `javap -c`.
 - If output is full of string-decryptor calls, go to `java-string-deobf`.
+- Two decompilers disagreeing is a finding: cross-check the class shape with `javap` before trusting either.
+- Decompiled code is evidence, not truth: cite class + method, and verify a constant in the constant pool.
+
+## Reference tooling (from `research/106`)
+
+- `ristretto_classfile 0.36.0` (Apache-2.0 OR MIT) is the only pure-Rust classfile crate that
+  both writes and **verifies** - use it as a test oracle, not a runtime dependency.
+- `java-bytecode 0.3.0` does byte-exact raw round trips - a good emitter regression corpus.
+- `noak 0.7.0` documents what a naive writer gets wrong (no automatic stack-map generation).
+- ASM `tree` node names (`MethodInsnNode`, `FrameNode`, `TryCatchBlockNode`, ...) are the
+  checklist vocabulary for our own rule engine.
+- `java-classfile` and `java-remapper` are GPL-3.0-or-later: read ideas, never copy code.

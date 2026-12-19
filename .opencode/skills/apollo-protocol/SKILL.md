@@ -29,6 +29,21 @@ file per family under `crates/ojbs-core/src/apollo/`. The agent keeps bounded ty
 for most of them and a one-line last-event summary for every family, so a message is never
 dropped just because it has no typed view.
 
+## Official ecosystem (from `research/105`)
+
+- `LunarClient/Apollo` is MIT, release **v1.3.0** (2026-10-14), 1,328 tree entries, 5 platform
+  modules (bukkit, bungee, folia, minestom, velocity), 99 mod docs and 35 module docs.
+- Maven at `repo.lunarclient.dev`: `apollo-api` 1.3.0, `apollo-common` 1.3.0,
+  `apollo-protos` 0.2.10, `apollo-minestom` 1.3.0. Platform plugins are jars, not Maven artifacts.
+- Only `HeightLimitModule`, `InventoryModule` and `PacketEnrichmentModule` register disabled by
+  default; every other module is `ENABLE_OPTION_ON`.
+- Plugin authors listen for `ApolloRegisterPlayerEvent` / `ApolloPlayerHandshakeEvent`; never
+  send Apollo data on `PlayerJoinEvent` - wait for registration.
+- `cosmetic` and `modstatus` are private modules (docs exist, access needs Lunar approval).
+- Real servers use a small set: staffmod, nametag, notification, team, waypoint, transfer dominate.
+- `CrystallicDev/Artemis` is the only public full client-side 1.8.9 Apollo implementation; its
+  handled `type.googleapis.com/...` strings are a render checklist for us.
+
 ## Handshake (REGISTER intersection)
 
 1. On join, on the outbound `MC|Brand` packet (once per join), the agent injects
@@ -48,6 +63,13 @@ dropped just because it has no typed view.
 The mock's `handshake.json` scenario asserts the full flow:
 `expect_client_register` -> `expect_reply REGISTER` -> `player handshakes=1` -> first push
 over the intersection.
+
+Mock login details (`crates/ojbs-proto/src/mock.rs`): offline mode accepts any valid encryption
+response; `--online` performs the real 1.8.9 handshake - server RSA test keypair, AES/CFB8
+decryption of the shared secret, Mojang session-server `joinServer` hash check (Java
+`BigInteger` digest signing, byte-exact). Compression is wired (`Set Compression` at the
+configured threshold, default 256; negative keeps the packet and disables compression). Use
+`--port 0` for parallel runs.
 
 ## Where things live
 
@@ -109,6 +131,17 @@ cargo run -p ojbs-apollo-mock -- run crates\ojbs-apollo-mock\scenarios --agent i
   `disconnect`, `reconnect`. Probes: count/present/last_type/last_summary per module plus
   family-specific fields (see `run --help`).
 - `--agent <dll>` is accepted but not driven; in-process decoding is what asserts.
+- The test suite includes a deterministic fuzz pass (16,196 bounded binary/JSON/frame cases
+  across all 38 families) - run `cargo test -p ojbs-apollo-mock --offline` before touching a
+  decoder, and add a case there when you add one to `fixture_tests.rs`.
+
+## Render wiring status (agent helper)
+
+Latest verified round (`research/14`, `emit` calls in `crates/ojbs-agent`): nametag and limb-mask
+callbacks arm, armour layer masks are per-slot, marker icon alpha is honoured, and TNT,
+height-limit, vignette, fire and sheep overrides match Lunar. Glow and model flip are blocked
+on model-render hooks that Lunar has and our helper does not - record them as blocked, never
+fake them.
 
 ## Rules
 

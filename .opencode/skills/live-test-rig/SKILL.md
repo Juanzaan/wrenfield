@@ -19,6 +19,18 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\live-test.ps1 -Server 
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\live-test.ps1 -SelfTestKillGuard
 ```
 
+Companion tools (same window identity and capture code):
+
+```powershell
+# bounded client-area capture to timestamped PNGs; never kills the target
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\capture-window.ps1 -TitlePart "Minecraft 1.8.9" -ProcessName javaw.exe -IntervalMs 500 -Count 20
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\capture-window.ps1 -SelfTest
+
+# bounded full-desktop recorder (JPEG frames) for "what did the game do" evidence
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\screen-record.ps1 -OutDir "$env:TEMP\rec" -Fps 2 -MaxMinutes 5
+# stop it by creating <OutDir>\STOP
+```
+
 | Parameter | Default | Meaning |
 |---|---|---|
 | `-Server <host[:port]>` | empty | quickplay target; empty launches singleplayer and waits for "Starting integrated minecraft server" |
@@ -64,16 +76,53 @@ waits 1.2 s with no input and captures again. The required centre diff is
 `max(5%, 2 x measured motion)`, so camera animation between two captures cannot be
 mistaken for an opened menu. Brightness is not part of the test.
 
+Menu detection is now **marker-first**: the helper logs its menu open/close state and the rig
+counts those markers before and after the RSHIFT press; pixels are only the fallback
+(`detect markers opened ... via log marker|pixels`). HUD capture after ESC is guaranteed even
+when the menu diff fails, so a failed run still leaves both frames for comparison.
+
+Known real failure (not a rig bug): on 2026-12-19 `hud palette pixels` failed with
+`accent 8 px (need >= 80), family 2722 px (need > 200)` - the helper HUD is drawn at half
+Lunar's size and with the wrong palette coverage. Read `research/115-hud-visual-diff.md`
+before "fixing" the threshold; never weaken the assertion.
+
 ## Input and capture details
 
 - **Scan-code key injection.** `PressKey(vk, holdMs)` calls `keybd_event` with the scan
   code from `MapVirtualKey(vk, 0)`. LWJGL indexes its keyboard state by scan code; a zero
   scan makes the input invisible to `Keyboard.isKeyDown` even though the window message
   arrives. RSHIFT (`0xA1`) is held 160 ms, retried once at 300 ms; ESC (`0x1B`) 160 ms.
+- **The `lParam` is the contract.** For `WM_KEYUP`, bit 31 must be 1 and bit 30 must be 1;
+  LWJGL computes `state = 1 - ((lParam >>> 31) & 1)`, so `lParam = 0` turns a key-up into a
+  key-down and the key sticks forever. Scan code goes in bits 16-23 (`0` collapses
+  left/right SHIFT, CTRL, ALT), extended flag in bit 24.
+- **`SendInput` vs `PostMessage`.** `SendInput` feeds the real input stream (async key state,
+  raw input, the foreground queue). `PostMessage` only queues one message: it works for
+  LWJGL's `WM_KEYDOWN` path but not for `GetAsyncKeyState`, and LWJGL polls async state for
+  the SHIFT release. Prefer `SendInput` after acquiring focus; verify with
+  `GetForegroundWindow`.
+- **Focus is a permission system.** `SetForegroundWindow` can be denied; check the result,
+  use an ALT-key nudge or `AllowSetForegroundWindow`, and never rely on `AttachThreadInput`
+  (shared input queue, hangs with a hung target). Capture does not need focus; input does.
 - **PrintWindow capture.** The normal capture is `CopyFromScreen` of the client area. When
   that fails (occluded, DWM-composited, minimized) it falls back to
   `PrintWindow(hwnd, hdc, 2)` (`PW_RENDERFULLCONTENT`) at the window rect and crops the
-  client area back out. The capture mode is printed for every image.
+  client area back out. The capture mode is printed for every image. `PW_RENDERFULLCONTENT`
+  renders the whole window anchored at the window origin even when asked for a client-sized
+  bitmap - always crop by the client offset, never assume the bitmap starts at the client.
+  `PrintWindow` returning true only means "request completed": validate pixels (uniform
+  black/white fails) before trusting a frame.
+- **Best-to-worst capture:** Windows.Graphics.Capture (per-window DWM surface, works for GL
+  windowed/borderless), then `PrintWindow(PW_CLIENTONLY|PW_RENDERFULLCONTENT)`, then
+  screen-DC `BitBlt` (includes occluders). True exclusive fullscreen bypasses DWM and defeats
+  all of them - run the game borderless/windowed for the rig.
+- **Geometry is one recipe:** `GetClientRect` (already client-relative, bottom-right
+  exclusive) + `ClientToScreen(hwnd, {0,0})`. Do not use `GetWindowRect` for capture: on
+  Windows 10+ it includes the invisible resize border/shadow. Handle minimized windows
+  (`IsIconic`, degenerate rect) and negative origins on multi-monitor desktops.
+- **DPI:** the rig speaks physical desktop pixels. `SetProcessDPIAware`/PerMonitorV2 before
+  any window; an unaware process silently gets virtualized coordinates (a 3840x2160 panel at
+  250% reports 1536x864).
 - **Window re-resolution.** The handle from world load is not identity: the game recreates
   its window on a display-mode change. The rig re-resolves by stored handle, then enum by
   pid + title/class, then title/class alone, then `MainWindowHandle`, and restores/shows a
@@ -83,7 +132,7 @@ mistaken for an opened menu. Brightness is not part of the test.
   immediately before `Kill()`; a mismatch is `refused`, not killed. `-SelfTestKillGuard`
   proves this with a recycled-pid simulation.
 - One game instance only: the pre-flight scan aborts if another instance with this agent
-  DLL is alive.
+  DLL is alive. One live test per `-OutDir` at a time - PNG/log names collide.
 
 ## Reading the artifacts
 

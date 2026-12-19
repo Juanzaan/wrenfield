@@ -22,6 +22,11 @@ Do it before decompiling when you have mappings; do it after when you only need 
 Namespace pairs you will meet for 1.8.9: `obf -> srg -> mcp` (MCP), `obf -> intermediary -> yarn -> named`
 (Fabric-era), `obf -> mojang` (modern, proguard), `obf -> named` (Lunar via Lorenz/solstice).
 
+One feature has up to four internal spellings (`research/104`): lang id `HYPIXEL_BEDWARS`,
+Apollo module id `hypixel-bedwars`, class `ModHypixelBedwars`, game-data key `BEDWARS`. A remap
+only touches classes and members - a string key like `BEDWARS` is not renamed, so a grep for
+one spelling after remapping is a false negative. Search all four.
+
 ## Route 0 - our Rust remapper (preferred)
 
 `ojbs-decomp` remaps jars and class directories natively, reads Lunar's `.kin` directly and
@@ -92,6 +97,8 @@ renames after decompiling; never paste its code into our crates.
 2. Spot-check the classes you care about: `javap -p -cp out.jar net.minecraft.client.renderer.EntityRenderer` must list expected members.
 3. Re-grep for leftover obfuscated package names (`com/moonsworth/lunar/client/[a-z]{14}`).
 4. Decompile one known class and compare behavior to the pre-remap bytecode.
+5. Write the expected renames into a claims ledger and run
+   `cargo run -p ojbs-decomp -- verify <out.jar> claims.json` - a rename you cannot verify is a rename you cannot claim.
 
 ## Pitfalls
 
@@ -99,3 +106,10 @@ renames after decompiling; never paste its code into our crates.
 - Inner classes and synthetic members are often missing from community maps; expect holes.
 - Remapping changes stack traces and mixin targets: keep the original jar around.
 - Never remap the Lunar install itself; work on a copy in `%TEMP%`.
+- Shared UTF-8 constants: two members can point at one constant-pool string. A remapper that
+  rewrites the entry in place renames the other member (or a literal) too. Clone the UTF8 entry
+  before retargeting (the `mcjolt` approach in `research/106`).
+- Read the summary: `remap` prints classes/members renamed, skipped and collisions. Non-zero
+  collisions means two targets wanted one name - resolve the mapping, do not ignore it.
+- A remapped jar is not a verified jar: remapping can produce duplicate members or broken
+  descriptors that only a `verify`/load pass catches.
