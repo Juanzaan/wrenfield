@@ -11,6 +11,7 @@ pub mod accounts_flow;
 pub mod assets;
 pub mod deeplink;
 pub mod download;
+pub mod game_ipc;
 #[cfg(windows)]
 pub mod gui;
 pub mod jre;
