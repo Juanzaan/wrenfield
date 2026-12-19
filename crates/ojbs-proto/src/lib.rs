@@ -19,6 +19,9 @@
 //! - [`import`]: converts a raw length-prefixed packet log into a capture,
 //!   rebuilding handshake/status/login/play state from the traffic.
 //! - [`status`]: server list ping over `std::net`.
+//! - [`mock`]: a minimal 1.8.9 mock server (status, offline login, join, flat
+//!   chunk, keep-alives, scripted Apollo/chat traffic) for exercising clients
+//!   without a real server.
 //!
 //! Deferred on purpose: AES-128-CFB8 stream encryption (needs crypto crates the
 //! workspace does not carry yet), DNS SRV record lookup for server addresses,
@@ -30,6 +33,7 @@ pub mod capture;
 pub mod frame;
 pub mod import;
 pub mod inspect;
+pub mod mock;
 pub mod packet;
 pub mod play;
 pub mod registry;
@@ -47,6 +51,9 @@ pub use frame::{read_frame, Frame, FrameCodec, FrameError, MAX_PACKET_SIZE};
 pub use import::{import_raw_log, raw_log_to_capture, ImportError, ImportReport};
 pub use inspect::{
     capture_json, decode_record, decode_records, DecodeSummary, DecodedBody, DecodedRecord,
+};
+pub use mock::{
+    serve as serve_mock, spawn as spawn_mock, ApolloFixture, MockConfig, MockHandle, MockStats,
 };
 pub use packet::{
     Direction, NextState, Packet, PacketError, RawPacket, State, MAX_SERVER_ADDRESS_CHARS,

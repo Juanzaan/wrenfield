@@ -11,6 +11,7 @@ use ojbs_proto::capture::{
 };
 use ojbs_proto::import::import_raw_log;
 use ojbs_proto::inspect::{capture_json, decode_records};
+use ojbs_proto::mock::{self, ApolloFixture, MockConfig};
 use ojbs_proto::status::{ping, StatusInfo, DEFAULT_PORT};
 
 const USAGE: &str = "\
@@ -21,6 +22,7 @@ usage:
   ojbs-proto capture <capture> [--json]
   ojbs-proto replay <capture> [--to <file>]
   ojbs-proto import <raw-log> [--out <capture>]
+  ojbs-proto mock-server [--port <port>] [--motd <text>] [--apollo-fixture <name>]... [--chat <line>]... [--keep-alive]
   ojbs-proto --help
 
 status options:
@@ -35,6 +37,24 @@ replay options:
 
 import options:
   --out <file>        write the converted capture to a file (default: stdout)
+
+mock-server options:
+  --port <port>       listen port (default 25599, 0 picks one)
+  --bind <ip>         listen address (default 127.0.0.1)
+  --motd <text>       server list MOTD
+  --favicon <uri>     server list favicon (data:image/png;base64,...)
+  --max-players <n>   players.max in the status JSON and Join Game (default 20)
+  --online-players <n>  players.online in the status JSON (default 0)
+  --gamemode <0-3>    Join Game gamemode (default 1)
+  --difficulty <0-3>  Join Game difficulty (default 1)
+  --apollo-fixture <name>  push a lunar:apollo fixture after join (repeatable):
+                      waypoint/display, team/update, title/display, hologram/display
+  --chat <line>       send a chat line after join (repeatable)
+  --keep-alive        send periodic keep-alives (default on)
+  --no-keep-alive     disable keep-alives
+  --keep-alive-interval <secs>  seconds between keep-alives (default 2)
+  --script-delay <ms> delay between scripted packets after join (default 100)
+  --quiet             no per-connection logging
 
 Capture format: magic b\"OJBSPCAP\", version u16 LE, then records of direction
 (u8), state (u8), timestamp (u64 LE millis), length (u32 LE) and the raw packet
@@ -65,6 +85,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
         "capture" => run_capture(&args[1..]),
         "replay" => run_replay(&args[1..]),
         "import" => run_import(&args[1..]),
+        "mock-server" => run_mock_server(&args[1..]),
         other => Err(format!("unknown command {other:?} (try --help)")),
     }
 }
@@ -269,6 +290,111 @@ fn run_import(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn run_mock_server(args: &[String]) -> Result<(), String> {
+    let mut config = MockConfig::default();
+    config.verbose = true;
+
+    let mut index = 0;
+    while index < args.len() {
+        match args[index].as_str() {
+            "--port" => {
+                index += 1;
+                let value = args.get(index).ok_or("--port needs a value")?;
+                config.port = value
+                    .parse()
+                    .map_err(|_| format!("invalid port {value:?}"))?;
+            }
+            "--bind" => {
+                index += 1;
+                let value = args.get(index).ok_or("--bind needs an address")?;
+                config.bind = value
+                    .parse()
+                    .map_err(|_| format!("invalid bind address {value:?}"))?;
+            }
+            "--motd" => {
+                index += 1;
+                config.motd = args.get(index).ok_or("--motd needs text")?.clone();
+            }
+            "--favicon" => {
+                index += 1;
+                let value = args.get(index).ok_or("--favicon needs a data URI")?;
+                if !value.starts_with("data:image/png;base64,") {
+                    return Err(format!(
+                        "favicon must be a data:image/png;base64,... URI, got {value:?}"
+                    ));
+                }
+                config.favicon = Some(value.clone());
+            }
+            "--max-players" => {
+                index += 1;
+                let value = args.get(index).ok_or("--max-players needs a number")?;
+                config.max_players = value
+                    .parse()
+                    .map_err(|_| format!("invalid max players {value:?}"))?;
+            }
+            "--online-players" => {
+                index += 1;
+                let value = args.get(index).ok_or("--online-players needs a number")?;
+                config.online_players = value
+                    .parse()
+                    .map_err(|_| format!("invalid online players {value:?}"))?;
+            }
+            "--gamemode" => {
+                index += 1;
+                let value = args.get(index).ok_or("--gamemode needs a number")?;
+                config.gamemode = value
+                    .parse()
+                    .map_err(|_| format!("invalid gamemode {value:?}"))?;
+            }
+            "--difficulty" => {
+                index += 1;
+                let value = args.get(index).ok_or("--difficulty needs a number")?;
+                config.difficulty = value
+                    .parse()
+                    .map_err(|_| format!("invalid difficulty {value:?}"))?;
+            }
+            "--apollo-fixture" => {
+                index += 1;
+                let value = args.get(index).ok_or("--apollo-fixture needs a name")?;
+                config.apollo_fixtures.push(ApolloFixture::parse(value)?);
+            }
+            "--chat" => {
+                index += 1;
+                config.chat.push(args.get(index).ok_or("--chat needs a line")?.clone());
+            }
+            "--keep-alive" => config.keep_alive = true,
+            "--no-keep-alive" => config.keep_alive = false,
+            "--keep-alive-interval" => {
+                index += 1;
+                let value = args.get(index).ok_or("--keep-alive-interval needs seconds")?;
+                let seconds: f64 = value
+                    .parse()
+                    .map_err(|_| format!("invalid keep-alive interval {value:?}"))?;
+                let interval = Duration::try_from_secs_f64(seconds)
+                    .map_err(|_| format!("invalid keep-alive interval {value:?}"))?;
+                if interval.is_zero() {
+                    return Err(format!("invalid keep-alive interval {value:?}"));
+                }
+                config.keep_alive_interval = interval;
+            }
+            "--script-delay" => {
+                index += 1;
+                let value = args.get(index).ok_or("--script-delay needs milliseconds")?;
+                let millis: u64 = value
+                    .parse()
+                    .map_err(|_| format!("invalid script delay {value:?}"))?;
+                config.script_delay = Duration::from_millis(millis);
+            }
+            "--quiet" => config.verbose = false,
+            flag if flag.starts_with('-') => return Err(format!("unknown flag {flag:?}")),
+            value => return Err(format!("unexpected argument {value:?}")),
+        }
+        index += 1;
+    }
+
+    mock::serve(config).map_err(|err| format!("mock-server: {err}"))
+}
+
 /// Read a file, refusing anything over the capture byte cap before allocating.
 fn read_bounded(path: &str) -> Result<Vec<u8>, String> {
     let metadata = std::fs::metadata(path).map_err(|err| format!("{path}: {err}"))?;
@@ -361,6 +487,18 @@ mod tests {
         assert!(run(vec!["status".into(), "host".into(), "--timeout".into(), "0".into()]).is_err());
         assert!(run(vec!["status".into(), "host".into(), "--bogus".into()]).is_err());
         assert!(run(vec!["--help".into()]).is_ok());
+    }
+
+    #[test]
+    fn mock_server_rejects_bad_arguments() {
+        assert!(run(vec!["mock-server".into(), "--bogus".into()]).is_err());
+        assert!(run(vec!["mock-server".into(), "positional".into()]).is_err());
+        assert!(run(vec!["mock-server".into(), "--port".into()]).is_err());
+        assert!(run(vec!["mock-server".into(), "--port".into(), "x".into()]).is_err());
+        assert!(run(vec!["mock-server".into(), "--favicon".into(), "nope".into()]).is_err());
+        assert!(run(vec!["mock-server".into(), "--apollo-fixture".into(), "nope".into()]).is_err());
+        assert!(run(vec!["mock-server".into(), "--keep-alive-interval".into(), "0".into()]).is_err());
+        assert!(run(vec!["mock-server".into(), "--script-delay".into(), "x".into()]).is_err());
     }
 
     #[test]
