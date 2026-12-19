@@ -12,6 +12,8 @@
 //! ojbs-decomp mappings <mappings.kin> [--format tsrg|tiny|tiny1|srg] [--out FILE]
 //! ojbs-decomp remap  <input.jar|dir> <mappings.kin> --out <path> [--format tsrg|tiny|srg]
 //! ojbs-decomp export <jar> [--entry NAME] [--format tsrg|tiny|srg] [--out FILE]
+//! ojbs-decomp diff   <a.jar|dir> <b.jar|dir> [--json] [--only added|removed|changed]
+//!                                              [--filter S] [--methods]
 //! ```
 
 use std::collections::BTreeMap;
@@ -87,6 +89,7 @@ fn run(raw: Vec<String>) -> Result<(), String> {
     // parse their arguments before the jar-shaped parser runs.
     match raw.first().map(String::as_str) {
         Some("graph") => return ojbs_decomp::graph_cli::run(&raw[1..]),
+        Some("diff") => return ojbs_decomp::jardiff::run_cli(&raw[1..]),
         Some("remap") => return remap_command(&raw[1..]),
         Some("mappings") => return mappings_command(&raw[1..]),
         Some("export") => return export_command(&raw[1..]),
@@ -135,7 +138,8 @@ fn usage() -> String {
   ojbs-decomp graph  --dir DIR [--max N] [--query KIND] [--name NAME] [--json]
   ojbs-decomp mappings <mappings.kin> [--format tsrg|tiny|tiny1|srg] [--out FILE]
   ojbs-decomp remap  <input.jar|dir> <mappings.kin> --out <path> [--format tsrg|tiny|srg]
-  ojbs-decomp export <jar> [--entry NAME] [--format tsrg|tiny|srg] [--out FILE]"
+  ojbs-decomp export <jar> [--entry NAME] [--format tsrg|tiny|srg] [--out FILE]
+  ojbs-decomp diff   <a.jar|dir> <b.jar|dir> [--json] [--only added|removed|changed] [--filter S] [--methods]"
         .to_string()
 }
 
