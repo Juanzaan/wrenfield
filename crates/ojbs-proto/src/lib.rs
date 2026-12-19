@@ -19,6 +19,8 @@
 //! - [`import`]: converts a raw length-prefixed packet log into a capture,
 //!   rebuilding handshake/status/login/play state from the traffic.
 //! - [`status`]: server list ping over `std::net`.
+//! - [`world`]: bounded client-side world tracker over the typed clientbound
+//!   play stream (player, entities, sparse chunks, scoreboard/teams).
 //! - [`crypto`]: AES-128, AES-128/CFB8, SHA-1, the Minecraft joinServer hash
 //!   and RSA-1024 PKCS#1 v1.5 with the mock server's fixed test keypair.
 //! - [`mock`]: a minimal 1.8.9 mock server (status, encrypted login with
@@ -44,6 +46,7 @@ pub mod play;
 pub mod registry;
 pub mod status;
 pub mod varint;
+pub mod world;
 
 pub use capture::{
     decode_capture, direction_from_byte, encode_capture, hex_preview, hex_preview_capped,
@@ -73,6 +76,10 @@ pub use packet::{
 pub use play::{ClientboundPacket, PlayError, ServerboundPacket};
 pub use registry::{id_of, kinds, lookup, name_of, PacketKind, PACKET_KINDS};
 pub use status::{motd_plain, parse_status, ping, strip_format_codes, StatusError, StatusInfo, DEFAULT_PORT};
+pub use world::{
+    ActiveEffect, ChunkState, Entity, EntityClass, EntityKind, LocalPlayer, MetaValue, Objective,
+    Scoreboard, SectionSummary, Team, WorldConfig, WorldError, WorldState,
+};
 pub use varint::{
     read_varint, read_varlong, varint_len, varlong_len, write_varint, write_varlong, BlockPos,
     Cursor, CursorError, Slot, VarIntError, Writer, MAX_NBT_DEPTH, MAX_VARINT_BYTES, MAX_VARLONG_BYTES,
