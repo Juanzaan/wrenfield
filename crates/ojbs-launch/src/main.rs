@@ -21,13 +21,17 @@
 //! Launch defaults come from Lunar's `settings/launcher.json`: `allocatedMemory` becomes the
 //! `-Xmx` value and `gameDirectory` the working directory when `--xmx` / `--game-dir` are not
 //! given. `--width`, `--height` and `--fullscreen` are forwarded to the game.
+//!
+//! `options.txt` / `optionsof.txt` are seeded with Lunar's defaults on first run; only missing
+//! keys are filled, so user choices are never overwritten. `--apply-lunar-defaults`,
+//! `--reset-options`, `--no-options-write` and `--options-mode` control that step.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use ojbs_launch::launch::{
-    build_plan, display_refresh_hz, merge_jvm_args, spawn, Account, LaunchRequest,
-    LowLatencySettings,
+    build_plan, display_refresh_hz, ensure_lunar_defaults, merge_jvm_args, spawn, Account,
+    LaunchRequest, LowLatencySettings, OptionsFlags, OptionsMode,
 };
 
 #[derive(Debug)]
@@ -64,6 +68,8 @@ struct Cli {
     gc_preset: Option<bool>,
     raw_input: Option<bool>,
     print_latency_plan: bool,
+    /// options.txt/optionsof.txt defaults; default is seed-on-first-run.
+    options: OptionsFlags,
     server: Option<String>,
     port: Option<u16>,
     dir: Option<PathBuf>,
@@ -138,6 +144,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Cli, String> {
         gc_preset: None,
         raw_input: None,
         print_latency_plan: false,
+        options: OptionsFlags::default(),
         server: None,
         port: None,
         dir: None,
@@ -197,6 +204,17 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Cli, String> {
             "--raw-input" => cli.raw_input = Some(true),
             "--no-raw-input" => cli.raw_input = Some(false),
             "--print-latency-plan" => cli.print_latency_plan = true,
+            "--apply-lunar-defaults" | "--reset-options" | "--no-options-write" => {
+                cli.options.apply_flag(&flag);
+            }
+            "--options-mode" => {
+                let raw = value("--options-mode")?;
+                let mode = OptionsMode::parse(&raw).ok_or_else(|| {
+                    format!("--options-mode must be seed, fill, reset or off, got '{raw}'")
+                })?;
+                cli.options.mode = mode;
+                cli.options.explicit = true;
+            }
             "--jvm-arg" => cli.extra_jvm_args.push(value("--jvm-arg")?),
             "--server" => cli.server = Some(value("--server")?),
             "--port" => {
@@ -428,6 +446,10 @@ fn usage() -> &'static str {
        --raw-input / --no-raw-input\n\
                                raw mouse input for the game window (default on)\n\
        --print-latency-plan    print the resolved low-latency settings and exit\n\
+       --apply-lunar-defaults  fill missing options.txt/optionsof.txt keys with Lunar defaults\n\
+       --reset-options         rewrite known options keys to defaults (previous file kept as .ojbs-bak)\n\
+       --no-options-write      never write options.txt/optionsof.txt\n\
+       --options-mode <mode>   seed (default: first run only) | fill | reset | off\n\
        --jvm-arg <arg>         extra JVM argument (repeatable)\n\
        --dir <path>            install root for install/update/deeplink (default %APPDATA%\\ojbs)\n\
        --from <dir>            payload root for install (default: the ojbs-launch exe folder)\n\
@@ -645,6 +667,17 @@ fn cmd_deeplink(cli: &Cli) -> Result<(), String> {
     Ok(())
 }
 
+/// Apply the options flags to the instance directory and print the plan lines.
+fn apply_options_step(
+    game_dir: &Path,
+    flags: OptionsFlags,
+    log: &mut dyn FnMut(&str),
+) -> Result<(), String> {
+    ensure_lunar_defaults(game_dir, flags.mode, log)
+        .map(|_| ())
+        .map_err(|error| format!("options: {error}"))
+}
+
 fn run() -> Result<(), String> {
     let mut cli = parse_cli()?;
     // `ojbs-launch ojbs://play?server=...` is shorthand for `deeplink <url>`.
@@ -730,6 +763,9 @@ fn run() -> Result<(), String> {
     };
 
     let mut log = |line: &str| println!("{line}");
+    // Options defaults first: the plan lines belong to `plan` output and the
+    // files must exist before the game (or a spawn) reads them.
+    apply_options_step(&request.game_dir, cli.options, &mut log)?;
     let mut plan = build_plan(&request, &mut log).map_err(|e| e.to_string())?;
     // Quickplay args go after the manifest args, same shape the GUI's Servers tab uses.
     if let Some(server) = &cli.server {
@@ -931,5 +967,96 @@ mod tests {
         merge_jvm_args(&mut args, settings.jvm_args(144, 8));
         assert_eq!(args.iter().filter(|a| a.starts_with("-Dojbs.fpsCap=")).count(), 1);
         assert_eq!(args[0], "-Dojbs.fpsCap=240", "the user value wins");
+    }
+
+    fn temp_options_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("ojbs-cli-options-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// Run the options step and return the lines it logged.
+    fn run_options_step(dir: &Path, flags: OptionsFlags) -> Vec<String> {
+        let mut lines = Vec::new();
+        {
+            let mut log = |line: &str| lines.push(line.to_string());
+            apply_options_step(dir, flags, &mut log).unwrap();
+        }
+        lines
+    }
+
+    #[test]
+    fn options_flags_default_to_seed_and_last_wins() {
+        let cli = parse(&["plan"]).unwrap();
+        assert_eq!(cli.options.mode, OptionsMode::Seed);
+        assert!(!cli.options.explicit);
+        let cli = parse(&["plan", "--reset-options", "--no-options-write"]).unwrap();
+        assert_eq!(cli.options.mode, OptionsMode::Off);
+        assert!(cli.options.explicit);
+        let cli = parse(&["launch", "--no-options-write", "--apply-lunar-defaults"]).unwrap();
+        assert_eq!(cli.options.mode, OptionsMode::Fill, "the last flag wins");
+    }
+
+    #[test]
+    fn options_mode_flag_parses_and_validates() {
+        let cli = parse(&["plan", "--options-mode", "reset"]).unwrap();
+        assert_eq!(cli.options.mode, OptionsMode::Reset);
+        assert!(cli.options.explicit);
+        let error = parse(&["plan", "--options-mode", "turbo"]).unwrap_err();
+        assert!(error.contains("seed, fill, reset or off"), "{error}");
+        assert!(parse(&["plan", "--options-mode"])
+            .unwrap_err()
+            .contains("needs a value"));
+    }
+
+    #[test]
+    fn options_step_prints_the_plan_and_seeds_once() {
+        let dir = temp_options_dir("seed");
+        let lines = run_options_step(&dir, OptionsFlags::default());
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.contains("options.txt") && line.contains("create")),
+            "{lines:?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.contains("optionsof.txt") && line.contains("ofRenderRegions=true")),
+            "{lines:?}"
+        );
+        assert!(dir.join("options.txt").is_file());
+        assert!(dir.join("optionsof.txt").is_file());
+
+        let lines = run_options_step(&dir, OptionsFlags::default());
+        assert!(lines.is_empty(), "second seed prints nothing: {lines:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn no_options_write_leaves_the_directory_alone() {
+        let dir = temp_options_dir("off");
+        let flags = OptionsFlags::parse(vec!["--no-options-write".to_string()]);
+        let lines = run_options_step(&dir, flags);
+        assert_eq!(lines, vec!["options     off".to_string()]);
+        assert!(
+            std::fs::read_dir(&dir).unwrap().next().is_none(),
+            "nothing written"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reset_options_flag_rewrites_a_user_value() {
+        let dir = temp_options_dir("reset");
+        std::fs::write(dir.join("options.txt"), "renderDistance:16\n").unwrap();
+        let cli = parse(&["plan", "--reset-options"]).unwrap();
+        let lines = run_options_step(&dir, cli.options);
+        let text = std::fs::read_to_string(dir.join("options.txt")).unwrap();
+        assert!(text.contains("renderDistance:8"), "{text}");
+        assert!(dir.join("options.txt.ojbs-bak").is_file());
+        assert!(lines.iter().any(|line| line.contains("reset")), "{lines:?}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

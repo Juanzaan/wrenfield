@@ -752,16 +752,18 @@ pub fn build_plan(req: &LaunchRequest, log: &mut dyn FnMut(&str)) -> Result<Laun
 
     // Game arguments.
     std::fs::create_dir_all(&req.game_dir)?;
-    // Lunar/OptiFine option defaults: seed on first run by default, overridable
-    // with -Dojbs.optionsWrite=seed|fill|reset|off in the extra JVM args.
-    let options_mode = options_mode_from_jvm_args(&req.extra_jvm_args);
-    if options_mode != OptionsMode::Off {
-        let options_plan = plan_options(&req.game_dir, options_mode)?;
-        if options_plan.will_write() {
-            for line in options_plan.plan_lines() {
-                log(&line);
+    // Lunar/OptiFine option defaults, only when the caller asked through
+    // -Dojbs.optionsWrite=seed|fill|reset|off in the extra JVM args. The CLI
+    // applies its own flags through ensure_lunar_defaults instead.
+    if let Some(options_mode) = options_mode_from_jvm_args(&req.extra_jvm_args) {
+        if options_mode != OptionsMode::Off {
+            let options_plan = plan_options(&req.game_dir, options_mode)?;
+            if options_plan.will_write() {
+                for line in options_plan.plan_lines() {
+                    log(&line);
+                }
+                log(&apply_options(&options_plan)?.summary());
             }
-            log(&apply_options(&options_plan)?.summary());
         }
     }
     let game_args = game_arguments(
@@ -1653,29 +1655,36 @@ pub fn apply_options(plan: &OptionsPlan) -> Result<OptionsReport> {
 }
 
 /// Plan, log the plan lines, then apply. The launcher calls this once the CLI
-/// has resolved the mode.
+/// has resolved the mode. Silent when there is nothing to write (except `Off`,
+/// which prints the one line saying so).
 pub fn ensure_lunar_defaults(
     game_dir: &Path,
     mode: OptionsMode,
     log: &mut dyn FnMut(&str),
 ) -> Result<OptionsReport> {
     let plan = plan_options(game_dir, mode)?;
-    for line in plan.plan_lines() {
-        log(&line);
+    if plan.will_write() || mode == OptionsMode::Off {
+        for line in plan.plan_lines() {
+            log(&line);
+        }
     }
-    apply_options(&plan)
+    let report = apply_options(&plan)?;
+    if plan.will_write() {
+        log(&report.summary());
+    }
+    Ok(report)
 }
 
 /// Mode from `-Dojbs.optionsWrite=...` in the extra JVM args (same property
-/// pattern as the Lunar menu switch). The last one wins; default is Seed.
-pub fn options_mode_from_jvm_args(jvm_args: &[String]) -> OptionsMode {
+/// pattern as the Lunar menu switch). The last one wins; `None` when absent, so
+/// a caller that does not ask never gets a write.
+pub fn options_mode_from_jvm_args(jvm_args: &[String]) -> Option<OptionsMode> {
     let prefix = format!("-D{OPTIONS_WRITE_PROPERTY}=");
     jvm_args
         .iter()
         .rev()
         .find_map(|arg| arg.strip_prefix(&prefix))
         .and_then(OptionsMode::parse)
-        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -2209,16 +2218,16 @@ mod tests {
     }
 
     #[test]
-    fn options_write_property_reads_the_last_value() {
-        assert_eq!(options_mode_from_jvm_args(&[]), OptionsMode::Seed);
+    fn options_write_property_is_opt_in_and_last_wins() {
+        assert_eq!(options_mode_from_jvm_args(&[]), None, "absent property = no write");
         let args = vec![
             "-Dojbs.optionsWrite=reset".to_string(),
             "-Dojbs.optionsWrite=off".to_string(),
         ];
-        assert_eq!(options_mode_from_jvm_args(&args), OptionsMode::Off);
+        assert_eq!(options_mode_from_jvm_args(&args), Some(OptionsMode::Off));
         assert_eq!(
             options_mode_from_jvm_args(&["-Dojbs.optionsWrite=nonsense".to_string()]),
-            OptionsMode::Seed
+            None
         );
         assert_eq!(OptionsMode::parse("first-run"), Some(OptionsMode::Seed));
         assert_eq!(OptionsMode::parse("APPLY"), Some(OptionsMode::Fill));
