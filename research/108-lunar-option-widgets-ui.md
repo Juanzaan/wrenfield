@@ -23,6 +23,17 @@ They collapse into 21 wired widget classes plus four no-widget families (#33-42)
 "dropdown" factory methods are arrow cyclers, and `multiNumber` is a row of text fields,
 not a multi-slider.
 
+### 0.1 Corrections carried into this note
+
+| Prior note | Prior statement | Source now |
+|---|---|---|
+| 52 §3.8 | favourite 6x6 is the conditional icon | favourite is always drawn; the `x+w-8` reset is the non-default-only icon (`ColorPickerOptionWidget.java:387-393`) `[LOCAL]` |
+| 52 §3.9 | slider track `0xFF1A2323` | `-15066341` = `0xFF1A1B1B` (`NumberSliderWidget.java:131`) `[LOCAL]` |
+| 52 §3.7 | min/max slider labels are drawn with `ROBOTO_10_BOLD` | `NumberOptionWidget.method6()` only reserves their width; no min/max text draw exists in this tree's source `[LOCAL]` |
+| 69 §1.2 | `multiNumber` is a multi-slider | it is N `CommandFieldWidget` text fields, 16x12 `[LOCAL]` |
+| 69 §1.2 | `dynamicDropdown` builds a slider | it builds `SliderOptionWidget`, an arrow cycler `[LOCAL]` |
+| 97 §5.2 | toggle fade is 125 ms | `ToggleButtonWidget` (reset icon) is 125 ms; the main `HoverInfoOptionWidget` toggle is 100 ms `[LOCAL]` |
+
 ---
 
 ## 1. All 42 factory methods -> runtime option class -> widget
@@ -165,7 +176,7 @@ fill is `0x40252525`, not a solid dark field.
 
 `ToggleOption.method25` (`ToggleOption.java:25-28`):
 
-```java
+```text
 return !this.getChildren().isEmpty()
     ? new ExpandableListOptionWidget(this, var1)
     : new HoverInfoOptionWidget(this, var1);
@@ -237,7 +248,7 @@ all return `new NumberOptionWidget<>(this, var1)` (`method25` in each class, e.g
 difference is the `NumberRule` type and the longest min/max string reserved by
 `NumberOptionWidget.method6()`:
 
-```java
+```text
 NumberRule var1 = option.RHRHIOOCICIORIOCIHHCIIRCRHHOII(OptionTraits.field7);
 return Math.max(font.method4(var1.method7(var1.getMin())),
                 font.method4(var1.method7(var1.getMax())));
@@ -376,8 +387,8 @@ unsupported every setter forces `0xFF000000` (`ColorOption.java:111-118`, `235-2
 - Name at `(x, y+1.5)`, font 16 Light, `0xFFC1C0BE`.
 - Hex `#AARRGGBB` right-aligned at `x+w-68`, `y+2.5`, `0x80C1C0BE`.
 - Swatch **10x10** at `(x+w-84, y+2)`, radius 8 outer; inner 8x8 radius 3 `0xAFFFFFFF`.
-- Favourite **6x6** at `(x+w-18, y+4)` only when non-default.
-- Reset **6x6** at `(x+w-8, y+4)`.
+- Favourite **6x6** at `(x+w-18, y+4)` always (yellow, alpha 0.5 idle / 0.8 hover).
+- Reset **6x6** at `(x+w-8, y+4)` only when non-default.
 - Header click zones: reset `x+w-10..`, favourite `x+w-20..`, hex `x+w-68..`; clicking
   anywhere else in the header toggles expanded.
 
@@ -403,6 +414,8 @@ unsupported every setter forces `0xFF000000` (`ColorOption.java:111-118`, `235-2
   - 12 defaults, 6 rows x 2 columns, at `(x+271.5+10*col, y+15+10*row)`;
   - up to 6 recent at `x+301`, same rows;
   - up to 12 saved/favourite at `x+318.5`, same rows.
+  Research 52 §3.8 swaps which of the two 6x6 header icons is conditional; the decompiled
+  draw order above is authoritative `[LOCAL]`.
 - Hex field **45x10** at `(x+w-68, y+2.5)`, max 8 value chars, uppercase, strips
   `[^0-9A-F]`, pads to 8, forces `FF` alpha when unsupported.
 - Recent deque cap **6**; saved colours cap **12**. A recent is pushed on release after a
@@ -417,7 +430,7 @@ unsupported every setter forces `0xFF000000` (`ColorOption.java:111-118`, `235-2
 `Gui2Extension.color().apply(scaledWidth + scaledHeight - position, option)`. Exact
 `Gui2Extension` math (`util/rewindhandlers/Gui2Extension.java:9-22`) `[LOCAL]`:
 
-```java
+```text
 float f = (100.1F - option.method11()) / 100.0F; // speed factor, speed 1..100
 // WAVE
 float hue = (float)((now + position * 2.0E7 * f) / (1.0E10 * f) % 1.0);
@@ -512,7 +525,8 @@ scrollbar/scroll viewport used inside `MultiSelectWidget`, `CrosshairEditorWidge
   `n = round(field17/5); field17 -= n; field18 += n`.
 - Thumb height `max(min(h*h/content, h), min(16, h/2))`.
 - Thumb y = `y + (-offset/(content-height)) * (h - thumbHeight)`.
-- Track `0x203D3D3D`; thumb `0x20E2E2E2`, hover `0x60E2E2E2`.
+- Track `0x203D3D3D`; thumb `0x20E2E2E2`, hover `0x60E2E2E2`; both are drawn only when
+  content exceeds the viewport.
 - Dragging the thumb maps `(mouseY - y - thumb/2)/(h-thumb)` clamped 0..1 to content offset.
 - Hit test is `x <= mouseX <= x+w && y < mouseY < y+h` (strict y).
 
@@ -544,7 +558,8 @@ research 87 §3.3 `[PRIOR 87]`:
 
 - Row height **14**; label at `(x, y+1.5)`, `0xFFC1C0BE`.
 - Value chip **70x12** at `(x+w-82, y+2)` for simple/modifier; at `(x+w-90, y+2)` for
-  auto-text (the extra 8 px is the command row's right edge).
+  auto-text, leaving 20 px on the right for the deny/lock icons. Exact simple/modifier line:
+  `field16.method2(x+w-82, y+2, 70, 12)` (`KeybindResetWidget.java:74`).
 - Chip radius **4**; fill is constant `0x40252525`; border animates `0x20FFFFFF` idle ->
   `0x45FFFFFF` active.
 - Chip text: normal `0xFFBEC3BD`; clash `0xFFD94242`; capture literal `"?"`; centred with
@@ -630,7 +645,8 @@ What to fix:
 `TextOption.method25` creates `CommandOptionWidget` (`TextOption.java:53-58`) `[LOCAL]`:
 
 - Row height **14**; label at `(x, y+1.5)`.
-- Field **90x12** at `(x+w-90, y+2)`.
+- Field **90x12** at `(x+w-90, y+2)`: `field16.method2(x+w-90, y+2, 90, 12)`
+  (`CommandOptionWidget.java:84`).
 - Max length comes from `TextOption.field8` (default **256**, `TextOption.java:91`), set on
   the underlying button via `RRORIIRROCCRRRRIIIIOIIRRIHICIH(maxLen)`.
 - A formatter, commit consumer and cancel consumer are attached from the option.
@@ -709,7 +725,9 @@ parity.
 `TriStateOption.method25` returns `new ToggleGroupWidget(this, var1)`
 (`TriStateOption.java:40-43`) `[LOCAL]`. `ToggleGroupWidget.java:14-125`:
 
-- Row height 14; track **40x10** at `(x, y+2)`, radius 5.
+- Row height 14; track **40x10** at `(x, y+2)`, radius 5:
+  `LcuiScreen.method101(var1, this.x, this.y + 2.0F, 40.0F, 10.0F, 5.0F, hover ? 1088611042 : 551740130, true, true, true, true)`
+  (`ToggleGroupWidget.java:69`).
 - Three segments, each **13.333** wide (`40/3`): `FALSE`, `DEFAULT`, `TRUE`.
 - Track fill hovered `0x40E2E2E2`, idle `0x20E2E2E2`; inner 38x8 radius 2.5 `0x35FFFFFF`.
 - Knob 13.333x10 radius 5; fill `0xAFDE2152` (false), `0xAF8E8E8E` (default),
@@ -772,7 +790,8 @@ string/boolean; `chatWidgetType` has no sound token (`6900-6920`).
 - Search field `IconTextButton` 13 high at `(x, y+2, w, 13)`, icon `add-12x12.png`;
   Enter adds the typed value only when it is a known choice, or when exactly one row is
   currently filtered (then that row's value is used).
-- List viewport starts at `y+17`; scrollbar **4 px** at `x+w-4`, height `h-17-4`.
+- List viewport starts at `y+17`; scrollbar **4 px** at `x+w-4`, height `h-17-4`:
+  `field23.method2(x+w-4, y+17, 4, h-17-4)` (`CrosshairEditorWidget.java:130`).
 - Rows **12** high, pitch 12; `ConfirmButtonWidget` each.
 - Row backing `0xCF1F1F1F` fill, `0xCF1D1D1D` border; accept/deny icon 4x4 at `x+4`;
   text at `x+rowHeight`; selected state shows the accept icon.
@@ -851,7 +870,8 @@ delegating to an inner option and checking a `BooleanSupplier` (`ConditionalOpti
 `GuardedOption.java:27-126`) `[LOCAL]`:
 
 - When the supplier is true, every mutator (`method10/11/12/13/21/reset/method19`) is a
-  no-op.
+  no-op, e.g. `if (!this.field2.getAsBoolean()) { this.field1.method10((T)value1); }`
+  (`GuardedOption.java:47-51`).
 - `get()`, `getValue()`, `isDefault()`, `isHidden()`, `method18(widget)` delegate unchanged.
 - `ConditionalOption` is used by `UnlockableFeature.method1()` for locked mods
   (`UnlockableFeature.java:28-32`); `GuardedOption` by `Nameplate.method1()`
