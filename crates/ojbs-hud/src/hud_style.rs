@@ -8,7 +8,7 @@
 //!
 //! One [`HudStyle`] describes the look of a HUD panel (background, border, shadow,
 //! rounded corners, colours, radius and padding). Every module resolves its own style
-//! from its config row through [`HudStyle::from_module`], so changing the shared
+//! from its config row through [`HudStyle::from_module_for`], so changing the shared
 //! defaults moves every module together.
 
 use ojbs_core::ModuleConfig;
@@ -56,14 +56,22 @@ pub const TOOLTIP_ARGB: u32 = 0xB400_0000;
 // Geometry and motion tokens
 // ---------------------------------------------------------------------------
 
-/// Corner radius in unscaled HUD pixels (Lunar's `radius = 4`).
+/// Corner radius in unscaled HUD pixels (Lunar's `radius = 4`, research/112 §4.1).
 pub const DEFAULT_RADIUS: f32 = 4.0;
-/// Panel padding in unscaled HUD pixels (Lunar's text inset, 4).
+/// Panel padding in unscaled HUD pixels (Lunar's text inset, 4; research/112 §3.1).
 pub const DEFAULT_PAD: f32 = 4.0;
-/// Lunar's panel border thickness in unscaled pixels (`borderThickness = 0.5`).
+/// Lunar's panel border thickness in unscaled pixels (`borderThickness = 0.5`,
+/// research/112 §4.2).
 pub const DEFAULT_BORDER_THICKNESS: f32 = 0.5;
-/// Text shadow on by default.
+/// Text shadow on by default (the 1 px bitmap-font shadow, research/112 §2.4).
 pub const DEFAULT_SHADOW: bool = true;
+/// Panel background on by default (`TypedHudRenderer.method17`, research/117 §4).
+pub const DEFAULT_BACKGROUND: bool = true;
+/// Panel border off by default (`TypedHudRenderer.java:240`, research/117 §4).
+pub const DEFAULT_BORDER: bool = false;
+/// Rounded corners: the HUD framework has no per-element flag and the helper
+/// draws 4 px rounded panels as a constant (research/117 §2).
+pub const DEFAULT_ROUNDED: bool = true;
 /// The 8 px layout grid (research/112 §3.1: 4 is the base unit, 8 the panel gap).
 pub const GRID: f32 = 8.0;
 /// Fast UI transition, `motion.fast` (research/112 §7).
@@ -95,10 +103,10 @@ impl HudStyle {
     /// The Lunar-compatible default look, shared by every module that does not
     /// override it through its config options.
     pub const LUNAR_DEFAULT: HudStyle = HudStyle {
-        background: true,
-        border: false,
+        background: DEFAULT_BACKGROUND,
+        border: DEFAULT_BORDER,
         shadow: DEFAULT_SHADOW,
-        rounded: true,
+        rounded: DEFAULT_ROUNDED,
         panel: DEFAULT_PANEL_ARGB,
         border_color: DEFAULT_BORDER_ARGB,
         radius: DEFAULT_RADIUS,
@@ -110,12 +118,26 @@ impl HudStyle {
     /// module's `background`, `border`, `textShadow` and `roundedCorners` options.
     /// Colours are always the Lunar tokens - there is no second palette to read.
     pub fn from_module(m: &ModuleConfig) -> Self {
+        Self::from_module_with_base(m, Self::LUNAR_DEFAULT)
+    }
+
+    /// Like [`Self::from_module`], but the element's own Lunar row fills any option
+    /// the module does not set (`research/data/lunar-hud-defaults.json`).
+    pub fn from_module_for(id: &str, m: &ModuleConfig) -> Self {
+        let base = crate::lunar_defaults::defaults_for(id)
+            .map(|d| d.style())
+            .unwrap_or(Self::LUNAR_DEFAULT);
+        Self::from_module_with_base(m, base)
+    }
+
+    /// Resolves a module's options over an explicit base style.
+    pub fn from_module_with_base(m: &ModuleConfig, base: Self) -> Self {
         Self {
-            background: m.option_bool("background").unwrap_or(true),
-            border: m.option_bool("border").unwrap_or(false),
-            shadow: m.option_bool("textShadow").unwrap_or(DEFAULT_SHADOW),
-            rounded: m.option_bool("roundedCorners").unwrap_or(true),
-            ..Self::LUNAR_DEFAULT
+            background: m.option_bool("background").unwrap_or(base.background),
+            border: m.option_bool("border").unwrap_or(base.border),
+            shadow: m.option_bool("textShadow").unwrap_or(base.shadow),
+            rounded: m.option_bool("roundedCorners").unwrap_or(base.rounded),
+            ..base
         }
     }
 
@@ -229,6 +251,12 @@ mod tests {
         assert_eq!(DEFAULT_RADIUS, 4.0);
         assert_eq!(DEFAULT_PAD, 4.0);
         assert_eq!(DEFAULT_BORDER_THICKNESS, 0.5);
+        // Framework toggles: background on, border off, shadow on, rounded corners
+        // (research/117 §4; no per-element rounded flag exists).
+        assert!(DEFAULT_BACKGROUND);
+        assert!(!DEFAULT_BORDER);
+        assert!(DEFAULT_SHADOW);
+        assert!(DEFAULT_ROUNDED);
     }
 
     #[test]

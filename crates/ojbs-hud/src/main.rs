@@ -7,6 +7,7 @@ mod hud_modules;
 mod hud_style;
 mod lunar;
 mod lunar_chrome;
+mod lunar_defaults;
 mod lunar_fonts;
 mod platform;
 mod png;

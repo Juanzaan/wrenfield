@@ -42,63 +42,74 @@ pub struct ExtraModuleDef {
     pub id: &'static str,
     pub name: &'static str,
     pub description: &'static str,
-    /// Lunar anchor default.
-    pub anchor: LunarAnchor,
-    pub dx: i32,
-    pub dy: i32,
+    /// Lunar HUD element id in `research/data/lunar-hud-defaults.json`, when this
+    /// module ports one. Layout, enable state and style then come from the JSON.
+    pub twin: Option<&'static str>,
+    /// Layout used only when [`Self::twin`] is `None`: an ours-only module keeps
+    /// its documented place but never turns itself on.
+    pub own_layout: Option<(LunarAnchor, i32, i32)>,
     /// Default options, same shape as `ModuleDef::default_options`.
     pub options: &'static [(&'static str, &'static str)],
-    /// Lunar's merge rule: a new element never turns itself on.
-    pub enabled: bool,
 }
 
 impl ExtraModuleDef {
-    /// A full [`ModuleConfig`] for this row, including the exact Lunar anchor when the
-    /// five-value core anchor cannot name it.
+    /// A full [`ModuleConfig`] for this row: the Lunar JSON row when we port an
+    /// element, otherwise the ours-only layout with `enabled: false`.
     pub fn module_config(&self) -> ModuleConfig {
-        let anchor = self.anchor.base_anchor();
-        let mut options: BTreeMap<String, Value> = self
-            .options
-            .iter()
-            .map(|(k, v)| ((*k).to_string(), Value::String((*v).to_string())))
-            .collect();
-        if LunarAnchor::from_anchor(anchor) != self.anchor {
-            options.insert("lunarAnchor".into(), Value::String(self.anchor.id().into()));
+        let mut m = match self.twin.and_then(|_| crate::lunar_defaults::defaults_for(self.id)) {
+            Some(defaults) => defaults.module_config(),
+            None => {
+                let (anchor, dx, dy) = self
+                    .own_layout
+                    .unwrap_or((LunarAnchor::TopLeft, 0, 0));
+                let mut m = ModuleConfig {
+                    enabled: false,
+                    keybind: String::new(),
+                    anchor: anchor.base_anchor(),
+                    dx,
+                    dy,
+                    options: BTreeMap::new(),
+                };
+                if LunarAnchor::from_anchor(m.anchor) != anchor {
+                    m.options.insert(
+                        crate::hud::LUNAR_ANCHOR_OPTION.into(),
+                        Value::String(anchor.id().into()),
+                    );
+                }
+                m
+            }
+        };
+        // The Lunar row wins where both declare an option; our own option list
+        // only fills the keys the artifact does not carry.
+        for (key, value) in self.options {
+            m.options
+                .entry((*key).to_string())
+                .or_insert_with(|| Value::String((*value).to_string()));
         }
-        ModuleConfig {
-            enabled: self.enabled,
-            keybind: String::new(),
-            anchor,
-            dx: self.dx,
-            dy: self.dy,
-            options,
-        }
+        m
     }
 }
 
 /// The eleven OneClient elements added to the external overlay, in draw order.
 ///
-/// Defaults follow `research/56` (Lunar chrome) and `research/71` §6 (anchors,
-/// offsets and element options). Everything is off by default, like Lunar's own
-/// newly-declared HUD elements.
+/// A row with a Lunar twin takes its layout, enable state and style from
+/// `research/data/lunar-hud-defaults.json`; the rest keep `research/71` §6's
+/// documented layout and stay off. Ours-only rows never turn themselves on.
 pub const EXTRAS: &[ExtraModuleDef] = &[
     ExtraModuleDef {
         id: "tps",
         name: "TPS",
         description: "Server tick rate estimate with average and low samples.",
-        anchor: LunarAnchor::TopRight,
-        dx: 14,
-        dy: 230,
+        twin: None,
+        own_layout: Some((LunarAnchor::TopRight, 14, 230)),
         options: &[("format", "TPS: #tps"), ("decimals", "1")],
-        enabled: false,
     },
     ExtraModuleDef {
         id: "mouse-strokes",
         name: "Mouse Strokes",
         description: "Mouse click trail with a centre dot and a head marker.",
-        anchor: LunarAnchor::BottomRight,
-        dx: 24,
-        dy: 220,
+        twin: None,
+        own_layout: Some((LunarAnchor::BottomRight, 24, 220)),
         options: &[
             ("dotType", "DOT"),
             ("boxSize", "60"),
@@ -109,25 +120,21 @@ pub const EXTRAS: &[ExtraModuleDef] = &[
             ("dotColor", "0x805788D2"),
             ("headColor", "0xFFFFFFFF"),
         ],
-        enabled: false,
     },
     ExtraModuleDef {
         id: "block-place-count",
         name: "Block Place Count",
         description: "Blocks placed in a sliding time window.",
-        anchor: LunarAnchor::BottomLeft,
-        dx: 20,
-        dy: 216,
+        twin: None,
+        own_layout: Some((LunarAnchor::BottomLeft, 20, 216)),
         options: &[("intervalMs", "1000"), ("showLabel", "true")],
-        enabled: false,
     },
     ExtraModuleDef {
         id: "item-tracker",
         name: "Item Tracker",
         description: "Recent item gains and losses for the held stack.",
-        anchor: LunarAnchor::BottomRight,
-        dx: 24,
-        dy: 260,
+        twin: Some("ITEM_TRACKER"),
+        own_layout: None,
         options: &[
             ("displayTime", "5"),
             ("maxEntries", "5"),
@@ -136,77 +143,65 @@ pub const EXTRAS: &[ExtraModuleDef] = &[
             ("newestFirst", "true"),
             ("combine", "true"),
         ],
-        enabled: false,
     },
     ExtraModuleDef {
         id: "item-lore",
         name: "Item Lore",
         description: "Held item name and stack details as a lore card.",
-        anchor: LunarAnchor::TopLeft,
-        dx: 14,
-        dy: 358,
+        twin: None,
+        own_layout: Some((LunarAnchor::TopLeft, 14, 358)),
         options: &[
             ("showName", "true"),
             ("removeEmptyLines", "true"),
             ("maxLines", "0"),
         ],
-        enabled: false,
     },
     ExtraModuleDef {
         id: "in-game-time",
         name: "In-Game Time",
         description: "Minecraft time of day as a clock, with the world day.",
-        anchor: LunarAnchor::TopLeft,
-        dx: 14,
-        dy: 394,
+        twin: None,
+        own_layout: Some((LunarAnchor::TopLeft, 14, 394)),
         options: &[
             ("twelveHour", "false"),
             ("showLabel", "false"),
             ("ticks", "-1"),
         ],
-        enabled: false,
     },
     ExtraModuleDef {
         id: "custom-text",
         name: "Custom Text",
         description: "Arbitrary multi-line label.",
-        anchor: LunarAnchor::TopLeft,
-        dx: 14,
-        dy: 430,
+        twin: None,
+        own_layout: Some((LunarAnchor::TopLeft, 14, 430)),
         options: &[("text", "ojbs"), ("case", "NONE")],
-        enabled: false,
     },
     ExtraModuleDef {
         id: "c-counter",
         name: "C Counter",
         description: "Rendered chunk count parsed from the scoreboard sidebar.",
-        anchor: LunarAnchor::TopLeft,
-        dx: 14,
-        dy: 466,
+        twin: None,
+        own_layout: Some((LunarAnchor::TopLeft, 14, 466)),
         options: &[("prefix", "C: ")],
-        enabled: false,
     },
     ExtraModuleDef {
         id: "entity-counter",
         name: "Entity Counter",
         description: "Entities visible in the snapshot, optionally by type.",
-        anchor: LunarAnchor::TopLeft,
-        dx: 14,
-        dy: 502,
+        twin: None,
+        own_layout: Some((LunarAnchor::TopLeft, 14, 502)),
         options: &[
             ("showTotal", "true"),
             ("showTypes", "false"),
             ("maxTypes", "5"),
         ],
-        enabled: false,
     },
     ExtraModuleDef {
         id: "inventory-grid",
         name: "Inventory Grid",
         description: "Player, ender chest or held shulker items as a slot grid.",
-        anchor: LunarAnchor::BottomRight,
-        dx: 24,
-        dy: 300,
+        twin: None,
+        own_layout: Some((LunarAnchor::BottomRight, 24, 300)),
         options: &[
             ("type", "PLAYER"),
             ("showTitle", "true"),
@@ -214,15 +209,13 @@ pub const EXTRAS: &[ExtraModuleDef] = &[
             ("slotBoundsColor", "0x6F000000"),
             ("slotBoundsRadius", "0"),
         ],
-        enabled: false,
     },
     ExtraModuleDef {
         id: "player-preview",
         name: "Player Preview",
         description: "Bounded head and name card of the local player.",
-        anchor: LunarAnchor::BottomRight,
-        dx: 24,
-        dy: 380,
+        twin: None,
+        own_layout: Some((LunarAnchor::BottomRight, 24, 380)),
         options: &[
             ("paperDoll", "false"),
             ("nametag", "false"),
@@ -230,7 +223,6 @@ pub const EXTRAS: &[ExtraModuleDef] = &[
             ("pitch", "0"),
             ("modelScale", "30"),
         ],
-        enabled: false,
     },
 ];
 
@@ -251,11 +243,13 @@ pub fn extra_ids() -> Vec<&'static str> {
 }
 
 /// Config for a module, falling back to the HUD-only defaults when the id has no row
-/// in the shared config. Core rows are returned untouched.
+/// in the shared config, then to the Lunar JSON row when it has a twin. Core rows
+/// are returned untouched.
 pub fn module_config(cfg: &Config, id: &str) -> Option<ModuleConfig> {
     cfg.module(id)
         .cloned()
         .or_else(|| extra_def(id).map(|d| d.module_config()))
+        .or_else(|| crate::lunar_defaults::module_config(id))
 }
 
 /// Inserts a default row for every HUD-only module that has none. Existing rows keep
@@ -551,7 +545,7 @@ fn draw_mouse_strokes(
     if !m.enabled {
         return;
     }
-    let style = HudStyle::from_module(&m);
+    let style = HudStyle::from_module_for("mouse-strokes", &m);
     // `boxSize`, not `scale`: the shared scale option drives the whole element.
     let box_size = (clamp_px(m.option_f32("boxSize").unwrap_or(60.0), 20.0, 120.0) * s)
         .min(canvas.width() as f32)
@@ -1095,7 +1089,7 @@ fn draw_inventory_grid(
     let Some(state) = ctx.state.filter(|st| st.in_game) else {
         return;
     };
-    let style = HudStyle::from_module(&m);
+    let style = HudStyle::from_module_for("inventory-grid", &m);
     let style_rev = style.revision();
     let (cols, rows, title) = inventory_grid(m.option_str("type").unwrap_or("PLAYER"));
     let show_title = m.option_bool("showTitle").unwrap_or(true);
@@ -1217,7 +1211,7 @@ fn draw_player_preview(
         return;
     };
     let (name, subtitle, head_color) = player_card(state);
-    let style = HudStyle::from_module(&m);
+    let style = HudStyle::from_module_for("player-preview", &m);
     let style_rev = style.revision();
     let nametag = m.option_bool("nametag").unwrap_or(false);
     let paper_doll = m.option_bool("paperDoll").unwrap_or(false);
@@ -1414,9 +1408,34 @@ mod tests {
     fn extra_defaults_are_lunar_compatible_and_carry_options() {
         for def in EXTRAS {
             let m = def.module_config();
-            assert!(!m.enabled, "{} stays off by default", def.id);
-            assert_eq!(crate::hud::lunar_anchor(&m), def.anchor, "{} anchor", def.id);
-            assert_eq!((m.dx, m.dy), (def.dx, def.dy), "{} offsets", def.id);
+            match def.twin {
+                Some(_) => {
+                    // A ported element takes its enabled state from the JSON row.
+                    let d = crate::lunar_defaults::defaults_for(def.id)
+                        .unwrap_or_else(|| panic!("{} JSON row", def.id));
+                    assert_eq!(m.enabled, d.enabled_or_default(), "{} enabled", def.id);
+                    assert_eq!(
+                        crate::hud::lunar_anchor(&m),
+                        d.anchor_or_default(),
+                        "{} anchor",
+                        def.id
+                    );
+                    assert_eq!(
+                        (m.dx, m.dy),
+                        d.offsets_or_default(),
+                        "{} offsets",
+                        def.id
+                    );
+                }
+                None => {
+                    // Ours-only rows keep their layout and never turn themselves on.
+                    let (anchor, dx, dy) =
+                        def.own_layout.unwrap_or((LunarAnchor::TopLeft, 0, 0));
+                    assert!(!m.enabled, "{} stays off by default", def.id);
+                    assert_eq!(crate::hud::lunar_anchor(&m), anchor, "{} anchor", def.id);
+                    assert_eq!((m.dx, m.dy), (dx, dy), "{} offsets", def.id);
+                }
+            }
             assert_eq!(
                 crate::hud::element_scale(1.0, &m),
                 1.0,
@@ -1434,7 +1453,7 @@ mod tests {
             }
         }
         // Shared Lunar chrome defaults apply to every extra.
-        let style = HudStyle::from_module(&EXTRAS[0].module_config());
+        let style = HudStyle::from_module_for(EXTRAS[0].id, &EXTRAS[0].module_config());
         assert_eq!(style.radius, 4.0);
         assert_eq!(style.pad, 4.0);
         assert!(style.background);

@@ -12,7 +12,7 @@
 
 use std::sync::OnceLock;
 
-use ojbs_core::{format_clock, Config, GameState, InputState, LocalTime};
+use ojbs_core::{format_clock, Config, GameState, InputState, LocalTime, ModuleConfig};
 
 use crate::canvas::Canvas;
 use crate::hud::{
@@ -20,7 +20,7 @@ use crate::hud::{
     format_playtime, format_reach, format_velocity, format_xyz, lunar_anchor, LunarAnchor,
 };
 use crate::hud_cache::HudCache;
-use crate::hud_extras::{extra_def, module_config};
+use crate::hud_extras::module_config;
 use crate::hud_style::HudStyle;
 
 /// Content returned by a module's provider for the current frame.
@@ -52,6 +52,14 @@ pub struct HudContext<'a> {
     pub playtime_secs: u64,
 }
 
+/// Default config row for a module without a live config entry: the HUD-only row
+/// first, then the embedded Lunar JSON for ids that port an element.
+fn default_row(id: &str) -> Option<ModuleConfig> {
+    crate::hud_extras::extra_def(id)
+        .map(|d| d.module_config())
+        .or_else(|| crate::lunar_defaults::module_config(id))
+}
+
 /// One HUD module: identity, config-backed layout/style and a content provider.
 ///
 /// `draw` has a default implementation that renders `Text` and `Lines` content through
@@ -64,24 +72,26 @@ pub trait HudModule: Send + Sync {
     fn enabled(&self, cfg: &Config) -> bool {
         match cfg.module(self.id()) {
             Some(m) => m.enabled,
-            None => extra_def(self.id()).map(|d| d.enabled).unwrap_or(false),
+            None => default_row(self.id())
+                .map(|d| d.enabled)
+                .unwrap_or(false),
         }
     }
 
     /// Effective Lunar anchor from the config row (explicit `lunarAnchor` option wins),
-    /// or the HUD-only default when the id has no core row.
+    /// or the HUD-only/Lunar JSON default when the id has no core row.
     fn anchor(&self, cfg: &Config) -> LunarAnchor {
         cfg.module(self.id())
             .map(lunar_anchor)
-            .or_else(|| extra_def(self.id()).map(|d| d.anchor))
+            .or_else(|| default_row(self.id()).map(|d| lunar_anchor(&d)))
             .unwrap_or_default()
     }
 
-    /// Inward offsets `(dx, dy)` from the config row or the HUD-only default.
+    /// Inward offsets `(dx, dy)` from the config row or the HUD-only/Lunar default.
     fn offsets(&self, cfg: &Config) -> (i32, i32) {
         cfg.module(self.id())
             .map(|m| (m.dx, m.dy))
-            .or_else(|| extra_def(self.id()).map(|d| (d.dx, d.dy)))
+            .or_else(|| default_row(self.id()).map(|d| (d.dx, d.dy)))
             .unwrap_or((0, 0))
     }
 
@@ -89,18 +99,18 @@ pub trait HudModule: Send + Sync {
     fn scale(&self, cfg: &Config) -> f32 {
         match cfg.module(self.id()) {
             Some(m) => element_scale(cfg.hud.scale, m),
-            None => extra_def(self.id())
-                .map(|d| element_scale(cfg.hud.scale, &d.module_config()))
+            None => default_row(self.id())
+                .map(|d| element_scale(cfg.hud.scale, &d))
                 .unwrap_or(1.0),
         }
     }
 
-    /// Shared panel style resolved from the config row (or the HUD-only row).
+    /// Shared panel style resolved from the config row (or the HUD-only/Lunar row).
     fn style(&self, cfg: &Config) -> HudStyle {
         match cfg.module(self.id()) {
-            Some(m) => HudStyle::from_module(m),
-            None => extra_def(self.id())
-                .map(|d| HudStyle::from_module(&d.module_config()))
+            Some(m) => HudStyle::from_module_for(self.id(), m),
+            None => default_row(self.id())
+                .map(|d| HudStyle::from_module_for(self.id(), &d))
                 .unwrap_or_default(),
         }
     }
@@ -126,7 +136,7 @@ pub trait HudModule: Send + Sync {
         let Some(m) = ctx.cfg.module(self.id()).or(synthetic.as_ref()) else {
             return true;
         };
-        let style = HudStyle::from_module(m);
+        let style = HudStyle::from_module_for(self.id(), m);
         let style_rev = style.revision();
         match self.content(ctx) {
             HudContent::None => {}

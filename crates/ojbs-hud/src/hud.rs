@@ -867,7 +867,7 @@ pub(crate) fn draw_cps_custom(
     let Some(m) = enabled_module(cfg, "cps") else {
         return;
     };
-    let style = HudStyle::from_module(m);
+    let style = HudStyle::from_module_for("cps", m);
     let style_rev = style.revision();
     let (left, right) = ctx.input.cps_values(ctx.now);
 
@@ -927,7 +927,7 @@ pub(crate) fn draw_keystrokes_custom(
     let Some(m) = enabled_module(cfg, "keystrokes") else {
         return;
     };
-    let style = HudStyle::from_module(m);
+    let style = HudStyle::from_module_for("keystrokes", m);
     let (left_cps, right_cps) = ctx.input.cps_values(ctx.now);
 
     // Lunar's key solver (research/56 §2): 18 px boxes, 1 px gaps, W over the A/S/D
