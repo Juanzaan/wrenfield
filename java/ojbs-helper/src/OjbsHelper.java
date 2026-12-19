@@ -242,6 +242,24 @@ public final class OjbsHelper {
     /** Maximum scoreboard rows Lunar keeps. */
     public static final int HUD_MAX_SCOREBOARD_ROWS = 15;
 
+    // ---- Lunar HUD defaults (research/data/lunar-hud-defaults.json) ----------------------
+    /** Fields in one Lunar defaults row: index|id|anchor|dx|dy|scale|bg|border|shadow|rounded. */
+    private static final int HUD_DEFAULT_FIELDS = 10;
+    /** Table rows that carry a Lunar JSON row (33 of the 70 elements). */
+    private static final int HUD_JSON_ROW_COUNT = 33;
+    /** sum(dx) over those rows; only knockback-ground-graph is non-zero (70). */
+    private static final int HUD_JSON_DX_SUM = 70;
+    /** sum(dy): bossbar 1 + potion-counter 62 - action-bar 61 + knockback 70. */
+    private static final int HUD_JSON_DY_SUM = 72;
+    /** sum(scale * 100): every Lunar element ships scale 1.0, so 33 rows = 3300. */
+    private static final int HUD_JSON_SCALE_SUM = 3300;
+    /** Anchor histogram in HUD_ANCHOR_* order (topLeft ... bottomRight). */
+    private static final int[] HUD_JSON_ANCHOR_COUNTS = {14, 5, 6, 1, 1, 2, 0, 1, 1, 2};
+    /** A JSON field with no value: the framework default stands. */
+    private static final char HUD_JSON_KEEP = '.';
+    /** Lunar id column for an element with no JSON row. */
+    private static final String HUD_NO_LUNAR_ROW = "-";
+
     // ---- Vanilla HUD footprint measurement and merging ----------------------------------
     // OneConfig's design (research/89 item 6): measure what vanilla actually drew, then let
     // the HUD merge around it. The helper cannot hook GL, so every rectangle is recomputed
@@ -1007,109 +1025,122 @@ public final class OjbsHelper {
             hudElementPanelColor[i] = HUD_PANEL_COLOR;
             hudElementBorderColor[i] = HUD_BORDER_COLOR;
         }
-        // Defaults mirror crates/ojbs-core/src/modules.rs: anchor and inward dx/dy.
-        // Lunar-mapped rows below override these with the anchor and offset from the
-        // element's own constructor in the Lunar source tree (see the table above).
-        hudApplyDefaults(0, HUD_ANCHOR_TOP_LEFT, 14, 14);
-        // Lunar element anchors and offsets, read from each element's constructor:
-        //   clock TOP_RIGHT(0,0) [Clock], cps/fps/coordinates/ping/server-address/reach/
-        //   playtime/item-counter TOP_LEFT(0,0), direction TOP_CENTER(0,0)
-        //   [DirectionHud], armor BOTTOM_RIGHT(0,0) [ArmorStatusHud],
-        //   potion-effects MIDDLE_LEFT(0,0) [PotionEffects],
-        //   saturation/memory TOP_RIGHT(0,0), potion-counter TOP_CENTER(0,62),
-        //   day-counter TOP_CENTER(0,0), scoreboard MIDDLE_RIGHT(0,0).
-        hudApplyDefaults(1, HUD_ANCHOR_TOP_RIGHT, 0, 0);
-        hudApplyDefaults(2, HUD_ANCHOR_TOP_LEFT, 0, 0);
-        hudApplyDefaults(3, HUD_ANCHOR_TOP_LEFT, 0, 0);
-        hudApplyDefaults(4, HUD_ANCHOR_TOP_LEFT, 0, 0);
-        hudApplyDefaults(5, HUD_ANCHOR_TOP_CENTER, 0, 0);
-        hudApplyDefaults(6, HUD_ANCHOR_TOP_LEFT, 0, 0);
-        hudApplyDefaults(7, HUD_ANCHOR_TOP_LEFT, 0, 0);
-        hudApplyDefaults(8, HUD_ANCHOR_BOTTOM_RIGHT, 0, 0);
-        hudApplyDefaults(9, HUD_ANCHOR_MIDDLE_LEFT, 0, 0);
-        hudApplyDefaults(10, HUD_ANCHOR_TOP_RIGHT, 0, 0);
-        hudApplyDefaults(11, HUD_ANCHOR_TOP_CENTER, 0, 62);
-        hudApplyDefaults(12, HUD_ANCHOR_TOP_CENTER, 0, 0);
-        hudApplyDefaults(13, HUD_ANCHOR_TOP_LEFT, 0, 0);
-        hudApplyDefaults(14, HUD_ANCHOR_TOP_RIGHT, 0, 0);
-        hudApplyDefaults(15, HUD_ANCHOR_TOP_LEFT, 0, 0);
-        hudApplyDefaults(16, HUD_ANCHOR_BOTTOM_LEFT, 20, 56);
-        hudApplyDefaults(17, HUD_ANCHOR_TOP_LEFT, 0, 0);
-        hudApplyDefaults(18, HUD_ANCHOR_MIDDLE_RIGHT, 0, 0);
-        hudApplyDefaults(19, HUD_ANCHOR_BOTTOM_RIGHT, 24, 160);
-        hudApplyDefaults(20, HUD_ANCHOR_TOP_LEFT, 0, 0);
-        hudApplyDefaults(21, HUD_ANCHOR_BOTTOM_LEFT, 20, 152);
-        hudApplyDefaults(22, HUD_ANCHOR_BOTTOM_LEFT, 20, 184);
-        // OneClient additions (research/71 §6): anchors and inward offsets exactly as the
-        // doc's per-element spec, disabled by default so a merge never turns the HUD on.
-        hudApplyDefaults(23, HUD_ANCHOR_TOP_RIGHT, 14, 230);
-        hudApplyDefaults(24, HUD_ANCHOR_BOTTOM_RIGHT, 24, 220);
-        hudApplyDefaults(25, HUD_ANCHOR_BOTTOM_LEFT, 20, 216);
-        hudApplyDefaults(26, HUD_ANCHOR_BOTTOM_RIGHT, 24, 260);
-        hudApplyDefaults(27, HUD_ANCHOR_TOP_LEFT, 14, 358);
-        hudApplyDefaults(28, HUD_ANCHOR_TOP_LEFT, 14, 394);
-        hudApplyDefaults(29, HUD_ANCHOR_TOP_LEFT, 14, 430);
-        hudApplyDefaults(30, HUD_ANCHOR_TOP_LEFT, 14, 466);
-        hudApplyDefaults(31, HUD_ANCHOR_TOP_LEFT, 14, 502);
-        hudApplyDefaults(32, HUD_ANCHOR_BOTTOM_RIGHT, 24, 300);
-        hudApplyDefaults(33, HUD_ANCHOR_BOTTOM_RIGHT, 24, 380);
-        // Lunar parity elements (research/82). Anchor and inward offset follow the Lunar
-        // default where research/56 documents one; the rest sit on their natural edge.
-        hudApplyDefaults(34, HUD_ANCHOR_TOP_CENTER, 0, 1);        // bossbar
-        hudApplyDefaults(35, HUD_ANCHOR_MIDDLE_CENTER, 0, 58);     // action-bar
-        hudApplyDefaults(36, HUD_ANCHOR_MIDDLE_CENTER, 0, -8);     // titles
-        hudApplyDefaults(37, HUD_ANCHOR_MIDDLE_CENTER, 0, 0);      // crosshair
-        hudApplyDefaults(38, HUD_ANCHOR_TOP_RIGHT, 14, 14);        // item-physics
-        hudApplyDefaults(39, HUD_ANCHOR_TOP_LEFT, 14, 14);         // team-view
-        hudApplyDefaults(40, HUD_ANCHOR_TOP_LEFT, 14, 50);         // weather-changer
-        hudApplyDefaults(41, HUD_ANCHOR_TOP_LEFT, 14, 86);         // combo
-        hudApplyDefaults(42, HUD_ANCHOR_TOP_LEFT, 14, 122);        // fov
-        hudApplyDefaults(43, HUD_ANCHOR_BOTTOM_LEFT, 20, 20);      // inventory-mod
-        hudApplyDefaults(44, HUD_ANCHOR_TOP_CENTER, 0, 60);        // tab-list
-        hudApplyDefaults(45, HUD_ANCHOR_TOP_LEFT, 14, 158);        // nametag
-        hudApplyDefaults(46, HUD_ANCHOR_TOP_RIGHT, 14, 266);       // tooltip-preview
-        hudApplyDefaults(47, HUD_ANCHOR_TOP_LEFT, 14, 194);        // pvp-info
-        hudApplyDefaults(48, HUD_ANCHOR_TOP_LEFT, 14, 230);        // stopwatch
-        hudApplyDefaults(49, HUD_ANCHOR_BOTTOM_RIGHT, 24, 120);    // markers
-        hudApplyDefaults(50, HUD_ANCHOR_TOP_CENTER, 0, 30);        // locator-bar
-        hudApplyDefaults(51, HUD_ANCHOR_TOP_RIGHT, 14, 302);       // minimap
-        hudApplyDefaults(52, HUD_ANCHOR_MIDDLE_CENTER, 0, 40);     // waila
-        hudApplyDefaults(53, HUD_ANCHOR_BOTTOM_RIGHT, 24, 200);    // knockback-ground-graph
-        hudApplyDefaults(54, HUD_ANCHOR_MIDDLE_CENTER, 0, -22);    // knockback-jump-timing
-        hudApplyDefaults(55, HUD_ANCHOR_TOP_LEFT, 14, 338);        // cosmetics-debug-waila
-        hudApplyDefaults(56, HUD_ANCHOR_TOP_LEFT, 14, 266);        // hypixel-bedwars
-        hudApplyDefaults(57, HUD_ANCHOR_TOP_LEFT, 14, 302);        // skyblock
-        hudApplyDefaults(58, HUD_ANCHOR_MIDDLE_CENTER, 0, -60);    // totem-animation
-        hudApplyDefaults(59, HUD_ANCHOR_BOTTOM_LEFT, 20, 120);     // sticky-notes
-        hudApplyDefaults(60, HUD_ANCHOR_BOTTOM_CENTER_RIGHT, 0, 20); // hotbar-customizer
-        hudApplyDefaults(61, HUD_ANCHOR_BOTTOM_RIGHT, 24, 24);     // inventory-hud
-        hudApplyDefaults(62, HUD_ANCHOR_MIDDLE_LEFT, 14, 14);      // potion-timers
-        hudApplyDefaults(63, HUD_ANCHOR_TOP_LEFT, 14, 374);        // arrow-counter
-        hudApplyDefaults(64, HUD_ANCHOR_BOTTOM_LEFT, 20, 200);     // chat
-        hudApplyDefaults(65, HUD_ANCHOR_TOP_RIGHT, 14, 338);       // scoreboard-compact
-        // Second parity pass (research/82 rows still MISSING): an anchor on the edge the
-        // Lunar element lives on, no offset guess beyond the documented one.
-        hudApplyDefaults(66, HUD_ANCHOR_TOP_LEFT, 14, 410);        // hurt-cam (readout)
-        hudApplyDefaults(67, HUD_ANCHOR_BOTTOM_CENTER_LEFT, 0, 20); // cooldowns
-        hudApplyDefaults(68, HUD_ANCHOR_MIDDLE_CENTER, 0, 60);     // audio-subtitles
-        hudApplyDefaults(69, HUD_ANCHOR_TOP_RIGHT, 14, 374);       // replay-indicator
-        hudApplyDefaults(41, HUD_ANCHOR_TOP_RIGHT, 0, 0);       // combo: Combo.java TOP_RIGHT
-        // Ours-only elements default DISABLED so the default HUD is Lunar's:
-        // watermark, staff list, xp bar, food bar (and every OneClient addition below).
-        // Lunar-mapped rows take the enabled default from lunar-modules-options.json:
-        // coordinates, direction, armorstatus, potion-effects, saturation, scoreboard,
-        // titles, bossbar are on; every other HUD mod is off. Rows absent from the JSON
-        // (server-address, item-counter, velocity, cooldowns, replay-indicator) stay off
-        // and are marked INERT in the source map above.
+        // ---- Lunar HUD defaults ----------------------------------------------------------
+        // Single source: research/data/lunar-hud-defaults.json. crates/ojbs-core/src/
+        // modules.rs applies the same table; change the JSON first, then regenerate this
+        // block, never hand-edit one side.
+        //
+        // One row per helper element:
+        //   index|Lunar element id|anchor|dx|dy|scale|background|border|textShadow|rounded
+        // - anchor is Lunar's persisted id, all ten values used verbatim. modules.rs's
+        //   five-value Anchor cannot express topCenter, middleLeft, middleRight,
+        //   bottomCenterLeft or bottomCenterRight; the helper has all ten internally.
+        // - dx/dy are Lunar's raw offsets, applied as origin + offset. Never convert to
+        //   inward-positive: that is a second implementation of the same maths and the
+        //   place a bottom-centre sign bug hides.
+        // - scale is HudElementBase's default; every Lunar element ships 1.0.
+        // - T/F apply a declared boolean. '.' means the JSON is null, so the framework
+        //   default stands (background on, border off, text shadow on, rounded on).
+        // - '-' as the Lunar id means the element has no JSON row: ours-only, or a
+        //   family aggregate (hypixel-bedwars, skyblock) with no single row. Its own
+        //   geometry stands.
+        // enabled is deliberately not in this table: it follows the sparse port profile
+        // below, exactly like modules.rs's SPARSE_PROFILE_ON.
+        String[] lunarDefaults = {
+            // Lunar HUD rows 0..22.
+            "0|-|topLeft|14|14|1|.|.|.|.",                          // watermark (ours)
+            "1|CLOCK|topRight|0|0|1|.|.|.|.",                       // clock
+            "2|CPS|topLeft|0|0|1|T|F|T|.",                          // cps
+            "3|KEYSTROKES|topLeft|0|0|1|.|F|F|.",                   // keystrokes
+            "4|COORDINATES|topLeft|0|0|1|T|F|T|.",                  // coordinates
+            "5|DIRECTION_HUD|topCenter|0|0|1|F|F|F|.",              // direction
+            "6|FPS|topLeft|0|0|1|.|.|.|.",                          // fps
+            "7|PING_HUD|topLeft|0|0|1|T|F|T|.",                     // ping
+            "8|class:ArmorStatusHud|bottomRight|0|0|1|.|.|.|.",     // armor-status
+            "9|class:Potioneffects4|middleLeft|0|0|1|.|.|.|.",      // potion-effects
+            "10|SATURATION_HUD_CHILD|topRight|0|0|1|.|.|.|.",       // saturation
+            "11|POTION_COUNTER|topCenter|0|62|1|T|F|T|.",           // potion-counter
+            "12|DAY_COUNTER|topCenter|0|0|1|T|F|T|.",                // day-counter
+            "13|SERVER_ADDRESS|topLeft|0|0|1|T|F|T|.",              // server-address
+            "14|MEMORY|topRight|0|0|1|T|F|T|.",                     // memory
+            "15|PLAYTIME|topLeft|0|0|1|.|.|.|.",                    // playtime
+            "16|MOMENTUM|topLeft|0|0|1|.|.|.|.",                    // velocity
+            "17|REACH_DISPLAY|topLeft|0|0|1|.|.|.|.",               // reach
+            "18|SCOREBOARD|middleRight|0|0|1|.|F|F|.",              // scoreboard
+            "19|-|bottomRight|-24|-160|1|.|.|.|.",                   // staff_list
+            "20|ITEM_COUNTER|topLeft|0|0|1|T|F|.|.",                // item_counter
+            "21|-|bottomLeft|20|-152|1|.|.|.|.",                     // xp_bar
+            "22|-|bottomLeft|20|-184|1|.|.|.|.",                     // food_bar
+            // OneClient additions, 23..33 (research/71 §6; no Lunar row).
+            "23|-|topRight|-14|230|1|.|.|.|.",                       // tps
+            "24|-|bottomRight|-24|-220|1|.|.|.|.",                   // mouse-strokes
+            "25|-|bottomLeft|20|-216|1|.|.|.|.",                     // block-place-count
+            "26|-|bottomRight|-24|-260|1|.|.|.|.",                   // item-tracker
+            "27|-|topLeft|14|358|1|.|.|.|.",                         // item-lore
+            "28|-|topLeft|14|394|1|.|.|.|.",                         // in-game-time
+            "29|-|topLeft|14|430|1|.|.|.|.",                         // custom-text
+            "30|-|topLeft|14|466|1|.|.|.|.",                         // c-counter
+            "31|-|topLeft|14|502|1|.|.|.|.",                         // entity-counter
+            "32|-|bottomRight|-24|-300|1|.|.|.|.",                   // inventory-grid
+            "33|-|bottomRight|-24|-380|1|.|.|.|.",                   // player-preview
+            // Lunar parity elements, 34..65 (research/82).
+            "34|BOSSBAR|topCenter|0|1|1|.|.|.|.",                    // bossbar
+            "35|ACTION_BAR|bottomCenterRight|0|-61|1|.|.|.|.",       // action-bar
+            "36|TITLES|middleCenter|0|0|1|.|.|.|.",                  // titles
+            "37|-|middleCenter|0|0|1|.|.|.|.",                       // crosshair
+            "38|-|topRight|-14|14|1|.|.|.|.",                        // item-physics
+            "39|-|topLeft|14|14|1|.|.|.|.",                          // team-view
+            "40|-|topLeft|14|50|1|.|.|.|.",                          // weather-changer
+            "41|COMBO|topRight|0|0|1|.|.|.|.",                       // combo
+            "42|-|topLeft|14|122|1|.|.|.|.",                         // fov
+            "43|-|bottomLeft|20|-20|1|.|.|.|.",                      // inventory-mod
+            "44|-|topCenter|0|60|1|.|.|.|.",                         // tab-list
+            "45|-|topLeft|14|158|1|.|.|.|.",                         // nametag
+            "46|-|topRight|-14|266|1|.|.|.|.",                       // tooltip-preview
+            "47|class:PvpInfoStatHud|topRight|0|0|1|T|F|T|.",       // pvp-info
+            "48|-|topLeft|14|230|1|.|.|.|.",                         // stopwatch
+            "49|-|bottomRight|-24|-120|1|.|.|.|.",                   // markers
+            "50|-|topCenter|0|30|1|.|.|.|.",                         // locator-bar
+            "51|MINIMAP|topRight|0|0|1|.|T|.|.",                     // minimap
+            "52|WAILA|topLeft|0|0|1|T|F|T|.",                        // waila
+            "53|KNOCKBACK_GROUND_GRAPH|topLeft|70|70|1|.|.|.|.",     // knockback-ground-graph
+            "54|-|middleCenter|0|-22|1|.|.|.|.",                     // knockback-jump-timing
+            "55|-|topLeft|14|338|1|.|.|.|.",                         // cosmetics-debug-waila (ours)
+            "56|-|topLeft|14|266|1|.|.|.|.",                         // hypixel-bedwars (family)
+            "57|-|topLeft|14|302|1|.|.|.|.",                         // skyblock (family)
+            "58|TOTEM_ANIMATION_OVERLAY_CHILD|topCenter|0|0|1|.|.|.|.", // totem-animation
+            "59|-|bottomLeft|20|-120|1|.|.|.|.",                     // sticky-notes
+            "60|-|bottomCenterRight|0|-20|1|.|.|.|.",                // hotbar-customizer
+            "61|INVENTORY_HUD|topLeft|0|0|1|T|.|.|.",                // inventory-hud
+            "62|-|middleLeft|14|14|1|.|.|.|.",                       // potion-timers (ours)
+            "63|-|topLeft|14|374|1|.|.|.|.",                         // arrow-counter (ours)
+            "64|-|bottomLeft|20|-200|1|.|.|.|.",                     // chat
+            "65|SCOREBOARD|middleRight|0|0|1|.|F|F|.",              // scoreboard-compact (alias)
+            // Second parity pass, 66..69 (research/82 rows that were MISSING).
+            "66|-|topLeft|14|410|1|.|.|.|.",                         // hurt-cam (readout)
+            "67|COOLDOWNS|bottomCenterLeft|0|0|1|.|.|.|.",           // cooldowns
+            "68|AUDIO_SUBTITLES|bottomRight|0|0|1|T|F|F|.",          // audio-subtitles
+            "69|REPLAYMOD_RECORDING_INDICATOR_CHILD|topLeft|0|0|1|.|.|F|.", // replay-indicator
+        };
+        hudApplyLunarDefaults(lunarDefaults);
+        // Enabled is the sparse HUD port profile, the same set modules.rs ships
+        // (SPARSE_PROFILE_ON): coordinates, direction, armor-status, potion-effects,
+        // saturation and scoreboard are on; every other HUD mod is off. bossbar and
+        // titles are catalog rows in modules.rs, not implemented HUD rows, so they are
+        // set here directly - the JSON's constructor default is on for both.
         boolean[] lunarEnabled = new boolean[HUD_ELEMENT_COUNT];
         lunarEnabled[4] = true;    // coordinates
         lunarEnabled[5] = true;    // direction-hud
         lunarEnabled[8] = true;    // armorstatus
         lunarEnabled[9] = true;    // potion-effects
-        lunarEnabled[10] = true;   // saturation
         lunarEnabled[18] = true;   // scoreboard
-        lunarEnabled[34] = true;   // bossbar
-        lunarEnabled[36] = true;   // titles
+        lunarEnabled[34] = true;   // bossbar (catalog row in modules.rs)
+        lunarEnabled[36] = true;   // titles (catalog row in modules.rs)
+        // SPARSE_PROFILE_OVERRIDES, mirrored from modules.rs: the two deliberate
+        // divergences from the JSON's constructor defaults. PING_HUD ships on and
+        // stays off here; SATURATION_HUD_CHILD ships off and stays on here.
+        lunarEnabled[7] = false;   // ping
+        lunarEnabled[10] = true;   // saturation
         for (int i = 0; i < HUD_ELEMENT_COUNT; i++) {
             hudElementEnabled[i] = lunarEnabled[i];
         }
@@ -1311,7 +1342,6 @@ public final class OjbsHelper {
         hudElementBackground[58] = false; // totem animation is an overlay
         hudElementBackground[59] = false; // sticky note is its own yellow panel
         hudElementBackground[60] = false; // hotbar strip draws slot boxes
-        hudElementBackground[61] = false; // inventory HUD draws slot boxes
         hudElementBackground[65] = false; // compact scoreboard draws its own panel
         hudElementShadow[34] = false;
         hudElementShadow[65] = false; // Lunar scoreboard text has no shadow
@@ -3672,18 +3702,115 @@ public final class OjbsHelper {
 
     // ---- Lunar HUD framework: anchor model ----------------------------------------------
 
-    private static void hudApplyDefaults(int i, int anchor, int dx, int dy) {
-        hudElementAnchor[i] = anchor;
-        hudElementX[i] = hudInwardX(anchor, dx);
-        hudElementY[i] = hudInwardY(anchor, dy);
+    /**
+     * Applies the per-element defaults generated from
+     * {@code research/data/lunar-hud-defaults.json} - the single source shared with
+     * {@code crates/ojbs-core/src/modules.rs} - then checks the applied set back against
+     * the table. A row is
+     * {@code index|Lunar id|anchor|dx|dy|scale|background|border|textShadow|rounded};
+     * see the table's comment for the field rules. Self-check: a duplicate index, an
+     * unknown anchor, a malformed row, or a row count, offset sum or anchor histogram
+     * that no longer matches the JSON's counts is logged.
+     */
+    private static void hudApplyLunarDefaults(String[] rows) {
+        int jsonRows = 0;
+        int differs = 0;
+        int dxSum = 0;
+        int dySum = 0;
+        int scaleSum = 0;
+        boolean[] seen = new boolean[HUD_ELEMENT_COUNT];
+        int[] anchorCounts = new int[HUD_ANCHOR_COUNT];
+        for (int r = 0; r < rows.length; r++) {
+            String[] f = rows[r].split("\\|", -1);
+            if (f.length != HUD_DEFAULT_FIELDS) {
+                differs++;
+                continue;
+            }
+            int i = hudParseInt(f[0], -1);
+            int anchor = hudAnchorFromName(f[2].trim());
+            int dx = hudParseInt(f[3], 0);
+            int dy = hudParseInt(f[4], 0);
+            if (i < 0 || i >= HUD_ELEMENT_COUNT || anchor < 0 || seen[i]
+                    || !hudJsonToggleValid(f[6]) || !hudJsonToggleValid(f[7])
+                    || !hudJsonToggleValid(f[8]) || !hudJsonToggleValid(f[9])) {
+                differs++;
+                System.err.println("[ojbs] hud: bad default row for "
+                        + (i >= 0 && i < HUD_ELEMENT_COUNT ? hudElementIds[i] : f[0]));
+                continue;
+            }
+            seen[i] = true;
+            hudElementAnchor[i] = anchor;
+            hudElementX[i] = dx;
+            hudElementY[i] = dy;
+            hudElementScale[i] = hudParseFloat(f[5], hudElementScale[i]);
+            hudElementBackground[i] = hudJsonToggle(f[6], hudElementBackground[i]);
+            hudElementBorder[i] = hudJsonToggle(f[7], hudElementBorder[i]);
+            hudElementShadow[i] = hudJsonToggle(f[8], hudElementShadow[i]);
+            hudElementRounded[i] = hudJsonToggle(f[9], hudElementRounded[i]);
+            if (!hudJsonToggleMatches(f[6], hudElementBackground[i])
+                    || !hudJsonToggleMatches(f[7], hudElementBorder[i])
+                    || !hudJsonToggleMatches(f[8], hudElementShadow[i])
+                    || !hudJsonToggleMatches(f[9], hudElementRounded[i])) {
+                differs++;
+                System.err.println("[ojbs] hud: " + hudElementIds[i]
+                        + " differs from its Lunar default row");
+            }
+            if (HUD_NO_LUNAR_ROW.equals(f[1])) {
+                continue;
+            }
+            jsonRows++;
+            anchorCounts[anchor]++;
+            dxSum += dx;
+            dySum += dy;
+            scaleSum += Math.round(hudElementScale[i] * 100.0f);
+        }
+        boolean anchorsMatch = true;
+        for (int a = 0; a < HUD_ANCHOR_COUNT; a++) {
+            if (anchorCounts[a] != HUD_JSON_ANCHOR_COUNTS[a]) {
+                anchorsMatch = false;
+                break;
+            }
+        }
+        if (jsonRows != HUD_JSON_ROW_COUNT || dxSum != HUD_JSON_DX_SUM
+                || dySum != HUD_JSON_DY_SUM || scaleSum != HUD_JSON_SCALE_SUM
+                || !anchorsMatch) {
+            differs++;
+        }
+        if (differs > 0) {
+            System.err.println("[ojbs] hud: " + differs + " default(s) differ from "
+                    + "research/data/lunar-hud-defaults.json (" + jsonRows + "/"
+                    + HUD_JSON_ROW_COUNT + " rows, dx " + dxSum + "/" + HUD_JSON_DX_SUM
+                    + ", dy " + dySum + "/" + HUD_JSON_DY_SUM + ", scale "
+                    + (scaleSum / 100.0f) + "/" + (HUD_JSON_SCALE_SUM / 100.0f) + ", anchors "
+                    + (anchorsMatch ? "match" : "differ") + ")");
+        }
     }
 
-    private static float hudInwardX(int anchor, float dx) {
-        return hudIsRightFamily(anchor) ? -dx : dx;
+    private static boolean hudJsonToggle(String value, boolean current) {
+        if ("T".equals(value)) {
+            return true;
+        }
+        if ("F".equals(value)) {
+            return false;
+        }
+        return current;
     }
 
-    private static float hudInwardY(int anchor, float dy) {
-        return hudIsBottomFamily(anchor) ? -dy : dy;
+    /** One toggle field: exactly 'T', 'F' or '.' (no value). */
+    private static boolean hudJsonToggleValid(String value) {
+        return value != null && value.length() == 1
+                && (value.charAt(0) == 'T' || value.charAt(0) == 'F'
+                        || value.charAt(0) == HUD_JSON_KEEP);
+    }
+
+    private static boolean hudJsonToggleMatches(String value, boolean applied) {
+        if ("T".equals(value)) {
+            return applied;
+        }
+        if ("F".equals(value)) {
+            return !applied;
+        }
+        return true;
     }
 
     private static boolean hudIsLeftFamily(int a) {
