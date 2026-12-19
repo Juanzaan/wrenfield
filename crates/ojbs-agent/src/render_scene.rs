@@ -15,13 +15,21 @@
 //! `lunar:` assets) take the model path: each unique model is posed once per scene rebuild
 //! and uploaded as bounded quad arrays.
 //!
+//! Entity pose inputs (head yaw/pitch, slim skin) arrive from the per-entity render hook and
+//! are kept in a bounded per-frame [`EntityPoseFrame`] inside [`RenderSceneState`]; the one
+//! JNI reader in this module ([`read_entity_pose`]) fills them from the 1.8.9 field map, and
+//! every miss falls back to [`ModelPoseInputs::default`].
+//!
 //! All scene selection, caching, eviction and signature logic is pure and unit-tested
 //! (no JNI, no network); only [`TextureCache::load`] and [`ModelCache::load`] touch disk.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ffi::CStr;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+
+use jvmti_bindings::prelude::{jni, JniEnvRef};
 
 use ojbs_core::cosmetics::{normalize_uuid, AppearanceSnapshot, ResolvedCosmetic};
 use ojbs_render::anim_state::{Timeline, TimelineSegment};
@@ -122,6 +130,8 @@ pub struct RenderSceneState {
     pub revision: u64,
     pub scene: Arc<RenderScene>,
     signature: String,
+    /// Live entity poses recorded by the entity hook, consumed by the next scene build.
+    pose_frame: EntityPoseFrame,
 }
 
 impl Default for RenderSceneState {
@@ -130,7 +140,30 @@ impl Default for RenderSceneState {
             revision: 0,
             scene: Arc::new(RenderScene::default()),
             signature: String::new(),
+            pose_frame: EntityPoseFrame::default(),
         }
+    }
+}
+
+impl RenderSceneState {
+    /// Start a new render frame for pose sampling (called once per frame by the entity hook).
+    pub fn begin_pose_frame(&mut self, frame: u64) {
+        self.pose_frame.begin_frame(frame);
+    }
+
+    /// Record one rendered entity's pose for the current frame (bounded; `false` past the cap).
+    pub fn record_entity_pose(&mut self, uuid: &str, inputs: ModelPoseInputs) -> bool {
+        self.pose_frame.record(uuid, inputs)
+    }
+
+    /// One entity's pose for the current frame, or the rest pose.
+    pub fn entity_pose_inputs(&self, uuid: &str) -> ModelPoseInputs {
+        self.pose_frame.inputs_for(uuid)
+    }
+
+    /// Number of recorded entity poses (test/diagnostic helper).
+    pub fn pose_entries(&self) -> usize {
+        self.pose_frame.len()
     }
 }
 
@@ -584,8 +617,11 @@ pub const MAX_MODEL_EXTENT_BLOCKS: f32 = 8.0;
 /// Entity pose inputs for GeckoLib model attachments: the head pose and skin variant that the
 /// live player render context carries but the appearance snapshot does not.
 ///
-/// [`build_scene`] uses [`ModelPoseInputs::default`] (head facing forward, classic skin).
-/// The agent-side entity hook fills these from the player being rendered:
+/// [`EntityPoseFrame`] carries one of these per rendered player into
+/// [`build_scene_with_poses`], which poses each GeckoLib variant with it; an entity with no
+/// recorded pose uses [`ModelPoseInputs::default`] (head facing forward, classic skin).
+/// The agent-side entity hook fills these from the player being rendered (see
+/// [`read_entity_pose`] for the JNI field map):
 ///
 /// - [`head_yaw`](Self::head_yaw): vanilla `netHeadYaw` in degrees
 ///   (`rotationYawHead - renderYawOffset`, wrapped to `-180..180`), the `headYaw`
@@ -602,6 +638,385 @@ pub struct ModelPoseInputs {
     pub head_pitch: f32,
     /// Slim (Alex) skin variant: 3-wide arms instead of 4-wide.
     pub slim: bool,
+}
+
+/// Largest accepted head pitch magnitude, in degrees: the neck stops at the shoulders.
+pub const MAX_HEAD_PITCH: f32 = 90.0;
+
+/// Wrap an angle in degrees into `-180..180` (vanilla `MathHelper.wrapAngleTo180_float`).
+///
+/// Non-finite input is `0`: a NaN read from a half-initialised entity must never reach a
+/// matrix.
+pub fn wrap_degrees(degrees: f32) -> f32 {
+    if !degrees.is_finite() {
+        return 0.0;
+    }
+    (degrees + 180.0).rem_euclid(360.0) - 180.0
+}
+
+/// Vanilla `netHeadYaw`: the head's yaw relative to the body, wrapped.
+pub fn net_head_yaw(rotation_yaw_head: f32, render_yaw_offset: f32) -> f32 {
+    wrap_degrees(rotation_yaw_head - render_yaw_offset)
+}
+
+impl ModelPoseInputs {
+    /// Clamp/wrap every field into the range [`part_rig`] can consume: finite yaw in
+    /// `-180..180`, finite pitch in `-90..90`, slim untouched.
+    pub fn sanitized(self) -> Self {
+        let head_pitch = if self.head_pitch.is_finite() {
+            self.head_pitch.clamp(-MAX_HEAD_PITCH, MAX_HEAD_PITCH)
+        } else {
+            0.0
+        };
+        Self {
+            head_yaw: wrap_degrees(self.head_yaw),
+            head_pitch,
+            slim: self.slim,
+        }
+    }
+
+    /// Build inputs from the values the live render context carries: the entity's head yaw
+    /// relative to the body and head pitch already interpolated for this frame, plus the
+    /// slim-skin flag. Anything non-finite falls back to the rest pose.
+    pub fn from_entity(head_yaw: f32, head_pitch: f32, slim: bool) -> Self {
+        Self {
+            head_yaw,
+            head_pitch,
+            slim,
+        }
+        .sanitized()
+    }
+}
+
+/// Hard ceiling on distinct entity poses kept for one frame.
+///
+/// One entry per rendered entity, keyed by UUID. Past the ceiling a new entity keeps the
+/// rest pose ([`ModelPoseInputs::default`]) instead of growing the map: a pose is a nicety,
+/// never a reason to allocate without bound.
+pub const MAX_ENTITY_POSES: usize = 256;
+
+/// Bounded per-frame map of entity UUID -> live [`ModelPoseInputs`].
+///
+/// The entity hook records each rendered player once per frame; `build_scene_with_poses`
+/// reads it per attachment candidate. A frame roll clears the map, so entries never outlive
+/// the frame they were sampled in, and every lookup is fail-soft: an unknown UUID, a poisoned
+/// value or an entry past the ceiling is the rest pose.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct EntityPoseFrame {
+    frame: u64,
+    entries: HashMap<String, ModelPoseInputs>,
+}
+
+impl EntityPoseFrame {
+    /// Start frame `frame`, clearing the previous one's entries when it moved.
+    pub fn begin_frame(&mut self, frame: u64) {
+        if frame != self.frame {
+            self.frame = frame;
+            self.entries.clear();
+        }
+    }
+
+    /// Current frame number (`0` before the first [`begin_frame`](Self::begin_frame)).
+    pub fn frame(&self) -> u64 {
+        self.frame
+    }
+
+    /// Record one entity's pose for the current frame. Sanitizes the inputs, replaces an
+    /// existing entry, and returns `false` when a new entry would pass [`MAX_ENTITY_POSES`].
+    pub fn record(&mut self, uuid: &str, inputs: ModelPoseInputs) -> bool {
+        let key = pose_key(uuid);
+        if key.is_empty() {
+            return false;
+        }
+        if !self.entries.contains_key(&key) && self.entries.len() >= MAX_ENTITY_POSES {
+            return false;
+        }
+        self.entries.insert(key, inputs.sanitized());
+        true
+    }
+
+    /// One entity's pose, or the rest pose when nothing was recorded for it.
+    pub fn inputs_for(&self, uuid: &str) -> ModelPoseInputs {
+        self.entries
+            .get(&pose_key(uuid))
+            .copied()
+            .unwrap_or_default()
+            .sanitized()
+    }
+
+    /// Number of recorded poses (test/diagnostic helper).
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+}
+
+/// Canonical key for one entity: the normalized UUID when it parses, else the trimmed
+/// lowercase text. Empty text is never recorded.
+fn pose_key(uuid: &str) -> String {
+    match ojbs_core::cosmetics::normalize_uuid(uuid) {
+        Some(normalized) => normalized,
+        None => uuid.trim().to_ascii_lowercase(),
+    }
+}
+
+/// Clear a pending JNI exception (a missing field is a miss, not an error).
+fn clear_exception(jni: &JniEnvRef<'_>) {
+    if jni.exception_check() {
+        jni.exception_clear();
+    }
+}
+
+/// Read one `float` instance field, clearing the exception a missing field throws.
+unsafe fn float_field(
+    jni: &JniEnvRef<'_>,
+    cls: jni::jclass,
+    obj: jni::jobject,
+    name: &CStr,
+) -> Option<f32> {
+    let fid = unsafe { jni.get_field_id_cstr(cls, name, c"F") }?;
+    let value = unsafe { jni.get_float_field(obj, fid) };
+    if jni.exception_check() {
+        clear_exception(jni);
+        return None;
+    }
+    value.is_finite().then_some(value)
+}
+
+/// One `boolean` instance field.
+unsafe fn boolean_field(
+    jni: &JniEnvRef<'_>,
+    cls: jni::jclass,
+    obj: jni::jobject,
+    name: &CStr,
+) -> Option<bool> {
+    let fid = unsafe { jni.get_field_id_cstr(cls, name, c"Z") }?;
+    let value = unsafe { jni.get_boolean_field(obj, fid) };
+    if jni.exception_check() {
+        clear_exception(jni);
+        return None;
+    }
+    Some(value)
+}
+
+/// Resolve `name` through the defining loader of `context`, falling back to the JNI
+/// `FindClass` context. Game classes are not in the system loader, so the loader path is
+/// the one that works from a hook callback; `None` on any miss.
+unsafe fn load_class(jni: &JniEnvRef<'_>, context: jni::jobject, name: &str) -> Option<jni::jclass> {
+    let c_name = std::ffi::CString::new(name).ok()?;
+    if let Some(found) = jni.find_class_cstr(&c_name) {
+        return Some(found);
+    }
+    clear_exception(jni);
+    let context_cls = unsafe { jni.get_object_class(context) };
+    if context_cls.is_null() {
+        clear_exception(jni);
+        return None;
+    }
+    let class_class = unsafe { jni.get_object_class(context_cls) };
+    let mut found = None;
+    if !class_class.is_null() {
+        if let Some(get_loader) =
+            unsafe { jni.get_method_id_cstr(class_class, c"getClassLoader", c"()Ljava/lang/ClassLoader;") }
+        {
+            let loader = unsafe { jni.call_object_method(context_cls, get_loader, &[]) };
+            if jni.exception_check() {
+                clear_exception(jni);
+            } else if !loader.is_null() {
+                let loader_cls = unsafe { jni.get_object_class(loader) };
+                if !loader_cls.is_null() {
+                    if let Some(load) = unsafe {
+                        jni.get_method_id_cstr(
+                            loader_cls,
+                            c"loadClass",
+                            c"(Ljava/lang/String;)Ljava/lang/Class;",
+                        )
+                    } {
+                        let j_name = jni.new_string(name);
+                        if let Some(j_name) = j_name {
+                            let loaded = unsafe {
+                                jni.call_object_method(
+                                    loader,
+                                    load,
+                                    &[jni::jvalue { l: j_name as jni::jobject }],
+                                )
+                            };
+                            unsafe { jni.delete_local_ref(j_name as jni::jobject) };
+                            if jni.exception_check() {
+                                clear_exception(jni);
+                            } else if !loaded.is_null() {
+                                found = Some(loaded as jni::jclass);
+                            }
+                        }
+                    }
+                    unsafe { jni.delete_local_ref(loader_cls) };
+                }
+                unsafe { jni.delete_local_ref(loader) };
+            }
+        }
+        unsafe { jni.delete_local_ref(class_class) };
+    }
+    unsafe { jni.delete_local_ref(context_cls) };
+    found
+}
+
+/// Interpolate two optional samples; a single side is that side, neither is `0`.
+fn interpolate(previous: Option<f32>, current: Option<f32>, partial_ticks: f32) -> Option<f32> {
+    match (previous, current) {
+        (Some(previous), Some(current)) => {
+            let t = if partial_ticks.is_finite() {
+                partial_ticks.clamp(0.0, 1.0)
+            } else {
+                1.0
+            };
+            Some(previous + (current - previous) * t)
+        }
+        (Some(value), None) | (None, Some(value)) => Some(value),
+        (None, None) => None,
+    }
+}
+
+/// `ModelPlayer.smallArms` for the player entity `entity`, via the RenderManager's renderer.
+///
+/// 1.8.9 chain: `ave.A()` (Minecraft singleton) -> `ave.aa` (`Lbiu;` RenderManager) ->
+/// `biu.a(Lpk;)Lbiv;` (getEntityRenderObject) -> `bln.a` (`Z`, RenderPlayer's slim field) or
+/// `bln.g()Lbbr;` (getMainModel) -> `bbr.y` (`Z`, ModelPlayer.smallArms).
+unsafe fn slim_flag(jni: &JniEnvRef<'_>, entity: jni::jobject) -> Option<bool> {
+    let mc_cls = unsafe { load_class(jni, entity, "ave") }?;
+    let get_mc = unsafe { jni.get_static_method_id_cstr(mc_cls, c"A", c"()Lave;") };
+    let Some(get_mc) = get_mc else {
+        clear_exception(jni);
+        unsafe { jni.delete_local_ref(mc_cls) };
+        return None;
+    };
+    let minecraft = unsafe { jni.call_static_object_method(mc_cls, get_mc, &[]) };
+    if jni.exception_check() || minecraft.is_null() {
+        clear_exception(jni);
+        unsafe { jni.delete_local_ref(mc_cls) };
+        return None;
+    }
+    let mut result = None;
+    let rm_fid = unsafe { jni.get_field_id_cstr(mc_cls, c"aa", c"Lbiu;") };
+    if let Some(rm_fid) = rm_fid {
+        let manager = unsafe { jni.get_object_field(minecraft, rm_fid) };
+        if !jni.exception_check() && !manager.is_null() {
+            let manager_cls = unsafe { jni.get_object_class(manager) };
+            if !manager_cls.is_null() {
+                let get_render =
+                    unsafe { jni.get_method_id_cstr(manager_cls, c"a", c"(Lpk;)Lbiv;") };
+                if let Some(get_render) = get_render {
+                    let renderer = unsafe {
+                        jni.call_object_method(
+                            manager,
+                            get_render,
+                            &[jni::jvalue { l: entity }],
+                        )
+                    };
+                    if !jni.exception_check() && !renderer.is_null() {
+                        let renderer_cls = unsafe { jni.get_object_class(renderer) };
+                        if !renderer_cls.is_null() {
+                            result = unsafe { boolean_field(jni, renderer_cls, renderer, c"a") };
+                            if result.is_none() {
+                                if let Some(get_model) =
+                                    unsafe { jni.get_method_id_cstr(renderer_cls, c"g", c"()Lbbr;") }
+                                {
+                                    let model =
+                                        unsafe { jni.call_object_method(renderer, get_model, &[]) };
+                                    if !jni.exception_check() && !model.is_null() {
+                                        let model_cls = unsafe { jni.get_object_class(model) };
+                                        if !model_cls.is_null() {
+                                            result = unsafe {
+                                                boolean_field(jni, model_cls, model, c"y")
+                                            };
+                                            unsafe { jni.delete_local_ref(model_cls) };
+                                        }
+                                        unsafe { jni.delete_local_ref(model) };
+                                    } else {
+                                        clear_exception(jni);
+                                    }
+                                } else {
+                                    clear_exception(jni);
+                                }
+                            }
+                            unsafe { jni.delete_local_ref(renderer_cls) };
+                        }
+                        unsafe { jni.delete_local_ref(renderer) };
+                    } else {
+                        clear_exception(jni);
+                    }
+                } else {
+                    clear_exception(jni);
+                }
+                unsafe { jni.delete_local_ref(manager_cls) };
+            }
+            unsafe { jni.delete_local_ref(manager) };
+        } else {
+            clear_exception(jni);
+        }
+    } else {
+        clear_exception(jni);
+    }
+    unsafe {
+        jni.delete_local_ref(minecraft);
+        jni.delete_local_ref(mc_cls);
+    }
+    result
+}
+
+/// Read one rendered entity's pose from live 1.8.9 state, fail-soft to the rest pose.
+///
+/// 1.8.9 field map (`research/mcp/1.8.9/joined.srg`, checked against
+/// `mcp_stable-22-1.8.9/fields.csv`):
+///
+/// | read | field | MCP name |
+/// |---|---|---|
+/// | `z` / `B` | `F` | `rotationPitch` / `prevRotationPitch` |
+/// | `aI` / `aJ` | `F` | `renderYawOffset` / `prevRenderYawOffset` |
+/// | `aK` / `aL` | `F` | `rotationYawHead` / `prevRotationYawHead` |
+/// | `bbr.y` | `Z` | `ModelPlayer.smallArms` (slim) |
+///
+/// The yaw/pitch pair is interpolated by `partial_ticks` exactly like vanilla
+/// `RenderPlayer`, and the final `netHeadYaw` is wrapped to `-180..180`. Any missing field
+/// (Lunar build without it, non-player entity, no JNI context) yields the default for that
+/// component; this never throws.
+pub unsafe fn read_entity_pose(
+    jni: &JniEnvRef<'_>,
+    entity: jni::jobject,
+    partial_ticks: f32,
+) -> ModelPoseInputs {
+    if entity.is_null() {
+        return ModelPoseInputs::default();
+    }
+    let cls = unsafe { jni.get_object_class(entity) };
+    if cls.is_null() {
+        clear_exception(jni);
+        return ModelPoseInputs::default();
+    }
+    let pitch = interpolate(
+        unsafe { float_field(jni, cls, entity, c"B") },
+        unsafe { float_field(jni, cls, entity, c"z") },
+        partial_ticks,
+    );
+    let head_yaw = interpolate(
+        unsafe { float_field(jni, cls, entity, c"aL") },
+        unsafe { float_field(jni, cls, entity, c"aK") },
+        partial_ticks,
+    );
+    let body_yaw = interpolate(
+        unsafe { float_field(jni, cls, entity, c"aJ") },
+        unsafe { float_field(jni, cls, entity, c"aI") },
+        partial_ticks,
+    );
+    let slim = unsafe { slim_flag(jni, entity) }.unwrap_or(false);
+    unsafe { jni.delete_local_ref(cls) };
+    ModelPoseInputs::from_entity(
+        net_head_yaw(head_yaw.unwrap_or(0.0), body_yaw.unwrap_or(0.0)),
+        pitch.unwrap_or(0.0),
+        slim,
+    )
 }
 
 /// Lunar's verified per-part X scale for arm wear (`research/20` §2.4).
@@ -1599,6 +2014,29 @@ struct ModelCandidate {
     gek_path: PathBuf,
 }
 
+/// Hashable identity of one posed-model variant: the pose quantized to 1/16 degree.
+///
+/// Two players wearing the same GeckoLib model share one posed upload only when their live
+/// poses agree at this resolution, so the per-frame variant cache stays exact while
+/// sub-degree interpolation noise still folds together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+struct PoseKey {
+    yaw: i32,
+    pitch: i32,
+    slim: bool,
+}
+
+impl From<ModelPoseInputs> for PoseKey {
+    fn from(inputs: ModelPoseInputs) -> Self {
+        let inputs = inputs.sanitized();
+        Self {
+            yaw: (inputs.head_yaw * 16.0).round() as i32,
+            pitch: (inputs.head_pitch * 16.0).round() as i32,
+            slim: inputs.slim,
+        }
+    }
+}
+
 /// GeckoLib cosmetics whose local asset is a `.gek.json` descriptor.
 fn collect_model_candidates(snapshot: &AppearanceSnapshot) -> Vec<ModelCandidate> {
     let mut candidates: Vec<ModelCandidate> = Vec::new();
@@ -1646,11 +2084,17 @@ fn collect_model_candidates(snapshot: &AppearanceSnapshot) -> Vec<ModelCandidate
     candidates
 }
 
-fn build_scene(
+/// Build the scene, keying every posed GeckoLib variant by `(descriptor, live pose)`.
+///
+/// `poses` carries the entity hook's per-frame head yaw/pitch/slim readings; a UUID with no
+/// entry (or an entry past the frame cap) poses with [`ModelPoseInputs::default`], so the
+/// scene is identical to the pre-pose path when the hook has nothing.
+fn build_scene_with_poses(
     snapshot: &AppearanceSnapshot,
     cache: &mut TextureCache,
     models: &mut ModelCache,
     time_seconds: f32,
+    poses: &EntityPoseFrame,
 ) -> RenderScene {
     let candidates = collect_candidates(snapshot);
     let model_candidates = collect_model_candidates(snapshot);
@@ -1711,10 +2155,12 @@ fn build_scene(
         });
     }
 
-    // Phase 2: posed GeckoLib models, one model slot per distinct descriptor.
-    let mut model_slots: BTreeMap<PathBuf, u32> = BTreeMap::new();
+    // Phase 2: posed GeckoLib models, one model slot per distinct (descriptor, live pose).
+    let mut model_slots: BTreeMap<(PathBuf, PoseKey), u32> = BTreeMap::new();
     for candidate in model_candidates {
-        if let Some(&model_slot) = model_slots.get(&candidate.gek_path) {
+        let pose = poses.inputs_for(&candidate.uuid);
+        let slot_key = (candidate.gek_path.clone(), PoseKey::from(pose));
+        if let Some(&model_slot) = model_slots.get(&slot_key) {
             if let Some(model) = model_list.get(model_slot as usize) {
                 attachments.push(SceneAttachment {
                     player_uuid: candidate.uuid,
@@ -1768,8 +2214,7 @@ fn build_scene(
                 }
             }
         }
-        let (quads, model_anchor_y) =
-            pose_model(&loaded, time_seconds, &ModelPoseInputs::default());
+        let (quads, model_anchor_y) = pose_model(&loaded, time_seconds, &pose);
         if quads.is_empty() {
             continue;
         }
@@ -1780,7 +2225,7 @@ fn build_scene(
             anchor_y: model_anchor_y,
             quads,
         });
-        model_slots.insert(candidate.gek_path.clone(), slot);
+        model_slots.insert(slot_key, slot);
         attachments.push(SceneAttachment {
             player_uuid: candidate.uuid,
             kind: RenderKind::Model,
@@ -1882,8 +2327,14 @@ pub fn update_render_scene(
     models: &mut ModelCache,
     time_seconds: f32,
 ) {
+    // Sample the entity hook's poses under the lock, then build without it: decoding and
+    // posing stay off the render thread's critical section.
+    let poses = state
+        .lock()
+        .map(|guard| guard.pose_frame.clone())
+        .unwrap_or_default();
     let scene = match snapshot {
-        Some(snapshot) => build_scene(snapshot, cache, models, time_seconds),
+        Some(snapshot) => build_scene_with_poses(snapshot, cache, models, time_seconds, &poses),
         None => RenderScene::default(),
     };
     let signature = scene_signature(&scene);
@@ -1900,6 +2351,23 @@ pub fn update_render_scene(
     guard.revision = next_revision;
     guard.scene = Arc::new(scene);
     guard.signature = signature;
+}
+
+/// Scene build without entity poses: the rest-pose path used by the unit tests.
+#[cfg(test)]
+fn build_scene(
+    snapshot: &AppearanceSnapshot,
+    cache: &mut TextureCache,
+    models: &mut ModelCache,
+    time_seconds: f32,
+) -> RenderScene {
+    build_scene_with_poses(
+        snapshot,
+        cache,
+        models,
+        time_seconds,
+        &EntityPoseFrame::default(),
+    )
 }
 
 #[cfg(test)]
@@ -3189,6 +3657,292 @@ mod tests {
                 .any(|att| att.kind == RenderKind::Cloak),
             "attachments past the budget keep the static quad"
         );
+    }
+
+    #[test]
+    fn degrees_wrap_into_the_half_open_turn() {
+        assert_eq!(wrap_degrees(0.0), 0.0);
+        assert_eq!(wrap_degrees(190.0), -170.0);
+        assert_eq!(wrap_degrees(-190.0), 170.0);
+        assert_eq!(wrap_degrees(180.0), -180.0);
+        assert_eq!(wrap_degrees(-180.0), -180.0);
+        assert_eq!(wrap_degrees(370.0), 10.0);
+        assert_eq!(wrap_degrees(360.0), 0.0);
+        // Broken reads are the rest pose, never a NaN matrix.
+        assert_eq!(wrap_degrees(f32::NAN), 0.0);
+        assert_eq!(wrap_degrees(f32::INFINITY), 0.0);
+        assert_eq!(wrap_degrees(f32::NEG_INFINITY), 0.0);
+    }
+
+    #[test]
+    fn net_head_yaw_is_head_minus_body_wrapped() {
+        assert_eq!(net_head_yaw(0.0, 0.0), 0.0);
+        assert_eq!(net_head_yaw(190.0, 0.0), -170.0);
+        assert_eq!(net_head_yaw(0.0, 190.0), 170.0);
+        assert_eq!(net_head_yaw(350.0, 10.0), -20.0);
+        assert_eq!(net_head_yaw(f32::NAN, 0.0), 0.0);
+    }
+
+    #[test]
+    fn entity_inputs_sanitize_and_default_to_the_rest_pose() {
+        assert_eq!(
+            ModelPoseInputs::default(),
+            ModelPoseInputs {
+                head_yaw: 0.0,
+                head_pitch: 0.0,
+                slim: false
+            }
+        );
+        assert_eq!(
+            ModelPoseInputs::from_entity(f32::NAN, f32::INFINITY, true),
+            ModelPoseInputs {
+                head_yaw: 0.0,
+                head_pitch: 0.0,
+                slim: true
+            },
+            "non-finite reads fall back to the rest pose, slim survives"
+        );
+        assert_eq!(
+            ModelPoseInputs::from_entity(270.0, 120.0, false),
+            ModelPoseInputs {
+                head_yaw: -90.0,
+                head_pitch: MAX_HEAD_PITCH,
+                slim: false
+            }
+        );
+        assert_eq!(
+            ModelPoseInputs::from_entity(90.0, -120.0, false).head_pitch,
+            -MAX_HEAD_PITCH
+        );
+    }
+
+    #[test]
+    fn pose_frame_records_normalizes_and_fails_soft() {
+        let mut frame = EntityPoseFrame::default();
+        assert_eq!(frame.frame(), 0);
+        assert!(frame.is_empty());
+        assert_eq!(
+            frame.inputs_for(SELF),
+            ModelPoseInputs::default(),
+            "unknown uuid is the rest pose"
+        );
+
+        let pose = ModelPoseInputs {
+            head_yaw: 45.0,
+            head_pitch: 20.0,
+            slim: true,
+        };
+        // Keys are canonical: an uppercase UUID reads back under its lowercase form.
+        assert!(frame.record(&SELF.to_uppercase(), pose));
+        assert_eq!(frame.inputs_for(SELF), pose);
+        assert_eq!(frame.len(), 1);
+
+        // A broken value is stored sanitized, never as NaN.
+        assert!(frame.record(SELF, ModelPoseInputs {
+            head_yaw: f32::NAN,
+            head_pitch: f32::NAN,
+            slim: false,
+        }));
+        assert_eq!(frame.inputs_for(SELF), ModelPoseInputs::default());
+        // Empty identity is rejected outright.
+        assert!(!frame.record("   ", pose));
+        assert_eq!(frame.len(), 1);
+    }
+
+    #[test]
+    fn pose_frame_is_bounded_and_resets_each_frame() {
+        let mut frame = EntityPoseFrame::default();
+        frame.begin_frame(1);
+        for i in 0..(MAX_ENTITY_POSES + 10) {
+            frame.record(
+                &format!("player-{i}"),
+                ModelPoseInputs {
+                    head_yaw: i as f32,
+                    ..Default::default()
+                },
+            );
+        }
+        assert_eq!(frame.len(), MAX_ENTITY_POSES, "past the ceiling is dropped");
+        assert_eq!(
+            frame.inputs_for(&format!("player-{}", MAX_ENTITY_POSES + 9)),
+            ModelPoseInputs::default(),
+            "an entry past the ceiling falls back to the rest pose"
+        );
+        // An existing entry still updates at the ceiling.
+        assert!(frame.record("player-0", ModelPoseInputs {
+            head_pitch: 30.0,
+            ..Default::default()
+        }));
+        assert_eq!(frame.inputs_for("player-0").head_pitch, 30.0);
+
+        frame.begin_frame(2);
+        assert!(frame.is_empty(), "a new frame clears the map");
+        assert_eq!(
+            frame.inputs_for("player-0"),
+            ModelPoseInputs::default()
+        );
+        // Re-entering the same frame keeps the entries.
+        frame.record("player-0", ModelPoseInputs {
+            head_yaw: 10.0,
+            ..Default::default()
+        });
+        frame.begin_frame(2);
+        assert_eq!(frame.len(), 1);
+    }
+
+    #[test]
+    fn pose_key_quantizes_to_sixteenths_of_a_degree() {
+        let a = PoseKey::from(ModelPoseInputs {
+            head_yaw: 30.0,
+            head_pitch: 10.0,
+            slim: false,
+        });
+        let same = PoseKey::from(ModelPoseInputs {
+            head_yaw: 30.01,
+            head_pitch: 10.01,
+            slim: false,
+        });
+        let different = PoseKey::from(ModelPoseInputs {
+            head_yaw: 30.5,
+            head_pitch: 10.0,
+            slim: false,
+        });
+        let slim = PoseKey::from(ModelPoseInputs {
+            head_yaw: 30.0,
+            head_pitch: 10.0,
+            slim: true,
+        });
+        assert_eq!(a, same);
+        assert_ne!(a, different);
+        assert_ne!(a, slim);
+    }
+
+    #[test]
+    fn live_pose_changes_the_posed_model_and_the_published_revision() {
+        let dir = fake_path("live-pose");
+        let _ = std::fs::remove_dir_all(&dir);
+        let (gek, texture) = write_model_set(&dir, 1);
+        let snap = snapshot(vec![profile(
+            SELF,
+            vec![cosmetic(
+                1,
+                "hat",
+                "lunar:cosmetics/models/gek/t/model.gek.json",
+                gek.to_str(),
+                true,
+            )],
+        )]);
+        let mut cache = TextureCache::default();
+        cache.insert_test_texture(texture, tex(16, 16, 1));
+        let mut models = ModelCache::default();
+        let rest = build_scene(&snap, &mut cache, &mut models, 0.0);
+        assert_eq!(rest.models.len(), 1);
+
+        // Record a live head pose for the player, then publish: the posed quads move and
+        // the revision advances because the scene signature carries the geometry.
+        let state = Mutex::new(RenderSceneState::default());
+        state.lock().unwrap().begin_pose_frame(1);
+        assert!(state.lock().unwrap().record_entity_pose(
+            SELF,
+            ModelPoseInputs {
+                head_yaw: 90.0,
+                head_pitch: 45.0,
+                slim: true,
+            },
+        ));
+        update_render_scene(&state, Some(&snap), &mut cache, &mut models, 0.0);
+        let published = state.lock().unwrap().clone();
+        assert_eq!(published.revision, 1);
+        assert_eq!(published.pose_entries(), 1);
+        assert_ne!(
+            published.scene.models[0].quads, rest.models[0].quads,
+            "the live pose reaches pose_model"
+        );
+
+        // Same pose, same time: no revision bump.
+        update_render_scene(&state, Some(&snap), &mut cache, &mut models, 0.0);
+        assert_eq!(state.lock().unwrap().revision, 1);
+
+        // A new pose for the same model makes a second variant rather than reusing the first.
+        state.lock().unwrap().record_entity_pose(
+            SELF,
+            ModelPoseInputs {
+                head_yaw: -90.0,
+                ..Default::default()
+            },
+        );
+        update_render_scene(&state, Some(&snap), &mut cache, &mut models, 0.0);
+        let republished = state.lock().unwrap().clone();
+        assert_eq!(republished.revision, 2);
+        assert_ne!(
+            republished.scene.models[0].quads, published.scene.models[0].quads
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn players_sharing_a_model_share_a_variant_only_when_their_poses_match() {
+        let dir = fake_path("pose-variants");
+        let _ = std::fs::remove_dir_all(&dir);
+        let (gek, texture) = write_model_set(&dir, 1);
+        let snap = snapshot(vec![
+            profile(
+                SELF,
+                vec![cosmetic(1, "hat", "r", gek.to_str(), true)],
+            ),
+            profile(
+                NEAR,
+                vec![cosmetic(2, "hat", "r", gek.to_str(), true)],
+            ),
+        ]);
+        let mut cache = TextureCache::default();
+        cache.insert_test_texture(texture, tex(16, 16, 1));
+        let mut models = ModelCache::default();
+
+        let mut same = EntityPoseFrame::default();
+        same.begin_frame(1);
+        same.record(
+            SELF,
+            ModelPoseInputs {
+                head_yaw: 30.0,
+                ..Default::default()
+            },
+        );
+        same.record(
+            NEAR,
+            ModelPoseInputs {
+                head_yaw: 30.01,
+                ..Default::default()
+            },
+        );
+        let shared =
+            build_scene_with_poses(&snap, &mut cache, &mut models, 0.0, &same);
+        assert_eq!(shared.models.len(), 1, "quantized-equal poses share one upload");
+        assert_eq!(shared.attachments.len(), 2);
+        assert_eq!(shared.attachments[0].model_slot, shared.attachments[1].model_slot);
+
+        let mut different = EntityPoseFrame::default();
+        different.begin_frame(1);
+        different.record(
+            SELF,
+            ModelPoseInputs {
+                head_yaw: 30.0,
+                ..Default::default()
+            },
+        );
+        different.record(
+            NEAR,
+            ModelPoseInputs {
+                head_yaw: -60.0,
+                ..Default::default()
+            },
+        );
+        let split =
+            build_scene_with_poses(&snap, &mut cache, &mut models, 0.0, &different);
+        assert_eq!(split.models.len(), 2, "distinct poses get distinct uploads");
+        assert_eq!(split.attachments.len(), 2);
+        assert_ne!(split.attachments[0].model_slot, split.attachments[1].model_slot);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
