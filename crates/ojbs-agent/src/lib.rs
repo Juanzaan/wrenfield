@@ -120,7 +120,9 @@
 //!   changes. The remaining Apollo module families (holograms, markers, nametags, glow,
 //!   limb masks, entity overrides, height limit, TNT countdown, vignette, cooldowns,
 //!   notifications, titles, team roster) go through their own optional `Boot` wrappers,
-//!   one family per changed signature.
+//!   one family per changed signature. The Apollo team snapshot also feeds the in-world team
+//!   marker pass (`Boot.setTeamMarkers` -> `OjbsWorld.setTeamMarkers`) on revision change,
+//!   gated by the row signature.
 
 mod apollo_client;
 mod apollo_modules;
@@ -2667,6 +2669,51 @@ impl OjbsAgent {
                                             state.apollo.errors
                                         );
                                     }
+                                }
+                            }
+                        }
+                    }
+                }
+                // Team markers: the Apollo team snapshot projected onto
+                // OjbsWorld.setTeamMarkers (uuid|name|x|y|z|health|maxHealth|colorArgb|
+                // dimension). Rebuilt only when the Apollo revision moves, pushed only when
+                // the row set changed; an empty set is pushed once to clear the helper.
+                let team_gating = self.render.lock().ok().map(|state| {
+                    (
+                        state.apollo.last_team_revision,
+                        state.apollo.last_team_signature,
+                        state.apollo.team_disabled,
+                    )
+                });
+                if let Some((last_team_revision, last_team_signature, team_disabled)) =
+                    team_gating
+                {
+                    if !team_disabled && apollo_revision != last_team_revision {
+                        let rows = render::team_marker_rows(&self.apollo_modules.team_members());
+                        let signature = render::team_marker_signature(&rows);
+                        let pushed = if !world.supports_team_markers() {
+                            // The embedded Boot predates setTeamMarkers: settle once.
+                            true
+                        } else if !render::team_marker_due(signature, last_team_signature) {
+                            true
+                        } else {
+                            render::push_team_markers(jni, boot, world.set_team_markers, &rows)
+                        };
+                        if let Ok(mut state) = self.render.lock() {
+                            if pushed {
+                                state.apollo.last_team_revision = apollo_revision;
+                                state.apollo.last_team_signature = signature;
+                                state.apollo.team_errors = 0;
+                            } else {
+                                state.apollo.team_errors += 1;
+                                if state.apollo.team_errors >= MAX_CONSECUTIVE_ERRORS
+                                    && !state.apollo.team_disabled
+                                {
+                                    state.apollo.team_disabled = true;
+                                    eprintln!(
+                                        "[ojbs-agent] team markers disabled after {} consecutive failures",
+                                        state.apollo.team_errors
+                                    );
                                 }
                             }
                         }

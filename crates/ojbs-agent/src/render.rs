@@ -25,8 +25,12 @@
 //! remaining Apollo module families (holograms, markers, nametags, glow colours, limb masks,
 //! entity overrides, height limit, TNT countdown, vignette, cooldowns, notifications,
 //! titles, team roster) through their own `Boot` wrappers, one family per changed signature.
+//! The Apollo team snapshot is also projected into [`team_marker_rows`] and pushed to
+//! `Boot.setTeamMarkers` (-> `OjbsWorld.setTeamMarkers`) when its signature changes.
 
 use jvmti_bindings::prelude::*;
+use ojbs_core::apollo::TeamMember;
+use ojbs_core::TeamMemberSnapshot;
 
 use crate::apollo_modules::{ApolloRenderPush, NotificationPush};
 use crate::render_scene::{RenderKind, RenderScene};
@@ -67,6 +71,8 @@ pub const SET_BEAM_DESC: &str = "(IIIIZ)Z";
 pub const SET_BORDER_DESC: &str = "(IIIII)Z";
 pub const SET_HIGHLIGHT_DESC: &str = "(IIIIF)Z";
 pub const SET_LABEL_DESC: &str = "(Ljava/lang/String;DDDI)Z";
+/// `Boot.setTeamMarkers(String[])V` -> `OjbsWorld.setTeamMarkers(String[])V`.
+pub const SET_TEAM_MARKERS_DESC: &str = "([Ljava/lang/String;)V";
 
 /// Locker preview wrappers: the agent pushes projected quad rows and drains the preview
 /// requests out of the shared edit ring (`preview|request` then the request payload; see
@@ -179,6 +185,8 @@ pub struct WorldPushIds {
     pub set_border: usize,
     pub set_highlight: usize,
     pub set_label: usize,
+    /// `Boot.setTeamMarkers([Ljava/lang/String;)V` (0 when the embedded Boot predates it).
+    pub set_team_markers: usize,
 }
 
 impl WorldPushIds {
@@ -198,6 +206,11 @@ impl WorldPushIds {
             && self.set_border != 0
             && self.set_highlight != 0
             && self.set_label != 0
+    }
+
+    /// Team marker pass: the `setTeamMarkers` wrapper exists in the embedded Boot.
+    pub fn supports_team_markers(&self) -> bool {
+        self.set_team_markers != 0
     }
 }
 
@@ -1154,6 +1167,12 @@ pub unsafe fn init_helper(jni: &JniEnvRef<'_>) -> Option<RenderHelper> {
                     c"setLabel",
                     &std::ffi::CString::new(SET_LABEL_DESC).expect("no NUL"),
                 ),
+                set_team_markers: optional_static_method(
+                    jni,
+                    boot_cls,
+                    c"setTeamMarkers",
+                    &std::ffi::CString::new(SET_TEAM_MARKERS_DESC).expect("no NUL"),
+                ),
             };
             // Apollo module wrappers: each one optional, a missing method leaves the ID at 0
             // (pending NoSuchMethodError cleared) and that family is skipped once.
@@ -1517,6 +1536,14 @@ pub struct ApolloPushState {
     pub errors: u32,
     /// Set once the extras pass disabled itself after repeated failures.
     pub disabled: bool,
+    /// `apollo_render_revision` last handled by the team marker pass.
+    pub last_team_revision: u64,
+    /// Team marker row signature last accepted by `Boot.setTeamMarkers`.
+    pub last_team_signature: u64,
+    /// Consecutive failed team marker pushes.
+    pub team_errors: u32,
+    /// Set once the team marker pass disabled itself after repeated failures.
+    pub team_disabled: bool,
 }
 
 /// Build a Java `String[]` from bounded Rust strings and hand it to `call`, then release
@@ -1928,6 +1955,147 @@ pub unsafe fn push_apollo_extras(
             done.set(family, handled);
         }
         done
+    }
+}
+
+// ---- Team markers -------------------------------------------------------------------------
+// Apollo `team.v1` snapshot -> `OjbsWorld.setTeamMarkers`, one row per teammate:
+//   uuid|name|x|y|z|health|maxHealth|colorArgb|dimension
+// `team.v1` carries no health fields, so rows use the full 20/20 defaults; the Java side
+// clamps whatever arrives. Dimensions are 1.8.9 ids (overworld 0, nether -1, end 1), mapped
+// from Apollo's world name by `Location::dimension` (`dimension_for_world`); an unrecognised
+// or empty world name is the overworld.
+
+/// Hard cap on team marker rows (mirrors `OjbsWorld.MAX_TEAM_MARKERS`).
+pub const MAX_TEAM_MARKER_ROWS: usize = 64;
+/// Longest teammate name kept in a row (mirrors `OjbsWorld.MAX_TEAM_NAME_CHARS`).
+pub const MAX_TEAM_MARKER_NAME_CHARS: usize = 32;
+/// Health / max health used when Apollo carries none (`team.v1` has no health fields).
+pub const TEAM_MARKER_DEFAULT_HEALTH: f32 = 20.0;
+/// Marker colour when Apollo sent none or a fully transparent one
+/// (mirrors `OjbsWorld.TEAM_DEFAULT_COLOR`).
+pub const TEAM_MARKER_DEFAULT_COLOR: u32 = 0xFFFF_FFFF;
+/// Vanilla world coordinate limit; the Java parser drops rows outside it.
+pub const MAX_TEAM_MARKER_COORD: f64 = 3.0e7;
+
+/// Canonical dashed lowercase UUID (`xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx`).
+pub fn dashed_uuid(uuid: ojbs_core::apollo::Uuid) -> String {
+    let hex = format!("{:032x}", uuid.to_u128());
+    format!(
+        "{}-{}-{}-{}-{}",
+        &hex[0..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..32]
+    )
+}
+
+/// One row field: controls and the `|` separator removed, trimmed and capped. An empty name
+/// falls back to the UUID (the Java side does the same).
+fn team_marker_name(name: &str, uuid: &str) -> String {
+    let mut clean = String::with_capacity(MAX_TEAM_MARKER_NAME_CHARS);
+    let mut chars = 0;
+    for ch in name.chars() {
+        if chars >= MAX_TEAM_MARKER_NAME_CHARS {
+            break;
+        }
+        if ch == '|' || ch.is_control() {
+            continue;
+        }
+        clean.push(ch);
+        chars += 1;
+    }
+    let clean = clean.trim();
+    if clean.is_empty() {
+        uuid.chars().take(MAX_TEAM_MARKER_NAME_CHARS).collect()
+    } else {
+        clean.to_string()
+    }
+}
+
+/// A world coordinate the Java parser accepts (finite, inside the vanilla border).
+fn team_marker_coord(value: f64) -> Option<f64> {
+    (value.is_finite() && value.abs() <= MAX_TEAM_MARKER_COORD).then_some(value)
+}
+
+/// ARGB marker colour: absent/zero is the default, and a zero alpha is forced opaque.
+fn team_marker_color(color: Option<u32>) -> u32 {
+    match color {
+        None | Some(0) => TEAM_MARKER_DEFAULT_COLOR,
+        Some(argb) if argb & 0xFF00_0000 == 0 => argb | 0xFF00_0000,
+        Some(argb) => argb,
+    }
+}
+
+/// One `setTeamMarkers` wire row, or `None` when the member cannot be placed (no UUID, no
+/// location, non-finite or out-of-world coordinates).
+pub fn team_marker_row(member: &TeamMember) -> Option<String> {
+    member.player_uuid?;
+    let snapshot = TeamMemberSnapshot::from_apollo(
+        member,
+        TEAM_MARKER_DEFAULT_HEALTH,
+        TEAM_MARKER_DEFAULT_HEALTH,
+    );
+    let position = snapshot.position?;
+    let x = team_marker_coord(position.x)?;
+    let y = team_marker_coord(position.y)?;
+    let z = team_marker_coord(position.z)?;
+    let uuid = dashed_uuid(snapshot.uuid);
+    let name = team_marker_name(&snapshot.name, &uuid);
+    let color = team_marker_color(snapshot.marker_color);
+    Some(format!(
+        "{uuid}|{name}|{x}|{y}|{z}|{}|{}|{color}|{}",
+        snapshot.health, snapshot.max_health, snapshot.dimension
+    ))
+}
+
+/// Bound a whole Apollo team snapshot: at most [`MAX_TEAM_MARKER_ROWS`] rows, malformed
+/// members skipped.
+pub fn team_marker_rows(members: &[TeamMember]) -> Vec<String> {
+    let mut rows = Vec::new();
+    for member in members {
+        if rows.len() >= MAX_TEAM_MARKER_ROWS {
+            break;
+        }
+        if let Some(row) = team_marker_row(member) {
+            rows.push(row);
+        }
+    }
+    rows
+}
+
+/// FNV signature of the team marker rows (`0` = empty set), for change gating.
+pub fn team_marker_signature(rows: &[String]) -> u64 {
+    text_signature(rows)
+}
+
+/// Push gate: a changed set is pushed, including an empty set that must clear what the
+/// helper holds. The first empty set (both `0`) has nothing to clear.
+pub fn team_marker_due(now: u64, last: u64) -> bool {
+    now != last && (now != 0 || last != 0)
+}
+
+/// `Boot.setTeamMarkers(String[])V`: hand the rows to the helper. `id == 0` means the
+/// embedded Boot predates the wrapper and counts as handled (never retried).
+pub unsafe fn push_team_markers(
+    jni: &JniEnvRef<'_>,
+    boot: jni::jclass,
+    id: usize,
+    rows: &[String],
+) -> bool {
+    if id == 0 {
+        return true;
+    }
+    unsafe {
+        push_string_array(
+            jni,
+            boot,
+            id as jni::jmethodID,
+            rows,
+            MAX_TEAM_MARKER_ROWS,
+            ArrayCall::Void,
+        )
     }
 }
 
@@ -2399,6 +2567,185 @@ mod tests {
                 "armed rule {} calls {callback}, but {class} is not defined in the app loader",
                 rule.spec
             );
+        }
+    }
+
+    // ---- Team markers ----------------------------------------------------------------------
+
+    use ojbs_core::apollo::{Component, Location, Uuid};
+
+    fn teammate(
+        uuid: Option<u128>,
+        name: &str,
+        world: &str,
+        x: f64,
+        y: f64,
+        z: f64,
+        color: Option<u32>,
+    ) -> TeamMember {
+        TeamMember {
+            player_uuid: uuid.map(Uuid::from_u128),
+            player_display_name: Some(Component {
+                content: name.to_string(),
+                ..Default::default()
+            }),
+            location: Some(Location {
+                world: world.to_string(),
+                x,
+                y,
+                z,
+            }),
+            marker_color: color,
+            adventure_json_player_name: String::new(),
+        }
+    }
+
+    #[test]
+    fn team_marker_row_is_the_documented_wire_shape() {
+        let row = team_marker_row(&teammate(
+            Some(0x1234_5678_9abc_def0_1122_3344_5566_7788),
+            "Alex",
+            "world",
+            12.5,
+            64.0,
+            -7.25,
+            Some(0x0055_FF55),
+        ))
+        .expect("valid teammate");
+        let fields: Vec<&str> = row.split('|').collect();
+        assert_eq!(fields.len(), 9, "{row}");
+        assert_eq!(fields[0], "12345678-9abc-def0-1122-334455667788");
+        assert_eq!(fields[1], "Alex");
+        assert_eq!(&fields[2..5], &["12.5", "64", "-7.25"]);
+        assert_eq!(&fields[5..7], &["20", "20"], "team.v1 carries no health");
+        assert_eq!(fields[7], (0xFF55_FF55u32).to_string());
+        assert_eq!(fields[8], "0");
+        // Every numeric field parses the way the Java parser reads it.
+        for field in &fields[2..] {
+            let _: f64 = field.parse().unwrap_or_else(|_| panic!("{field} is not numeric"));
+        }
+    }
+
+    #[test]
+    fn team_marker_dimension_follows_the_apollo_world() {
+        let dim = |world: &str| {
+            let row = team_marker_row(&teammate(Some(1), "a", world, 0.0, 0.0, 0.0, None)).unwrap();
+            row.rsplit('|').next().unwrap().parse::<i32>().unwrap()
+        };
+        assert_eq!(dim("world"), 0);
+        assert_eq!(dim("world_nether"), -1);
+        assert_eq!(dim("minecraft:the_nether"), -1);
+        assert_eq!(dim("world_the_end"), 1);
+        assert_eq!(dim("minecraft:the_end"), 1);
+        assert_eq!(dim("unknown_world"), 0, "unrecognised worlds are the overworld");
+        assert_eq!(dim(""), 0, "no world name is the overworld");
+    }
+
+    #[test]
+    fn team_marker_colour_defaults_and_forces_opaque() {
+        let colour = |color: Option<u32>| {
+            let row = team_marker_row(&teammate(Some(1), "a", "world", 0.0, 0.0, 0.0, color))
+                .unwrap();
+            row.split('|').nth(7).unwrap().parse::<u32>().unwrap()
+        };
+        assert_eq!(colour(None), TEAM_MARKER_DEFAULT_COLOR);
+        assert_eq!(colour(Some(0)), TEAM_MARKER_DEFAULT_COLOR, "zero is the Java default");
+        assert_eq!(colour(Some(0x0012_3456)), 0xFF12_3456, "alpha 0 becomes opaque");
+        assert_eq!(colour(Some(0x8012_3456)), 0x8012_3456, "a real alpha is kept");
+    }
+
+    #[test]
+    fn team_marker_name_is_sanitized_and_bounded() {
+        let row =
+            team_marker_row(&teammate(Some(1), "a|b\nc", "world", 0.0, 0.0, 0.0, None)).unwrap();
+        assert_eq!(row.split('|').nth(1), Some("abc"), "separator and controls stripped");
+
+        let long = "x".repeat(100);
+        let row = team_marker_row(&teammate(Some(1), &long, "world", 0.0, 0.0, 0.0, None)).unwrap();
+        assert_eq!(
+            row.split('|').nth(1).unwrap().chars().count(),
+            MAX_TEAM_MARKER_NAME_CHARS
+        );
+
+        let mut nameless = teammate(Some(1), "", "world", 0.0, 0.0, 0.0, None);
+        nameless.player_display_name = None;
+        let row = team_marker_row(&nameless).unwrap();
+        // The Java parser caps the UUID fallback at MAX_TEAM_NAME_CHARS too.
+        assert_eq!(
+            row.split('|').nth(1),
+            Some("00000000-0000-0000-0000-00000000"),
+            "an empty name falls back to the capped UUID"
+        );
+    }
+
+    #[test]
+    fn team_marker_rows_skip_malformed_members() {
+        let mut no_location = teammate(Some(1), "a", "world", 0.0, 0.0, 0.0, None);
+        no_location.location = None;
+        let rows = team_marker_rows(&[
+            teammate(None, "no-uuid", "world", 0.0, 0.0, 0.0, None),
+            no_location,
+            teammate(Some(2), "nan", "world", f64::NAN, 0.0, 0.0, None),
+            teammate(Some(3), "inf", "world", 0.0, f64::INFINITY, 0.0, None),
+            teammate(
+                Some(4),
+                "outside",
+                "world",
+                MAX_TEAM_MARKER_COORD + 1.0,
+                0.0,
+                0.0,
+                None,
+            ),
+            teammate(Some(5), "ok", "world", 1.0, 2.0, 3.0, None),
+        ]);
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert!(rows[0].starts_with("00000000-0000-0000-0000-000000000005|"));
+    }
+
+    #[test]
+    fn team_marker_rows_are_capped_at_the_java_limit() {
+        let members: Vec<TeamMember> = (0..(MAX_TEAM_MARKER_ROWS + 10))
+            .map(|i| teammate(Some(i as u128 + 1), "p", "world", 0.0, 0.0, 0.0, None))
+            .collect();
+        let rows = team_marker_rows(&members);
+        assert_eq!(rows.len(), MAX_TEAM_MARKER_ROWS);
+        assert_eq!(MAX_TEAM_MARKER_ROWS, 64, "mirrors OjbsWorld.MAX_TEAM_MARKERS");
+        assert!(rows[MAX_TEAM_MARKER_ROWS - 1].starts_with("00000000-0000-0000-0000-000000000040|"));
+    }
+
+    #[test]
+    fn team_marker_signature_gates_pushes() {
+        let a = vec!["u|a|1|2|3|20|20|4294967295|0".to_string()];
+        let b = vec!["u|a|1|2|4|20|20|4294967295|0".to_string()];
+        let empty: Vec<String> = Vec::new();
+        let (sa, sb, se) = (
+            team_marker_signature(&a),
+            team_marker_signature(&b),
+            team_marker_signature(&empty),
+        );
+        assert_eq!(sa, team_marker_signature(&a.clone()), "same rows, same signature");
+        assert_ne!(sa, sb);
+        assert_eq!(se, 0, "an empty set has the empty signature");
+        assert!(!team_marker_due(se, se), "nothing to push on the first empty set");
+        assert!(team_marker_due(sa, se), "a new set is pushed");
+        assert!(!team_marker_due(sa, sa), "unchanged rows are not re-pushed");
+        assert!(team_marker_due(sb, sa), "changed rows are pushed");
+        assert!(team_marker_due(se, sa), "an empty set clears what was pushed");
+    }
+
+    #[test]
+    fn team_marker_wrappers_match_the_embedded_helper_declarations() {
+        let world = ojbs_decomp::classfile::ClassFile::parse(WORLD_CLASS).expect("OjbsWorld parses");
+        assert!(
+            declared(&world, "setTeamMarkers").contains(&SET_TEAM_MARKERS_DESC),
+            "OjbsWorld.setTeamMarkers{SET_TEAM_MARKERS_DESC} is missing"
+        );
+        // Boot.setTeamMarkers is the optional wrapper: when the embedded Boot declares it
+        // the descriptor must match exactly, or the lookup silently returns 0.
+        let boot = ojbs_decomp::classfile::ClassFile::parse(BOOT_CLASS).expect("Boot.class parses");
+        let found = declared(&boot, "setTeamMarkers");
+        if !found.is_empty() {
+            assert!(found.contains(&SET_TEAM_MARKERS_DESC));
         }
     }
 }
