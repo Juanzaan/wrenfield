@@ -435,7 +435,12 @@ pub fn minecraft_server_hash(
     match first_nonzero {
         None => out.push('0'),
         Some(start) => {
-            for byte in &magnitude[start..] {
+            // Java formats this with BigInteger.toString(16), which drops the
+            // leading zero nibble of the most significant byte: 0x064d... is
+            // "64d...", not "064d...". The session server compares the exact
+            // string, so keeping the zero would fail verification.
+            out.push_str(&format!("{:x}", magnitude[start]));
+            for byte in &magnitude[start + 1..] {
                 out.push_str(&format!("{byte:02x}"));
             }
         }
@@ -1025,6 +1030,23 @@ mod tests {
         }
         assert!(hash[1..].chars().all(|c| c.is_ascii_hexdigit()));
         assert!(!hash.ends_with('\n'));
+    }
+
+    #[test]
+    fn server_hash_matches_java_big_integer_hex() {
+        // Both digests have a most significant byte below 0x10, which is where
+        // BigInteger.toString(16) drops a nibble that a byte-wise hex dump keeps.
+        // sha1("probe-9") = 064d59d284a65b520ab923a185711b62197f0c3f
+        assert_eq!(
+            minecraft_server_hash("probe-9", &[], b""),
+            "64d59d284a65b520ab923a185711b62197f0c3f"
+        );
+        // sha1("neg-7") = f937fe2df18b37b48a434de51d8b6c024f28ba47,
+        // magnitude 06c801d20e74c84b75bcb21ae27493fdb0d745b9.
+        assert_eq!(
+            minecraft_server_hash("neg-7", &[], b""),
+            "-6c801d20e74c84b75bcb21ae27493fdb0d745b9"
+        );
     }
 
     #[test]

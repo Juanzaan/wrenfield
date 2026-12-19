@@ -136,6 +136,16 @@ fn check_string(field: &'static str, value: &str, max: usize) -> Result<(), Play
     Ok(())
 }
 
+/// Pre-size a collection from a wire count only as far as the unread payload
+/// could possibly hold entries, `min_entry` being the smallest encoded size of
+/// one entry. A hostile count then reserves nothing instead of asking the
+/// allocator for gigabytes before the first field is read; the read loop still
+/// fails closed on truncation.
+fn counted_capacity(c: &Cursor<'_>, count: i32, min_entry: usize) -> usize {
+    let count = usize::try_from(count).unwrap_or(0);
+    count.min(c.remaining() / min_entry.max(1))
+}
+
 // ---------------------------------------------------------------------------
 // Shared field codecs
 // ---------------------------------------------------------------------------
@@ -1375,7 +1385,7 @@ impl ClientboundPacket {
                 let chunk_z = c.read_int()?;
                 let count = c.read_varint()?;
                 if count < 0 { return Err(PlayError::Cursor(CursorError::NegativeLength(count))); }
-                let mut records = Vec::with_capacity(count as usize);
+                let mut records = Vec::with_capacity(counted_capacity(&c, count, 3));
                 for _ in 0..count {
                     let crammed = c.read_short()?;
                     let y = (crammed & 0xFF) as u8;
@@ -1394,7 +1404,7 @@ impl ClientboundPacket {
                 let window_id = c.read_u8()? as i8;
                 let count = c.read_short()?;
                 if count < 0 { return Err(PlayError::Cursor(CursorError::NegativeLength(i32::from(count)))); }
-                let mut items = Vec::with_capacity(count as usize);
+                let mut items = Vec::with_capacity(counted_capacity(&c, i32::from(count), 2));
                 for _ in 0..count { items.push(c.read_slot()?); }
                 Self::WindowItems { window_id, items }
             }
@@ -1410,7 +1420,7 @@ impl ClientboundPacket {
             0x37 => {
                 let count = c.read_varint()?;
                 if count < 0 { return Err(PlayError::Cursor(CursorError::NegativeLength(count))); }
-                let mut entries = Vec::with_capacity(count as usize);
+                let mut entries = Vec::with_capacity(counted_capacity(&c, count, 2));
                 for _ in 0..count {
                     let k = c.read_string(MAX_STRING_CHARS)?;
                     let v = c.read_varint()?;
@@ -1421,7 +1431,7 @@ impl ClientboundPacket {
             0x3A => {
                 let count = c.read_varint()?;
                 if count < 0 { return Err(PlayError::Cursor(CursorError::NegativeLength(count))); }
-                let mut matches = Vec::with_capacity(count as usize);
+                let mut matches = Vec::with_capacity(counted_capacity(&c, count, 1));
                 for _ in 0..count { matches.push(c.read_string(MAX_STRING_CHARS)?); }
                 Self::TabComplete { matches }
             }
@@ -1436,7 +1446,7 @@ impl ClientboundPacket {
                 let scale = c.read_u8()? as i8;
                 let icon_count = c.read_varint()?;
                 if icon_count < 0 { return Err(PlayError::Cursor(CursorError::NegativeLength(icon_count))); }
-                let mut icons = Vec::with_capacity(icon_count as usize);
+                let mut icons = Vec::with_capacity(counted_capacity(&c, icon_count, 3));
                 for _ in 0..icon_count {
                     let packed = c.read_u8()?;
                     let icon_type = packed >> 4;
@@ -1463,7 +1473,7 @@ impl ClientboundPacket {
                 let radius = c.read_float()?;
                 let count = c.read_int()?;
                 if count < 0 { return Err(PlayError::Cursor(CursorError::NegativeLength(count))); }
-                let mut records = Vec::with_capacity(count as usize);
+                let mut records = Vec::with_capacity(counted_capacity(&c, count, 3));
                 for _ in 0..count { records.push(ExplosionRecord { x: c.read_u8()? as i8, y: c.read_u8()? as i8, z: c.read_u8()? as i8 }); }
                 let pmx = c.read_float()?;
                 let pmy = c.read_float()?;
@@ -1475,13 +1485,13 @@ impl ClientboundPacket {
                 let entity_id = c.read_varint()?;
                 let count = c.read_int()?;
                 if count < 0 { return Err(PlayError::Cursor(CursorError::NegativeLength(count))); }
-                let mut properties = Vec::with_capacity(count as usize);
+                let mut properties = Vec::with_capacity(counted_capacity(&c, count, 10));
                 for _ in 0..count {
                     let key = c.read_string(MAX_STRING_CHARS)?;
                     let value = c.read_double()?;
                     let mcount = c.read_varint()?;
                     if mcount < 0 { return Err(PlayError::Cursor(CursorError::NegativeLength(mcount))); }
-                    let mut modifiers = Vec::with_capacity(mcount as usize);
+                    let mut modifiers = Vec::with_capacity(counted_capacity(&c, mcount, 25));
                     for _ in 0..mcount {
                         let uuid = c.read_uuid()?;
                         let amount = c.read_double()?;
@@ -1523,7 +1533,7 @@ impl ClientboundPacket {
                 let players = if mode == 0 || mode == 3 || mode == 4 {
                     let cnt = c.read_varint()?;
                     if cnt < 0 { return Err(PlayError::Cursor(CursorError::NegativeLength(cnt))); }
-                    let mut v = Vec::with_capacity(cnt as usize);
+                    let mut v = Vec::with_capacity(counted_capacity(&c, cnt, 1));
                     for _ in 0..cnt { v.push(c.read_string(16)?); }
                     v
                 } else { Vec::new() };
@@ -1533,7 +1543,7 @@ impl ClientboundPacket {
                 let action = c.read_varint()?;
                 let count = c.read_varint()?;
                 if count < 0 { return Err(PlayError::Cursor(CursorError::NegativeLength(count))); }
-                let mut entries = Vec::with_capacity(count as usize);
+                let mut entries = Vec::with_capacity(counted_capacity(&c, count, 16));
                 for _ in 0..count {
                     let uuid = c.read_uuid()?;
                     match action {
@@ -1541,7 +1551,7 @@ impl ClientboundPacket {
                             let name = c.read_string(16)?;
                             let prop_count = c.read_varint()?;
                             if prop_count < 0 { return Err(PlayError::Cursor(CursorError::NegativeLength(prop_count))); }
-                            let mut properties = Vec::with_capacity(prop_count as usize);
+                            let mut properties = Vec::with_capacity(counted_capacity(&c, prop_count, 3));
                             for _ in 0..prop_count {
                                 let k = c.read_string(32767)?;
                                 let v = c.read_string(32767)?;

@@ -968,6 +968,17 @@ fn build_script(config: &MockConfig) -> std::collections::VecDeque<ScriptStep> {
     script
 }
 
+/// `now + delay`, clamped when the sum would overflow an `Instant`.
+///
+/// The delays come from `--script-delay` (any `u64` millis) and
+/// `--keep-alive-interval` (any non-negative `f64` seconds), so an absurd value
+/// must saturate far in the future instead of panicking the connection thread.
+fn deadline(now: Instant, delay: Duration) -> Instant {
+    const FAR: Duration = Duration::from_secs(365 * 24 * 60 * 60);
+    now.checked_add(delay)
+        .unwrap_or_else(|| now.checked_add(FAR).unwrap_or(now))
+}
+
 fn writer_loop(
     mut stream: OutStream,
     codec: FrameCodec,
@@ -975,8 +986,8 @@ fn writer_loop(
     control: Arc<StopFlag>,
 ) {
     let mut script = build_script(&shared.config);
-    let mut next_script = Instant::now() + shared.config.script_delay;
-    let mut next_keep_alive = Instant::now() + shared.config.keep_alive_interval;
+    let mut next_script = deadline(Instant::now(), shared.config.script_delay);
+    let mut next_keep_alive = deadline(Instant::now(), shared.config.keep_alive_interval);
     let mut keep_alive_id: i32 = 1;
 
     while !control.is_stopped() && !shared.stopped() {
@@ -987,7 +998,7 @@ fn writer_loop(
                 log(&shared.config, format!("script step failed: {err}"));
                 break;
             }
-            next_script = now + shared.config.script_delay;
+            next_script = deadline(now, shared.config.script_delay);
             continue;
         }
         if shared.config.keep_alive && now >= next_keep_alive {
@@ -1001,7 +1012,7 @@ fn writer_loop(
             }
             shared.stat(|stats| stats.keep_alives_sent += 1);
             keep_alive_id = keep_alive_id.wrapping_add(1);
-            next_keep_alive = now + shared.config.keep_alive_interval;
+            next_keep_alive = deadline(now, shared.config.keep_alive_interval);
             continue;
         }
 
@@ -1301,6 +1312,15 @@ mod tests {
         config.favicon = Some("data:image/png;base64,AAAA".into());
         let value: serde_json::Value = serde_json::from_str(&status_json(&config)).unwrap();
         assert_eq!(value["favicon"], "data:image/png;base64,AAAA");
+    }
+
+    #[test]
+    fn huge_deadlines_saturate_instead_of_panicking() {
+        // --script-delay takes any u64 millis and --keep-alive-interval any
+        // f64 seconds, so the interval can be larger than an Instant can hold.
+        let now = Instant::now();
+        assert!(deadline(now, Duration::MAX) >= now);
+        assert!(deadline(now, Duration::from_millis(1)) >= now);
     }
 
     #[test]
