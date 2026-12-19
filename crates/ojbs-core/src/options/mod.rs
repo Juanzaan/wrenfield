@@ -29,6 +29,7 @@ pub mod registry;
 pub mod spec;
 pub mod validate;
 pub mod value;
+pub mod wire;
 
 pub use color::{ChromaType, ColorValue};
 pub use factory::{FactoryMethod, NumberKind, OptionType};
@@ -43,3 +44,7 @@ pub use validate::{
     validate_value_for_spec,
 };
 pub use value::{OptionError, OptionValue, SoundValue, TriState};
+pub use wire::{
+    decode_batch, encode_batch, LineError, WireBatch, WireError, WireOption, MAX_DOC_BYTES,
+    MAX_LINE_BYTES, MAX_OPTIONS, WIRE_VERSION,
+};
