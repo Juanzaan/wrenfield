@@ -23,7 +23,8 @@ import org.lwjgl.input.Mouse;
  * rows fed from the pushed option table (general.json / performance.json / controls.json
  * equivalents), and the keybind editor with capture, modifier-aware display, clash badges and
  * per-row reset. Waypoints is a placeholder page with a real path into the matching mod's
- * options; Staff is the staff page (research/102): XRAY/BHOP/NAMETAGS cards with
+ * options; the Waypoints page (research/68) is a full manager: group rail, waypoint list
+ * with colour swatch and coords, detail editor and .lcwaypoint transfer pane; Staff is the staff page (research/102): XRAY/BHOP/NAMETAGS cards with
  * unlocked/enabled/armed chips, rank and equipped badge, nametag/tab display toggles and the
  * badge grid, all fed by optional helper getters and written through the edit ring. HUD, cosmetics, emotes and Apollo keep their rail+content layout and the
  * 18 px footer with key hints. Every metric is an integer in GUI-scaled units.
@@ -855,6 +856,223 @@ public class OjbsScreen extends axu {
     private int staffClearY;
     private int staffClearW;
     private int staffClearH;
+
+    // ---- Waypoints tab (research/68) -----------------------------------------------------
+    // Optional helper getter, probed by reflection like the staff page:
+    //   OjbsHelper.getWaypointTable() -> String[] rows:
+    //     group|<id>|<name>|<server>|<visible>|<default>
+    //     waypoint|<id>|<name>|<x>|<y>|<z>|<dimension>|<colorHex>|<serverHandled>|<forced>|<visible>|<groupId>|<server>|<world>|<sortIndex>
+    // Without it the tab keeps its own model, replayed from the edit ring on open:
+    //   waypoint|wpn-<id>|<name>
+    //   waypoint|wpb-<id>|<x>;<y>;<z>;<dim>;<colorHex>
+    //   waypoint|wpm-<id>|<groupId>;<serverHandled>;<forced>;<visible>
+    //   waypoint|wpw-<id>|<server>;<world>
+    //   waypoint|wpd-<id>|true
+    //   waypoint|gnew-<id>|<name>  /  waypoint|grp-<id>|<name>
+    //   waypoint|gmeta-<id>|<server>;<visible>;<default>
+    //   waypoint|gdel-<id>|<deleteMembers>
+    //   waypoint|sort|<custom|name|recent>
+    //   waypoint|export-<n>|<n>:<chunk> + export-count (.lcwaypoint text, 48-char chunks)
+    private static final int WP_MAX_GROUPS = 24;
+    private static final int WP_MAX_WAYPOINTS = 96;
+    private static final int WP_GETTERS = 1;
+    private static final String[] WP_GETTER_NAMES = {"getWaypointTable"};
+    /** Re-probe a missing getter every this many ticks (10 s at 20 tps). */
+    private static final int WP_PROBE_TICKS = 200;
+    private static final int WP_TRANSFER_CHUNK = 48;
+    private static final int WP_TRANSFER_CHUNKS = 62;
+    private static final int WP_TRANSFER_MAX = WP_TRANSFER_CHUNK * WP_TRANSFER_CHUNKS;
+    private static final int WP_SORT_CUSTOM = 0;
+    private static final int WP_SORT_NAME = 1;
+    private static final int WP_SORT_RECENT = 2;
+    private static final String[] WP_SORT_LABELS = {"Custom", "Name", "Recent"};
+    private static final String[] WP_SORT_KEYS = {"custom", "name", "recent"};
+    private static final int WP_FIELD_NAME = 0;
+    private static final int WP_FIELD_X = 1;
+    private static final int WP_FIELD_Y = 2;
+    private static final int WP_FIELD_Z = 3;
+    private static final int WP_FIELD_DIM = 4;
+    private static final int WP_FIELD_COLOR = 5;
+    private static final int WP_FIELD_GROUP_NAME = 6;
+    private static final int WP_FIELD_GROUP_SERVER = 7;
+    private static final int WP_FIELD_TRANSFER = 8;
+    private static final int WP_PANE_WAYPOINT = 1;
+    private static final int WP_PANE_GROUP_EDIT = 2;
+    private static final int WP_PANE_GROUP_DELETE = 3;
+    private static final int WP_PANE_TRANSFER = 4;
+    private static final int WP_GROUP_ROW_H = 20;
+    private static final int WP_WAYPOINT_ROW_H = 22;
+    private static final int WP_GROUP_MAX_FIELD = 32;
+    private static final int WP_KEY_N = 49;
+    private static final double WP_COORD_LIMIT = 30000000.0;
+    private static final int WP_DIM_MIN = -999;
+    private static final int WP_DIM_MAX = 4096;
+    private final String[] wpGroupId = new String[WP_MAX_GROUPS];
+    private final String[] wpGroupName = new String[WP_MAX_GROUPS];
+    private final String[] wpGroupServer = new String[WP_MAX_GROUPS];
+    private final boolean[] wpGroupVisible = new boolean[WP_MAX_GROUPS];
+    private final boolean[] wpGroupDefault = new boolean[WP_MAX_GROUPS];
+    private int wpGroupCount;
+    private final String[] wpId = new String[WP_MAX_WAYPOINTS];
+    private final String[] wpName = new String[WP_MAX_WAYPOINTS];
+    private final double[] wpX = new double[WP_MAX_WAYPOINTS];
+    private final double[] wpY = new double[WP_MAX_WAYPOINTS];
+    private final double[] wpZ = new double[WP_MAX_WAYPOINTS];
+    private final int[] wpDim = new int[WP_MAX_WAYPOINTS];
+    private final int[] wpColor = new int[WP_MAX_WAYPOINTS];
+    private final boolean[] wpServerHandled = new boolean[WP_MAX_WAYPOINTS];
+    private final boolean[] wpForced = new boolean[WP_MAX_WAYPOINTS];
+    private final boolean[] wpVisible = new boolean[WP_MAX_WAYPOINTS];
+    private final String[] wpGroup = new String[WP_MAX_WAYPOINTS];
+    private final String[] wpServer = new String[WP_MAX_WAYPOINTS];
+    private final String[] wpWorld = new String[WP_MAX_WAYPOINTS];
+    private final int[] wpSortIndex = new int[WP_MAX_WAYPOINTS];
+    private final long[] wpAddedAt = new long[WP_MAX_WAYPOINTS];
+    private int wpCount;
+    private int wpIdClock;
+    private int wpGroupIdClock;
+    private final int[] wpOrder = new int[WP_MAX_WAYPOINTS];
+    private int wpOrderCount;
+    private int wpSortMode = WP_SORT_CUSTOM;
+    private String wpSelectedGroupId = "";
+    private String wpSelectedId = "";
+    private int wpSelected = -1;
+    private int wpPane = WP_PANE_WAYPOINT;
+    private int wpField = -1;
+    private String wpEditBuffer = "";
+    private int wpGroupEditMode;
+    private int wpGroupEditIndex = -1;
+    private String wpGroupDraftName = "";
+    private String wpGroupDraftServer = "";
+    private boolean wpGroupDraftVisible = true;
+    private boolean wpGroupDraftDefault;
+    private String wpTransferText = "";
+    private final java.lang.reflect.Method[] wpGetters =
+            new java.lang.reflect.Method[WP_GETTERS];
+    private boolean wpGettersProbed;
+    private int wpGettersRevision = -1;
+    private int wpGettersTick = -WP_PROBE_TICKS;
+    private boolean wpModelInit;
+    private boolean wpRingReplayed;
+    private int wpSuppressPushUntil;
+    private String wpJson = "";
+    private int wpJsonPos;
+    private int wpJsonDepth;
+    private int wpJsonAdded;
+    private int wpNewX;
+    private int wpNewY;
+    private int wpNewW;
+    private int wpNewH;
+    private int wpSortX;
+    private int wpSortY;
+    private int wpSortW;
+    private int wpSortH;
+    private int wpTransferBtnX;
+    private int wpTransferBtnY;
+    private int wpTransferBtnW;
+    private int wpTransferBtnH;
+    private int wpRailX;
+    private int wpRailY;
+    private int wpRailW;
+    private int wpRailH;
+    private int wpGroupListTop;
+    private int wpGroupListBottom;
+    private int wpGroupNewX;
+    private int wpGroupNewY;
+    private int wpGroupNewW;
+    private int wpGroupNewH;
+    private int wpGroupRenX;
+    private int wpGroupRenY;
+    private int wpGroupRenW;
+    private int wpGroupRenH;
+    private int wpGroupDelX;
+    private int wpGroupDelY;
+    private int wpGroupDelW;
+    private int wpGroupDelH;
+    private int wpListX;
+    private int wpListY;
+    private int wpListW;
+    private int wpListH;
+    private int wpListScroll;
+    private int wpListVisibleRows;
+    private int wpGroupScroll;
+    private int wpGroupVisibleRows;
+    private int wpPaneX;
+    private int wpPaneY;
+    private int wpPaneW;
+    private int wpPaneH;
+    private final int[] wpFieldX = new int[WP_FIELD_COLOR + 1];
+    private final int[] wpFieldY = new int[WP_FIELD_COLOR + 1];
+    private final int[] wpFieldW = new int[WP_FIELD_COLOR + 1];
+    private final int[] wpFieldH = new int[WP_FIELD_COLOR + 1];
+    private int wpSaveX;
+    private int wpSaveY;
+    private int wpSaveW;
+    private int wpSaveH;
+    private int wpDeleteX;
+    private int wpDeleteY;
+    private int wpDeleteW;
+    private int wpDeleteH;
+    private int wpVisX;
+    private int wpVisY;
+    private int wpVisW;
+    private int wpVisH;
+    private int wpAssignX;
+    private int wpAssignY;
+    private int wpAssignW;
+    private int wpAssignH;
+    private int wpGroupNameX;
+    private int wpGroupNameY;
+    private int wpGroupNameW;
+    private int wpGroupNameH;
+    private int wpGroupServerX;
+    private int wpGroupServerY;
+    private int wpGroupServerW;
+    private int wpGroupServerH;
+    private int wpGroupVisBtnX;
+    private int wpGroupVisBtnY;
+    private int wpGroupVisBtnW;
+    private int wpGroupVisBtnH;
+    private int wpGroupDefBtnX;
+    private int wpGroupDefBtnY;
+    private int wpGroupDefBtnW;
+    private int wpGroupDefBtnH;
+    private int wpGroupSaveX;
+    private int wpGroupSaveY;
+    private int wpGroupSaveW;
+    private int wpGroupSaveH;
+    private int wpGroupCancelX;
+    private int wpGroupCancelY;
+    private int wpGroupCancelW;
+    private int wpGroupCancelH;
+    private int wpDelWithX;
+    private int wpDelWithY;
+    private int wpDelWithW;
+    private int wpDelWithH;
+    private int wpDelKeepX;
+    private int wpDelKeepY;
+    private int wpDelKeepW;
+    private int wpDelKeepH;
+    private int wpDelCancelX;
+    private int wpDelCancelY;
+    private int wpDelCancelW;
+    private int wpDelCancelH;
+    private int wpTransferFieldX;
+    private int wpTransferFieldY;
+    private int wpTransferFieldW;
+    private int wpTransferFieldH;
+    private int wpTrImportX;
+    private int wpTrImportY;
+    private int wpTrImportW;
+    private int wpTrImportH;
+    private int wpTrExportX;
+    private int wpTrExportY;
+    private int wpTrExportW;
+    private int wpTrExportH;
+    private int wpTrBackX;
+    private int wpTrBackY;
+    private int wpTrBackW;
+    private int wpTrBackH;
 
     // ---- view state ----------------------------------------------------------------------
     private final int[] visible = new int[OjbsHelper.MAX_MODS];
@@ -1763,7 +1981,7 @@ public class OjbsScreen extends axu {
                     drawSettingsTab();
                     break;
                 case TAB_WAYPOINTS:
-                    drawAuxTab(TAB_WAYPOINTS);
+                    drawWaypointsTab();
                     break;
                 case TAB_STAFF:
                     drawStaffTab();
@@ -1912,6 +2130,25 @@ public class OjbsScreen extends axu {
                 }
                 break;
             case TAB_WAYPOINTS:
+                if (focusArea == AREA_LIST) {
+                    int rowPos = -1;
+                    for (int i = 0; i < wpOrderCount; i++) {
+                        if (wpOrder[i] == wpSelected) {
+                            rowPos = i;
+                            break;
+                        }
+                    }
+                    int view = Math.max(1, wpListVisibleRows);
+                    if (rowPos >= wpListScroll && rowPos < wpListScroll + view) {
+                        int ry = wpListY + (rowPos - wpListScroll) * WP_WAYPOINT_ROW_H;
+                        ring(wpListX, ry, Math.max(1, wpListW - 4), WP_WAYPOINT_ROW_H - 2);
+                    }
+                } else if (focusArea == AREA_DETAIL && wpPane == WP_PANE_WAYPOINT
+                        && wpField >= WP_FIELD_NAME && wpField <= WP_FIELD_COLOR) {
+                    ring(wpFieldX[wpField], wpFieldY[wpField],
+                            wpFieldW[wpField], wpFieldH[wpField]);
+                }
+                break;
             case TAB_STAFF:
                 if (focusArea == AREA_LIST) {
                     int ry = profileListY + 1 + profileIndex * PROFILE_PITCH;
@@ -7937,7 +8174,2517 @@ public class OjbsScreen extends axu {
         toast("Badge cleared");
     }
 
+    // ======================================================================================
+    // Waypoints tab (research/68)
+    // ======================================================================================
+    //
+    // Group rail (name/server/visibility/default), waypoint list (colour swatch, coords,
+    // dimension, server-handled and forced badges), and one bottom pane that doubles as
+    // waypoint detail/editor, group editor, delete confirm and .lcwaypoint transfer field.
+    // Every mutation goes through the edit ring under id "waypoint" (grammar on the field
+    // block above); the optional getWaypointTable() getter is probed by reflection.
 
+    private static boolean wpBool(String value) {
+        return "true".equalsIgnoreCase(value) || "1".equals(value)
+                || "on".equalsIgnoreCase(value) || "yes".equalsIgnoreCase(value);
+    }
+
+    /** Trims, folds CR/LF/pipe to spaces and caps; never null. */
+    private static String wpClean(String value, int max) {
+        if (value == null) {
+            return "";
+        }
+        String s = value.replace('\r', ' ').replace('\n', ' ').replace('|', ' ').trim();
+        if (max > 0 && s.length() > max) {
+            s = s.substring(0, max).trim();
+        }
+        return s;
+    }
+
+    private static String wpNum(double value) {
+        if (Double.isNaN(value) || Double.isInfinite(value)) {
+            return "0";
+        }
+        if (value == Math.rint(value) && Math.abs(value) < 1.0e15) {
+            return Long.toString((long) value);
+        }
+        double rounded = Math.round(value * 1000.0) / 1000.0;
+        if (rounded == Math.rint(rounded) && Math.abs(rounded) < 1.0e15) {
+            return Long.toString((long) rounded);
+        }
+        return Double.toString(rounded);
+    }
+
+    private static double wpClampD(double value, double min, double max) {
+        if (Double.isNaN(value) || Double.isInfinite(value)) {
+            return 0;
+        }
+        if (value < min) {
+            return min;
+        }
+        return value > max ? max : value;
+    }
+
+    private static String wpDimLabel(int dim) {
+        if (dim == -999) {
+            return "All";
+        }
+        if (dim == 0) {
+            return "Overworld";
+        }
+        if (dim == -1) {
+            return "Nether";
+        }
+        if (dim == 1) {
+            return "End";
+        }
+        return "Dim " + dim;
+    }
+
+    private int wpWaypointIndex(String id) {
+        if (id == null || id.length() == 0) {
+            return -1;
+        }
+        for (int i = 0; i < wpCount; i++) {
+            if (id.equals(wpId[i])) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private int wpGroupIndex(String id) {
+        if (id == null || id.length() == 0) {
+            return -1;
+        }
+        for (int i = 0; i < wpGroupCount; i++) {
+            if (id.equals(wpGroupId[i])) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private String wpGroupNameFor(String id) {
+        int g = wpGroupIndex(id);
+        if (g < 0) {
+            return "None";
+        }
+        return wpGroupName[g] == null || wpGroupName[g].length() == 0 ? "Group" : wpGroupName[g];
+    }
+
+    private int wpEnsureWaypoint(String id) {
+        int idx = wpWaypointIndex(id);
+        if (idx >= 0) {
+            return idx;
+        }
+        if (wpCount >= WP_MAX_WAYPOINTS) {
+            return -1;
+        }
+        idx = wpCount++;
+        wpId[idx] = id;
+        wpName[idx] = "Waypoint";
+        wpX[idx] = 0;
+        wpY[idx] = 0;
+        wpZ[idx] = 0;
+        wpDim[idx] = -999;
+        wpColor[idx] = ACCENT;
+        wpServerHandled[idx] = false;
+        wpForced[idx] = false;
+        wpVisible[idx] = true;
+        wpGroup[idx] = "";
+        wpServer[idx] = "mp:local";
+        wpWorld[idx] = "world";
+        wpSortIndex[idx] = idx;
+        wpAddedAt[idx] = System.currentTimeMillis();
+        return idx;
+    }
+
+    private int wpEnsureGroup(String id) {
+        int idx = wpGroupIndex(id);
+        if (idx >= 0) {
+            return idx;
+        }
+        if (wpGroupCount >= WP_MAX_GROUPS) {
+            return -1;
+        }
+        idx = wpGroupCount++;
+        wpGroupId[idx] = id;
+        wpGroupName[idx] = "Group";
+        wpGroupServer[idx] = "mp:local";
+        wpGroupVisible[idx] = true;
+        wpGroupDefault[idx] = false;
+        return idx;
+    }
+
+    private void wpRemoveWaypointAt(int idx) {
+        if (idx < 0 || idx >= wpCount) {
+            return;
+        }
+        if (wpId[idx] != null && wpId[idx].equals(wpSelectedId)) {
+            wpSelectedId = "";
+            wpSelected = -1;
+        }
+        for (int i = idx; i < wpCount - 1; i++) {
+            wpId[i] = wpId[i + 1];
+            wpName[i] = wpName[i + 1];
+            wpX[i] = wpX[i + 1];
+            wpY[i] = wpY[i + 1];
+            wpZ[i] = wpZ[i + 1];
+            wpDim[i] = wpDim[i + 1];
+            wpColor[i] = wpColor[i + 1];
+            wpServerHandled[i] = wpServerHandled[i + 1];
+            wpForced[i] = wpForced[i + 1];
+            wpVisible[i] = wpVisible[i + 1];
+            wpGroup[i] = wpGroup[i + 1];
+            wpServer[i] = wpServer[i + 1];
+            wpWorld[i] = wpWorld[i + 1];
+            wpSortIndex[i] = wpSortIndex[i + 1];
+            wpAddedAt[i] = wpAddedAt[i + 1];
+        }
+        int last = wpCount - 1;
+        wpId[last] = null;
+        wpName[last] = null;
+        wpGroup[last] = null;
+        wpServer[last] = null;
+        wpWorld[last] = null;
+        wpCount--;
+    }
+
+    private void wpRemoveGroupAt(int idx) {
+        if (idx < 0 || idx >= wpGroupCount) {
+            return;
+        }
+        for (int i = idx; i < wpGroupCount - 1; i++) {
+            wpGroupId[i] = wpGroupId[i + 1];
+            wpGroupName[i] = wpGroupName[i + 1];
+            wpGroupServer[i] = wpGroupServer[i + 1];
+            wpGroupVisible[i] = wpGroupVisible[i + 1];
+            wpGroupDefault[i] = wpGroupDefault[i + 1];
+        }
+        int last = wpGroupCount - 1;
+        wpGroupId[last] = null;
+        wpGroupName[last] = null;
+        wpGroupServer[last] = null;
+        wpGroupVisible[last] = false;
+        wpGroupDefault[last] = false;
+        wpGroupCount--;
+        if (idx < wpGroupEditIndex) {
+            wpGroupEditIndex--;
+        }
+    }
+
+    private void wpDeleteGroupById(String id, boolean withMembers) {
+        int g = wpGroupIndex(id);
+        if (g < 0) {
+            return;
+        }
+        if (withMembers) {
+            for (int i = wpCount - 1; i >= 0; i--) {
+                if (id.equals(wpGroup[i])) {
+                    wpRemoveWaypointAt(i);
+                }
+            }
+        } else {
+            for (int i = 0; i < wpCount; i++) {
+                if (id.equals(wpGroup[i])) {
+                    wpGroup[i] = "";
+                }
+            }
+        }
+        wpRemoveGroupAt(g);
+        if (id.equals(wpSelectedGroupId)) {
+            wpSelectedGroupId = "";
+        }
+    }
+
+    private static boolean wpSame(String a, String b) {
+        return (a == null ? "" : a).equals(b == null ? "" : b);
+    }
+
+    /** Duplicate names inside one server/world get " (n)" up to 100 tries (research/68 6.4). */
+    private String wpUniqueName(String base, String server, String world, int ignore) {
+        String root = wpClean(base, WP_GROUP_MAX_FIELD);
+        if (root.length() == 0) {
+            root = "Waypoint";
+        }
+        String candidate = root;
+        for (int n = 1; n <= 100; n++) {
+            boolean clash = false;
+            for (int i = 0; i < wpCount; i++) {
+                if (i == ignore) {
+                    continue;
+                }
+                if (candidate.equalsIgnoreCase(wpName[i] == null ? "" : wpName[i])
+                        && wpSame(wpServer[i], server) && wpSame(wpWorld[i], world)) {
+                    clash = true;
+                    break;
+                }
+            }
+            if (!clash) {
+                return candidate;
+            }
+            candidate = root + " (" + n + ")";
+            if (candidate.length() > WP_GROUP_MAX_FIELD) {
+                candidate = candidate.substring(0, WP_GROUP_MAX_FIELD);
+            }
+        }
+        return candidate;
+    }
+
+    private void wpMarkLocal() {
+        wpSuppressPushUntil = tick + 100;
+    }
+
+    private String wpExportServer(int idx) {
+        String s = wpClean(wpServer[idx], 32);
+        return s.length() == 0 ? "mp:local" : s;
+    }
+
+    private String wpExportWorld(int idx) {
+        String w = wpClean(wpWorld[idx], 24);
+        return w.length() == 0 ? "world" : w;
+    }
+
+    // ---- optional helper getter -----------------------------------------------------------
+
+    private void probeWaypointGetters() {
+        int revision = OjbsHelper.getModTableRevision();
+        boolean stale = tick - wpGettersTick >= WP_PROBE_TICKS;
+        if (wpGettersProbed && revision == wpGettersRevision && !stale) {
+            return;
+        }
+        wpGettersProbed = true;
+        wpGettersRevision = revision;
+        wpGettersTick = tick;
+        for (int i = 0; i < WP_GETTERS; i++) {
+            try {
+                wpGetters[i] = OjbsHelper.class.getMethod(WP_GETTER_NAMES[i]);
+            } catch (Throwable ignored) {
+                wpGetters[i] = null;
+            }
+        }
+    }
+
+    private String[] waypointHelperRows() {
+        probeWaypointGetters();
+        java.lang.reflect.Method method = wpGetters[0];
+        if (method == null) {
+            return null;
+        }
+        try {
+            Object out = method.invoke(null);
+            return out instanceof String[] ? (String[]) out : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    // ---- model refresh: pushed table, or ring replay on open ------------------------------
+
+    private void refreshWaypointModel() {
+        wpModelInit = true;
+        probeWaypointGetters();
+        String[] rows = waypointHelperRows();
+        if (rows != null && tick >= wpSuppressPushUntil) {
+            wpParsePushedTable(rows);
+            wpRingReplayed = true;
+        } else if (rows == null && !wpRingReplayed) {
+            wpRingReplayed = true;
+            wpReplayRing();
+        }
+        wpClampState();
+    }
+
+    private void wpParsePushedTable(String[] rows) {
+        wpGroupCount = 0;
+        wpCount = 0;
+        for (int r = 0; r < rows.length && r < 256; r++) {
+            String row = rows[r];
+            if (row == null) {
+                continue;
+            }
+            String[] f = row.split("\\|", -1);
+            String tag = field(f, 0, "");
+            if ("group".equals(tag)) {
+                String id = field(f, 1, "");
+                if (id.length() == 0 || wpGroupCount >= WP_MAX_GROUPS) {
+                    continue;
+                }
+                int g = wpGroupCount++;
+                wpGroupId[g] = wpClean(id, 32);
+                wpGroupName[g] = wpClean(field(f, 2, "Group"), 32);
+                wpGroupServer[g] = wpClean(field(f, 3, "mp:local"), 24);
+                wpGroupVisible[g] = wpBool(field(f, 4, "true"));
+                wpGroupDefault[g] = wpBool(field(f, 5, "false"));
+            } else if ("waypoint".equals(tag)) {
+                String id = field(f, 1, "");
+                if (id.length() == 0 || wpCount >= WP_MAX_WAYPOINTS) {
+                    continue;
+                }
+                int i = wpCount++;
+                wpId[i] = wpClean(id, 32);
+                wpName[i] = wpClean(field(f, 2, "Waypoint"), 32);
+                wpX[i] = wpClampD(parseDouble(field(f, 3, "0"), 0), -WP_COORD_LIMIT, WP_COORD_LIMIT);
+                wpY[i] = wpClampD(parseDouble(field(f, 4, "0"), 0), -WP_COORD_LIMIT, WP_COORD_LIMIT);
+                wpZ[i] = wpClampD(parseDouble(field(f, 5, "0"), 0), -WP_COORD_LIMIT, WP_COORD_LIMIT);
+                wpDim[i] = parseInt(field(f, 6, "-999"), -999);
+                wpColor[i] = parseColor(field(f, 7, ""), ACCENT);
+                wpServerHandled[i] = wpBool(field(f, 8, "true"));
+                wpForced[i] = wpBool(field(f, 9, "false"));
+                wpVisible[i] = wpBool(field(f, 10, "true"));
+                wpGroup[i] = wpClean(field(f, 11, ""), 32);
+                wpServer[i] = wpClean(field(f, 12, "mp:local"), 32);
+                wpWorld[i] = wpClean(field(f, 13, "world"), 24);
+                wpSortIndex[i] = parseInt(field(f, 14, String.valueOf(i)), i);
+                wpAddedAt[i] = System.currentTimeMillis() - i;
+            }
+        }
+    }
+
+    private void wpReplayRing() {
+        String[] edits = OjbsHelper.getModEdits();
+        for (int e = 0; e < edits.length; e++) {
+            String row = edits[e];
+            if (row == null || !row.startsWith("waypoint|")) {
+                continue;
+            }
+            String[] f = row.split("\\|", -1);
+            if (f.length < 3) {
+                continue;
+            }
+            String key = f[1];
+            String value = f[2];
+            if (key.startsWith("wpn-")) {
+                int i = wpEnsureWaypoint(key.substring(4));
+                if (i >= 0) {
+                    wpName[i] = wpClean(value, WP_GROUP_MAX_FIELD);
+                }
+            } else if (key.startsWith("wpb-")) {
+                int i = wpEnsureWaypoint(key.substring(4));
+                if (i < 0) {
+                    continue;
+                }
+                String[] p = value.split(";", -1);
+                wpX[i] = wpClampD(parseDouble(field(p, 0, "0"), 0), -WP_COORD_LIMIT, WP_COORD_LIMIT);
+                wpY[i] = wpClampD(parseDouble(field(p, 1, "0"), 0), -WP_COORD_LIMIT, WP_COORD_LIMIT);
+                wpZ[i] = wpClampD(parseDouble(field(p, 2, "0"), 0), -WP_COORD_LIMIT, WP_COORD_LIMIT);
+                wpDim[i] = parseInt(field(p, 3, "-999"), -999);
+                wpColor[i] = parseColor(field(p, 4, ""), ACCENT);
+            } else if (key.startsWith("wpm-")) {
+                int i = wpEnsureWaypoint(key.substring(4));
+                if (i < 0) {
+                    continue;
+                }
+                String[] p = value.split(";", -1);
+                wpGroup[i] = wpClean(field(p, 0, ""), 32);
+                wpServerHandled[i] = wpBool(field(p, 1, "false"));
+                wpForced[i] = wpBool(field(p, 2, "false"));
+                wpVisible[i] = wpBool(field(p, 3, "true"));
+            } else if (key.startsWith("wpw-")) {
+                int i = wpEnsureWaypoint(key.substring(4));
+                if (i < 0) {
+                    continue;
+                }
+                String[] p = value.split(";", -1);
+                wpServer[i] = wpClean(field(p, 0, "mp:local"), 32);
+                wpWorld[i] = wpClean(field(p, 1, "world"), 24);
+            } else if (key.startsWith("wpd-")) {
+                int i = wpWaypointIndex(key.substring(4));
+                if (i >= 0) {
+                    wpRemoveWaypointAt(i);
+                }
+            } else if (key.startsWith("gnew-") || key.startsWith("grp-")) {
+                int g = wpEnsureGroup(key.substring(key.indexOf('-') + 1));
+                if (g >= 0) {
+                    wpGroupName[g] = wpClean(value, WP_GROUP_MAX_FIELD);
+                }
+            } else if (key.startsWith("gmeta-")) {
+                int g = wpEnsureGroup(key.substring(6));
+                if (g < 0) {
+                    continue;
+                }
+                String[] p = value.split(";", -1);
+                wpGroupServer[g] = wpClean(field(p, 0, "mp:local"), 24);
+                wpGroupVisible[g] = wpBool(field(p, 1, "true"));
+                wpGroupDefault[g] = wpBool(field(p, 2, "false"));
+            } else if (key.startsWith("gdel-")) {
+                wpDeleteGroupById(key.substring(5), wpBool(value));
+            } else if ("sort".equals(key)) {
+                for (int m = 0; m < WP_SORT_KEYS.length; m++) {
+                    if (WP_SORT_KEYS[m].equalsIgnoreCase(value)) {
+                        wpSortMode = m;
+                    }
+                }
+            }
+        }
+    }
+
+    private boolean wpInOrder(int idx) {
+        for (int i = 0; i < wpOrderCount; i++) {
+            if (wpOrder[i] == idx) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void wpClampState() {
+        if (wpGroupIndex(wpSelectedGroupId) < 0) {
+            wpSelectedGroupId = "";
+        }
+        wpSelected = wpWaypointIndex(wpSelectedId);
+        wpRebuildOrder();
+        int maxG = Math.max(0, wpGroupCount + 1 - Math.max(1, wpGroupVisibleRows));
+        wpGroupScroll = clampInt(wpGroupScroll, 0, maxG);
+        int maxW = Math.max(0, wpOrderCount - Math.max(1, wpListVisibleRows));
+        wpListScroll = clampInt(wpListScroll, 0, maxW);
+        if (wpSelected < 0 || !wpInOrder(wpSelected)) {
+            wpSelected = wpOrderCount > 0 ? wpOrder[0] : -1;
+            wpSelectedId = wpSelected >= 0 && wpId[wpSelected] != null ? wpId[wpSelected] : "";
+        }
+        if (wpGroupEditIndex >= wpGroupCount) {
+            wpGroupEditIndex = -1;
+        }
+    }
+
+    private void wpRebuildOrder() {
+        wpOrderCount = 0;
+        for (int i = 0; i < wpCount; i++) {
+            if (wpSelectedGroupId.length() > 0 && !wpSelectedGroupId.equals(wpGroup[i])) {
+                continue;
+            }
+            wpOrder[wpOrderCount++] = i;
+        }
+        for (int a = 1; a < wpOrderCount; a++) {
+            int key = wpOrder[a];
+            int b = a - 1;
+            while (b >= 0 && wpCompareOrder(wpOrder[b], key) > 0) {
+                wpOrder[b + 1] = wpOrder[b];
+                b--;
+            }
+            wpOrder[b + 1] = key;
+        }
+    }
+
+    private int wpCompareOrder(int a, int b) {
+        if (wpSortMode == WP_SORT_NAME) {
+            String na = wpName[a] == null ? "" : wpName[a];
+            String nb = wpName[b] == null ? "" : wpName[b];
+            int c = na.compareToIgnoreCase(nb);
+            if (c != 0) {
+                return c;
+            }
+        } else if (wpSortMode == WP_SORT_RECENT) {
+            if (wpAddedAt[a] != wpAddedAt[b]) {
+                return wpAddedAt[a] > wpAddedAt[b] ? -1 : 1;
+            }
+        }
+        if (wpSortIndex[a] != wpSortIndex[b]) {
+            return wpSortIndex[a] < wpSortIndex[b] ? -1 : 1;
+        }
+        return a < b ? -1 : (a > b ? 1 : 0);
+    }
+
+    // ---- edit-ring writes ----------------------------------------------------------------
+
+    private void wpPushWaypoint(int idx) {
+        if (idx < 0 || idx >= wpCount || wpId[idx] == null) {
+            return;
+        }
+        String id = wpId[idx];
+        OjbsHelper.addModEdit("waypoint", "wpn-" + id,
+                wpClean(wpName[idx], WP_GROUP_MAX_FIELD));
+        String body = wpNum(wpX[idx]) + ";" + wpNum(wpY[idx]) + ";" + wpNum(wpZ[idx])
+                + ";" + wpDim[idx] + ";" + formatColorHex(wpColor[idx]);
+        OjbsHelper.addModEdit("waypoint", "wpb-" + id, body);
+        String meta = wpClean(wpGroup[idx], 32) + ";" + wpServerHandled[idx]
+                + ";" + wpForced[idx] + ";" + wpVisible[idx];
+        OjbsHelper.addModEdit("waypoint", "wpm-" + id, meta);
+        String env = wpExportServer(idx) + ";" + wpExportWorld(idx);
+        OjbsHelper.addModEdit("waypoint", "wpw-" + id, env);
+        wpMarkLocal();
+    }
+
+    private void wpPushGroup(int idx, boolean created) {
+        if (idx < 0 || idx >= wpGroupCount || wpGroupId[idx] == null) {
+            return;
+        }
+        String id = wpGroupId[idx];
+        OjbsHelper.addModEdit("waypoint", (created ? "gnew-" : "grp-") + id,
+                wpClean(wpGroupName[idx], WP_GROUP_MAX_FIELD));
+        String meta = wpClean(wpGroupServer[idx], 24) + ";" + wpGroupVisible[idx]
+                + ";" + wpGroupDefault[idx];
+        OjbsHelper.addModEdit("waypoint", "gmeta-" + id, meta);
+        wpMarkLocal();
+    }
+
+    // ---- waypoint / group operations ------------------------------------------------------
+
+    private String wpNewGroupId() {
+        return "g" + Long.toString(System.currentTimeMillis(), 36) + "x" + (++wpGroupIdClock);
+    }
+
+    private void wpCreateWaypoint() {
+        if (wpCount >= WP_MAX_WAYPOINTS) {
+            toast("Waypoint limit reached");
+            return;
+        }
+        String id = "w" + Long.toString(System.currentTimeMillis(), 36) + "x" + (++wpIdClock);
+        int idx = wpEnsureWaypoint(id);
+        if (idx < 0) {
+            return;
+        }
+        String group = wpGroupIndex(wpSelectedGroupId) >= 0 ? wpSelectedGroupId : "";
+        String server = "mp:local";
+        String world = "world";
+        wpName[idx] = wpUniqueName("Waypoint", server, world, idx);
+        wpX[idx] = 0;
+        wpY[idx] = 64;
+        wpZ[idx] = 0;
+        wpDim[idx] = -999;
+        wpColor[idx] = ACCENT;
+        wpServerHandled[idx] = false;
+        wpForced[idx] = false;
+        wpVisible[idx] = true;
+        wpGroup[idx] = group;
+        wpServer[idx] = server;
+        wpWorld[idx] = world;
+        wpSortIndex[idx] = wpCount;
+        wpAddedAt[idx] = System.currentTimeMillis();
+        wpPushWaypoint(idx);
+        wpSelectedId = id;
+        wpSelected = idx;
+        wpPane = WP_PANE_WAYPOINT;
+        wpField = -1;
+        wpRebuildOrder();
+        wpStartEditField(WP_FIELD_NAME);
+        focusArea = AREA_DETAIL;
+        toast("Waypoint added");
+    }
+
+    private void wpDeleteSelected() {
+        int idx = wpWaypointIndex(wpSelectedId);
+        if (idx < 0) {
+            toast("No waypoint selected");
+            return;
+        }
+        if (wpForced[idx]) {
+            toast("Server waypoint - removal blocked");
+            return;
+        }
+        String id = wpId[idx];
+        String name = wpName[idx];
+        wpRemoveWaypointAt(idx);
+        OjbsHelper.addModEdit("waypoint", "wpd-" + id, "true");
+        wpMarkLocal();
+        wpSelectedId = "";
+        wpSelected = -1;
+        wpPane = WP_PANE_WAYPOINT;
+        wpField = -1;
+        wpRebuildOrder();
+        if (wpOrderCount > 0) {
+            wpSelected = wpOrder[0];
+            wpSelectedId = wpId[wpSelected] == null ? "" : wpId[wpSelected];
+        }
+        toast("Removed " + (name == null || name.length() == 0 ? "waypoint" : name));
+    }
+
+    private void wpToggleVisible(int idx) {
+        if (idx < 0 || idx >= wpCount) {
+            return;
+        }
+        wpVisible[idx] = !wpVisible[idx];
+        wpPushWaypoint(idx);
+        toast(wpVisible[idx] ? "Waypoint shown" : "Waypoint hidden");
+    }
+
+    private void wpCycleWaypointGroup() {
+        int idx = wpWaypointIndex(wpSelectedId);
+        if (idx < 0) {
+            return;
+        }
+        int cur = wpGroupIndex(wpGroup[idx]);
+        int next = cur + 1;
+        if (next >= wpGroupCount) {
+            next = -1;
+        }
+        wpGroup[idx] = next < 0 ? "" : wpGroupId[next];
+        wpPushWaypoint(idx);
+        wpRebuildOrder();
+        toast("Group: " + (next < 0 ? "None" : wpGroupNameFor(wpGroupId[next])));
+    }
+
+    private void wpCycleSort() {
+        wpSortMode = (wpSortMode + 1) % WP_SORT_LABELS.length;
+        OjbsHelper.addModEdit("waypoint", "sort", WP_SORT_KEYS[wpSortMode]);
+        wpMarkLocal();
+        wpRebuildOrder();
+        wpListScroll = 0;
+        toast("Sort: " + WP_SORT_LABELS[wpSortMode]);
+    }
+
+    private void wpBeginGroupNew() {
+        if (wpGroupCount >= WP_MAX_GROUPS) {
+            toast("Group limit reached");
+            return;
+        }
+        wpPane = WP_PANE_GROUP_EDIT;
+        wpGroupEditMode = 0;
+        wpGroupEditIndex = -1;
+        wpGroupDraftName = "Group " + (wpGroupCount + 1);
+        wpGroupDraftServer = "mp:local";
+        wpGroupDraftVisible = true;
+        wpGroupDraftDefault = false;
+        wpField = -1;
+        wpStartEditField(WP_FIELD_GROUP_NAME);
+        focusArea = AREA_DETAIL;
+    }
+
+    private void wpBeginGroupRename() {
+        int g = wpGroupIndex(wpSelectedGroupId);
+        if (g < 0) {
+            toast("Select a group first");
+            return;
+        }
+        wpPane = WP_PANE_GROUP_EDIT;
+        wpGroupEditMode = 1;
+        wpGroupEditIndex = g;
+        wpGroupDraftName = wpGroupName[g] == null ? "" : wpGroupName[g];
+        wpGroupDraftServer = wpGroupServer[g] == null ? "" : wpGroupServer[g];
+        wpGroupDraftVisible = wpGroupVisible[g];
+        wpGroupDraftDefault = wpGroupDefault[g];
+        wpField = -1;
+        wpStartEditField(WP_FIELD_GROUP_NAME);
+        focusArea = AREA_DETAIL;
+    }
+
+    private void wpCommitGroupEdit() {
+        if (wpField == WP_FIELD_GROUP_NAME || wpField == WP_FIELD_GROUP_SERVER) {
+            wpCommitField(false);
+        }
+        String name = wpClean(wpGroupDraftName, WP_GROUP_MAX_FIELD);
+        if (name.length() == 0) {
+            toast("Group needs a name");
+            return;
+        }
+        String server = wpClean(wpGroupDraftServer, 24);
+        if (server.length() == 0) {
+            server = "mp:local";
+        }
+        int idx;
+        boolean created = false;
+        if (wpGroupEditMode == 0) {
+            if (wpGroupCount >= WP_MAX_GROUPS) {
+                toast("Group limit reached");
+                return;
+            }
+            idx = wpEnsureGroup(wpNewGroupId());
+            if (idx < 0) {
+                return;
+            }
+            created = true;
+        } else {
+            idx = wpGroupEditIndex;
+            if (idx < 0 || idx >= wpGroupCount) {
+                wpPane = WP_PANE_WAYPOINT;
+                return;
+            }
+        }
+        wpGroupName[idx] = name;
+        wpGroupServer[idx] = server;
+        wpGroupVisible[idx] = wpGroupDraftVisible;
+        wpGroupDefault[idx] = wpGroupDraftDefault;
+        if (wpGroupDraftDefault) {
+            for (int g = 0; g < wpGroupCount; g++) {
+                if (g != idx && wpGroupDefault[g]) {
+                    wpGroupDefault[g] = false;
+                    wpPushGroup(g, false);
+                }
+            }
+        }
+        wpPushGroup(idx, created);
+        if (created) {
+            wpSelectedGroupId = wpGroupId[idx];
+        }
+        wpPane = WP_PANE_WAYPOINT;
+        wpGroupEditIndex = -1;
+        wpField = -1;
+        wpRebuildOrder();
+        toast(created ? "Group created" : "Group updated");
+    }
+
+    private void wpBeginGroupDelete() {
+        int g = wpGroupIndex(wpSelectedGroupId);
+        if (g < 0) {
+            toast("Select a group first");
+            return;
+        }
+        wpPane = WP_PANE_GROUP_DELETE;
+        wpGroupEditIndex = g;
+        wpField = -1;
+        focusArea = AREA_DETAIL;
+    }
+
+    private void wpCommitGroupDelete(boolean withMembers) {
+        int g = wpGroupEditIndex;
+        if (g < 0 || g >= wpGroupCount) {
+            wpPane = WP_PANE_WAYPOINT;
+            return;
+        }
+        String id = wpGroupId[g];
+        String name = wpGroupName[g];
+        int members = 0;
+        for (int i = 0; i < wpCount; i++) {
+            if (id != null && id.equals(wpGroup[i])) {
+                members++;
+            }
+        }
+        OjbsHelper.addModEdit("waypoint", "gdel-" + id, String.valueOf(withMembers));
+        wpDeleteGroupById(id, withMembers);
+        wpMarkLocal();
+        wpPane = WP_PANE_WAYPOINT;
+        wpGroupEditIndex = -1;
+        wpSelectedGroupId = "";
+        wpField = -1;
+        wpRebuildOrder();
+        toast("Group " + (name == null ? "" : name) + " deleted ("
+                + (withMembers ? members + " members" : "members kept") + ")");
+    }
+
+    // ---- field editing -------------------------------------------------------------------
+
+    private void wpStartEditField(int field) {
+        if (field < 0 || field > WP_FIELD_TRANSFER) {
+            return;
+        }
+        if (field <= WP_FIELD_COLOR) {
+            int idx = wpWaypointIndex(wpSelectedId);
+            if (idx < 0) {
+                return;
+            }
+            wpPane = WP_PANE_WAYPOINT;
+            switch (field) {
+                case WP_FIELD_NAME:
+                    wpEditBuffer = wpName[idx] == null ? "" : wpName[idx];
+                    break;
+                case WP_FIELD_X:
+                    wpEditBuffer = wpNum(wpX[idx]);
+                    break;
+                case WP_FIELD_Y:
+                    wpEditBuffer = wpNum(wpY[idx]);
+                    break;
+                case WP_FIELD_Z:
+                    wpEditBuffer = wpNum(wpZ[idx]);
+                    break;
+                case WP_FIELD_DIM:
+                    wpEditBuffer = String.valueOf(wpDim[idx]);
+                    break;
+                case WP_FIELD_COLOR:
+                    wpEditBuffer = formatColorHex(wpColor[idx]);
+                    break;
+                default:
+                    wpEditBuffer = "";
+                    break;
+            }
+        } else if (field == WP_FIELD_GROUP_NAME) {
+            wpEditBuffer = wpGroupDraftName == null ? "" : wpGroupDraftName;
+        } else if (field == WP_FIELD_GROUP_SERVER) {
+            wpEditBuffer = wpGroupDraftServer == null ? "" : wpGroupDraftServer;
+        } else if (field == WP_FIELD_TRANSFER) {
+            wpEditBuffer = wpTransferText == null ? "" : wpTransferText;
+        }
+        wpField = field;
+        focusArea = AREA_DETAIL;
+    }
+
+    private void wpCommitField(boolean advance) {
+        int field = wpField;
+        if (field < 0) {
+            return;
+        }
+        String text = wpEditBuffer == null ? "" : wpEditBuffer.trim();
+        int next = -1;
+        if (field <= WP_FIELD_COLOR) {
+            int idx = wpWaypointIndex(wpSelectedId);
+            if (idx >= 0) {
+                switch (field) {
+                    case WP_FIELD_NAME: {
+                        String name = wpClean(text, WP_GROUP_MAX_FIELD);
+                        if (name.length() > 0) {
+                            wpName[idx] = wpUniqueName(name, wpServer[idx], wpWorld[idx], idx);
+                            wpPushWaypoint(idx);
+                        }
+                        break;
+                    }
+                    case WP_FIELD_X:
+                        wpX[idx] = wpClampD(parseDouble(text, wpX[idx]),
+                                -WP_COORD_LIMIT, WP_COORD_LIMIT);
+                        wpPushWaypoint(idx);
+                        break;
+                    case WP_FIELD_Y:
+                        wpY[idx] = wpClampD(parseDouble(text, wpY[idx]),
+                                -WP_COORD_LIMIT, WP_COORD_LIMIT);
+                        wpPushWaypoint(idx);
+                        break;
+                    case WP_FIELD_Z:
+                        wpZ[idx] = wpClampD(parseDouble(text, wpZ[idx]),
+                                -WP_COORD_LIMIT, WP_COORD_LIMIT);
+                        wpPushWaypoint(idx);
+                        break;
+                    case WP_FIELD_DIM: {
+                        int dim = parseInt(text, wpDim[idx]);
+                        if (dim < WP_DIM_MIN || dim > WP_DIM_MAX) {
+                            dim = wpDim[idx];
+                        }
+                        wpDim[idx] = dim;
+                        wpPushWaypoint(idx);
+                        break;
+                    }
+                    case WP_FIELD_COLOR:
+                        wpColor[idx] = parseColor(text, wpColor[idx]);
+                        wpPushWaypoint(idx);
+                        break;
+                    default:
+                        break;
+                }
+                if (advance) {
+                    next = field + 1;
+                    if (next > WP_FIELD_COLOR) {
+                        next = -1;
+                    }
+                }
+            }
+        } else if (field == WP_FIELD_GROUP_NAME) {
+            String name = wpClean(text, WP_GROUP_MAX_FIELD);
+            if (name.length() > 0) {
+                wpGroupDraftName = name;
+            }
+            if (advance) {
+                next = WP_FIELD_GROUP_SERVER;
+            }
+        } else if (field == WP_FIELD_GROUP_SERVER) {
+            wpGroupDraftServer = wpClean(text, 24);
+            if (wpGroupDraftServer.length() == 0) {
+                wpGroupDraftServer = "mp:local";
+            }
+            if (advance) {
+                next = WP_FIELD_GROUP_NAME;
+            }
+        } else if (field == WP_FIELD_TRANSFER) {
+            wpTransferText = text.length() > WP_TRANSFER_MAX
+                    ? text.substring(0, WP_TRANSFER_MAX) : text;
+            if (advance) {
+                next = WP_FIELD_TRANSFER;
+            }
+        }
+        wpField = -1;
+        if (advance && next >= 0) {
+            wpStartEditField(next);
+        }
+    }
+
+    private boolean wpFieldContains(int field, int mx, int my) {
+        if (field >= WP_FIELD_NAME && field <= WP_FIELD_COLOR) {
+            return inRect(mx, my, wpFieldX[field], wpFieldY[field],
+                    wpFieldW[field], wpFieldH[field]);
+        }
+        if (field == WP_FIELD_GROUP_NAME) {
+            return inRect(mx, my, wpGroupNameX, wpGroupNameY, wpGroupNameW, wpGroupNameH);
+        }
+        if (field == WP_FIELD_GROUP_SERVER) {
+            return inRect(mx, my, wpGroupServerX, wpGroupServerY,
+                    wpGroupServerW, wpGroupServerH);
+        }
+        if (field == WP_FIELD_TRANSFER) {
+            return inRect(mx, my, wpTransferFieldX, wpTransferFieldY,
+                    wpTransferFieldW, wpTransferFieldH);
+        }
+        return false;
+    }
+
+    // ---- .lcwaypoint transfer ------------------------------------------------------------
+
+    private void wpOpenTransfer() {
+        wpCommitField(false);
+        wpPane = WP_PANE_TRANSFER;
+        wpField = -1;
+        focusArea = AREA_DETAIL;
+    }
+
+    private void wpTransferExport() {
+        if (wpField == WP_FIELD_TRANSFER) {
+            wpCommitField(false);
+        }
+        String json = wpBuildExport();
+        wpTransferText = json;
+        int total = (json.length() + WP_TRANSFER_CHUNK - 1) / WP_TRANSFER_CHUNK;
+        if (total > WP_TRANSFER_CHUNKS) {
+            total = WP_TRANSFER_CHUNKS;
+        }
+        // Newest-first so the ring's oldest-entry drop never eats the head of this export.
+        for (int chunk = total - 1; chunk >= 0; chunk--) {
+            int at = chunk * WP_TRANSFER_CHUNK;
+            String part = json.substring(at, Math.min(json.length(), at + WP_TRANSFER_CHUNK));
+            OjbsHelper.addModEdit("waypoint", "export-" + chunk, chunk + ":" + part);
+        }
+        OjbsHelper.addModEdit("waypoint", "export-count", String.valueOf(total));
+        wpMarkLocal();
+        toast("Exported " + wpCount + " waypoints (" + json.length() + " chars)");
+    }
+
+    private void wpTransferImport() {
+        if (wpField == WP_FIELD_TRANSFER) {
+            wpCommitField(false);
+        }
+        int added = wpImportJson(wpTransferText);
+        if (added <= 0) {
+            toast("Nothing to import");
+            return;
+        }
+        wpRebuildOrder();
+        toast("Imported " + added + " waypoints");
+    }
+
+    private static String wpJsonString(String value) {
+        StringBuilder sb = new StringBuilder();
+        sb.append('"');
+        if (value != null) {
+            for (int i = 0; i < value.length() && i < 128; i++) {
+                char c = value.charAt(i);
+                if (c == '"' || c == '\\') {
+                    sb.append('\\').append(c);
+                } else if (c == '\n') {
+                    sb.append("\\n");
+                } else if (c == '\r') {
+                    sb.append("\\r");
+                } else if (c == '\t') {
+                    sb.append("\\t");
+                } else if (c == '|') {
+                    sb.append(' ');
+                } else if (c >= 32 && c < 127) {
+                    sb.append(c);
+                }
+            }
+        }
+        sb.append('"');
+        return sb.toString();
+    }
+
+    private String wpExportObject(int i) {
+        StringBuilder b = new StringBuilder();
+        b.append("{\"id\":").append(wpJsonString(wpId[i] == null ? "" : wpId[i]));
+        b.append(",\"name\":").append(wpJsonString(wpName[i] == null ? "" : wpName[i]));
+        b.append(",\"location\":{\"x\":").append(wpNum(wpX[i]))
+                .append(",\"y\":").append(wpNum(wpY[i]))
+                .append(",\"z\":").append(wpNum(wpZ[i])).append('}');
+        b.append(",\"dimension\":").append(wpDim[i]);
+        b.append(",\"visible\":").append(wpVisible[i]);
+        b.append(",\"color\":").append(wpColor[i]);
+        b.append(",\"renderConfig\":{\"showBeam\":true,\"showText\":true,")
+                .append("\"showDistance\":true,\"highlightBlock\":false,")
+                .append("\"icon\":\"PI_MAP_PIN_SOLID\",\"color\":{\"value\":")
+                .append(wpColor[i]).append("}}");
+        b.append(",\"sortIndex\":").append(wpSortIndex[i]);
+        if (wpGroup[i] != null && wpGroup[i].length() > 0) {
+            b.append(",\"groupId\":").append(wpJsonString(wpGroup[i]));
+        }
+        b.append(",\"unremovable\":").append(wpForced[i]);
+        b.append(",\"handledByServer\":").append(wpServerHandled[i]);
+        b.append(",\"world\":").append(wpJsonString(wpExportWorld(i)));
+        b.append('}');
+        return b.toString();
+    }
+
+    /** {"waypoints":{"<server>":{"<world>":{"<name>":{...}}}},"context":{}} capped to the ring budget. */
+    private String wpBuildExport() {
+        StringBuilder sb = new StringBuilder();
+        sb.append("{\"waypoints\":{");
+        String[] servers = new String[WP_MAX_WAYPOINTS];
+        int serverCount = 0;
+        for (int i = 0; i < wpCount; i++) {
+            String s = wpExportServer(i);
+            boolean seen = false;
+            for (int k = 0; k < serverCount; k++) {
+                if (s.equals(servers[k])) {
+                    seen = true;
+                    break;
+                }
+            }
+            if (!seen && serverCount < servers.length) {
+                servers[serverCount++] = s;
+            }
+        }
+        for (int s = 0; s < serverCount; s++) {
+            if (s > 0) {
+                sb.append(',');
+            }
+            sb.append(wpJsonString(servers[s])).append(":{");
+            String[] worlds = new String[WP_MAX_WAYPOINTS];
+            int worldCount = 0;
+            for (int i = 0; i < wpCount; i++) {
+                if (!servers[s].equals(wpExportServer(i))) {
+                    continue;
+                }
+                String w = wpExportWorld(i);
+                boolean seen = false;
+                for (int k = 0; k < worldCount; k++) {
+                    if (w.equals(worlds[k])) {
+                        seen = true;
+                        break;
+                    }
+                }
+                if (!seen && worldCount < worlds.length) {
+                    worlds[worldCount++] = w;
+                }
+            }
+            for (int wi = 0; wi < worldCount; wi++) {
+                if (wi > 0) {
+                    sb.append(',');
+                }
+                sb.append(wpJsonString(worlds[wi])).append(":{");
+                boolean first = true;
+                for (int i = 0; i < wpCount; i++) {
+                    if (!servers[s].equals(wpExportServer(i))
+                            || !worlds[wi].equals(wpExportWorld(i))) {
+                        continue;
+                    }
+                    String obj = wpExportObject(i);
+                    if (sb.length() + obj.length() + 64 > WP_TRANSFER_MAX) {
+                        continue;
+                    }
+                    if (!first) {
+                        sb.append(',');
+                    }
+                    first = false;
+                    String name = wpName[i] == null || wpName[i].length() == 0
+                            ? "Waypoint" : wpName[i];
+                    sb.append(wpJsonString(name)).append(':').append(obj);
+                }
+                sb.append('}');
+            }
+            sb.append('}');
+        }
+        sb.append("},\"context\":{}}");
+        return sb.toString();
+    }
+
+    // ---- minimal bounded JSON reader for import ------------------------------------------
+
+    private int wpImportJson(String text) {
+        if (text == null) {
+            return 0;
+        }
+        String trimmed = text.trim();
+        if (trimmed.length() == 0 || trimmed.charAt(0) != '{') {
+            return 0;
+        }
+        wpJson = trimmed;
+        wpJsonPos = 0;
+        wpJsonDepth = 0;
+        wpJsonAdded = 0;
+        wpJsonSkipWs();
+        if (wpJsonPeek() != '{') {
+            return 0;
+        }
+        wpJsonPos++;
+        int guard = 0;
+        while (guard++ < 1024) {
+            wpJsonSkipWs();
+            char c = wpJsonPeek();
+            if (c == '}') {
+                wpJsonPos++;
+                break;
+            }
+            if (c == ',') {
+                wpJsonPos++;
+                continue;
+            }
+            if (c != '"') {
+                break;
+            }
+            String key = wpJsonReadString();
+            wpJsonSkipWs();
+            if (wpJsonPeek() != ':') {
+                break;
+            }
+            wpJsonPos++;
+            wpJsonSkipWs();
+            if ("waypoints".equals(key)) {
+                wpJsonParseWaypoints();
+            } else {
+                wpJsonSkipValue();
+            }
+            wpJsonSkipWs();
+            if (wpJsonPeek() == ',') {
+                wpJsonPos++;
+            }
+        }
+        int added = wpJsonAdded;
+        wpJson = "";
+        return added;
+    }
+
+    private void wpJsonParseWaypoints() {
+        wpJsonSkipWs();
+        if (wpJsonPeek() != '{') {
+            wpJsonSkipValue();
+            return;
+        }
+        wpJsonPos++;
+        int guard = 0;
+        while (guard++ < 256) {
+            wpJsonSkipWs();
+            char c = wpJsonPeek();
+            if (c == '}') {
+                wpJsonPos++;
+                return;
+            }
+            if (c == ',') {
+                wpJsonPos++;
+                continue;
+            }
+            if (c != '"') {
+                wpJsonSkipValue();
+                return;
+            }
+            String server = wpJsonReadString();
+            wpJsonSkipWs();
+            if (wpJsonPeek() != ':') {
+                return;
+            }
+            wpJsonPos++;
+            wpJsonParseWorlds(server);
+            wpJsonSkipWs();
+            if (wpJsonPeek() == ',') {
+                wpJsonPos++;
+            }
+        }
+    }
+
+    private void wpJsonParseWorlds(String server) {
+        wpJsonSkipWs();
+        if (wpJsonPeek() != '{') {
+            wpJsonSkipValue();
+            return;
+        }
+        wpJsonPos++;
+        int guard = 0;
+        while (guard++ < 128) {
+            wpJsonSkipWs();
+            char c = wpJsonPeek();
+            if (c == '}') {
+                wpJsonPos++;
+                return;
+            }
+            if (c == ',') {
+                wpJsonPos++;
+                continue;
+            }
+            if (c != '"') {
+                wpJsonSkipValue();
+                return;
+            }
+            String world = wpJsonReadString();
+            wpJsonSkipWs();
+            if (wpJsonPeek() != ':') {
+                return;
+            }
+            wpJsonPos++;
+            wpJsonParseNamed(server, world);
+            wpJsonSkipWs();
+            if (wpJsonPeek() == ',') {
+                wpJsonPos++;
+            }
+        }
+    }
+
+    private void wpJsonParseNamed(String server, String world) {
+        wpJsonSkipWs();
+        if (wpJsonPeek() != '{') {
+            wpJsonSkipValue();
+            return;
+        }
+        wpJsonPos++;
+        int guard = 0;
+        while (guard++ < 256) {
+            wpJsonSkipWs();
+            char c = wpJsonPeek();
+            if (c == '}') {
+                wpJsonPos++;
+                return;
+            }
+            if (c == ',') {
+                wpJsonPos++;
+                continue;
+            }
+            if (c != '"') {
+                wpJsonSkipValue();
+                return;
+            }
+            String nameKey = wpJsonReadString();
+            wpJsonSkipWs();
+            if (wpJsonPeek() != ':') {
+                return;
+            }
+            wpJsonPos++;
+            wpJsonParseWaypoint(server, world, nameKey);
+            wpJsonSkipWs();
+            if (wpJsonPeek() == ',') {
+                wpJsonPos++;
+            }
+        }
+    }
+
+    private void wpJsonParseWaypoint(String server, String world, String keyName) {
+        wpJsonSkipWs();
+        if (wpJsonPeek() != '{') {
+            wpJsonSkipValue();
+            return;
+        }
+        wpJsonPos++;
+        String name = keyName;
+        double x = 0;
+        double y = 0;
+        double z = 0;
+        int dim = -999;
+        int color = ACCENT;
+        boolean visible = true;
+        boolean forced = false;
+        boolean handled = false;
+        String groupId = "";
+        int guard = 0;
+        while (guard++ < 64) {
+            wpJsonSkipWs();
+            char c = wpJsonPeek();
+            if (c == '}') {
+                wpJsonPos++;
+                break;
+            }
+            if (c == ',') {
+                wpJsonPos++;
+                continue;
+            }
+            if (c != '"') {
+                break;
+            }
+            String key = wpJsonReadString();
+            wpJsonSkipWs();
+            if (wpJsonPeek() != ':') {
+                break;
+            }
+            wpJsonPos++;
+            wpJsonSkipWs();
+            if ("location".equals(key)) {
+                double[] loc = new double[3];
+                wpJsonParseLocation(loc);
+                x = loc[0];
+                y = loc[1];
+                z = loc[2];
+            } else if ("dimension".equals(key)) {
+                dim = (int) Math.round(wpJsonReadNumber());
+            } else if ("visible".equals(key)) {
+                visible = wpJsonReadBool();
+            } else if ("unremovable".equals(key) || "forced".equals(key)) {
+                forced = wpJsonReadBool();
+            } else if ("handledByServer".equals(key)) {
+                handled = wpJsonReadBool();
+            } else if ("color".equals(key)) {
+                color = (int) Math.round(wpJsonReadNumber());
+            } else if ("name".equals(key)) {
+                String n = wpJsonReadString();
+                if (n != null && n.length() > 0) {
+                    name = n;
+                }
+            } else if ("groupId".equals(key)) {
+                groupId = wpJsonReadString();
+            } else if ("renderConfig".equals(key)) {
+                int rc = wpJsonParseRenderColor();
+                if (rc != Integer.MIN_VALUE) {
+                    color = rc;
+                }
+            } else {
+                wpJsonSkipValue();
+            }
+            wpJsonSkipWs();
+            if (wpJsonPeek() == ',') {
+                wpJsonPos++;
+            }
+        }
+        if (wpCount >= WP_MAX_WAYPOINTS) {
+            return;
+        }
+        String serverKey = wpClean(server, 32);
+        if (serverKey.length() == 0) {
+            serverKey = "mp:local";
+        }
+        String worldKey = wpClean(world, 24);
+        if (worldKey.length() == 0) {
+            worldKey = "world";
+        }
+        String cleanName = wpUniqueName(wpClean(name, WP_GROUP_MAX_FIELD),
+                serverKey, worldKey, -1);
+        String id = "w" + Long.toString(System.currentTimeMillis(), 36) + "x" + (++wpIdClock);
+        int idx = wpEnsureWaypoint(id);
+        if (idx < 0) {
+            return;
+        }
+        wpName[idx] = cleanName;
+        wpX[idx] = wpClampD(x, -WP_COORD_LIMIT, WP_COORD_LIMIT);
+        wpY[idx] = wpClampD(y, -WP_COORD_LIMIT, WP_COORD_LIMIT);
+        wpZ[idx] = wpClampD(z, -WP_COORD_LIMIT, WP_COORD_LIMIT);
+        wpDim[idx] = dim < WP_DIM_MIN || dim > WP_DIM_MAX ? -999 : dim;
+        wpColor[idx] = color;
+        wpServerHandled[idx] = handled;
+        wpForced[idx] = forced;
+        wpVisible[idx] = visible;
+        wpGroup[idx] = wpClean(groupId, 32);
+        wpServer[idx] = serverKey;
+        wpWorld[idx] = worldKey;
+        wpSortIndex[idx] = wpCount;
+        wpAddedAt[idx] = System.currentTimeMillis();
+        wpPushWaypoint(idx);
+        wpJsonAdded++;
+    }
+
+    private void wpJsonParseLocation(double[] out) {
+        if (wpJsonPeek() != '{') {
+            wpJsonSkipValue();
+            return;
+        }
+        wpJsonPos++;
+        int guard = 0;
+        while (guard++ < 16) {
+            wpJsonSkipWs();
+            char c = wpJsonPeek();
+            if (c == '}') {
+                wpJsonPos++;
+                return;
+            }
+            if (c == ',') {
+                wpJsonPos++;
+                continue;
+            }
+            if (c != '"') {
+                return;
+            }
+            String key = wpJsonReadString();
+            wpJsonSkipWs();
+            if (wpJsonPeek() != ':') {
+                return;
+            }
+            wpJsonPos++;
+            wpJsonSkipWs();
+            if ("x".equals(key) || "y".equals(key) || "z".equals(key)) {
+                double val = wpJsonReadNumber();
+                if ("x".equals(key)) {
+                    out[0] = val;
+                } else if ("y".equals(key)) {
+                    out[1] = val;
+                } else {
+                    out[2] = val;
+                }
+            } else {
+                wpJsonSkipValue();
+            }
+            wpJsonSkipWs();
+            if (wpJsonPeek() == ',') {
+                wpJsonPos++;
+            }
+        }
+    }
+
+    private int wpJsonParseRenderColor() {
+        if (wpJsonPeek() != '{') {
+            wpJsonSkipValue();
+            return Integer.MIN_VALUE;
+        }
+        wpJsonPos++;
+        int result = Integer.MIN_VALUE;
+        int guard = 0;
+        while (guard++ < 32) {
+            wpJsonSkipWs();
+            char c = wpJsonPeek();
+            if (c == '}') {
+                wpJsonPos++;
+                return result;
+            }
+            if (c == ',') {
+                wpJsonPos++;
+                continue;
+            }
+            if (c != '"') {
+                return result;
+            }
+            String key = wpJsonReadString();
+            wpJsonSkipWs();
+            if (wpJsonPeek() != ':') {
+                return result;
+            }
+            wpJsonPos++;
+            wpJsonSkipWs();
+            if ("color".equals(key)) {
+                result = wpJsonParseColorValue(result);
+            } else {
+                wpJsonSkipValue();
+            }
+            wpJsonSkipWs();
+            if (wpJsonPeek() == ',') {
+                wpJsonPos++;
+            }
+        }
+        return result;
+    }
+
+    private int wpJsonParseColorValue(int fallback) {
+        if (wpJsonPeek() != '{') {
+            wpJsonSkipValue();
+            return fallback;
+        }
+        wpJsonPos++;
+        int result = fallback;
+        int guard = 0;
+        while (guard++ < 8) {
+            wpJsonSkipWs();
+            char c = wpJsonPeek();
+            if (c == '}') {
+                wpJsonPos++;
+                return result;
+            }
+            if (c == ',') {
+                wpJsonPos++;
+                continue;
+            }
+            if (c != '"') {
+                return result;
+            }
+            String key = wpJsonReadString();
+            wpJsonSkipWs();
+            if (wpJsonPeek() != ':') {
+                return result;
+            }
+            wpJsonPos++;
+            wpJsonSkipWs();
+            if ("value".equals(key)) {
+                result = (int) Math.round(wpJsonReadNumber());
+            } else {
+                wpJsonSkipValue();
+            }
+            wpJsonSkipWs();
+            if (wpJsonPeek() == ',') {
+                wpJsonPos++;
+            }
+        }
+        return result;
+    }
+
+    private void wpJsonSkipWs() {
+        while (wpJsonPos < wpJson.length()) {
+            char c = wpJson.charAt(wpJsonPos);
+            if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+                wpJsonPos++;
+            } else {
+                break;
+            }
+        }
+    }
+
+    private char wpJsonPeek() {
+        return wpJsonPos < wpJson.length() ? wpJson.charAt(wpJsonPos) : '\0';
+    }
+
+    private String wpJsonReadString() {
+        if (wpJsonPeek() != '"') {
+            return "";
+        }
+        wpJsonPos++;
+        StringBuilder sb = new StringBuilder();
+        while (wpJsonPos < wpJson.length() && sb.length() < 128) {
+            char c = wpJson.charAt(wpJsonPos++);
+            if (c == '"') {
+                break;
+            }
+            if (c == '\\' && wpJsonPos < wpJson.length()) {
+                char e = wpJson.charAt(wpJsonPos++);
+                if (e == 'n') {
+                    sb.append('\n');
+                } else if (e == 'r') {
+                    sb.append('\r');
+                } else if (e == 't') {
+                    sb.append('\t');
+                } else if (e == 'u') {
+                    int cp = 0;
+                    for (int k = 0; k < 4 && wpJsonPos < wpJson.length(); k++) {
+                        int d = hexDigit(wpJson.charAt(wpJsonPos++));
+                        if (d < 0) {
+                            cp = 0;
+                            break;
+                        }
+                        cp = (cp << 4) | d;
+                    }
+                    if (cp >= 32 && cp < 127) {
+                        sb.append((char) cp);
+                    }
+                } else {
+                    sb.append(e);
+                }
+            } else if (c >= 32 && c < 127) {
+                sb.append(c);
+            }
+        }
+        return sb.toString();
+    }
+
+    private double wpJsonReadNumber() {
+        int start = wpJsonPos;
+        while (wpJsonPos < wpJson.length()) {
+            char c = wpJson.charAt(wpJsonPos);
+            if ((c >= '0' && c <= '9') || c == '-' || c == '+' || c == '.'
+                    || c == 'e' || c == 'E') {
+                wpJsonPos++;
+            } else {
+                break;
+            }
+        }
+        if (start == wpJsonPos) {
+            return 0;
+        }
+        return parseDouble(wpJson.substring(start, wpJsonPos), 0);
+    }
+
+    private boolean wpJsonReadBool() {
+        if (wpJson.startsWith("true", wpJsonPos)) {
+            wpJsonPos += 4;
+            return true;
+        }
+        if (wpJson.startsWith("false", wpJsonPos)) {
+            wpJsonPos += 5;
+            return false;
+        }
+        wpJsonSkipValue();
+        return false;
+    }
+
+    private void wpJsonSkipValue() {
+        if (wpJsonDepth > 24) {
+            wpJsonPos = wpJson.length();
+            return;
+        }
+        wpJsonSkipWs();
+        char c = wpJsonPeek();
+        if (c == '"') {
+            wpJsonReadString();
+            return;
+        }
+        if (c == '{' || c == '[') {
+            char open = c;
+            char close = c == '{' ? '}' : ']';
+            wpJsonPos++;
+            wpJsonDepth++;
+            int guard = 0;
+            while (wpJsonPos < wpJson.length() && guard++ < 4096) {
+                wpJsonSkipWs();
+                char cc = wpJsonPeek();
+                if (cc == close) {
+                    wpJsonPos++;
+                    break;
+                }
+                if (cc == ',') {
+                    wpJsonPos++;
+                    continue;
+                }
+                if (open == '{' && cc == '"') {
+                    wpJsonReadString();
+                    wpJsonSkipWs();
+                    if (wpJsonPeek() == ':') {
+                        wpJsonPos++;
+                    }
+                    wpJsonSkipValue();
+                } else {
+                    wpJsonSkipValue();
+                }
+            }
+            wpJsonDepth--;
+            return;
+        }
+        while (wpJsonPos < wpJson.length()) {
+            char cc = wpJson.charAt(wpJsonPos);
+            if (cc == ',' || cc == '}' || cc == ']' || cc == ' ' || cc == '\t'
+                    || cc == '\r' || cc == '\n') {
+                break;
+            }
+            wpJsonPos++;
+        }
+    }
+
+    // ---- waypoints layout ----------------------------------------------------------------
+
+    private void layoutWaypointsTab() {
+        refreshWaypointModel();
+        int x = contentX;
+        int y = contentY;
+        int w = contentW;
+        int limit = contentY + contentH;
+        int toolbarY = y + 14;
+        int toolbarH = 12;
+        wpNewX = x;
+        wpNewY = toolbarY;
+        wpNewW = 34;
+        wpNewH = toolbarH;
+        wpSortX = wpNewX + wpNewW + 3;
+        wpSortY = toolbarY;
+        String sortLabel = "Sort: " + WP_SORT_LABELS[wpSortMode];
+        wpSortW = this.q != null
+                ? Math.min(92, Math.max(40, this.q.a(sortLabel) + 8)) : 70;
+        wpSortH = toolbarH;
+        wpTransferBtnX = wpSortX + wpSortW + 3;
+        wpTransferBtnY = toolbarY;
+        wpTransferBtnW = 46;
+        wpTransferBtnH = toolbarH;
+        int top = toolbarY + toolbarH + 4;
+        int paneH = Math.min(82, Math.max(0, limit - top - 30));
+        if (paneH < 44) {
+            paneH = Math.max(0, limit - top);
+        }
+        wpPaneX = x;
+        wpPaneY = limit - paneH;
+        wpPaneW = w;
+        wpPaneH = paneH;
+        int bodyBottom = wpPaneY - 3;
+        wpRailX = x;
+        wpRailY = top;
+        wpRailW = Math.min(98, Math.max(40, w / 4));
+        wpRailH = Math.max(0, bodyBottom - top);
+        int btnH = 11;
+        int btnY = wpRailY + wpRailH - btnH;
+        int gw = Math.max(10, (wpRailW - 4) / 3);
+        wpGroupNewX = wpRailX;
+        wpGroupNewY = btnY;
+        wpGroupNewW = gw;
+        wpGroupNewH = btnH;
+        wpGroupRenX = wpRailX + gw + 2;
+        wpGroupRenY = btnY;
+        wpGroupRenW = gw;
+        wpGroupRenH = btnH;
+        wpGroupDelX = wpRailX + (gw + 2) * 2;
+        wpGroupDelY = btnY;
+        wpGroupDelW = gw;
+        wpGroupDelH = btnH;
+        wpGroupListTop = wpRailY + 10;
+        wpGroupListBottom = Math.max(wpGroupListTop, btnY - 2);
+        wpGroupVisibleRows = Math.max(0,
+                (wpGroupListBottom - wpGroupListTop) / WP_GROUP_ROW_H);
+        wpListX = wpRailX + wpRailW + 4;
+        wpListY = top;
+        wpListW = Math.max(0, x + w - wpListX);
+        wpListH = wpRailH;
+        wpListVisibleRows = Math.max(0, wpListH / WP_WAYPOINT_ROW_H);
+        wpGroupScroll = clampInt(wpGroupScroll, 0,
+                Math.max(0, wpGroupCount + 1 - Math.max(1, wpGroupVisibleRows)));
+        wpListScroll = clampInt(wpListScroll, 0,
+                Math.max(0, wpOrderCount - Math.max(1, wpListVisibleRows)));
+        wpSelected = wpWaypointIndex(wpSelectedId);
+        if (wpSelected < 0 || !wpInOrder(wpSelected)) {
+            wpSelected = wpOrderCount > 0 ? wpOrder[0] : -1;
+            wpSelectedId = wpSelected >= 0 && wpId[wpSelected] != null
+                    ? wpId[wpSelected] : "";
+        }
+        layoutWaypointPane();
+    }
+
+    private void layoutWaypointPane() {
+        int px = wpPaneX;
+        int py = wpPaneY;
+        int pw = wpPaneW;
+        if (wpPane == WP_PANE_WAYPOINT) {
+            int fx = px + 4;
+            int fy = py + 15;
+            int fh = 13;
+            int gap = 3;
+            int fixed = 42 * 3 + 30 + 58 + gap * 5;
+            int nameW = Math.max(24, pw - 8 - fixed);
+            wpFieldX[WP_FIELD_NAME] = fx;
+            wpFieldY[WP_FIELD_NAME] = fy;
+            wpFieldW[WP_FIELD_NAME] = nameW;
+            wpFieldH[WP_FIELD_NAME] = fh;
+            fx += nameW + gap;
+            wpFieldX[WP_FIELD_X] = fx;
+            wpFieldY[WP_FIELD_X] = fy;
+            wpFieldW[WP_FIELD_X] = 42;
+            wpFieldH[WP_FIELD_X] = fh;
+            fx += 42 + gap;
+            wpFieldX[WP_FIELD_Y] = fx;
+            wpFieldY[WP_FIELD_Y] = fy;
+            wpFieldW[WP_FIELD_Y] = 42;
+            wpFieldH[WP_FIELD_Y] = fh;
+            fx += 42 + gap;
+            wpFieldX[WP_FIELD_Z] = fx;
+            wpFieldY[WP_FIELD_Z] = fy;
+            wpFieldW[WP_FIELD_Z] = 42;
+            wpFieldH[WP_FIELD_Z] = fh;
+            fx += 42 + gap;
+            wpFieldX[WP_FIELD_DIM] = fx;
+            wpFieldY[WP_FIELD_DIM] = fy;
+            wpFieldW[WP_FIELD_DIM] = 30;
+            wpFieldH[WP_FIELD_DIM] = fh;
+            fx += 30 + gap;
+            wpFieldX[WP_FIELD_COLOR] = fx;
+            wpFieldY[WP_FIELD_COLOR] = fy;
+            wpFieldW[WP_FIELD_COLOR] = 58;
+            wpFieldH[WP_FIELD_COLOR] = fh;
+            int ay = py + 32;
+            wpSaveX = px + 4;
+            wpSaveY = ay;
+            wpSaveW = 32;
+            wpSaveH = 12;
+            wpDeleteX = wpSaveX + wpSaveW + 3;
+            wpDeleteY = ay;
+            wpDeleteW = 38;
+            wpDeleteH = 12;
+            wpVisX = wpDeleteX + wpDeleteW + 3;
+            wpVisY = ay;
+            wpVisW = 46;
+            wpVisH = 12;
+            wpAssignX = wpVisX + wpVisW + 3;
+            wpAssignY = ay;
+            wpAssignW = Math.max(20, px + pw - 4 - wpAssignX);
+            wpAssignH = 12;
+        } else if (wpPane == WP_PANE_GROUP_EDIT) {
+            int fx = px + 4;
+            int fy = py + 15;
+            int fh = 13;
+            int totalW = Math.max(60, pw - 8);
+            int nameW = Math.max(30, totalW * 55 / 100);
+            wpGroupNameX = fx;
+            wpGroupNameY = fy;
+            wpGroupNameW = nameW;
+            wpGroupNameH = fh;
+            wpGroupServerX = fx + nameW + 4;
+            wpGroupServerY = fy;
+            wpGroupServerW = Math.max(24, totalW - nameW - 4);
+            wpGroupServerH = fh;
+            int ay = py + 32;
+            wpGroupVisBtnX = px + 4;
+            wpGroupVisBtnY = ay;
+            wpGroupVisBtnW = 46;
+            wpGroupVisBtnH = 12;
+            wpGroupDefBtnX = wpGroupVisBtnX + wpGroupVisBtnW + 3;
+            wpGroupDefBtnY = ay;
+            wpGroupDefBtnW = 46;
+            wpGroupDefBtnH = 12;
+            wpGroupSaveX = wpGroupDefBtnX + wpGroupDefBtnW + 8;
+            wpGroupSaveY = ay;
+            wpGroupSaveW = 34;
+            wpGroupSaveH = 12;
+            wpGroupCancelX = wpGroupSaveX + wpGroupSaveW + 3;
+            wpGroupCancelY = ay;
+            wpGroupCancelW = 40;
+            wpGroupCancelH = 12;
+        } else if (wpPane == WP_PANE_GROUP_DELETE) {
+            int ay = py + 32;
+            wpDelWithX = px + 4;
+            wpDelWithY = ay;
+            wpDelWithW = 78;
+            wpDelWithH = 12;
+            wpDelKeepX = wpDelWithX + wpDelWithW + 3;
+            wpDelKeepY = ay;
+            wpDelKeepW = 78;
+            wpDelKeepH = 12;
+            wpDelCancelX = wpDelKeepX + wpDelKeepW + 3;
+            wpDelCancelY = ay;
+            wpDelCancelW = 44;
+            wpDelCancelH = 12;
+        } else if (wpPane == WP_PANE_TRANSFER) {
+            wpTransferFieldX = px + 4;
+            wpTransferFieldY = py + 15;
+            wpTransferFieldW = Math.max(40, pw - 8);
+            wpTransferFieldH = 13;
+            int ay = py + 32;
+            wpTrImportX = px + 4;
+            wpTrImportY = ay;
+            wpTrImportW = 42;
+            wpTrImportH = 12;
+            wpTrExportX = wpTrImportX + wpTrImportW + 3;
+            wpTrExportY = ay;
+            wpTrExportW = 42;
+            wpTrExportH = 12;
+            wpTrBackX = wpTrExportX + wpTrExportW + 3;
+            wpTrBackY = ay;
+            wpTrBackW = 34;
+            wpTrBackH = 12;
+        }
+    }
+
+    // ---- waypoints draw ------------------------------------------------------------------
+
+    private void wpDrawButton(int bx, int by, int bw, int bh, String label,
+            boolean active, boolean enabled) {
+        if (bw <= 0 || bh <= 0) {
+            return;
+        }
+        boolean hover = enabled && inRect(lastMouseX, lastMouseY, bx, by, bw, bh);
+        roundRect(bx, by, bw, bh, RADIUS_CHIP,
+                active ? TAB_BG_SELECTED : (hover ? ROW_HOVER : TAB_BG));
+        roundedOutline(bx, by, bw, bh, RADIUS_CHIP,
+                active ? ACCENT : (hover ? 0x60FFFFFF : PANEL_EDGE));
+        String shown = fit(label, bw - 4);
+        int tx = bx + (bw - this.q.a(shown)) / 2;
+        this.q.a(shown, tx, by + (bh - this.q.a) / 2,
+                enabled ? (active ? WHITE : TEXT) : TEXT_DISABLED);
+    }
+
+    /** Keeps the tail of an overlong field (transfer text, active edit buffer). */
+    private String wpFitTail(String text, int maxWidth) {
+        if (this.q == null || text == null || maxWidth <= 0) {
+            return "";
+        }
+        if (this.q.a(text) <= maxWidth) {
+            return text;
+        }
+        int per = Math.max(1, this.q.a("M"));
+        int keep = Math.max(1, maxWidth / per);
+        if (keep >= text.length()) {
+            return text;
+        }
+        if (keep <= 3) {
+            return text.substring(text.length() - keep);
+        }
+        return "..." + text.substring(text.length() - (keep - 3));
+    }
+
+    private void drawWaypointsTab() {
+        refreshWaypointModel();
+        int x = contentX;
+        int y = contentY;
+        int w = contentW;
+        this.q.a("Waypoints", x, y, ACCENT_LIGHT);
+        fill(x, y + 11, w, 1, PANEL_DIVIDER);
+        String count = wpOrderCount + (wpOrderCount == 1 ? " waypoint" : " waypoints");
+        String shown = fit(count, w / 2);
+        this.q.a(shown, x + w - this.q.a(shown), y, TEXT_DIM);
+        wpDrawButton(wpNewX, wpNewY, wpNewW, wpNewH, "New", false, true);
+        wpDrawButton(wpSortX, wpSortY, wpSortW, wpSortH,
+                "Sort: " + WP_SORT_LABELS[wpSortMode], false, true);
+        wpDrawButton(wpTransferBtnX, wpTransferBtnY, wpTransferBtnW, wpTransferBtnH,
+                "Transfer", wpPane == WP_PANE_TRANSFER, true);
+        drawWpGroupRail();
+        drawWpList();
+        drawWpPane();
+    }
+
+    private void drawWpGroupRail() {
+        int x = wpRailX;
+        int y = wpRailY;
+        int w = wpRailW;
+        if (w <= 0 || wpRailH <= 0) {
+            return;
+        }
+        this.q.a("Groups", x + 1, y, TEXT_DIM);
+        int rows = wpGroupCount + 1;
+        int visible = Math.max(1, wpGroupVisibleRows);
+        for (int r = 0; r < visible; r++) {
+            int row = wpGroupScroll + r;
+            if (row >= rows) {
+                break;
+            }
+            int ry = wpGroupListTop + r * WP_GROUP_ROW_H;
+            boolean selected = row == 0
+                    ? wpSelectedGroupId.length() == 0
+                    : wpGroupId[row - 1] != null
+                            && wpGroupId[row - 1].equals(wpSelectedGroupId);
+            boolean hover = inRect(lastMouseX, lastMouseY, x, ry, w, WP_GROUP_ROW_H - 1);
+            roundRect(x, ry, w, WP_GROUP_ROW_H - 1, RADIUS_ROW,
+                    selected ? ROW_SELECTED : (hover ? ROW_HOVER : ROW_BG));
+            if (selected) {
+                roundRect(x, ry, 2, WP_GROUP_ROW_H - 1, 1, ACCENT);
+            }
+            if (row == 0) {
+                this.q.a(fit("All", w - 6), x + 5, ry + 2, selected ? WHITE : TEXT);
+                this.q.a(fit(wpCount + " total", w - 6), x + 5, ry + 10, TEXT_DIM);
+            } else {
+                int g = row - 1;
+                String name = wpGroupName[g] == null ? "Group" : wpGroupName[g];
+                String line = (wpGroupDefault[g] ? "* " : "") + name;
+                this.q.a(fit(line, w - 6), x + 5, ry + 2, selected ? WHITE : TEXT);
+                String server = wpGroupServer[g] == null ? "" : wpGroupServer[g];
+                String vis = wpGroupVisible[g] ? "V" : "-";
+                int visW = this.q.a(vis);
+                this.q.a(fit(server, Math.max(0, w - 10 - visW)), x + 5, ry + 10,
+                        TEXT_DIM);
+                this.q.a(vis, x + w - 3 - visW, ry + 10,
+                        wpGroupVisible[g] ? OK : TEXT_DISABLED);
+            }
+        }
+        if (rows > visible) {
+            drawScrollbar(x + w - 3, wpGroupListTop, 2,
+                    Math.max(0, wpGroupListBottom - wpGroupListTop),
+                    rows, visible, wpGroupScroll);
+        }
+        boolean hasGroup = wpGroupIndex(wpSelectedGroupId) >= 0;
+        wpDrawButton(wpGroupNewX, wpGroupNewY, wpGroupNewW, wpGroupNewH, "New", false, true);
+        wpDrawButton(wpGroupRenX, wpGroupRenY, wpGroupRenW, wpGroupRenH, "Ren", false, hasGroup);
+        wpDrawButton(wpGroupDelX, wpGroupDelY, wpGroupDelW, wpGroupDelH, "Del", false, hasGroup);
+    }
+
+    private void drawWpList() {
+        int x = wpListX;
+        int y = wpListY;
+        int w = wpListW;
+        if (w < 40 || wpListH < WP_WAYPOINT_ROW_H) {
+            return;
+        }
+        if (wpOrderCount == 0) {
+            String msg = wpSelectedGroupId.length() > 0
+                    ? "No waypoints in this group" : "No waypoints - click New";
+            this.q.a(fit(msg, w), x + 2, y + 4, TEXT_DISABLED);
+            return;
+        }
+        int visible = Math.max(1, wpListVisibleRows);
+        for (int r = 0; r < visible; r++) {
+            int pos = wpListScroll + r;
+            if (pos >= wpOrderCount) {
+                break;
+            }
+            int idx = wpOrder[pos];
+            if (idx < 0 || idx >= wpCount) {
+                continue;
+            }
+            drawWpRow(idx, x, y + r * WP_WAYPOINT_ROW_H, w, WP_WAYPOINT_ROW_H - 2);
+        }
+        if (wpOrderCount > visible) {
+            drawScrollbar(x + w - 3, y, 3, wpListH, wpOrderCount, visible, wpListScroll);
+        }
+    }
+
+    private void drawWpRow(int idx, int rx, int ry, int rw, int rh) {
+        boolean selected = wpId[idx] != null && wpId[idx].equals(wpSelectedId);
+        boolean hover = inRect(lastMouseX, lastMouseY, rx, ry, rw, rh);
+        roundRect(rx, ry, rw, rh, RADIUS_ROW,
+                selected ? ROW_SELECTED : (hover ? ROW_HOVER : ROW_BG));
+        if (selected) {
+            roundedOutline(rx, ry, rw, rh, RADIUS_ROW, ACCENT);
+        }
+        roundRect(rx + 4, ry + 4, 8, 8, 2, wpColor[idx]);
+        int bx = rx + rw - 4;
+        String visLabel = wpVisible[idx] ? "V" : "H";
+        int visW = 10;
+        bx -= visW;
+        boolean visHover = inRect(lastMouseX, lastMouseY, bx, ry + 2, visW, rh - 4);
+        roundRect(bx, ry + 3, visW, rh - 6, 2,
+                visHover ? ROW_HOVER : (wpVisible[idx] ? 0x3329D67A : 0x33DE2152));
+        this.q.a(visLabel, bx + (visW - this.q.a(visLabel)) / 2,
+                ry + (rh - this.q.a) / 2, wpVisible[idx] ? OK : TEXT_DIM);
+        bx -= 3;
+        if (wpForced[idx]) {
+            String fix = "FIX";
+            int fw = this.q.a(fix) + 4;
+            bx -= fw;
+            roundRect(bx, ry + 3, fw, rh - 6, 2, 0x33E86A6A);
+            this.q.a(fix, bx + 2, ry + (rh - this.q.a) / 2, WARN);
+            bx -= 2;
+        }
+        if (wpServerHandled[idx]) {
+            String srv = "SRV";
+            int sw = this.q.a(srv) + 4;
+            bx -= sw;
+            roundRect(bx, ry + 3, sw, rh - 6, 2, 0x335788D2);
+            this.q.a(srv, bx + 2, ry + (rh - this.q.a) / 2, ACCENT_LIGHT);
+            bx -= 2;
+        }
+        int tx = rx + 16;
+        int nameW = Math.max(10, bx - tx);
+        String name = wpName[idx] == null ? "Waypoint" : wpName[idx];
+        this.q.a(fit(name, nameW), tx, ry + 2,
+                wpVisible[idx] ? (selected ? WHITE : TEXT) : TEXT_DISABLED);
+        String coords = wpNum(wpX[idx]) + ", " + wpNum(wpY[idx]) + ", " + wpNum(wpZ[idx]);
+        String line2 = coords + "  " + wpDimLabel(wpDim[idx]);
+        this.q.a(fit(line2, Math.max(10, rx + rw - 6 - tx)), tx, ry + 11, TEXT_DIM);
+    }
+
+    private void drawWpPane() {
+        int x = wpPaneX;
+        int y = wpPaneY;
+        int w = wpPaneW;
+        int h = wpPaneH;
+        if (h <= 0 || w <= 0) {
+            return;
+        }
+        roundRect(x, y, w, h, RADIUS_CARD, ROW_BG);
+        roundedOutline(x, y, w, h, RADIUS_CARD, PANEL_EDGE);
+        if (wpPane == WP_PANE_GROUP_EDIT) {
+            drawWpGroupEditPane();
+        } else if (wpPane == WP_PANE_GROUP_DELETE) {
+            drawWpGroupDeletePane();
+        } else if (wpPane == WP_PANE_TRANSFER) {
+            drawWpTransferPane();
+        } else {
+            drawWpDetailPane();
+        }
+    }
+
+    private void drawWpField(int field, int x, int y, int w, int h, String label, String value) {
+        boolean active = wpField == field;
+        boolean hover = inRect(lastMouseX, lastMouseY, x, y, w, h);
+        roundRect(x, y, w, h, 3, FIELD_BG);
+        roundedOutline(x, y, w, h, 3,
+                active ? ACCENT : (hover ? 0x60FFFFFF : PANEL_BORDER));
+        String shown;
+        if (active) {
+            shown = wpFitTail((wpEditBuffer == null ? "" : wpEditBuffer) + "_", w - 4);
+        } else if (field == WP_FIELD_TRANSFER) {
+            shown = wpFitTail(value == null ? "" : value, w - 4);
+        } else if (label != null && label.length() > 0) {
+            shown = fit(label + " " + (value == null ? "" : value), w - 4);
+        } else {
+            shown = fit(value == null ? "" : value, w - 4);
+        }
+        this.q.a(shown, x + 2, y + (h - this.q.a) / 2, active ? WHITE : TEXT);
+    }
+
+    private void drawWpDetailPane() {
+        int x = wpPaneX;
+        int y = wpPaneY;
+        int w = wpPaneW;
+        int idx = wpWaypointIndex(wpSelectedId);
+        if (idx < 0) {
+            this.q.a(fit("Select a waypoint or click New", w - 8), x + 4, y + 4, TEXT_DIM);
+            this.q.a(fit("N new - Del remove - Tab focus", w - 8), x + 4, y + 16, TEXT_DISABLED);
+            return;
+        }
+        this.q.a(fit("Waypoint", w - 8), x + 4, y + 4, TEXT_DIM);
+        String hint = wpField >= WP_FIELD_NAME && wpField <= WP_FIELD_COLOR
+                ? "Enter save - Tab next - Esc cancel" : "Click a field to edit";
+        String shownHint = fit(hint, w / 2);
+        this.q.a(shownHint, x + w - 4 - this.q.a(shownHint), y + 4, TEXT_DISABLED);
+        drawWpField(WP_FIELD_NAME, wpFieldX[WP_FIELD_NAME], wpFieldY[WP_FIELD_NAME],
+                wpFieldW[WP_FIELD_NAME], wpFieldH[WP_FIELD_NAME], "",
+                wpName[idx] == null ? "" : wpName[idx]);
+        drawWpField(WP_FIELD_X, wpFieldX[WP_FIELD_X], wpFieldY[WP_FIELD_X],
+                wpFieldW[WP_FIELD_X], wpFieldH[WP_FIELD_X], "X", wpNum(wpX[idx]));
+        drawWpField(WP_FIELD_Y, wpFieldX[WP_FIELD_Y], wpFieldY[WP_FIELD_Y],
+                wpFieldW[WP_FIELD_Y], wpFieldH[WP_FIELD_Y], "Y", wpNum(wpY[idx]));
+        drawWpField(WP_FIELD_Z, wpFieldX[WP_FIELD_Z], wpFieldY[WP_FIELD_Z],
+                wpFieldW[WP_FIELD_Z], wpFieldH[WP_FIELD_Z], "Z", wpNum(wpZ[idx]));
+        drawWpField(WP_FIELD_DIM, wpFieldX[WP_FIELD_DIM], wpFieldY[WP_FIELD_DIM],
+                wpFieldW[WP_FIELD_DIM], wpFieldH[WP_FIELD_DIM], "D",
+                String.valueOf(wpDim[idx]));
+        drawWpField(WP_FIELD_COLOR, wpFieldX[WP_FIELD_COLOR], wpFieldY[WP_FIELD_COLOR],
+                wpFieldW[WP_FIELD_COLOR], wpFieldH[WP_FIELD_COLOR], "",
+                formatColorHex(wpColor[idx]));
+        wpDrawButton(wpSaveX, wpSaveY, wpSaveW, wpSaveH, "Save", false, true);
+        wpDrawButton(wpDeleteX, wpDeleteY, wpDeleteW, wpDeleteH, "Delete", false,
+                !wpForced[idx]);
+        wpDrawButton(wpVisX, wpVisY, wpVisW, wpVisH,
+                wpVisible[idx] ? "Shown" : "Hidden", wpVisible[idx], true);
+        wpDrawButton(wpAssignX, wpAssignY, wpAssignW, wpAssignH,
+                "Group: " + wpGroupNameFor(wpGroup[idx]), false, true);
+        String meta = "D: " + wpDimLabel(wpDim[idx]) + "  "
+                + (wpServerHandled[idx] ? "server-handled" : "local")
+                + (wpForced[idx] ? "  forced" : "") + "  "
+                + wpExportServer(idx) + " / " + wpExportWorld(idx);
+        this.q.a(fit(meta, w - 8), x + 4, y + 50, TEXT_DIM);
+    }
+
+    private void drawWpGroupEditPane() {
+        int x = wpPaneX;
+        int y = wpPaneY;
+        int w = wpPaneW;
+        String title = wpGroupEditMode == 0 ? "New group" : "Rename group";
+        this.q.a(fit(title, w - 8), x + 4, y + 4, TEXT_DIM);
+        drawWpField(WP_FIELD_GROUP_NAME, wpGroupNameX, wpGroupNameY,
+                wpGroupNameW, wpGroupNameH, "Name", wpGroupDraftName);
+        drawWpField(WP_FIELD_GROUP_SERVER, wpGroupServerX, wpGroupServerY,
+                wpGroupServerW, wpGroupServerH, "Server", wpGroupDraftServer);
+        wpDrawButton(wpGroupVisBtnX, wpGroupVisBtnY, wpGroupVisBtnW, wpGroupVisBtnH,
+                wpGroupDraftVisible ? "Vis: on" : "Vis: off", wpGroupDraftVisible, true);
+        wpDrawButton(wpGroupDefBtnX, wpGroupDefBtnY, wpGroupDefBtnW, wpGroupDefBtnH,
+                "Default", wpGroupDraftDefault, true);
+        wpDrawButton(wpGroupSaveX, wpGroupSaveY, wpGroupSaveW, wpGroupSaveH, "Save", false, true);
+        wpDrawButton(wpGroupCancelX, wpGroupCancelY, wpGroupCancelW, wpGroupCancelH,
+                "Cancel", false, true);
+        this.q.a(fit("Enter save - Esc cancel", w - 8), x + 4, y + 50, TEXT_DISABLED);
+    }
+
+    private void drawWpGroupDeletePane() {
+        int x = wpPaneX;
+        int y = wpPaneY;
+        int w = wpPaneW;
+        int g = wpGroupEditIndex;
+        String name = g >= 0 && g < wpGroupCount && wpGroupName[g] != null
+                ? wpGroupName[g] : "";
+        int members = 0;
+        if (g >= 0 && g < wpGroupCount && wpGroupId[g] != null) {
+            for (int i = 0; i < wpCount; i++) {
+                if (wpGroupId[g].equals(wpGroup[i])) {
+                    members++;
+                }
+            }
+        }
+        this.q.a(fit("Delete group \"" + name + "\"?", w - 8), x + 4, y + 4, TEXT);
+        this.q.a(fit(members + (members == 1 ? " member" : " members")
+                + " in this group", w - 8), x + 4, y + 15, TEXT_DIM);
+        wpDrawButton(wpDelWithX, wpDelWithY, wpDelWithW, wpDelWithH,
+                "With members", false, true);
+        wpDrawButton(wpDelKeepX, wpDelKeepY, wpDelKeepW, wpDelKeepH,
+                "Keep members", false, true);
+        wpDrawButton(wpDelCancelX, wpDelCancelY, wpDelCancelW, wpDelCancelH,
+                "Cancel", false, true);
+    }
+
+    private void drawWpTransferPane() {
+        int x = wpPaneX;
+        int y = wpPaneY;
+        int w = wpPaneW;
+        this.q.a(fit("Import / Export (.lcwaypoint)", w - 8), x + 4, y + 4, TEXT_DIM);
+        drawWpField(WP_FIELD_TRANSFER, wpTransferFieldX, wpTransferFieldY,
+                wpTransferFieldW, wpTransferFieldH, "", wpTransferText);
+        wpDrawButton(wpTrImportX, wpTrImportY, wpTrImportW, wpTrImportH,
+                "Import", false, true);
+        wpDrawButton(wpTrExportX, wpTrExportY, wpTrExportW, wpTrExportH,
+                "Export", false, true);
+        wpDrawButton(wpTrBackX, wpTrBackY, wpTrBackW, wpTrBackH, "Back", false, true);
+        String status = "Chars: " + (wpTransferText == null ? 0 : wpTransferText.length())
+                + " - paste .lcwaypoint JSON or Export";
+        this.q.a(fit(status, w - 8), x + 4, y + 50, TEXT_DISABLED);
+    }
+
+    // ---- waypoints input -----------------------------------------------------------------
+
+    private void mouseWaypoints(int mouseX, int mouseY, int mouseButton) {
+        if (profileRailClick(mouseX, mouseY, mouseButton)) {
+            return;
+        }
+        if (wpField >= 0) {
+            if (wpFieldContains(wpField, mouseX, mouseY)) {
+                focusArea = AREA_DETAIL;
+                return;
+            }
+            wpCommitField(false);
+        }
+        if (inRect(mouseX, mouseY, wpNewX, wpNewY, wpNewW, wpNewH)) {
+            wpCreateWaypoint();
+            return;
+        }
+        if (inRect(mouseX, mouseY, wpSortX, wpSortY, wpSortW, wpSortH)) {
+            wpCycleSort();
+            return;
+        }
+        if (inRect(mouseX, mouseY, wpTransferBtnX, wpTransferBtnY,
+                wpTransferBtnW, wpTransferBtnH)) {
+            wpOpenTransfer();
+            return;
+        }
+        if (wpPane == WP_PANE_WAYPOINT && mouseWaypointPane(mouseX, mouseY)) {
+            return;
+        }
+        if (wpPane == WP_PANE_GROUP_EDIT && mouseWaypointGroupEdit(mouseX, mouseY)) {
+            return;
+        }
+        if (wpPane == WP_PANE_GROUP_DELETE && mouseWaypointGroupDelete(mouseX, mouseY)) {
+            return;
+        }
+        if (wpPane == WP_PANE_TRANSFER && mouseWaypointTransfer(mouseX, mouseY)) {
+            return;
+        }
+        boolean hasGroup = wpGroupIndex(wpSelectedGroupId) >= 0;
+        if (inRect(mouseX, mouseY, wpGroupNewX, wpGroupNewY, wpGroupNewW, wpGroupNewH)) {
+            wpBeginGroupNew();
+            return;
+        }
+        if (hasGroup && inRect(mouseX, mouseY, wpGroupRenX, wpGroupRenY,
+                wpGroupRenW, wpGroupRenH)) {
+            wpBeginGroupRename();
+            return;
+        }
+        if (hasGroup && inRect(mouseX, mouseY, wpGroupDelX, wpGroupDelY,
+                wpGroupDelW, wpGroupDelH)) {
+            wpBeginGroupDelete();
+            return;
+        }
+        if (inRect(mouseX, mouseY, wpRailX, wpGroupListTop, wpRailW,
+                Math.max(0, wpGroupListBottom - wpGroupListTop))) {
+            int r = (mouseY - wpGroupListTop) / WP_GROUP_ROW_H;
+            int row = wpGroupScroll + r;
+            int rows = wpGroupCount + 1;
+            if (r >= 0 && row >= 0 && row < rows) {
+                if (row == 0) {
+                    wpSelectedGroupId = "";
+                    wpListScroll = 0;
+                    wpRebuildOrder();
+                } else {
+                    int g = row - 1;
+                    int visX = wpRailX + wpRailW - 12;
+                    int ry = wpGroupListTop + r * WP_GROUP_ROW_H;
+                    if (inRect(mouseX, mouseY, visX, ry + 9, 12, 10)) {
+                        wpGroupVisible[g] = !wpGroupVisible[g];
+                        wpPushGroup(g, false);
+                        toast(wpGroupVisible[g] ? "Group shown" : "Group hidden");
+                    } else {
+                        wpSelectedGroupId = wpGroupId[g] == null ? "" : wpGroupId[g];
+                        wpListScroll = 0;
+                        wpRebuildOrder();
+                    }
+                }
+                focusArea = AREA_LIST;
+                return;
+            }
+        }
+        if (inRect(mouseX, mouseY, wpListX, wpListY, wpListW, wpListH)) {
+            int r = (mouseY - wpListY) / WP_WAYPOINT_ROW_H;
+            int pos = wpListScroll + r;
+            if (r >= 0 && pos >= 0 && pos < wpOrderCount) {
+                int idx = wpOrder[pos];
+                int ry = wpListY + r * WP_WAYPOINT_ROW_H;
+                int visX = wpListX + wpListW - 14;
+                if (inRect(mouseX, mouseY, visX, ry + 2, 12, WP_WAYPOINT_ROW_H - 6)) {
+                    wpToggleVisible(idx);
+                } else {
+                    wpSelected = idx;
+                    wpSelectedId = wpId[idx] == null ? "" : wpId[idx];
+                    wpPane = WP_PANE_WAYPOINT;
+                    wpField = -1;
+                    focusArea = AREA_DETAIL;
+                }
+                return;
+            }
+        }
+        focusArea = AREA_DETAIL;
+    }
+
+    private boolean mouseWaypointPane(int mouseX, int mouseY) {
+        for (int f = WP_FIELD_NAME; f <= WP_FIELD_COLOR; f++) {
+            if (inRect(mouseX, mouseY, wpFieldX[f], wpFieldY[f], wpFieldW[f], wpFieldH[f])) {
+                wpStartEditField(f);
+                return true;
+            }
+        }
+        if (inRect(mouseX, mouseY, wpSaveX, wpSaveY, wpSaveW, wpSaveH)) {
+            int idx = wpWaypointIndex(wpSelectedId);
+            if (idx >= 0) {
+                wpPushWaypoint(idx);
+                toast("Waypoint saved");
+            } else {
+                toast("No waypoint selected");
+            }
+            return true;
+        }
+        if (inRect(mouseX, mouseY, wpDeleteX, wpDeleteY, wpDeleteW, wpDeleteH)) {
+            wpDeleteSelected();
+            return true;
+        }
+        if (inRect(mouseX, mouseY, wpVisX, wpVisY, wpVisW, wpVisH)) {
+            int idx = wpWaypointIndex(wpSelectedId);
+            if (idx >= 0) {
+                wpToggleVisible(idx);
+            }
+            return true;
+        }
+        if (inRect(mouseX, mouseY, wpAssignX, wpAssignY, wpAssignW, wpAssignH)) {
+            wpCycleWaypointGroup();
+            return true;
+        }
+        return false;
+    }
+
+    private boolean mouseWaypointGroupEdit(int mouseX, int mouseY) {
+        if (inRect(mouseX, mouseY, wpGroupNameX, wpGroupNameY,
+                wpGroupNameW, wpGroupNameH)) {
+            wpStartEditField(WP_FIELD_GROUP_NAME);
+            return true;
+        }
+        if (inRect(mouseX, mouseY, wpGroupServerX, wpGroupServerY,
+                wpGroupServerW, wpGroupServerH)) {
+            wpStartEditField(WP_FIELD_GROUP_SERVER);
+            return true;
+        }
+        if (inRect(mouseX, mouseY, wpGroupVisBtnX, wpGroupVisBtnY,
+                wpGroupVisBtnW, wpGroupVisBtnH)) {
+            wpGroupDraftVisible = !wpGroupDraftVisible;
+            return true;
+        }
+        if (inRect(mouseX, mouseY, wpGroupDefBtnX, wpGroupDefBtnY,
+                wpGroupDefBtnW, wpGroupDefBtnH)) {
+            wpGroupDraftDefault = !wpGroupDraftDefault;
+            return true;
+        }
+        if (inRect(mouseX, mouseY, wpGroupSaveX, wpGroupSaveY,
+                wpGroupSaveW, wpGroupSaveH)) {
+            wpCommitGroupEdit();
+            return true;
+        }
+        if (inRect(mouseX, mouseY, wpGroupCancelX, wpGroupCancelY,
+                wpGroupCancelW, wpGroupCancelH)) {
+            wpField = -1;
+            wpPane = WP_PANE_WAYPOINT;
+            wpGroupEditIndex = -1;
+            return true;
+        }
+        return false;
+    }
+
+    private boolean mouseWaypointGroupDelete(int mouseX, int mouseY) {
+        if (inRect(mouseX, mouseY, wpDelWithX, wpDelWithY, wpDelWithW, wpDelWithH)) {
+            wpCommitGroupDelete(true);
+            return true;
+        }
+        if (inRect(mouseX, mouseY, wpDelKeepX, wpDelKeepY, wpDelKeepW, wpDelKeepH)) {
+            wpCommitGroupDelete(false);
+            return true;
+        }
+        if (inRect(mouseX, mouseY, wpDelCancelX, wpDelCancelY, wpDelCancelW, wpDelCancelH)) {
+            wpPane = WP_PANE_WAYPOINT;
+            wpGroupEditIndex = -1;
+            return true;
+        }
+        return false;
+    }
+
+    private boolean mouseWaypointTransfer(int mouseX, int mouseY) {
+        if (inRect(mouseX, mouseY, wpTransferFieldX, wpTransferFieldY,
+                wpTransferFieldW, wpTransferFieldH)) {
+            wpStartEditField(WP_FIELD_TRANSFER);
+            return true;
+        }
+        if (inRect(mouseX, mouseY, wpTrImportX, wpTrImportY, wpTrImportW, wpTrImportH)) {
+            wpTransferImport();
+            return true;
+        }
+        if (inRect(mouseX, mouseY, wpTrExportX, wpTrExportY, wpTrExportW, wpTrExportH)) {
+            wpTransferExport();
+            return true;
+        }
+        if (inRect(mouseX, mouseY, wpTrBackX, wpTrBackY, wpTrBackW, wpTrBackH)) {
+            wpField = -1;
+            wpPane = WP_PANE_WAYPOINT;
+            return true;
+        }
+        return false;
+    }
+
+    /** Typing capture while a waypoint field is active; returns true to swallow the key. */
+    private boolean keyWaypointsText(char typedChar, int keyCode) {
+        if (selectedTab != TAB_WAYPOINTS || wpField < 0) {
+            return false;
+        }
+        if (keyCode == KEY_ESCAPE) {
+            wpField = -1;
+            return true;
+        }
+        if (keyCode == KEY_ENTER) {
+            wpCommitField(false);
+            return true;
+        }
+        if (keyCode == KEY_TAB) {
+            int field = wpField;
+            wpCommitField(false);
+            if (field >= WP_FIELD_NAME && field < WP_FIELD_COLOR) {
+                wpStartEditField(field + 1);
+            } else if (field == WP_FIELD_GROUP_NAME) {
+                wpStartEditField(WP_FIELD_GROUP_SERVER);
+            } else if (field == WP_FIELD_GROUP_SERVER) {
+                wpStartEditField(WP_FIELD_GROUP_NAME);
+            } else if (field == WP_FIELD_TRANSFER) {
+                wpStartEditField(WP_FIELD_TRANSFER);
+            }
+            return true;
+        }
+        int limit = WP_GROUP_MAX_FIELD;
+        if (wpField == WP_FIELD_TRANSFER) {
+            limit = WP_TRANSFER_MAX;
+        } else if (wpField == WP_FIELD_COLOR) {
+            limit = 12;
+        } else if (wpField == WP_FIELD_X || wpField == WP_FIELD_Y || wpField == WP_FIELD_Z) {
+            limit = 14;
+        } else if (wpField == WP_FIELD_DIM) {
+            limit = 6;
+        } else if (wpField == WP_FIELD_GROUP_SERVER) {
+            limit = 24;
+        }
+        if (keyCode == KEY_BACK || keyCode == KEY_DELETE) {
+            if (wpEditBuffer != null && wpEditBuffer.length() > 0) {
+                wpEditBuffer = wpEditBuffer.substring(0, wpEditBuffer.length() - 1);
+            }
+            return true;
+        }
+        if (typedChar >= 32 && typedChar != 127 && typedChar != '|') {
+            if (wpEditBuffer == null) {
+                wpEditBuffer = "";
+            }
+            if (wpEditBuffer.length() < limit) {
+                wpEditBuffer = wpEditBuffer + typedChar;
+            }
+        }
+        return true;
+    }
+
+    private void keyWaypoints(int keyCode) {
+        if (wpPane == WP_PANE_GROUP_EDIT) {
+            if (keyCode == KEY_ENTER) {
+                wpCommitGroupEdit();
+            }
+            return;
+        }
+        if (wpPane == WP_PANE_GROUP_DELETE) {
+            if (keyCode == KEY_ENTER) {
+                wpCommitGroupDelete(true);
+            }
+            return;
+        }
+        if (wpPane == WP_PANE_TRANSFER) {
+            return;
+        }
+        if (keyCode == WP_KEY_N) {
+            wpCreateWaypoint();
+            return;
+        }
+        if (keyCode == KEY_DELETE) {
+            wpDeleteSelected();
+            return;
+        }
+        if (keyCode == KEY_UP || keyCode == KEY_DOWN) {
+            if (wpOrderCount == 0) {
+                return;
+            }
+            int pos = -1;
+            for (int i = 0; i < wpOrderCount; i++) {
+                if (wpOrder[i] == wpSelected) {
+                    pos = i;
+                    break;
+                }
+            }
+            if (pos < 0) {
+                pos = 0;
+            } else {
+                pos += keyCode == KEY_UP ? -1 : 1;
+            }
+            pos = clampInt(pos, 0, wpOrderCount - 1);
+            int idx = wpOrder[pos];
+            wpSelected = idx;
+            wpSelectedId = wpId[idx] == null ? "" : wpId[idx];
+            int view = Math.max(1, wpListVisibleRows);
+            if (pos < wpListScroll) {
+                wpListScroll = pos;
+            } else if (pos >= wpListScroll + view) {
+                wpListScroll = pos - view + 1;
+            }
+            return;
+        }
+        if (keyCode == KEY_ENTER && wpWaypointIndex(wpSelectedId) >= 0) {
+            wpStartEditField(WP_FIELD_NAME);
+        }
+    }
+
+    /** Esc inside the waypoint pane modes (field Esc is swallowed earlier). */
+    private boolean keyWaypointsEscape() {
+        if (wpPane == WP_PANE_GROUP_EDIT || wpPane == WP_PANE_GROUP_DELETE
+                || wpPane == WP_PANE_TRANSFER) {
+            wpField = -1;
+            wpPane = WP_PANE_WAYPOINT;
+            wpGroupEditIndex = -1;
+            return true;
+        }
+        return false;
+    }
 
     private void drawRailEmotes() {
         int y = railY + PAD;
@@ -8717,6 +11464,7 @@ public class OjbsScreen extends axu {
             return;
         }
         if (selectedTab == TAB_WAYPOINTS) {
+            layoutWaypointsTab();
             return;
         }
         int x = railX + PAD;
@@ -8950,6 +11698,9 @@ public class OjbsScreen extends axu {
         }
         if (selectedTab == TAB_MODS) {
             layoutCards();
+            return;
+        }
+        if (selectedTab == TAB_WAYPOINTS) {
             return;
         }
         if (listTop < 0 || listBottom < listTop) {
@@ -12431,6 +15182,9 @@ public class OjbsScreen extends axu {
             profileRenameKey(typedChar, keyCode);
             return;
         }
+        if (selectedTab == TAB_WAYPOINTS && keyWaypointsText(typedChar, keyCode)) {
+            return;
+        }
         if (pickerHexKey(typedChar, keyCode)) {
             return;
         }
@@ -12517,9 +15271,11 @@ public class OjbsScreen extends axu {
         switch (selectedTab) {
             case TAB_MODS:
             case TAB_HUD:
-            case TAB_WAYPOINTS:
             case TAB_STAFF:
                 keyMods(typedChar, keyCode);
+                break;
+            case TAB_WAYPOINTS:
+                keyWaypoints(keyCode);
                 break;
             case TAB_EMOTES:
                 keyEmotes(keyCode);
@@ -12915,6 +15671,9 @@ public class OjbsScreen extends axu {
     }
 
     private void handleEscape() {
+        if (selectedTab == TAB_WAYPOINTS && keyWaypointsEscape()) {
+            return;
+        }
         if (chatTabEditField >= 0) {
             chatTabEditField = -1;
             return;
@@ -13044,7 +15803,7 @@ public class OjbsScreen extends axu {
                 mouseSettings(mouseX, mouseY, mouseButton);
                 break;
             case TAB_WAYPOINTS:
-                mouseAux(mouseX, mouseY);
+                mouseWaypoints(mouseX, mouseY, mouseButton);
                 break;
             case TAB_STAFF:
                 mouseStaff(mouseX, mouseY, mouseButton);
@@ -13642,6 +16401,15 @@ public class OjbsScreen extends axu {
                 } else if (!hudEditMode && focusArea == AREA_DETAIL) {
                     optScroll = clampInt(optScroll + step, 0,
                             Math.max(0, optPackRowCount - optVisibleRows));
+                }
+            } else if (selectedTab == TAB_WAYPOINTS) {
+                if (inRect(mouseX, mouseY, wpRailX, wpGroupListTop, wpRailW,
+                        Math.max(0, wpGroupListBottom - wpGroupListTop))) {
+                    wpGroupScroll = clampInt(wpGroupScroll + (wheel > 0 ? -1 : 1), 0,
+                            Math.max(0, wpGroupCount + 1 - Math.max(1, wpGroupVisibleRows)));
+                } else if (inRect(mouseX, mouseY, wpListX, wpListY, wpListW, wpListH)) {
+                    wpListScroll = clampInt(wpListScroll + step, 0,
+                            Math.max(0, wpOrderCount - Math.max(1, wpListVisibleRows)));
                 }
             } else if (selectedTab == TAB_SETTINGS) {
                 if (settingsChip == SETTINGS_CHAT && chatPage == CHAT_PAGE_TABS
