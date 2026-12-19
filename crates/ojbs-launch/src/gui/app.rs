@@ -28,7 +28,9 @@ use super::config::{
 use super::integration::{self, UpdateLevel};
 use super::launch_options::{self, ProfileLaunchOptions};
 use super::lunar_assets;
-use super::profiles::{self, ProfileStore, ProfileSummary};
+use super::profiles::{
+    self, LunarImportAction, LunarImportOutcome, LunarImportPreview, ProfileStore, ProfileSummary,
+};
 use super::render::{Align, FontRole, Rect, Renderer, RgbaFit, RgbaImage};
 use super::servers::{self, PingState, ServerEntry, ServerStatus};
 use super::theme::{self, Metrics};
@@ -130,6 +132,8 @@ pub enum Field {
     LogSearch,
     // Profiles tab (per-profile launch override editor).
     ProfileExtraJvmArgs,
+    // Profiles tab (Import from Lunar panel).
+    LunarImportSource,
 }
 
 impl Field {
@@ -152,6 +156,7 @@ impl Field {
             Field::UpdateChannel => Field::UpdateChannel,
             Field::LogSearch => Field::LogSearch,
             Field::ProfileExtraJvmArgs => Field::ProfileExtraJvmArgs,
+            Field::LunarImportSource => Field::LunarImportSource,
         }
     }
 
@@ -173,6 +178,7 @@ impl Field {
             Field::UpdateChannel => 32,
             Field::LogSearch => LOG_SEARCH_MAX_CHARS,
             Field::ProfileExtraJvmArgs => super::config::MAX_EXTRA_JVM_ARGS_CHARS,
+            Field::LunarImportSource => 260,
         }
     }
 }
@@ -265,6 +271,9 @@ pub enum Action {
     SetProfileIcon(usize, String, String),
     EditProfileSetting(usize, String, String, serde_json::Value),
     SelectProfileSettingFile(usize),
+    PreviewLunarImport,
+    ConfirmLunarImport,
+    CancelLunarImport,
     SelectServer(usize),
     JoinServer(usize),
     PingServer(usize),
@@ -958,6 +967,15 @@ pub struct App {
     pub profile_options_editor: bool,
     /// Buffer for the profile override's extra JVM args field.
     pub profile_extra_args_input: String,
+    /// Lunar root the Import from Lunar panel reads from (user-editable in the panel).
+    pub lunar_import_source: String,
+    /// Open import preview; `None` closes the panel. Rows come from
+    /// [`ProfileStore::preview_lunar_import`].
+    pub lunar_import_preview: Option<LunarImportPreview>,
+    /// Last completed import (counts shown in the status line).
+    pub lunar_import_outcome: Option<LunarImportOutcome>,
+    /// Source root captured by the preview, so Confirm imports exactly what was shown.
+    lunar_import_source_used: Option<PathBuf>,
     // -- Servers tab --
     pub servers: Vec<ServerEntry>,
     pub servers_error: Option<String>,
@@ -1028,6 +1046,7 @@ impl App {
         let lunar_found = paths.lunar_settings.is_file();
         let offline_input = config.account.offline_name.clone();
         let mc_root = worker::default_mc_root();
+        let lunar_import_source = paths.lunar_dir.display().to_string();
         let mut app = Self {
             config,
             paths,
@@ -1068,6 +1087,10 @@ impl App {
             profile_setting_value: String::new(),
             profile_options_editor: false,
             profile_extra_args_input: String::new(),
+            lunar_import_source,
+            lunar_import_preview: None,
+            lunar_import_outcome: None,
+            lunar_import_source_used: None,
             servers: Vec::new(),
             servers_error: None,
             servers_notice: None,
@@ -2379,6 +2402,7 @@ impl App {
             Field::UpdateChannel => &self.config.update_channel,
             Field::LogSearch => &self.config.log_search,
             Field::ProfileExtraJvmArgs => &self.profile_extra_args_input,
+            Field::LunarImportSource => &self.lunar_import_source,
         }
     }
 
@@ -2400,6 +2424,7 @@ impl App {
             Field::UpdateChannel => &mut self.config.update_channel,
             Field::LogSearch => &mut self.config.log_search,
             Field::ProfileExtraJvmArgs => &mut self.profile_extra_args_input,
+            Field::LunarImportSource => &mut self.lunar_import_source,
         }
     }
 
@@ -2455,6 +2480,13 @@ impl App {
                     self.focus = None;
                     return true;
                 }
+                if self.lunar_import_preview.take().is_some() {
+                    self.lunar_import_source_used = None;
+                    if self.focus == Some(Field::LunarImportSource) {
+                        self.focus = None;
+                    }
+                    return true;
+                }
                 self.focus.take().is_some()
             }
             VK_BACK => {
@@ -2496,6 +2528,7 @@ impl App {
                         Field::ServerSearch => {}
                         Field::ProfileName => self.commit_profile_rename(),
                         Field::ProfileExtraJvmArgs => self.commit_profile_extra_args(),
+                        Field::LunarImportSource => self.perform(Action::PreviewLunarImport),
                         Field::ProfileSettingKey | Field::ProfileSettingValue => {}
                     }
                     true
@@ -2719,6 +2752,8 @@ impl App {
                 self.pressed = None;
                 self.version_menu_open = false;
                 self.profile_menu_open = false;
+                self.lunar_import_preview = None;
+                self.lunar_import_source_used = None;
                 if matches!(screen, Screen::Home | Screen::Settings) {
                     self.rescan_versions();
                 }
@@ -2834,6 +2869,8 @@ impl App {
                 }
             }
             Action::ReloadProfiles => {
+                self.lunar_import_preview = None;
+                self.lunar_import_source_used = None;
                 self.reload_profiles();
                 let msg = match &self.profiles_error {
                     Some(e) => e.clone(),
@@ -2864,6 +2901,9 @@ impl App {
             Action::SelectProfileSettingFile(file) => {
                 self.profile_setting_file = file.min(profiles::PROFILE_SETTING_FILES.len() - 1)
             }
+            Action::PreviewLunarImport => self.do_preview_lunar_import(),
+            Action::ConfirmLunarImport => self.do_confirm_lunar_import(),
+            Action::CancelLunarImport => self.do_cancel_lunar_import(),
             // -- servers tab -------------------------------------------------
             Action::SelectServer(index) => self.do_select_server(index),
             Action::PingServer(index) => self.do_ping_server(index),
@@ -3450,6 +3490,73 @@ impl App {
                 self.profile_ok(format!("Set {file} · {key} = {value}."));
             }
             Err(error) => self.profile_err(error),
+        }
+    }
+
+    /// Open (or refresh) the Import from Lunar panel for [`App::lunar_import_source`].
+    fn do_preview_lunar_import(&mut self) {
+        let raw = self.lunar_import_source.trim().to_string();
+        if self.profile_store.is_none() {
+            self.profile_store_unavailable();
+            return;
+        }
+        let preview = if raw.is_empty() {
+            LunarImportPreview {
+                error: Some("Enter the Lunar folder to import from first.".to_string()),
+                ..Default::default()
+            }
+        } else {
+            self.profile_store
+                .as_ref()
+                .unwrap()
+                .preview_lunar_import(Path::new(&raw))
+        };
+        self.lunar_import_source_used = if raw.is_empty() { None } else { Some(PathBuf::from(raw)) };
+        self.lunar_import_outcome = None;
+        let tone = if preview.error.is_some() { Tone::Warn } else { Tone::Info };
+        let summary = preview.summary();
+        self.lunar_import_preview = Some(preview);
+        self.set_status("Profiles", summary, tone);
+    }
+
+    /// Run the previewed import; the panel closes and the profile list reloads.
+    fn do_confirm_lunar_import(&mut self) {
+        let Some(source) = self.lunar_import_source_used.clone() else {
+            self.set_status("Profiles", "Preview the Lunar import first.", Tone::Warn);
+            return;
+        };
+        if self.profile_store.is_none() {
+            self.profile_store_unavailable();
+            return;
+        }
+        let result = self.profile_store.as_mut().unwrap().import_from_lunar(&source);
+        match result {
+            Ok(outcome) => {
+                let message = lunar_import_outcome_text(&outcome);
+                let tone = if outcome.failures.is_empty() { Tone::Ok } else { Tone::Warn };
+                self.lunar_import_outcome = Some(outcome);
+                self.lunar_import_preview = None;
+                self.lunar_import_source_used = None;
+                if self.focus == Some(Field::LunarImportSource) {
+                    self.focus = None;
+                }
+                self.reload_profiles();
+                self.profiles_notice = Some((tone, message.clone()));
+                self.set_status("Profiles", message, tone);
+            }
+            Err(error) => self.profile_err(format!("Lunar import failed: {error}")),
+        }
+    }
+
+    /// Close the Import from Lunar panel without writing anything.
+    fn do_cancel_lunar_import(&mut self) {
+        let was_open = self.lunar_import_preview.take().is_some();
+        self.lunar_import_source_used = None;
+        if self.focus == Some(Field::LunarImportSource) {
+            self.focus = None;
+        }
+        if was_open {
+            self.set_status("Profiles", "Lunar profile import cancelled.", Tone::Info);
         }
     }
 
@@ -5972,8 +6079,9 @@ impl App {
         r.pop_clip(saved_clip);
 
         let reload_label = "Reload";
-        let rw = m.px(92);
-        let reload_rect = Rect::new(lx, footer_y, rw, btn_h);
+        let gap = m.px(8);
+        let bw = ((lw - gap * 2) / 3).max(m.px(1));
+        let reload_rect = Rect::new(lx, footer_y, bw, btn_h);
         self.button(
             r,
             reload_rect,
@@ -5982,7 +6090,7 @@ impl App {
             FontRole::BodySemibold,
             Action::ReloadProfiles,
         );
-        let new_rect = Rect::new(reload_rect.right() + m.px(8), footer_y, m.px(84), btn_h);
+        let new_rect = Rect::new(reload_rect.right() + gap, footer_y, bw, btn_h);
         self.button(
             r,
             new_rect,
@@ -5990,6 +6098,15 @@ impl App {
             ButtonKind::Primary,
             FontRole::BodySemibold,
             Action::CreateProfile,
+        );
+        let import_rect = Rect::new(new_rect.right() + gap, footer_y, bw, btn_h);
+        self.button(
+            r,
+            import_rect,
+            "Import",
+            ButtonKind::Secondary,
+            FontRole::BodySemibold,
+            Action::PreviewLunarImport,
         );
         r.text(
             "Writes go through ProfileStore: atomic save, .ojbs.bak kept.",
@@ -6014,6 +6131,10 @@ impl App {
         );
 
         // ---- detail card --------------------------------------------------
+        if self.lunar_import_preview.is_some() {
+            self.paint_lunar_import_panel(r, detail);
+            return;
+        }
         self.paint_card(r, detail);
         let dx = detail.x + pad;
         let dw = (detail.w - pad * 2).max(0);
@@ -6427,6 +6548,212 @@ impl App {
                 Align::Left,
             );
         }
+    }
+
+    /// Import from Lunar panel (replaces the profile detail card while open): editable
+    /// source root, source/destination paths, one row per previewed profile and the
+    /// Confirm/Cancel footer.
+    fn paint_lunar_import_panel(&mut self, r: &mut Renderer, rect: Rect) {
+        let m = r.metrics();
+        let pad = m.px(14);
+        self.paint_card(r, rect);
+        let x = rect.x + pad;
+        let w = (rect.w - pad * 2).max(0);
+        let mut y = rect.y + pad;
+        let eyebrow_h = m.px(16);
+        let preview = self.lunar_import_preview.clone().unwrap_or_default();
+        let dest_root = self
+            .profile_store
+            .as_ref()
+            .map(|store| store.game_dir().to_path_buf())
+            .unwrap_or_else(|| profiles::game_settings_dir(&self.paths.lunar_dir));
+
+        self.paint_eyebrow(
+            r,
+            Rect::new(x, y, w, eyebrow_h),
+            "IMPORT FROM LUNAR",
+            nav_asset(Screen::Profiles),
+        );
+        y += eyebrow_h + m.px(6);
+
+        let summary = preview.summary();
+        let summary_color = if preview.error.is_some() {
+            theme::DANGER
+        } else if preview.importable() > 0 {
+            theme::SUCCESS
+        } else {
+            theme::TEXT_MUTED
+        };
+        r.text(
+            &summary,
+            Rect::new(x, y, w, m.px(16)),
+            FontRole::Caption,
+            summary_color,
+            Align::Left,
+        );
+        y += m.px(20);
+
+        // Source root: editable path plus a Preview button that re-plans.
+        let preview_w = m.px(74);
+        let input_w = (w - preview_w - m.px(8)).max(m.px(80));
+        self.paint_input_field(
+            r,
+            Rect::new(x, y, input_w, m.px(30)),
+            Field::LunarImportSource,
+            "Source Lunar folder",
+            FontRole::Mono,
+        );
+        self.button(
+            r,
+            Rect::new(x + input_w + m.px(8), y, (w - input_w - m.px(8)).max(0), m.px(30)),
+            "Preview",
+            ButtonKind::Secondary,
+            FontRole::CaptionSemibold,
+            Action::PreviewLunarImport,
+        );
+        y += m.px(30) + m.px(8);
+
+        let source_root = if preview.source.as_os_str().is_empty() {
+            "(not scanned yet)".to_string()
+        } else {
+            preview.source.display().to_string()
+        };
+        for line in [
+            format!("Source: {source_root}"),
+            format!("Destination: {}", dest_root.display()),
+        ] {
+            let cut = r.ellipsize(&line, w, FontRole::Micro);
+            r.text(
+                &cut,
+                Rect::new(x, y, w, m.px(12)),
+                FontRole::Micro,
+                theme::TEXT_MUTED,
+                Align::Left,
+            );
+            y += m.px(13);
+        }
+        y += m.px(4);
+
+        let footer_h = m.px(32);
+        let footer_y = rect.bottom() - pad - footer_h;
+        let rows = Rect::new(x, y, w, (footer_y - m.px(8) - y).max(0));
+        if rows.h > m.px(20) {
+            let saved = r.push_clip(rows);
+            let row_h = m.px(48);
+            let mut visible = (rows.h / row_h).max(0) as usize;
+            if preview.items.len() > visible && visible > 0 {
+                visible -= 1; // reserve the "more" caption line
+            }
+            let more = preview.items.len().saturating_sub(visible);
+            if preview.items.is_empty() {
+                r.text(
+                    "No Lunar profiles found at the source folder.",
+                    Rect::new(rows.x, rows.y, rows.w, m.px(16)),
+                    FontRole::Caption,
+                    theme::TEXT_MUTED,
+                    Align::Left,
+                );
+            }
+            for (i, item) in preview.items.iter().take(visible).enumerate() {
+                let row = Rect::new(rows.x, rows.y + i as i32 * row_h, rows.w, row_h - m.px(4));
+                r.round_rect(row, m.px(6), theme::RAISED, Some(theme::BORDER_SOFT));
+                let badge = item.action.label();
+                let badge_color = match item.action {
+                    LunarImportAction::Create => theme::SUCCESS,
+                    LunarImportAction::Update => theme::ACCENT,
+                    LunarImportAction::Skip => theme::TEXT_MUTED,
+                };
+                let badge_w = r.text_width(badge, FontRole::Micro);
+                r.text(
+                    badge,
+                    Rect::new(
+                        row.right() - m.px(8) - badge_w,
+                        row.y + m.px(4),
+                        badge_w + m.px(2),
+                        m.px(14),
+                    ),
+                    FontRole::Micro,
+                    badge_color,
+                    Align::Right,
+                );
+                let text_x = row.x + m.px(8);
+                let text_w = (row.right() - m.px(8) - badge_w - m.px(10) - text_x).max(0);
+                let title = if item.source_name == item.display_name {
+                    item.display_name.clone()
+                } else {
+                    format!("{}  ({})", item.display_name, item.source_name)
+                };
+                r.text(
+                    &title,
+                    Rect::new(text_x, row.y + m.px(3), text_w, m.px(16)),
+                    FontRole::BodySemibold,
+                    if item.action == LunarImportAction::Skip {
+                        theme::TEXT_DIM
+                    } else {
+                        theme::TEXT
+                    },
+                    Align::Left,
+                );
+                let target = if item.target_name.is_empty() {
+                    "skipped".to_string()
+                } else {
+                    format!("→ {}", item.target_name)
+                };
+                r.text(
+                    &format!("{target} · {}", item.detail()),
+                    Rect::new(text_x, row.y + m.px(19), text_w, m.px(12)),
+                    FontRole::Caption,
+                    theme::TEXT_MUTED,
+                    Align::Left,
+                );
+                if !item.note.is_empty() {
+                    let note = r.ellipsize(&item.note, text_w, FontRole::Caption);
+                    r.text(
+                        &note,
+                        Rect::new(text_x, row.y + m.px(32), text_w, m.px(12)),
+                        FontRole::Caption,
+                        theme::WARNING,
+                        Align::Left,
+                    );
+                }
+            }
+            if more > 0 {
+                r.text(
+                    &format!(
+                        "… {more} more profile(s) not shown; the import still covers all of them."
+                    ),
+                    Rect::new(rows.x, rows.y + visible as i32 * row_h, rows.w, m.px(14)),
+                    FontRole::Caption,
+                    theme::TEXT_MUTED,
+                    Align::Left,
+                );
+            }
+            r.pop_clip(saved);
+        }
+
+        let can_import = preview.error.is_none() && preview.importable() > 0;
+        let confirm = Rect::new(x, footer_y, m.px(118), footer_h);
+        if can_import {
+            self.button(
+                r,
+                confirm,
+                "Confirm import",
+                ButtonKind::Primary,
+                FontRole::CaptionSemibold,
+                Action::ConfirmLunarImport,
+            );
+        } else {
+            self.paint_disabled_button(r, confirm, "Confirm import", FontRole::CaptionSemibold);
+        }
+        let cancel = Rect::new(confirm.right() + m.px(8), footer_y, m.px(84), footer_h);
+        self.button(
+            r,
+            cancel,
+            "Cancel",
+            ButtonKind::Secondary,
+            FontRole::CaptionSemibold,
+            Action::CancelLunarImport,
+        );
     }
 
     /// Inline editor for the selected profile's launch override (shown in the summary box
@@ -8358,6 +8685,27 @@ pub fn clamp_scroll(offset: usize, len: usize, visible: usize) -> usize {
     offset.min(len.saturating_sub(visible))
 }
 
+/// Status line for a finished Lunar import: new / updated / skipped / failed counts.
+pub fn lunar_import_outcome_text(outcome: &LunarImportOutcome) -> String {
+    let mut created = 0usize;
+    let mut updated = 0usize;
+    for item in &outcome.preview.items {
+        if !outcome.imported.iter().any(|name| name == &item.target_name) {
+            continue;
+        }
+        match item.action {
+            LunarImportAction::Create => created += 1,
+            LunarImportAction::Update => updated += 1,
+            LunarImportAction::Skip => {}
+        }
+    }
+    format!(
+        "Lunar import: {created} new, {updated} updated, {} skipped, {} failed.",
+        outcome.preview.skip_count(),
+        outcome.failures.len()
+    )
+}
+
 /// First free "New Profile [N]" name in the store (the store still validates the result).
 fn next_profile_name(store: &ProfileStore) -> String {
     for n in 1..=profiles::MAX_PROFILES {
@@ -8468,6 +8816,7 @@ fn field_placeholder(field: Field) -> &'static str {
         Field::UpdateChannel => "stable",
         Field::LogSearch => "Search logs…",
         Field::ProfileExtraJvmArgs => "-Dprofile=1",
+        Field::LunarImportSource => r"C:\Users\you\.lunarclient",
     }
 }
 
@@ -10316,6 +10665,195 @@ mod tests {
         app.perform(Action::DuplicateProfile(99));
         app.perform(Action::DeleteProfile(99));
         app.perform(Action::SetProfileIcon(99, "x".into(), String::new()));
+    }
+
+    /// A second Lunar install under `root` with two profiles (one name conflicts with the
+    /// destination fixture used by the import tests).
+    fn lunar_import_source_fixture(root: &Path) -> PathBuf {
+        let lunar = root.join("other-lunar");
+        let game = profiles::game_settings_dir(&lunar);
+        std::fs::create_dir_all(game.join("UHC")).unwrap();
+        std::fs::create_dir_all(game.join("Local PvP")).unwrap();
+        std::fs::write(game.join("UHC").join("general.json"), br#"{"nametag":true}"#).unwrap();
+        std::fs::write(
+            game.join("Local PvP").join("mods.json"),
+            br#"{"FPS":{"enabled":true}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            game.join("profile_manager.json"),
+            serde_json::to_vec(&serde_json::json!([
+                {"name": "UHC", "displayName": "UHC"},
+                {"name": "Local PvP", "displayName": "Local PvP"}
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+        lunar
+    }
+
+    fn import_item(
+        name: &str,
+        action: LunarImportAction,
+        target: &str,
+    ) -> profiles::LunarImportItem {
+        profiles::LunarImportItem {
+            source_name: name.to_string(),
+            display_name: name.to_string(),
+            action,
+            target_name: target.to_string(),
+            note: String::new(),
+            general_keys: 0,
+            keybinds: 0,
+            performance_keys: 0,
+            mods_enabled: 0,
+            mods_total: 0,
+            mod_overrides: 0,
+        }
+    }
+
+    #[test]
+    fn lunar_import_outcome_text_counts_new_updated_skipped_and_failed() {
+        let preview = LunarImportPreview {
+            source: PathBuf::from(r"C:\other\.lunarclient\settings\game"),
+            source_found: true,
+            error: None,
+            items: vec![
+                import_item("A", LunarImportAction::Create, "A"),
+                import_item("B", LunarImportAction::Update, "B"),
+                import_item("C", LunarImportAction::Skip, ""),
+            ],
+        };
+        let outcome = LunarImportOutcome {
+            preview,
+            imported: vec!["A".to_string(), "B".to_string()],
+            failures: vec!["D: boom".to_string()],
+        };
+        assert_eq!(
+            lunar_import_outcome_text(&outcome),
+            "Lunar import: 1 new, 1 updated, 1 skipped, 1 failed."
+        );
+        // An import where everything was skipped still reads cleanly.
+        let empty = LunarImportOutcome::default();
+        assert_eq!(
+            lunar_import_outcome_text(&empty),
+            "Lunar import: 0 new, 0 updated, 0 skipped, 0 failed."
+        );
+    }
+
+    #[test]
+    fn lunar_import_preview_cancels_confirms_and_reimports_as_update() {
+        let root = TempRoot::new("lunar-import");
+        let paths = test_paths(&root.0);
+        let game = profiles::game_settings_dir(&paths.lunar_dir);
+        std::fs::create_dir_all(game.join("Default")).unwrap();
+        std::fs::write(
+            game.join("profile_manager.json"),
+            serde_json::to_vec(&serde_json::json!([
+                {"name": "Default", "displayName": "Default", "default": true, "active": true},
+                {"name": "Local PvP", "displayName": "Local PvP"}
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+        let source = lunar_import_source_fixture(&root.0);
+        let source_game = profiles::game_settings_dir(&source);
+
+        let mut app = App::new(
+            GuiConfig::load(&paths.own, &paths.lunar_settings),
+            paths.clone(),
+        );
+        app.perform(Action::Nav(Screen::Profiles));
+        let before = app.profiles.len();
+        app.lunar_import_source = source.display().to_string();
+
+        // Open: pure preview, source and destination roots named.
+        app.perform(Action::PreviewLunarImport);
+        let preview = app.lunar_import_preview.clone().expect("panel opened");
+        assert_eq!(preview.source, source_game);
+        assert_eq!(preview.create_count(), 2);
+        assert_eq!(preview.update_count(), 0);
+        assert!(preview.importable() > 0);
+        let uhc = preview.items.iter().find(|i| i.source_name == "UHC").unwrap();
+        assert_eq!(uhc.target_name, "UHC");
+        let conflict = preview.items.iter().find(|i| i.source_name == "Local PvP").unwrap();
+        assert_eq!(conflict.target_name, "Local PvP 2", "conflict renamed");
+        assert!(conflict.note.contains("renamed from"), "{}", conflict.note);
+        assert_eq!(app.status_title, "Profiles");
+        assert!(app.status.contains("2 profile(s) to import"), "{}", app.status);
+        assert_eq!(app.profiles.len(), before, "preview writes nothing");
+
+        // Cancel closes the panel and leaves the store alone.
+        app.perform(Action::CancelLunarImport);
+        assert!(app.lunar_import_preview.is_none());
+        assert_eq!(app.profiles.len(), before);
+        assert_eq!(app.status, "Lunar profile import cancelled.");
+
+        // Confirm runs the import, reports counts and refreshes the list.
+        app.perform(Action::PreviewLunarImport);
+        app.perform(Action::ConfirmLunarImport);
+        assert!(app.lunar_import_preview.is_none());
+        assert_eq!(app.profiles.len(), before + 2);
+        let outcome = app.lunar_import_outcome.clone().expect("outcome kept");
+        assert_eq!(outcome.imported.len(), 2);
+        assert!(outcome.failures.is_empty());
+        assert_eq!(app.status_tone, Tone::Ok);
+        assert_eq!(app.status, lunar_import_outcome_text(&outcome));
+        assert_eq!(app.status, "Lunar import: 2 new, 0 updated, 0 skipped, 0 failed.");
+        assert!(app.profiles.iter().any(|p| p.entry.name == "UHC"));
+        assert!(app.profiles.iter().any(|p| p.entry.name == "Local PvP 2"));
+        assert!(game.join("UHC").join(profiles::IMPORT_MARKER_FILE).is_file());
+        assert!(game.join("UHC").join("general.json").is_file());
+
+        // A second preview sees the markers: updates, never duplicates.
+        app.perform(Action::PreviewLunarImport);
+        let preview = app.lunar_import_preview.clone().unwrap();
+        assert_eq!(preview.create_count(), 0);
+        assert_eq!(preview.update_count(), 2);
+        app.perform(Action::ConfirmLunarImport);
+        assert_eq!(app.profiles.len(), before + 2, "no duplicate profiles");
+        assert_eq!(app.status, "Lunar import: 0 new, 2 updated, 0 skipped, 0 failed.");
+    }
+
+    #[test]
+    fn lunar_import_actions_map_and_paint_registers_the_panel() {
+        let root = TempRoot::new("lunar-import-paint");
+        let paths = test_paths(&root.0);
+        let game = profiles::game_settings_dir(&paths.lunar_dir);
+        std::fs::create_dir_all(game.join("Default")).unwrap();
+        std::fs::write(
+            game.join("profile_manager.json"),
+            br#"[{"name":"Default","displayName":"Default","default":true,"active":true}]"#,
+        )
+        .unwrap();
+        let source = lunar_import_source_fixture(&root.0);
+
+        let mut app = App::new(
+            GuiConfig::load(&paths.own, &paths.lunar_settings),
+            paths.clone(),
+        );
+        app.screen = Screen::Profiles;
+        app.lunar_import_source = source.display().to_string();
+        app.perform(Action::PreviewLunarImport);
+        assert!(app.lunar_import_preview.is_some());
+
+        let Ok(mut r) = Renderer::new(1120, 720, 96) else {
+            return;
+        };
+        app.paint(&mut r, 1120, 720);
+        fn has(app: &App, f: impl Fn(&Action) -> bool) -> bool {
+            app.hits.iter().any(|hit| f(&hit.action))
+        }
+        assert!(has(&app, |a| matches!(a, Action::PreviewLunarImport)));
+        assert!(has(&app, |a| matches!(a, Action::ConfirmLunarImport)));
+        assert!(has(&app, |a| matches!(a, Action::CancelLunarImport)));
+        assert!(has(&app, |a| matches!(a, Action::FocusField(Field::LunarImportSource))));
+
+        // Escape closes the panel before it drops focus.
+        app.perform(Action::FocusField(Field::LunarImportSource));
+        assert!(app.on_key_down(0x1B));
+        assert!(app.lunar_import_preview.is_none());
+        assert_eq!(app.focus, None);
     }
 
     #[test]
