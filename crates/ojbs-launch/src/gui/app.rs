@@ -19,9 +19,9 @@ use super::accounts::{
     self, AccountRow, ExpiryState, RefreshEvent, RefreshHandle, SignInEvent, SignInHandle,
 };
 use super::config::{
-    ConfigPaths, GuiConfig, LowLatencyConfig, GAME_HEIGHT_MAX, GAME_HEIGHT_MIN, GAME_RES_STEP,
-    GAME_WIDTH_MAX, GAME_WIDTH_MIN, LOG_SEARCH_MAX_CHARS, MEMORY_MAX_MB, MEMORY_MIN_MB,
-    MEMORY_STEP_MB,
+    ConfigPaths, GuiConfig, JvmTuningField, LowLatencyConfig, COLLECTOR_G1, COLLECTOR_ZGC,
+    GAME_HEIGHT_MAX, GAME_HEIGHT_MIN, GAME_RES_STEP, GAME_WIDTH_MAX, GAME_WIDTH_MIN,
+    LOG_SEARCH_MAX_CHARS, MEMORY_MAX_MB, MEMORY_MIN_MB, MEMORY_STEP_MB,
 };
 use super::integration::{self, UpdateLevel};
 use super::launch_options::{self, ProfileLaunchOptions};
@@ -61,6 +61,8 @@ pub const SETTINGS_SCROLL_STEP: i32 = 120;
 pub const FPS_STEP: u32 = 30;
 /// First cap chosen when the stepper leaves `0 = automatic`.
 pub const FPS_AUTO_START: u32 = 60;
+/// GC pause target stepper grid (ms) for the JVM tuning profile.
+pub const JVM_PAUSE_STEP: u32 = 5;
 
 /// Sidebar destinations. `Settings` sits at the bottom of the rail; the other three are the
 /// main list.
@@ -303,6 +305,10 @@ pub enum Action {
     LowLatencyFpsUp,
     LowLatencyPreRenderDown,
     LowLatencyPreRenderUp,
+    JvmTuningToggle(JvmTuningField),
+    JvmPauseDown,
+    JvmPauseUp,
+    JvmCollectorCycle,
     ToggleAfterLaunch,
     ToggleHideToTray,
     ToggleAutoUpdate,
@@ -517,6 +523,9 @@ pub enum SettingControl {
     LowLatencyToggle(LowLatencyField),
     FpsStepper,
     PreRenderStepper,
+    JvmTuningToggle(JvmTuningField),
+    JvmPauseStepper,
+    JvmCollectorCycle,
     JavaPathInput,
     JavaAutoDownloadToggle,
     JavaStore,
@@ -565,6 +574,16 @@ const SETTINGS_ROWS: &[SettingSpec] = &[
     SettingSpec { section: "PERFORMANCE", name: "High-resolution timer", description: "Low-latency sub-option: raise the Windows timer rate.", keywords: &["performance", "latency", "timer"], control: SettingControl::LowLatencyToggle(LowLatencyField::TimerResolution) },
     SettingSpec { section: "PERFORMANCE", name: "GC preset", description: "Low-latency sub-option: tuned garbage collector flags.", keywords: &["performance", "latency", "gc", "jvm"], control: SettingControl::LowLatencyToggle(LowLatencyField::GcPreset) },
     SettingSpec { section: "PERFORMANCE", name: "Raw input", description: "Low-latency sub-option: bypass mouse acceleration.", keywords: &["performance", "latency", "mouse", "input"], control: SettingControl::LowLatencyToggle(LowLatencyField::RawInput) },
+    SettingSpec { section: "PERFORMANCE", name: "GC pause target", description: "MaxGCPauseMillis for the G1 preset (5-200 ms, default 20).", keywords: &["performance", "gc", "pause", "jvm"], control: SettingControl::JvmPauseStepper },
+    SettingSpec { section: "PERFORMANCE", name: "GC collector", description: "G1 or ZGC; ZGC needs Java 11+ and falls back on Java 8.", keywords: &["performance", "gc", "collector", "zgc", "g1"], control: SettingControl::JvmCollectorCycle },
+    SettingSpec { section: "PERFORMANCE", name: "Secure mode", description: "Disable the JVM attach mechanism unless overridden.", keywords: &["performance", "gc", "secure", "attach", "jvm"], control: SettingControl::JvmTuningToggle(JvmTuningField::Secure) },
+    SettingSpec { section: "PERFORMANCE", name: "Parallel reference processing", description: "JVM tuning: add -XX:+ParallelRefProcEnabled.", keywords: &["performance", "gc", "reference", "jvm"], control: SettingControl::JvmTuningToggle(JvmTuningField::ParallelRefProc) },
+    SettingSpec { section: "PERFORMANCE", name: "Disable explicit GC", description: "JVM tuning: ignore System.gc() with -XX:+DisableExplicitGC.", keywords: &["performance", "gc", "explicit", "jvm"], control: SettingControl::JvmTuningToggle(JvmTuningField::DisableExplicitGc) },
+    SettingSpec { section: "PERFORMANCE", name: "Pre-touch heap", description: "JVM tuning: -Xms equals -Xmx plus -XX:+AlwaysPreTouch.", keywords: &["performance", "gc", "heap", "pretouch", "jvm"], control: SettingControl::JvmTuningToggle(JvmTuningField::PreTouch) },
+    SettingSpec { section: "PERFORMANCE", name: "Cap concurrent GC threads", description: "JVM tuning: -XX:ConcGCThreads at most 2.", keywords: &["performance", "gc", "threads", "jvm"], control: SettingControl::JvmTuningToggle(JvmTuningField::ConcThreads) },
+    SettingSpec { section: "PERFORMANCE", name: "Thread priority policy", description: "Experiment: -XX:ThreadPriorityPolicy=1.", keywords: &["performance", "gc", "priority", "threads", "jvm"], control: SettingControl::JvmTuningToggle(JvmTuningField::ThreadPriority) },
+    SettingSpec { section: "PERFORMANCE", name: "Disable JVM attach", description: "JVM tuning: -XX:+DisableAttachMechanism (secure mode by default).", keywords: &["performance", "gc", "attach", "jvm"], control: SettingControl::JvmTuningToggle(JvmTuningField::Attach) },
+    SettingSpec { section: "PERFORMANCE", name: "GC log", description: "Write logs/gc.log with rotated GC logging.", keywords: &["performance", "gc", "log", "jvm"], control: SettingControl::JvmTuningToggle(JvmTuningField::GcLog) },
     // -- JAVA --
     SettingSpec { section: "JAVA", name: "Java executable", description: "Explicit java.exe; empty auto-detects a Java 8 runtime.", keywords: &["java", "jre", "jdk", "path"], control: SettingControl::JavaPathInput },
     SettingSpec { section: "JAVA", name: "Download Java automatically", description: "Install the Mojang jre-legacy runtime when missing.", keywords: &["java", "jre", "download", "runtime"], control: SettingControl::JavaAutoDownloadToggle },
@@ -2922,6 +2941,10 @@ impl App {
             Action::LowLatencyFpsUp => self.step_fps_cap(FPS_STEP as i32),
             Action::LowLatencyPreRenderDown => self.step_pre_render(-1),
             Action::LowLatencyPreRenderUp => self.step_pre_render(1),
+            Action::JvmTuningToggle(field) => self.toggle_jvm_tuning(field),
+            Action::JvmPauseDown => self.step_jvm_pause(-(JVM_PAUSE_STEP as i32)),
+            Action::JvmPauseUp => self.step_jvm_pause(JVM_PAUSE_STEP as i32),
+            Action::JvmCollectorCycle => self.cycle_jvm_collector(),
             Action::ToggleAfterLaunch => self.cycle_after_launch(),
             Action::ToggleHideToTray => {
                 self.config.hide_to_tray = !self.config.hide_to_tray;
@@ -3564,6 +3587,46 @@ impl App {
         field.set(&mut self.config.low_latency, next);
         self.config.low_latency.sanitize();
         self.persist(&format!("{} {}.", field.label(), if next { "on" } else { "off" }));
+    }
+
+    fn toggle_jvm_tuning(&mut self, field: JvmTuningField) {
+        let next = !field.get(&self.config.jvm_tuning);
+        field.set(&mut self.config.jvm_tuning, next);
+        self.config.jvm_tuning.sanitize();
+        self.persist(&format!("{} {}.", field.label(), if next { "on" } else { "off" }));
+    }
+
+    fn step_jvm_pause(&mut self, delta: i32) {
+        let current = self
+            .config
+            .jvm_tuning
+            .max_gc_pause_millis
+            .unwrap_or(crate::launch::GC_PAUSE_DEFAULT_MS);
+        let next = (current as i64 + delta as i64).clamp(
+            crate::launch::GC_PAUSE_MIN_MS as i64,
+            crate::launch::GC_PAUSE_MAX_MS as i64,
+        ) as u32;
+        if self.config.jvm_tuning.max_gc_pause_millis == Some(next) {
+            return;
+        }
+        self.config.jvm_tuning.max_gc_pause_millis = Some(next);
+        self.persist(&format!("GC pause target {next} ms."));
+    }
+
+    fn cycle_jvm_collector(&mut self) {
+        let zgc = self
+            .config
+            .jvm_tuning
+            .collector
+            .trim()
+            .eq_ignore_ascii_case(COLLECTOR_ZGC);
+        let next = if zgc { COLLECTOR_G1 } else { COLLECTOR_ZGC };
+        self.config.jvm_tuning.collector = next.to_string();
+        self.config.jvm_tuning.sanitize();
+        self.persist(&format!(
+            "GC collector {}.",
+            if zgc { "G1" } else { "ZGC" }
+        ));
     }
 
     fn step_fps_cap(&mut self, delta: i32) {
@@ -7706,6 +7769,48 @@ impl App {
                     Action::LowLatencyToggle(field),
                 );
             }
+            SettingControl::JvmTuningToggle(field) => {
+                let on = field.get(&self.config.jvm_tuning);
+                self.chip_button(
+                    r,
+                    rect,
+                    if on { "On" } else { "Off" },
+                    on,
+                    Action::JvmTuningToggle(field),
+                );
+            }
+            SettingControl::JvmPauseStepper => {
+                let pause = self
+                    .config
+                    .jvm_tuning
+                    .max_gc_pause_millis
+                    .unwrap_or(crate::launch::GC_PAUSE_DEFAULT_MS);
+                self.paint_stepper(
+                    r,
+                    rect,
+                    &format!("{pause} ms"),
+                    Action::JvmPauseDown,
+                    Action::JvmPauseUp,
+                    pause > crate::launch::GC_PAUSE_MIN_MS,
+                    pause < crate::launch::GC_PAUSE_MAX_MS,
+                    m.px(64),
+                );
+            }
+            SettingControl::JvmCollectorCycle => {
+                let zgc = self
+                    .config
+                    .jvm_tuning
+                    .collector
+                    .trim()
+                    .eq_ignore_ascii_case(COLLECTOR_ZGC);
+                self.chip_button(
+                    r,
+                    rect,
+                    if zgc { "ZGC" } else { "G1" },
+                    zgc,
+                    Action::JvmCollectorCycle,
+                );
+            }
             SettingControl::FpsStepper => {
                 let cap = self.config.low_latency.fps_cap;
                 let text = if cap == 0 { "auto".to_string() } else { cap.to_string() };
@@ -7949,8 +8054,10 @@ impl App {
             SettingControl::MemoryPresets => m.px(300),
             SettingControl::ResolutionStepper => m.px(240),
             SettingControl::ResolutionPresets => m.px(228),
-            SettingControl::LowLatencyToggle(_) => m.px(64),
+            SettingControl::LowLatencyToggle(_) | SettingControl::JvmTuningToggle(_) => m.px(64),
             SettingControl::FpsStepper | SettingControl::PreRenderStepper => m.px(130),
+            SettingControl::JvmPauseStepper => m.px(150),
+            SettingControl::JvmCollectorCycle => m.px(80),
             SettingControl::JavaStore => m.px(300),
             SettingControl::AfterLaunchCycle => m.px(110),
             SettingControl::UpdateButtons => m.px(280),
@@ -8583,6 +8690,68 @@ mod tests {
         assert!(!saved.java.auto_download);
         assert_eq!(saved.assets_mode, "default");
         assert_eq!(saved.after_launch, "hide");
+    }
+
+    #[test]
+    fn jvm_tuning_actions_dispatch_and_persist() {
+        let (_root, paths, mut app) = fresh_app("jvm-tuning");
+        for field in JvmTuningField::ALL {
+            let before = field.get(&app.config.jvm_tuning);
+            app.perform(Action::JvmTuningToggle(field));
+            assert_eq!(
+                field.get(&app.config.jvm_tuning),
+                !before,
+                "{}",
+                field.label()
+            );
+            assert!(
+                SETTINGS_ROWS
+                    .iter()
+                    .any(|spec| spec.control == SettingControl::JvmTuningToggle(field)),
+                "{} has no Settings row",
+                field.label()
+            );
+        }
+        assert!(SETTINGS_ROWS
+            .iter()
+            .any(|spec| spec.control == SettingControl::JvmPauseStepper));
+        assert!(SETTINGS_ROWS
+            .iter()
+            .any(|spec| spec.control == SettingControl::JvmCollectorCycle));
+
+        app.perform(Action::JvmPauseUp);
+        assert_eq!(
+            app.config.jvm_tuning.max_gc_pause_millis,
+            Some(crate::launch::GC_PAUSE_DEFAULT_MS + JVM_PAUSE_STEP)
+        );
+        app.perform(Action::JvmPauseDown);
+        assert_eq!(
+            app.config.jvm_tuning.max_gc_pause_millis,
+            Some(crate::launch::GC_PAUSE_DEFAULT_MS)
+        );
+        // The stepper stops at the accepted range instead of wrapping.
+        app.config.jvm_tuning.max_gc_pause_millis = Some(crate::launch::GC_PAUSE_MAX_MS);
+        app.perform(Action::JvmPauseUp);
+        assert_eq!(
+            app.config.jvm_tuning.max_gc_pause_millis,
+            Some(crate::launch::GC_PAUSE_MAX_MS)
+        );
+
+        app.perform(Action::JvmCollectorCycle);
+        assert_eq!(app.config.jvm_tuning.collector, COLLECTOR_ZGC);
+        app.perform(Action::JvmCollectorCycle);
+        assert_eq!(app.config.jvm_tuning.collector, COLLECTOR_G1);
+
+        let saved = GuiConfig::load(&paths.own, &paths.lunar_settings);
+        assert_eq!(saved.jvm_tuning, app.config.jvm_tuning);
+        for field in JvmTuningField::ALL {
+            assert_eq!(
+                field.get(&saved.jvm_tuning),
+                field.get(&app.config.jvm_tuning),
+                "{} did not persist",
+                field.label()
+            );
+        }
     }
 
     #[test]

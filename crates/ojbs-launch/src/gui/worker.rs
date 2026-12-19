@@ -38,7 +38,10 @@ use super::launch_options::{resolve_launch_options, version_game_dir};
 use super::servers::{self, ServerStatus};
 use super::win32::WM_APP_WAKE;
 use crate::accounts_flow;
-use crate::launch::{build_plan, Account, LaunchPlan, LaunchRequest};
+use crate::launch::{
+    apply_pause_override, build_plan, display_refresh_hz, merge_jvm_args, Account, JvmPlanContext,
+    JvmTuning, LaunchPlan, LaunchRequest, LowLatencySettings,
+};
 
 /// Default agent DLL looked up next to the launcher executable when `java.agentDll` is empty.
 pub const DEFAULT_AGENT_DLL: &str = "ojbs_agent.dll";
@@ -233,6 +236,19 @@ pub fn resolve_agent(cfg: &JavaConfig, exe_dir: Option<&Path>) -> (Option<PathBu
     (Some(path), options)
 }
 
+/// Java major of the configured executable, when it is a real file. The JDK
+/// `release` file is read first, so a made-up test path never spawns a process.
+fn configured_java_major(cfg: &GuiConfig) -> Option<u32> {
+    let raw = cfg.java.path.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let path = Path::new(raw);
+    path.is_file()
+        .then(|| crate::jre::java_major(path))
+        .flatten()
+}
+
 /// Map `GuiConfig` onto `LaunchRequest` (report §4.7).
 pub fn request_from_config(
     cfg: &GuiConfig,
@@ -287,8 +303,31 @@ fn request_with_assets(
         cfg.profile_overrides.get(cfg.profile_name.trim()),
         lunar_memory_mb,
     );
+    let xmx = options.xmx();
     let mut extra_jvm_args = clean_extra_args(&cfg.java.extra_args);
     extra_jvm_args.extend(options.extra_jvm_args.iter().cloned());
+    // The low-latency preset and the opt-in JVM tuning ride on the extra args. User
+    // flags are already in the list, so merge keeps theirs and adds each ours once.
+    let latency = LowLatencySettings::from(&cfg.low_latency);
+    let tuning = JvmTuning::from(&cfg.jvm_tuning);
+    let logs_dir = game_dir.join("logs");
+    // A user -Xms wins: the -Xms/-Xmx pre-touch pair is dropped instead of duplicated.
+    let tuning_xmx =
+        (!extra_jvm_args.iter().any(|arg| arg.starts_with("-Xms"))).then_some(xmx.as_str());
+    let ctx = JvmPlanContext {
+        java_major: configured_java_major(cfg),
+        xmx: tuning_xmx,
+        logs_dir: Some(logs_dir.as_path()),
+        refresh_hz: display_refresh_hz(),
+        cores: std::thread::available_parallelism()
+            .map(|n| n.get() as u32)
+            .unwrap_or(1),
+    };
+    merge_jvm_args(&mut extra_jvm_args, latency.jvm_args_with(&tuning, &ctx));
+    if latency.enabled {
+        // An explicit pause target also replaces a user-supplied preset default of 20.
+        apply_pause_override(&mut extra_jvm_args, tuning.max_gc_pause_millis);
+    }
     LaunchRequest {
         version_id,
         mc_root: mc_root.to_path_buf(),
@@ -296,7 +335,7 @@ fn request_with_assets(
         assets_dir,
         java,
         account,
-        xmx: options.xmx(),
+        xmx,
         extra_jvm_args,
         agent_path,
         agent_options,
@@ -1567,6 +1606,123 @@ mod tests {
             None,
         );
         assert_eq!(req.agent_path, None);
+    }
+
+    #[test]
+    fn request_merges_low_latency_and_jvm_tuning_args() {
+        let tmp = TempDir::new("latency");
+        let lunar_dir = tmp.0.join("lunar");
+        let mc_root = tmp.0.join("mc");
+        let mut cfg = GuiConfig::default();
+        cfg.memory_mb = Some(4096);
+        cfg.game_dir = tmp.0.join("game").to_string_lossy().into_owned();
+        cfg.java.agent_enabled = false;
+
+        let req = request_from_config(
+            &cfg,
+            &mc_root,
+            &lunar_dir,
+            None,
+            Account::offline("Dev"),
+            None,
+        );
+        assert!(
+            !req.extra_jvm_args.iter().any(|arg| arg.starts_with("-Dojbs.")),
+            "mode off adds nothing: {:?}",
+            req.extra_jvm_args
+        );
+
+        cfg.jvm_tuning.parallel_ref_proc = true;
+        let req = request_from_config(
+            &cfg,
+            &mc_root,
+            &lunar_dir,
+            None,
+            Account::offline("Dev"),
+            None,
+        );
+        assert!(
+            !req.extra_jvm_args
+                .contains(&"-XX:+ParallelRefProcEnabled".to_string()),
+            "tuning rides on low-latency mode"
+        );
+
+        cfg.low_latency.enabled = true;
+        cfg.jvm_tuning.max_gc_pause_millis = Some(37);
+        cfg.jvm_tuning.always_pre_touch = true;
+        cfg.jvm_tuning.gc_log = true;
+        let req = request_from_config(
+            &cfg,
+            &mc_root,
+            &lunar_dir,
+            None,
+            Account::offline("Dev"),
+            None,
+        );
+        let args = &req.extra_jvm_args;
+        assert!(args.contains(&"-Dojbs.lowLatency=on".to_string()));
+        assert!(args.contains(&"-XX:+UseG1GC".to_string()));
+        assert!(args.contains(&"-XX:MaxGCPauseMillis=37".to_string()));
+        assert!(args.contains(&"-XX:+ParallelRefProcEnabled".to_string()));
+        assert!(args.contains(&"-Xms4096M".to_string()));
+        assert!(args.contains(&"-XX:+AlwaysPreTouch".to_string()));
+        assert!(args.iter().any(|arg| arg.starts_with("-Xloggc:")), "{args:?}");
+        assert_eq!(
+            args.iter()
+                .filter(|arg| arg.starts_with("-Dojbs.lowLatency="))
+                .count(),
+            1
+        );
+        assert_eq!(
+            args.iter()
+                .filter(|arg| arg.starts_with("-XX:MaxGCPauseMillis="))
+                .count(),
+            1
+        );
+        assert_eq!(args.iter().filter(|arg| *arg == "-XX:+UseG1GC").count(), 1);
+
+        // User args win, and nothing is emitted twice.
+        cfg.extra_jvm_args =
+            "-Dojbs.fpsCap=240 -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=50 -Xms2G"
+                .to_string();
+        let req = request_from_config(
+            &cfg,
+            &mc_root,
+            &lunar_dir,
+            None,
+            Account::offline("Dev"),
+            None,
+        );
+        let args = &req.extra_jvm_args;
+        assert_eq!(
+            args.iter()
+                .filter(|arg| arg.starts_with("-Dojbs.fpsCap="))
+                .count(),
+            1
+        );
+        assert!(args.contains(&"-Dojbs.fpsCap=240".to_string()));
+        assert_eq!(
+            args.iter()
+                .filter(|arg| *arg == "-XX:+ParallelRefProcEnabled")
+                .count(),
+            1
+        );
+        assert_eq!(
+            args.iter()
+                .filter(|arg| arg.starts_with("-XX:MaxGCPauseMillis="))
+                .count(),
+            1
+        );
+        assert!(args.contains(&"-XX:MaxGCPauseMillis=50".to_string()));
+        assert_eq!(
+            args.iter().filter(|arg| arg.starts_with("-Xms")).count(),
+            1,
+            "the user -Xms wins"
+        );
+        assert!(
+            !args.contains(&"-XX:+AlwaysPreTouch".to_string()),
+            "the pre-touch pair is dropped, not half-added"
+        );
     }
 
     #[test]
