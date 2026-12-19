@@ -9,6 +9,12 @@
 //! atomic (temp file + rename) and keeps the previous file as `<file>.ojbs.bak`; deleted
 //! profile folders are moved to `settings\game\.ojbs-backups\` rather than erased.
 //!
+//! [`ProfileStore::import_from_lunar`] imports the profiles of another Lunar install
+//! (`general/controls/performance/mods.json` plus `mods/*.json`): the preview is pure,
+//! conflicts are renamed with a numeric suffix, `Default` is never a target, and a profile
+//! that was imported before is updated in place through the marker in its folder (or its
+//! manager object) instead of being duplicated.
+//!
 //! The only launcher-side effect of *picking* a profile is handled in `app.rs`
 //! (`GuiConfig::profile_name`).
 
@@ -22,12 +28,12 @@ use super::config::atomic_write;
 
 /// `<lunar_dir>\settings\game\profile_manager.json`.
 pub fn profile_manager_path(lunar_dir: &Path) -> PathBuf {
-    game_settings_dir(lunar_dir).join("profile_manager.json")
+    crate::profile::lunar_profile_manager_path(lunar_dir)
 }
 
 /// `<lunar_dir>\settings\game` — parent of `profile_manager.json` and every profile folder.
 pub fn game_settings_dir(lunar_dir: &Path) -> PathBuf {
-    lunar_dir.join("settings").join("game")
+    crate::profile::lunar_game_dir(lunar_dir)
 }
 
 /// One entry of Lunar's `profile_manager.json` array (report §3.3). Every key is optional on
@@ -46,6 +52,39 @@ pub struct ProfileEntry {
 }
 
 impl ProfileEntry {
+    /// Build an entry from one raw `profile_manager.json` object. `None` when it carries no
+    /// usable name. Every key, known or not, is kept in [`Self::raw`].
+    pub fn from_raw(obj: &Map<String, Value>) -> Option<Self> {
+        let (name, display_name) = crate::profile::profile_object_name(obj)?;
+        let server = match obj.get("server") {
+            Some(Value::String(s)) => s.trim().to_string(),
+            Some(Value::Object(m)) => {
+                let addr = m.get("address").and_then(Value::as_str).map(str::trim).unwrap_or("");
+                let sname = m.get("name").and_then(Value::as_str).map(str::trim).unwrap_or("");
+                if !addr.is_empty() {
+                    addr.to_string()
+                } else {
+                    sname.to_string()
+                }
+            }
+            _ => String::new(),
+        };
+        Some(Self {
+            name,
+            display_name,
+            default: obj.get("default").and_then(Value::as_bool).unwrap_or(false),
+            active: obj.get("active").and_then(Value::as_bool).unwrap_or(false),
+            icon_name: obj
+                .get("iconName")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or("")
+                .to_string(),
+            server,
+            raw: obj.clone(),
+        })
+    }
+
     /// Short status caption for list rows: `active · default`, `active`, `default` or `profile`.
     pub fn status_label(&self) -> String {
         match (self.active, self.default) {
@@ -109,7 +148,7 @@ impl ProfilesView {
 }
 
 fn is_header_key(key: &str) -> bool {
-    key == "version" || key == "coreVersion"
+    crate::profile::is_lunar_header_key(key)
 }
 
 /// Parse a `profile_manager.json` document tolerantly.
@@ -118,63 +157,10 @@ fn is_header_key(key: &str) -> bool {
 /// `"profiles"`. Non-object items and entries without a usable name are skipped. Never fails on
 /// missing keys or unknown fields.
 pub fn parse_profile_manager(root: &Value) -> Result<Vec<ProfileEntry>, String> {
-    let items = match root {
-        Value::Array(items) => items,
-        Value::Object(map) => match map.get("profiles") {
-            Some(Value::Array(items)) => items,
-            _ => return Err("expected an array of profiles".to_string()),
-        },
-        _ => return Err("expected an array of profiles".to_string()),
-    };
-    let mut entries = Vec::new();
-    for item in items {
-        let Some(obj) = item.as_object() else {
-            continue;
-        };
-        let text = |key: &str| -> String {
-            obj.get(key)
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .unwrap_or("")
-                .to_string()
-        };
-        let flag = |key: &str| obj.get(key).and_then(Value::as_bool).unwrap_or(false);
-        let raw_name = text("name");
-        let raw_display = text("displayName");
-        if raw_name.is_empty() && raw_display.is_empty() {
-            continue;
-        }
-        let (name, display_name) = if raw_name.is_empty() {
-            (raw_display.clone(), raw_display)
-        } else if raw_display.is_empty() {
-            (raw_name.clone(), raw_name)
-        } else {
-            (raw_name, raw_display)
-        };
-        let server = match obj.get("server") {
-            Some(Value::String(s)) => s.trim().to_string(),
-            Some(Value::Object(m)) => {
-                let addr = m.get("address").and_then(Value::as_str).map(str::trim).unwrap_or("");
-                let sname = m.get("name").and_then(Value::as_str).map(str::trim).unwrap_or("");
-                if !addr.is_empty() {
-                    addr.to_string()
-                } else {
-                    sname.to_string()
-                }
-            }
-            _ => String::new(),
-        };
-        entries.push(ProfileEntry {
-            name,
-            display_name,
-            default: flag("default"),
-            active: flag("active"),
-            icon_name: text("iconName"),
-            server,
-            raw: obj.clone(),
-        });
-    }
-    Ok(entries)
+    Ok(crate::profile::profile_manager_objects(root)?
+        .iter()
+        .filter_map(ProfileEntry::from_raw)
+        .collect())
 }
 
 fn load_object(path: &Path) -> Option<Map<String, Value>> {
@@ -189,11 +175,7 @@ fn content_key_count(map: &Map<String, Value>) -> usize {
 
 /// True when a profile folder name is safe to join under `settings\game`.
 fn safe_folder_name(name: &str) -> bool {
-    let trimmed = name.trim();
-    !trimmed.is_empty()
-        && trimmed != "."
-        && trimmed != ".."
-        && !trimmed.contains(['/', '\\', ':', '\0'])
+    crate::profile::is_safe_profile_folder(name)
 }
 
 /// Summarize one profile folder read-only.
@@ -623,24 +605,34 @@ impl ProfileStore {
         Ok(name)
     }
 
-    /// Base name with a free `N` suffix, truncated to the name limit.
-    fn unique_name(&self, base: &str) -> String {
+    /// Base name with a free `N` suffix, truncated to the name limit. `planned` holds names
+    /// already reserved by an earlier item of the same batch (an import), so two profiles can
+    /// never plan the same destination.
+    fn unique_name_excluding(&self, base: &str, planned: &[String]) -> String {
         let stem: String = base
             .trim()
             .chars()
             .take(MAX_PROFILE_NAME_CHARS.saturating_sub(4))
             .collect();
         let stem = stem.trim_end().to_string();
-        if !stem.is_empty() && !self.name_taken(&stem, None) {
+        let taken = |candidate: &str| {
+            self.name_taken(candidate, None)
+                || planned.iter().any(|p| p.eq_ignore_ascii_case(candidate))
+        };
+        if !stem.is_empty() && !taken(&stem) {
             return stem;
         }
         for n in 2..=(MAX_PROFILES + 2) {
             let candidate = format!("{stem} {n}");
-            if !self.name_taken(&candidate, None) {
+            if !taken(&candidate) {
                 return candidate;
             }
         }
         format!("{stem} 99")
+    }
+
+    fn unique_name(&self, base: &str) -> String {
+        self.unique_name_excluding(base, &[])
     }
 
     /// Write `profile_manager.json` atomically after backing the previous file up.
@@ -958,11 +950,13 @@ fn validate_setting_key(key: &str) -> Result<String, String> {
     Ok(key.to_string())
 }
 
-/// Raw object for a copied profile: unknown keys are kept, but share identity is not.
+/// Raw object for a copied profile: unknown keys are kept, but share identity and the
+/// import marker are not (a copy is not the imported profile).
 fn raw_for_copy(raw: &Map<String, Value>) -> Map<String, Value> {
     let mut map = raw.clone();
     map.remove("shareCode");
     map.remove("shareHash");
+    map.remove(IMPORT_MARKER_KEY);
     map
 }
 
@@ -995,6 +989,486 @@ fn normalize_entries(entries: &mut [ProfileEntry]) {
             }
             seen_active = true;
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Import from Lunar
+// ---------------------------------------------------------------------------
+
+/// Sidecar written into an imported profile folder. Lunar only reads known settings file
+/// names, so an extra dot-file is ignored; it is what makes a re-import update rather than
+/// duplicate.
+pub const IMPORT_MARKER_FILE: &str = ".ojbs-import.json";
+/// Manager key mirroring the sidecar, so the link survives a deleted folder.
+pub const IMPORT_MARKER_KEY: &str = "ojbsImport";
+/// `source` value for a profile imported from a Lunar install.
+pub const IMPORT_SOURCE_LUNAR: &str = "lunar";
+
+/// Where an imported profile came from: the source kind and the original profile name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ImportMarker {
+    source: String,
+    profile: String,
+}
+
+impl ImportMarker {
+    fn lunar(profile: &str) -> Self {
+        Self {
+            source: IMPORT_SOURCE_LUNAR.to_string(),
+            profile: profile.to_string(),
+        }
+    }
+
+    fn from_object(map: &Map<String, Value>) -> Option<Self> {
+        let source = map.get("source")?.as_str()?.trim();
+        let profile = map.get("profile")?.as_str()?.trim();
+        if source.is_empty() || profile.is_empty() {
+            return None;
+        }
+        Some(Self {
+            source: source.to_string(),
+            profile: profile.to_string(),
+        })
+    }
+
+    fn from_entry(entry: &ProfileEntry) -> Option<Self> {
+        entry
+            .raw
+            .get(IMPORT_MARKER_KEY)
+            .and_then(Value::as_object)
+            .and_then(Self::from_object)
+    }
+
+    fn from_folder(folder: &Path) -> Option<Self> {
+        load_object(&folder.join(IMPORT_MARKER_FILE))
+            .as_ref()
+            .and_then(Self::from_object)
+    }
+
+    fn to_json(&self) -> Value {
+        serde_json::json!({ "source": self.source, "profile": self.profile })
+    }
+}
+
+/// What an import does with one Lunar profile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LunarImportAction {
+    /// A new entry under a free (possibly suffixed) name.
+    Create,
+    /// An entry imported before, updated in place.
+    Update,
+    /// Left alone: `Default`, the profile rail is full, or the profile failed closed.
+    Skip,
+}
+
+impl LunarImportAction {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Create => "new",
+            Self::Update => "update",
+            Self::Skip => "skip",
+        }
+    }
+}
+
+/// One Lunar profile in an import preview.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LunarImportItem {
+    pub source_name: String,
+    pub display_name: String,
+    pub action: LunarImportAction,
+    /// Destination profile name; empty when skipped.
+    pub target_name: String,
+    /// Why it is skipped, why it is updated, or the rename that a conflict caused.
+    pub note: String,
+    pub general_keys: usize,
+    pub keybinds: usize,
+    pub performance_keys: usize,
+    pub mods_enabled: usize,
+    pub mods_total: usize,
+    pub mod_overrides: usize,
+}
+
+impl LunarImportItem {
+    /// One-line inventory of what the profile carries ("general 4 · keybinds 2 · ...").
+    pub fn detail(&self) -> String {
+        format!(
+            "general {} · keybinds {} · performance {} · mods {}/{} · overrides {}",
+            self.general_keys,
+            self.keybinds,
+            self.performance_keys,
+            self.mods_enabled,
+            self.mods_total,
+            self.mod_overrides
+        )
+    }
+}
+
+/// What [`ProfileStore::import_from_lunar`] would do, computed without touching the disk.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LunarImportPreview {
+    /// `<source_lunar_dir>\settings\game`.
+    pub source: PathBuf,
+    /// True when the source `profile_manager.json` existed and parsed.
+    pub source_found: bool,
+    /// Source-level error; nothing can be imported when set.
+    pub error: Option<String>,
+    pub items: Vec<LunarImportItem>,
+}
+
+impl LunarImportPreview {
+    pub fn create_count(&self) -> usize {
+        self.items.iter().filter(|i| i.action == LunarImportAction::Create).count()
+    }
+
+    pub fn update_count(&self) -> usize {
+        self.items.iter().filter(|i| i.action == LunarImportAction::Update).count()
+    }
+
+    pub fn skip_count(&self) -> usize {
+        self.items.iter().filter(|i| i.action == LunarImportAction::Skip).count()
+    }
+
+    /// Profiles that would be written (new plus updated).
+    pub fn importable(&self) -> usize {
+        self.create_count() + self.update_count()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    /// One-line caption for the Profiles tab.
+    pub fn summary(&self) -> String {
+        if let Some(error) = &self.error {
+            return format!("Lunar import unavailable: {error}");
+        }
+        format!(
+            "{} profile(s) to import ({} new, {} updated), {} skipped",
+            self.importable(),
+            self.create_count(),
+            self.update_count(),
+            self.skip_count()
+        )
+    }
+}
+
+/// Result of a completed import.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LunarImportOutcome {
+    /// The plan that was executed.
+    pub preview: LunarImportPreview,
+    /// Destination names that were created or updated.
+    pub imported: Vec<String>,
+    /// Per-profile write failures (`"<source>: <error>"`); the rest still imported.
+    pub failures: Vec<String>,
+}
+
+impl LunarImportOutcome {
+    pub fn summary(&self) -> String {
+        let mut line = format!("Imported {} profile(s)", self.imported.len());
+        if !self.failures.is_empty() {
+            line.push_str(&format!(", {} failed", self.failures.len()));
+        }
+        line
+    }
+}
+
+/// A scan plus the preview planned from it; `sources` is parallel to `preview.items`.
+struct LunarImportPlan {
+    preview: LunarImportPreview,
+    sources: Vec<crate::profile::LunarProfileSource>,
+}
+
+/// Same directory, comparing canonical paths when both exist.
+fn same_dir(a: &Path, b: &Path) -> bool {
+    match (fs::canonicalize(a), fs::canonicalize(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a == b,
+    }
+}
+
+/// A destination-safe base name for an imported profile: characters Windows rejects in a
+/// folder name become `-`, and an unusable result falls back to a fixed label.
+fn import_base_name(source_name: &str) -> String {
+    let cleaned: String = source_name
+        .trim()
+        .chars()
+        .map(|c| {
+            if c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
+                '-'
+            } else {
+                c
+            }
+        })
+        .collect();
+    match validate_profile_name(&cleaned) {
+        Ok(name) => name,
+        Err(_) => "Lunar profile".to_string(),
+    }
+}
+
+impl ProfileStore {
+    /// What an import from `source_lunar_dir` would do, without touching the disk.
+    pub fn preview_lunar_import(&self, source_lunar_dir: &Path) -> LunarImportPreview {
+        self.plan_lunar_import(source_lunar_dir).preview
+    }
+
+    /// Import every usable profile from `source_lunar_dir` into this store.
+    ///
+    /// New names get a numeric suffix when taken, the built-in `Default` is never a target,
+    /// and a profile that was imported before (marker in its folder or manager object) is
+    /// updated in place, keeping its current name. Malformed profiles fail closed one by one.
+    /// Nothing is written when no profile is importable; the manager is saved once, atomically,
+    /// after every folder is in place. A failed manager save rolls the entries back and
+    /// removes the new folders; files already written into an existing folder stay (the
+    /// previous version is its `.ojbs.bak`). Files deleted at the source are left in place.
+    pub fn import_from_lunar(
+        &mut self,
+        source_lunar_dir: &Path,
+    ) -> Result<LunarImportOutcome, String> {
+        let plan = self.plan_lunar_import(source_lunar_dir);
+        if let Some(error) = plan.preview.error.clone() {
+            return Err(error);
+        }
+        let before = self.entries.clone();
+        let mut created: Vec<PathBuf> = Vec::new();
+        let mut outcome = LunarImportOutcome {
+            preview: plan.preview,
+            imported: Vec::new(),
+            failures: Vec::new(),
+        };
+        for (source, item) in plan.sources.iter().zip(outcome.preview.items.iter()) {
+            let result = match item.action {
+                LunarImportAction::Skip => continue,
+                LunarImportAction::Create => {
+                    self.create_from_lunar(source, &item.target_name, &mut created)
+                }
+                LunarImportAction::Update => {
+                    self.update_from_lunar(source, &item.target_name)
+                }
+            };
+            match result {
+                Ok(()) => outcome.imported.push(item.target_name.clone()),
+                Err(e) => outcome.failures.push(format!("{}: {e}", source.name)),
+            }
+        }
+        if outcome.imported.is_empty() {
+            return Ok(outcome);
+        }
+        if let Err(e) = self.save() {
+            self.entries = before;
+            for folder in &created {
+                let _ = fs::remove_dir_all(folder);
+            }
+            return Err(e);
+        }
+        Ok(outcome)
+    }
+
+    /// Pure plan: scan the source, then decide per profile with the current entries plus the
+    /// names already planned by this batch.
+    fn plan_lunar_import(&self, source_lunar_dir: &Path) -> LunarImportPlan {
+        let scan = crate::profile::scan_lunar_profiles(source_lunar_dir);
+        let mut preview = LunarImportPreview {
+            source: scan.game_dir.clone(),
+            source_found: scan.found,
+            error: scan.error.clone(),
+            items: Vec::new(),
+        };
+        let mut sources = Vec::new();
+        let same_root = same_dir(&scan.game_dir, &self.game_dir);
+        let mut planned: Vec<String> = Vec::new();
+        let mut claimed: Vec<usize> = Vec::new();
+        let mut pending_creates = 0usize;
+        for source in scan.profiles {
+            let marker_match = if same_root {
+                None
+            } else {
+                self.entries.iter().enumerate().find_map(|(index, entry)| {
+                    if claimed.contains(&index) {
+                        return None;
+                    }
+                    let marker = ImportMarker::from_entry(entry).or_else(|| {
+                        self.entry_folder(entry)
+                            .ok()
+                            .and_then(|folder| ImportMarker::from_folder(&folder))
+                    })?;
+                    (marker.source == IMPORT_SOURCE_LUNAR && marker.profile == source.name)
+                        .then_some(index)
+                })
+            };
+            let base = import_base_name(&source.name);
+            let (action, target, note) = if let Some(error) = &source.error {
+                (
+                    LunarImportAction::Skip,
+                    String::new(),
+                    format!("malformed profile: {error}"),
+                )
+            } else if same_root {
+                (
+                    LunarImportAction::Skip,
+                    String::new(),
+                    "source is this profile store".to_string(),
+                )
+            } else if let Some(index) = marker_match {
+                if self.is_protected(index) {
+                    (
+                        LunarImportAction::Skip,
+                        String::new(),
+                        format!("{DEFAULT_PROFILE_NAME} is protected"),
+                    )
+                } else {
+                    claimed.push(index);
+                    let target = self.entries[index].name.clone();
+                    planned.push(target.clone());
+                    (LunarImportAction::Update, target, "previously imported".to_string())
+                }
+            } else if self.entries.len() + pending_creates >= MAX_PROFILES {
+                (
+                    LunarImportAction::Skip,
+                    String::new(),
+                    format!("profile rail is full ({MAX_PROFILES})"),
+                )
+            } else {
+                let target = self.unique_name_excluding(&base, &planned);
+                planned.push(target.clone());
+                pending_creates += 1;
+                let note = if target == base {
+                    String::new()
+                } else {
+                    format!("renamed from \"{}\"", source.name)
+                };
+                (LunarImportAction::Create, target, note)
+            };
+            let (mods_enabled, mods_total) = source.mod_counts();
+            preview.items.push(LunarImportItem {
+                source_name: source.name.clone(),
+                display_name: source.display_name.clone(),
+                action,
+                target_name: target,
+                note,
+                general_keys: source.content_keys("general.json"),
+                keybinds: source.keybinds().len(),
+                performance_keys: source.content_keys("performance.json"),
+                mods_enabled,
+                mods_total,
+                mod_overrides: source.mod_overrides.len(),
+            });
+            sources.push(source);
+        }
+        LunarImportPlan { preview, sources }
+    }
+
+    /// Create one profile from a Lunar source; the folder is removed again when it fails.
+    fn create_from_lunar(
+        &mut self,
+        source: &crate::profile::LunarProfileSource,
+        target: &str,
+        created: &mut Vec<PathBuf>,
+    ) -> Result<(), String> {
+        let folder = self.game_dir.join(target);
+        if folder.exists() {
+            return Err(format!("{} already exists.", folder.display()));
+        }
+        fs::create_dir_all(&folder).map_err(|e| format!("create {}: {e}", folder.display()))?;
+        if let Err(e) = self.write_lunar_settings(&folder, source) {
+            let _ = fs::remove_dir_all(&folder);
+            return Err(e);
+        }
+        let meta = ProfileEntry::from_raw(&source.raw).unwrap_or_default();
+        let display = if target == import_base_name(&source.name) && !meta.display_name.is_empty() {
+            meta.display_name.clone()
+        } else {
+            target.to_string()
+        };
+        let mut raw = source.raw.clone();
+        raw.insert("name".into(), Value::String(target.to_string()));
+        raw.insert("displayName".into(), Value::String(display.clone()));
+        raw.insert("default".into(), Value::Bool(false));
+        raw.insert("active".into(), Value::Bool(false));
+        raw.insert(IMPORT_MARKER_KEY.into(), ImportMarker::lunar(&source.name).to_json());
+        self.entries.push(ProfileEntry {
+            name: target.to_string(),
+            display_name: display,
+            default: false,
+            active: false,
+            icon_name: meta.icon_name,
+            server: meta.server,
+            raw,
+        });
+        created.push(folder);
+        Ok(())
+    }
+
+    /// Refresh one previously imported profile, keeping its name and its default/active flags.
+    fn update_from_lunar(
+        &mut self,
+        source: &crate::profile::LunarProfileSource,
+        target: &str,
+    ) -> Result<(), String> {
+        let index = self
+            .entries
+            .iter()
+            .position(|entry| entry.name == target)
+            .ok_or_else(|| format!("profile \"{target}\" is no longer in the store."))?;
+        if is_protected_entry(&self.entries[index]) {
+            return Err(format!(
+                "The built-in {DEFAULT_PROFILE_NAME} profile is never overwritten."
+            ));
+        }
+        let folder = self.entry_folder(&self.entries[index])?;
+        self.write_lunar_settings(&folder, source)?;
+        let meta = ProfileEntry::from_raw(&source.raw).unwrap_or_default();
+        let (name, is_default, is_active) = {
+            let entry = &self.entries[index];
+            (entry.name.clone(), entry.default, entry.active)
+        };
+        let marker = ImportMarker::lunar(&source.name).to_json();
+        let entry = &mut self.entries[index];
+        for (key, value) in &source.raw {
+            if matches!(key.as_str(), "name" | "default" | "active") {
+                continue;
+            }
+            entry.raw.insert(key.clone(), value.clone());
+        }
+        entry.raw.insert("name".into(), Value::String(name));
+        entry.raw.insert("default".into(), Value::Bool(is_default));
+        entry.raw.insert("active".into(), Value::Bool(is_active));
+        entry.raw.insert(IMPORT_MARKER_KEY.into(), marker);
+        if !meta.icon_name.is_empty() {
+            entry.icon_name = meta.icon_name;
+        }
+        if !meta.server.is_empty() {
+            entry.server = meta.server;
+        }
+        Ok(())
+    }
+
+    /// Write the mapped settings files and the import marker into `folder`. Every file goes
+    /// through the same backup + atomic write as the rest of this module.
+    fn write_lunar_settings(
+        &self,
+        folder: &Path,
+        source: &crate::profile::LunarProfileSource,
+    ) -> Result<(), String> {
+        fs::create_dir_all(folder).map_err(|e| format!("create {}: {e}", folder.display()))?;
+        for (file, map) in &source.settings {
+            write_settings_object(&folder.join(file), map)?;
+        }
+        if !source.mod_overrides.is_empty() {
+            let mods_dir = folder.join(crate::profile::LUNAR_MODS_DIR);
+            fs::create_dir_all(&mods_dir)
+                .map_err(|e| format!("create {}: {e}", mods_dir.display()))?;
+            for (id, map) in &source.mod_overrides {
+                write_settings_object(&mods_dir.join(format!("{id}.json")), map)?;
+            }
+        }
+        let mut bytes = serde_json::to_vec_pretty(&ImportMarker::lunar(&source.name).to_json())
+            .map_err(|e| format!("serialize import marker: {e}"))?;
+        bytes.push(b'\n');
+        atomic_write(&folder.join(IMPORT_MARKER_FILE), &bytes)
     }
 }
 
@@ -1460,6 +1934,350 @@ mod tests {
             !lunar.join("settings").join("escape").exists(),
             "nothing was created outside the profile folder"
         );
+        drop(tmp);
+    }
+
+    // --- import from Lunar ------------------------------------------------
+
+    fn write_json(path: &Path, value: &Value) {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).unwrap();
+        }
+        fs::write(path, serde_json::to_vec(value).unwrap()).unwrap();
+    }
+
+    /// Synthetic Lunar install: `Default`, `Arena PvP` (every settings file plus a mod
+    /// override) and `UHC`.
+    fn lunar_source(tmp: &Path) -> PathBuf {
+        let lunar = tmp.join("lunar");
+        let game = game_settings_dir(&lunar);
+        write_json(
+            &game.join("profile_manager.json"),
+            &json!([
+                {"name":"Default","displayName":"Default","default":true,"active":true},
+                {"name":"Arena PvP","displayName":"Arena PvP","iconName":"crossed-swords","futureKey":{"nested":1}},
+                {"name":"UHC","displayName":"UHC","iconName":"apple","server":"mc.hypixel.net"}
+            ]),
+        );
+        write_json(
+            &game.join("Default").join("general.json"),
+            &json!({"version":44,"coreVersion":4,"nametag":true}),
+        );
+        write_json(
+            &game.join("Arena PvP").join("general.json"),
+            &json!({"version":44,"coreVersion":4,"nametag":true,"futureOption":{"value":7}}),
+        );
+        write_json(
+            &game.join("Arena PvP").join("controls.json"),
+            &json!({"version":44,"coreVersion":4,"emoteWheelKeybind":"KEY_G","toggleChat":"KEY_H","toggleChatShift":false}),
+        );
+        write_json(
+            &game.join("Arena PvP").join("performance.json"),
+            &json!({"version":44,"coreVersion":4,"renderRegions":true}),
+        );
+        write_json(
+            &game.join("Arena PvP").join("mods.json"),
+            &json!({"version":44,"coreVersion":4,"FPS":{"enabled":true},"CPS":{"enabled":false}}),
+        );
+        write_json(
+            &game.join("Arena PvP").join("mods").join("FPS.json"),
+            &json!({"version":44,"coreVersion":4,"enabled":true,"options":{"scale":1.09}}),
+        );
+        write_json(&game.join("UHC").join("general.json"), &json!({"nametag":false}));
+        lunar
+    }
+
+    fn names(store: &ProfileStore) -> Vec<String> {
+        store.entries().iter().map(|e| e.name.clone()).collect()
+    }
+
+    #[test]
+    fn imports_every_lunar_profile_into_the_store() {
+        let tmp = TempDir::new("import");
+        let lunar = lunar_source(&tmp.0);
+        let dest = tmp.0.join("dest");
+
+        let mut store = ProfileStore::open(&dest).unwrap();
+        let preview = store.preview_lunar_import(&lunar);
+        assert!(preview.error.is_none());
+        assert!(preview.source_found);
+        assert_eq!(
+            (preview.create_count(), preview.update_count(), preview.skip_count()),
+            (3, 0, 0)
+        );
+        assert!(
+            !game_settings_dir(&dest).exists(),
+            "the preview writes nothing"
+        );
+        let arena_item = preview
+            .items
+            .iter()
+            .find(|i| i.source_name == "Arena PvP")
+            .unwrap();
+        assert_eq!(arena_item.general_keys, 2, "nametag and futureOption");
+        assert_eq!(arena_item.keybinds, 2);
+        assert_eq!(arena_item.mods_total, 2);
+        assert_eq!(arena_item.mod_overrides, 1);
+        assert!(arena_item.detail().contains("keybinds 2"));
+
+        let outcome = store.import_from_lunar(&lunar).unwrap();
+        assert_eq!(outcome.imported, vec!["Default 2", "Arena PvP", "UHC"]);
+        assert!(outcome.failures.is_empty());
+        assert_eq!(names(&store), vec!["Default", "Default 2", "Arena PvP", "UHC"]);
+        assert!(outcome.summary().contains("3 profile(s)"));
+
+        // The store's own Default is never a target: no folder and no settings were written.
+        assert!(!game_settings_dir(&dest).join("Default").exists());
+        assert!(store.entries().iter().skip(1).all(|e| !e.default && !e.active));
+
+        // Settings, keybinds and mod overrides landed verbatim.
+        let arena = game_settings_dir(&dest).join("Arena PvP");
+        let general: Value =
+            serde_json::from_slice(&fs::read(arena.join("general.json")).unwrap()).unwrap();
+        assert_eq!(general["futureOption"]["value"], 7);
+        assert_eq!(general["nametag"], true);
+        let controls: Value =
+            serde_json::from_slice(&fs::read(arena.join("controls.json")).unwrap()).unwrap();
+        assert_eq!(controls["emoteWheelKeybind"], "KEY_G");
+        assert_eq!(controls["toggleChatShift"], false);
+        let mods: Value =
+            serde_json::from_slice(&fs::read(arena.join("mods.json")).unwrap()).unwrap();
+        assert_eq!(mods["FPS"]["enabled"], true);
+        assert!(arena.join("mods").join("FPS.json").is_file());
+
+        // Manager entries keep Lunar's unknown keys and carry the import marker.
+        let manager = manager_on_disk(&dest);
+        let arena_row = manager.iter().find(|v| v["name"] == "Arena PvP").unwrap();
+        assert_eq!(arena_row["futureKey"]["nested"], 1);
+        assert_eq!(arena_row["iconName"], "crossed-swords");
+        assert_eq!(arena_row["ojbsImport"]["source"], "lunar");
+        assert_eq!(arena_row["ojbsImport"]["profile"], "Arena PvP");
+        assert_eq!(arena_row["default"], false);
+        let uhc_row = manager.iter().find(|v| v["name"] == "UHC").unwrap();
+        assert_eq!(uhc_row["server"], "mc.hypixel.net");
+        drop(tmp);
+    }
+
+    #[test]
+    fn import_conflicts_are_renamed_and_default_is_never_overwritten() {
+        let tmp = TempDir::new("import-conflict");
+        let lunar = lunar_source(&tmp.0);
+        let dest = tmp.0.join("dest");
+        let game = game_settings_dir(&dest);
+        fs::create_dir_all(game.join("Arena PvP")).unwrap();
+        fs::write(game.join("Arena PvP").join("general.json"), br#"{"mine":true}"#).unwrap();
+        fs::write(
+            profile_manager_path(&dest),
+            br#"[{"name":"Default","displayName":"Default","default":true,"active":true},{"name":"Arena PvP","displayName":"Arena PvP"}]"#,
+        )
+        .unwrap();
+        let mut store = ProfileStore::open(&dest).unwrap();
+
+        let preview = store.preview_lunar_import(&lunar);
+        let arena = preview
+            .items
+            .iter()
+            .find(|i| i.source_name == "Arena PvP")
+            .unwrap();
+        assert_eq!(arena.action, LunarImportAction::Create);
+        assert_eq!(arena.target_name, "Arena PvP 2");
+        assert!(arena.note.contains("renamed"));
+        let default = preview
+            .items
+            .iter()
+            .find(|i| i.source_name == "Default")
+            .unwrap();
+        assert_eq!(default.target_name, "Default 2");
+
+        store.import_from_lunar(&lunar).unwrap();
+        let mine: Value = serde_json::from_slice(
+            &fs::read(game.join("Arena PvP").join("general.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(mine["mine"], true, "the user's profile was not overwritten");
+        let imported: Value = serde_json::from_slice(
+            &fs::read(game.join("Arena PvP 2").join("general.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(imported["futureOption"]["value"], 7);
+        assert_eq!(store.entries()[0].name, "Default");
+        assert!(
+            !game.join("Default").join("general.json").exists(),
+            "Default's folder is untouched"
+        );
+        drop(tmp);
+    }
+
+    #[test]
+    fn reimport_updates_instead_of_duplicating() {
+        let tmp = TempDir::new("import-idem");
+        let lunar = lunar_source(&tmp.0);
+        let dest = tmp.0.join("dest");
+        let mut store = ProfileStore::open(&dest).unwrap();
+        store.import_from_lunar(&lunar).unwrap();
+        let count = store.entries().len();
+        assert_eq!(count, 4);
+
+        // The source changes: a new general value and a new mod override.
+        let source_arena = game_settings_dir(&lunar).join("Arena PvP");
+        fs::write(
+            source_arena.join("general.json"),
+            br#"{"version":44,"coreVersion":4,"nametag":false,"futureOption":{"value":9}}"#,
+        )
+        .unwrap();
+        fs::write(
+            source_arena.join("mods").join("CPS.json"),
+            br#"{"version":44,"coreVersion":4,"enabled":true}"#,
+        )
+        .unwrap();
+
+        let preview = store.preview_lunar_import(&lunar);
+        assert_eq!(preview.create_count(), 0);
+        assert_eq!(preview.update_count(), 3);
+        let outcome = store.import_from_lunar(&lunar).unwrap();
+        assert_eq!(outcome.imported.len(), 3);
+        assert_eq!(store.entries().len(), count, "no duplicates");
+        let arena = game_settings_dir(&dest).join("Arena PvP");
+        let general: Value =
+            serde_json::from_slice(&fs::read(arena.join("general.json")).unwrap()).unwrap();
+        assert_eq!(general["futureOption"]["value"], 9);
+        assert!(arena.join("mods").join("CPS.json").is_file());
+
+        // The marker follows a rename: re-import still updates the same profile.
+        let index = store
+            .entries()
+            .iter()
+            .position(|e| e.name == "Arena PvP")
+            .unwrap();
+        store.rename(index, "My PvP").unwrap();
+        let preview = store.preview_lunar_import(&lunar);
+        assert_eq!((preview.create_count(), preview.update_count()), (0, 3));
+        store.import_from_lunar(&lunar).unwrap();
+        assert_eq!(store.entries().len(), count);
+        assert!(names(&store).contains(&"My PvP".to_string()));
+        assert!(!names(&store).contains(&"Arena PvP".to_string()));
+        drop(tmp);
+    }
+
+    #[test]
+    fn unknown_keys_survive_reimport() {
+        let tmp = TempDir::new("import-unknown");
+        let lunar = lunar_source(&tmp.0);
+        let dest = tmp.0.join("dest");
+        let mut store = ProfileStore::open(&dest).unwrap();
+        store.import_from_lunar(&lunar).unwrap();
+
+        // Keys this build does not know, added after the first import.
+        let mut manager = manager_on_disk(&dest);
+        let row = manager
+            .iter_mut()
+            .find(|v| v["name"] == "Arena PvP")
+            .unwrap();
+        row["laterLunarKey"] = json!({"a": 1});
+        fs::write(profile_manager_path(&dest), serde_json::to_vec(&manager).unwrap()).unwrap();
+
+        let mut store = ProfileStore::open(&dest).unwrap();
+        store.import_from_lunar(&lunar).unwrap();
+        let manager = manager_on_disk(&dest);
+        let row = manager.iter().find(|v| v["name"] == "Arena PvP").unwrap();
+        assert_eq!(row["laterLunarKey"]["a"], 1);
+        assert_eq!(row["futureKey"]["nested"], 1);
+        assert_eq!(row["ojbsImport"]["profile"], "Arena PvP");
+        drop(tmp);
+    }
+
+    #[test]
+    fn malformed_profiles_fail_closed_and_keep_the_others() {
+        let tmp = TempDir::new("import-bad");
+        let lunar = lunar_source(&tmp.0);
+        let source_game = game_settings_dir(&lunar);
+        fs::write(source_game.join("Arena PvP").join("general.json"), b"{ not json").unwrap();
+        fs::write(source_game.join("UHC").join("mods.json"), b"[1,2,3]").unwrap();
+        fs::create_dir_all(source_game.join("Skyblock")).unwrap();
+        fs::write(
+            source_game.join("Skyblock").join("general.json"),
+            br#"{"nametag":true}"#,
+        )
+        .unwrap();
+        let mut manager: Value =
+            serde_json::from_slice(&fs::read(source_game.join("profile_manager.json")).unwrap())
+                .unwrap();
+        manager
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"name":"Skyblock","displayName":"Skyblock"}));
+        fs::write(
+            source_game.join("profile_manager.json"),
+            serde_json::to_vec(&manager).unwrap(),
+        )
+        .unwrap();
+
+        let dest = tmp.0.join("dest");
+        let mut store = ProfileStore::open(&dest).unwrap();
+        let preview = store.preview_lunar_import(&lunar);
+        assert_eq!(preview.create_count(), 2, "Default (renamed) and Skyblock");
+        assert_eq!(preview.skip_count(), 2, "Arena PvP and UHC failed closed");
+        let broken = preview
+            .items
+            .iter()
+            .find(|i| i.source_name == "Arena PvP")
+            .unwrap();
+        assert!(broken.note.contains("malformed"));
+        assert_eq!(broken.target_name, "");
+
+        let outcome = store.import_from_lunar(&lunar).unwrap();
+        assert_eq!(outcome.imported, vec!["Default 2", "Skyblock"]);
+        assert!(!names(&store).contains(&"Arena PvP".to_string()));
+        assert!(!names(&store).contains(&"UHC".to_string()));
+        assert!(!game_settings_dir(&dest).join("Arena PvP").exists());
+        assert!(!game_settings_dir(&dest).join("UHC").exists());
+
+        // A corrupt source manager imports nothing and leaves the store alone.
+        fs::write(source_game.join("profile_manager.json"), b"{ nope").unwrap();
+        let before = fs::read(profile_manager_path(&dest)).unwrap();
+        let err = store.import_from_lunar(&lunar).unwrap_err();
+        assert!(err.contains("not valid JSON"), "{err}");
+        assert_eq!(fs::read(profile_manager_path(&dest)).unwrap(), before);
+        drop(tmp);
+    }
+
+    #[test]
+    fn importing_the_same_store_is_a_no_op() {
+        let tmp = TempDir::new("import-self");
+        let lunar = lunar_source(&tmp.0);
+        let mut store = ProfileStore::open(&lunar).unwrap();
+        assert_eq!(store.entries().len(), 3);
+        let before = fs::read(profile_manager_path(&lunar)).unwrap();
+
+        let preview = store.preview_lunar_import(&lunar);
+        assert_eq!(preview.create_count(), 0);
+        assert_eq!(preview.update_count(), 0);
+        assert_eq!(preview.skip_count(), 3);
+        let outcome = store.import_from_lunar(&lunar).unwrap();
+        assert!(outcome.imported.is_empty());
+        assert_eq!(fs::read(profile_manager_path(&lunar)).unwrap(), before);
+        assert_eq!(store.entries().len(), 3);
+        drop(tmp);
+    }
+
+    #[test]
+    fn import_stops_at_the_profile_cap() {
+        let tmp = TempDir::new("import-cap");
+        let lunar = lunar_source(&tmp.0);
+        let dest = tmp.0.join("dest");
+        let mut store = ProfileStore::open(&dest).unwrap();
+        while store.entries().len() < MAX_PROFILES {
+            let name = format!("P{}", store.entries().len());
+            store.create(&name, None).unwrap();
+        }
+        let before = fs::read(profile_manager_path(&dest)).unwrap();
+        let preview = store.preview_lunar_import(&lunar);
+        assert_eq!(preview.create_count(), 0);
+        assert_eq!(preview.skip_count(), 3);
+        assert!(preview.items.iter().all(|i| i.note.contains("full")));
+        let outcome = store.import_from_lunar(&lunar).unwrap();
+        assert!(outcome.imported.is_empty());
+        assert_eq!(fs::read(profile_manager_path(&dest)).unwrap(), before);
         drop(tmp);
     }
 }
