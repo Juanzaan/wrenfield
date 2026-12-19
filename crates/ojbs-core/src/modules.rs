@@ -15,6 +15,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::mods_spec::{ModCatalog, ModSpec};
 
+// The generated option table lives at `src/module_options.rs`; the `#[path]`
+// keeps it a child of this module without a second declaration in `lib.rs`.
+#[path = "module_options.rs"]
+pub mod module_options;
+
 /// Where a module sits relative to the game's client area. `dx`/`dy` always point inward
 /// (positive `dx` on a right anchor moves left), so a layout survives resolution changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -54,6 +59,17 @@ pub struct ModuleDef {
     /// Lunar/Apollo catalog id this row corresponds to, or empty when the HUD module
     /// has no catalog twin. Kept in the catalog's own spelling; `id` is the mapped one.
     pub lunar_id: &'static str,
+}
+
+impl ModuleDef {
+    /// Option specs generated from the Lunar catalogs for this module id.
+    ///
+    /// Empty when the module has no options. The table is
+    /// [`module_options::module_options`]; `default_options` above stays the HUD's
+    /// own hand-written defaults.
+    pub const fn options(&self) -> &'static [crate::options::ConstOptionSpec] {
+        module_options::module_options(self.id)
+    }
 }
 
 /// Builds an inert catalog row: declared on the menu surface, not drawn yet.
