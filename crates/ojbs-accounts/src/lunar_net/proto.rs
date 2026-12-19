@@ -451,6 +451,13 @@ impl ProtoWriter {
         self
     }
 
+    /// `float` fields are fixed32 little-endian on the wire.
+    pub fn fixed32_f32(&mut self, number: u32, value: f32) -> &mut Self {
+        write_tag(&mut self.out, number, WireType::Fixed32);
+        self.out.extend_from_slice(&value.to_le_bytes());
+        self
+    }
+
     pub fn bytes(&mut self, number: u32, value: &[u8]) -> &mut Self {
         write_tag(&mut self.out, number, WireType::LengthDelimited);
         write_varint(&mut self.out, value.len() as u64);

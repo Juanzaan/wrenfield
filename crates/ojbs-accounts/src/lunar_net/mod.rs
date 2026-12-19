@@ -27,6 +27,7 @@ pub mod endpoints;
 pub mod proto;
 pub mod reconnect;
 pub mod rpc;
+pub mod social;
 pub mod ws;
 
 pub use auth::{AuthFailure, AuthState, Authenticator, JoinGate, SessionJoin};
