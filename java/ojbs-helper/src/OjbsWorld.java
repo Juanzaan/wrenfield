@@ -214,6 +214,31 @@ public final class OjbsWorld {
     private static final int MAX_HCF_ENTRIES = 64;
     private static final int MAX_HCF_PLAYER_CHARS = 32;
     private static final int MAX_HCF_FACTION_CHARS = 48;
+    /** Team marker cap for setTeamMarkers (wire rows, one per teammate). */
+    private static final int MAX_TEAM_MARKERS = 64;
+    private static final int MAX_TEAM_NAME_CHARS = 32;
+    private static final double TEAM_MARKER_DEFAULT_HEIGHT = 60.0;
+    private static final double TEAM_MARKER_MIN_HEIGHT = 1.0;
+    private static final double TEAM_MARKER_MAX_HEIGHT = 256.0;
+    private static final double TEAM_MARKER_DEFAULT_MAX_DISTANCE = 64.0;
+    private static final double TEAM_MARKER_MIN_DISTANCE = 4.0;
+    private static final double TEAM_MARKER_MAX_DISTANCE = 512.0;
+    /** Team nametag anchor above the teammate's feet (research/11 section 5). */
+    private static final double TEAM_LABEL_ANCHOR_Y = 2.2;
+    /** Team health bar geometry in GUI pixels. */
+    private static final int TEAM_HEALTH_BAR_WIDTH = 40;
+    private static final int TEAM_HEALTH_BAR_HEIGHT = 4;
+    private static final int TEAM_HEALTH_BG = 0xB0000000;
+    private static final int TEAM_HEALTH_HIGH = 0xFF55FF55;
+    private static final int TEAM_HEALTH_MID = 0xFFFFFF55;
+    private static final int TEAM_HEALTH_LOW = 0xFFFF5555;
+    /** Cross-dimension indicator: edge margin and diamond radius (GUI pixels). */
+    private static final double TEAM_INDICATOR_MARGIN = 18.0;
+    private static final float TEAM_INDICATOR_RADIUS = 4.0f;
+    /** Team beam half-width, matching setBeam's 0.1 column. */
+    private static final double TEAM_BEAM_HALF_WIDTH = 0.1;
+    /** Default team marker colour when the wire colour is absent or zero. */
+    private static final int TEAM_DEFAULT_COLOR = 0xFFFFFFFF;
     private static final int HCF_STATE_UNKNOWN = 0;
     private static final int HCF_STATE_SAFE = 1;
     private static final int HCF_STATE_CAUTION = 2;
@@ -347,6 +372,23 @@ public final class OjbsWorld {
     private static int hcfSelfLives = -1;
     private static final StringBuilder hcfScratch = new StringBuilder(MAX_HCF_FACTION_CHARS + 48);
 
+    // Team markers pushed by setTeamMarkers:
+    // uuid|name|x|y|z|health|maxHealth|colorArgb|dimension
+    private static final String[] teamUuid = new String[MAX_TEAM_MARKERS];
+    private static final String[] teamName = new String[MAX_TEAM_MARKERS];
+    private static final double[] teamX = new double[MAX_TEAM_MARKERS];
+    private static final double[] teamY = new double[MAX_TEAM_MARKERS];
+    private static final double[] teamZ = new double[MAX_TEAM_MARKERS];
+    private static final float[] teamHealth = new float[MAX_TEAM_MARKERS];
+    private static final float[] teamMaxHealth = new float[MAX_TEAM_MARKERS];
+    private static final int[] teamColor = new int[MAX_TEAM_MARKERS];
+    private static final int[] teamDimension = new int[MAX_TEAM_MARKERS];
+    private static int teamCount;
+    private static double teamMarkerHeight = TEAM_MARKER_DEFAULT_HEIGHT;
+    private static double teamMarkerMaxDistance = TEAM_MARKER_DEFAULT_MAX_DISTANCE;
+    private static boolean teamMarkerScaleX8;
+    private static final double[] teamLocalPos = new double[3];
+
     // Glow colours: uuid -> ARGB (Integer.MIN_VALUE = glow on, default colour).
     private static final String[] glowUuid = new String[MAX_GLOW_ENTRIES];
     private static final int[] glowColor = new int[MAX_GLOW_ENTRIES];
@@ -441,6 +483,11 @@ public final class OjbsWorld {
     private static Field prevHeadPitchField;
     private static Method skinTypeMethod;
     private static Method defaultSkinTypeMethod;
+    // Local-player position handles for team marker distance (pk.s/t/u = current X/Y/Z).
+    private static boolean localPosHandlesTried;
+    private static Field localPosXField;
+    private static Field localPosYField;
+    private static Field localPosZField;
 
     // Render-thread scratch buffers (lazy; never allocated in <clinit>).
     private static IntBuffer intBuf;
@@ -2272,7 +2319,7 @@ public final class OjbsWorld {
     /** True when the per-frame world pass has Apollo work to draw. */
     private static boolean hasApolloWorldPass() {
         return holoCount > 0 || markerCount > 0 || heightLimit != Integer.MIN_VALUE
-                || vignetteOpacity > 0.0f;
+                || vignetteOpacity > 0.0f || teamCount > 0;
     }
 
     // ---- Apollo parsing helpers ------------------------------------------------------------
@@ -3072,6 +3119,194 @@ public final class OjbsWorld {
         vignetteColor = color;
     }
 
+    // ---- Team markers (HCF/team world markers + HUD list) -----------------------------------
+
+    /**
+     * Replaces the HCF/team teammate marker set. Wire shape, one element per teammate:
+     * <pre>
+     *   uuid|name|x|y|z|health|maxHealth|colorArgb|dimension
+     * </pre>
+     * {@code uuid} is the teammate UUID (blank rows are dropped, duplicate UUIDs replace in
+     * place); {@code name} is the label text (colour codes/controls stripped, capped at
+     * {@link #MAX_TEAM_NAME_CHARS}); {@code x}/{@code y}/{@code z} are world coordinates
+     * (non-finite or out-of-world rows are dropped); {@code health}/{@code maxHealth} are
+     * decimal numbers ({@code maxHealth} <= 0 or non-finite defaults to 20, {@code health}
+     * is clamped to 0..maxHealth); {@code colorArgb} is decimal or {@code 0x}/{@code #}
+     * hex ARGB (missing, unparsable or zero = {@link #TEAM_DEFAULT_COLOR}, alpha 0 is forced
+     * to 0xFF); {@code dimension} is the dimension id (0 overworld, -1 nether, 1 end;
+     * missing/unparsable = {@link #DIM_ANY}, matching the current world). A null array
+     * clears. Capped at {@link #MAX_TEAM_MARKERS} (64). The draw pass renders a beam column
+     * in the marker colour, a billboarded name + distance label and a health bar; markers
+     * farther than {@link #setTeamMarkerMaxDistance(double)} from the local player are
+     * culled, and a teammate in another dimension gets an edge indicator instead of a
+     * marker. Never throws.
+     */
+    public static void setTeamMarkers(String[] rows) {
+        teamCount = 0;
+        for (int i = 0; i < MAX_TEAM_MARKERS; i++) {
+            teamUuid[i] = null;
+            teamName[i] = null;
+            teamX[i] = 0.0;
+            teamY[i] = 0.0;
+            teamZ[i] = 0.0;
+            teamHealth[i] = 20.0f;
+            teamMaxHealth[i] = 20.0f;
+            teamColor[i] = TEAM_DEFAULT_COLOR;
+            teamDimension[i] = DIM_ANY;
+        }
+        if (rows == null) {
+            return;
+        }
+        for (int n = 0; n < rows.length && teamCount < MAX_TEAM_MARKERS; n++) {
+            String row = rows[n];
+            if (row == null) {
+                continue;
+            }
+            String[] f = row.split("\\|", -1);
+            if (f.length < 6) {
+                continue;
+            }
+            String uuid = keyOf(field(f, 0));
+            double x = parseCoord(field(f, 2));
+            double y = parseCoord(field(f, 3));
+            double z = parseCoord(field(f, 4));
+            if (uuid == null || !isWorldCoord(x) || !isWorldCoord(y) || !isWorldCoord(z)) {
+                continue;
+            }
+            String name = cleanHcfText(field(f, 1), MAX_TEAM_NAME_CHARS);
+            if (name == null) {
+                name = uuid.length() > MAX_TEAM_NAME_CHARS
+                        ? uuid.substring(0, MAX_TEAM_NAME_CHARS) : uuid;
+            }
+            float maxHealth = parseFloat(field(f, 6), 20.0f);
+            if (!isFinite(maxHealth) || maxHealth <= 0.0f) {
+                maxHealth = 20.0f;
+            }
+            if (maxHealth > 100000.0f) {
+                maxHealth = 100000.0f;
+            }
+            float health = parseFloat(field(f, 5), maxHealth);
+            if (!isFinite(health) || health < 0.0f) {
+                health = 0.0f;
+            } else if (health > maxHealth) {
+                health = maxHealth;
+            }
+            int color = parseArgb(field(f, 7), TEAM_DEFAULT_COLOR);
+            String dimText = field(f, 8).trim();
+            int dimension = DIM_ANY;
+            if (!dimText.isEmpty()) {
+                int parsedDim = parseInt(dimText, DIM_ANY);
+                if (parsedDim != DIM_ANY && parsedDim >= -128 && parsedDim <= 128) {
+                    dimension = parsedDim;
+                }
+            }
+            int slot = indexOfKey(teamUuid, teamCount, uuid);
+            if (slot < 0) {
+                if (teamCount >= MAX_TEAM_MARKERS) {
+                    continue;
+                }
+                slot = teamCount++;
+            }
+            teamUuid[slot] = uuid;
+            teamName[slot] = name;
+            teamX[slot] = x;
+            teamY[slot] = y;
+            teamZ[slot] = z;
+            teamHealth[slot] = health;
+            teamMaxHealth[slot] = maxHealth;
+            teamColor[slot] = color;
+            teamDimension[slot] = dimension;
+        }
+    }
+
+    /** Team beam column height above the teammate's feet (blocks, clamped 1..256). */
+    public static void setTeamMarkerHeight(double height) {
+        if (!isFinite(height) || height <= 0.0) {
+            teamMarkerHeight = TEAM_MARKER_DEFAULT_HEIGHT;
+            return;
+        }
+        teamMarkerHeight = height < TEAM_MARKER_MIN_HEIGHT ? TEAM_MARKER_MIN_HEIGHT
+                : (height > TEAM_MARKER_MAX_HEIGHT ? TEAM_MARKER_MAX_HEIGHT : height);
+    }
+
+    /** Distance cull radius from the local player for same-dimension markers (blocks, 4..512). */
+    public static void setTeamMarkerMaxDistance(double distance) {
+        if (!isFinite(distance) || distance <= 0.0) {
+            teamMarkerMaxDistance = TEAM_MARKER_DEFAULT_MAX_DISTANCE;
+            return;
+        }
+        teamMarkerMaxDistance = distance < TEAM_MARKER_MIN_DISTANCE ? TEAM_MARKER_MIN_DISTANCE
+                : (distance > TEAM_MARKER_MAX_DISTANCE ? TEAM_MARKER_MAX_DISTANCE : distance);
+    }
+
+    /**
+     * When enabled, teammates in the nether relative to an overworld local player (or
+     * overworld teammates while the local player is in the nether) have their X/Z scaled
+     * by 8 (nether -> overworld) or divided by 8 (overworld -> nether) for distance and
+     * the cross-dimension indicator, matching portal coordinate scaling.
+     */
+    public static void setTeamMarkerScaleX8(boolean enabled) {
+        teamMarkerScaleX8 = enabled;
+    }
+
+    /** Number of stored team markers (0..64). */
+    public static int getTeamMarkerCount() {
+        return teamCount;
+    }
+
+    /**
+     * One stored team marker as a 9-field row mirroring the wire shape:
+     * {@code {uuid, name, x, y, z, health, maxHealth, colorArgb, dimension}}. Returns null
+     * when {@code index} is out of range. A fresh array is returned per call; do not mutate.
+     */
+    public static String[] getTeamMarker(int index) {
+        if (index < 0 || index >= teamCount) {
+            return null;
+        }
+        return new String[] {
+            teamUuid[index],
+            teamName[index],
+            Double.toString(teamX[index]),
+            Double.toString(teamY[index]),
+            Double.toString(teamZ[index]),
+            Float.toString(teamHealth[index]),
+            Float.toString(teamMaxHealth[index]),
+            Integer.toString(teamColor[index]),
+            Integer.toString(teamDimension[index])
+        };
+    }
+
+    /** Decimal or 0x/# hex ARGB; zero/unparsable falls back, zero alpha is forced opaque. */
+    private static int parseArgb(String value, int fallback) {
+        if (value == null) {
+            return fallback;
+        }
+        String v = value.trim();
+        if (v.isEmpty()) {
+            return fallback;
+        }
+        try {
+            long parsed;
+            if (v.startsWith("0x") || v.startsWith("0X")) {
+                parsed = Long.parseLong(v.substring(2), 16);
+            } else if (v.startsWith("#")) {
+                parsed = Long.parseLong(v.substring(1), 16);
+            } else {
+                parsed = Long.parseLong(v);
+            }
+            if (parsed == 0L) {
+                return fallback;
+            }
+            int argb = (int) parsed;
+            if ((argb >>> 24) == 0) {
+                argb |= 0xFF000000;
+            }
+            return argb;
+        } catch (NumberFormatException nfe) {
+            return fallback;
+        }
+    }
+
     // ---- Apollo queries (consumed by the agent's model / nametag hooks) ---------------------
 
     public static int getHologramCount() {
@@ -3184,7 +3419,8 @@ public final class OjbsWorld {
         if (!beginPass(mc, dw, dh, fov, eyeX, eyeY, eyeZ, yawDeg, pitchDeg)) {
             return;
         }
-        if (holoCount > 0 || markerCount > 0 || heightLimit != Integer.MIN_VALUE) {
+        if (holoCount > 0 || markerCount > 0 || heightLimit != Integer.MIN_VALUE
+                || teamCount > 0) {
             GL11.glPushAttrib(GL11.GL_ALL_ATTRIB_BITS);
             GL11.glMatrixMode(GL11.GL_MODELVIEW);
             GL11.glPushMatrix();
@@ -3192,6 +3428,7 @@ public final class OjbsWorld {
                 drawHolograms(mc);
                 drawMarkers(mc);
                 drawHeightLimitPlane();
+                drawTeamBeams(mc);
             } finally {
                 GL11.glMatrixMode(GL11.GL_MODELVIEW);
                 GL11.glPopMatrix();
@@ -3586,13 +3823,337 @@ public final class OjbsWorld {
         GL11.glLineWidth(1.0f);
     }
 
+    // ---- Team marker passes ----------------------------------------------------------------
+
+    private static void resolveLocalPosHandles() {
+        if (localPosHandlesTried) {
+            return;
+        }
+        localPosHandlesTried = true;
+        localPosXField = fieldOrNull(pk.class, "s");
+        localPosYField = fieldOrNull(pk.class, "t");
+        localPosZField = fieldOrNull(pk.class, "u");
+    }
+
+    private static double readDouble(Field field, Object target, double fallback) {
+        if (field == null || target == null) {
+            return fallback;
+        }
+        try {
+            double value = field.getDouble(target);
+            return isFinite(value) ? value : fallback;
+        } catch (Throwable t) {
+            return fallback;
+        }
+    }
+
+    /** Local player feet position into {@code out = {x,y,z}}; false when unreadable. */
+    private static boolean localPlayerPos(ave mc, double[] out) {
+        if (mc == null || mc.h == null || out == null || out.length < 3) {
+            return false;
+        }
+        resolveLocalPosHandles();
+        double x = readDouble(localPosXField, mc.h, Double.NaN);
+        double y = readDouble(localPosYField, mc.h, Double.NaN);
+        double z = readDouble(localPosZField, mc.h, Double.NaN);
+        if (!isFinite(x) || !isFinite(y) || !isFinite(z)) {
+            return false;
+        }
+        out[0] = x;
+        out[1] = y;
+        out[2] = z;
+        return true;
+    }
+
+    /** Fills teamLocalPos from the local player, falling back to the pass eye. */
+    private static void teamReferencePos(ave mc) {
+        if (!localPlayerPos(mc, teamLocalPos)) {
+            teamLocalPos[0] = passEyeX;
+            teamLocalPos[1] = passEyeY;
+            teamLocalPos[2] = passEyeZ;
+        }
+    }
+
+    private static boolean teamSameDimension(int i) {
+        return passDimension == DIM_UNKNOWN || teamDimension[i] == DIM_ANY
+                || teamDimension[i] == passDimension;
+    }
+
+    /** Team marker X scaled x8 between nether and overworld when the flag is on. */
+    private static double teamEffectiveX(int i) {
+        double x = teamX[i];
+        if (teamMarkerScaleX8 && !teamSameDimension(i)) {
+            if (teamDimension[i] == -1) {
+                x *= 8.0;
+            } else if (passDimension == -1) {
+                x /= 8.0;
+            }
+        }
+        return x;
+    }
+
+    /** Team marker Z scaled x8 between nether and overworld when the flag is on. */
+    private static double teamEffectiveZ(int i) {
+        double z = teamZ[i];
+        if (teamMarkerScaleX8 && !teamSameDimension(i)) {
+            if (teamDimension[i] == -1) {
+                z *= 8.0;
+            } else if (passDimension == -1) {
+                z /= 8.0;
+            }
+        }
+        return z;
+    }
+
+    private static String dimensionTag(int dim) {
+        if (dim == -1) {
+            return "NETHER";
+        }
+        if (dim == 0) {
+            return "OVERWORLD";
+        }
+        if (dim == 1) {
+            return "END";
+        }
+        return "DIM " + dim;
+    }
+
+    /** 3D beam columns for same-dimension team markers within the cull radius. */
+    private static void drawTeamBeams(ave mc) {
+        if (teamCount == 0) {
+            return;
+        }
+        teamReferencePos(mc);
+        double lx = teamLocalPos[0];
+        double ly = teamLocalPos[1];
+        double lz = teamLocalPos[2];
+        double maxSq = teamMarkerMaxDistance * teamMarkerMaxDistance;
+        GL11.glDisable(GL11.GL_TEXTURE_2D);
+        GL11.glDisable(GL11.GL_LIGHTING);
+        GL11.glDisable(GL11.GL_CULL_FACE);
+        GL11.glEnable(GL11.GL_BLEND);
+        GL11.glDepthMask(false);
+        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE);
+        // Team beams read as markers, not world geometry: visible through terrain.
+        GL11.glDisable(GL11.GL_DEPTH_TEST);
+        for (int i = 0; i < teamCount; i++) {
+            if (!teamSameDimension(i)) {
+                continue;
+            }
+            double x = teamEffectiveX(i);
+            double y = teamY[i];
+            double z = teamEffectiveZ(i);
+            if (!isFinite(x) || !isFinite(y) || !isFinite(z)) {
+                continue;
+            }
+            double dx = x - lx;
+            double dy = y - ly;
+            double dz = z - lz;
+            if (!(dx * dx + dy * dy + dz * dz <= maxSq)) {
+                continue;
+            }
+            if (y < 0.0 || y >= MAX_BEAM_HEIGHT) {
+                continue;
+            }
+            if (Math.hypot(x - passEyeX, z - passEyeZ) < TEAM_BEAM_HALF_WIDTH + MIN_DEPTH) {
+                continue;
+            }
+            double y0 = y;
+            double y1 = Math.min(MAX_BEAM_HEIGHT, y0 + teamMarkerHeight);
+            int color = teamColor[i];
+            drawBeamColumn(x, y0, z, y1, TEAM_BEAM_HALF_WIDTH, colorR(color), colorG(color),
+                    colorB(color), colorA(color));
+        }
+        GL11.glEnable(GL11.GL_DEPTH_TEST);
+    }
+
+    private static double clampCoord(double value, double min, double max) {
+        if (!(value == value)) {
+            return (min + max) * 0.5;
+        }
+        if (value < min) {
+            return min;
+        }
+        if (value > max) {
+            return max;
+        }
+        return value;
+    }
+
+    /** Health bar under one team label: dark backing + filled fraction by health ratio. */
+    private static void drawTeamHealthBar(int labelX, int barY, int labelW, float health,
+            float maxHealth) {
+        int barW = Math.max(TEAM_HEALTH_BAR_WIDTH, labelW);
+        int bx = labelX + (labelW - barW) / 2;
+        float ratio = 0.0f;
+        if (isFinite(maxHealth) && maxHealth > 0.0f && isFinite(health)) {
+            ratio = health / maxHealth;
+        }
+        if (ratio < 0.0f) {
+            ratio = 0.0f;
+        } else if (ratio > 1.0f) {
+            ratio = 1.0f;
+        }
+        GL11.glDisable(GL11.GL_TEXTURE_2D);
+        GL11.glEnable(GL11.GL_BLEND);
+        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+        GL11.glColor4f(colorR(TEAM_HEALTH_BG), colorG(TEAM_HEALTH_BG), colorB(TEAM_HEALTH_BG),
+                colorA(TEAM_HEALTH_BG));
+        GL11.glBegin(GL11.GL_QUADS);
+        GL11.glVertex2i(bx, barY);
+        GL11.glVertex2i(bx, barY + TEAM_HEALTH_BAR_HEIGHT);
+        GL11.glVertex2i(bx + barW, barY + TEAM_HEALTH_BAR_HEIGHT);
+        GL11.glVertex2i(bx + barW, barY);
+        GL11.glEnd();
+        int fillW = Math.round(barW * ratio);
+        if (fillW > 0) {
+            int fillColor = ratio > 0.5f ? TEAM_HEALTH_HIGH
+                    : (ratio > 0.25f ? TEAM_HEALTH_MID : TEAM_HEALTH_LOW);
+            GL11.glColor4f(colorR(fillColor), colorG(fillColor), colorB(fillColor),
+                    colorA(fillColor));
+            GL11.glBegin(GL11.GL_QUADS);
+            GL11.glVertex2i(bx, barY);
+            GL11.glVertex2i(bx, barY + TEAM_HEALTH_BAR_HEIGHT);
+            GL11.glVertex2i(bx + fillW, barY + TEAM_HEALTH_BAR_HEIGHT);
+            GL11.glVertex2i(bx + fillW, barY);
+            GL11.glEnd();
+        }
+        GL11.glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+    }
+
+    /** Edge-clamped cross-dimension indicator: diamond + "Name [DIM] 123m" label. */
+    private static void drawTeamIndicator(ave mc, int i, double ex, double ey, double ez,
+            double distance, int fontHeight) {
+        double margin = TEAM_INDICATOR_MARGIN;
+        double ix;
+        double iy;
+        if (projectPoint(ex, ey + TEAM_LABEL_ANCHOR_Y, ez, passEyeX, passEyeY, passEyeZ,
+                passYaw, passPitch, passTanHalf, passAspect, passWidth, passHeight,
+                projectOut)) {
+            ix = clampCoord(projectOut[0], margin, passWidth - margin);
+            iy = clampCoord(projectOut[1], margin, passHeight - margin);
+        } else {
+            double dx = ex - passEyeX;
+            double dz = ez - passEyeZ;
+            double rv = -passCosT * dx - passSinT * dz;
+            double fv = passCosT * dz - passSinT * dx;
+            double angle = Math.atan2(rv, fv);
+            ix = passWidth * 0.5 + Math.sin(angle) * (passWidth * 0.5 - margin);
+            iy = passHeight * 0.5 - Math.cos(angle) * (passHeight * 0.5 - margin);
+        }
+        int color = teamColor[i];
+        GL11.glDisable(GL11.GL_TEXTURE_2D);
+        GL11.glEnable(GL11.GL_BLEND);
+        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+        GL11.glPushMatrix();
+        try {
+            GL11.glTranslatef((float) ix, (float) iy, 0.0f);
+            GL11.glColor4f(colorR(color), colorG(color), colorB(color), colorA(color));
+            drawDiamond(TEAM_INDICATOR_RADIUS);
+        } finally {
+            GL11.glPopMatrix();
+        }
+        textScratch.setLength(0);
+        textScratch.append(teamName[i]).append(" [").append(dimensionTag(teamDimension[i]))
+                .append(']');
+        String base = textScratch.toString();
+        String text = fitLabel(mc.k, base, true, distance);
+        if (text == null || text.isEmpty()) {
+            return;
+        }
+        int w = mc.k.a(text);
+        int x = (int) Math.round(ix - w / 2.0);
+        int y = (int) Math.round(iy) - fontHeight - 6;
+        if (y < 2) {
+            y = (int) Math.round(iy) + 6;
+        }
+        if (x < 2) {
+            x = 2;
+        } else if (x + w > passWidth - 2) {
+            x = Math.max(2, passWidth - 2 - w);
+        }
+        GL11.glEnable(GL11.GL_TEXTURE_2D);
+        GL11.glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+        mc.k.a(text, (float) x, (float) y, color);
+    }
+
+    /** 2D sub-pass: same-dimension team labels + health bars, cross-dim indicators. */
+    private static void drawTeamLabels(ave mc, int dw, int dh) {
+        if (teamCount == 0 || mc == null || mc.k == null) {
+            return;
+        }
+        teamReferencePos(mc);
+        double lx = teamLocalPos[0];
+        double ly = teamLocalPos[1];
+        double lz = teamLocalPos[2];
+        double maxSq = teamMarkerMaxDistance * teamMarkerMaxDistance;
+        int fontHeight = mc.k.a;
+        GL11.glDisable(GL11.GL_DEPTH_TEST);
+        GL11.glEnable(GL11.GL_BLEND);
+        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+        GL11.glEnable(GL11.GL_TEXTURE_2D);
+        GL11.glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+        int placed = 0;
+        for (int i = 0; i < teamCount; i++) {
+            double ex = teamEffectiveX(i);
+            double ey = teamY[i];
+            double ez = teamEffectiveZ(i);
+            if (!isFinite(ex) || !isFinite(ey) || !isFinite(ez)) {
+                continue;
+            }
+            double dx = ex - lx;
+            double dy = ey - ly;
+            double dz = ez - lz;
+            double distSq = dx * dx + dy * dy + dz * dz;
+            double distance = Math.sqrt(distSq);
+            if (teamSameDimension(i)) {
+                if (!(distSq <= maxSq)) {
+                    continue;
+                }
+                if (!projectPoint(ex, ey + TEAM_LABEL_ANCHOR_Y, ez, passEyeX, passEyeY,
+                        passEyeZ, passYaw, passPitch, passTanHalf, passAspect, passWidth,
+                        passHeight, projectOut)) {
+                    continue;
+                }
+                double sx = projectOut[0];
+                double sy = projectOut[1];
+                if (sx < -64.0 || sx > dw + 64.0 || sy < -64.0 || sy > dh + 64.0) {
+                    continue;
+                }
+                String text = fitLabel(mc.k, teamName[i], true, distance);
+                if (text == null || text.isEmpty()) {
+                    continue;
+                }
+                int w = mc.k.a(text);
+                int x = (int) Math.round(sx - w / 2.0);
+                int y = (int) Math.round(sy) - fontHeight - 3;
+                if (placed >= MAX_LABELS
+                        || overlapsPlaced(x, y, x + w, y + fontHeight, placed)) {
+                    continue;
+                }
+                placedX0[placed] = x;
+                placedY0[placed] = y;
+                placedX1[placed] = x + w;
+                placedY1[placed] = y + fontHeight;
+                placed++;
+                drawTeamHealthBar(x, y + fontHeight + 2, w, teamHealth[i], teamMaxHealth[i]);
+                GL11.glEnable(GL11.GL_TEXTURE_2D);
+                GL11.glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+                mc.k.a(text, (float) x, (float) y, teamColor[i]);
+            } else {
+                drawTeamIndicator(mc, i, ex, ey, ez, distance, fontHeight);
+            }
+        }
+    }
+
     // ---- Apollo 2D sub-pass ---------------------------------------------------------------
 
-    /** Vignette overlay and height-limit HUD box in an isolated ortho pass. */
+    /** Vignette overlay, height-limit HUD box and team marker 2D pass in an isolated ortho pass. */
     private static void drawApolloHud(ave mc, int dw, int dh) {
         boolean vignette = vignetteOpacity > 0.0f;
         boolean limit = heightLimit != Integer.MIN_VALUE;
-        if (!vignette && !limit) {
+        boolean team = teamCount > 0;
+        if (!vignette && !limit && !team) {
             return;
         }
         GL11.glPushAttrib(GL11.GL_ALL_ATTRIB_BITS);
@@ -3610,6 +4171,9 @@ public final class OjbsWorld {
             }
             if (limit) {
                 drawHeightLimitHud(mc);
+            }
+            if (team) {
+                drawTeamLabels(mc, dw, dh);
             }
         } finally {
             GL11.glMatrixMode(GL11.GL_PROJECTION);
