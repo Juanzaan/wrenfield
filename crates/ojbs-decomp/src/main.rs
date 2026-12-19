@@ -3,7 +3,7 @@
 //! ```text
 //! ojbs-decomp list   <jar> [--filter S] [--limit N]
 //! ojbs-decomp stat   <jar>
-//! ojbs-decomp verify <jar>
+//! ojbs-decomp verify <jar|dir> <claims.json> [--json] [--limit N]
 //! ojbs-decomp dump   <jar> <class> [--no-insns]
 //! ojbs-decomp json   <jar> [--filter S] [--limit N] [--insns] [-o FILE]
 //! ojbs-decomp gen    <jar> --out DIR [--filter S] [--limit N]
@@ -101,6 +101,7 @@ fn run(raw: Vec<String>) -> Result<(), String> {
         Some("export") => return export_command(&raw[1..]),
         Some("decompile") => return ojbs_decomp::vineflower::run_cli(&raw[1..]),
         Some("search") => return ojbs_decomp::search::run_cli(&raw[1..]),
+        Some("verify") => return ojbs_decomp::verify::run_cli(&raw[1..]),
         _ => {}
     }
     let args = Args::parse(raw)?;
@@ -115,7 +116,6 @@ fn run(raw: Vec<String>) -> Result<(), String> {
     match command.as_str() {
         "list" => list(&path, &args),
         "stat" => stat(&path, &args),
-        "verify" => verify(&path),
         "dump" => dump(&path, &args),
         "json" => json(&path, &args),
         "gen" => gen(&path, &args),
@@ -138,7 +138,7 @@ fn usage() -> String {
     "usage:
   ojbs-decomp list   <jar> [--filter S] [--limit N]
   ojbs-decomp stat   <jar>
-  ojbs-decomp verify <jar>
+  ojbs-decomp verify <jar|dir> <claims.json> [--json] [--limit N]
   ojbs-decomp dump   <jar> <class> [--no-insns]
   ojbs-decomp json   <jar> [--filter S] [--limit N] [--insns] [-o FILE]
   ojbs-decomp gen    <jar> --out DIR [--filter S] [--limit N]
@@ -355,35 +355,6 @@ fn stat(path: &Path, args: &Args) -> Result<(), String> {
         println!("  {count:6}  {label}");
     }
     Ok(())
-}
-
-fn verify(path: &Path) -> Result<(), String> {
-    let mut archive = ZipArchive::open(path).map_err(|e| e.to_string())?;
-    let entries = archive.entries().to_vec();
-    let mut ok = 0usize;
-    let mut bad = Vec::new();
-    for (index, entry) in entries.iter().enumerate() {
-        if !entry.is_class() {
-            continue;
-        }
-        match archive
-            .read_index(index)
-            .map_err(|e| e.to_string())
-            .and_then(|data| ClassFile::parse(&data).map_err(|e| e.to_string()))
-        {
-            Ok(_) => ok += 1,
-            Err(message) => bad.push(format!("{}: {message}", entry.name)),
-        }
-    }
-    for line in &bad {
-        println!("FAIL {line}");
-    }
-    println!("{ok} classes parsed, {} failed", bad.len());
-    if bad.is_empty() {
-        Ok(())
-    } else {
-        Err(format!("{} classes failed to parse", bad.len()))
-    }
 }
 
 fn load_class(path: &Path, name: &str) -> Result<ClassFile, String> {
