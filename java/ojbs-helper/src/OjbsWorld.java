@@ -650,6 +650,105 @@ public final class OjbsWorld {
                 && value >= -MAX_MODEL_EXTENT && value <= MAX_MODEL_EXTENT;
     }
 
+    // ---- Locker 3D preview ----------------------------------------------------------------
+    // The agent builds the preview with ojbs_render::preview and pushes the quads here; the
+    // Locker screen projects them. One row per quad, painter order (farthest first), camera
+    // space (camera at the origin looking down -Z, so more negative is farther):
+    //   p|order|part|kind|depth|x1|y1|z1|x2|y2|z2|x3|y3|z3|x4|y4|z4|u1|v1|...|u4|v4
+    // 25 pipe-separated fields: the header (5), four xyz corners (12) and four uv corners (8).
+    // Bounded at MAX_PREVIEW_QUADS rows; OjbsWorld only stores the snapshot, it never parses.
+    private static final int MAX_PREVIEW_QUADS = 4096;
+    private static final int MAX_PREVIEW_ROW_CHARS = 512;
+    private static volatile String[] previewQuads = new String[0];
+    private static volatile int previewRevision;
+
+    /** Replaces the Locker preview rows (bounded, rows longer than the wire form dropped). */
+    public static boolean setPreviewQuads(String[] rows) {
+        if (rows == null) {
+            return false;
+        }
+        int count = Math.min(rows.length, MAX_PREVIEW_QUADS);
+        String[] copy = new String[count];
+        int n = 0;
+        for (int i = 0; i < count; i++) {
+            String row = rows[i];
+            if (row == null || row.length() == 0 || row.length() > MAX_PREVIEW_ROW_CHARS) {
+                continue;
+            }
+            copy[n++] = row;
+        }
+        if (n != copy.length) {
+            String[] trimmed = new String[n];
+            System.arraycopy(copy, 0, trimmed, 0, n);
+            copy = trimmed;
+        }
+        previewQuads = copy;
+        previewRevision++;
+        return true;
+    }
+
+    /** Copy of the current preview rows (never null; empty when none were pushed). */
+    public static String[] getPreviewQuads() {
+        String[] rows = previewQuads;
+        String[] copy = new String[rows.length];
+        System.arraycopy(rows, 0, copy, 0, rows.length);
+        return copy;
+    }
+
+    /** Bumped on every accepted {@link #setPreviewQuads(String[])}. */
+    public static int getPreviewRevision() {
+        return previewRevision;
+    }
+
+    /**
+     * Drains the {@code preview|request|...} entries out of the shared edit ring and returns
+     * them oldest first. The ring folds '|' inside a value, so the request payload is
+     * ';'-separated: {@code preview|request|<id>;<preset>;<yaw>;<pitch>;<zoom>}. Every other
+     * pending edit is put back unchanged (the ring keeps one entry per id+key), so the HUD
+     * and profile paths still see their entries. Never throws.
+     */
+    public static String[] drainPreviewEdits() {
+        String[] edits;
+        try {
+            edits = OjbsHelper.getModEdits();
+        } catch (Throwable t) {
+            return new String[0];
+        }
+        if (edits == null || edits.length == 0) {
+            return new String[0];
+        }
+        int previews = 0;
+        for (int i = 0; i < edits.length; i++) {
+            if (edits[i] != null && edits[i].startsWith("preview|")) {
+                previews++;
+            }
+        }
+        if (previews == 0) {
+            return new String[0];
+        }
+        String[] out = new String[previews];
+        int n = 0;
+        OjbsHelper.clearModEdits();
+        for (int i = 0; i < edits.length; i++) {
+            String edit = edits[i];
+            if (edit == null) {
+                continue;
+            }
+            if (edit.startsWith("preview|")) {
+                out[n++] = edit;
+                continue;
+            }
+            int first = edit.indexOf('|');
+            int second = first < 0 ? -1 : edit.indexOf('|', first + 1);
+            if (second < 0) {
+                continue;
+            }
+            OjbsHelper.addModEdit(edit.substring(0, first), edit.substring(first + 1, second),
+                    edit.substring(second + 1));
+        }
+        return out;
+    }
+
     /** Drop every queued 3D waypoint primitive before a fresh push. */
     public static void clearWaypoints() {
         beamCount = 0;

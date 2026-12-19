@@ -1,6 +1,8 @@
 import org.lwjgl.input.Keyboard;
 import org.lwjgl.input.Mouse;
 
+import ojbs.ingame.Boot;
+
 /**
  * ojbs mod-menu shell - default package, compiled with {@code --release 8} (major 52).
  *
@@ -428,9 +430,12 @@ public class OjbsScreen extends axu {
     //   OjbsHelper.getCosmeticState()     -> String[] rows "id|owned|equipped|favorite|new"
     //   OjbsHelper.getOutfitTable()       -> String[] rows "id|name|favorite"
     // Equip / favourite / outfit actions have a live path: the edit ring
-    // (OjbsHelper.addModEdit("cosmetics" or "outfits", <key>, <id>)). The preview draws the
-    // 2D stand-in because no Java-side setter for the Rust preview quads exists; it carries
-    // Lunar's camera interaction instead (drag rotate, wheel zoom, 14 preset names).
+    // (OjbsHelper.addModEdit("cosmetics" or "outfits", <key>, <id>)). The preview pane draws
+    // the agent-built 3D rows (Boot.setPreviewQuads -> OjbsWorld, projected here) and keeps
+    // the 2D bust/pedestal stand-in as the fallback when no rows match the selection; it
+    // carries Lunar's camera interaction (drag rotate, wheel zoom, 14 preset names) and
+    // queues every change as "preview|request|<id>;<preset>;<yaw>;<pitch>;<zoom>" (the ring
+    // folds '|' inside values, so the request fields are ';'-separated).
     private static final int COS_MAX_ITEMS = 256;
     private static final int COS_MAX_LINES = 1024;
     private static final int COS_MAX_CELLS = 64;
@@ -1654,6 +1659,24 @@ public class OjbsScreen extends axu {
     private boolean cosPreviewDrag;
     private int cosPreviewDragX;
     private int cosPreviewDragY;
+    /**
+     * 3D preview rows pushed by the agent (Boot.getPreviewQuads), cached per revision. Rows
+     * are only used while {@link #cosPreviewBuiltFor} still names the selected item.
+     */
+    private String[] cosPreviewRows;
+    private int cosPreviewRowsRevision = -1;
+    private String cosPreviewBuiltFor;
+    private String cosPreviewRequestedId;
+    private String cosPreviewLastRequest;
+    private long cosPreviewRequestMs;
+    /** Fields in one preview row: p|order|part|kind|depth + 4 xyz + 4 uv. */
+    private static final int COS_PREVIEW_ROW_FIELDS = 25;
+    /** Minimum gap between drag/zoom driven preview rebuilds (the ring keeps one request). */
+    private static final long COS_PREVIEW_THROTTLE_MS = 120L;
+    /** Projected corner scratch buffers (one quad at a time). */
+    private final int[] cosProjX = new int[4];
+    private final int[] cosProjY = new int[4];
+    private final int[] cosProjCross = new int[4];
     private int cosPresetPrevX;
     private int cosPresetPrevY;
     private int cosPresetPrevW;
@@ -4694,6 +4717,10 @@ public class OjbsScreen extends axu {
             int span = isqrt(Math.max(0, rx * rx - (dy * rx / 4) * (dy * rx / 4)));
             fill(cx - span, baseY + dy, span * 2, 1, dy == 0 ? 0x604F94FC : 0x301E1E1E);
         }
+        if (drawProjectedPreview(x, y, w, h)) {
+            drawPreviewChrome(x, y, w, h);
+            return;
+        }
         int scale = Math.min(w / 3, h / 3);
         if (scale < 6) {
             return;
@@ -4732,6 +4759,12 @@ public class OjbsScreen extends axu {
         if (cosEquipped[cosSelected]) {
             roundedOutline(x + 1, y + 1, w - 2, h - 2, RADIUS_CARD, ACCENT);
         }
+        drawPreviewChrome(x, y, w, h);
+    }
+
+    /** Preset name, preset arrows, zoom and hint shared by the 3D and fallback previews. */
+    private void drawPreviewChrome(int x, int y, int w, int h) {
+        int cx = x + w / 2;
         String preset = fit(cosPresetName(), Math.max(1, w - 26));
         this.q.a(preset, cx - this.q.a(preset) / 2, cosPresetBarY, TEXT_DISABLED);
         this.q.a("<", cosPresetPrevX + 2, cosPresetPrevY, TEXT_DIM);
@@ -4741,6 +4774,247 @@ public class OjbsScreen extends axu {
         if (h > 30) {
             this.q.a("drag - wheel", x + 2, y + 2, TEXT_DISABLED);
         }
+    }
+
+    /**
+     * Projects the agent-built preview rows into the pane and fills the quads back-to-front.
+     *
+     * <p>The rows are camera space (see OjbsWorld) around the origin: the model straddles the
+     * camera plane symmetrically, so a perspective divide on {@code z} would collapse half of
+     * it. The projection is therefore orthographic - x/y scaled to the pane - and z only
+     * shades the quad (it is already the painter order, farthest first under the -Z camera).
+     * Returns false when there is nothing to draw for the selected item, leaving the 2D bust
+     * as the fallback.
+     */
+    private boolean drawProjectedPreview(int x, int y, int w, int h) {
+        if (cosSelected >= 0 && cosSelected < cosItemCount && cosIds[cosSelected] != null
+                && !cosIds[cosSelected].equals(cosPreviewRequestedId)) {
+            // Selection moved through a path that did not request (view rebuild, page switch).
+            cosPreviewBuiltFor = null;
+            cosRequestPreview(true);
+        }
+        int revision = Boot.getPreviewRevision();
+        if (revision != cosPreviewRowsRevision) {
+            cosPreviewRowsRevision = revision;
+            cosPreviewRows = Boot.getPreviewQuads();
+            cosPreviewBuiltFor = cosPreviewRequestedId;
+        }
+        String[] rows = cosPreviewRows;
+        if (rows == null || rows.length == 0 || cosSelected < 0 || cosSelected >= cosItemCount
+                || cosPreviewBuiltFor == null || cosIds[cosSelected] == null
+                || !cosPreviewBuiltFor.equals(cosIds[cosSelected])) {
+            return false;
+        }
+        // Model-space extents are a handful of preview units (a full player model is ~4 tall),
+        // so a fifth of the short axis puts one on screen and lets the zoom show.
+        float scale = Math.max(4.0f, Math.min(w, h) * 0.22f);
+        float cx = x + w / 2.0f;
+        float cy = y + h * 0.55f;
+        float minDepth = Float.MAX_VALUE;
+        float maxDepth = -Float.MAX_VALUE;
+        for (int r = 0; r < rows.length; r++) {
+            String row = rows[r];
+            if (row == null) {
+                continue;
+            }
+            String[] f = row.split("\\|", -1);
+            if (f.length != COS_PREVIEW_ROW_FIELDS || !"p".equals(f[0])) {
+                continue;
+            }
+            float depth = (float) parseDouble(f[4], 0);
+            if (!Float.isNaN(depth) && !Float.isInfinite(depth)) {
+                minDepth = Math.min(minDepth, depth);
+                maxDepth = Math.max(maxDepth, depth);
+            }
+        }
+        float span = maxDepth > minDepth ? maxDepth - minDepth : 0.0f;
+        int drawn = 0;
+        for (int r = 0; r < rows.length; r++) {
+            String row = rows[r];
+            if (row == null) {
+                continue;
+            }
+            String[] f = row.split("\\|", -1);
+            if (f.length != COS_PREVIEW_ROW_FIELDS || !"p".equals(f[0])) {
+                continue;
+            }
+            boolean ok = true;
+            for (int c = 0; c < 4 && ok; c++) {
+                float vx = (float) parseDouble(f[5 + c * 3], 0);
+                float vy = (float) parseDouble(f[6 + c * 3], 0);
+                float px = cx + vx * scale;
+                float py = cy - vy * scale;
+                if (px < x - 64 || px > x + w + 64 || py < y - 64 || py > y + h + 64) {
+                    ok = false;
+                    break;
+                }
+                cosProjX[c] = Math.round(px);
+                cosProjY[c] = Math.round(py);
+            }
+            if (!ok) {
+                continue;
+            }
+            // -Z is forward: a larger z is nearer, and the rows are already far-to-near.
+            float depth = (float) parseDouble(f[4], 0);
+            float shade = span <= 1.0e-6f ? 0.7f : (depth - minDepth) / span;
+            int base = cosPreviewPartColor(f[2]);
+            fillProjectedPolygon(cosProjX, cosProjY, scaleArgb(base, 0.30f + 0.30f * shade),
+                    x, y, w, h);
+            outlineProjectedPolygon(cosProjX, cosProjY, scaleArgb(base, 0.55f + 0.40f * shade),
+                    x, y, w, h);
+            drawn++;
+        }
+        if (drawn > 0 && cosEquipped[cosSelected]) {
+            roundedOutline(x + 1, y + 1, w - 2, h - 2, RADIUS_CARD, ACCENT);
+        }
+        return drawn > 0;
+    }
+
+    /** Part name -> preview tint (Lunar's glass blue for the body, warm skin for the head). */
+    private static int cosPreviewPartColor(String part) {
+        if ("head".equals(part) || "headwear".equals(part)) {
+            return 0xFFB8A88E;
+        }
+        if ("right_arm".equals(part) || "left_arm".equals(part)) {
+            return 0xFF779DD9;
+        }
+        if ("right_leg".equals(part) || "left_leg".equals(part)) {
+            return 0xFF3DDC84;
+        }
+        if ("body".equals(part)) {
+            return 0xFF4F94FC;
+        }
+        return 0xFFA8A8A8;
+    }
+
+    /** ARGB scaled in alpha (and lifted toward white by {@code factor} on the rgb). */
+    private static int scaleArgb(int argb, float factor) {
+        float f = Math.max(0.0f, Math.min(1.5f, factor));
+        int a = Math.round(((argb >>> 24) & 0xFF) * f);
+        int r = Math.min(255, Math.round(((argb >> 16) & 0xFF) * (0.5f + f * 0.5f)));
+        int g = Math.min(255, Math.round(((argb >> 8) & 0xFF) * (0.5f + f * 0.5f)));
+        int b = Math.min(255, Math.round((argb & 0xFF) * (0.5f + f * 0.5f)));
+        return (Math.min(255, a) << 24) | (r << 16) | (g << 8) | b;
+    }
+
+    /** Scanline fill of the four projected corners, clipped to the preview pane. */
+    private void fillProjectedPolygon(int[] xs, int[] ys, int argb, int clipX, int clipY,
+            int clipW, int clipH) {
+        int minY = ys[0];
+        int maxY = ys[0];
+        for (int i = 1; i < 4; i++) {
+            minY = Math.min(minY, ys[i]);
+            maxY = Math.max(maxY, ys[i]);
+        }
+        minY = Math.max(minY, clipY);
+        maxY = Math.min(maxY, clipY + clipH - 1);
+        for (int py = minY; py <= maxY; py++) {
+            int n = cosProjectedCrossings(xs, ys, py);
+            for (int k = 0; k + 1 < n; k += 2) {
+                int x0 = Math.max(cosProjCross[k], clipX);
+                int x1 = Math.min(cosProjCross[k + 1], clipX + clipW);
+                if (x1 > x0) {
+                    fill(x0, py, x1 - x0, 1, argb);
+                }
+            }
+        }
+    }
+
+    /** Four 1 px edges along the projected corners, clipped to the preview pane. */
+    private void outlineProjectedPolygon(int[] xs, int[] ys, int argb, int clipX, int clipY,
+            int clipW, int clipH) {
+        for (int i = 0; i < 4; i++) {
+            int j = (i + 1) % 4;
+            drawClippedLine(xs[i], ys[i], xs[j], ys[j], argb, clipX, clipY, clipW, clipH);
+        }
+    }
+
+    /** Bresenham line clipped per pixel to the pane (the corner bounds keep it short). */
+    private void drawClippedLine(int x0, int y0, int x1, int y1, int argb, int clipX, int clipY,
+            int clipW, int clipH) {
+        int dx = Math.abs(x1 - x0);
+        int dy = -Math.abs(y1 - y0);
+        int sx = x0 < x1 ? 1 : -1;
+        int sy = y0 < y1 ? 1 : -1;
+        int err = dx + dy;
+        int guard = 0;
+        while (guard++ < 4096) {
+            if (x0 >= clipX && x0 < clipX + clipW && y0 >= clipY && y0 < clipY + clipH) {
+                fill(x0, y0, 1, 1, argb);
+            }
+            if (x0 == x1 && y0 == y1) {
+                return;
+            }
+            int e2 = 2 * err;
+            if (e2 >= dy) {
+                err += dy;
+                x0 += sx;
+            }
+            if (e2 <= dx) {
+                err += dx;
+                y0 += sy;
+            }
+        }
+    }
+
+    /** Sorted x crossings of the polygon edges at row {@code py}; returns the count. */
+    private int cosProjectedCrossings(int[] xs, int[] ys, int py) {
+        int n = 0;
+        for (int i = 0; i < 4; i++) {
+            int j = (i + 1) % 4;
+            int y0 = ys[i];
+            int y1 = ys[j];
+            if ((y0 <= py && y1 > py) || (y1 <= py && y0 > py)) {
+                float t = (py - y0) / (float) (y1 - y0);
+                cosProjCross[n++] = Math.round(xs[i] + t * (xs[j] - xs[i]));
+            }
+        }
+        for (int a = 1; a < n; a++) {
+            int value = cosProjCross[a];
+            int b = a - 1;
+            while (b >= 0 && cosProjCross[b] > value) {
+                cosProjCross[b + 1] = cosProjCross[b];
+                b--;
+            }
+            cosProjCross[b + 1] = value;
+        }
+        return n;
+    }
+
+    /** Queues one preview request through the edit ring, replacing the previous request. */
+    private void cosRequestPreview(boolean force) {
+        if (cosSelected < 0 || cosSelected >= cosItemCount) {
+            return;
+        }
+        String id = cosIds[cosSelected];
+        if (id == null || id.length() == 0) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (!force && now - cosPreviewRequestMs < COS_PREVIEW_THROTTLE_MS) {
+            return;
+        }
+        // The ring folds '|' inside a value to spaces, so the five request fields are
+        // ';'-separated: the entry reads preview|request|<id>;<preset>;<yaw>;<pitch>;<zoom>.
+        String value = id + ";" + cosPresetName() + ";" + Math.round(cosYaw) + ";"
+                + Math.round(cosPitch) + ";" + cosZoomWire();
+        if (value.length() > 64) {
+            return;
+        }
+        if (value.equals(cosPreviewLastRequest)) {
+            return;
+        }
+        cosPreviewLastRequest = value;
+        cosPreviewRequestMs = now;
+        cosPreviewRequestedId = id;
+        OjbsHelper.addModEdit("preview", "request", value);
+    }
+
+    /** Zoom as a fixed two-decimal string ("0.65"), locale independent. */
+    private String cosZoomWire() {
+        int hundredths = Math.round(cosZoom * 100.0f);
+        int fraction = hundredths % 100;
+        return (hundredths / 100) + "." + (fraction < 10 ? "0" : "") + fraction;
     }
 
     /** Active camera-preset name: an explicit cycle, else the selected category's preset. */
@@ -4765,6 +5039,7 @@ public class OjbsScreen extends axu {
     private void cosCyclePreset(int dir) {
         int base = cosPreset >= 0 ? cosPreset : cosPresetIndexForCategory();
         cosPreset = ((base + dir) % COS_PRESET_COUNT + COS_PRESET_COUNT) % COS_PRESET_COUNT;
+        cosRequestPreview(true);
     }
 
     private void cosResetPreview() {
@@ -4772,6 +5047,7 @@ public class OjbsScreen extends axu {
         cosYaw = 0;
         cosPitch = 0;
         cosZoom = 1.0f;
+        cosRequestPreview(true);
     }
 
     /** Lunar camera-preset name for a category (research/78 section 3.6), display only. */
@@ -5850,7 +6126,11 @@ public class OjbsScreen extends axu {
         if (item < 0 || item >= cosItemCount) {
             return;
         }
+        if (item != cosSelected) {
+            cosPreviewBuiltFor = null;
+        }
         cosSelected = item;
+        cosRequestPreview(true);
     }
 
     private void cosMoveSelection(int delta) {
@@ -5865,7 +6145,11 @@ public class OjbsScreen extends axu {
             }
         }
         pos = clampInt(pos + delta, 0, cosViewCount - 1);
+        if (cosView[pos] != cosSelected) {
+            cosPreviewBuiltFor = null;
+        }
         cosSelected = cosView[pos];
+        cosRequestPreview(true);
         int row = pos / Math.max(1, cosCols);
         if (row < cosGridScroll) {
             cosGridScroll = row;
@@ -17844,6 +18128,7 @@ public class OjbsScreen extends axu {
                         cosPitch + (mouseY - cosPreviewDragY) * COS_ROTATE_STEP));
                 cosPreviewDragX = mouseX;
                 cosPreviewDragY = mouseY;
+                cosRequestPreview(false);
                 consecutiveErrors = 0;
                 return;
             }
@@ -18003,6 +18288,7 @@ public class OjbsScreen extends axu {
                                 cosPreviewH)) {
                     cosZoom = Math.max(COS_ZOOM_MIN, Math.min(COS_ZOOM_MAX,
                             cosZoom + (wheel > 0 ? COS_ZOOM_STEP : -COS_ZOOM_STEP)));
+                    cosRequestPreview(false);
                 } else if (cosRailTop >= 0 && inRect(mouseX, mouseY, railX, cosRailTop, railW,
                         Math.max(0, cosRailBottom - cosRailTop))) {
                     cosRailScroll = clampInt(cosRailScroll + (wheel > 0 ? -1 : 1), 0,

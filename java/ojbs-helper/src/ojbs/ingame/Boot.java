@@ -3,7 +3,9 @@ package ojbs.ingame;
 import java.io.File;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
+import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
 import java.net.URL;
 import java.net.URLClassLoader;
 
@@ -56,6 +58,8 @@ public final class Boot {
         }
     }
 
+
+
     private static Method onFrameMethod;
     private static Method openMenuMethod;
     private static Method setHudCosmeticsMethod;
@@ -69,6 +73,12 @@ public final class Boot {
     private static Method setBorderMethod;
     private static Method setHighlightMethod;
     private static Method setLabelMethod;
+    // Locker preview wrappers: the agent pushes the projected quad rows and drains the
+    // preview requests out of the edit ring. Optional like the rest.
+    private static Method setPreviewQuadsMethod;
+    private static Method drainPreviewEditsMethod;
+    private static Method getPreviewQuadsMethod;
+    private static Method getPreviewRevisionMethod;
     // Apollo module wrappers: optional like the rest, an older helper leaves them null.
     private static Method setHologramsMethod;
     private static Method setMarkersMethod;
@@ -116,6 +126,12 @@ public final class Boot {
     private static Field mcCurrentScreen;
     private static Field mcDisplayWidth;
     private static Field mcDisplayHeight;
+    // Platform bootstrap (fahpcbegjwhcpj): the handle first, then the Minecraft bridge.
+    // Both installs are one-shot in Lunar itself (IllegalStateException on a second call),
+    // so each is guarded by the corresponding getter returning null.
+    private static Object lunarBridge;
+    private static boolean lunarBootstrapTried;
+    private static boolean lunarBootstrapFailureLogged;
     private static boolean lunarInputReady;
     private static boolean lunarWrapperCurrent;
     private static boolean lunarRawSuspended;
@@ -149,6 +165,28 @@ public final class Boot {
             "com.moonsworth.lunar.dqzijtbjmcqnnv.fahpcbegjwhcpj";
     private static final String LUNAR_HANDLE =
             "com.moonsworth.lunar.dqzijtbjmcqnnv.hgdaycbdwtbxyh";
+    /**
+     * 1.8.9 platform handle Lunar's own bootstrap installs:
+     * {@code vbnshjtpctuvun.lunar$main -> fahpcbegjwhcpj.ymgswctanvtsev(new weaqwstgosdgnx())}
+     * (javap, legacy-0.1.0-SNAPSHOT-all-nomappings.jar).
+     *
+     * <p>Not constructed in this process: {@code weaqwstgosdgnx} implements
+     * {@code hgdaycbdwtbxyh}, whose method signatures name MCP-mapped game types
+     * ({@code net/minecraft/network/INetHandler}); those names only exist after Lunar's
+     * runtime remapper runs (the live run fails with
+     * {@code NoClassDefFoundError: net/minecraft/network/INetHandler}). A dynamic proxy of
+     * the interface answers the same calls without resolving those descriptors.
+     */
+    private static final String LUNAR_LEGACY_PLATFORM =
+            "com.moonsworth.lunar.legacy.weaqwstgosdgnx";
+    /**
+     * GuiScreen adapter around a Lunar screen (research/96):
+     * {@code yymypbqnkqzdbp(viyeftxhtqjajc)} extends GuiScreen and implements
+     * {@code dzjznukuyxfrkr}. It is what the platform handle's {@code afasfiixlowaxu}
+     * returns, and it can be constructed directly when the handle is a proxy.
+     */
+    private static final String LUNAR_SCREEN_ADAPTER =
+            "com.moonsworth.lunar.legacy.wrapper.ylnphcspucmvrc.fupypbydmmcbic.yymypbqnkqzdbp";
     private static final String LUNAR_VIEW =
             "com.moonsworth.lunar.dqzijtbjmcqnnv.kqsgbmqrcnszsl.rkpqyrmmjgnvwb.viyeftxhtqjajc";
     private static final int MAX_LUNAR_MENU_FAILURES = 3;
@@ -274,6 +312,26 @@ public final class Boot {
                                 double.class, double.class, int.class);
                     } catch (Throwable missing) {
                         setLabelMethod = null;
+                    }
+                    try {
+                        setPreviewQuadsMethod = world.getMethod("setPreviewQuads", String[].class);
+                    } catch (Throwable missing) {
+                        setPreviewQuadsMethod = null;
+                    }
+                    try {
+                        drainPreviewEditsMethod = world.getMethod("drainPreviewEdits");
+                    } catch (Throwable missing) {
+                        drainPreviewEditsMethod = null;
+                    }
+                    try {
+                        getPreviewQuadsMethod = world.getMethod("getPreviewQuads");
+                    } catch (Throwable missing) {
+                        getPreviewQuadsMethod = null;
+                    }
+                    try {
+                        getPreviewRevisionMethod = world.getMethod("getPreviewRevision");
+                    } catch (Throwable missing) {
+                        getPreviewRevisionMethod = null;
                     }
                     try {
                         onEntityRenderMethod = world.getMethod("onEntityRender", Object.class,
@@ -562,6 +620,83 @@ public final class Boot {
         } catch (Throwable t) {
             logWorldCallFailure("setLabel", t);
             return false;
+        }
+    }
+
+    // ---- Locker preview wrappers ---------------------------------------------------------
+    // The rows are ojbs_render::preview quads in camera space, one pipe-separated row each
+    // (see OjbsWorld). setPreviewQuads is the agent -> helper push; drainPreviewEdits is the
+    // helper -> agent request path through the shared edit ring.
+
+    /** Replaces the Locker's 3D preview rows; true when OjbsWorld accepted the push. */
+    public static boolean setPreviewQuads(String[] rows) {
+        if (!ready) {
+            return false;
+        }
+        try {
+            Method method = setPreviewQuadsMethod;
+            if (method == null) {
+                return false;
+            }
+            Object result = method.invoke(null, (Object) rows);
+            return Boolean.TRUE.equals(result);
+        } catch (Throwable t) {
+            logWorldCallFailure("setPreviewQuads", t);
+            return false;
+        }
+    }
+
+    /** Drains queued {@code preview|request|...} entries from the edit ring (oldest first). */
+    public static String[] drainPreviewEdits() {
+        if (!ready) {
+            return new String[0];
+        }
+        try {
+            Method method = drainPreviewEditsMethod;
+            if (method == null) {
+                return new String[0];
+            }
+            Object result = method.invoke(null);
+            return result instanceof String[] ? (String[]) result : new String[0];
+        } catch (Throwable t) {
+            logWorldCallFailure("drainPreviewEdits", t);
+            return new String[0];
+        }
+    }
+
+    /** Copy of the current Locker preview rows (never null). */
+    public static String[] getPreviewQuads() {
+        if (!ready) {
+            return new String[0];
+        }
+        try {
+            Method method = getPreviewQuadsMethod;
+            if (method == null) {
+                return new String[0];
+            }
+            Object result = method.invoke(null);
+            return result instanceof String[] ? (String[]) result : new String[0];
+        } catch (Throwable t) {
+            logWorldCallFailure("getPreviewQuads", t);
+            return new String[0];
+        }
+    }
+
+    /** Revision of the current preview rows; bumped on every accepted push. */
+    public static int getPreviewRevision() {
+        if (!ready) {
+            return 0;
+        }
+        try {
+            Method method = getPreviewRevisionMethod;
+            if (method == null) {
+                return 0;
+            }
+            Object result = method.invoke(null);
+            return result instanceof Integer ? ((Integer) result).intValue() : 0;
+        } catch (Throwable t) {
+            logWorldCallFailure("getPreviewRevision", t);
+            return 0;
         }
     }
 
@@ -922,6 +1057,108 @@ public final class Boot {
         }
     }
 
+    // ---- Lunar platform bootstrap -------------------------------------------------------
+    // Evidence (javap of the installed jars):
+    //   vbnshjtpctuvun.lunar$main (mixins.legacy_lunar_v1_8):
+    //     System.setProperty(...) then
+    //     fahpcbegjwhcpj.ymgswctanvtsev(new com.moonsworth.lunar.legacy.weaqwstgosdgnx());
+    //   dwrslqcdyzcpxy (@Mixin Minecraft, priority -10000), injected at run() HEAD:
+    //     fahpcbegjwhcpj.kejlmnkgfsfhbq((kewlwgzrxblseh) this);
+    // Both holder methods throw IllegalStateException when called twice, so each install is
+    // guarded by the getter (dcimwkxwvahmke / lymfpobcqipuaz) returning null.
+    //
+    // Both installed objects are dynamic proxies here: the real handle cannot load without
+    // Lunar's remapper (see LUNAR_LEGACY_PLATFORM), and the real bridge is the mixin-patched
+    // ave, which our agent cannot produce (member=#method emits ACC_STATIC, which never
+    // satisfies an interface method). Hooks.handleDispatch / Hooks.bridgeDispatch answer the
+    // methods Lunar actually calls and log every distinct name once.
+
+    /**
+     * Installs the Lunar platform handle and Minecraft bridge once per session.
+     * Every step is guarded: a missing class (Java 8 game without the Lunar jars) or an
+     * already-installed component only logs the first failure and leaves the menu path on
+     * its existing fallback.
+     */
+    private static void lunarBootstrap(Object minecraft) {
+        if (lunarBootstrapTried || minecraft == null) {
+            return;
+        }
+        lunarBootstrapTried = true;
+        try {
+            ClassLoader loader = lunarLoader();
+            Class<?> holder = Class.forName(LUNAR_PLATFORM_HOLDER, true, loader);
+            Class<?> handleType = Class.forName(LUNAR_HANDLE, false, loader);
+            Object handle = null;
+            try {
+                handle = holder.getMethod("dcimwkxwvahmke").invoke(null);
+            } catch (Throwable ignored) {
+                // older holder without the getter: the install below reports the real error
+            }
+            if (handle == null) {
+                Object created = newLunarHandleProxy(minecraft, handleType);
+                holder.getMethod("ymgswctanvtsev", handleType).invoke(null, created);
+                System.out.println("[ojbs-helper] Lunar platform handle installed: proxy of "
+                        + handleType.getName());
+            }
+            Object bridge = null;
+            try {
+                bridge = holder.getMethod("lymfpobcqipuaz").invoke(null);
+            } catch (Throwable ignored) {
+                // same: the install below reports the real error
+            }
+            if (bridge == null) {
+                Class<?> bridgeType = Class.forName(LUNAR_MC_BRIDGE, false, loader);
+                Object proxy = newLunarBridgeProxy(minecraft, bridgeType);
+                holder.getMethod("kejlmnkgfsfhbq", bridgeType).invoke(null, proxy);
+                bridge = proxy;
+                System.out.println("[ojbs-helper] Lunar Minecraft bridge installed: proxy of "
+                        + bridgeType.getName());
+            }
+            lunarBridge = bridge;
+        } catch (Throwable t) {
+            if (!lunarBootstrapFailureLogged) {
+                lunarBootstrapFailureLogged = true;
+                System.err.println("[ojbs-helper] Boot.lunarBootstrap failed: "
+                        + describeThrowable(t));
+            }
+        }
+    }
+
+    /**
+     * Builds the bridge proxy: the interface is implemented by a dynamic proxy whose
+     * handler forwards to {@code ojbs.Hooks.bridgeDispatch(Object, Method, Object[])}.
+     * The handler is a lambda on purpose - Boot is embedded as exactly two class files
+     * ({@code Boot}, {@code Boot$ByteLoader}), so a named handler class would never be
+     * defined by the agent.
+     */
+    private static Object newLunarBridgeProxy(Object minecraft, Class<?> bridgeType)
+            throws Exception {
+        return newLunarProxy(minecraft, bridgeType, "bridgeDispatch");
+    }
+
+    /** Builds the platform-handle proxy through {@code ojbs.Hooks.handleDispatch}. */
+    private static Object newLunarHandleProxy(Object minecraft, Class<?> handleType)
+            throws Exception {
+        return newLunarProxy(minecraft, handleType, "handleDispatch");
+    }
+
+    /** One dynamic proxy whose handler forwards to a Hooks dispatcher by name. */
+    private static Object newLunarProxy(Object minecraft, Class<?> type, String dispatcher)
+            throws Exception {
+        Class<?> hooks = Class.forName("ojbs.Hooks", true, helperLoader);
+        final Method dispatch = hooks.getMethod(dispatcher, Object.class, Method.class,
+                Object[].class);
+        final Object client = minecraft;
+        InvocationHandler handler = (proxy, method, args) -> {
+            try {
+                return dispatch.invoke(null, client, method, args);
+            } catch (Throwable ignored) {
+                return null;
+            }
+        };
+        return Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type}, handler);
+    }
+
     /**
      * Opens Lunar's mod menu in the running game and returns true when it was displayed.
      *
@@ -945,20 +1182,22 @@ public final class Boot {
         }
         try {
             ClassLoader loader = lunarLoader();
+            lunarBootstrap(minecraft);
             Class<?> screenClass = Class.forName(LUNAR_SCREEN, true, loader);
             Class<?> mcBridgeClass = Class.forName(LUNAR_MC_BRIDGE, false, loader);
-            if (!mcBridgeClass.isInstance(minecraft)) {
-                logLunarMenuSkip("Minecraft " + minecraft.getClass().getName()
-                        + " is not a " + LUNAR_MC_BRIDGE);
+            if (lunarBridge == null || !mcBridgeClass.isInstance(lunarBridge)) {
+                logLunarMenuSkip("no Lunar Minecraft bridge (bootstrap "
+                        + (lunarBridge == null ? "not installed" : "installed another type")
+                        + ")");
                 return false;
             }
             Class<?> screenBridgeClass = Class.forName(LUNAR_SCREEN_BRIDGE, false, loader);
-            Object bridge = mcBridgeClass.getMethod("bridge$getCurrentScreen").invoke(minecraft);
+            Object bridge = mcBridgeClass.getMethod("bridge$getCurrentScreen").invoke(lunarBridge);
             if (bridge == null || !screenBridgeClass.isInstance(bridge)) {
                 // In-world the current screen is null; the rewind bridge is the screen the menu
                 // returns to, and is a valid unvfyvqjemomyl when the platform exposes it.
                 try {
-                    Object rewind = mcBridgeClass.getMethod("bridge$getCurrentScreenOrRewind").invoke(minecraft);
+                    Object rewind = mcBridgeClass.getMethod("bridge$getCurrentScreenOrRewind").invoke(lunarBridge);
                     if (rewind != null && screenBridgeClass.isInstance(rewind)) {
                         bridge = rewind;
                     }
@@ -966,15 +1205,17 @@ public final class Boot {
                     // older platform bridge: stay with the null answer
                 }
             }
-            if (bridge == null || !screenBridgeClass.isInstance(bridge)) {
-                logLunarMenuSkip("no current or rewind screen bridge ("
-                        + (bridge == null ? "null" : bridge.getClass().getName()) + ")");
+            if (bridge != null && !screenBridgeClass.isInstance(bridge)) {
+                logLunarMenuSkip("current screen is not a Lunar screen bridge ("
+                        + bridge.getClass().getName() + ")");
                 return false;
             }
             Class<?> reasonClass = Class.forName(LUNAR_OPEN_REASON, false, loader);
             Object reason = reasonClass.getField("MOD_MENU_KEYBIND").get(null);
             Constructor<?> constructor =
                     screenClass.getConstructor(screenBridgeClass, reasonClass);
+            // The ctor stores the bridge without a null check (CFR of sexwudjluyhhpl); in-world
+            // there is no current screen, so a null bridge is handed over and init decides.
             Object screen = constructor.newInstance(bridge, reason);
 
             // The 1.8.9 Minecraft bridge casts displayScreen's argument to a GuiScreen, which the
@@ -983,7 +1224,7 @@ public final class Boot {
             Object previous = readObject(currentScreenField(minecraft), minecraft);
             Object shown = wrapLunarScreen(loader, screen);
             Method display = mcBridgeClass.getMethod("bridge$displayScreen", screenBridgeClass);
-            display.invoke(minecraft, shown);
+            display.invoke(lunarBridge, shown);
             // displayScreen already ran setWorldAndResolution -> initGui -> init (research/97
             // section 3.3), so the screen is laid out; lunarAttach only re-runs init when the
             // adapter never got a size (older platform bridge).
@@ -1005,18 +1246,30 @@ public final class Boot {
      */
     private static Object wrapLunarScreen(ClassLoader loader, Object screen) {
         try {
-            Class<?> holder = Class.forName(LUNAR_PLATFORM_HOLDER, false, loader);
-            Object handle = holder.getMethod("dcimwkxwvahmke").invoke(null);
-            if (handle == null) {
-                return screen;
-            }
             Class<?> viewType = Class.forName(LUNAR_VIEW, false, loader);
             if (!viewType.isInstance(screen)) {
                 return screen;
             }
-            Class<?> handleType = Class.forName(LUNAR_HANDLE, false, loader);
-            Object wrapped = handleType.getMethod("afasfiixlowaxu", viewType).invoke(handle, screen);
-            return wrapped != null ? wrapped : screen;
+            try {
+                Class<?> holder = Class.forName(LUNAR_PLATFORM_HOLDER, false, loader);
+                Object handle = holder.getMethod("dcimwkxwvahmke").invoke(null);
+                if (handle != null) {
+                    Class<?> handleType = Class.forName(LUNAR_HANDLE, false, loader);
+                    Object wrapped =
+                            handleType.getMethod("afasfiixlowaxu", viewType).invoke(handle, screen);
+                    if (wrapped != null) {
+                        return wrapped;
+                    }
+                }
+            } catch (Throwable handleFailure) {
+                // the handle is a proxy (or absent): the adapter is constructed directly
+            }
+            // Same adapter the handle builds: yymypbqnkqzdbp(GuiScreen) around the Lunar
+            // screen. Constructing it directly keeps the wrap working while the platform
+            // handle answers only the calls Lunar's menu actually makes.
+            Class<?> adapterType = Class.forName(LUNAR_SCREEN_ADAPTER, false, loader);
+            Object adapter = adapterType.getConstructor(viewType).newInstance(screen);
+            return adapter != null ? adapter : screen;
         } catch (Throwable t) {
             if (!lunarWrapFailureLogged) {
                 lunarWrapFailureLogged = true;
@@ -1965,6 +2218,7 @@ public final class Boot {
             if (lunarHideGui(minecraft)) {
                 return;
             }
+            lunarBootstrap(minecraft);
             if (!lunarHudReady && !initLunarHud()) {
                 return;
             }
@@ -2005,7 +2259,13 @@ public final class Boot {
 
     private static boolean lunarWorldLoaded(Object minecraft) {
         try {
-            return lunarMcType.getMethod("bridge$getWorld").invoke(minecraft) != null;
+            // Bridge methods are invoked on the bridge object, never on ave: ave does not
+            // implement kewlwgzrxblseh, and Method.invoke on a non-instance is exactly the
+            // IllegalArgumentException the last Java 17 run reported.
+            if (lunarBridge == null) {
+                return false;
+            }
+            return lunarMcType.getMethod("bridge$getWorld").invoke(lunarBridge) != null;
         } catch (Throwable t) {
             if (!lunarHudWorldLogged) {
                 lunarHudWorldLogged = true;
@@ -2180,14 +2440,17 @@ public final class Boot {
 
     private static float lunarPartialTick(Object minecraft) {
         try {
+            if (lunarBridge == null) {
+                return 0.0f;
+            }
             if (lunarPartialTickMethod != null) {
-                Object value = lunarPartialTickMethod.invoke(minecraft);
+                Object value = lunarPartialTickMethod.invoke(lunarBridge);
                 if (value instanceof Number) {
                     return ((Number) value).floatValue();
                 }
             }
             if (lunarTimerMethod != null && lunarTimerPartialTickMethod != null) {
-                Object timer = lunarTimerMethod.invoke(minecraft);
+                Object timer = lunarTimerMethod.invoke(lunarBridge);
                 if (timer != null) {
                     Object value = lunarTimerPartialTickMethod.invoke(timer);
                     if (value instanceof Number) {
@@ -2202,8 +2465,8 @@ public final class Boot {
 
     /** Mouse position in GUI units (the space the HUD elements and the editor use). */
     private static double[] lunarMouse(Object minecraft, int[] size) {
-        int displayWidth = lunarInt(invokeQuietly(lunarDisplayWidthMethod, minecraft));
-        int displayHeight = lunarInt(invokeQuietly(lunarDisplayHeightMethod, minecraft));
+        int displayWidth = lunarInt(invokeQuietly(lunarDisplayWidthMethod, lunarBridge));
+        int displayHeight = lunarInt(invokeQuietly(lunarDisplayHeightMethod, lunarBridge));
         try {
             if (displayWidth > 0 && displayHeight > 0) {
                 int mouseX = Mouse.getX();
@@ -2224,9 +2487,9 @@ public final class Boot {
     /** GUI-space size for the HUD ortho: Lunar's scaled resolution, else display / gui scale. */
     private static int[] lunarGuiSize(Object minecraft) {
         int displayWidth = lunarInt(lunarDisplayWidthMethod == null ? null
-                : invokeQuietly(lunarDisplayWidthMethod, minecraft));
+                : invokeQuietly(lunarDisplayWidthMethod, lunarBridge));
         int displayHeight = lunarInt(lunarDisplayHeightMethod == null ? null
-                : invokeQuietly(lunarDisplayHeightMethod, minecraft));
+                : invokeQuietly(lunarDisplayHeightMethod, lunarBridge));
         try {
             if (lunarScaledGetMethod != null) {
                 Object scaled = lunarScaledGetMethod.invoke(null);
@@ -2241,7 +2504,7 @@ public final class Boot {
         } catch (Throwable ignored) {
         }
         int guiScale = lunarInt(lunarGuiScaleMethod == null ? null
-                : invokeQuietly(lunarGuiScaleMethod, minecraft));
+                : invokeQuietly(lunarGuiScaleMethod, lunarBridge));
         if (displayWidth > 0 && displayHeight > 0 && guiScale > 1) {
             return new int[]{displayWidth / guiScale, displayHeight / guiScale};
         }

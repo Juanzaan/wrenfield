@@ -728,6 +728,187 @@ fn cosmetic_lunar_root() -> Option<PathBuf> {
     ojbs_core::cosmetics::default_lunar_root()
 }
 
+// ---- Locker 3D preview bridge ----------------------------------------------------------
+// Contract with the Java helper (all optional: an older Boot leaves the wrapper IDs at 0):
+//   helper -> agent  "preview|request|<id>;<preset>;<yaw>;<pitch>;<zoom>" via the edit ring
+//                    (the ring folds '|' inside values; the pipe form is accepted too),
+//                    drained by Boot.drainPreviewEdits() (OjbsWorld moves preview entries out
+//                    and puts every other pending edit back);
+//   agent -> helper  Boot.setPreviewQuads(String[]) with one row per quad,
+//                    "p|order|part|kind|depth|x1|y1|z1|...|x4|y4|z4|u1|v1|...|u4|v4".
+// The rows are camera space (camera at the origin, -Z forward) in painter order; the Java
+// Locker projects them. The asset table below is the only thing shared with the worker.
+
+/// Catalogue entries mirrored into the preview table (a hostile catalogue stays bounded).
+const MAX_PREVIEW_ASSETS: usize = 8192;
+/// Parsed preview assets kept across Locker selections.
+const MAX_CACHED_PREVIEW_ASSETS: usize = 16;
+/// Ring entries read per frame (the ring itself caps at 64).
+const MAX_PREVIEW_EDITS: usize = 64;
+
+/// One catalogue entry the Locker preview can resolve. The local path is resolved lazily
+/// on request, so filling the table does no filesystem work.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PreviewAssetRef {
+    resource: String,
+    category: String,
+    geckolib: bool,
+}
+
+/// Cosmetic id -> catalogue resource, filled once by the cosmetics worker from its loaded
+/// catalogue (the render thread never parses cosmetics.json).
+#[derive(Debug, Default)]
+struct PreviewAssetTable {
+    entries: std::collections::BTreeMap<i64, PreviewAssetRef>,
+}
+
+impl PreviewAssetTable {
+    fn fill_from_catalog(&mut self, catalog: &ojbs_core::cosmetics::CosmeticCatalog) {
+        if !self.entries.is_empty() {
+            return;
+        }
+        for entry in catalog.entries().take(MAX_PREVIEW_ASSETS) {
+            self.entries.insert(
+                entry.id,
+                PreviewAssetRef {
+                    resource: entry.resource.clone(),
+                    category: entry.category.clone(),
+                    geckolib: entry.geckolib_cosmetic || entry.resource_kind() == "geckolib",
+                },
+            );
+        }
+    }
+
+    fn get(&self, id: i64) -> Option<&PreviewAssetRef> {
+        self.entries.get(&id)
+    }
+
+    fn len(&self) -> usize {
+        self.entries.len()
+    }
+}
+
+/// Render-thread state of the preview bridge (one request in flight at a time).
+#[derive(Default)]
+struct PreviewState {
+    /// Newest ring request already handled. The ring keeps one entry per id+key, so the
+    /// entry content is the request identity.
+    last_request: Option<String>,
+    /// Formatted rows waiting for a successful `Boot.setPreviewQuads` push.
+    pending_rows: Option<Vec<String>>,
+    /// Parsed assets by cosmetic id (bounded; dropped wholesale when full).
+    assets: HashMap<i64, Option<ojbs_render::preview::PreviewAsset>>,
+    /// Gecko parse cache across selections (failures are cached too).
+    models: ModelCache,
+}
+
+impl PreviewState {
+    /// One asset by id, parsed once. `None` results are cached so a broken cosmetic is not
+    /// re-read every drag event.
+    fn asset_for(
+        &mut self,
+        id: i64,
+        table: &PreviewAssetTable,
+        lunar_root: Option<&std::path::Path>,
+    ) -> Option<ojbs_render::preview::PreviewAsset> {
+        if let Some(cached) = self.assets.get(&id) {
+            return cached.clone();
+        }
+        let built = load_preview_asset(&mut self.models, id, table, lunar_root);
+        if self.assets.len() >= MAX_CACHED_PREVIEW_ASSETS {
+            self.assets.clear();
+        }
+        self.assets.insert(id, built.clone());
+        built
+    }
+}
+
+/// Resolve one cosmetic to a [`PreviewAsset`]: a GeckoLib descriptor through the shared
+/// model cache, or a flat cloak/wings/head quad for an image resource. Unknown ids and
+/// unreadable assets answer `None` (the Java pane keeps its 2D fallback).
+fn load_preview_asset(
+    models: &mut ModelCache,
+    id: i64,
+    table: &PreviewAssetTable,
+    lunar_root: Option<&std::path::Path>,
+) -> Option<ojbs_render::preview::PreviewAsset> {
+    use ojbs_render::model_parts::{BodyPart, PartRig};
+    use ojbs_render::preview::{
+        flat_preview, FlatAsset, GeckolibAsset, PreviewAsset, PreviewSource,
+    };
+
+    let entry = table.get(id)?;
+    let root = lunar_root?;
+    let local = ojbs_core::cosmetics::resolve_local_asset(root, &entry.resource)?;
+    let name = local.file_name()?.to_str()?.to_ascii_lowercase();
+    let is_image = name.ends_with(".webp") || name.ends_with(".png");
+    if name.ends_with(".gek.json") || (entry.geckolib && !is_image) {
+        let loaded = models.load(&local, Some(root))?;
+        let animation = [loaded.descriptor.default_anim.as_str(), loaded.descriptor.animation.as_str()]
+            .iter()
+            .find(|anim| !anim.is_empty() && loaded.anims.animations.contains_key(**anim))
+            .map(|anim| (*anim).to_string());
+        Some(PreviewAsset {
+            texture: loaded.texture_path.to_string_lossy().into_owned(),
+            texture_size: [loaded.model.texture_width, loaded.model.texture_height],
+            rig: PartRig::new(),
+            source: PreviewSource::Geckolib(Box::new(GeckolibAsset {
+                model: loaded.model.clone(),
+                animations: loaded.anims.clone(),
+                animation,
+                attached_part: BodyPart::from_attached_bone(&loaded.descriptor.attached_bone),
+            })),
+        })
+    } else if is_image {
+        let category = entry.category.to_ascii_lowercase();
+        let mut flat = if category.contains("wing") {
+            FlatAsset::wings()
+        } else {
+            FlatAsset::cloak()
+        };
+        flat.part = if ["hat", "bandana", "glasses", "mask", "headwear"]
+            .iter()
+            .any(|head| category.contains(head))
+        {
+            BodyPart::Headwear
+        } else {
+            BodyPart::from_name(&category).unwrap_or(BodyPart::Body)
+        };
+        Some(flat_preview(
+            local.to_string_lossy().into_owned(),
+            [1.0, 1.0],
+            flat,
+        ))
+    } else {
+        None
+    }
+}
+
+/// Build the wire rows for one preview request. The camera starts from the Lunar preset
+/// and applies the Locker's drag/zoom; an unbuildable asset answers an empty row set so the
+/// Java pane falls back instead of showing the previous item.
+fn build_preview_rows(
+    state: &mut PreviewState,
+    table: &PreviewAssetTable,
+    lunar_root: Option<&std::path::Path>,
+    request: &render::PreviewRequest,
+) -> Vec<String> {
+    use ojbs_render::preview::{build_preview, PreviewCamera, LOCKER_PREVIEW_ZOOM, ZOOM_MAX, ZOOM_MIN};
+
+    let Some(asset) = state.asset_for(request.cosmetic_id, table, lunar_root) else {
+        return Vec::new();
+    };
+    let mut camera = PreviewCamera::new(request.preset);
+    camera.yaw = request.yaw;
+    camera.pitch = request.pitch;
+    // The request's zoom is the Locker widget multiplier; the base zoom is Lunar's 0.65.
+    camera.zoom = (LOCKER_PREVIEW_ZOOM * request.zoom).clamp(ZOOM_MIN, ZOOM_MAX);
+    match build_preview(&asset, 0.0, &camera) {
+        Ok(scene) => render::preview_rows(&scene.quads),
+        Err(_) => Vec::new(),
+    }
+}
+
 /// Frames between forced re-reads of the Apollo waypoint set (expiring beams/borders).
 const WAYPOINT_RECHECK_FRAMES: u32 = 40;
 /// Bounded 3D waypoint push caps (mirror `OjbsWorld`'s static array sizes).
@@ -937,6 +1118,7 @@ fn spawn_cosmetic_worker(
     snapshot_path: PathBuf,
     display: Arc<Mutex<AppearanceDisplayState>>,
     scenes: Arc<Mutex<RenderSceneState>>,
+    preview_assets: Arc<Mutex<PreviewAssetTable>>,
 ) -> CosmeticSink {
     let (tx, rx) = mpsc::sync_channel::<CosmeticJob>(1);
     let spawned = std::thread::Builder::new()
@@ -952,6 +1134,11 @@ fn spawn_cosmetic_worker(
                 snapshot_path,
                 lunar_root,
             );
+            // Mirror the catalogue once for the Locker preview: ids only, no filesystem work
+            // here (the render thread resolves a path when an item is actually previewed).
+            if let Ok(mut table) = preview_assets.lock() {
+                table.fill_from_catalog(refresher.catalog());
+            }
             if let Some(err) = refresher.cache_corrupt_error() {
                 eprintln!(
                     "[ojbs-agent] cosmetics: cache {} not loaded ({err}); starting empty",
@@ -1128,6 +1315,10 @@ pub struct OjbsAgent {
     /// In-world cosmetics scene (decoded cloak/wings textures + attachments) built by the same
     /// worker; the render thread pushes `scene` into `OjbsWorld` when `revision` changes.
     render_scene: Arc<Mutex<RenderSceneState>>,
+    /// Locker preview bridge: catalogue id -> resource (filled by the worker) and the
+    /// render-thread request/asset cache.
+    preview_assets: Arc<Mutex<PreviewAssetTable>>,
+    preview: Mutex<PreviewState>,
     /// Replay capture (`replay=`): hooks only enqueue; the writer thread owns the file.
     replay: Mutex<ReplayState>,
     /// Method ids armed only for replay's inbound packet capture
@@ -1159,6 +1350,8 @@ impl Default for OjbsAgent {
             render: Mutex::new(render::RenderState::default()),
             appearance_display: Arc::new(Mutex::new(AppearanceDisplayState::default())),
             render_scene: Arc::new(Mutex::new(RenderSceneState::default())),
+            preview_assets: Arc::new(Mutex::new(PreviewAssetTable::default())),
+            preview: Mutex::new(PreviewState::default()),
             replay: Mutex::new(ReplayState::new()),
             replay_in_methods: Mutex::new(HashSet::new()),
         }
@@ -1882,6 +2075,7 @@ impl OjbsAgent {
                 snapshot_path,
                 Arc::clone(&self.appearance_display),
                 Arc::clone(&self.render_scene),
+                Arc::clone(&self.preview_assets),
             ));
         }
         let Some(sink) = guard.as_ref() else {
@@ -2133,6 +2327,75 @@ impl OjbsAgent {
         recorded
     }
 
+    /// Locker preview bridge, run once per frame before `Boot.onFrame` draws the screen:
+    /// drain the request ring, rebuild the rows when the request changed, then push pending
+    /// rows. Both wrapper halves are optional (an older helper skips the bridge).
+    fn update_preview(&self, jni: &JniEnvRef<'_>, boot: jni::jclass, ids: render::PreviewPushIds) {
+        if !ids.supports_drain() || !ids.supports_push() {
+            return;
+        }
+        // Nothing to resolve against yet: leave the request in the ring (the worker fills the
+        // table on its first run) instead of burning it on an empty answer.
+        if self
+            .preview_assets
+            .lock()
+            .map(|table| table.len() == 0)
+            .unwrap_or(true)
+        {
+            return;
+        }
+        let drained = unsafe {
+            render::drain_preview_edits(
+                jni,
+                boot,
+                ids.drain_edits as jni::jmethodID,
+                MAX_PREVIEW_EDITS,
+            )
+        };
+        if let Some(entries) = drained {
+            let last = self
+                .preview
+                .lock()
+                .ok()
+                .and_then(|state| state.last_request.clone());
+            if let Some(entry) = render::newest_preview_request(&entries, last.as_deref()) {
+                let request = render::parse_preview_request(entry);
+                let rows = match request {
+                    Some(request) => {
+                        let Ok(mut state) = self.preview.lock() else {
+                            return;
+                        };
+                        let Ok(table) = self.preview_assets.lock() else {
+                            return;
+                        };
+                        let root = cosmetic_lunar_root();
+                        build_preview_rows(&mut state, &table, root.as_deref(), &request)
+                    }
+                    None => Vec::new(),
+                };
+                if let Ok(mut state) = self.preview.lock() {
+                    state.last_request = Some(entry.clone());
+                    state.pending_rows = Some(rows);
+                }
+            }
+        }
+        let rows = self
+            .preview
+            .lock()
+            .ok()
+            .and_then(|mut state| state.pending_rows.take());
+        if let Some(rows) = rows {
+            let pushed = unsafe {
+                render::push_preview_quads(jni, boot, ids.set_quads as jni::jmethodID, &rows)
+            };
+            if !pushed {
+                if let Ok(mut state) = self.preview.lock() {
+                    state.pending_rows = Some(rows);
+                }
+            }
+        }
+    }
+
     /// Per-frame render helper at breakpoint on `ave.h()V` (`updateDisplay`, after world +
     /// vanilla HUD + current screen render, immediately before `Display.update()`). On the
     /// first frame this lazily defines `ojbs.ingame.Boot` and initializes the embedded Java 8
@@ -2169,6 +2432,7 @@ impl OjbsAgent {
                         h.set_cosmetics_panel(),
                         h.world_ids(),
                         h.apollo_ids(),
+                        h.preview_ids(),
                         state.last_pushed_revision,
                         state.last_scene_revision,
                         state.last_waypoint_revision,
@@ -2184,6 +2448,7 @@ impl OjbsAgent {
                 set_panel,
                 world,
                 apollo,
+                preview,
                 last_pushed,
                 last_scene,
                 last_waypoint_revision,
@@ -2407,6 +2672,9 @@ impl OjbsAgent {
                         }
                     }
                 }
+                // Locker preview: drain requests, rebuild rows, push them before the screen
+                // draws this frame.
+                self.update_preview(jni, boot, preview);
                 jni.call_static_void_method(boot, on_frame, &[jni::jvalue { l: this }]);
                 if jni.exception_check() {
                     jni.exception_clear();
@@ -4837,6 +5105,122 @@ mod tests {
         // Republishing identical state keeps the revision stable (no redundant JNI push).
         publish_display(&shared, &scenes, &mut cache, &mut models, &refresher, None, 2_100, 0.1);
         assert_eq!(shared.lock().unwrap().display.revision, 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // -- Locker preview bridge ----------------------------------------------
+
+    fn preview_catalog() -> ojbs_core::cosmetics::CosmeticCatalog {
+        use ojbs_core::cosmetics::{CosmeticCatalog, CosmeticCatalogEntry};
+        CosmeticCatalog::from_entries(vec![
+            CosmeticCatalogEntry {
+                id: 1,
+                resource: "lunar:cosmetics/cloaks/a.webp".into(),
+                category: "cloak".into(),
+                ..Default::default()
+            },
+            CosmeticCatalogEntry {
+                id: 2,
+                resource: "lunar:cosmetics/models/gek/hats/b.gek.json".into(),
+                category: "hat".into(),
+                geckolib_cosmetic: true,
+                ..Default::default()
+            },
+        ])
+    }
+
+    #[test]
+    fn preview_asset_table_fills_once_from_the_catalogue() {
+        let mut table = PreviewAssetTable::default();
+        table.fill_from_catalog(&preview_catalog());
+        assert_eq!(table.len(), 2);
+        assert_eq!(table.get(1).unwrap().category, "cloak");
+        assert!(!table.get(1).unwrap().geckolib);
+        assert!(table.get(2).unwrap().geckolib);
+        assert!(table.get(99).is_none());
+        // A later refresh never replaces the mirrored table.
+        table.fill_from_catalog(&ojbs_core::cosmetics::CosmeticCatalog::from_entries(vec![]));
+        assert_eq!(table.len(), 2);
+    }
+
+    #[test]
+    fn preview_asset_resolves_flat_image_and_caches_the_result() {
+        use ojbs_render::model_parts::BodyPart;
+        use ojbs_render::preview::{FlatKind, PreviewSource};
+
+        let dir = std::env::temp_dir().join(format!("ojbs-agent-preview-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cloak = dir
+            .join("jit")
+            .join("assets")
+            .join("lunar-jit")
+            .join("cosmetics")
+            .join("cloaks");
+        std::fs::create_dir_all(&cloak).unwrap();
+        std::fs::write(cloak.join("a.webp"), b"not decoded here").unwrap();
+
+        let mut table = PreviewAssetTable::default();
+        table.entries.insert(
+            7,
+            PreviewAssetRef {
+                resource: "lunar:cosmetics/cloaks/a.webp".into(),
+                category: "cloak".into(),
+                geckolib: false,
+            },
+        );
+        let mut state = PreviewState::default();
+        let asset = state.asset_for(7, &table, Some(&dir)).expect("flat asset resolves");
+        match asset.source {
+            PreviewSource::Flat(flat) => {
+                assert_eq!(flat.kind, FlatKind::Cloak);
+                assert_eq!(flat.part, BodyPart::Body);
+            }
+            other => panic!("expected a flat source, got {other:?}"),
+        }
+        assert!(state.assets.contains_key(&7), "asset cached by id");
+        // A missing id caches the negative result too (no repeated filesystem work).
+        assert!(state.asset_for(8, &table, Some(&dir)).is_none());
+        assert!(state.assets.contains_key(&8));
+        // No Lunar root: a fresh state resolves nothing and does not panic.
+        let mut rootless = PreviewState::default();
+        assert!(rootless.asset_for(7, &table, None).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn preview_request_builds_bounded_rows_through_the_bridge() {
+        let dir = std::env::temp_dir().join(format!("ojbs-agent-preview-rows-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cloak = dir
+            .join("jit")
+            .join("assets")
+            .join("lunar-jit")
+            .join("cosmetics")
+            .join("cloaks");
+        std::fs::create_dir_all(&cloak).unwrap();
+        std::fs::write(cloak.join("a.webp"), b"not decoded here").unwrap();
+
+        let mut table = PreviewAssetTable::default();
+        table.entries.insert(
+            7,
+            PreviewAssetRef {
+                resource: "lunar:cosmetics/cloaks/a.webp".into(),
+                category: "cloak".into(),
+                geckolib: false,
+            },
+        );
+        let mut state = PreviewState::default();
+        let request =
+            render::parse_preview_request("preview|request|7|CLOAK|30|-10|1.5").expect("request");
+        let rows = build_preview_rows(&mut state, &table, Some(&dir), &request);
+        assert_eq!(rows.len(), 1, "one cloak quad");
+        assert_eq!(rows[0].split('|').count(), 25);
+        assert!(rows[0].starts_with("p|0|body|flat|"));
+
+        // Unknown cosmetic: empty rows (the Java pane keeps its 2D fallback).
+        let missing =
+            render::parse_preview_request("preview|request|99|DUMMY|0|0|1").expect("request");
+        assert!(build_preview_rows(&mut state, &table, Some(&dir), &missing).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

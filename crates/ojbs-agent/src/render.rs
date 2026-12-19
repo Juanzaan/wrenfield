@@ -68,6 +68,14 @@ pub const SET_BORDER_DESC: &str = "(IIIII)Z";
 pub const SET_HIGHLIGHT_DESC: &str = "(IIIIF)Z";
 pub const SET_LABEL_DESC: &str = "(Ljava/lang/String;DDDI)Z";
 
+/// Locker preview wrappers: the agent pushes projected quad rows and drains the preview
+/// requests out of the shared edit ring (`preview|request` then the request payload; see
+/// [`PreviewRequest`] for the two accepted payload forms).
+pub const SET_PREVIEW_QUADS_DESC: &str = "([Ljava/lang/String;)Z";
+pub const DRAIN_PREVIEW_EDITS_DESC: &str = "()[Ljava/lang/String;";
+pub const GET_PREVIEW_QUADS_DESC: &str = "()[Ljava/lang/String;";
+pub const GET_PREVIEW_REVISION_DESC: &str = "()I";
+
 // Apollo module wrappers. Every one is optional: a helper build without it leaves the cached
 // ID at 0 and that family is skipped once (see [`ApolloPushIds`]).
 pub const SET_HOLOGRAMS_DESC: &str = "([Ljava/lang/String;)Z";
@@ -95,6 +103,7 @@ pub struct RenderHelper {
     set_cosmetics_panel: usize,
     world: WorldPushIds,
     apollo: ApolloPushIds,
+    preview: PreviewPushIds,
 }
 
 impl RenderHelper {
@@ -129,6 +138,31 @@ impl RenderHelper {
     /// that setter).
     pub fn apollo_ids(&self) -> ApolloPushIds {
         self.apollo
+    }
+
+    /// Cached Locker preview wrapper IDs (both `0` when the embedded helper predates them).
+    pub fn preview_ids(&self) -> PreviewPushIds {
+        self.preview
+    }
+}
+
+/// Cached `Boot` wrapper IDs for the Locker's 3D preview bridge. Raw JNI pointers stored as
+/// `usize`; `0` means "wrapper not present in the embedded helper" and that half is skipped.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PreviewPushIds {
+    /// `Boot.setPreviewQuads(String[])Z` (agent -> helper rows).
+    pub set_quads: usize,
+    /// `Boot.drainPreviewEdits()[Ljava/lang/String;` (helper ring -> agent requests).
+    pub drain_edits: usize,
+}
+
+impl PreviewPushIds {
+    pub fn supports_push(&self) -> bool {
+        self.set_quads != 0
+    }
+
+    pub fn supports_drain(&self) -> bool {
+        self.drain_edits != 0
     }
 }
 
@@ -386,6 +420,168 @@ impl LabelPush {
             color,
         }
     }
+}
+
+/// One Locker preview request drained from the edit ring. The canonical form is
+/// `preview|request|<cosmeticId>|<preset>|<yaw>|<pitch>|<zoom>`; the ring folds `|` inside a
+/// value, so the in-game producer sends `preview|request|<id>;<preset>;<yaw>;<pitch>;<zoom>`
+/// and both are accepted.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PreviewRequest {
+    pub cosmetic_id: i64,
+    pub preset: ojbs_render::preview::CameraPreset,
+    /// Drag rotation in degrees (wrapped by the camera).
+    pub yaw: f32,
+    /// Drag pitch in degrees (clamped by the camera build).
+    pub pitch: f32,
+    /// Widget zoom multiplier (the Locker zoom is the base, this multiplies it).
+    pub zoom: f32,
+}
+
+/// Longest ring entry accepted by [`parse_preview_request`] (the ring caps values at 64).
+pub const MAX_PREVIEW_REQUEST_CHARS: usize = 96;
+/// Bounds on the numeric fields: generous around the UI's own clamps, so a hostile or
+/// corrupted entry can only produce a bounded camera.
+const PREVIEW_YAW_LIMIT: f32 = 1080.0;
+const PREVIEW_PITCH_LIMIT: f32 = 90.0;
+const PREVIEW_ZOOM_MIN: f32 = 0.05;
+const PREVIEW_ZOOM_MAX: f32 = 8.0;
+
+/// Parse one edit-ring entry. Returns `None` for any other edit or a malformed request;
+/// never panics and never accepts an out-of-bounds camera.
+pub fn parse_preview_request(entry: &str) -> Option<PreviewRequest> {
+    // Length is checked on the raw entry: a padded string must not slip under the cap.
+    if entry.len() > MAX_PREVIEW_REQUEST_CHARS {
+        return None;
+    }
+    let entry = entry.trim();
+    if entry.is_empty() {
+        return None;
+    }
+    let mut head = entry.splitn(3, '|');
+    if head.next()? != "preview" || head.next()? != "request" {
+        return None;
+    }
+    let rest = head.next()?;
+    // Pipe form when the value survived intact, ';' form when it went through the ring
+    // (OjbsHelper folds '|' inside values to spaces).
+    let fields: Vec<&str> = if rest.contains('|') {
+        rest.split('|').collect()
+    } else {
+        rest.split(';').collect()
+    };
+    if fields.len() != 5 {
+        return None;
+    }
+    let cosmetic_id: i64 = fields[0].trim().parse().ok()?;
+    if cosmetic_id <= 0 {
+        return None;
+    }
+    let preset = parse_camera_preset(fields[1])?;
+    let yaw = parse_preview_number(fields[2], -PREVIEW_YAW_LIMIT, PREVIEW_YAW_LIMIT)?;
+    let pitch = parse_preview_number(fields[3], -PREVIEW_PITCH_LIMIT, PREVIEW_PITCH_LIMIT)?;
+    let zoom = parse_preview_number(fields[4], PREVIEW_ZOOM_MIN, PREVIEW_ZOOM_MAX)?;
+    Some(PreviewRequest {
+        cosmetic_id,
+        preset,
+        yaw,
+        pitch,
+        zoom,
+    })
+}
+
+fn parse_preview_number(text: &str, min: f32, max: f32) -> Option<f32> {
+    let value: f32 = text.trim().parse().ok()?;
+    (value.is_finite() && (min..=max).contains(&value)).then_some(value)
+}
+
+/// Resolve a preset from its Lunar name ("DUMMY") or its enum index ("11").
+pub fn parse_camera_preset(text: &str) -> Option<ojbs_render::preview::CameraPreset> {
+    use ojbs_render::preview::{CameraPreset, ALL_CAMERA_PRESETS};
+    let text = text.trim();
+    if let Ok(index) = text.parse::<usize>() {
+        return ALL_CAMERA_PRESETS.get(index).copied();
+    }
+    let names = [
+        "FRONT", "BACK", "DEFAULT", "SUITS", "HAT", "CLOAK", "WING", "SHOES", "BELT", "NECK",
+        "BUST", "DUMMY", "WRIST", "ITEM",
+    ];
+    names
+        .iter()
+        .position(|name| name.eq_ignore_ascii_case(text))
+        .and_then(|index| ALL_CAMERA_PRESETS.get(index).copied())
+        .or(match text.to_ascii_uppercase().as_str() {
+            "WINGS" => Some(CameraPreset::Wing),
+            "SHOE" => Some(CameraPreset::Shoes),
+            "HAND" => Some(CameraPreset::Wrist),
+            _ => None,
+        })
+}
+
+/// Newest well-formed preview request in a ring snapshot, unless it is `last` (already
+/// handled). The ring keeps one entry per id+key, so the newest entry is the whole state.
+pub fn newest_preview_request<'a>(
+    entries: &'a [String],
+    last: Option<&str>,
+) -> Option<&'a String> {
+    let newest = entries
+        .iter()
+        .rev()
+        .find(|entry| parse_preview_request(entry).is_some())?;
+    if Some(newest.as_str()) == last {
+        return None;
+    }
+    Some(newest)
+}
+
+/// Hard ceiling on one preview push (mirrors `OjbsWorld.MAX_PREVIEW_QUADS`).
+pub const MAX_PREVIEW_QUADS: usize = 4096;
+
+/// One preview quad as a wire row (25 pipe-separated fields):
+/// `p|order|part|kind|depth|x1|y1|z1|...|x4|y4|z4|u1|v1|...|u4|v4`.
+pub fn preview_row(quad: &ojbs_render::preview::PreviewQuad) -> String {
+    use std::fmt::Write as _;
+    let kind = match quad.kind {
+        ojbs_render::preview::QuadKind::Model => "model",
+        ojbs_render::preview::QuadKind::Flat => "flat",
+    };
+    // The wire cap is 512 chars per row: clamp so even a pathological (but finite) model
+    // cannot format a number long enough to push a row past it.
+    let wire = |value: f32| {
+        if value.is_finite() {
+            value.clamp(-999_999.0, 999_999.0)
+        } else {
+            0.0
+        }
+    };
+    let mut row = String::with_capacity(256);
+    let _ = write!(
+        row,
+        "p|{}|{}|{}|{:.4}",
+        quad.order,
+        quad.part.name(),
+        kind,
+        wire(quad.depth)
+    );
+    for position in &quad.positions {
+        let _ = write!(
+            row,
+            "|{:.3}|{:.3}|{:.3}",
+            wire(position[0]),
+            wire(position[1]),
+            wire(position[2])
+        );
+    }
+    for uv in &quad.uvs {
+        let _ = write!(row, "|{:.4}|{:.4}", wire(uv[0]), wire(uv[1]));
+    }
+    row
+}
+
+/// Bound and format a whole preview (painter order preserved, at most
+/// [`MAX_PREVIEW_QUADS`] rows).
+pub fn preview_rows(quads: &[ojbs_render::preview::PreviewQuad]) -> Vec<String> {
+    quads.iter().take(MAX_PREVIEW_QUADS).map(preview_row).collect()
 }
 
 /// Lazy render-helper state: initialize on the first frame callback, then reuse.
@@ -972,6 +1168,22 @@ pub unsafe fn init_helper(jni: &JniEnvRef<'_>) -> Option<RenderHelper> {
                 let sig = std::ffi::CString::new(wrapper_desc).expect("no NUL");
                 apollo.set(family, optional_static_method(jni, boot_cls, &name, &sig));
             }
+            // Locker preview wrappers: optional like the rest (an older Boot leaves both at 0
+            // and the preview bridge is skipped).
+            let preview = PreviewPushIds {
+                set_quads: optional_static_method(
+                    jni,
+                    boot_cls,
+                    c"setPreviewQuads",
+                    c"([Ljava/lang/String;)Z",
+                ),
+                drain_edits: optional_static_method(
+                    jni,
+                    boot_cls,
+                    c"drainPreviewEdits",
+                    c"()[Ljava/lang/String;",
+                ),
+            };
             let global = jni.new_global_ref(boot_cls);
             if global.is_null() {
                 return None;
@@ -984,6 +1196,7 @@ pub unsafe fn init_helper(jni: &JniEnvRef<'_>) -> Option<RenderHelper> {
                 set_cosmetics_panel: set_panel,
                 world,
                 apollo,
+                preview,
             })
         })();
         for r in refs.into_iter().rev() {
@@ -1314,10 +1527,11 @@ unsafe fn push_string_array(
     boot: jni::jclass,
     mid: jni::jmethodID,
     entries: &[String],
+    cap: usize,
     call: ArrayCall,
 ) -> bool {
     unsafe {
-        let len = entries.len().min(MAX_PUSH_ARRAY_ENTRIES);
+        let len = entries.len().min(cap);
         // `java.lang.String` comes from a real string instance: FindClass has no native
         // method frame to resolve against inside a breakpoint callback.
         let Some(probe) = jni.new_string("") else {
@@ -1377,7 +1591,16 @@ fn push_array(jni: &JniEnvRef<'_>, boot: jni::jclass, id: usize, entries: &[Stri
     if id == 0 {
         return true;
     }
-    unsafe { push_string_array(jni, boot, id as jni::jmethodID, entries, ArrayCall::Bool) }
+    unsafe {
+        push_string_array(
+            jni,
+            boot,
+            id as jni::jmethodID,
+            entries,
+            MAX_PUSH_ARRAY_ENTRIES,
+            ArrayCall::Bool,
+        )
+    }
 }
 
 /// One `String[]` HUD wrapper (`setTeamMembers` returns `void`).
@@ -1385,7 +1608,16 @@ fn push_array_void(jni: &JniEnvRef<'_>, boot: jni::jclass, id: usize, entries: &
     if id == 0 {
         return true;
     }
-    unsafe { push_string_array(jni, boot, id as jni::jmethodID, entries, ArrayCall::Void) }
+    unsafe {
+        push_string_array(
+            jni,
+            boot,
+            id as jni::jmethodID,
+            entries,
+            MAX_PUSH_ARRAY_ENTRIES,
+            ArrayCall::Void,
+        )
+    }
 }
 
 /// `OjbsWorld.setHeightLimit(int, String)`; `Integer.MIN_VALUE` clears.
@@ -1528,6 +1760,71 @@ unsafe fn push_title(
         }
         jni.delete_local_ref(text);
         !failed
+    }
+}
+
+/// `Boot.setPreviewQuads(String[])`: hand the formatted preview rows to the helper. The
+/// rows are already bounded by [`preview_rows`]; the push cap is the Java-side ceiling.
+pub unsafe fn push_preview_quads(
+    jni: &JniEnvRef<'_>,
+    boot: jni::jclass,
+    mid: jni::jmethodID,
+    rows: &[String],
+) -> bool {
+    unsafe {
+        push_string_array(
+            jni,
+            boot,
+            mid,
+            rows,
+            MAX_PREVIEW_QUADS,
+            ArrayCall::Bool,
+        )
+    }
+}
+
+/// One ring snapshot read from `Boot.drainPreviewEdits()` (a `String[]`). Returns `None`
+/// when the call threw or the array could not be read; every local reference is released.
+pub unsafe fn drain_preview_edits(
+    jni: &JniEnvRef<'_>,
+    boot: jni::jclass,
+    mid: jni::jmethodID,
+    max_entries: usize,
+) -> Option<Vec<String>> {
+    unsafe {
+        let array = jni.call_static_object_method(boot, mid, &[]);
+        if array.is_null() {
+            clear_exception(jni);
+            return None;
+        }
+        let length = jni.get_array_length(array as jni::jarray);
+        if jni.exception_check() {
+            jni.exception_clear();
+            jni.delete_local_ref(array);
+            return None;
+        }
+        let length = (length.max(0) as usize).min(max_entries);
+        let mut entries = Vec::with_capacity(length);
+        for index in 0..length {
+            let element = jni.get_object_array_element(
+                array as jni::jobjectArray,
+                index as jni::jsize,
+            );
+            if element.is_null() {
+                continue;
+            }
+            if let Some(text) = jni.get_string_utf(element as jni::jstring) {
+                entries.push(text);
+            }
+            jni.delete_local_ref(element);
+            if jni.exception_check() {
+                jni.exception_clear();
+                jni.delete_local_ref(array);
+                return None;
+            }
+        }
+        jni.delete_local_ref(array);
+        Some(entries)
     }
 }
 
@@ -1677,6 +1974,10 @@ mod tests {
             ("setBorder", SET_BORDER_DESC),
             ("setHighlight", SET_HIGHLIGHT_DESC),
             ("setLabel", SET_LABEL_DESC),
+            ("setPreviewQuads", SET_PREVIEW_QUADS_DESC),
+            ("drainPreviewEdits", DRAIN_PREVIEW_EDITS_DESC),
+            ("getPreviewQuads", GET_PREVIEW_QUADS_DESC),
+            ("getPreviewRevision", GET_PREVIEW_REVISION_DESC),
             ("onEntityRender", "(Ljava/lang/Object;DDDF)V"),
         ];
         for (name, descriptor) in expected {
@@ -1896,6 +2197,186 @@ mod tests {
         }
         // The bridge is what lets the app-loader callback reach the child-loader renderer.
         assert!(declared(&class, "registerRenderer").contains(&"(Ljava/lang/Class;)V"));
+    }
+
+    /// The preview wrappers are optional at runtime but the helper declaration is the
+    /// contract: a renamed or re-typed method would silently disable the Locker preview.
+    #[test]
+    fn preview_setters_match_the_embedded_helper_declarations() {
+        let boot = ojbs_decomp::classfile::ClassFile::parse(BOOT_CLASS).expect("Boot.class parses");
+        let world = ojbs_decomp::classfile::ClassFile::parse(WORLD_CLASS).expect("OjbsWorld parses");
+        for (name, descriptor) in [
+            ("setPreviewQuads", SET_PREVIEW_QUADS_DESC),
+            ("drainPreviewEdits", DRAIN_PREVIEW_EDITS_DESC),
+            ("getPreviewQuads", GET_PREVIEW_QUADS_DESC),
+            ("getPreviewRevision", GET_PREVIEW_REVISION_DESC),
+        ] {
+            assert!(
+                declared(&boot, name).contains(&descriptor),
+                "Boot.{name}{descriptor} is missing (agent descriptor mismatch)"
+            );
+        }
+        for (name, descriptor) in [
+            ("setPreviewQuads", SET_PREVIEW_QUADS_DESC),
+            ("drainPreviewEdits", DRAIN_PREVIEW_EDITS_DESC),
+            ("getPreviewQuads", GET_PREVIEW_QUADS_DESC),
+            ("getPreviewRevision", GET_PREVIEW_REVISION_DESC),
+        ] {
+            assert!(
+                declared(&world, name).contains(&descriptor),
+                "OjbsWorld.{name}{descriptor} is missing (Boot wrapper target)"
+            );
+        }
+    }
+
+    #[test]
+    fn preview_request_parses_ring_entry() {
+        let request = parse_preview_request("preview|request|10021|DUMMY|12|-5|0.65")
+            .expect("valid request");
+        assert_eq!(request.cosmetic_id, 10021);
+        assert_eq!(request.preset, ojbs_render::preview::CameraPreset::Dummy);
+        assert_eq!((request.yaw, request.pitch, request.zoom), (12.0, -5.0, 0.65));
+
+        // The ring folds '|' inside values, so the in-game producer sends ';' fields.
+        assert_eq!(
+            parse_preview_request("preview|request|10021;DUMMY;12;-5;0.65"),
+            Some(request)
+        );
+
+        // Preset by index and case-insensitive name, negative drag values accepted.
+        assert_eq!(
+            parse_preview_request("preview|request|7|0|-35.5|59|2.5")
+                .map(|r| r.preset),
+            Some(ojbs_render::preview::CameraPreset::Front)
+        );
+        assert_eq!(
+            parse_preview_request("preview|request|7|cloak|0|0|1").map(|r| r.preset),
+            Some(ojbs_render::preview::CameraPreset::Cloak)
+        );
+        assert_eq!(
+            parse_preview_request("preview|request|7|11|0|0|1").map(|r| r.preset),
+            Some(ojbs_render::preview::CameraPreset::Dummy)
+        );
+    }
+
+    #[test]
+    fn preview_request_rejects_malformed_and_out_of_bounds() {
+        for bad in [
+            "",
+            "cosmetics|equip|10021",
+            "preview",
+            "preview|request",
+            "preview|request|0|DUMMY|0|0|1",
+            "preview|request|-4|DUMMY|0|0|1",
+            "preview|request|1|NOPE|0|0|1",
+            "preview|request|1|99|0|0|1",
+            "preview|request|1|DUMMY|0|0",
+            "preview|request|1|DUMMY|0|0|1|extra",
+            "preview|request|1|DUMMY|NaN|0|1",
+            "preview|request|1|DUMMY|0|0|0",
+            "preview|request|1|DUMMY|0|91|1",
+            "preview|request|1|DUMMY|0|0|9",
+        ] {
+            assert!(parse_preview_request(bad).is_none(), "{bad:?} must be rejected");
+        }
+        let long = format!("preview|request|1|DUMMY|0|0|1{}", " ".repeat(200));
+        assert!(parse_preview_request(&long).is_none(), "entry cap");
+    }
+
+    #[test]
+    fn newest_preview_request_skips_the_handled_one() {
+        let ring = vec![
+            "cosmetics|equip|10021".to_string(),
+            "preview|request|10021|DUMMY|0|0|1".to_string(),
+            "hud|export-count|1".to_string(),
+        ];
+        assert_eq!(
+            newest_preview_request(&ring, None).map(String::as_str),
+            Some("preview|request|10021|DUMMY|0|0|1")
+        );
+        assert_eq!(
+            newest_preview_request(&ring, Some("preview|request|10021|DUMMY|0|0|1")),
+            None,
+            "the same request is not rebuilt"
+        );
+        let moved = vec!["preview|request|10021|DUMMY|12|0|1".to_string()];
+        assert_eq!(
+            newest_preview_request(&moved, Some("preview|request|10021|DUMMY|0|0|1"))
+                .map(String::as_str),
+            Some("preview|request|10021|DUMMY|12|0|1")
+        );
+        assert_eq!(newest_preview_request(&[], None), None);
+        assert_eq!(
+            newest_preview_request(&["no|preview|here".to_string()], None),
+            None
+        );
+    }
+
+    fn sample_quad() -> ojbs_render::preview::PreviewQuad {
+        use ojbs_render::model_parts::BodyPart;
+        use ojbs_render::preview::{PreviewQuad, QuadKind};
+        PreviewQuad {
+            positions: [
+                [1.0, 2.0, -3.0],
+                [4.0, 5.0, -6.0],
+                [7.0, 8.0, -9.0],
+                [-1.5, -2.5, -0.5],
+            ],
+            uvs: [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+            normal: [0.0, 0.0, 1.0],
+            depth: -4.75,
+            order: 3,
+            part: BodyPart::Head,
+            kind: QuadKind::Model,
+        }
+    }
+
+    #[test]
+    fn preview_row_is_the_documented_25_field_form() {
+        let row = preview_row(&sample_quad());
+        let fields: Vec<&str> = row.split('|').collect();
+        assert_eq!(fields.len(), 25, "{row}");
+        assert_eq!(&fields[..5], &["p", "3", "head", "model", "-4.7500"]);
+        // Four xyz corners then four uv corners, in corner order.
+        assert_eq!(&fields[5..8], &["1.000", "2.000", "-3.000"]);
+        assert_eq!(&fields[8..11], &["4.000", "5.000", "-6.000"]);
+        assert_eq!(&fields[14..17], &["-1.500", "-2.500", "-0.500"]);
+        assert_eq!(&fields[17..19], &["0.0000", "0.0000"]);
+        assert_eq!(&fields[19..21], &["1.0000", "0.0000"]);
+        assert_eq!(&fields[23..25], &["0.0000", "1.0000"]);
+        // Every number parses (the Java side uses Float.parseFloat on each field).
+        for field in &fields[4..] {
+            assert!(field.parse::<f32>().is_ok(), "{field} is not a float");
+        }
+    }
+
+    #[test]
+    fn preview_rows_cap_and_keep_painter_order() {
+        let mut quads = Vec::new();
+        for order in 0..(MAX_PREVIEW_QUADS + 10) {
+            let mut quad = sample_quad();
+            quad.order = order;
+            quads.push(quad);
+        }
+        let rows = preview_rows(&quads);
+        assert_eq!(rows.len(), MAX_PREVIEW_QUADS);
+        assert!(rows[0].starts_with("p|0|"), "first row keeps its order");
+        assert!(
+            rows[MAX_PREVIEW_QUADS - 1].starts_with(&format!("p|{}|", MAX_PREVIEW_QUADS - 1)),
+            "the cap drops the tail, not the head"
+        );
+    }
+
+    #[test]
+    fn preview_builds_from_a_flat_asset_into_rows() {
+        use ojbs_render::preview::{build_preview, flat_preview, CameraPreset, FlatAsset, PreviewCamera};
+        let asset = flat_preview("test/cape.webp", [64.0, 32.0], FlatAsset::wings());
+        let camera = PreviewCamera::new(CameraPreset::Wing);
+        let scene = build_preview(&asset, 0.0, &camera).expect("flat preview builds");
+        let rows = preview_rows(&scene.quads);
+        assert_eq!(rows.len(), 2, "wings are a mirrored pair");
+        assert!(rows.iter().all(|row| row.split('|').count() == 25));
+        assert!(rows[0].contains("|flat|"), "flat quads carry their kind");
     }
 
     /// Every callback the embedded rule set arms must be a class this module defines in the
