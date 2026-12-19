@@ -210,6 +210,24 @@ public final class OjbsWorld {
     private static final int MAX_MARKER_ICON_CHARS = 96;
     private static final int MAX_NAMETAG_ENTRIES = 64;
     private static final int MAX_NAMETAG_LINES = 8;
+    /** HCF roster cap for setHcfData (mirrors ojbs-core hcf::MAX_ROSTER_ENTRIES). */
+    private static final int MAX_HCF_ENTRIES = 64;
+    private static final int MAX_HCF_PLAYER_CHARS = 32;
+    private static final int MAX_HCF_FACTION_CHARS = 48;
+    private static final int HCF_STATE_UNKNOWN = 0;
+    private static final int HCF_STATE_SAFE = 1;
+    private static final int HCF_STATE_CAUTION = 2;
+    private static final int HCF_STATE_RAIDABLE = 3;
+    private static final int HCF_STATE_FROZEN = 4;
+    private static final int HCF_STATE_MAX = 5;
+    /** HCF nametag palette: faction aqua, DTR green/yellow/red, frozen aqua, unknown grey. */
+    private static final String HCF_FACTION_COLOR = "\u00a7b";
+    private static final String HCF_SEPARATOR_COLOR = "\u00a77";
+    private static final String HCF_COLOR_SAFE = "\u00a7a";
+    private static final String HCF_COLOR_CAUTION = "\u00a7e";
+    private static final String HCF_COLOR_RAIDABLE = "\u00a7c";
+    private static final String HCF_COLOR_FROZEN = "\u00a7b";
+    private static final String HCF_COLOR_UNKNOWN = "\u00a77";
     private static final int MAX_GLOW_ENTRIES = 64;
     private static final int MAX_LIMB_ENTRIES = 64;
     private static final int MAX_OVERRIDE_ENTRIES = 64;
@@ -315,6 +333,19 @@ public final class OjbsWorld {
     private static final String[][] nametagLines = new String[MAX_NAMETAG_ENTRIES][];
     private static final int[] nametagVisibility = new int[MAX_NAMETAG_ENTRIES];
     private static int nametagCount;
+
+    // HCF/factions roster pushed by setHcfData: lowercase player name -> faction/DTR/lives/state.
+    private static final String[] hcfPlayer = new String[MAX_HCF_ENTRIES];
+    private static final String[] hcfFaction = new String[MAX_HCF_ENTRIES];
+    private static final float[] hcfDtr = new float[MAX_HCF_ENTRIES];
+    private static final int[] hcfLives = new int[MAX_HCF_ENTRIES];
+    private static final int[] hcfState = new int[MAX_HCF_ENTRIES];
+    private static int hcfCount;
+    // Own-faction values from setHcfSelf (HUD queries + third-person self nametag fallback).
+    private static String hcfSelfFaction;
+    private static float hcfSelfDtr = Float.NaN;
+    private static int hcfSelfLives = -1;
+    private static final StringBuilder hcfScratch = new StringBuilder(MAX_HCF_FACTION_CHARS + 48);
 
     // Glow colours: uuid -> ARGB (Integer.MIN_VALUE = glow on, default colour).
     private static final String[] glowUuid = new String[MAX_GLOW_ENTRIES];
@@ -2566,6 +2597,267 @@ public final class OjbsWorld {
     }
 
     /**
+     * Replaces the HCF/factions roster used to append the faction + DTR line to nametags.
+     * Wire shape, one player per element (matches ojbs-core hcf::HcfRosterEntry::wire_row):
+     * <pre>
+     *   player|faction|dtr|lives|state
+     * </pre>
+     * dtr is the one-decimal value or empty for MAX/FREEZE/unknown; lives is decimal or
+     * empty; state is safe|caution|raidable|frozen|max|unknown (green/yellow/red aliases
+     * accepted, and a numeric dtr derives the state when the field is empty). A null array
+     * clears. Capped at {@link #MAX_HCF_ENTRIES} (64); duplicate players replace in place;
+     * fields are stripped of colour codes/controls and truncated; malformed rows are
+     * skipped. Never throws.
+     */
+    public static void setHcfData(String[] rows) {
+        hcfCount = 0;
+        for (int i = 0; i < MAX_HCF_ENTRIES; i++) {
+            hcfPlayer[i] = null;
+            hcfFaction[i] = null;
+            hcfDtr[i] = Float.NaN;
+            hcfLives[i] = -1;
+            hcfState[i] = HCF_STATE_UNKNOWN;
+        }
+        if (rows == null) {
+            return;
+        }
+        for (int n = 0; n < rows.length && hcfCount < MAX_HCF_ENTRIES; n++) {
+            String row = rows[n];
+            if (row == null) {
+                continue;
+            }
+            String[] f = row.split("\\|", -1);
+            String player = cleanHcfText(field(f, 0), MAX_HCF_PLAYER_CHARS);
+            if (player == null) {
+                continue;
+            }
+            String key = player.toLowerCase(Locale.ROOT);
+            String faction = cleanHcfText(field(f, 1), MAX_HCF_FACTION_CHARS);
+            float dtr = parseFloat(field(f, 2), Float.NaN);
+            if (!isFinite(dtr)) {
+                dtr = Float.NaN;
+            }
+            int lives = parseInt(cleanHcfText(field(f, 3), 16), -1);
+            if (lives < 0 || lives > 9999) {
+                lives = -1;
+            }
+            int state = parseHcfState(field(f, 4), dtr, field(f, 2));
+            if (faction == null && Float.isNaN(dtr)
+                    && state != HCF_STATE_FROZEN && state != HCF_STATE_MAX) {
+                continue;
+            }
+            int slot = indexOfKey(hcfPlayer, hcfCount, key);
+            if (slot < 0) {
+                if (hcfCount >= MAX_HCF_ENTRIES) {
+                    continue;
+                }
+                slot = hcfCount++;
+            }
+            hcfPlayer[slot] = key;
+            hcfFaction[slot] = faction;
+            hcfDtr[slot] = dtr;
+            hcfLives[slot] = lives;
+            hcfState[slot] = state;
+        }
+    }
+
+    /**
+     * Own-faction sidebar/HUD data: faction name, DTR (NaN when unknown/MAX/FREEZE) and
+     * lives (-1 when unknown). Null-safe; values bounded. Used by the HUD and as the
+     * third-person nametag fallback for the local player. Never throws.
+     */
+    public static void setHcfSelf(String ownFaction, float dtr, int lives) {
+        hcfSelfFaction = cleanHcfText(ownFaction, MAX_HCF_FACTION_CHARS);
+        hcfSelfDtr = isFinite(dtr) ? dtr : Float.NaN;
+        hcfSelfLives = lives < 0 ? -1 : Math.min(lives, 9999);
+    }
+
+    /** Trims, strips section-sign colour codes and controls, collapses spaces, caps. */
+    private static String cleanHcfText(String value, int max) {
+        if (value == null) {
+            return null;
+        }
+        StringBuilder raw = new StringBuilder(value.length());
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c == '\u00a7') {
+                i++;
+                continue;
+            }
+            raw.append(Character.isISOControl(c) ? ' ' : c);
+        }
+        StringBuilder out = new StringBuilder(Math.min(raw.length(), max));
+        boolean pendingSpace = false;
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if (c == ' ' || c == '\t') {
+                pendingSpace = out.length() > 0;
+                continue;
+            }
+            if (pendingSpace) {
+                if (out.length() >= max) {
+                    break;
+                }
+                out.append(' ');
+                pendingSpace = false;
+            }
+            if (out.length() >= max) {
+                break;
+            }
+            out.append(c);
+        }
+        return out.length() == 0 ? null : out.toString();
+    }
+
+    private static int hcfStateOfDtr(float dtr) {
+        if (!isFinite(dtr)) {
+            return HCF_STATE_UNKNOWN;
+        }
+        if (dtr <= 0.0f) {
+            return HCF_STATE_RAIDABLE;
+        }
+        if (dtr <= 1.0f) {
+            return HCF_STATE_CAUTION;
+        }
+        return HCF_STATE_SAFE;
+    }
+
+    private static int parseHcfState(String wire, float dtr, String dtrText) {
+        String v = wire == null ? "" : wire.trim().toLowerCase(Locale.ROOT);
+        if ("safe".equals(v) || "green".equals(v)) {
+            return HCF_STATE_SAFE;
+        }
+        if ("caution".equals(v) || "yellow".equals(v)) {
+            return HCF_STATE_CAUTION;
+        }
+        if ("raidable".equals(v) || "red".equals(v)) {
+            return HCF_STATE_RAIDABLE;
+        }
+        if ("frozen".equals(v) || "freeze".equals(v)) {
+            return HCF_STATE_FROZEN;
+        }
+        if ("max".equals(v) || "maximum".equals(v)) {
+            return HCF_STATE_MAX;
+        }
+        if ("unknown".equals(v)) {
+            return HCF_STATE_UNKNOWN;
+        }
+        if (isFinite(dtr)) {
+            return hcfStateOfDtr(dtr);
+        }
+        String token = cleanHcfText(dtrText, 16);
+        if (token != null) {
+            String upper = token.toUpperCase(Locale.ROOT);
+            if ("MAX".equals(upper) || "MAXED".equals(upper) || "MAXDTR".equals(upper)) {
+                return HCF_STATE_MAX;
+            }
+            if ("FREEZE".equals(upper) || "FROZEN".equals(upper)) {
+                return HCF_STATE_FROZEN;
+            }
+        }
+        return HCF_STATE_UNKNOWN;
+    }
+
+    /**
+     * Builds the compact HCF nametag line ({@code §bFaction §7| §a1.5}, DTR coloured by
+     * state, MAX/FREEZE for special states). Returns null when there is no faction and no
+     * renderable DTR. Uses the shared scratch builder; callers copy via toString().
+     */
+    private static String buildHcfNametagLine(String faction, float dtr, int state) {
+        boolean hasFaction = faction != null && !faction.isEmpty();
+        boolean special = state == HCF_STATE_MAX || state == HCF_STATE_FROZEN;
+        boolean hasDtr = special || isFinite(dtr);
+        if (!hasFaction && !hasDtr) {
+            return null;
+        }
+        StringBuilder sb = hcfScratch;
+        sb.setLength(0);
+        if (hasFaction) {
+            sb.append(HCF_FACTION_COLOR).append(faction);
+        }
+        if (hasDtr) {
+            if (hasFaction) {
+                sb.append(' ').append(HCF_SEPARATOR_COLOR).append('|').append(' ');
+            }
+            if (state == HCF_STATE_MAX) {
+                sb.append(HCF_COLOR_SAFE).append("MAX");
+            } else if (state == HCF_STATE_FROZEN) {
+                sb.append(HCF_COLOR_FROZEN).append("FREEZE");
+            } else {
+                String color;
+                if (state == HCF_STATE_RAIDABLE) {
+                    color = HCF_COLOR_RAIDABLE;
+                } else if (state == HCF_STATE_CAUTION) {
+                    color = HCF_COLOR_CAUTION;
+                } else if (state == HCF_STATE_SAFE) {
+                    color = HCF_COLOR_SAFE;
+                } else {
+                    color = HCF_COLOR_UNKNOWN;
+                }
+                sb.append(color);
+                appendHcfDtr(sb, dtr);
+            }
+        }
+        return sb.toString();
+    }
+
+    /** Appends one-decimal DTR text without allocations (0.0 for negative zero/NaN). */
+    private static void appendHcfDtr(StringBuilder sb, float dtr) {
+        if (!isFinite(dtr)) {
+            sb.append("0.0");
+            return;
+        }
+        double value = dtr == 0.0f ? 0.0f : dtr;
+        double scaledDouble = Math.round(value * 10.0);
+        if (scaledDouble > 1.0e9 || scaledDouble < -1.0e9) {
+            scaledDouble = 0.0;
+        }
+        long scaled = (long) scaledDouble;
+        if (scaled < 0) {
+            sb.append('-');
+            scaled = -scaled;
+        }
+        sb.append(scaled / 10).append('.').append(scaled % 10);
+    }
+
+    /** Faction/DTR line for the local player when not in the roster, or null. */
+    private static String hcfLineForEntity(pk entity, ave mc, String nameKey) {
+        if (nameKey != null) {
+            int slot = indexOfKey(hcfPlayer, hcfCount, nameKey);
+            if (slot >= 0) {
+                return buildHcfNametagLine(hcfFaction[slot], hcfDtr[slot], hcfState[slot]);
+            }
+        }
+        if (mc != null && mc.h != null && mc.h == entity && hcfSelfFaction != null) {
+            return buildHcfNametagLine(hcfSelfFaction, hcfSelfDtr, hcfStateOfDtr(hcfSelfDtr));
+        }
+        return null;
+    }
+
+    private static int nametagDrawLineCount(String[] lines, String fallbackName, String hcfLine) {
+        int count = lines == null ? (fallbackName != null ? 1 : 0) : lines.length;
+        if (hcfLine != null) {
+            count++;
+        }
+        return count;
+    }
+
+    private static String nametagDrawLineAt(int index, String[] lines, String fallbackName,
+            String hcfLine) {
+        if (lines != null) {
+            if (index < lines.length) {
+                return lines[index];
+            }
+            return index == lines.length ? hcfLine : null;
+        }
+        int base = fallbackName != null ? 1 : 0;
+        if (index < base) {
+            return fallbackName;
+        }
+        return index == base ? hcfLine : null;
+    }
+
+    /**
      * Replaces the glow colour map. Wire shape: {@code uuid|color} per element; color is
      * decimal ARGB and {@link Integer#MIN_VALUE} means "glow on, default colour" (the
      * artifact's no-colour sentinel). A null array clears. Capped at
@@ -4321,12 +4613,24 @@ public final class OjbsWorld {
         String[] lines = getNametagLines(uuid);
         boolean hide = visibility == NAMETAG_VISIBILITY_NONE
                 || visibility == NAMETAG_VISIBILITY_HIDDEN;
-        if (!hide && lines == null) {
-            return false;
-        }
-        if (hide || lines == null || lines.length == 0) {
+        if (hide) {
+            // A known UUID with NONE/HIDDEN always cancels vanilla, data or not.
             return true;
         }
+        String name = nameOf(entity);
+        String nameKey = name == null ? null : keyOf(cleanHcfText(name, MAX_HCF_PLAYER_CHARS));
+        String hcfLine = hcfLineForEntity(entity, ave.A(), nameKey);
+        String fallbackName = lines == null ? name : null;
+        int lineCount = nametagDrawLineCount(lines, fallbackName, hcfLine);
+        if (lineCount > MAX_NAMETAG_LINES + 1) {
+            lineCount = MAX_NAMETAG_LINES + 1;
+        }
+        if (lineCount == 0) {
+            // Unknown UUID (or a known one with no lines and no HCF line): let vanilla draw.
+            return lines != null && indexOfKey(nametagUuid, nametagCount, keyOf(uuid)) >= 0;
+        }
+        // A known UUID with replacement lines or an HCF line always cancels vanilla, even
+        // outside the distance range or without GL context.
         double range = entity.av() ? 32.0 : 64.0;
         if (!(x * x + y * y + z * z < range * range)) {
             return true;
@@ -4367,8 +4671,8 @@ public final class OjbsWorld {
             GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
             GL11.glAlphaFunc(GL11.GL_GREATER, 0.1f);
             // Background quads, one per line, exactly the vanilla extents.
-            for (int i = 0; i < lines.length; i++) {
-                String line = lines[i];
+            for (int i = 0; i < lineCount; i++) {
+                String line = nametagDrawLineAt(i, lines, fallbackName, hcfLine);
                 if (line == null || line.isEmpty()) {
                     continue;
                 }
@@ -4378,8 +4682,8 @@ public final class OjbsWorld {
             // test off, then enables depth and draws it again in white.
             GL11.glEnable(GL11.GL_TEXTURE_2D);
             GL11.glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
-            for (int i = 0; i < lines.length; i++) {
-                String line = lines[i];
+            for (int i = 0; i < lineCount; i++) {
+                String line = nametagDrawLineAt(i, lines, fallbackName, hcfLine);
                 if (line == null || line.isEmpty()) {
                     continue;
                 }
@@ -4388,8 +4692,8 @@ public final class OjbsWorld {
             }
             GL11.glEnable(GL11.GL_DEPTH_TEST);
             GL11.glDepthMask(true);
-            for (int i = 0; i < lines.length; i++) {
-                String line = lines[i];
+            for (int i = 0; i < lineCount; i++) {
+                String line = nametagDrawLineAt(i, lines, fallbackName, hcfLine);
                 if (line == null || line.isEmpty()) {
                     continue;
                 }

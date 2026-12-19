@@ -10,6 +10,7 @@ pub mod chat_patterns;
 pub mod config;
 pub mod cosmetics;
 pub mod game_state;
+pub mod hcf;
 pub mod hud_model;
 pub mod hypixel;
 pub mod input;
@@ -30,6 +31,12 @@ pub mod waypoints;
 pub use clock::{format_clock, LocalTime};
 pub use config::{Config, ConfigError, GeneralConfig, HotkeyAction, HudConfig, ModuleConfig, Theme};
 pub use game_state::{GameState, PotionEffect};
+pub use hcf::{
+    clamp_dtr, dtr_color, format_dtr, format_dtr_value, is_raidable, parse_dtr_float,
+    parse_dtr_token, parse_money, parse_sidebar_lines, parse_tab_entry, raidable_state,
+    strip_colour_codes, DtrToken, HcfConfig, HcfRoster, HcfRosterEntry, HcfSidebar,
+    RaidableState,
+};
 pub use input::{CpsTracker, InputState, MouseButton};
 pub use keybinds::{
     CaptureAction, ClashKey, ConflictEngine, KeybindKind, KeybindOption, KeybindOrigin,
