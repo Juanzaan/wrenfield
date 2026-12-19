@@ -19,6 +19,7 @@ mod image;
 pub mod model_parts;
 pub mod molang;
 pub mod obj;
+pub mod preview;
 pub mod skin;
 mod texture;
 
