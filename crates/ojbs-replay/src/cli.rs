@@ -1,4 +1,4 @@
-//! Command line surface: `info`, `convert`, `dump`.
+//! Command line surface: `info`, `convert`, `dump`, `play`.
 //!
 //! Everything goes through [`execute`], which returns both the human text and
 //! the JSON value instead of printing. `main` picks one and prints it, and
@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 
 use crate::convert;
 use crate::error::{ReplayError, Result};
+use crate::playback::{self, PlaybackEvent, PlaybackState};
 use crate::reader::{Replay, ReplayInfo};
 
 /// Default records printed by `dump --packets` without `--limit` or `--all`.
@@ -42,17 +43,26 @@ USAGE:
     ojbs-replay info <file> [--json]
     ojbs-replay convert <in.mcpr|dir> <out> [--json]
     ojbs-replay dump <file> [--packets] [--snapshots] [--limit N] [--all] [--json]
+    ojbs-replay play <file> --dry-run [--speed N] [--from MS] [--to MS]
+                        [--limit N] [--all] [--json]
 
 COMMANDS:
     info      container format, metadata, record and snapshot counts
     convert   rewrite a replay in the other container; the extension of <out>
               picks it (.mcpr -> upstream ReplayMod, .rewind -> Lunar Rewind)
     dump      packet records or snapshot streams; --packets is the default
+    play      walk the timeline in timestamp order without a game; prints the
+              ordered events, the snapshot a seek would restore and the tick
+              interpolation, bounded by --limit
 
 OPTIONS:
     --json       print the command's JSON value instead of text
-    --limit N    records to print from --packets (default 200)
-    --all        print every record from --packets
+    --limit N    records to print (default 200)
+    --all        print every record
+    --dry-run    play without a game attached: print the timeline
+    --speed N    playback rate, 0.25 to 4.0 (default 1.0)
+    --from MS    start of the playback window, inclusive
+    --to MS      end of the playback window, inclusive
     -h, --help   this text
 ";
 
@@ -90,8 +100,9 @@ pub fn execute(args: &[String]) -> Result<CommandOutput> {
         "info" => cmd_info(&parsed),
         "convert" => cmd_convert(&parsed),
         "dump" => cmd_dump(&parsed),
+        "play" => cmd_play(&parsed),
         other => Err(ReplayError::Format(format!(
-            "unknown command {other:?}; expected info, convert or dump"
+            "unknown command {other:?}; expected info, convert, dump or play"
         ))),
     }
 }
@@ -103,6 +114,10 @@ struct Parsed {
     snapshots: bool,
     limit: Option<usize>,
     all: bool,
+    dry_run: bool,
+    speed: Option<f64>,
+    from: Option<i64>,
+    to: Option<i64>,
 }
 
 fn parse(args: &[String]) -> Result<Parsed> {
@@ -113,6 +128,10 @@ fn parse(args: &[String]) -> Result<Parsed> {
         snapshots: false,
         limit: None,
         all: false,
+        dry_run: false,
+        speed: None,
+        from: None,
+        to: None,
     };
     let mut index = 0;
     while index < args.len() {
@@ -122,6 +141,7 @@ fn parse(args: &[String]) -> Result<Parsed> {
             "--packets" | "-p" => parsed.packets = true,
             "--snapshots" | "-s" => parsed.snapshots = true,
             "--all" => parsed.all = true,
+            "--dry-run" => parsed.dry_run = true,
             "--limit" => {
                 index += 1;
                 let value = args.get(index).ok_or_else(|| {
@@ -131,6 +151,36 @@ fn parse(args: &[String]) -> Result<Parsed> {
             }
             other if other.starts_with("--limit=") => {
                 parsed.limit = Some(parse_limit(&other["--limit=".len()..])?);
+            }
+            "--speed" => {
+                index += 1;
+                let value = args.get(index).ok_or_else(|| {
+                    ReplayError::Format("--speed needs a number".into())
+                })?;
+                parsed.speed = Some(parse_speed(value)?);
+            }
+            other if other.starts_with("--speed=") => {
+                parsed.speed = Some(parse_speed(&other["--speed=".len()..])?);
+            }
+            "--from" => {
+                index += 1;
+                let value = args.get(index).ok_or_else(|| {
+                    ReplayError::Format("--from needs milliseconds".into())
+                })?;
+                parsed.from = Some(parse_millis("--from", value)?);
+            }
+            other if other.starts_with("--from=") => {
+                parsed.from = Some(parse_millis("--from", &other["--from=".len()..])?);
+            }
+            "--to" => {
+                index += 1;
+                let value = args.get(index).ok_or_else(|| {
+                    ReplayError::Format("--to needs milliseconds".into())
+                })?;
+                parsed.to = Some(parse_millis("--to", value)?);
+            }
+            other if other.starts_with("--to=") => {
+                parsed.to = Some(parse_millis("--to", &other["--to=".len()..])?);
             }
             "--help" | "-h" => parsed.positional.insert(0, "help".to_owned()),
             "help" => parsed.positional.insert(0, "help".to_owned()),
@@ -150,6 +200,26 @@ fn parse_limit(value: &str) -> Result<usize> {
     value
         .parse::<usize>()
         .map_err(|_| ReplayError::Format(format!("--limit {value:?} is not a non-negative number")))
+}
+
+fn parse_speed(value: &str) -> Result<f64> {
+    let speed = value
+        .parse::<f64>()
+        .map_err(|_| ReplayError::Format(format!("--speed {value:?} is not a number")))?;
+    if !speed.is_finite() || !(playback::MIN_SPEED..=playback::MAX_SPEED).contains(&speed) {
+        return Err(ReplayError::Format(format!(
+            "--speed {value:?} is outside {}..={}",
+            playback::MIN_SPEED,
+            playback::MAX_SPEED
+        )));
+    }
+    Ok(speed)
+}
+
+fn parse_millis(flag: &str, value: &str) -> Result<i64> {
+    value
+        .parse::<i64>()
+        .map_err(|_| ReplayError::Format(format!("{flag} {value:?} is not milliseconds")))
 }
 
 fn positional_path<'a>(parsed: &'a Parsed, index: usize, what: &str) -> Result<&'a str> {
@@ -285,6 +355,157 @@ fn cmd_dump(parsed: &Parsed) -> Result<CommandOutput> {
     Ok(CommandOutput {
         text,
         json: Value::Object(root),
+        json_selected: parsed.json,
+    })
+}
+
+fn cmd_play(parsed: &Parsed) -> Result<CommandOutput> {
+    let path = positional_path(parsed, 0, "<file>")?;
+    if !parsed.dry_run {
+        return Err(ReplayError::Format(
+            "play has no game attached; use --dry-run to print the timeline".into(),
+        ));
+    }
+    let replay = Replay::open(path)?;
+    let mut state = PlaybackState::from_replay(&replay)?;
+    let speed = match parsed.speed {
+        Some(speed) => state.set_speed(speed)?,
+        None => state.speed(),
+    };
+
+    let duration = state.duration_ms();
+    let from = parsed.from.unwrap_or(0);
+    let to = parsed.to.unwrap_or(duration);
+    if from < 0 || to < 0 || to < from {
+        return Err(ReplayError::Format(format!(
+            "--from {from} / --to {to} is not a playback window"
+        )));
+    }
+    let from = from.min(duration);
+    let to = to.clamp(from, duration);
+    let selection = state.seek(from);
+
+    let window_count = state.window(from, to).count();
+    let limit = if parsed.all {
+        window_count
+    } else {
+        parsed.limit.unwrap_or(DEFAULT_DUMP_LIMIT)
+    };
+    let rows: Vec<&PlaybackEvent> = state.window(from, to).take(limit).collect();
+    let truncated = rows.len() < window_count;
+    let stats = state.stats();
+
+    let mut text = String::new();
+    writeln!(text, "path:      {path}").unwrap();
+    writeln!(text, "format:    {}", replay.format.as_str()).unwrap();
+    writeln!(
+        text,
+        "duration:  {} ({} ms)",
+        format_duration(duration),
+        duration
+    )
+    .unwrap();
+    writeln!(text, "window:    {from}..{to} ms at {speed}x").unwrap();
+    match &selection {
+        Some(selection) => writeln!(
+            text,
+            "snapshot:  {} at {} ms (gap {} ms)",
+            selection.id, selection.snapshot_ms, selection.gap_ms
+        )
+        .unwrap(),
+        None => writeln!(text, "snapshot:  none").unwrap(),
+    }
+    writeln!(
+        text,
+        "records:   {} in stream, {window_count} in window",
+        stats.records
+    )
+    .unwrap();
+    if stats.malformed() > 0 || stats.out_of_order > 0 {
+        writeln!(
+            text,
+            "fixed:     {} malformed timestamp(s), {} out of order",
+            stats.malformed(),
+            stats.out_of_order
+        )
+        .unwrap();
+    }
+    writeln!(
+        text,
+        "{:>6}  {:>9}  {:>9}  {:>5}  {:<14}  {:<10}  {:>6}",
+        "#", "time(ms)", "wall(ms)", "id", "event", "kind", "bytes"
+    )
+    .unwrap();
+    for event in &rows {
+        writeln!(
+            text,
+            "{:>6}  {:>9}  {:>9}  {:>5}  {:<14}  {:<10}  {:>6}",
+            event.index,
+            event.time_ms,
+            state.wall_time_ms(event.time_ms),
+            event.packet_id,
+            event.event.unwrap_or("-"),
+            event.kind.map(|kind| kind.as_str()).unwrap_or("-"),
+            event.body_len
+        )
+        .unwrap();
+    }
+    if truncated {
+        writeln!(
+            text,
+            "... showing {} of {window_count} event(s); --all or --limit N for more",
+            rows.len()
+        )
+        .unwrap();
+    }
+
+    let snapshot_json = match &selection {
+        Some(selection) => json!({
+            "id": selection.id,
+            "snapshotMs": selection.snapshot_ms,
+            "targetMs": selection.target_ms,
+            "gapMs": selection.gap_ms,
+        }),
+        None => Value::Null,
+    };
+    let rows_json: Vec<Value> = rows
+        .iter()
+        .map(|event| {
+            json!({
+                "index": event.index,
+                "timeMs": event.time_ms,
+                "wallMs": state.wall_time_ms(event.time_ms),
+                "packetId": event.packet_id,
+                "event": event.event,
+                "kind": event.kind.map(|kind| kind.as_str()),
+                "class": event.class.as_str(),
+                "bytes": event.body_len,
+            })
+        })
+        .collect();
+    let json = json!({
+        "path": path,
+        "format": replay.format.as_str(),
+        "durationMs": duration,
+        "speed": speed,
+        "fromMs": from,
+        "toMs": to,
+        "records": stats.records,
+        "inWindow": window_count,
+        "truncated": truncated,
+        "snapshot": snapshot_json,
+        "stats": {
+            "records": stats.records,
+            "missingTimestamps": stats.missing_timestamps,
+            "negativeTimestamps": stats.negative_timestamps,
+            "outOfOrder": stats.out_of_order,
+        },
+        "events": rows_json,
+    });
+
+    Ok(CommandOutput {
+        text,
+        json,
         json_selected: parsed.json,
     })
 }
@@ -462,5 +683,52 @@ mod tests {
         assert!(execute(&["info".into()]).is_err());
         assert!(execute(&["convert".into(), "a.mcpr".into()]).is_err());
         assert!(execute(&["dump".into()]).is_err());
+        assert!(execute(&["play".into()]).is_err());
+    }
+
+    #[test]
+    fn play_flags_parse_and_are_range_checked() {
+        let parsed = parse(&[
+            "play".into(),
+            "x.rewind".into(),
+            "--dry-run".into(),
+            "--speed".into(),
+            "2".into(),
+            "--from".into(),
+            "100".into(),
+            "--to=900".into(),
+        ])
+        .unwrap();
+        assert!(parsed.dry_run);
+        assert_eq!(parsed.speed, Some(2.0));
+        assert_eq!(parsed.from, Some(100));
+        assert_eq!(parsed.to, Some(900));
+
+        assert!(matches!(
+            parse(&["play".into(), "x".into(), "--speed".into(), "0.1".into()]),
+            Err(ReplayError::Format(_))
+        ));
+        assert!(matches!(
+            parse(&["play".into(), "x".into(), "--speed=4.5".into()]),
+            Err(ReplayError::Format(_))
+        ));
+        assert!(matches!(
+            parse(&["play".into(), "x".into(), "--speed".into(), "fast".into()]),
+            Err(ReplayError::Format(_))
+        ));
+        assert!(matches!(
+            parse(&["play".into(), "x".into(), "--from".into()]),
+            Err(ReplayError::Format(_))
+        ));
+        assert!(matches!(
+            parse(&["play".into(), "x".into(), "--to".into(), "soon".into()]),
+            Err(ReplayError::Format(_))
+        ));
+
+        // Without --dry-run there is no game to drive.
+        assert!(matches!(
+            execute(&["play".into(), "x.rewind".into()]),
+            Err(ReplayError::Format(_))
+        ));
     }
 }

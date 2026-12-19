@@ -20,6 +20,7 @@
 //! | [`loader`] | `ByteBufLoader` caps and the `RawNetwork` payload |
 //! | [`codec`] | `RewindType` and bounded per-record compression |
 //! | [`stream`] | both record framings, iterators, seek records |
+//! | [`playback`] | the timeline: play/pause/seek/speed, interpolation, sinks |
 //! | [`reader`] | format detection, metadata, packet and snapshot streams |
 //! | [`writer`] | emit either container from a `ReplayDocument` |
 //! | [`convert`] | `.mcpr` <-> `.rewind` through MC packets |
@@ -42,6 +43,7 @@ pub mod error;
 pub mod limits;
 pub mod loader;
 pub mod metadata;
+pub mod playback;
 pub mod reader;
 pub mod registry;
 pub mod stream;
@@ -56,6 +58,11 @@ pub use limits::Limits;
 pub use loader::RawNetworkPacket;
 pub use metadata::{
     Marker, McprMetadata, ReplayFormat, RewindMetadata, SnapshotData, MCPR_FILE_FORMAT_VERSION,
+};
+pub use playback::{
+    snapshots_from_replay, EventFilter, PacketClass, PlaybackEvent, PlaybackState, PlaybackStats,
+    ReplaySink, SnapshotPoint, SnapshotSelection, StepReport, TickState, DEFAULT_SPEED, MAX_SPEED,
+    MIN_SPEED, TICK_MS,
 };
 pub use reader::{PacketStream, Replay, ReplayInfo, ReplayPacket, SnapshotInfo};
 pub use registry::{
