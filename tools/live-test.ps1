@@ -17,8 +17,10 @@
 
     Assertions (full mode):
       (a) the agent/helper markers appear in the logs,
-      (b) hud.png has helper-palette pixels in the top-left 300x120 (accent #4E96FF or
-          the panel dark tone #101216, tolerance 40, more than 200 px),
+      (b) hud.png shows the helper HUD in the top-left 300x120: the accent+panel
+          family (#4E96FF / #101216, tolerance 40) above a real floor, at least one
+          accent pixel at tolerance 60, and the region changed against the
+          pre-menu baseline (> 2% of pixels, channel tolerance 16),
       (c) menu.png differs from hud.png by more than 5% of pixels in the centre 60%,
       (d) no "[ojbs] onFrame failed" / "[ojbs] onFrame disabled after" line,
       (w) the world loaded (server join / integrated server marker).
@@ -53,6 +55,10 @@
 .PARAMETER Headless
     Skip the window/screenshot half: launch, wait for the world, assert logs only.
 
+.PARAMETER SelfTestHudAssert
+    Run the HUD palette assertion against a blank frame (must fail) and against the
+    real hud.png/baseline.png in -OutDir (must pass), then exit. Launches nothing.
+
 .PARAMETER DryRun
     Print the plan and the resolved launch command; build nothing, launch nothing.
 
@@ -76,7 +82,8 @@ param(
     [switch]$DryRun,
     [switch]$NoRefresh,
     [switch]$SelfTestKillGuard,
-    [switch]$SelfTestInput
+    [switch]$SelfTestInput,
+    [switch]$SelfTestHudAssert
 )
 
 $ErrorActionPreference = 'Stop'
@@ -97,12 +104,26 @@ $VkEscape = 0x1B
 
 # Assertion tuning (see README: never weaken (d) or the marker asserts; b/c are
 # calibrated against real captures).
+# HUD (b) is a triangle of weak signals, each of which the world alone can
+# satisfy on a bad day: panel family (a bright world can sit near the blended
+# panel tone), accent (sky pixels can land within tolerance 60) and region
+# change (camera motion). Requiring all three is what makes it meaningful; the
+# empty-HUD case is exercised by -SelfTestHudAssert.
 $HudRegionWidth = 300
 $HudRegionHeight = 120
-$HudCoverageMin = 200
-$HudAccentMin = 80
+# Family floor: a blank frame counts 0; the real 2026-12-19 capture counts
+# 22,070 at tolerance 40 in this region, while the world-only baseline already
+# counts 15,999 - so the floor is a presence floor, and the baseline diff below
+# is the component that separates HUD from world.
+$HudFamilyMin = 5000
+$HudAccentMin = 1
+$HudAccentTolerance = 60
 $AccentTolerance = 30
 $PaletteTolerance = 40
+# HUD region vs the pre-menu baseline: the real capture changes 45% of the
+# region; a HUD-less world changes ~0-2% (camera motion only).
+$HudRegionDiffMin = 0.02
+$HudRegionChannelTolerance = 16
 $AccentR = 0x4E; $AccentG = 0x96; $AccentB = 0xFF      # #4E96FF
 $PanelR = 0x10; $PanelG = 0x12; $PanelB = 0x16         # #101216 (0.063/0.071/0.086 * 255)
 $MenuDiffMin = 0.05
@@ -333,6 +354,28 @@ public static class OjbsPixel {
             }
         }
         return count;
+    }
+
+    // Fraction of differing pixels inside an explicit region (clamped to the
+    // image). Both buffers must share stride/width/height; the caller checks.
+    public static double RegionDiffFraction(byte[] a, byte[] b, int stride, int width, int height,
+            int x0, int y0, int w, int h, int channelTol) {
+        if (a == null || b == null || stride <= 0) return 0.0;
+        int x1 = Math.Min(x0 + w, width);
+        int y1 = Math.Min(y0 + h, height);
+        long total = 0, diff = 0;
+        for (int y = Math.Max(0, y0); y < y1; y++) {
+            int row = y * stride;
+            for (int x = Math.Max(0, x0); x < x1; x++) {
+                int i = row + x * 4;
+                int db = Math.Abs(a[i] - b[i]);
+                int dg = Math.Abs(a[i + 1] - b[i + 1]);
+                int dr = Math.Abs(a[i + 2] - b[i + 2]);
+                if (db > channelTol || dg > channelTol || dr > channelTol) diff++;
+                total++;
+            }
+        }
+        return total == 0 ? 0.0 : (double)diff / total;
     }
 
     // Fraction of differing pixels inside the centre region (margin on each side).
@@ -1039,9 +1082,40 @@ function Get-HudPaletteCounts {
     $pixels = Get-BitmapPixels $Bitmap
     $accent = [OjbsPixel]::CountPalette($pixels.Bytes, $pixels.Stride, 0, 0, $HudRegionWidth, $HudRegionHeight,
         $AccentR, $AccentG, $AccentB, $AccentR, $AccentG, $AccentB, $AccentTolerance)
+    $accentWide = [OjbsPixel]::CountPalette($pixels.Bytes, $pixels.Stride, 0, 0, $HudRegionWidth, $HudRegionHeight,
+        $AccentR, $AccentG, $AccentB, $AccentR, $AccentG, $AccentB, $HudAccentTolerance)
     $family = [OjbsPixel]::CountPalette($pixels.Bytes, $pixels.Stride, 0, 0, $HudRegionWidth, $HudRegionHeight,
         $AccentR, $AccentG, $AccentB, $PanelR, $PanelG, $PanelB, $PaletteTolerance)
-    return [pscustomobject]@{ Accent = $accent; Family = $family }
+    return [pscustomobject]@{ Accent = $accent; AccentWide = $accentWide; Family = $family }
+}
+
+# One decision function shared by the live assertion and -SelfTestHudAssert, so
+# the self-test proves the code that actually runs. Every component number is in
+# the detail string whether it passes or fails.
+function Test-HudPaletteAssert {
+    param([System.Drawing.Bitmap]$HudBitmap, $BaselinePixels)
+    $palette = Get-HudPaletteCounts $HudBitmap
+    $regionDiff = -1.0
+    $regionText = 'n/a (no baseline)'
+    $baselineFamily = -1
+    if ($BaselinePixels) {
+        if ($BaselinePixels.Width -eq $HudBitmap.Width -and $BaselinePixels.Height -eq $HudBitmap.Height) {
+            $hudPixels = Get-BitmapPixels $HudBitmap
+            $regionDiff = [OjbsPixel]::RegionDiffFraction($hudPixels.Bytes, $BaselinePixels.Bytes,
+                $hudPixels.Stride, $hudPixels.Width, $hudPixels.Height,
+                0, 0, $HudRegionWidth, $HudRegionHeight, $HudRegionChannelTolerance)
+            $regionText = '{0:P1}' -f $regionDiff
+            $baselineFamily = [OjbsPixel]::CountPalette($BaselinePixels.Bytes, $BaselinePixels.Stride,
+                0, 0, $HudRegionWidth, $HudRegionHeight, $AccentR, $AccentG, $AccentB, $PanelR, $PanelG, $PanelB, $PaletteTolerance)
+        } else {
+            $regionText = ("n/a (baseline {0}x{1} vs hud {2}x{3})" -f $BaselinePixels.Width, $BaselinePixels.Height, $HudBitmap.Width, $HudBitmap.Height)
+        }
+    }
+    $pass = ($palette.Family -ge $HudFamilyMin) -and ($palette.AccentWide -ge $HudAccentMin) -and ($regionDiff -ge $HudRegionDiffMin)
+    $detail = ("family {0} px (need >= {1}) at tol {2}; accent {3} px (need >= {4}) at tol {5}; region changed {6} (need >= {7:P0}); strict accent {8} px at tol {9}; baseline family {10} px in {11}x{12}" -f `
+        $palette.Family, $HudFamilyMin, $PaletteTolerance, $palette.AccentWide, $HudAccentMin, $HudAccentTolerance, `
+        $regionText, $HudRegionDiffMin, $palette.Accent, $AccentTolerance, $baselineFamily, $HudRegionWidth, $HudRegionHeight)
+    return [pscustomobject]@{ Pass = $pass; Detail = $detail; Family = $palette.Family; AccentWide = $palette.AccentWide; Accent = $palette.Accent; RegionDiff = $regionDiff }
 }
 
 function Get-ImageInfo {
@@ -1254,6 +1328,73 @@ function Invoke-InputSelfTest {
 
 if ($SelfTestInput) {
     $ok = Invoke-InputSelfTest
+    if ($ok) { exit 0 }
+    exit 1
+}
+
+function Invoke-HudAssertSelfTest {
+    Write-Host 'self-test: HUD palette assertion'
+    $checks = New-Object System.Collections.Generic.List[object]
+
+    # Blank frame: a world with no HUD is pixel-identical to its baseline, so
+    # every count that the world alone can satisfy still has to fail here.
+    $blankBase = $null
+    $blankHud = $null
+    try {
+        $blankBase = New-Object System.Drawing.Bitmap 854, 480
+        $graphics = [System.Drawing.Graphics]::FromImage($blankBase)
+        try {
+            $graphics.Clear([System.Drawing.Color]::FromArgb(135, 206, 235))
+            $brush = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(58, 125, 44))
+            try { $graphics.FillRectangle($brush, 0, 240, 854, 240) } finally { $brush.Dispose() }
+        } finally {
+            $graphics.Dispose()
+        }
+        $blankHud = [System.Drawing.Bitmap]::new($blankBase)
+        $blankBasePixels = Get-BitmapPixels $blankBase
+        $result = Test-HudPaletteAssert -HudBitmap $blankHud -BaselinePixels $blankBasePixels
+        $checks.Add([pscustomobject]@{ Name = 'blank image fails'; Pass = (-not $result.Pass); Detail = $result.Detail })
+    } catch {
+        $checks.Add([pscustomobject]@{ Name = 'blank image fails'; Pass = $false; Detail = "self-test error: $_" })
+    } finally {
+        if ($blankHud) { $blankHud.Dispose() }
+        if ($blankBase) { $blankBase.Dispose() }
+    }
+
+    # Real capture from -OutDir: the assertion must still pass on a HUD that
+    # was actually drawn.
+    $hudPath = Join-Path $OutDir 'hud.png'
+    $baselinePath = Join-Path $OutDir 'baseline.png'
+    $hudBitmap = $null
+    $baselineBitmap = $null
+    try {
+        if (-not (Test-Path -LiteralPath $hudPath) -or -not (Test-Path -LiteralPath $baselinePath)) {
+            throw "no real sample: need $hudPath and $baselinePath"
+        }
+        $hudBitmap = [System.Drawing.Bitmap]::new($hudPath)
+        $baselineBitmap = [System.Drawing.Bitmap]::new($baselinePath)
+        $baselinePixels = Get-BitmapPixels $baselineBitmap
+        $result = Test-HudPaletteAssert -HudBitmap $hudBitmap -BaselinePixels $baselinePixels
+        $checks.Add([pscustomobject]@{ Name = 'real hud.png passes'; Pass = $result.Pass; Detail = $result.Detail })
+    } catch {
+        $checks.Add([pscustomobject]@{ Name = 'real hud.png passes'; Pass = $false; Detail = "$_" })
+    } finally {
+        if ($hudBitmap) { $hudBitmap.Dispose() }
+        if ($baselineBitmap) { $baselineBitmap.Dispose() }
+    }
+
+    $failed = 0
+    foreach ($check in $checks) {
+        $tag = if ($check.Pass) { 'PASS' } else { 'FAIL' }
+        if (-not $check.Pass) { $failed++ }
+        Write-Host ("[{0}] {1} - {2}" -f $tag, $check.Name, $check.Detail)
+    }
+    Write-Host ("self-test: {0} passed, {1} failed" -f ($checks.Count - $failed), $failed)
+    return ($failed -eq 0)
+}
+
+if ($SelfTestHudAssert) {
+    $ok = Invoke-HudAssertSelfTest
     if ($ok) { exit 0 }
     exit 1
 }
@@ -1625,13 +1766,15 @@ try {
             # accent instead of the first one, bounded.
             if ($hudValid) {
                 $best = Get-HudPaletteCounts $hudBitmap
-                for ($refine = 1; $refine -le 2 -and $best.Accent -lt $HudAccentMin; $refine++) {
+                for ($refine = 1; $refine -le 2 -and ($best.AccentWide -lt $HudAccentMin -or $best.Family -lt $HudFamilyMin); $refine++) {
                     Start-Sleep -Milliseconds 400
                     $probe = Get-CaptureBitmap $target
                     try {
                         $counts = Get-HudPaletteCounts $probe
-                        Write-Host ("capture     hud palette refine {0}: accent {1} px, family {2} px (best accent {3})" -f $refine, $counts.Accent, $counts.Family, $best.Accent)
-                        if ($counts.Accent -le $best.Accent) { continue }
+                        Write-Host ("capture     hud palette refine {0}: accent {1} px (tol {2}), accent {3} px (tol {4}), family {5} px (tol {6}); best {7}/{8}/{9}" -f `
+                            $refine, $counts.Accent, $AccentTolerance, $counts.AccentWide, $HudAccentTolerance, $counts.Family, $PaletteTolerance, $best.Accent, $best.AccentWide, $best.Family)
+                        if ($counts.AccentWide -lt $HudAccentMin) { continue }
+                        if ($counts.Family -le $best.Family -and $counts.AccentWide -le $best.AccentWide) { continue }
                         $best = $counts
                         $hudBitmap.Dispose()
                         $hudBitmap = $probe
@@ -1652,15 +1795,16 @@ try {
             Write-Warning $hudFailureReason
         }
 
-        # --- assertion (b): HUD palette coverage in the top-left region -------------
-        # Two counts: the opaque accent (#4E96FF) must appear on its own (a strict
-        # signal), and the accent+panel family at the documented tolerance must cover
-        # the region (the broad signal). A dark forest backdrop can satisfy the broad
-        # one alone, so both are required.
+        # --- assertion (b): HUD in the top-left region -------------------------------
+        # Three components, all logged: the accent+panel family at tolerance 40
+        # (presence), at least one accent pixel at tolerance 60 (the brand accent
+        # survives alpha blending at this width), and the region changed against
+        # the pre-menu baseline (the HUD is the thing that changed, not the world).
+        # The world alone satisfies any single one on a bad day; all three together
+        # is the meaningful gate. An empty HUD changes nothing vs its baseline.
         if ($captured -and $hudBitmap) {
-            $palette = Get-HudPaletteCounts $hudBitmap
-            Add-Check -Name 'hud palette pixels' -Pass ($palette.Accent -ge $HudAccentMin -and $palette.Family -gt $HudCoverageMin) `
-                -Detail ("accent {0} px (need >= {1}), family {2} px (need > {3}) in {4}x{5}; accent #4E96FF tol {6}, panel #101216 tol {7}" -f $palette.Accent, $HudAccentMin, $palette.Family, $HudCoverageMin, $HudRegionWidth, $HudRegionHeight, $AccentTolerance, $PaletteTolerance)
+            $hudAssert = Test-HudPaletteAssert -HudBitmap $hudBitmap -BaselinePixels $baselinePixels
+            Add-Check -Name 'hud palette pixels' -Pass $hudAssert.Pass -Detail $hudAssert.Detail
         } else {
             $why = if ($hudFailureReason) { $hudFailureReason } else { 'hud.png not captured' }
             Add-Check -Name 'hud palette pixels' -Pass $false -Detail $why
