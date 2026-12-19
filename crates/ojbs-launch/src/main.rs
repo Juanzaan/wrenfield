@@ -30,8 +30,9 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use ojbs_launch::launch::{
-    build_plan, display_refresh_hz, ensure_lunar_defaults, merge_jvm_args, spawn, Account,
-    LaunchRequest, LowLatencySettings, OptionsFlags, OptionsMode,
+    apply_pause_override, build_plan, display_refresh_hz, ensure_lunar_defaults,
+    latency_plan_extras, merge_jvm_args, spawn, Account, JavaLane, JvmPlanContext, JvmTuning,
+    JvmTuningFlags, LaunchRequest, LowLatencySettings, OptionsFlags, OptionsMode,
 };
 
 #[derive(Debug)]
@@ -67,6 +68,8 @@ struct Cli {
     timer_resolution: Option<bool>,
     gc_preset: Option<bool>,
     raw_input: Option<bool>,
+    /// Opt-in JVM tuning switches (`--gc-pause`, `--secure`, ...), last one wins.
+    jvm_tuning: JvmTuningFlags,
     print_latency_plan: bool,
     /// options.txt/optionsof.txt defaults; default is seed-on-first-run.
     options: OptionsFlags,
@@ -143,6 +146,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Cli, String> {
         timer_resolution: None,
         gc_preset: None,
         raw_input: None,
+        jvm_tuning: JvmTuningFlags::default(),
         print_latency_plan: false,
         options: OptionsFlags::default(),
         server: None,
@@ -161,6 +165,16 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Cli, String> {
             args.next()
                 .ok_or_else(|| format!("{name} needs a value"))
         };
+        // JVM tuning switches (`JvmTuningFlags::apply`): `--gc-pause` takes a value,
+        // every other one is a toggle, and a later switch wins over an earlier one.
+        if flag == "--gc-pause" {
+            let raw = value("--gc-pause")?;
+            cli.jvm_tuning.apply("--gc-pause", Some(&raw))?;
+            continue;
+        }
+        if cli.jvm_tuning.apply(&flag, None)? {
+            continue;
+        }
         match flag.as_str() {
             "--version" => cli.version_id = value("--version")?,
             "--mc-root" => cli.mc_root = PathBuf::from(value("--mc-root")?),
@@ -350,15 +364,115 @@ fn resolve_low_latency(cli: &Cli) -> LowLatencySettings {
     settings
 }
 
+/// Persisted JVM tuning from our own `launcher.json` (GUI config), if any.
+/// Reading only: the CLI never creates or rewrites the GUI config file.
+fn persisted_jvm_tuning() -> JvmTuning {
+    #[cfg(windows)]
+    {
+        use ojbs_launch::gui::config::{ConfigPaths, GuiConfig};
+        let paths = ConfigPaths::discover();
+        let cfg = GuiConfig::load(&paths.own, &paths.lunar_settings);
+        return JvmTuning::from(&cfg.jvm_tuning);
+    }
+    #[cfg(not(windows))]
+    JvmTuning::default()
+}
+
+/// CLI switches over the persisted tuning. A switch only wins when its value
+/// differs from the launch default, which is how an untouched switch is told
+/// from one that was typed (last one wins inside [`JvmTuningFlags`]).
+fn overlay_jvm_tuning(base: JvmTuning, flags: &JvmTuningFlags) -> JvmTuning {
+    if !flags.explicit {
+        return base;
+    }
+    let cli = &flags.tuning;
+    let default = JvmTuning::default();
+    let pick = |cli_value: bool, base_value: bool, default_value: bool| {
+        if cli_value != default_value {
+            cli_value
+        } else {
+            base_value
+        }
+    };
+    JvmTuning {
+        max_gc_pause_millis: cli.max_gc_pause_millis.or(base.max_gc_pause_millis),
+        collector: if cli.collector != default.collector {
+            cli.collector
+        } else {
+            base.collector
+        },
+        parallel_ref_proc: pick(
+            cli.parallel_ref_proc,
+            base.parallel_ref_proc,
+            default.parallel_ref_proc,
+        ),
+        disable_explicit_gc: pick(
+            cli.disable_explicit_gc,
+            base.disable_explicit_gc,
+            default.disable_explicit_gc,
+        ),
+        always_pre_touch: pick(
+            cli.always_pre_touch,
+            base.always_pre_touch,
+            default.always_pre_touch,
+        ),
+        conc_gc_threads: pick(
+            cli.conc_gc_threads,
+            base.conc_gc_threads,
+            default.conc_gc_threads,
+        ),
+        thread_priority_policy: pick(
+            cli.thread_priority_policy,
+            base.thread_priority_policy,
+            default.thread_priority_policy,
+        ),
+        disable_attach: cli.disable_attach.or(base.disable_attach),
+        secure: pick(cli.secure, base.secure, default.secure),
+        gc_log: pick(cli.gc_log, base.gc_log, default.gc_log),
+    }
+}
+
+/// The tuning a launch uses: persisted GUI values, overridden by CLI switches.
+fn resolve_jvm_tuning(cli: &Cli) -> JvmTuning {
+    overlay_jvm_tuning(persisted_jvm_tuning(), &cli.jvm_tuning)
+}
+
+/// Runtime lane for the JVM flags: the `--java` executable when given, else the
+/// pinned Java 8 lane the resolver picks by default.
+fn java_lane(cli: &Cli) -> JavaLane {
+    cli.java
+        .as_deref()
+        .map(JavaLane::detect)
+        .unwrap_or(JavaLane::JAVA8)
+}
+
+/// Total physical memory for the heap guidance, when the platform can report it.
+fn system_ram_mb() -> Option<u32> {
+    #[cfg(windows)]
+    {
+        ojbs_launch::gui::launch_options::physical_memory_mb()
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
 fn available_cores() -> u32 {
     std::thread::available_parallelism()
         .map(|n| n.get() as u32)
         .unwrap_or(1)
 }
 
-/// `--print-latency-plan`: the resolved profile without launching anything.
-fn print_latency_plan(settings: &LowLatencySettings) {
+/// `--print-latency-plan`: the resolved profile and JVM tuning without launching anything.
+fn print_latency_plan(
+    settings: &LowLatencySettings,
+    tuning: &JvmTuning,
+    lane: JavaLane,
+    xmx: Option<&str>,
+) {
     let refresh = display_refresh_hz();
+    let cores = available_cores();
     println!("refresh     {refresh} Hz");
     println!("mode        {}", if settings.enabled { "on" } else { "off" });
     println!(
@@ -382,8 +496,22 @@ fn print_latency_plan(settings: &LowLatencySettings) {
     );
     println!("gc-preset   {}", ojbs_launch::launch::on_off(settings.gc_preset));
     println!("raw-input   {}", ojbs_launch::launch::on_off(settings.raw_input));
-    println!("cores       {}", available_cores());
-    let args = settings.jvm_args(refresh, available_cores());
+    println!("cores       {cores}");
+    // Tuning state plus Lunar's heap guidance (physical RAM is only queried here).
+    for line in latency_plan_extras(tuning, Some(lane.major()), cores, xmx, system_ram_mb()) {
+        println!("{line}");
+    }
+    if tuning.gc_log {
+        println!("gc-log      <game_dir>/logs/gc.log (path resolved at launch)");
+    }
+    let ctx = JvmPlanContext {
+        java_major: Some(lane.major()),
+        xmx,
+        logs_dir: None,
+        refresh_hz: refresh,
+        cores,
+    };
+    let args = settings.jvm_args_with(tuning, &ctx);
     if args.is_empty() {
         println!("jvm-args    (none, low-latency mode is off)");
     } else {
@@ -397,8 +525,8 @@ fn print_latency_plan(settings: &LowLatencySettings) {
 }
 
 
-fn usage() -> &'static str {
-    "ojbs-launch — Rust launcher for Minecraft 1.8.9\n\
+fn usage() -> String {
+    let mut text = "ojbs-launch — Rust launcher for Minecraft 1.8.9\n\
      \n\
      USAGE:\n\
        ojbs-launch plan   [flags]\n\
@@ -445,7 +573,7 @@ fn usage() -> &'static str {
                                tuned G1 flags for 1.8.9 (default on)\n\
        --raw-input / --no-raw-input\n\
                                raw mouse input for the game window (default on)\n\
-       --print-latency-plan    print the resolved low-latency settings and exit\n\
+       --print-latency-plan    print the resolved low-latency and JVM tuning plan and exit\n\
        --apply-lunar-defaults  fill missing options.txt/optionsof.txt keys with Lunar defaults\n\
        --reset-options         rewrite known options keys to defaults (previous file kept as .ojbs-bak)\n\
        --no-options-write      never write options.txt/optionsof.txt\n\
@@ -456,7 +584,14 @@ fn usage() -> &'static str {
        --check <manifest.json> update manifest to compare against\n\
        --check-url <https url> fetch the update manifest over HTTPS instead of --check\n\
        --apply <source-dir>    copy verified update files from this staged directory\n\
-       --json                  machine-readable JSON output for install/update/deeplink\n"
+       --json                  machine-readable JSON output for install/update/deeplink\n\
+     \n\
+     JVM TUNING (rides on low-latency mode; the same knobs work as -Dojbs.gc* with --jvm-arg):\n\
+     ".to_string();
+    for (flag, description) in JvmTuningFlags::usage() {
+        text.push_str(&format!("       {flag:<32}{description}\n"));
+    }
+    text
 }
 
 fn install_root(cli: &Cli) -> PathBuf {
@@ -689,7 +824,13 @@ fn run() -> Result<(), String> {
     // before any account, file or display work beyond reading the refresh rate.
     if cli.print_latency_plan || cli.command == "--print-latency-plan" {
         let settings = resolve_low_latency(&cli);
-        print_latency_plan(&settings);
+        let tuning = resolve_jvm_tuning(&cli);
+        // The heap line needs the same -Xmx the launch would use; Lunar is read-only here.
+        let lunar = ojbs_launch::profile::load(ojbs_launch::profile::launcher_settings_path(
+            &ojbs_launch::profile::default_lunar_dir(),
+        ));
+        let xmx = cli.xmx.clone().or_else(|| lunar.xmx());
+        print_latency_plan(&settings, &tuning, java_lane(&cli), xmx.as_deref());
         return Ok(());
     }
     match cli.command.as_str() {
@@ -735,9 +876,25 @@ fn run() -> Result<(), String> {
     // the GUI worker; build_plan reads it back to include or skip the Lunar jars.
     let mut extra_jvm_args = cli.extra_jvm_args.clone();
     let latency = resolve_low_latency(&cli);
+    let tuning = resolve_jvm_tuning(&cli);
+    let lane = java_lane(&cli);
     let refresh = display_refresh_hz();
+    let cores = available_cores();
+    // GC log lives beside the game's own logs; the directory is created by the game.
+    let logs_dir = game_dir.join("logs");
+    let ctx = JvmPlanContext {
+        java_major: Some(lane.major()),
+        xmx: Some(xmx.as_str()),
+        logs_dir: Some(logs_dir.as_path()),
+        refresh_hz: refresh,
+        cores,
+    };
     // User args are already in the list, so merge skips any low-latency flag they set.
-    merge_jvm_args(&mut extra_jvm_args, latency.jvm_args(refresh, available_cores()));
+    merge_jvm_args(&mut extra_jvm_args, latency.jvm_args_with(&tuning, &ctx));
+    // A pause target also overrides the preset default when the user brought their own.
+    if latency.enabled {
+        apply_pause_override(&mut extra_jvm_args, tuning.max_gc_pause_millis);
+    }
     if let Some(on) = cli.lunar_menu {
         extra_jvm_args.push(format!(
             "-D{}={}",
@@ -1058,5 +1215,188 @@ mod tests {
         assert!(dir.join("options.txt.ojbs-bak").is_file());
         assert!(lines.iter().any(|line| line.contains("reset")), "{lines:?}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // -- JVM tuning switches -------------------------------------------------
+
+    #[test]
+    fn jvm_tuning_switches_parse() {
+        let cli = parse(&[
+            "plan",
+            "--gc-pause",
+            "37",
+            "--gc-zgc",
+            "--gc-parallel-ref-proc",
+            "--gc-disable-explicit",
+            "--gc-pretouch",
+            "--gc-conc-threads",
+            "--gc-thread-priority",
+            "--secure",
+            "--gc-log",
+        ])
+        .unwrap();
+        assert!(cli.jvm_tuning.explicit);
+        let tuning = &cli.jvm_tuning.tuning;
+        assert_eq!(tuning.max_gc_pause_millis, Some(37));
+        assert_eq!(tuning.collector, ojbs_launch::launch::GcCollector::Zgc);
+        assert!(tuning.parallel_ref_proc);
+        assert!(tuning.disable_explicit_gc);
+        assert!(tuning.always_pre_touch);
+        assert!(tuning.conc_gc_threads);
+        assert!(tuning.thread_priority_policy);
+        assert!(tuning.secure);
+        assert!(tuning.attach_disabled());
+        assert!(tuning.gc_log);
+
+        let cli = parse(&[
+            "plan",
+            "--gc-g1",
+            "--no-gc-parallel-ref-proc",
+            "--no-gc-disable-explicit",
+            "--no-gc-pretouch",
+            "--no-gc-conc-threads",
+            "--no-gc-thread-priority",
+            "--no-secure",
+            "--enable-attach",
+            "--no-gc-log",
+        ])
+        .unwrap();
+        let tuning = &cli.jvm_tuning.tuning;
+        assert_eq!(tuning.collector, ojbs_launch::launch::GcCollector::G1);
+        assert!(!tuning.parallel_ref_proc);
+        assert!(!tuning.disable_explicit_gc);
+        assert!(!tuning.always_pre_touch);
+        assert!(!tuning.conc_gc_threads);
+        assert!(!tuning.thread_priority_policy);
+        assert!(!tuning.secure);
+        assert_eq!(tuning.disable_attach, Some(false));
+        assert!(!tuning.gc_log);
+
+        // Inline values and last-one-wins, like every other flag.
+        let cli = parse(&["plan", "--gc-pause=50", "--secure", "--no-secure", "--gc-log", "--no-gc-log"])
+            .unwrap();
+        assert_eq!(cli.jvm_tuning.tuning.max_gc_pause_millis, Some(50));
+        assert!(!cli.jvm_tuning.tuning.secure);
+        assert!(!cli.jvm_tuning.tuning.gc_log);
+    }
+
+    #[test]
+    fn jvm_tuning_values_are_validated_and_clamped() {
+        assert!(parse(&["plan", "--gc-pause"])
+            .unwrap_err()
+            .contains("needs a value"));
+        assert!(parse(&["plan", "--gc-pause", "nope"])
+            .unwrap_err()
+            .contains("must be a number"));
+        assert!(parse(&["plan", "--gc-pause=abc"])
+            .unwrap_err()
+            .contains("must be a number"));
+        // Out-of-range values are clamped, not rejected.
+        assert_eq!(
+            parse(&["plan", "--gc-pause", "0"])
+                .unwrap()
+                .jvm_tuning
+                .tuning
+                .max_gc_pause_millis,
+            Some(ojbs_launch::launch::GC_PAUSE_MIN_MS)
+        );
+        assert_eq!(
+            parse(&["plan", "--gc-pause", "9999"])
+                .unwrap()
+                .jvm_tuning
+                .tuning
+                .max_gc_pause_millis,
+            Some(ojbs_launch::launch::GC_PAUSE_MAX_MS)
+        );
+    }
+
+    #[test]
+    fn cli_tuning_overlays_the_persisted_values() {
+        let base = JvmTuning {
+            max_gc_pause_millis: Some(50),
+            disable_explicit_gc: true,
+            gc_log: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            overlay_jvm_tuning(base.clone(), &JvmTuningFlags::default()),
+            base,
+            "no switch keeps the persisted tuning untouched"
+        );
+        let cli = parse(&["plan", "--gc-pause", "37", "--secure"]).unwrap();
+        let merged = overlay_jvm_tuning(base, &cli.jvm_tuning);
+        assert_eq!(merged.max_gc_pause_millis, Some(37));
+        assert!(merged.secure);
+        assert!(merged.disable_explicit_gc, "untouched switch keeps the stored value");
+        assert!(merged.gc_log);
+    }
+
+    #[test]
+    fn latency_plan_extras_include_tuning_and_heap_guidance() {
+        let tuning = JvmTuning {
+            max_gc_pause_millis: Some(37),
+            parallel_ref_proc: true,
+            collector: ojbs_launch::launch::GcCollector::Zgc,
+            ..Default::default()
+        };
+        let lines = latency_plan_extras(&tuning, Some(8), 8, Some("4G"), Some(16384));
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(lines[0].contains("pause 37 ms"), "{}", lines[0]);
+        assert!(lines[0].contains("ref-proc on"), "{}", lines[0]);
+        assert!(lines[0].contains("G1"), "ZGC falls back on Java 8: {}", lines[0]);
+        assert!(lines[1].contains("configured 4 GB"), "{}", lines[1]);
+        assert!(lines[1].contains("within guidance"), "{}", lines[1]);
+        // No user heap: the guidance line has nothing to judge.
+        assert_eq!(
+            latency_plan_extras(&JvmTuning::default(), Some(8), 8, None, Some(16384)).len(),
+            1
+        );
+        // No physical memory reading: tuning line only.
+        assert_eq!(
+            latency_plan_extras(&JvmTuning::default(), Some(8), 8, Some("4G"), None).len(),
+            1
+        );
+    }
+
+    #[test]
+    fn tuning_args_ride_on_low_latency_mode() {
+        let tuning = JvmTuning {
+            max_gc_pause_millis: Some(37),
+            parallel_ref_proc: true,
+            ..Default::default()
+        };
+        let ctx = JvmPlanContext {
+            java_major: Some(8),
+            xmx: Some("4G"),
+            logs_dir: Some(Path::new("logs")),
+            refresh_hz: 144,
+            cores: 8,
+        };
+        let off = LowLatencySettings {
+            enabled: false,
+            ..Default::default()
+        };
+        assert!(
+            off.jvm_args_with(&tuning, &ctx).is_empty(),
+            "mode off: no preset and no tuning"
+        );
+        let on = LowLatencySettings {
+            enabled: true,
+            ..Default::default()
+        };
+        let args = on.jvm_args_with(&tuning, &ctx);
+        assert!(args.contains(&"-XX:+UseG1GC".to_string()), "base preset stays");
+        assert!(args.contains(&"-XX:MaxGCPauseMillis=37".to_string()));
+        assert!(args.contains(&"-XX:+ParallelRefProcEnabled".to_string()));
+    }
+
+    #[test]
+    fn usage_lists_every_tuning_switch() {
+        let text = usage();
+        for (flag, _) in JvmTuningFlags::usage() {
+            let name = flag.split([' ', '|']).next().unwrap();
+            assert!(text.contains(name), "usage is missing {name}");
+        }
+        assert!(text.contains("JVM TUNING"));
     }
 }

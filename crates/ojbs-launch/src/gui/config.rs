@@ -179,6 +179,182 @@ impl LowLatencyConfig {
     }
 }
 
+/// Collector spelling persisted in `launcher.json`.
+pub const COLLECTOR_G1: &str = "g1";
+pub const COLLECTOR_ZGC: &str = "zgc";
+
+/// Opt-in JVM tuning persisted with the other settings (Settings tab toggles).
+/// Mirrors [`crate::launch::JvmTuning`]; the launch code owns the semantics and
+/// this type only owns the JSON shape and its clamping.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct JvmTuningConfig {
+    /// `None` keeps the preset default ([`crate::launch::GC_PAUSE_DEFAULT_MS`]).
+    pub max_gc_pause_millis: Option<u32>,
+    /// [`COLLECTOR_G1`] or [`COLLECTOR_ZGC`]; ZGC is ignored below Java 11.
+    pub collector: String,
+    pub parallel_ref_proc: bool,
+    pub disable_explicit_gc: bool,
+    /// `-Xms` = `-Xmx` plus `-XX:+AlwaysPreTouch`.
+    pub always_pre_touch: bool,
+    pub conc_gc_threads: bool,
+    pub thread_priority_policy: bool,
+    /// `None` follows [`Self::secure`]; `Some` is an explicit override.
+    pub disable_attach: Option<bool>,
+    pub secure: bool,
+    pub gc_log: bool,
+}
+
+impl Default for JvmTuningConfig {
+    fn default() -> Self {
+        Self::from(&crate::launch::JvmTuning::default())
+    }
+}
+
+impl From<&crate::launch::JvmTuning> for JvmTuningConfig {
+    fn from(tuning: &crate::launch::JvmTuning) -> Self {
+        Self {
+            max_gc_pause_millis: tuning.max_gc_pause_millis,
+            collector: match tuning.collector {
+                crate::launch::GcCollector::G1 => COLLECTOR_G1,
+                crate::launch::GcCollector::Zgc => COLLECTOR_ZGC,
+            }
+            .to_string(),
+            parallel_ref_proc: tuning.parallel_ref_proc,
+            disable_explicit_gc: tuning.disable_explicit_gc,
+            always_pre_touch: tuning.always_pre_touch,
+            conc_gc_threads: tuning.conc_gc_threads,
+            thread_priority_policy: tuning.thread_priority_policy,
+            disable_attach: tuning.disable_attach,
+            secure: tuning.secure,
+            gc_log: tuning.gc_log,
+        }
+    }
+}
+
+impl From<&JvmTuningConfig> for crate::launch::JvmTuning {
+    fn from(config: &JvmTuningConfig) -> Self {
+        Self {
+            max_gc_pause_millis: config.max_gc_pause_millis,
+            collector: if config
+                .collector
+                .trim()
+                .eq_ignore_ascii_case(COLLECTOR_ZGC)
+            {
+                crate::launch::GcCollector::Zgc
+            } else {
+                crate::launch::GcCollector::G1
+            },
+            parallel_ref_proc: config.parallel_ref_proc,
+            disable_explicit_gc: config.disable_explicit_gc,
+            always_pre_touch: config.always_pre_touch,
+            conc_gc_threads: config.conc_gc_threads,
+            thread_priority_policy: config.thread_priority_policy,
+            disable_attach: config.disable_attach,
+            secure: config.secure,
+            gc_log: config.gc_log,
+        }
+    }
+}
+
+impl JvmTuningConfig {
+    /// Clamp the pause target and normalise the collector spelling.
+    pub fn sanitize(&mut self) {
+        self.max_gc_pause_millis = self.max_gc_pause_millis.map(crate::launch::gc_pause_millis);
+        self.collector = if self
+            .collector
+            .trim()
+            .eq_ignore_ascii_case(COLLECTOR_ZGC)
+        {
+            COLLECTOR_ZGC
+        } else {
+            COLLECTOR_G1
+        }
+        .to_string();
+    }
+
+    /// Attach mechanism disabled: explicit toggle first, secure mode otherwise.
+    pub fn attach_disabled(&self) -> bool {
+        self.disable_attach.unwrap_or(self.secure)
+    }
+
+    /// One-line state for the Settings caption.
+    pub fn summary(&self, cores: u32, xmx: Option<&str>) -> String {
+        crate::launch::JvmTuning::from(self).summary(
+            crate::launch::JavaLane::from_major(None),
+            cores,
+            xmx,
+        )
+    }
+}
+
+/// Boolean JVM tuning knobs, one Settings row each. The GUI keeps them as plain
+/// toggles; the pause target and the collector are steppers/cycles of their own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JvmTuningField {
+    Secure,
+    ParallelRefProc,
+    DisableExplicitGc,
+    PreTouch,
+    ConcThreads,
+    ThreadPriority,
+    Attach,
+    GcLog,
+}
+
+impl JvmTuningField {
+    pub const ALL: [Self; 8] = [
+        Self::Secure,
+        Self::ParallelRefProc,
+        Self::DisableExplicitGc,
+        Self::PreTouch,
+        Self::ConcThreads,
+        Self::ThreadPriority,
+        Self::Attach,
+        Self::GcLog,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Secure => "Secure mode (no attach)",
+            Self::ParallelRefProc => "Parallel reference processing",
+            Self::DisableExplicitGc => "Disable explicit GC",
+            Self::PreTouch => "Pre-touch heap",
+            Self::ConcThreads => "Cap concurrent GC threads",
+            Self::ThreadPriority => "Thread priority policy",
+            Self::Attach => "Disable JVM attach",
+            Self::GcLog => "GC log",
+        }
+    }
+
+    pub fn get(self, cfg: &JvmTuningConfig) -> bool {
+        match self {
+            Self::Secure => cfg.secure,
+            Self::ParallelRefProc => cfg.parallel_ref_proc,
+            Self::DisableExplicitGc => cfg.disable_explicit_gc,
+            Self::PreTouch => cfg.always_pre_touch,
+            Self::ConcThreads => cfg.conc_gc_threads,
+            Self::ThreadPriority => cfg.thread_priority_policy,
+            Self::Attach => cfg.attach_disabled(),
+            Self::GcLog => cfg.gc_log,
+        }
+    }
+
+    pub fn set(self, cfg: &mut JvmTuningConfig, value: bool) {
+        match self {
+            Self::Secure => cfg.secure = value,
+            Self::ParallelRefProc => cfg.parallel_ref_proc = value,
+            Self::DisableExplicitGc => cfg.disable_explicit_gc = value,
+            Self::PreTouch => cfg.always_pre_touch = value,
+            Self::ConcThreads => cfg.conc_gc_threads = value,
+            Self::ThreadPriority => cfg.thread_priority_policy = value,
+            // The explicit override wins over secure mode on both sides.
+            Self::Attach => cfg.disable_attach = Some(value),
+            Self::GcLog => cfg.gc_log = value,
+        }
+    }
+}
+
 /// Full GUI configuration document. Unknown keys are rejected on purpose? No: serde ignores
 /// unknown keys by default, so a newer launcher's file still loads on an older build.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -209,6 +385,8 @@ pub struct GuiConfig {
     pub window: WindowConfig,
     /// Low-latency launch profile (Settings tab): mode plus its sub-options.
     pub low_latency: LowLatencyConfig,
+    /// Opt-in JVM tuning on top of the low-latency preset (Settings tab).
+    pub jvm_tuning: JvmTuningConfig,
     /// Logs tab search text (substring, or a regex when [`Self::log_regex`] is set).
     pub log_search: String,
     /// Treat `logSearch` as a regex instead of a plain substring.
@@ -243,6 +421,7 @@ impl Default for GuiConfig {
             mirror_to_lunar: false,
             window: WindowConfig::default(),
             low_latency: LowLatencyConfig::default(),
+            jvm_tuning: JvmTuningConfig::default(),
             log_search: String::new(),
             log_regex: false,
             update_manifest_path: String::new(),
@@ -298,6 +477,7 @@ impl GuiConfig {
         self.window.width = self.window.width.clamp(WINDOW_MIN_W, WINDOW_MAX_W);
         self.window.height = self.window.height.clamp(WINDOW_MIN_H, WINDOW_MAX_H);
         self.low_latency.sanitize();
+        self.jvm_tuning.sanitize();
         if self.log_search.chars().count() > LOG_SEARCH_MAX_CHARS {
             self.log_search = self.log_search.chars().take(LOG_SEARCH_MAX_CHARS).collect();
         }
@@ -811,5 +991,106 @@ mod tests {
         let cfg = GuiConfig::load(&own, &tmp.path().join("absent.json"));
         assert!(cfg.low_latency.enabled);
         assert_eq!(cfg.low_latency.fps_cap, 0);
+    }
+
+    #[test]
+    fn jvm_tuning_defaults_match_the_launch_tuning() {
+        let cfg = GuiConfig::default();
+        assert_eq!(cfg.jvm_tuning, JvmTuningConfig::default());
+        assert_eq!(
+            crate::launch::JvmTuning::from(&cfg.jvm_tuning),
+            crate::launch::JvmTuning::default()
+        );
+        assert_eq!(cfg.jvm_tuning.collector, COLLECTOR_G1);
+        assert_eq!(cfg.jvm_tuning.max_gc_pause_millis, None, "preset default");
+        assert!(!cfg.jvm_tuning.secure);
+        assert!(!cfg.jvm_tuning.attach_disabled());
+        assert!(!cfg.jvm_tuning.gc_log);
+    }
+
+    #[test]
+    fn jvm_tuning_round_trips_through_launcher_json() {
+        let tmp = TempDir::new("jvmtuning");
+        let own = tmp.path().join("launcher.json");
+        let mut cfg = GuiConfig::default();
+        cfg.jvm_tuning.max_gc_pause_millis = Some(37);
+        cfg.jvm_tuning.collector = COLLECTOR_ZGC.to_string();
+        cfg.jvm_tuning.parallel_ref_proc = true;
+        cfg.jvm_tuning.disable_explicit_gc = true;
+        cfg.jvm_tuning.always_pre_touch = true;
+        cfg.jvm_tuning.conc_gc_threads = true;
+        cfg.jvm_tuning.thread_priority_policy = true;
+        cfg.jvm_tuning.disable_attach = Some(true);
+        cfg.jvm_tuning.secure = true;
+        cfg.jvm_tuning.gc_log = true;
+        cfg.save(&own).unwrap();
+
+        let loaded = GuiConfig::load(&own, &tmp.path().join("absent.json"));
+        assert_eq!(loaded.jvm_tuning, cfg.jvm_tuning);
+        let tuning = crate::launch::JvmTuning::from(&loaded.jvm_tuning);
+        assert_eq!(tuning.max_gc_pause_millis, Some(37));
+        assert_eq!(tuning.collector, crate::launch::GcCollector::Zgc);
+        assert!(tuning.parallel_ref_proc && tuning.disable_explicit_gc && tuning.always_pre_touch);
+        assert!(tuning.conc_gc_threads && tuning.thread_priority_policy && tuning.secure);
+        assert!(tuning.attach_disabled() && tuning.gc_log);
+
+        let doc: serde_json::Value = serde_json::from_slice(&fs::read(&own).unwrap()).unwrap();
+        assert_eq!(doc["jvmTuning"]["maxGcPauseMillis"], 37);
+        assert_eq!(doc["jvmTuning"]["collector"], "zgc");
+        assert_eq!(doc["jvmTuning"]["disableAttach"], true);
+    }
+
+    #[test]
+    fn jvm_tuning_sanitizes_pause_and_collector() {
+        let mut cfg = GuiConfig::default();
+        cfg.jvm_tuning.max_gc_pause_millis = Some(0);
+        cfg.jvm_tuning.collector = "  ZGC ".to_string();
+        cfg.sanitize();
+        assert_eq!(
+            cfg.jvm_tuning.max_gc_pause_millis,
+            Some(crate::launch::GC_PAUSE_MIN_MS)
+        );
+        assert_eq!(cfg.jvm_tuning.collector, COLLECTOR_ZGC);
+        cfg.jvm_tuning.max_gc_pause_millis = Some(u32::MAX);
+        cfg.jvm_tuning.collector = "serial".to_string();
+        cfg.sanitize();
+        assert_eq!(
+            cfg.jvm_tuning.max_gc_pause_millis,
+            Some(crate::launch::GC_PAUSE_MAX_MS)
+        );
+        assert_eq!(cfg.jvm_tuning.collector, COLLECTOR_G1);
+        // Unset pause stays unset through sanitize.
+        cfg.jvm_tuning.max_gc_pause_millis = None;
+        cfg.sanitize();
+        assert_eq!(cfg.jvm_tuning.max_gc_pause_millis, None);
+    }
+
+    #[test]
+    fn older_documents_get_jvm_tuning_defaults() {
+        let tmp = TempDir::new("nojvmtuning");
+        let own = tmp.path().join("launcher.json");
+        fs::write(&own, br#"{"memoryMb": 3072, "lowLatency": {"enabled": true}}"#).unwrap();
+        let cfg = GuiConfig::load(&own, &tmp.path().join("absent.json"));
+        assert_eq!(cfg.jvm_tuning, JvmTuningConfig::default());
+        assert!(cfg.low_latency.enabled, "the older block still loads");
+    }
+
+    #[test]
+    fn jvm_tuning_fields_toggle_the_config() {
+        let mut cfg = JvmTuningConfig::default();
+        for field in JvmTuningField::ALL {
+            let before = field.get(&cfg);
+            field.set(&mut cfg, !before);
+            assert_eq!(field.get(&cfg), !before, "{}", field.label());
+        }
+        assert!(cfg.max_gc_pause_millis.is_none(), "toggles leave the pause alone");
+        // Attach is the resolved value: secure mode is the fallback.
+        cfg.secure = true;
+        cfg.disable_attach = None;
+        assert!(JvmTuningField::Attach.get(&cfg));
+        JvmTuningField::Attach.set(&mut cfg, false);
+        assert!(!JvmTuningField::Attach.get(&cfg), "explicit override wins");
+        assert_eq!(cfg.disable_attach, Some(false));
+        assert!(cfg.summary(8, Some("4G")).contains("tuning"));
     }
 }
