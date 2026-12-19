@@ -16,13 +16,13 @@ or call sites, not observed.
 **The Lunar mod menu now renders its real panels, tab strip, search field, footer buttons and
 real font glyphs into the offscreen LWJGL 2 context [LOCAL].**
 
-Output: `%TEMP%\swarm\menu-bridge\menu-full.png` (854x480, 15570 bytes, magenta
+Output: `%TEMP%\swarm\menu-bridge\menu-full.png` (854x480, 14,144 bytes, magenta
 `0xFFFF00FF` clear colour).
 
 | Metric | Doc 64 baseline | Doc 96 bridge |
 |---|---:|---:|
 | Non-background pixels | 804 | **151,259** |
-| Unique colours | 229 | **1,400** |
+| Unique colours | 229 | **1,273** |
 | Fill / gradient / text / blit draw calls | 5 / 0 / 0 / 134 | 5 / 0 / 0 / 25 |
 | Dynamic widget draw calls (`submitDynamic`) | 0 | **345** |
 | Pose stack calls | 110 | 390 |
@@ -39,11 +39,24 @@ the three footer buttons (profile sharing / save / import), and real glyphs ever
 drawn. A crop check of the header text region (x 185..480, y 95..125) contains thousands of
 non-background, non-panel glyph pixels and the text is legible at native size.
 
+**Round 2 (this pass)** exercised every renderer path the menu root does not reach and all
+checks pass:
+
+```
+SELFTEST graphPx=107 itemPx=552 tipPx=3200 pipPx=8400 bgra=2 pose3d=5 items=3 tips=1 deferred=1 pip=1
+SELFTEST CHECKS bgra=PASS quat=PASS xrot=PASS zrot=PASS yrot=PASS qaxis=PASS pop=PASS
+```
+
+The selftest scene (`bridge-selftest.png`, 854x480) has 16,502 non-background pixels and 254
+unique colours. `menu-full.png` is 14,144 bytes; the menu pass is 151,259 non-background
+pixels / 1,273 unique colours (the unique-colour count moved from 1,400 because the resource
+manager now serves the real classpath icons instead of a white fallback).
+
 **What still does not render: the mod-list rows in the content area.** They are built from
-`rcbefujmxdxvps.rinmafwnklutqs(ymcojylhbgyccw.class)` (Lunar's mod-config manager), which the
-spike's `AutoManagerMap` deliberately answers with `null`; the page therefore has zero entries.
-That is manager data, not a bridge service: in-game the real config manager populates the list.
-See section 6.
+`rcbefujmxdxvps.rinmafwnklutqs(ymcojylhbgyccw.class)` (Lunar's mod-config manager), and that
+manager's constructor cannot complete in the offscreen harness because it instantiates every
+feature against live game registries. The exact chain and every platform dependency is in
+section 6.1: it is not bridge data and cannot be seeded from Lunar's config JSON alone.
 
 ---
 
@@ -56,6 +69,7 @@ src\MenuPixels.java
 src\org\junit\Harness.java
 run.ps1          (doc 64 runner pointed at menu-bridge instead of menu-pixels)
 menu-full.png    (copy of the final menu.png)
+bridge-selftest.png
 ```
 
 Run:
@@ -75,8 +89,15 @@ GLYPH PLACEHOLDERS FILLED: 0 across 17 fonts
 RENDER OK
 draw calls: fill=5 gradient=0 text=0 blit=25 pose=390 dynamic=345 graph=0 texAlloc=68 texUpload=68
 NON-BACKGROUND PIXELS: 151259 / 409920
-UNIQUE COLOURS: 1400
+UNIQUE COLOURS: 1273
+SELFTEST graphPx=107 itemPx=552 tipPx=3200 pipPx=8400 bgra=2 pose3d=5 items=3 tips=1 deferred=1 pip=1
+SELFTEST CHECKS bgra=PASS quat=PASS xrot=PASS zrot=PASS yrot=PASS qaxis=PASS pop=PASS
 ```
+
+The script compiles `src\MenuPixels.java` and `src\org\junit\Harness.java` with `--release 8`
+and runs `org.junit.Harness` against the Lunar jars, the 1.8.9 jar and LWJGL 2.
+`menu.pixels.dir` points output at the scratch directory, so `menu.png`, `menu-full.png`
+and `bridge-selftest.png` are written there.
 
 ---
 
@@ -192,7 +213,7 @@ Consumer<azugbvfyqgoesq>)`.
 
 - `submitGraph(int x, int y, int[] values, int height, int width, int color)`: bounded line
   graph; clamps `width` to `values.length`, scales each value by the max, draws `GL_LINES`.
-  Not exercised by the mod-menu root (`graph=0`).
+  Not exercised by the mod-menu root (`graph=0`), covered by the round-2 selftest (4.8).
 - `bridge$scissorAbsolute$v1_21_6(int x, int y, int w, int h)`: sets GL scissor directly.
 
 ### 4.6 Orientation and texture blits
@@ -211,6 +232,30 @@ crest are upright, legible, and unmirrored).
 `fillGlyphs()` still runs after the warm-up passes and reports
 `GLYPH PLACEHOLDERS FILLED: 0 across 17 fonts`, proving every glyph entry came from the real
 atlas pages rather than the AWT placeholder.
+
+### 4.8 Round-2 selftest coverage
+
+`selfTest(rendererType, gl, poseType, customTexType)` runs after the menu capture into a cleared
+framebuffer and drives each path the mod-menu root never reaches, then reads pixels back:
+
+| Path | Exercise | Result |
+|---|---|---|
+| `bridge$submitGraph$v1_21_6` | 9 values, 120x120, colour `0xFF00E000` | 107 non-background px in the graph region (`GRAPH_CALLS=1`) |
+| `bridge$drawItem$1_20_0` / `bridge$drawItemSharp$v1_21_6` / `bridge$drawItemDecorations$1_20_0` | item-stack proxy with `bridge$getStackSize()=16` at (200,40) and (220,40) | 552 px in the item region, stack count drawn |
+| `bridge$setTooltipForNextFrame$1_21_6` + `bridge$renderDeferredElements$1_21_6` | two-line tooltip at (300,60), then deferred flush | 3,200 px; `tips=1 deferred=1`; queue cleared |
+| `bridge$submitPictureInPicture$v1_21_6` | 120x70 frame at (40,200) with a no-op consumer | 8,400 px; `pip=1` |
+| `bridge$uploadBgra` (full) | 32x32 red BGRA at (0,0), stride 128 | `bgraPx=0xFFFF0000` at (202,202) |
+| `bridge$uploadBgra` (partial, skip/stride) | 16x16 green block from a 24x24 source at (4,4), target (8,8), `skipPixels=4`, `skipRows=4`, `strideBytes=96` | `partialPx=0xFF00FF00` at (216,216); `BGRA_UPLOADS=2` |
+| Pose Z rotation | `push; translate; mulPose(Quaternionf rotationZ 90); fill; pop` | yellow/green pixel checks pass |
+| Pose X rotation | `push; translate; rotateDegrees(60,0,0); fill; pop` | `xrot=PASS` |
+| Pose Y rotation | `push; translate; rotateDegrees(0,90,0); tp(10,0)` | maps to (100,50): X collapses into depth, `yrot=PASS` |
+| Quaternion about an arbitrary axis | `push; translate; mulPose(rotationAxis(90, 1,1,0)); tp(10,0); pop` | maps to (105,55) as Rodrigues predicts, `qaxis=PASS` |
+| Push/pop restore + depth | `push; translate(0,0,7); tp3 z; pop; tp(0,0)` | depth 7 inside, identity restored after pop, `pop=PASS` |
+
+Full line: `SELFTEST CHECKS bgra=PASS quat=PASS xrot=PASS zrot=PASS yrot=PASS qaxis=PASS pop=PASS`.
+The pose stack now carries a full 4x4 matrix; `bridge$mulPose(Quaternionf)` converts via
+`x,y,z,w` getters (the spike compile classpath has no JOML), and Euler rotations multiply X, then
+Y, then Z.
 
 ---
 
@@ -251,9 +296,11 @@ File: `java/ojbs-helper/src/ojbs/ingame/Boot.java` (Java 8, no new classes, neve
    reflective `screen.init()` call after display then lays out the root at 492x303.
 
 Build check: `Boot.java` compiled standalone with
-`javac --release 8` -> `Boot.class` and `Boot$ByteLoader.class` major 52. Full helper build
-was blocked at the verification step by another worker mid-edit in `OjbsScreen.java` /
-`OjbsHelper.java` (25 unrelated missing-symbol errors); retried below in section 8.
+`javac --release 8` -> `Boot.class` and `Boot$ByteLoader.class` major 52. Round 2 re-ran the full
+helper build when the tree was clean:
+`powershell -ExecutionPolicy Bypass -File java\ojbs-helper\build.ps1` ->
+`OK: 6 class file(s), all major 52 (Java 8)`, refreshing
+`java/ojbs-helper/out/ojbs/ingame/Boot.class` and `Boot$ByteLoader.class`.
 
 ---
 
@@ -261,14 +308,58 @@ was blocked at the verification step by another worker mid-edit in `OjbsScreen.j
 
 | Gap | Detail |
 |---|---|
-| Mod-list rows empty in the spike | `rdlpmogbrpgzma.jlxxjdghzgfjgz()` reads `rcbefujmxdxvps.rinmafwnklutqs(ymcojylhbgyccw.class)`; `AutoManagerMap` returns `null` for that class, so `lkfexglygxcaks` stays empty. Real game populates this manager from Lunar's config/profile data. Not a bridge bug. |
+| Mod-list rows empty in the spike | `rdlpmogbrpgzma.jlxxjdghzgfjgz()` reads `rcbefujmxdxvps.rinmafwnklutqs(ymcojylhbgyccw.class)`; the manager cannot be constructed offscreen. Full chain in 6.1. |
 | Other manager-driven pages | Settings/waypoints/staff pages and profile buttons read stubbed managers (language strings loaded from `lang/lunar/en_US`, so labels render, but values differ from a real session). |
-| `bridge$submitGraph` | Implemented as a simple line graph only; not exercised by the mod-menu root (`graph=0`). |
-| Untested renderer methods | `bridge$drawItem*`, `bridge$setTooltipForNextFrame*`, `bridge$renderDeferredElements`, `bridge$submitEntity`, `bridge$submitPictureInPicture`, `bridge$blitGuiSprite` remain default no-ops; the root menu does not call them in this pass. |
-| Pose coverage | 2D affine subset (translate/scale/Z-rotate) only; ignores Z (depth layering), `bridge$mulPose(Quaternionf)`, `bridge$setPose`, `bridge$copy`, `bridge$last`. Sufficient for the menu root pass. |
-| `bridge$uploadBgra` / `bridge$upload` partial uploads | Implemented against the corrected signatures but the menu path goes through `uploadDecoded`; not exercised with partial-rect data. |
+| `bridge$submitEntity` / `bridge$blitGuiSprite` | Still default no-ops; not exercised because they need a live entity render dispatcher / GUI sprite atlas. `submitGraph`, items, tooltips, deferred and PIP are now covered (4.8). |
+| Pose `bridge$setPose` / `bridge$copy` / `bridge$last` | Not modelled beyond returning the proxy; the menu path uses only push/pop/translate/scale/rotate/mulPose. |
 | AWT fallback text (`drawText`) | Still renders via a Java2D texture when the platform calls `bridge$drawString*`; real text goes through the dynamic glyph path, so `text=0` in this pass. |
-| Full helper build | Blocked transiently by another worker's mid-edit in `OjbsScreen.java`/`OjbsHelper.java`; re-run `java\ojbs-helper\build.ps1` when the tree is clean. |
+
+### 6.1 Mod-list investigation (`ymcojylhbgyccw`, exact chain)
+
+The mod list is `rdlpmogbrpgzma.jlxxjdghzgfjgz()`, which does
+`rcbefujmxdxvps.rinmafwnklutqs(ymcojylhbgyccw.class)` and iterates the manager. The manager is a
+`rlgophwzdyzdhy<wlqmpowqqreyyo>` (abstract feature manager) whose constructor walks a service
+registry and instantiates every feature:
+
+1. `ymcojylhbgyccw.<init>` -> `lswegndsayogmp.<init>` ->
+   `rlgophwzdyzdhy.jfrmjhzmxeoqhc()` -> `ymcojylhbgyccw.suvijuiyuaaqsp()`.
+2. `suvijuiyuaaqsp()` loads `puvcbrhkvfoofp` providers through `tarlorrxqmglui.mzwmagbwhuqkgv`
+   (`ServiceLoader`; 14 providers listed in
+   `META-INF/services/com.moonsworth.lunar.client.szqtukmelnhzeu.puvcbrhkvfoofp` inside
+   `lunar.jar`), then calls `Supplier.get()` on every registered feature and puts the result in
+   the manager map. One feature throwing aborts the whole manager.
+
+Each successive NPE, and what it needed:
+
+| # | Frame | Missing platform data | Spike status |
+|---|---|---|---|
+| 1 | `rryjgwqvmdohei.pabvwscpgdvnli` | `fahpcbegjwhcpj.lymfpobcqipuaz().bridge$getGameSettings().bridge$getKeyBindings()` returns `oocxjjxnmtmxjq[]`, the stub returned `null` | fixed: generic stubs return an empty array for array return types |
+| 2 | `bcnoqehvchornh.fmgllcmwopggbe` | `inbrlcbzrsvdpb` version constants, assigned by `fwhuthfvcmyekr(Path)` from `versions.conf` (in `genesis-0.1.0-SNAPSHOT-all.jar`) | fixed: spike calls `fwhuthfvcmyekr(null)`; `get("1.8.9")` -> `v1_8` |
+| 3 | `xkmnnyvdvwrhmi$mdsjqpgrogemlf.tauekziczfvwer` | `fahpcbegjwhcpj.getMinecraftVersion()` -> `hgdaycbdwtbxyh.getMinecraftVersion()`, which the handle proxy answered with `null` | fixed: handle proxy returns `v1_8` |
+| 4 | `iwrbcyvtomgnlw.updateNametagPrefixLang` | `Ref.client()` (the `nmdiuynbtceezw` client singleton); a direct seed throws `IllegalStateException: Lunar is already initialized` | the singleton already exists by then; failure moved on |
+| 5 | `iwrbcyvtomgnlw.vqkpcoubljpkwp` | `Ref.mc().bridge$getResourceManager().bridge$getResource(lunar:hypixel/bedwars_levels_format.json).bridge$getInputStream()`; the stub resource returned a null stream | fixed: resource repo now serves `assets/<domain>/<path>` from the classpath (the file exists in `lunar.jar`) |
+| 6 | `uaebbnzervpafu.efippddtwleopz.<clinit>` | `fahpcbegjwhcpj.jzipldmpaublsk()` (item-model registry `mmczsclmtrdnig`) was null | partially fixed: `fgeufvqlrkgznt` seeded with a stub instance |
+| 7 | `qintxgtpbzfawc.<clinit>` -> `bdnjzuktxfgonu.lskpdigquwhran.<init>` | `this.fudpmmmolmyzjk` null, then `bridge$setItemDamage(int)` on it: an item stack that should come from the item registry | **still blocked** |
+
+The final blocker is item data, not config: the seeded `mmczsclmtrdnig` has empty maps (its
+fields are defaulted), so every item lookup returns `Optional.empty()` and the feature gets a
+null stack. Real entries are built from the running 1.8.9 `Item.itemRegistry` / model data.
+
+Other features in the same pass touch `Ref.mc()`, `Ref.client()`, keybind objects from the live
+`GameSettings`, and other game singletons during their constructors - a failure surface that
+moves one class deeper with each seed.
+
+**Where the mod data actually comes from.** The checked-out Lunar install has the config:
+`~/.lunarclient/settings/game/Default/mods.json` (8,825 bytes),
+`~/.lunarclient/settings/game/features.json`, and per-mod files under `mods/`. But the manager
+applies those through `rlgophwzdyzdhy.load()/init()` **after** construction; the constructor
+itself never reads them. They cannot satisfy any of rows 1-7.
+
+**Conclusion:** the mod-list rows cannot be seeded from the checked-out Lunar config classes.
+They need the in-game runtime (client singleton, item registry, keybind array, resource manager,
+version registry), or a far larger platform fake than the render bridge. Bypassing it by
+Unsafe-allocating the manager and hand-filling its feature map would fabricate rows rather than
+seed real data, so it was not done.
 
 ---
 
