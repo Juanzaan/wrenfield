@@ -337,8 +337,8 @@ public final class OjbsHelper {
         // Lunar parity elements (research/82 matrix rows with no path before this pass).
         // Indices 34..65; each one is bounded and fail-soft like the rest of the table.
         "bossbar", "action-bar", "titles", "crosshair", "item-physics", "team-view",
-        "weather-changer", "combo", "fov", "inventory-mod", "tab-list", "nametag",
-        "tooltip-preview", "pvp-info", "stopwatch", "markers", "locator-bar", "minimap",
+        "weather-changer", "combo", "fov", "inventory-mod", "tab", "nametag",
+        "tooltip", "pvp-info", "stopwatch", "markers", "locator-bar", "minimap",
         "waila", "knockback-ground-graph", "knockback-jump-timing", "cosmetics-debug-waila",
         "hypixel-bedwars", "skyblock", "totem-animation", "sticky-notes", "hotbar-customizer",
         "inventory-hud", "potion-timers", "arrow-counter", "chat", "scoreboard-compact"
@@ -606,7 +606,6 @@ public final class OjbsHelper {
 
     private static final int HUD_KB_SAMPLES = 64;
     private static final float[] hudKbSpeed = new float[HUD_KB_SAMPLES];
-    private static final long[] hudKbTime = new long[HUD_KB_SAMPLES];
     private static int hudKbHead;
     private static int hudKbCount;
     private static long hudKbLastMillis;
@@ -617,13 +616,11 @@ public final class OjbsHelper {
     private static int hudCombo;
     private static int hudComboBest;
     private static long hudComboLastMillis;
-    private static int hudComboHits;
 
     private static long hudTotemUntilMillis;
     private static long hudTotemStartMillis;
     private static int hudTotemLastCount = -1;
     private static float hudTotemLastHealth = -1.0f;
-    private static int hudTotemPops;
     private static final boolean[] hudPotionActive = new boolean[HUD_POTION_IDS];
 
     private static long hudStopwatchStartMillis;
@@ -639,9 +636,6 @@ public final class OjbsHelper {
     private static java.lang.reflect.Field hudTitleField;
     private static java.lang.reflect.Field hudSubtitleField;
     private static java.lang.reflect.Field hudTitleTimeField;
-    private static java.lang.reflect.Field hudTitleFadeInField;
-    private static java.lang.reflect.Field hudTitleStayField;
-    private static java.lang.reflect.Field hudTitleFadeOutField;
     private static java.lang.reflect.Field hudTitleColorField;
     private static java.lang.reflect.Field hudSubtitleColorField;
     private static java.lang.reflect.Field hudBossField;
@@ -663,7 +657,6 @@ public final class OjbsHelper {
     private static int hudTabRows;
 
     private static final int HUD_POTION_TIMER_MAX = 12;
-    private static final String[] hudPotionTimerNames = new String[HUD_POTION_TIMER_MAX];
     private static final int[] hudPotionTimerIds = new int[HUD_POTION_TIMER_MAX];
     private static final int[] hudPotionTimerLeft = new int[HUD_POTION_TIMER_MAX];
     private static final int[] hudPotionTimerTop = new int[HUD_POTION_TIMER_MAX];
@@ -888,6 +881,7 @@ public final class OjbsHelper {
         hudElementBackground[61] = false; // inventory HUD draws slot boxes
         hudElementBackground[65] = false; // compact scoreboard draws its own panel
         hudElementShadow[34] = false;
+        hudElementShadow[65] = false; // Lunar scoreboard text has no shadow
         // Vanilla merge: elements dodge vanilla footprints by default, chat excluded so
         // transient messages never move the HUD. Every switch is overridable through the
         // setHudElementMergeMode / setVanillaHudElementEnabled API.
@@ -4684,6 +4678,9 @@ public final class OjbsHelper {
                     ave mc = ave.A();
                     hash = hash * 31 + (mc == null || mc.h == null ? 0 : (int) mc.h.y);
                 }
+                if (getBeamCount() + getBorderCount() > 0) {
+                    hash = hash * 31 + frameCount;
+                }
                 break;
             case 53: // knockback graph samples
                 hash = hash * 31 + hudKbCount;
@@ -4723,19 +4720,25 @@ public final class OjbsHelper {
         zx[] main = player.bi.a;
         if (main != null) {
             for (int i = 0; i < main.length && i < 36; i++) {
-                zx stack = main[i];
-                hash = hash * 31 + (stack == null ? 0 : stack.c * 31 + stack.b);
+                hash = hash * 31 + hudStackHash(main[i]);
             }
         }
         zx[] armor = player.bi.b;
         if (armor != null) {
             for (int i = 0; i < armor.length && i < 4; i++) {
-                zx stack = armor[i];
-                hash = hash * 31 + (stack == null ? 0 : stack.c * 31 + stack.b);
+                hash = hash * 31 + hudStackHash(armor[i]);
             }
         }
         hash = hash * 31 + player.bi.c;
+        hash = hash * 31 + hudStackHash(player.bA());
         return hash;
+    }
+
+    private static int hudStackHash(zx stack) {
+        if (stack == null || stack.b() == null) {
+            return 0;
+        }
+        return System.identityHashCode(stack.b()) * 31 + stack.c * 17 + stack.b;
     }
 
     private static int hudArmorCount(bew player) {
@@ -5130,9 +5133,6 @@ public final class OjbsHelper {
         hudTitleField = hudPrivateField(avo.class, "x");
         hudSubtitleField = hudPrivateField(avo.class, "y");
         hudTitleTimeField = hudPrivateField(avo.class, "w");
-        hudTitleFadeInField = hudPrivateField(avo.class, "z");
-        hudTitleStayField = hudPrivateField(avo.class, "A");
-        hudTitleFadeOutField = hudPrivateField(avo.class, "B");
         hudTitleColorField = hudPrivateField(avo.class, "C");
         hudSubtitleColorField = hudPrivateField(avo.class, "D");
         hudBossField = hudPrivateField(awm.class, "i");
@@ -5160,7 +5160,7 @@ public final class OjbsHelper {
             return null;
         }
         String value = ((String) text).trim();
-        return value.isEmpty() ? null : hudShort(value);
+        return value.isEmpty() ? null : truncate(value, 64);
     }
 
     private static void hudTitleLines() {
@@ -5234,7 +5234,7 @@ public final class OjbsHelper {
                     if (name != null) {
                         String text = name.c();
                         if (text != null && !text.trim().isEmpty()) {
-                            return hudShort(text.trim());
+                            return truncate(text.trim(), 64);
                         }
                     }
                 }
@@ -5287,11 +5287,39 @@ public final class OjbsHelper {
         max = max < 1 ? 1 : (max > 24 ? 24 : max);
         boolean showTeam = hudOptBool(39, OPT_SHOW_TITLE, true);
         int shown = 0;
-        if (mc != null && mc.u() != null) {
+        // Live players first: name, team colour and where they are, which is what
+        // Lunar's TEAM_VIEW is for.
+        if (mc != null && mc.f != null && mc.f.j != null && mc.h != null) {
+            bew self = mc.h;
+            for (int i = 0; i < mc.f.j.size() && shown < max; i++) {
+                wn other = mc.f.j.get(i);
+                if (other == null || other == self) {
+                    continue;
+                }
+                auq team = null;
+                try {
+                    team = other.bO();
+                } catch (Throwable ignored) {
+                }
+                double dx = other.s - self.s;
+                double dy = other.t - self.t;
+                double dz = other.u - self.u;
+                int distance = (int) Math.sqrt(dx * dx + dy * dy + dz * dz);
+                String prefix = team == null ? "" : hudSafe(team.d(other.e_())); // prefix+name+suffix
+                int color = team == null || team.i() == null ? -1 : team.i().f;
+                hudAddLine((showTeam && team != null ? "[" + hudShort(team.b()) + "] " : "")
+                        + prefix + " " + distance + "m", color);
+                shown++;
+            }
+        }
+        if (shown == 0 && mc != null && mc.u() != null) {
             java.util.Collection<bdc> players = mc.u().d();
             if (players != null) {
                 for (bdc info : players) {
-                    if (info == null || shown >= max) {
+                    if (info == null) {
+                        continue;
+                    }
+                    if (shown >= max) {
                         break;
                     }
                     String name = info.f();
@@ -5299,20 +5327,9 @@ public final class OjbsHelper {
                         name = "?";
                     }
                     aul team = info.i();
-                    String prefix = team == null ? "" : hudSafe(team.e());
-                    String suffix = team == null ? "" : hudSafe(team.f());
                     int color = team == null || team.i() == null ? -1 : team.i().f;
-                    hudAddLine((showTeam && team != null ? "[" + hudShort(team.b()) + "] " : "")
-                            + prefix + name + suffix, color);
-                    shown++;
-                }
-            }
-        }
-        if (shown == 0 && mc != null && mc.f != null && mc.f.j != null) {
-            for (int i = 0; i < mc.f.j.size() && shown < max; i++) {
-                wn other = mc.f.j.get(i);
-                if (other != null) {
-                    hudAddLine(hudShort(other.e_()), -1);
+                    hudAddLine((showTeam && team != null
+                            ? "[" + hudShort(team.b()) + "] " : "") + name, color);
                     shown++;
                 }
             }
@@ -5377,6 +5394,9 @@ public final class OjbsHelper {
         hudElementContentWidth = width;
         hudElementContentHeight = hudTabRows * 9
                 + (hudTabHeader != null ? 10 : 0) + (hudTabFooter != null ? 10 : 0);
+        if (hudTabCount == 0 && hudTabHeader == null && hudTabFooter == null) {
+            hudElementVisible = false;
+        }
     }
 
     private static void hudNametagLines() {
@@ -5689,7 +5709,6 @@ public final class OjbsHelper {
             if (name == null || name.isEmpty()) {
                 name = "Effect";
             }
-            hudPotionTimerNames[slot] = name;
             String line = (showName ? name : "")
                     + (showTime ? (showName ? " " : "") + hudDuration(left / 20) : "");
             hudAddLine(line.trim(), hudPotionColor(id));
@@ -5701,6 +5720,7 @@ public final class OjbsHelper {
                 hudPotionMaxTicks[i] = 0;
             }
         }
+        hudElementContentHeight = hudPotionTimerCount * 12;
     }
 
     private static int hudPotionColor(int id) {
@@ -5773,7 +5793,7 @@ public final class OjbsHelper {
                 float fade = 1.0f - age / 10000.0f;
                 fade = fade < 0.15f ? 0.15f : (fade > 1.0f ? 1.0f : fade);
                 int alpha = (int) (fade * 255.0f);
-                hudAddLine(hudShort(text), (alpha << 24) | 0xFFFFFF);
+                hudAddLine(truncate(text, 64), (alpha << 24) | 0xFFFFFF);
                 shown++;
             }
         }
@@ -5802,7 +5822,7 @@ public final class OjbsHelper {
                         if (line == null) {
                             continue;
                         }
-                        hudAddLine(hudShort(line), -1);
+                        hudAddLine(truncate(line, 64), -1);
                         shown++;
                     }
                 }
@@ -5842,7 +5862,11 @@ public final class OjbsHelper {
         } catch (Throwable ignored) {
             hudAddLine("DMG --", -1);
         }
-        hudAddLine("ARM " + hudFixed1(player.bY()), -1);
+        try {
+            hudAddLine("ARM " + hudFixed1(player.bY()), -1);
+        } catch (Throwable ignored) {
+            hudAddLine("ARM --", -1);
+        }
     }
 
     private static String hudStopwatchText() {
@@ -5881,8 +5905,9 @@ public final class OjbsHelper {
             hudRoundedOutline(x, y + 12.0f, 182.0f, 5.0f, 1.0f, 1.0f, 0x9F000000);
         }
         if (renderText) {
-            int textW = hudWidth(fr, name);
-            hudDrawText(fr, name, x + 91.0f - textW / 2.0f, y, -1, true, false, 40,
+            String shown = fitText(fr, name, 182);
+            int textW = hudWidth(fr, shown);
+            hudDrawText(fr, shown, x + 91.0f - textW / 2.0f, y, -1, true, false, 40,
                     HUD_CHROMA_WAVE, 182, 18);
         }
     }
@@ -6022,9 +6047,8 @@ public final class OjbsHelper {
     }
 
     private static void hudDrawTabList(avn fr, float x, float y, int w, int h) {
-        if (hudElementBackground[44]) {
-            hudRoundedRect(x, y, w, h, 0.0f, 0x80000000);
-        }
+        // Lunar's tab background default: 0x80000000.
+        hudRoundedRect(x, y, w, h, 0.0f, hudOptColor(44, OPT_COLOR, 0x80000000));
         float cy = y;
         if (hudTabHeader != null) {
             int width = hudWidth(fr, hudTabHeader);
@@ -6043,7 +6067,7 @@ public final class OjbsHelper {
             float py = cy + row * 9.0f;
             hudDrawText(fr, hudTabNames[index], px, py, hudTabColors[index],
                     hudElementShadow[44], false, 40, HUD_CHROMA_WAVE, w, h);
-            String ping = hudTabPings[index] + "ms";
+            String ping = hudTabPings[index] < 0 ? "--ms" : hudTabPings[index] + "ms";
             int pingW = hudWidth(fr, ping);
             hudDrawText(fr, ping, x + (column + 1) * hudTabColW - pingW - 2.0f, py,
                     hudPingColor(hudTabPings[index]), hudElementShadow[44], false, 40,
@@ -6103,6 +6127,7 @@ public final class OjbsHelper {
         } finally {
             hudItemEnd();
         }
+        hudFlushSolid();
     }
 
     private static void hudDrawLocatorBar(avn fr, ave mc, float x, float y, int w, int h) {
@@ -6287,10 +6312,10 @@ public final class OjbsHelper {
         int hurt = player == null ? 0 : player.aD;
         hurt = hurt < 0 ? 0 : (hurt > 10 ? 10 : hurt);
         int ticks = 10 - hurt;
-        hudRoundedRect(x, y + 8.0f, w, 3.0f, 1.0f, 0x60000000);
-        hudRoundedRect(x + w * 0.2f, y + 8.0f, w * 0.2f, 3.0f, 1.0f, 0x8000FF00);
+        hudRoundedRect(x, y + 10.0f, w, 3.0f, 1.0f, 0x60000000);
+        hudRoundedRect(x + w * 0.2f, y + 10.0f, w * 0.2f, 3.0f, 1.0f, 0x8000FF00);
         if (hurt > 0) {
-            hudRoundedRect(x + w * ticks / 10.0f - 1.0f, y + 6.0f, 2.0f, 7.0f, 0.0f,
+            hudRoundedRect(x + w * ticks / 10.0f - 1.0f, y + 8.0f, 2.0f, 6.0f, 0.0f,
                     0xFFFFD24A);
         }
         hudDrawText(fr, hurt > 0 ? "KB " + ticks + "t" : "KB --", x, y, -1, true, false, 40,
@@ -6364,13 +6389,19 @@ public final class OjbsHelper {
                         // One bad stack hides its icon.
                     }
                 }
-                if (keyLabels) {
-                    hudDrawText(fr, Integer.toString(slot + 1), sx + 1.0f, y + 11.0f,
-                            0xFFFFFFFF, true, false, 40, HUD_CHROMA_WAVE, 18, 18);
-                }
             }
         } finally {
             hudItemEnd();
+        }
+        if (!keyLabels) {
+            hudFlushSolid();
+        }
+        if (keyLabels) {
+            // After the item pass: hudDrawText leaves GL_TEXTURE_2D disabled.
+            for (int slot = 0; slot < 9; slot++) {
+                hudDrawText(fr, Integer.toString(slot + 1), x + slot * 20.0f + 1.0f, y + 11.0f,
+                        0xFFFFFFFF, true, false, 40, HUD_CHROMA_WAVE, 18, 18);
+            }
         }
     }
 
@@ -6405,6 +6436,7 @@ public final class OjbsHelper {
         } finally {
             hudItemEnd();
         }
+        hudFlushSolid();
     }
 
     private static void hudInventorySlot(avn fr, bjh renderer, zx stack, float x, float y) {
@@ -6450,12 +6482,12 @@ public final class OjbsHelper {
                     hudElementBorderColor[65]);
         }
         String title = hudScoreboardTitle;
-        float rowY = y + 2.0f;
+        float rowY = y + 1.0f;
         if (title != null && !title.isEmpty()) {
             int titleW = hudWidth(fr, title);
             hudDrawText(fr, title, x + w / 2.0f - titleW / 2.0f, rowY, -1,
                     hudElementShadow[65], false, 40, HUD_CHROMA_WAVE, w, h);
-            rowY += 10.0f;
+            rowY += 9.0f;
         }
         for (int i = 0; i < rows; i++) {
             String name = hudScoreboardNames[i];
@@ -6519,6 +6551,9 @@ public final class OjbsHelper {
 
     /** Samples horizontal knockback speed while the player is hurt, into a bounded ring. */
     private static void hudUpdateKnockback(ave mc, long now) {
+        if (!hudElementEnabled[53] && !hudElementEnabled[54]) {
+            return;
+        }
         bew player = mc == null ? null : mc.h;
         if (player == null || player.aD <= 0) {
             return;
@@ -6530,7 +6565,6 @@ public final class OjbsHelper {
         float speed = (float) Math.sqrt(player.v * player.v + player.x * player.x);
         int slot = hudKbHead % HUD_KB_SAMPLES;
         hudKbSpeed[slot] = speed;
-        hudKbTime[slot] = now;
         hudKbHead++;
         if (hudKbCount < HUD_KB_SAMPLES) {
             hudKbCount++;
@@ -6539,6 +6573,11 @@ public final class OjbsHelper {
 
     /** Detects a totem pop by the inventory count dropping while the player is hurt. */
     private static void hudUpdateTotem(ave mc, long now) {
+        if (!hudElementEnabled[58]) {
+            // Fresh snapshot when re-enabled: no phantom pop from a stale count.
+            hudTotemLastCount = -1;
+            return;
+        }
         bew player = mc == null ? null : mc.h;
         if (player == null || player.bi == null) {
             hudTotemLastCount = -1;
@@ -6552,9 +6591,6 @@ public final class OjbsHelper {
                 && (player.aD > 0 || revived)) {
             hudTotemStartMillis = now;
             hudTotemUntilMillis = now + 1000L;
-            if (hudTotemPops < 999) {
-                hudTotemPops++;
-            }
         }
         hudTotemLastCount = count;
         hudTotemLastHealth = health;
@@ -7547,7 +7583,6 @@ public final class OjbsHelper {
             hudCombo = 1;
         }
         hudComboLastMillis = now;
-        hudComboHits++;
         if (hudCombo > hudComboBest) {
             hudComboBest = hudCombo;
         }
