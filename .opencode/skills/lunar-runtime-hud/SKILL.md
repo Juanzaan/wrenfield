@@ -1,0 +1,131 @@
+---
+name: lunar-runtime-hud
+description: Run Lunar Client's real HUD classes inside our 1.8.9 client on Java 17 - Boot.lunarHudFrame, the parent-delegating loader, the bridge event/context/mouse, overlay ortho, the -Dojbs.lunarHud toggle and the failure-counter fallback. Use when wiring, debugging or verifying the real Lunar HUD path, or deciding what still needs a live Java 17 run.
+---
+
+# Lunar runtime HUD (real Lunar HUD in-game)
+
+Our HUD is a port; Lunar's is the reference. `research/116` proved Lunar's own HUD
+element render path runs offscreen through the menu bridge (`research/96`), and
+`docs/HUD-1TO1-PLAN.md` makes running the real HUD Phase 1. `Boot.lunarHudFrame` is
+the in-game integration: Lunar's element objects are built over the live platform
+and Lunar's own registry handler draws them after our 2D HUD pass.
+
+Code: `java/ojbs-helper/src/ojbs/ingame/Boot.java`, section
+`// ---- Lunar HUD (research/116)` (the `LUNAR_HUD_*` constants, `lunarHudFrame`,
+`initLunarHud`, `buildLunarHudEvent`, `lunarGuiSize`, `lunarHudPushGuiOrtho`,
+`lunarKeystrokesGuard`). Built by `java\ojbs-helper\build.ps1`
+(`javac --release 8`, every class asserted major 52).
+
+## Enable and toggle
+
+- `-Dojbs.lunarHud=on|off` wins (`on`/`true`/`1`/`yes`, `off`/`false`/`0`/`no`).
+- Otherwise it is on only when Java is 17+ **and** Lunar jars are on `java.class.path`
+  (`lunar.jar`, `lunar-lang.jar`, `genesis-*`, `common-*`, `legacy-*`,
+  `lunar-platform-mappings-*`). The default 1.8.9 lane is Java 8, so there it is off.
+- Pass it through the launcher: `--jvm-arg -Dojbs.lunarHud=off`. The off reason is
+  logged once: `[ojbs-helper] Lunar HUD off (ojbs.lunarHud=..., java=...)`.
+- `tools\live-test.ps1` has no extra-JVM-arg parameter today; use a manual launch (or
+  `-DryRun` to read the resolved command) when the toggle matters.
+
+## Loader
+
+`lunarLoader()` returns `new URLClassLoader(lunarJarUrls(), Boot.class.getClassLoader())`.
+It is **parent-first**: the game's own loader already holds Lunar's classes, so the
+URLs are only a second source for the same names. Never put Lunar classes on the
+helper's `Boot$ByteLoader` child loader - vanilla/Lunar classes cannot see it.
+
+## Per-frame sequence
+
+`Boot.onFrame` runs `OjbsHelper.onFrame`, `lunarInputTick`, `logMenuState`, then
+`lunarHudFrame(minecraft)`. Each frame `lunarHudFrame` skips if:
+
+- a screen is open (`currentScreenField` non-null) - the vanilla GUI pass owns it;
+- F1 hide-GUI is set (`Minecraft.t` -> `GameSettings.aA`);
+- the world is not loaded (`bridge$getWorld` on the MC bridge returns null);
+- a previous init failed and the failure counter reached 3.
+
+Then it gets the GUI-space size, builds the event, pushes the overlay ortho, invokes
+Lunar's handler, pops the ortho, resets the failure counter and runs the keystrokes
+guard.
+
+## The event objects
+
+| Piece | How Boot builds it |
+|---|---|
+| handler | `fffhzjqphggrtu.kgbmejgwxxfzyq(Object)` - invoked directly, not through the event bus, so a throwing element reaches the failure counter; it is the same handler the bus dispatches to |
+| event | `getssrglmerver(poviz, ctx, mouse)` - constructor found by parameter compatibility |
+| poviz | `povizmdrmipxwd.vyttibbnekrmnq(float partialTick)` when present, else the legacy `mmsgztdcwgslzo(float)` constructor |
+| ctx | `ozjbauwgdiyvzb(live jaulzgjknckmal renderer)` when the renderer resolves, else `xtdubqtyfagkfe(poviz)` |
+| mouse | `hwlvbzukbwyzzc$jwrfjzbrxnwvrj(double, double)` in GUI units: `x = Mouse.getX()*w/displayW`, `y = h - Mouse.getY()*h/displayH - 1` |
+| partial tick | `bridge$getGamePartialTick()`, else `bridge$getTimer().bridge$partialTick()`, else 0 |
+
+The live renderer is resolved from the platform handle
+(`fahpcbegjwhcpj.dcimwkxwvahmke()`), trying `awdmkmviinpjpl`, `qhscbplsfphnft`, then any
+no-arg accessor whose return type is the renderer interface.
+
+GUI size comes from Lunar's scaled resolution
+(`dvrqlycmoiurbq.jilskpldzgnnuu()` -> `qpasbndpcabich.dnilcivniimlsq()` /
+`akiorblhdyrcty()`), else `display / guiScale`, else display size.
+
+## Overlay GL state
+
+`lunarHudPushGuiOrtho` reproduces Minecraft's overlay ortho (`bfk.j()`):
+`glOrtho(0, w, h, 0, 1000, 3000)`, modelview translated `-2000` on Z, depth/lighting/
+alpha-test/cull/scissor disabled, blend `SRC_ALPHA, ONE_MINUS_SRC_ALPHA`, colour white.
+`lunarHudPopGuiOrtho` restores both matrices and the blend state. Lunar elements
+expect that space; drawing them into a raw framebuffer ortho is the `research/115`
+P0 scale bug in another form.
+
+## Failure counter and fallback
+
+`MAX_LUNAR_HUD_FAILURES = 3`. Every throwable increments the counter; a successful
+frame resets it to 0. The first failure logs
+`[ojbs-helper] Boot lunar HUD failed, falling back to the ojbs HUD after 3 errors: ...`;
+at 3 it logs `[ojbs-helper] Lunar HUD disabled after 3 consecutive failures; the ojbs HUD stays`
+and stops trying for the session. `initLunarHud` is retried on later frames until then,
+because the platform may not be ready on the first one. Never remove the counter: a
+per-release class rename must degrade to our HUD, not crash the frame.
+
+## Keystrokes guard (`research/116` ladder #6)
+
+The KEYSTROKES element's width/height come from its key-renderer manager and editor
+bounds. Boot resolves the mod from Lunar's registry
+(`rcbefujmxdxvps.rinmafwnklutqs(ymcojylhbgyccw.class)`, `getId() == "KEYSTROKES"`,
+iteration capped at 5,000), the element via `eabkrsiqksurjn(vcpaphjctnfutn.lkslfrrzcsmmci)`,
+and the manager field `ptohyquxmhrttz`. If width/height are non-positive it retries
+the manager `init()` (max 3 attempts), then forces `tpbylmlnywwnpg(54, 72)`
+(18x3, 18x4) only when the manager still has no keys.
+
+## Java 8 safety
+
+Everything is reflective and uses no Java 9+ API: the file compiles with
+`javac --release 8` and the helper still loads on the Java 8 game lane where Lunar's
+jars are absent. `Class.forName` failures are caught; a missing Lunar class means
+"feature off", never a `NoClassDefFoundError` at Boot load. Keep it that way - do not
+import a Lunar or Java 17 type into the source.
+
+## What still needs a live Java 17 run
+
+Read `research/116` §7-8 and `research/115` first. Unverified in-game:
+
+- which platform accessor is actually the live 2D renderer (the source comment marks
+  it `[INFERRED]`);
+- whether the `ozjbauwgdiyvzb(renderer)` context works or the legacy
+  `xtdubqtyfagkfe(poviz)` path is the one taken;
+- whether Lunar's handler draws at the right scale/anchor and the pixels match Lunar
+  (the reason for this whole path);
+- whether the keystrokes manager initialises from the loaded `mods.json`;
+- whether the per-release class names match the running Lunar build (they are from
+  the installed 2.23.41 read).
+
+A run is proof only when the log shows `[ojbs-helper] Lunar HUD ready (renderer=true)`
+with no `Lunar HUD disabled` line and the capture shows Lunar's panels.
+
+## Rules
+
+- Do not reimplement element bodies. This path exists to use Lunar's.
+- Every name lives in one `LUNAR_HUD_*` constant block; a rename is one edit.
+- Never throw into the game frame; catch `Throwable`, count, fall back.
+- The offscreen harness (`HudPixels`, `research/116`) is a research tool, never shipped.
+- Cite `research/96` for the bridge services and `research/116` for the HUD path.

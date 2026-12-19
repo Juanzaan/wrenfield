@@ -57,8 +57,31 @@ it reads `this` and the arguments through JNI local-variable access.
 | `ave.s()V` | tick |
 | `ave.h()V` | frame (HUD/menu/helper) |
 | `biu.a(Lpk;DDDFFZ)Z` | per-entity render dispatcher |
+| `ek.a(Lio/netty/channel/ChannelHandlerContext;Lff;)V` | inbound whole packet, armed only by `replay=` |
 
 Breakpoints are keyed by `jmethodID`; arming is idempotent and logged once.
+
+### Network breakpoint rules (`research/118`)
+
+- `bcy` inbound handlers run on the **Netty event-loop thread**, before
+  `PacketThreadUtil` (`fh.a`) hands the packet to the game thread and throws
+  `ThreadQuickExitException`. At a breakpoint head, read packet fields and copy
+  bytes only - never touch `Minecraft`, `World`, entities, screens or the player.
+  Enqueue with `Minecraft.addScheduledTask` if you need game-thread state.
+- Game-owned `ByteBuf`/`PacketBuffer` (`gg.b`, `im.b`) are not yours: copy with
+  `getByte`/`getBytes` (non-consuming), never `read*`, never retain/release/store.
+- `ff.b(em)` serializes the body into a **fresh** scratch `PacketBuffer` per
+  callback; the buffer is not thread-safe.
+- Never throw from a breakpoint callback - it kills the Netty thread and the
+  connection.
+- Injecting a packet by calling the method you are hooked on re-enters the hook.
+  Guard by channel/flag (the REGISTER/Apollo path does), not by "am I inside".
+- Singleplayer runs client and integrated server in one JVM with two
+  `NetworkManager`s (`ek`); a breakpoint on `ek.a(ctx, ff)` fires for both. Filter
+  by direction (`fg.a`/`fg.b`), `ek.c` state or `Channel.remoteAddress()`.
+- Caps at the boundary: outer frame 2,097,151 bytes, decompressed frame
+  2,097,152, `S3F` payload 1,048,576, `C17` payload 32,767, one replay record
+  2 MiB (`replay_recording::MAX_RECORD_BYTES`).
 
 ## Transforms (`ClassFileLoadHook`)
 

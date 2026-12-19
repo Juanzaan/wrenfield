@@ -89,9 +89,10 @@ Bedwars practice; "UHC" is a game, an overlay and a tier mode. Do not invent a m
 mode that only has a mapping category. Internal names have up to four spellings
 (`research/104`): lang id, Apollo module id, class/package, game-data key.
 
-## Hypixel API (`research/113`)
+## Hypixel API and data layer (`research/113`)
 
-Base `https://api.hypixel.net`. Keys go in the `API-Key` header (legacy `?key=` still works).
+Base `https://api.hypixel.net` (`HYPIXEL_API_BASE_URL`). Keys go in the `API-Key` header
+(legacy `?key=` still works); the env var is `HYPIXEL_API_KEY` (`API_KEY_ENV`).
 Default limit 300 requests / 5 minutes; read `RateLimit-Remaining` / `RateLimit-Reset`,
 cache per UUID, stop at 0. Never ship a key in a public mod; keyless resource endpoints exist
 (`/v2/resources/games`, `/resources/skyblock/items`, ...). SkyBlock inventory payloads are
@@ -99,6 +100,18 @@ cache per UUID, stop at 0. Never ship a key in a public mod; keyless resource en
 `{i:[{id, Count, tag:{display, ExtraAttributes, ...}}]}`. GameType ids map to database names
 (`58 BEDWARS` -> `Bedwars`, `63 SKYBLOCK` -> `SkyBlock`); stats live under
 `player.stats.<DatabaseName>`.
+
+The Rust side is `crates/ojbs-core/src/hypixel.rs`: the HTTP surface is bounded
+(`MAX_RESPONSE_BYTES` 8 MiB), `RateLimit::from_headers` + `Backoff` handle the 429 shape,
+and `MockHttpTransport` (push a response or error, then inspect `requests()` /
+`request_count()`) keeps tests off the network. Lunar's bundled Hypixel datasets are
+parsed and capped: `autocomplete.json`, `bedwars_levels_format.json`,
+`quickplay.json` and `skyblock/**` through `HypixelData::load_from` - 16 MiB input,
+512 quickplay games, 512 SkyBlock entries at 64 KiB each and depth 16, 256 prestiges,
+256 autocomplete values at depth 8. SkyBlock weight maths: `senither_skill_weight`,
+`senither_slayer_weight`, `catacombs_weight`, `dungeon_class_weight`, combined by
+`senither_weight(...)` with overflow past `max_level` (exponent 0.968). The NBT reader
+caps depth 16, 512 entries, 32 KiB strings and 65,536 tags.
 
 Local Lunar data to cross-check against:
 `%USERPROFILE%\.lunarclient\offline\multiver\{hypixel,waypoint-patterns.json,user-message-patterns.json,teamview.json}`

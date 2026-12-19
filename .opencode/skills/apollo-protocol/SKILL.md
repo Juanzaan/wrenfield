@@ -60,9 +60,36 @@ dropped just because it has no typed view.
    - field 2 `LunarClientVersion { git_branch = 1; git_commit = 2; semver = 3; }`
    - field 4 `EmbeddedCheckoutSupport` varint, omitted when `0` (UNSPECIFIED)
 
+Lunar's own flow (`research/118` §5.3-5.5, from prior Lunar jar reads in `research/37`):
+
+- Lunar sends no `REGISTER` of its own until the server sends one. On a server
+  `REGISTER` it replies with the intersection of its desired channels
+  (`lunar:apollo`, `apollo:json`) and the server's list, adding `lunarclient:pm`
+  only when the server listed it (or the client's legacy channel name if listed).
+  A server that advertises nothing gets no reply.
+- The inbound Apollo channel selects the outbound format for the session: a
+  message arriving on `apollo:json` makes the client answer in JSON (sticky flag),
+  otherwise `lunar:apollo` binary `Any`.
+- The handshake is gated once per join generation (`PlayerHandshakeMessage` only
+  after the server named one of the Apollo/legacy channels, never twice in one
+  join).
+- Our `MC|Brand` path sends a fixed 39-byte `REGISTER` list instead of waiting for
+  the server; `research/37` recommends making it server-list-driven like Lunar's.
+  The server-`REGISTER` reply path already intersects.
+
 The mock's `handshake.json` scenario asserts the full flow:
 `expect_client_register` -> `expect_reply REGISTER` -> `player handshakes=1` -> first push
 over the intersection.
+
+### 1.8.9 plugin-message limits (`research/118`)
+
+- `S3F` clientbound = id `0x3F` (63), payload cap **1,048,576** bytes.
+- `C17` serverbound = id `0x17` (23), payload cap **32,767** bytes.
+- Channel name is read with a **20-character** cap; a channel string write allows
+  32,767 bytes.
+- An Apollo `Any` we send must fit `C17` (32,767) in vanilla 1.8.9; inbound `S3F`
+  allows 1 MiB, which is what `MAX_MESSAGE_BYTES` matches.
+- Vanilla 1.8.9 has no `REGISTER` handler at all - the client sends it.
 
 Mock login details (`crates/ojbs-proto/src/mock.rs`): offline mode accepts any valid encryption
 response; `--online` performs the real 1.8.9 handshake - server RSA test keypair, AES/CFB8
@@ -81,7 +108,7 @@ configured threshold, default 256; negative keeps the packet and disables compre
 | `crates/ojbs-core/src/apollo/fixture_tests.rs` | official `research/apollo/fixtures.json` fixtures + round trips + malformed input |
 | `crates/ojbs-agent/src/apollo_client.rs` | REGISTER, `PlayerHandshakeMessage`, `apollo:json` decoder, channel caps |
 | `crates/ojbs-agent/src/apollo_modules.rs` | bounded module state, expiry deadlines, caps, JSON snapshot, render push |
-| `crates/ojbs-apollo-mock/` | mock server (`src/`), `fixtures/<family>/*.bin|*.json`, `scenarios/*.json` |
+| `crates/ojbs-apollo-mock/` | mock server (`src/`), `fixtures/<family>/*.bin|*.json` + `fixtures/cases.json` (input) and `fixtures/index.json` (generated manifest), `scenarios/*.json` (see `apollo-fixtures`) |
 | `research/data/lunar-protocol-protos/` | 180 harvested `.proto` files + `SOURCE.txt` |
 | `research/apollo/protos/`, `research/apollo/fixtures.json` | vendored BSR schemas and official fixtures |
 | `research/93-lunar-protocol-proto-inventory.md` | parsed proto inventory and delta vs our codecs |
@@ -106,10 +133,10 @@ configured threshold, default 256; negative keeps the packet and disables compre
    expiry deadline where the proto carries a duration; add its `MAX_*` cap; mirror any
    `OjbsWorld`/`OjbsHelper` cap in the Java helper. Every family still lands in
    `last_events`.
-5. **Fixtures.** Put `crates/ojbs-apollo-mock/fixtures/<family>/<case>.bin` plus a
-   `<case>.json` description next to it; register it in `fixtures/index.json` /
-   `fixtures/cases.json`. Encode from the proto, not from your decoder, so the fixture is
-   independent evidence.
+5. **Fixtures.** Add the case to `crates/ojbs-apollo-mock/fixtures/cases.json` and
+   regenerate (`cargo run -p ojbs-apollo-mock --example gen_fixtures`); `index.json`
+   is generated, never edited. Encode from the proto catalog, not from your decoder,
+   so the fixture is independent evidence. See `apollo-fixtures`.
 6. **Tests.** `fixture_tests.rs` round trip (`decode -> encode -> exact bytes`), malformed
    and truncated inputs, cap behaviour. Add a scenario step in
    `crates/ojbs-apollo-mock/scenarios/` when the flow is stateful.

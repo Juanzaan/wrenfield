@@ -70,7 +70,12 @@ first source's failure mode:
   (`%TEMP%\lunar-re`) for a name - and when they disagree, the installed jar wins;
 - our hand-written table vs. the machine-readable JSON twin (`research/117` vs.
   `research/data/lunar-hud-defaults.json`) - a table generated from one source and
-  checked by a staleness test beats two hand-copied tables.
+  checked by a staleness test beats two hand-copied tables;
+- two independent derivations of a count: `crates/ojbs-proto`'s registry test vs the
+  `el$2` javap registration order (both gave 74 clientbound / 26 serverbound play
+  packets, `research/118`);
+- a fixture manifest (`sha256` in `fixtures/index.json`) plus a decode/encode test vs.
+  the prose claim that a codec handles a message (`apollo-fixtures`).
 
 If the two disagree, ship neither value; record the disagreement and the
 measurement that would resolve it.
@@ -145,6 +150,10 @@ fact matters, write:
 - a reproducible command that regenerates the fixture.
 
 Prose descriptions of "how it works" are allowed only after the test exists.
+
+A fixture generated through the codec under test is not independent evidence by
+itself: pair it with the catalog/schema encoding and the manifest hash
+(`apollo-fixtures`), or with a second decoder.
 
 ## 9. Using this skill with the others
 

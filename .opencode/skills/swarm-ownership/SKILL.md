@@ -13,7 +13,9 @@ and may read the whole repo but touches nothing else.
 ## The rules
 
 1. **Stay in your file set.** Reading is free; writing is not. Never "fix" a file outside your
-   set - name the issue in your report instead.
+   set - name the issue in your report instead. A file set can be a glob
+   (`crates/ojbs-agent/**`, `.opencode/skills/**`), and ownership of a directory means every
+   file under it.
 2. **One owner per file.** If two tickets need the same file, the parent serialises them.
 3. **Re-read before you edit.** Shared files change under you. `research/115` records line
    numbers drifting in `OjbsHelper.java` while another worker edited it.
@@ -34,6 +36,9 @@ and may read the whole repo but touches nothing else.
    bounded. If it persists, report it - don't kill the other process or delete `target/`.
 10. **Build only what you own while iterating:** `cargo build -p <crate> --offline`, not
     `--workspace`; run the full suite before a commit when it is cheap.
+11. **Ground yourself at the start of a pass:** `git status --short` and
+    `git log --oneline -30`. Other agents land commits while you work; re-read a file right
+    before editing it rather than trusting the copy you read ten minutes ago.
 
 ## Reporting
 

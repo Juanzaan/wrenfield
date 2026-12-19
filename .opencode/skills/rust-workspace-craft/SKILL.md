@@ -27,6 +27,9 @@ dependency; match the existing style.
 cargo build -p ojbs-agent --offline
 cargo test  -p ojbs-core  --offline
 cargo test  -p ojbs-core  --offline serverdata::      # filter by test path
+cargo test  -p ojbs-launch --offline game_ipc         # one module of a big crate
+cargo test  -p ojbs-replay --offline                  # replay containers + CLI
+cargo test  -p ojbs-apollo-mock --offline             # fixtures, scenarios, fuzz
 cargo test  -p ojbs-agent --offline dryrun:: -- --nocapture
 cargo test  --workspace  --offline                    # before a commit, if cheap
 cargo build --workspace --release --offline           # what package-release.ps1 runs
@@ -37,6 +40,7 @@ The Java helper is not cargo:
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File java\ojbs-helper\build.ps1
 # javac --release 8, then asserts every out/*.class is major 52
+# 6 classes: OjbsHelper, OjbsScreen, OjbsWorld, ojbs.Hooks, ojbs.ingame.Boot, Boot$ByteLoader
 ```
 
 `java/ojbs-helper/out/*.class` is tracked build output embedded by the agent. If you edit

@@ -95,7 +95,8 @@ The numbered run `research/46` onward is the Lunar RE corpus. Read first: `60` (
 `106` (bytecode tooling), `104` (internal-name glossary). `46` is the gap register; `49` verifies it.
 Recent per-surface reads: `95-98` (chat geometry, menu render bridge, menu input, fix list),
 `102` (staff ranks/badges), `108` (option widgets), `114` (cosmetic render categories),
-`115-117` (HUD visual diff, real-HUD spike, HUD defaults table).
+`115-117` (HUD visual diff, real-HUD spike, HUD defaults table), `118` (1.8.9 networking
+internals, including Lunar's REGISTER/Apollo flow).
 
 ## 1. Extract
 
@@ -119,7 +120,7 @@ Needle table:
 |---|---|
 | Cosmetics render | `cosmetics/models`, `.gek.json`, `.geo.json`, `.anim.json`, `attached_bone`, `SHOULDER`, `lunar-jit`, `bridge$biped` |
 | Cloak/wings | `Cloak`, `cloak`, `Wings`, `wings`, `cloth`, `anchor_y` |
-| HUD/mods | `panelIndex`, `mods.json`, `profile_manager`, `hudOptions`, `ModuleOption`, `bottomCenter` |
+| HUD/mods | `panelIndex`, `mods.json`, `profile_manager`, `hudOptions`, `ModuleOption`, `bottomCenter`, `getssrglmerver`, `fffhzjqphggrtu`, `kgbmejgwxxfzyq`, `ozjbauwgdiyvzb`, `povizmdrmipxwd`, `jaulzgjknckmal` |
 | Emotes/sprays | `emotes/`, `models/actions`, `bobj`, `props.bobj`, `spray`, `badge`, `arm_bone` |
 | Apollo | `lunar:apollo`, `apollo:json`, `lunarclient:pm` |
 | Texture loading | `webp`, `imageio`, `textures/assets`, `lunar-jit` |

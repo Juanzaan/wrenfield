@@ -63,16 +63,49 @@ cargo run -p ojbs-replay -- from-capture <capture> <out.rewind|out.mcpr> [--serv
    `ojbs-replay play --dry-run` walks the timeline with no game.
 5. **Hand it to a human:** `from-capture` to `.mcpr` and open it in ReplayMod.
 
-## 1.8.9 wire facts
+## 1.8.9 wire facts (`research/118`)
 
-- Frame = varint length prefix, then (with compression) uncompressed length (0 = uncompressed)
-  and a deflated payload. VarInt is at most 5 bytes; reject overlong input.
-- State machine: handshake -> status or login -> play.
+- Client pipeline, head -> tail: `timeout -> decrypt -> splitter -> decompress ->
+  decoder -> encrypt -> prepender -> compress -> encoder -> packet_handler`.
+  Encryption sits outside compression and framing; you cannot parse lengths from a
+  raw dump of an encrypted session without the shared secret.
+- Frame = varint length prefix, then (with compression) the uncompressed length
+  (0 = plain) and a deflated payload. VarInt is at most 5 bytes; reject overlong input.
+  The outer length is a 3-byte varint at most (2,097,151); the decompressed frame is
+  capped at 2,097,152.
+- Compression threshold is negotiated at runtime (login `S03`, play `S46`) - never
+  assume 256. Vanilla's decoder rejects a *declared* length below the threshold, but
+  accepts a plain body above it; our `FrameCodec` is stricter and rejects both, so a
+  capture from a lenient implementation may fail ours.
+- State machine: handshake -> status or login -> play. Play has 74 clientbound and
+  26 serverbound packet ids in 1.8.9, matching `crates/ojbs-proto`.
 - Plugin channels: `REGISTER` (NUL-separated channel names, no trailing NUL), `MC|Brand`,
-  `lunar:apollo`, `apollo:json`, `lunarclient:pm`. Vanilla 1.8.9 has no REGISTER path of its
-  own - a client that needs one must send `C17PacketCustomPayload("REGISTER", ...)` itself.
+  `lunar:apollo`, `apollo:json`, `lunarclient:pm`. Plugin ids are `S3F 0x3F` inbound and
+  `C17 0x17` outbound; payload caps are 1,048,576 and 32,767 bytes, channel read cap 20
+  chars. Vanilla 1.8.9 has no REGISTER path of its own - a client that needs one must
+  send `C17PacketCustomPayload("REGISTER", ...)` itself.
 - Login success UUID: online from the session server, offline from the MD5 of
   `OfflinePlayer:<name>` (version 3 UUID). 1.8.9 expects the dashed lowercase form.
+
+## Where to hook
+
+| Point | What you see | Use for |
+|---|---|---|
+| `en#decode(ctx, ByteBuf, List)` head | exact inbound frame: varint id at `readerIndex`, body to `writerIndex`, state from `ek.c` | raw/forensic capture |
+| `eo#a(ctx, ff, ByteBuf)` head/return | exact outbound bytes pre-compression | raw outbound capture |
+| `bcy#a(Lgg;)V` head | typed inbound `S3FPacketCustomPayload` | Apollo/plugin work |
+| `bcy#a(Lff;)V` head | every outbound packet (filter runtime class `im`) | REGISTER/Apollo injection |
+| `ek#a(ctx, ff)` head | deserialized whole packet | agent `replay=` recording |
+| `ek#a(I)V` | compression threshold changes | diagnostics |
+
+Avoid `splitter`/`prepender`: no packet id, and they run before/after compression.
+At `en.decode` use `getByte`/`getBytes`, never `read*` - the decoder still needs the frame.
+
+## Capture caps
+
+`OJBSPCAP` (`crates/ojbs-proto/src/capture.rs`): 64 MiB file, 1,048,576 records, one
+packet at 2 MiB. Check a length against the cap before allocating. For converting a
+capture into a replay, see `replay-craft`.
 
 ## Rules
 

@@ -86,6 +86,20 @@ Known real failure (not a rig bug): on 2026-12-19 `hud palette pixels` failed wi
 Lunar's size and with the wrong palette coverage. Read `research/115-hud-visual-diff.md`
 before "fixing" the threshold; never weaken the assertion.
 
+## Lunar's real HUD in the same frame
+
+Since the in-game Lunar HUD landed (`lunar-runtime-hud`, `research/116`), the helper
+also draws Lunar's own HUD elements after our 2D pass when Java is 17+ and the Lunar
+jars are on the classpath. The palette and menu assertions cannot tell our HUD from
+Lunar's, so read the log lines before scoring a HUD failure:
+
+- `[ojbs-helper] Lunar HUD ready (renderer=...)` - the real HUD path initialised.
+- `[ojbs-helper] Lunar HUD off (...)` - toggle off, Java 8, or no Lunar jars.
+- `[ojbs-helper] Lunar HUD disabled after N consecutive failures` - it fell back to ours.
+
+`-Dojbs.lunarHud=off` forces our HUD. The rig exposes no extra-JVM-arg parameter
+today; pass it with `--jvm-arg` in a manual `ojbs-launch` run.
+
 ## Input and capture details
 
 - **Scan-code key injection.** `PressKey(vk, holdMs)` calls `keybd_event` with the scan

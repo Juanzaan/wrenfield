@@ -11,8 +11,14 @@ distillation with evidence tags is `research/112-lunar-design-language.md`; this
 the working rule set. Load 112 for the measured details, never re-derive them.
 
 Backing dossiers: `research/112` (primary), plus `13`, `52`, `56`, `65`, `78`, `87`, `90`,
-`95`, `97`, `108`, `115`, `117`. HUD numeric defaults live in `research/117` and
+`95`, `97`, `108`, `115`, `116`, `117`. HUD numeric defaults live in `research/117` and
 `research/data/lunar-hud-defaults.json` - load them, never re-derive them by eye.
+
+The real Lunar HUD can now render in-game on Java 17 (`lunar-runtime-hud`,
+`research/116`, `Boot.lunarHudFrame`). It is the reference: when judging HUD pixels,
+compare against it or against a Lunar screenshot, never against our own port. Our
+Java/Rust HUD is the fallback until that path is verified live. `docs/HUD-1TO1-PLAN.md`
+is the acceptance plan.
 
 Reference assets (read-only, private use - never redistribute):
 `crates/ojbs-launch/assets/lunar-ui/**` (launcher) and
@@ -241,6 +247,13 @@ text cells ~4 raw px vs Lunar's ~8. Do not copy our divisor into new code; see
 | Chroma | off by default; speed 40 (1..100); types `wave`, `shift` |
 | Background adds | 8 px to width **and** height |
 | Row pitch | font height + 1 |
+
+Lunar text formats (`en_US.json`): FPS `$0 FPS` / reverse `FPS: $0`; memory `Mem: $0`;
+day counter `$0 Day` / `$0 Days`; keystrokes labels `LMB`, `RMB`, `Forward`, `Left`,
+`Back`, `Right`, `Jump`. Fixed element boxes: FPS/CPS 56x18, ping 56 wide x
+10/18/28 high by row count, reach 65x18, day counter 46x18, potion counter 56x18 - text
+is centred in the box, not left-aligned in a ragged chip. `brackets` defaults true; our
+port implements it only for ping today.
 
 Most HUDs sit at `0,0`; only BOSSBAR (0,1), POTION_COUNTER (0,62), ACTION_BAR (0,-61) and the
 knockback graphs have non-zero defaults. FPS, CPS, MEMORY, CLOCK, KEYSTROKES and most SkyBlock

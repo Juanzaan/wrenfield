@@ -73,6 +73,28 @@ Select-String -Path research\mcp\mcp_stable-22-1.8.9\fields.csv -Pattern '^field
 | Player UUID | `pk.aq` (protected), fallback `pk.aK()`; profile `wn.bH`/`wn.cd()` |
 | World players | `adm.f` (`List<pk>`), read via `toArray()` and cap the copy |
 
+## Networking (`research/118`)
+
+Obf map: `ek` NetworkManager, `el` EnumConnectionState, `fg` EnumPacketDirection
+(`a` SERVERBOUND, `b` CLIENTBOUND), `ff` Packet, `em` PacketBuffer, `gg` S3F custom
+payload (inbound), `im` C17 custom payload (outbound), `en` decoder, `eo` encoder,
+`eq` splitter, `er` prepender, `ei`/`ej` compression decoder/encoder, `eg`/`eh`
+encryption decoder/encoder, `fh` PacketThreadUtil.
+
+Pipeline, head -> tail:
+`timeout -> decrypt -> splitter -> decompress -> decoder -> encrypt -> prepender -> compress -> encoder -> packet_handler`.
+
+- Play state: 74 clientbound + 26 serverbound packets; matches `crates/ojbs-proto`'s
+  registry test exactly.
+- Plugin ids: `S3F` `0x3F` (63) inbound, `C17` `0x17` (23) outbound. Vanilla 1.8.9 has
+  no `REGISTER` handler - the client sends `C17("REGISTER", ...)` itself.
+- Caps: `S3F` payload 1,048,576; `C17` 32,767; channel read 20 chars; decompressed
+  frame 2,097,152; outer frame max a 3-byte varint (2,097,151).
+- Compression threshold is runtime state (`S03` login, `S46` play), never a constant.
+- Inbound `bcy` handlers begin on the Netty thread; `fh.a` schedules the game thread
+  and throws `ThreadQuickExitException` to unwind Netty. A breakpoint at handler head
+  is on the Netty thread.
+
 ## Hooks and render order
 
 Read `research/25-render-pipeline-bible.md` before choosing a hook. Short version:

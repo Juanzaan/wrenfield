@@ -54,7 +54,13 @@ for it - run `cargo test -p ojbs-agent --offline dryrun` or add a test that call
    reproduce input bytes for every untouched class. A corpus of all 323 target classes beats
    one sample.
 4. **Runtime** - load in the exact JVM (Java 8 `jre-legacy` for the game, Zulu 17 for the
-   Lunar menu path) and watch `latest.log` for `VerifyError`/error 62.
+   Lunar menu/HUD path) and watch `latest.log` for `VerifyError`/error 62.
+
+`java\ojbs-helper\build.ps1` compiles the helper with `javac --release 8` and asserts every
+`out/*.class` is major 52 (6 classes: `OjbsHelper`, `OjbsScreen`, `OjbsWorld`,
+`ojbs.Hooks`, `ojbs.ingame.Boot`, `Boot$ByteLoader`). A helper class that also loads on
+Java 17 in the Lunar menu/HUD path is still major 52 and may not use Java 9+ API - the
+version is the contract, not the runtime it happens to run on.
 
 ## Frame rules that bite
 
@@ -84,6 +90,7 @@ hides exactly the detail an edit needs.
 
 - Original jar kept; class count in/out equal.
 - One rule changed one thing; every other class byte-identical.
+- Helper sources changed -> `java\ojbs-helper\build.ps1` run, all 6 classes major 52.
 - `javap -v -p` on the patched class shows the expected frame at each branch target.
 - All dry-run statuses are `OK` for the target jar.
 - `verify` ledger passes; caps unchanged.
