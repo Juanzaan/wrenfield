@@ -21,6 +21,7 @@ pub mod graph_cli;
 pub mod jardiff;
 pub mod mappings;
 pub mod remap;
+pub mod search;
 pub mod vineflower;
 pub mod zip;
 

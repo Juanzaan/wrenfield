@@ -15,6 +15,9 @@
 //! ojbs-decomp export <jar> [--entry NAME] [--format tsrg|tiny|srg] [--out FILE]
 //! ojbs-decomp diff   <a.jar|dir> <b.jar|dir> [--json] [--only added|removed|changed]
 //!                                              [--filter S] [--methods]
+//! ojbs-decomp search <jar|dir> [--string S]... [--class REGEX] [--member NAME]
+//!                                              [--descriptor SUBSTR] [--method-body REGEX]
+//!                                              [--limit N] [--json]
 //! ojbs-decomp decompile <class|jar|dir> --out DIR [--vineflower JAR] [--java PATH]
 //!                                              [--keep-names] [--no-comments] [--max-classes N]
 //! ```
@@ -97,6 +100,7 @@ fn run(raw: Vec<String>) -> Result<(), String> {
         Some("mappings") => return mappings_command(&raw[1..]),
         Some("export") => return export_command(&raw[1..]),
         Some("decompile") => return ojbs_decomp::vineflower::run_cli(&raw[1..]),
+        Some("search") => return ojbs_decomp::search::run_cli(&raw[1..]),
         _ => {}
     }
     let args = Args::parse(raw)?;
@@ -145,6 +149,8 @@ fn usage() -> String {
   ojbs-decomp remap  <input.jar|dir> <mappings.kin> --out <path> [--format tsrg|tiny|srg]
   ojbs-decomp export <jar> [--entry NAME] [--format tsrg|tiny|srg] [--out FILE]
   ojbs-decomp diff   <a.jar|dir> <b.jar|dir> [--json] [--only added|removed|changed] [--filter S] [--methods]
+  ojbs-decomp search <jar|dir> [--string S]... [--class REGEX] [--member NAME] [--descriptor SUBSTR]
+                              [--method-body REGEX] [--limit N] [--json]
   ojbs-decomp decompile <class|jar|dir> --out DIR [--vineflower JAR] [--java PATH]
                         [--keep-names] [--no-comments] [--max-classes N]"
         .to_string()
