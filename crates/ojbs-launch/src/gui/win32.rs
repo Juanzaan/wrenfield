@@ -18,10 +18,12 @@ use windows::Win32::Foundation::{
 };
 use windows::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE,
+    DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DWM_WINDOW_CORNER_PREFERENCE,
 };
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, CreateBitmap, DeleteObject, EndPaint, InvalidateRect, UpdateWindow, HGDIOBJ,
-    PAINTSTRUCT,
+    BeginPaint, CreateBitmap, DeleteObject, EndPaint, GetMonitorInfoW, InvalidateRect,
+    MonitorFromWindow, ScreenToClient, UpdateWindow, HGDIOBJ, MONITORINFO,
+    MONITOR_DEFAULTTONEAREST, PAINTSTRUCT,
 };
 use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
@@ -46,21 +48,25 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetSystemMetrics, IsIconic, IsWindowVisible, IsZoomed, KillTimer, LoadCursorW, LoadIconW,
     MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SetCursor,
     SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, TrackPopupMenu, TranslateMessage,
-    CS_HREDRAW, CS_VREDRAW, HICON, HTCLIENT, HWND_TOP, ICONINFO, IDC_ARROW, IDC_HAND, IDC_IBEAM,
-    IDI_APPLICATION, IDYES, MB_ICONERROR, MB_ICONWARNING, MB_OK, MB_YESNO, MF_SEPARATOR, MF_STRING,
-    MINMAXINFO, MSG, SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE, SW_MINIMIZE,
-    SW_RESTORE, SW_SHOW, SW_SHOWNORMAL, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP,
-    WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_ENDSESSION, WM_ERASEBKGND, WM_GETMINMAXINFO,
-    WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-    WM_NULL, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_SIZE, WM_TIMER, WNDCLASSW,
-    WS_OVERLAPPEDWINDOW,
+    CS_HREDRAW, CS_VREDRAW, HICON, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTCLIENT,
+    HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HWND_TOP, ICONINFO, IDC_ARROW, IDC_HAND,
+    IDC_IBEAM, IDI_APPLICATION, IDYES, MB_ICONERROR, MB_ICONWARNING, MB_OK, MB_YESNO, MF_SEPARATOR,
+    MF_STRING, MINMAXINFO, MSG, NCCALCSIZE_PARAMS, SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE,
+    SWP_NOZORDER, SW_HIDE, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOW, SW_SHOWNORMAL,
+    TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP, WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DPICHANGED,
+    WM_ENDSESSION, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCALCSIZE, WM_NCHITTEST, WM_NULL, WM_PAINT,
+    WM_RBUTTONUP, WM_SETCURSOR, WM_SIZE, WM_TIMER, WNDCLASSW, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
+    WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
 };
 
 /// `WM_MOUSELEAVE` (not exposed by `windows 0.58`'s WindowsAndMessaging constants).
 const WM_MOUSELEAVE: u32 = 0x02A3;
+/// `WM_NCMOUSEMOVE`: the cursor is over the caption/resize area, so a client hover is stale.
+const WM_NCMOUSEMOVE: u32 = 0x00A0;
 
 use super::accounts;
-use super::app::{Action, AfterLaunchCommand, App, CursorStyle, External};
+use super::app::{Action, AfterLaunchCommand, App, CursorStyle, External, WindowControl};
 use super::config::{ConfigPaths, GuiConfig, WINDOW_MAX_H, WINDOW_MAX_W, WINDOW_MIN_H, WINDOW_MIN_W};
 use super::integration;
 use super::lunar_assets;
@@ -211,6 +217,94 @@ fn mouse_xy(lparam: LPARAM) -> (i32, i32) {
 
 fn dpi_scale(value: i32, dpi: u32) -> i32 {
     ((value as f32 * dpi.max(96) as f32) / 96.0).round() as i32
+}
+
+// ---------------------------------------------------------------------------
+// Frameless hit testing
+// ---------------------------------------------------------------------------
+
+/// Non-client zone for one client-space point.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NcZone {
+    Client,
+    Caption,
+    Left,
+    Right,
+    Top,
+    Bottom,
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+/// Pure hit-test math for the frameless window.
+///
+/// Resize borders win over everything (corners over edges); inside the border
+/// the top `caption_h` band is the drag region unless the point is over an
+/// interactive topbar control (`caption_blocked`). A maximized window has no
+/// resize border, but the caption band still drags.
+pub fn hit_test_zone(
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    border: i32,
+    caption_h: i32,
+    caption_blocked: bool,
+    maximized: bool,
+) -> NcZone {
+    if w <= 0 || h <= 0 || x < 0 || y < 0 || x >= w || y >= h {
+        return NcZone::Client;
+    }
+    if !maximized && border > 0 {
+        let left = x < border;
+        let right = x >= w - border;
+        let top = y < border;
+        let bottom = y >= h - border;
+        match (left, right, top, bottom) {
+            (true, _, true, _) => return NcZone::TopLeft,
+            (_, true, true, _) => return NcZone::TopRight,
+            (true, _, _, true) => return NcZone::BottomLeft,
+            (_, true, _, true) => return NcZone::BottomRight,
+            (_, _, true, _) => return NcZone::Top,
+            (_, _, _, true) => return NcZone::Bottom,
+            (true, _, _, _) => return NcZone::Left,
+            (_, true, _, _) => return NcZone::Right,
+            _ => {}
+        }
+    }
+    if y < caption_h && !caption_blocked {
+        NcZone::Caption
+    } else {
+        NcZone::Client
+    }
+}
+
+/// `HT*` code the window procedure returns for a zone.
+fn ht_code(zone: NcZone) -> u32 {
+    match zone {
+        NcZone::Client => HTCLIENT,
+        NcZone::Caption => HTCAPTION,
+        NcZone::Left => HTLEFT,
+        NcZone::Right => HTRIGHT,
+        NcZone::Top => HTTOP,
+        NcZone::Bottom => HTBOTTOM,
+        NcZone::TopLeft => HTTOPLEFT,
+        NcZone::TopRight => HTTOPRIGHT,
+        NcZone::BottomLeft => HTBOTTOMLEFT,
+        NcZone::BottomRight => HTBOTTOMRIGHT,
+    }
+}
+
+/// Work area of the monitor a window is on (maximize target, NCCALCSIZE pin).
+unsafe fn monitor_info(hwnd: HWND) -> Option<MONITORINFO> {
+    let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    GetMonitorInfoW(monitor, &mut info).as_bool().then_some(info)
 }
 
 /// Show a modal error box; used by the bin when startup fails before a window exists.
@@ -364,6 +458,22 @@ fn drain_external(hwnd: HWND, st: &mut GuiState) -> bool {
                 let result = integration::register_url_protocol(&exe);
                 st.app.note_registration(result);
             }
+            External::Window(command) => match command {
+                WindowControl::Minimize => {
+                    let _ = unsafe { ShowWindow(hwnd, SW_MINIMIZE) };
+                }
+                WindowControl::Maximize => {
+                    if unsafe { IsZoomed(hwnd) }.as_bool() {
+                        let _ = unsafe { ShowWindow(hwnd, SW_RESTORE) };
+                    } else {
+                        let _ = unsafe { ShowWindow(hwnd, SW_MAXIMIZE) };
+                    }
+                }
+                WindowControl::Close => {
+                    // Same path as the native close button: hide-to-tray still applies.
+                    let _ = unsafe { PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0)) };
+                }
+            },
         }
     }
     true
@@ -638,9 +748,19 @@ unsafe fn apply_dark_title_bar(hwnd: HWND) {
         &border as *const COLORREF as *const c_void,
         size_of::<COLORREF>() as u32,
     );
+    // Win11 rounds frameless windows only when asked; the attribute is ignored on Win10.
+    let corner = DWMWCP_ROUND;
+    let _ = DwmSetWindowAttribute(
+        hwnd,
+        DWMWA_WINDOW_CORNER_PREFERENCE,
+        &corner as *const DWM_WINDOW_CORNER_PREFERENCE as *const c_void,
+        size_of::<DWM_WINDOW_CORNER_PREFERENCE>() as u32,
+    );
 }
 
 /// Outer window rect for a client of `client_w` x `client_h` pixels at `dpi`.
+/// The shell is a frameless `WS_POPUP`, so the window rect is the client rect;
+/// `WM_NCCALCSIZE` claims the whole window for the client.
 unsafe fn outer_rect(client_w: i32, client_h: i32, dpi: u32) -> RECT {
     let mut rc = RECT {
         left: 0,
@@ -650,7 +770,7 @@ unsafe fn outer_rect(client_w: i32, client_h: i32, dpi: u32) -> RECT {
     };
     let _ = AdjustWindowRectExForDpi(
         &mut rc,
-        WS_OVERLAPPEDWINDOW,
+        WS_POPUP,
         false,
         windows::Win32::UI::WindowsAndMessaging::WINDOW_EX_STYLE(0),
         dpi,
@@ -730,6 +850,53 @@ const ERROR_CLASS_ALREADY_EXISTS: u32 = 1410;
 
 unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match msg {
+        WM_NCCALCSIZE => {
+            if wparam.0 == 0 {
+                return DefWindowProcW(hwnd, msg, wparam, lparam);
+            }
+            // Frameless: the whole window is client area. A maximized window is
+            // pinned to the monitor work area so it never covers the taskbar.
+            if IsZoomed(hwnd).as_bool() {
+                if let Some(mi) = monitor_info(hwnd) {
+                    let params = &mut *(lparam.0 as *mut NCCALCSIZE_PARAMS);
+                    params.rgrc[0] = mi.rcWork;
+                }
+            }
+            LRESULT(0)
+        }
+        WM_NCHITTEST => {
+            let mut pt = POINT {
+                x: (lparam.0 & 0xFFFF) as u16 as i16 as i32,
+                y: ((lparam.0 >> 16) & 0xFFFF) as u16 as i16 as i32,
+            };
+            let _ = ScreenToClient(hwnd, &mut pt);
+            let mut rc = RECT::default();
+            let _ = GetClientRect(hwnd, &mut rc);
+            let dpi = GetDpiForWindow(hwnd).max(96);
+            // Topbar buttons are client area; the rest of the bar drags the window.
+            let blocked = state().map_or(false, |st| st.app.has_action_at(pt.x, pt.y));
+            let zone = hit_test_zone(
+                pt.x,
+                pt.y,
+                rc.right,
+                rc.bottom,
+                dpi_scale(theme::RESIZE_BORDER, dpi),
+                dpi_scale(theme::TOPBAR_H, dpi),
+                blocked,
+                IsZoomed(hwnd).as_bool(),
+            );
+            LRESULT(ht_code(zone) as isize)
+        }
+        WM_NCMOUSEMOVE => {
+            // Moving into the caption leaves a hovered chip behind (no WM_MOUSEMOVE
+            // arrives there); clear it so tooltips do not stick.
+            if let Some(st) = state() {
+                if st.app.on_mouse_leave() {
+                    let _ = InvalidateRect(hwnd, None, false);
+                }
+            }
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
         WM_SIZE => {
             if let Some(st) = state() {
                 let w = (lparam.0 & 0xFFFF) as i32;
@@ -737,6 +904,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                 st.width = w.max(0);
                 st.height = h.max(0);
                 st.zoomed = IsZoomed(hwnd).as_bool();
+                st.app.maximized = st.zoomed;
                 st.renderer = None;
                 let _ = InvalidateRect(hwnd, None, false);
             }
@@ -753,6 +921,13 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             let rc = outer_rect(dpi_scale(theme::MIN_W, dpi), dpi_scale(theme::MIN_H, dpi), dpi);
             info.ptMinTrackSize.x = rc.right - rc.left;
             info.ptMinTrackSize.y = rc.bottom - rc.top;
+            if let Some(mi) = monitor_info(hwnd) {
+                // Maximize to the work area (taskbar stays visible).
+                info.ptMaxPosition.x = (mi.rcWork.left - mi.rcMonitor.left).abs();
+                info.ptMaxPosition.y = (mi.rcWork.top - mi.rcMonitor.top).abs();
+                info.ptMaxSize.x = mi.rcWork.right - mi.rcWork.left;
+                info.ptMaxSize.y = mi.rcWork.bottom - mi.rcWork.top;
+            }
             LRESULT(0)
         }
         WM_DPICHANGED => {
@@ -1057,7 +1232,10 @@ pub fn run() -> Result<(), String> {
             Default::default(),
             class_name,
             PCWSTR(title.as_ptr()),
-            WS_OVERLAPPEDWINDOW,
+            // Frameless shell: no native caption or border is drawn; the
+            // topbar in app.rs paints the chrome. WS_THICKFRAME is kept only
+            // so DefWindowProc runs the resize loop for our HT* hit zones.
+            WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU,
             x,
             y,
             outer_w,
@@ -1228,5 +1406,50 @@ mod tests {
 
         // A zero/negative size clamps instead of panicking on the buffer math.
         assert_eq!(icon_bitmap_bgra(&source, 0).len(), 4);
+    }
+
+    #[test]
+    fn nc_hit_test_math_maps_borders_caption_and_client() {
+        let (w, h, border, caption) = (1000, 700, 6, 40);
+        let zone = |x, y, blocked, maximized| {
+            hit_test_zone(x, y, w, h, border, caption, blocked, maximized)
+        };
+        // Corners win over edges.
+        assert_eq!(zone(0, 0, false, false), NcZone::TopLeft);
+        assert_eq!(zone(w - 1, 0, false, false), NcZone::TopRight);
+        assert_eq!(zone(0, h - 1, false, false), NcZone::BottomLeft);
+        assert_eq!(zone(w - 1, h - 1, false, false), NcZone::BottomRight);
+        // Then edges.
+        assert_eq!(zone(w / 2, 0, false, false), NcZone::Top);
+        assert_eq!(zone(w / 2, h - 1, false, false), NcZone::Bottom);
+        assert_eq!(zone(0, h / 2, false, false), NcZone::Left);
+        assert_eq!(zone(w - 1, h / 2, false, false), NcZone::Right);
+        // Caption band drags; a topbar control blocks it back to client.
+        assert_eq!(zone(w / 2, 20, false, false), NcZone::Caption);
+        assert_eq!(zone(w / 2, 20, true, false), NcZone::Client);
+        assert_eq!(zone(w / 2, caption, false, false), NcZone::Client);
+        assert_eq!(zone(w / 2, 300, false, false), NcZone::Client);
+        // Maximized: no resize border, caption still drags.
+        assert_eq!(zone(0, 0, false, true), NcZone::Caption);
+        assert_eq!(zone(w / 2, h - 1, false, true), NcZone::Client);
+        assert_eq!(zone(w / 2, 20, true, true), NcZone::Client);
+        // Out-of-bounds and degenerate rects fail closed to client.
+        assert_eq!(zone(-1, 10, false, false), NcZone::Client);
+        assert_eq!(zone(w, 10, false, false), NcZone::Client);
+        assert_eq!(hit_test_zone(0, 0, 0, 0, border, caption, false, false), NcZone::Client);
+    }
+
+    #[test]
+    fn nc_zone_codes_match_the_win32_hit_test_constants() {
+        assert_eq!(ht_code(NcZone::Client), HTCLIENT);
+        assert_eq!(ht_code(NcZone::Caption), HTCAPTION);
+        assert_eq!(ht_code(NcZone::Left), HTLEFT);
+        assert_eq!(ht_code(NcZone::Right), HTRIGHT);
+        assert_eq!(ht_code(NcZone::Top), HTTOP);
+        assert_eq!(ht_code(NcZone::Bottom), HTBOTTOM);
+        assert_eq!(ht_code(NcZone::TopLeft), HTTOPLEFT);
+        assert_eq!(ht_code(NcZone::TopRight), HTTOPRIGHT);
+        assert_eq!(ht_code(NcZone::BottomLeft), HTBOTTOMLEFT);
+        assert_eq!(ht_code(NcZone::BottomRight), HTBOTTOMRIGHT);
     }
 }

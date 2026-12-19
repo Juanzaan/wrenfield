@@ -110,6 +110,203 @@ impl Screen {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Lunar shell: icon rail, caption buttons and the 40 px topbar
+// ---------------------------------------------------------------------------
+
+/// One entry of Lunar's launcher icon rail, in Lunar's order (research/124
+/// §3.1), plus the two surfaces this build adds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RailEntry {
+    Launchpad,
+    Versions,
+    Explore,
+    Servers,
+    Satellite,
+    News,
+    Store,
+    Logs,
+    Settings,
+}
+
+impl RailEntry {
+    pub const ALL: [RailEntry; 9] = [
+        RailEntry::Launchpad,
+        RailEntry::Versions,
+        RailEntry::Explore,
+        RailEntry::Servers,
+        RailEntry::Satellite,
+        RailEntry::News,
+        RailEntry::Store,
+        RailEntry::Logs,
+        RailEntry::Settings,
+    ];
+    pub const COUNT: usize = Self::ALL.len();
+
+    pub fn label(self) -> &'static str {
+        match self {
+            RailEntry::Launchpad => "Home",
+            RailEntry::Versions => "Profiles",
+            RailEntry::Explore => "Explore",
+            RailEntry::Servers => "Servers",
+            RailEntry::Satellite => "Friends",
+            RailEntry::News => "News",
+            RailEntry::Store => "Store",
+            RailEntry::Logs => "Logs",
+            RailEntry::Settings => "Settings",
+        }
+    }
+
+    /// The page this entry opens. `None` means Lunar has the surface but this
+    /// build does not: the chip stays visible, dimmed, with a tooltip.
+    pub fn screen(self) -> Option<Screen> {
+        match self {
+            RailEntry::Launchpad => Some(Screen::Home),
+            RailEntry::Versions => Some(Screen::Profiles),
+            RailEntry::Servers => Some(Screen::Servers),
+            RailEntry::Logs => Some(Screen::Logs),
+            RailEntry::Settings => Some(Screen::Settings),
+            RailEntry::Explore | RailEntry::Satellite | RailEntry::News | RailEntry::Store => None,
+        }
+    }
+
+    pub fn available(self) -> bool {
+        self.screen().is_some()
+    }
+
+    /// Dimmed entries explain themselves on hover.
+    pub fn tooltip(self) -> Option<&'static str> {
+        match self {
+            RailEntry::Explore => Some("Explore isn't available in this build"),
+            RailEntry::Satellite => Some("Friends and chat aren't available in this build"),
+            RailEntry::News => Some("News isn't available in this build"),
+            RailEntry::Store => Some("Store isn't available in this build"),
+            _ => None,
+        }
+    }
+}
+
+/// A custom caption button in the topbar (the window is frameless).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowControl {
+    Minimize,
+    Maximize,
+    Close,
+}
+
+impl WindowControl {
+    pub const ALL: [WindowControl; 3] = [
+        WindowControl::Minimize,
+        WindowControl::Maximize,
+        WindowControl::Close,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            WindowControl::Minimize => "Minimize",
+            WindowControl::Maximize => "Maximize",
+            WindowControl::Close => "Close",
+        }
+    }
+}
+
+/// Rail chip size in DIPs (Lunar's 28x28 icon button) and the 4 px gap.
+pub const RAIL_CHIP: i32 = theme::ICON_BTN;
+pub const RAIL_CHIP_GAP: i32 = 4;
+/// Gap between the brand mark and the first rail chip.
+pub const RAIL_BRAND_GAP: i32 = 16;
+
+/// Rect of one rail chip, chip `index`, starting at `origin_x` inside `bar`.
+pub fn rail_chip_rect(bar: Rect, m: Metrics, origin_x: i32, index: usize) -> Rect {
+    let size = m.px(RAIL_CHIP);
+    let step = size + m.px(RAIL_CHIP_GAP);
+    Rect::new(
+        origin_x + step * index as i32,
+        bar.y + (bar.h - size) / 2,
+        size,
+        size,
+    )
+}
+
+/// Rail hit mapping: the entry under a client point, if any.
+pub fn rail_entry_at(x: i32, y: i32, bar: Rect, m: Metrics, origin_x: i32) -> Option<RailEntry> {
+    RailEntry::ALL
+        .iter()
+        .enumerate()
+        .find(|(index, _)| rail_chip_rect(bar, m, origin_x, *index).contains(x, y))
+        .map(|(_, entry)| *entry)
+}
+
+/// Fixed topbar geometry. Text-dependent widths (brand, account label) are
+/// inputs so this stays pure and testable without a DC.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TopbarLayout {
+    pub bar: Rect,
+    pub brand: Rect,
+    pub rail_origin: i32,
+    pub chips: [Rect; RailEntry::COUNT],
+    pub account: Rect,
+    pub inbox: Rect,
+    pub minimize: Rect,
+    pub maximize: Rect,
+    pub close: Rect,
+}
+
+impl TopbarLayout {
+    /// Caption buttons left to right.
+    pub fn controls(&self) -> [(WindowControl, Rect); 3] {
+        [
+            (WindowControl::Minimize, self.minimize),
+            (WindowControl::Maximize, self.maximize),
+            (WindowControl::Close, self.close),
+        ]
+    }
+}
+
+/// Lay the topbar out from the right: caption cells flush to the window edge,
+/// then inbox and the account chip; the rail starts after the brand on the left.
+pub fn topbar_layout(bar: Rect, m: Metrics, brand_right: i32, account_w: i32) -> TopbarLayout {
+    let ctrl_w = m.px(theme::WINDOW_CONTROL_W);
+    let close = Rect::new(bar.right() - ctrl_w, bar.y, ctrl_w, bar.h);
+    let maximize = Rect::new(close.x - ctrl_w, bar.y, ctrl_w, bar.h);
+    let minimize = Rect::new(maximize.x - ctrl_w, bar.y, ctrl_w, bar.h);
+
+    let icon = m.px(theme::ICON_BTN);
+    let inbox = Rect::new(
+        minimize.x - m.px(8) - icon,
+        bar.y + (bar.h - icon) / 2,
+        icon,
+        icon,
+    );
+
+    let chip_h = m.px(32);
+    let account = Rect::new(
+        inbox.x - m.px(10) - account_w,
+        bar.y + (bar.h - chip_h) / 2,
+        account_w,
+        chip_h,
+    );
+
+    let pad_l = m.px(theme::TOPBAR_PAD_L);
+    let brand = Rect::new(bar.x + pad_l, bar.y, (brand_right - bar.x - pad_l).max(0), bar.h);
+    let rail_origin = brand_right + m.px(RAIL_BRAND_GAP);
+    let mut chips = [Rect::default(); RailEntry::COUNT];
+    for (index, chip) in chips.iter_mut().enumerate() {
+        *chip = rail_chip_rect(bar, m, rail_origin, index);
+    }
+    TopbarLayout {
+        bar,
+        brand,
+        rail_origin,
+        chips,
+        account,
+        inbox,
+        minimize,
+        maximize,
+        close,
+    }
+}
+
 /// Text input fields owned by `App` (keyboard focus).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Field {
@@ -365,6 +562,13 @@ pub enum Action {
     ProfileHeightDown,
     ProfileHeightUp,
     ToggleProfileFullscreen,
+    // -- shell chrome --
+    /// Custom caption button (the window is frameless).
+    Window(WindowControl),
+    /// Notification bell / inbox placeholder.
+    ToggleInbox,
+    /// A Lunar rail entry this build does not have; dimmed with a tooltip.
+    RailUnavailable(RailEntry),
 }
 
 /// Boolean sub-options of the low-latency profile, each one a Settings toggle.
@@ -484,6 +688,8 @@ pub enum External {
     CopyText(String),
     /// Write `HKCU\Software\Classes\ojbs` for `ojbs://` links; the Win32 layer reports back.
     RegisterProtocol(PathBuf),
+    /// Run one caption-button command against the frameless window.
+    Window(WindowControl),
 }
 
 /// Status strip tone (drives the dot colour).
@@ -856,7 +1062,6 @@ struct Layout {
     h: i32,
     m: Metrics,
     top_bar: Rect,
-    rail: Rect,
     content: Rect,
     inner: Rect,
 }
@@ -1032,6 +1237,12 @@ pub struct App {
     lunar_defaults: LunarLauncherSettings,
     lunar_found: bool,
     version_chip_rect: Option<Rect>,
+    /// Notification/inbox popover open (placeholder surface).
+    inbox_open: bool,
+    /// Topbar rects from the last paint (inbox popover/tooltip anchors).
+    topbar: Option<TopbarLayout>,
+    /// Last `IsZoomed`, pushed from the Win32 layer on resize.
+    pub maximized: bool,
     hits: Vec<Hit>,
     layout: Option<Layout>,
     pending: Vec<External>,
@@ -1125,6 +1336,9 @@ impl App {
             lunar_defaults,
             lunar_found,
             version_chip_rect: None,
+            inbox_open: false,
+            topbar: None,
+            maximized: false,
             hits: Vec::new(),
             layout: None,
             pending: Vec::new(),
@@ -2476,6 +2690,10 @@ impl App {
                     self.pressed = None;
                     return true;
                 }
+                if self.inbox_open {
+                    self.inbox_open = false;
+                    return true;
+                }
                 if self.renaming_profile.take().is_some() {
                     self.focus = None;
                     return true;
@@ -2607,6 +2825,13 @@ impl App {
             .map(|h| h.action.clone())
     }
 
+    /// True when a registered control covers this client point. The frameless
+    /// hit test asks this so topbar buttons stay clickable while the rest of
+    /// the topbar drags the window.
+    pub fn has_action_at(&self, x: i32, y: i32) -> bool {
+        self.action_at(x, y).is_some()
+    }
+
     /// Cursor kind at a client pixel: true when over a clickable region.
     pub fn wants_hand_cursor(&self) -> bool {
         self.hover.is_some()
@@ -2631,7 +2856,11 @@ impl App {
 
     pub fn on_mouse_down(&mut self, x: i32, y: i32) -> bool {
         let hit = self.action_at(x, y);
-        let changed = hit != self.pressed || hit != self.hover;
+        let mut changed = hit != self.pressed || hit != self.hover;
+        if self.inbox_open && hit != Some(Action::ToggleInbox) {
+            self.inbox_open = false;
+            changed = true;
+        }
         self.pressed = hit.clone();
         self.hover = hit;
         changed
@@ -3102,6 +3331,21 @@ impl App {
             Action::ProfileHeightDown => self.step_profile_height(-(GAME_RES_STEP as i32)),
             Action::ProfileHeightUp => self.step_profile_height(GAME_RES_STEP as i32),
             Action::ToggleProfileFullscreen => self.toggle_profile_fullscreen(),
+            // -- shell chrome -------------------------------------------------
+            Action::Window(control) => {
+                self.inbox_open = false;
+                self.pending.push(External::Window(control));
+            }
+            Action::ToggleInbox => {
+                self.inbox_open = !self.inbox_open;
+                self.version_menu_open = false;
+                self.profile_menu_open = false;
+            }
+            Action::RailUnavailable(entry) => self.set_status(
+                "Launcher",
+                format!("{} isn't available in this build yet.", entry.label()),
+                Tone::Info,
+            ),
         }
     }
 
@@ -4149,24 +4393,16 @@ impl App {
 
     fn compute_layout(&self, r: &Renderer, w: i32, h: i32) -> Layout {
         let m = r.metrics();
-        let top_h = m.px(theme::TOP_BAR_H);
-        let rail_w = m.px(theme::RAIL_W);
+        let top_h = m.px(theme::TOPBAR_H);
         let pad = m.px(theme::CONTENT_PAD);
         let top_bar = Rect::new(0, 0, w, top_h);
-        let rail = Rect::new(0, top_bar.bottom(), rail_w, (h - top_bar.bottom()).max(0));
-        let content = Rect::new(
-            rail.right(),
-            top_bar.bottom(),
-            (w - rail.right()).max(0),
-            (h - top_bar.bottom()).max(0),
-        );
+        let content = Rect::new(0, top_bar.bottom(), w, (h - top_bar.bottom()).max(0));
         let inner = content.inset(pad, pad);
         Layout {
             w,
             h,
             m,
             top_bar,
-            rail,
             content,
             inner,
         }
@@ -4177,10 +4413,10 @@ impl App {
         self.hits.clear();
         self.version_chip_rect = None;
         self.profile_chip_rect = None;
+        self.topbar = None;
         r.clear(theme::BG);
         let layout = self.compute_layout(r, w, h);
         self.paint_top_bar(r, &layout);
-        self.paint_rail(r, &layout);
         let saved = r.push_clip(layout.content);
         match self.screen {
             Screen::Home => self.paint_home(r, &layout),
@@ -4196,9 +4432,13 @@ impl App {
         if self.profile_menu_open && self.screen == Screen::Home {
             self.paint_profile_menu(r, &layout);
         }
+        if self.inbox_open {
+            self.paint_inbox_popover(r);
+        }
         if self.drawer_open {
             self.paint_accounts_drawer(r, &layout);
         }
+        self.paint_rail_tooltip(r);
         self.layout = Some(layout);
     }
 
@@ -4279,11 +4519,11 @@ impl App {
     fn paint_top_bar(&mut self, r: &mut Renderer, l: &Layout) {
         let m = l.m;
         let bar = l.top_bar;
-        r.fill_rect(bar, theme::BG);
+        r.fill_rect(bar, theme::TOPBAR_BG);
         r.line(bar.x, bar.bottom() - 1, bar.right(), bar.bottom() - 1, theme::BORDER_SOFT);
 
         // Brand: the extracted Lunar wordmark when present, else the vector mark.
-        let pad = m.px(20);
+        let pad = m.px(theme::TOPBAR_PAD_L);
         let assets = lunar_assets::ui();
         let logo_h = m.px(26).min((bar.h - m.px(10)).max(m.px(12)));
         let mut brand_right = bar.x + pad;
@@ -4315,9 +4555,9 @@ impl App {
                     hole,
                 ),
                 m.px(4),
-                theme::BG,
+                theme::TOPBAR_BG,
             );
-            r.fill_circle(logo.right() - m.px(5), logo.y + m.px(6), m.px(2), theme::BG);
+            r.fill_circle(logo.right() - m.px(5), logo.y + m.px(6), m.px(2), theme::TOPBAR_BG);
             let brand_x = logo.right() + m.px(10);
             let brand_w = r.text_width(theme::BRAND, FontRole::Brand);
             r.text(
@@ -4329,24 +4569,69 @@ impl App {
             );
             brand_right = brand_x + brand_w;
         }
-        r.text(
-            "launcher",
-            Rect::new(brand_right + m.px(10), bar.y, m.px(100), bar.h),
-            FontRole::Caption,
-            theme::TEXT_MUTED,
-            Align::Left,
-        );
-
-        // Account chip (top right) — opens the Accounts drawer.
         let account_label = self.active_account_label();
-        let chip_h = m.px(32);
-        let chip_w = m.px(34) + r.text_width(&account_label, FontRole::BodySemibold) + m.px(36);
-        let chip = Rect::new(
-            bar.right() - pad - chip_w,
-            bar.y + (bar.h - chip_h) / 2,
-            chip_w,
-            chip_h,
-        );
+        let account_w =
+            m.px(34) + r.text_width(&account_label, FontRole::BodySemibold) + m.px(36);
+        let top = topbar_layout(bar, m, brand_right, account_w);
+        self.topbar = Some(top);
+
+        for (entry, chip) in RailEntry::ALL.iter().zip(top.chips) {
+            self.paint_rail_chip(r, chip, *entry);
+        }
+        self.paint_account_chip(r, top.account, &account_label);
+        self.paint_inbox_button(r, top.inbox);
+        for (control, rect) in top.controls() {
+            self.paint_window_control(r, rect, control);
+        }
+    }
+
+    /// One 28x28 rail chip: Lunar glyph, active tint, dimmed when the surface
+    /// is missing from this build.
+    fn paint_rail_chip(&mut self, r: &mut Renderer, chip: Rect, entry: RailEntry) {
+        let m = r.metrics();
+        let action = match entry.screen() {
+            Some(screen) => Action::Nav(screen),
+            None => Action::RailUnavailable(entry),
+        };
+        let active = entry.screen() == Some(self.screen);
+        let (hovered, pressed) = self.button_state(&action);
+        let radius = m.px(theme::ICON_BTN_RADIUS);
+        if active {
+            r.fill_round_rect(chip, radius, theme::ACCENT_SOFT);
+        } else if hovered || pressed {
+            r.fill_round_rect(
+                chip,
+                radius,
+                if pressed { theme::RAISED } else { theme::HOVER },
+            );
+        }
+        let icon = chip.inset(m.px(5), m.px(5));
+        let color = if !entry.available() {
+            theme::TEXT_MUTED
+        } else if active {
+            theme::ACCENT
+        } else if hovered {
+            theme::TEXT
+        } else {
+            theme::TEXT_DIM
+        };
+        let drew = entry
+            .screen()
+            .and_then(nav_asset)
+            .map(|img| r.draw_rgba_tinted(img, icon, RgbaFit::Contain, color, 255))
+            .unwrap_or(false);
+        if !drew {
+            match entry.screen() {
+                Some(screen) => paint_nav_icon(r, screen, icon, color),
+                None => paint_entry_glyph(r, entry, icon, color),
+            }
+        }
+        self.register(chip, action);
+    }
+
+    fn paint_account_chip(&mut self, r: &mut Renderer, chip: Rect, account_label: &str) {
+        let m = r.metrics();
+        let assets = lunar_assets::ui();
         let (hovered, pressed) = self.button_state(&Action::AccountChip);
         let chip_bg = r.interactive_fill(
             theme::RAISED,
@@ -4355,7 +4640,7 @@ impl App {
             hovered,
             pressed,
         );
-        let chip_radius = chip_h / 2;
+        let chip_radius = chip.h / 2;
         r.round_rect(chip, chip_radius, chip_bg, Some(theme::BORDER));
         let avatar_size = m.px(22);
         let avatar = Rect::new(
@@ -4382,9 +4667,9 @@ impl App {
             theme::SUCCESS,
         );
         let name_x = avatar.right() + m.px(8);
-        let name_w = r.text_width(&account_label, FontRole::BodySemibold);
+        let name_w = r.text_width(account_label, FontRole::BodySemibold);
         r.text(
-            &account_label,
+            account_label,
             Rect::new(name_x, chip.y, name_w + m.px(2), chip.h),
             FontRole::BodySemibold,
             theme::TEXT,
@@ -4400,122 +4685,160 @@ impl App {
         self.register(chip, Action::AccountChip);
     }
 
-    fn paint_rail(&mut self, r: &mut Renderer, l: &Layout) {
-        let m = l.m;
-        let rail = l.rail;
-        r.fill_rect(rail, theme::PANEL);
-        r.line(
-            rail.right() - 1,
-            rail.y,
-            rail.right() - 1,
-            rail.bottom(),
-            theme::BORDER_SOFT,
+    /// Bell button; opens the inbox placeholder popover.
+    fn paint_inbox_button(&mut self, r: &mut Renderer, rect: Rect) {
+        let m = r.metrics();
+        let action = Action::ToggleInbox;
+        let (hovered, pressed) = self.button_state(&action);
+        if self.inbox_open || hovered || pressed {
+            r.fill_round_rect(
+                rect,
+                m.px(theme::ICON_BTN_RADIUS),
+                if pressed { theme::RAISED } else { theme::HOVER },
+            );
+        }
+        let color = if self.inbox_open || hovered {
+            theme::TEXT
+        } else {
+            theme::TEXT_DIM
+        };
+        let cx = rect.x + rect.w / 2;
+        let cy = rect.y + rect.h / 2;
+        // Dome, rim and clapper.
+        r.fill_round_rect(
+            Rect::new(cx - m.px(5), cy - m.px(5), m.px(10), m.px(8)),
+            m.px(4),
+            color,
         );
+        r.line(cx - m.px(7), cy + m.px(3), cx + m.px(7), cy + m.px(3), color);
+        r.fill_circle(cx, cy + m.px(5), m.px(1).max(1), color);
+        // Unread placeholder dot.
+        r.fill_circle(cx + m.px(6), cy - m.px(6), m.px(2), theme::ACCENT);
+        self.register(rect, action);
+    }
 
-        let side = m.px(theme::RAIL_SIDE_PAD);
-        let item_h = m.px(theme::RAIL_ITEM_H);
-        let gap = m.px(4);
-        let mut y = rail.y + m.px(18);
+    /// Custom caption buttons; the window has no native caption.
+    fn paint_window_control(&mut self, r: &mut Renderer, rect: Rect, control: WindowControl) {
+        let m = r.metrics();
+        let action = Action::Window(control);
+        let (hovered, pressed) = self.button_state(&action);
+        if hovered || pressed {
+            let bg = match control {
+                WindowControl::Close => theme::DANGER,
+                _ if pressed => theme::RAISED,
+                _ => theme::HOVER,
+            };
+            r.fill_rect(rect, bg);
+        }
+        let color = if control == WindowControl::Close && (hovered || pressed) {
+            theme::TEXT
+        } else {
+            theme::TEXT_DIM
+        };
+        let cx = rect.x + rect.w / 2;
+        let cy = rect.y + rect.h / 2;
+        let s = m.px(5);
+        match control {
+            WindowControl::Minimize => r.line(cx - s, cy, cx + s, cy, color),
+            WindowControl::Maximize => {
+                if self.maximized {
+                    stroke_rect(
+                        r,
+                        Rect::new(cx - s + m.px(2), cy - s, s * 2 - m.px(2), s * 2 - m.px(2)),
+                        color,
+                    );
+                    stroke_rect(
+                        r,
+                        Rect::new(cx - s, cy - s + m.px(2), s * 2 - m.px(2), s * 2 - m.px(2)),
+                        color,
+                    );
+                } else {
+                    stroke_rect(r, Rect::new(cx - s, cy - s, s * 2, s * 2), color);
+                }
+            }
+            WindowControl::Close => {
+                r.line(cx - s, cy - s, cx + s, cy + s, color);
+                r.line(cx + s, cy - s, cx - s, cy + s, color);
+            }
+        }
+        self.register(rect, action);
+    }
+
+    /// Inbox placeholder: Lunar's bell surface, empty until notifications exist.
+    fn paint_inbox_popover(&mut self, r: &mut Renderer) {
+        let Some(top) = self.topbar else { return };
+        let m = r.metrics();
+        let rect = Rect::new(
+            (top.inbox.right() - m.px(280)).max(m.px(8)),
+            top.bar.bottom() + m.px(6),
+            m.px(280),
+            m.px(112),
+        );
+        r.round_rect(
+            rect,
+            m.px(theme::RADIUS_MD),
+            theme::SURFACE_NOTIFICATION,
+            Some(theme::BORDER),
+        );
+        let pad = m.px(14);
+        let x = rect.x + pad;
+        let w = rect.w - pad * 2;
         r.text(
-            "MENU",
-            Rect::new(rail.x + side + m.px(10), y, rail.w - side * 2, m.px(12)),
-            FontRole::Micro,
+            "Inbox",
+            Rect::new(x, rect.y + m.px(10), w, m.px(18)),
+            FontRole::BodySemibold,
+            theme::TEXT,
+            Align::Left,
+        );
+        r.text(
+            "No new notifications.",
+            Rect::new(x, rect.y + m.px(32), w, m.px(16)),
+            FontRole::Caption,
+            theme::TEXT_DIM,
+            Align::Left,
+        );
+        r.text(
+            "Lunar's bell, toasts and download queue land here.",
+            Rect::new(x, rect.y + m.px(50), w, m.px(16)),
+            FontRole::Caption,
             theme::TEXT_MUTED,
             Align::Left,
         );
-        y += m.px(12) + m.px(6);
-        for screen in Screen::TOP {
-            let row = Rect::new(rail.x + side, y, rail.w - side * 2, item_h);
-            self.paint_rail_item(r, row, screen);
-            y += item_h + gap;
-        }
-
-        // Bottom: divider, Settings, then the version caption.
-        let caption_h = m.px(18);
-        let caption_y = rail.bottom() - m.px(14) - caption_h;
-        let settings_row = Rect::new(
-            rail.x + side,
-            caption_y - m.px(14) - item_h,
-            rail.w - side * 2,
-            item_h,
-        );
-        r.line(
-            rail.x + side,
-            settings_row.y - m.px(8),
-            rail.right() - side,
-            settings_row.y - m.px(8),
-            theme::BORDER_SOFT,
-        );
-        self.paint_rail_item(r, settings_row, Screen::Settings);
         r.text(
             theme::VERSION_LABEL,
-            Rect::new(rail.x + side + m.px(10), caption_y, rail.w - side * 2 - m.px(16), caption_h),
+            Rect::new(x, rect.y + m.px(82), w, m.px(16)),
             FontRole::Micro,
             theme::TEXT_MUTED,
             Align::Left,
         );
     }
 
-    fn paint_rail_item(&mut self, r: &mut Renderer, row: Rect, screen: Screen) {
+    /// Tooltip under a dimmed rail entry (the Lunar icon rail explains gaps).
+    fn paint_rail_tooltip(&mut self, r: &mut Renderer) {
+        let entry = match self.hover.as_ref() {
+            Some(Action::RailUnavailable(entry)) => *entry,
+            _ => return,
+        };
+        let (Some(top), Some(text)) = (self.topbar, entry.tooltip()) else {
+            return;
+        };
+        let Some(index) = RailEntry::ALL.iter().position(|e| *e == entry) else {
+            return;
+        };
+        let chip = top.chips[index];
         let m = r.metrics();
-        let action = Action::Nav(screen);
-        let active = self.screen == screen;
-        let (hovered, pressed) = self.button_state(&action);
-        let radius = m.px(theme::RADIUS_BUTTON);
-        if active {
-            r.fill_round_rect(row, radius, theme::ACCENT_SOFT);
-            let bar_h = m.px(20);
-            r.fill_round_rect(
-                Rect::new(row.x + 1, row.y + (row.h - bar_h) / 2, m.px(3), bar_h),
-                m.px(2),
-                theme::ACCENT,
-            );
-        } else if hovered || pressed {
-            r.fill_round_rect(
-                row,
-                radius,
-                if pressed { theme::RAISED } else { theme::HOVER },
-            );
-        }
-        let icon_size = m.px(18);
-        let icon = Rect::new(
-            row.x + m.px(16),
-            row.y + (row.h - icon_size) / 2,
-            icon_size,
-            icon_size,
+        let tw = r.text_width(text, FontRole::Caption);
+        let w = tw + m.px(20);
+        let rect = Rect::new(
+            chip.x
+                .min(top.bar.right() - w - m.px(8))
+                .max(m.px(8)),
+            top.bar.bottom() + m.px(6),
+            w,
+            m.px(24),
         );
-        let icon_color = if active {
-            theme::ACCENT
-        } else if hovered {
-            theme::TEXT
-        } else {
-            theme::TEXT_DIM
-        };
-        let drew = nav_asset(screen)
-            .map(|img| r.draw_rgba_tinted(img, icon, RgbaFit::Contain, icon_color, 255))
-            .unwrap_or(false);
-        if !drew {
-            paint_nav_icon(r, screen, icon, icon_color);
-        }
-        let text_color = if active || hovered {
-            theme::TEXT
-        } else {
-            theme::TEXT_DIM
-        };
-        let role = if active {
-            FontRole::BodySemibold
-        } else {
-            FontRole::Body
-        };
-        let tx = icon.right() + m.px(12);
-        r.text(
-            screen.label(),
-            Rect::new(tx, row.y, (row.right() - tx - m.px(8)).max(0), row.h),
-            role,
-            text_color,
-            Align::Left,
-        );
-        self.register(row, action);
+        r.fill_round_rect(rect, m.px(theme::RADIUS_SM), theme::SURFACE_CONTEXT_MENU);
+        r.text(text, rect, FontRole::Caption, theme::TEXT, Align::Center);
     }
 
     fn paint_screen_header(&mut self, r: &mut Renderer, l: &Layout, title: &str, subtitle: &str) -> i32 {
@@ -8922,10 +9245,68 @@ fn paint_nav_icon(r: &mut Renderer, screen: Screen, rect: Rect, color: COLORREF)
     }
 }
 
+/// Glyph for a rail entry that has no extracted Lunar asset (the dimmed ones).
+fn paint_entry_glyph(r: &mut Renderer, entry: RailEntry, rect: Rect, color: COLORREF) {
+    let m = r.metrics();
+    let t = m.px(1).max(1);
+    let cx = rect.x + rect.w / 2;
+    let cy = rect.y + rect.h / 2;
+    let s = (rect.w.min(rect.h) / 2 - m.px(1)).max(2);
+    match entry {
+        RailEntry::Explore => {
+            // Compass ring with a needle.
+            r.stroke_circle(cx, cy, s, color, t);
+            r.line(cx - s / 2, cy + s / 2, cx + s / 2, cy - s / 2, color);
+            r.fill_circle(cx, cy, t, color);
+        }
+        RailEntry::Satellite => {
+            // Orbit ring around a core.
+            r.stroke_circle(cx, cy, s, color, t);
+            r.fill_circle(cx, cy, (s / 3).max(1), color);
+            r.fill_circle(cx + s, cy - s, t.max(1), color);
+        }
+        RailEntry::News => {
+            // Page with two text rules.
+            let page = Rect::new(cx - s, cy - s, s * 2, s * 2);
+            r.stroke_round_rect(page, m.px(2), color, t);
+            r.line(
+                page.x + m.px(3),
+                page.y + m.px(4),
+                page.right() - m.px(3),
+                page.y + m.px(4),
+                color,
+            );
+            r.line(
+                page.x + m.px(3),
+                page.y + m.px(8),
+                page.right() - m.px(6),
+                page.y + m.px(8),
+                color,
+            );
+        }
+        RailEntry::Store => {
+            // Shopping bag with a handle.
+            let bag = Rect::new(cx - s, cy - s / 2, s * 2, s + s / 2);
+            r.stroke_round_rect(bag, m.px(2), color, t);
+            r.line(cx - s / 2, bag.y, cx - s / 2, bag.y - m.px(3), color);
+            r.line(cx + s / 2, bag.y, cx + s / 2, bag.y - m.px(3), color);
+            r.line(cx - s / 2, bag.y - m.px(3), cx + s / 2, bag.y - m.px(3), color);
+        }
+        _ => r.fill_circle(cx, cy, (s / 2).max(1), color),
+    }
+}
+
+/// Four-line rectangle outline (used by the caption glyphs).
+fn stroke_rect(r: &mut Renderer, rect: Rect, color: COLORREF) {
+    r.line(rect.x, rect.y, rect.right() - 1, rect.y, color);
+    r.line(rect.x, rect.bottom() - 1, rect.right() - 1, rect.bottom() - 1, color);
+    r.line(rect.x, rect.y, rect.x, rect.bottom() - 1, color);
+    r.line(rect.right() - 1, rect.y, rect.right() - 1, rect.bottom() - 1, color);
+}
+
 /// Hero art: the extracted Lunar splash, or the first panorama face when only that exists.
 /// Decoded once per process; a missing asset folder simply leaves the vector teal fill.
-fn home_backdrop() -> Option<&'static RgbaImage> {
-    let ui = lunar_assets::ui();
+fn home_backdrop() -> Option<&'static RgbaImage> {    let ui = lunar_assets::ui();
     if let Some(splash) = ui.splash.as_ref() {
         return Some(splash);
     }
@@ -9011,6 +9392,141 @@ mod tests {
         for screen in [Screen::Home, Screen::Profiles, Screen::Servers, Screen::Logs, Screen::Settings] {
             assert!(nav_asset(screen).is_some(), "{screen:?} has no nav glyph");
         }
+    }
+
+    #[test]
+    fn rail_entries_map_to_pages_and_dim_the_missing_ones() {
+        assert_eq!(RailEntry::ALL.len(), RailEntry::COUNT);
+        assert_eq!(RailEntry::Launchpad.screen(), Some(Screen::Home));
+        assert_eq!(RailEntry::Versions.screen(), Some(Screen::Profiles));
+        assert_eq!(RailEntry::Servers.screen(), Some(Screen::Servers));
+        assert_eq!(RailEntry::Logs.screen(), Some(Screen::Logs));
+        assert_eq!(RailEntry::Settings.screen(), Some(Screen::Settings));
+        for entry in [
+            RailEntry::Explore,
+            RailEntry::Satellite,
+            RailEntry::News,
+            RailEntry::Store,
+        ] {
+            assert_eq!(entry.screen(), None, "{entry:?} has no page yet");
+            assert!(!entry.available());
+            assert!(entry.tooltip().unwrap().contains("available in this build"));
+        }
+        for entry in RailEntry::ALL {
+            if entry.available() {
+                assert!(entry.tooltip().is_none(), "{entry:?} is available, no tooltip");
+            }
+            assert!(!entry.label().is_empty());
+        }
+        // Every page we have is reachable from the rail.
+        for screen in [
+            Screen::Home,
+            Screen::Profiles,
+            Screen::Servers,
+            Screen::Logs,
+            Screen::Settings,
+        ] {
+            assert!(RailEntry::ALL.iter().any(|e| e.screen() == Some(screen)));
+        }
+    }
+
+    #[test]
+    fn rail_hit_mapping_is_rect_exact_with_gaps_dead() {
+        let m = Metrics::new(96);
+        let bar = Rect::new(0, 0, 1300, 40);
+        let origin = 140;
+        for (index, entry) in RailEntry::ALL.iter().enumerate() {
+            let rect = rail_chip_rect(bar, m, origin, index);
+            assert_eq!((rect.w, rect.h), (RAIL_CHIP, RAIL_CHIP));
+            assert_eq!(rect.y, (40 - RAIL_CHIP) / 2);
+            assert_eq!(
+                rail_entry_at(rect.x + rect.w / 2, rect.y + rect.h / 2, bar, m, origin),
+                Some(*entry)
+            );
+            assert_eq!(rail_entry_at(rect.x, rect.y, bar, m, origin), Some(*entry));
+        }
+        // The 4 px gap between chips hits nothing.
+        let first = rail_chip_rect(bar, m, origin, 0);
+        let second = rail_chip_rect(bar, m, origin, 1);
+        assert_eq!(second.x - first.right(), RAIL_CHIP_GAP);
+        assert_eq!(rail_entry_at(first.right(), first.y + 1, bar, m, origin), None);
+        // Left of the rail and below it hit nothing.
+        assert_eq!(rail_entry_at(origin - 1, first.y, bar, m, origin), None);
+        assert_eq!(rail_entry_at(first.x, bar.bottom(), bar, m, origin), None);
+    }
+
+    #[test]
+    fn topbar_layout_pins_caption_buttons_inbox_and_account_chip() {
+        let m = Metrics::new(96);
+        let bar = Rect::new(0, 0, 1300, 40);
+        let l = topbar_layout(bar, m, 120, 160);
+        assert_eq!(l.close, Rect::new(1300 - 46, 0, 46, 40));
+        assert_eq!(l.maximize.right(), l.close.x);
+        assert_eq!(l.minimize.right(), l.maximize.x);
+        assert_eq!(l.inbox.right() + 8, l.minimize.x);
+        assert_eq!(l.account.right() + 10, l.inbox.x);
+        assert_eq!((l.account.h, l.inbox.h), (32, 28));
+        assert_eq!(l.rail_origin, 120 + RAIL_BRAND_GAP);
+        for chip in l.chips {
+            assert!(chip.x >= l.rail_origin);
+            assert!(chip.right() <= l.account.x, "rail clears the account chip");
+            assert!(chip.y >= bar.y && chip.bottom() <= bar.bottom());
+        }
+        for pair in l.chips.windows(2) {
+            assert!(pair[0].right() < pair[1].x, "chips keep their gap");
+        }
+        let controls = l.controls();
+        assert_eq!(
+            controls.map(|(control, _)| control),
+            WindowControl::ALL
+        );
+        assert_eq!(controls[2].1, l.close);
+        // At the minimum window width the rail still clears a long account label.
+        let narrow = topbar_layout(Rect::new(0, 0, 940, 40), m, 150, 270);
+        assert!(narrow.chips[RailEntry::COUNT - 1].right() <= narrow.account.x);
+    }
+
+    #[test]
+    fn topbar_layout_scales_with_dpi() {
+        let m = Metrics::new(144);
+        let bar = Rect::new(0, 0, 1950, 60);
+        let l = topbar_layout(bar, m, 200, 240);
+        assert_eq!(l.close.w, m.px(theme::WINDOW_CONTROL_W));
+        assert_eq!(l.close.h, 60);
+        assert_eq!(l.chips[0].w, m.px(RAIL_CHIP));
+        assert_eq!(l.account.h, m.px(32));
+    }
+
+    #[test]
+    fn shell_paint_registers_rail_account_inbox_and_caption_actions() {
+        fn has(app: &App, f: impl Fn(&Action) -> bool) -> bool {
+            app.hits.iter().any(|h| f(&h.action))
+        }
+        let (_root, _paths, mut app) = fresh_app("shell");
+        let Ok(mut r) = Renderer::new(1120, 720, 96) else {
+            return;
+        };
+        app.paint(&mut r, 1120, 720);
+        assert!(has(&app, |a| *a == Action::Nav(Screen::Home)));
+        assert!(has(&app, |a| *a == Action::Nav(Screen::Profiles)));
+        assert!(has(&app, |a| *a == Action::Nav(Screen::Servers)));
+        assert!(has(&app, |a| *a == Action::RailUnavailable(RailEntry::Explore)));
+        assert!(has(&app, |a| *a == Action::AccountChip));
+        assert!(has(&app, |a| *a == Action::ToggleInbox));
+        for control in WindowControl::ALL {
+            assert!(has(&app, |a| *a == Action::Window(control)));
+        }
+        // Caption buttons queue a window command instead of touching Win32 here.
+        app.perform(Action::Window(WindowControl::Maximize));
+        assert!(app
+            .take_external()
+            .contains(&External::Window(WindowControl::Maximize)));
+        // Inbox placeholder toggles; Escape closes it.
+        app.perform(Action::ToggleInbox);
+        assert!(app.inbox_open);
+        app.paint(&mut r, 1120, 720);
+        assert!(app.on_key_down(0x1B));
+        assert!(!app.inbox_open);
     }
 
     #[test]
