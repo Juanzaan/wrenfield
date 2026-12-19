@@ -27,6 +27,7 @@ pub mod factory;
 pub mod keybind;
 pub mod registry;
 pub mod spec;
+pub mod tree;
 pub mod validate;
 pub mod value;
 pub mod wire;
@@ -39,6 +40,7 @@ pub use registry::{
     RegistryOption,
 };
 pub use spec::{from_legacy_pairs, infer_factory, ConstOptionSpec};
+pub use tree::{ExpansionState, OptionNode, OptionTree, ParentHint, TreeError, UiRow};
 pub use validate::{
     check_enum_membership, clamp_f64, clamp_i64, normalize_color, parse_keybind, validate_value,
     validate_value_for_spec,
