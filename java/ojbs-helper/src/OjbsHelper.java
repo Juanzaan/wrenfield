@@ -409,6 +409,39 @@ public final class OjbsHelper {
             new java.util.HashMap<String, Integer>(512);
     private static avn hudWidthCacheFont;
 
+    // Font string display-list cache (research/70 R1). Lunar's FontRendererCacheMixin caches
+    // each rendered string as GL display lists keyed by (text, color, shadow), 200-tick TTL,
+    // trimmed every 50 ticks. Here the map is a plain HashMap of per-string record arrays
+    // (no fastutil, no inner classes: the agent only embeds OjbsHelper.class) and the byte
+    // budget is an estimate, because OpenGL cannot report a display list's size. Ticks are
+    // rendered HUD frames. No unit harness exists for the helper (GL11 is final and native,
+    // avn comes from the signed jar), so this is verified by the build and at runtime.
+    private static final int HUD_TEXT_CACHE_TTL_TICKS = 200;
+    private static final int HUD_TEXT_CACHE_TRIM_INTERVAL = 50;
+    private static final int HUD_TEXT_CACHE_MAX_ENTRIES = 512;
+    private static final int HUD_TEXT_CACHE_MAX_BYTES = 4 * 1024 * 1024;
+    // One glyph pass is 4 vertices of (2f position + 2f uv + 4b color) = 80 bytes.
+    private static final int HUD_TEXT_CACHE_GLYPH_BYTES = 80;
+    private static final int HUD_TEXT_CACHE_BASE_BYTES = 64;
+    // Per-string record: { color, shadow flag, display list, estimated bytes, last tick }.
+    private static final int HUD_TEXT_REC_COLOR = 0;
+    private static final int HUD_TEXT_REC_SHADOW = 1;
+    private static final int HUD_TEXT_REC_LIST = 2;
+    private static final int HUD_TEXT_REC_BYTES = 3;
+    private static final int HUD_TEXT_REC_TICK = 4;
+
+    /** String -> one record per (color, shadow) variant; every store is capped. */
+    private static final java.util.HashMap<String, java.util.ArrayList<int[]>> hudTextCache =
+            new java.util.HashMap<String, java.util.ArrayList<int[]>>(256);
+    private static avn hudTextCacheFont;
+    private static int hudTextCacheSize;
+    private static int hudTextCacheBytes;
+    private static int hudTextCacheTick;
+    private static int hudTextCacheGuiSignature;
+    private static boolean hudTextCacheInvalid = true;
+    private static int hudTextCacheHits;
+    private static int hudTextCacheMisses;
+
     // One-char strings and the corner arc table, built once (Lunar builds its table per JVM).
     private static final String[] HUD_ASCII = new String[128];
     private static final float[] HUD_ARC_X = new float[5];
@@ -453,6 +486,72 @@ public final class OjbsHelper {
     private static final String[] hudOptionValues =
             new String[HUD_ELEMENT_COUNT * HUD_OPTION_SLOTS];
     private static final int MAX_HUD_OPTION_LENGTH = 96;
+
+    // ---- Pushed option specs: per-element presentation store -----------------------------
+    // Each mod row in the pushed table owns a HUD element; its option lines use the 9-field
+    // wire form (type|key|display|value|min|max|step|enumValues|flags, see
+    // crates/ojbs-core/src/options/wire.rs). One column per presentation option is stored
+    // here, and the draw-side arrays are updated from it unless the matching setter was
+    // called: setter override > pushed option > built-in default.
+    private static final int HUD_WIRE_SLOTS = 16;
+    private static final int WIRE_SCALE = 0;
+    private static final int WIRE_BACKGROUND = 1;
+    private static final int WIRE_BORDER = 2;
+    private static final int WIRE_TEXT_SHADOW = 3;
+    private static final int WIRE_CHROMA = 4;
+    private static final int WIRE_CHROMA_SPEED = 5;
+    private static final int WIRE_CHROMA_TYPE = 6;
+    private static final int WIRE_TEXT_COLOR = 7;
+    private static final int WIRE_BACKGROUND_COLOR = 8;
+    private static final int WIRE_BORDER_COLOR = 9;
+    private static final int WIRE_OFFSET_X = 10;
+    private static final int WIRE_OFFSET_Y = 11;
+    private static final int WIRE_ANCHOR = 12;
+    private static final int WIRE_BORDER_THICKNESS = 13;
+    private static final int WIRE_ENABLED = 14;
+    private static final int WIRE_ROUNDED = 15;
+
+    /** Raw pushed values, one row per element, one column per {@code WIRE_*} slot. */
+    private static final String[] hudWireValues =
+            new String[HUD_ELEMENT_COUNT * HUD_WIRE_SLOTS];
+    /** Longest accepted option line, matching wire.rs {@code MAX_LINE_BYTES}. */
+    private static final int HUD_WIRE_MAX_LINE = 64 * 1024;
+    private static final float HUD_SCALE_MIN = 0.25f;
+    private static final float HUD_SCALE_MAX = 5.0f;
+    private static final float HUD_OFFSET_LIMIT = 10000.0f;
+    private static final float HUD_THICKNESS_MAX = 8.0f;
+
+    // Setter overrides: a setter sets its flag and later pushed options leave that field
+    // alone, so API calls always win over the mod table.
+    private static final boolean[] hudEnabledOverride = new boolean[HUD_ELEMENT_COUNT];
+    private static final boolean[] hudAnchorOverride = new boolean[HUD_ELEMENT_COUNT];
+    private static final boolean[] hudOffsetOverride = new boolean[HUD_ELEMENT_COUNT];
+    private static final boolean[] hudScaleOverride = new boolean[HUD_ELEMENT_COUNT];
+    private static final boolean[] hudBackgroundOverride = new boolean[HUD_ELEMENT_COUNT];
+    private static final boolean[] hudBorderOverride = new boolean[HUD_ELEMENT_COUNT];
+    private static final boolean[] hudShadowOverride = new boolean[HUD_ELEMENT_COUNT];
+    private static final boolean[] hudRoundedOverride = new boolean[HUD_ELEMENT_COUNT];
+    private static final boolean[] hudChromaOverride = new boolean[HUD_ELEMENT_COUNT];
+    private static final boolean[] hudChromaSpeedOverride = new boolean[HUD_ELEMENT_COUNT];
+    private static final boolean[] hudChromaTypeOverride = new boolean[HUD_ELEMENT_COUNT];
+    private static final boolean[] hudTextColorOverride = new boolean[HUD_ELEMENT_COUNT];
+    private static final boolean[] hudPanelColorOverride = new boolean[HUD_ELEMENT_COUNT];
+    private static final boolean[] hudBorderColorOverride = new boolean[HUD_ELEMENT_COUNT];
+    private static final boolean[] hudThicknessOverride = new boolean[HUD_ELEMENT_COUNT];
+    /** Per-element border thickness; defaults to {@link #HUD_BORDER_THICKNESS}. */
+    private static final float[] hudBorderThickness = new float[HUD_ELEMENT_COUNT];
+    /** True for OPT_* slots filled from a pushed option (they may be updated again). */
+    private static final boolean[] hudOptionFromWire =
+            new boolean[HUD_ELEMENT_COUNT * HUD_OPTION_SLOTS];
+
+    /** Normalized mod ids that do not contain their element's name, pairs. */
+    private static final String[] HUD_MOD_ALIASES = {
+        "directionhud", "direction",
+        "combocounter", "combo",
+        "tablist", "tab",
+        "nametags", "nametag",
+        "clickcps", "cps"
+    };
 
     /** Shared option slot ids. A slot only means something for the element that reads it. */
     public static final int OPT_FORMAT = 0;
@@ -689,6 +788,7 @@ public final class OjbsHelper {
             hudElementRounded[i] = true;
             hudElementChromaSpeed[i] = 40;
             hudElementChromaType[i] = HUD_CHROMA_WAVE;
+            hudBorderThickness[i] = HUD_BORDER_THICKNESS;
             hudElementTextColor[i] = HUD_TEXT_COLOR;
             hudElementPanelColor[i] = HUD_PANEL_COLOR;
             hudElementBorderColor[i] = HUD_BORDER_COLOR;
@@ -1992,6 +2092,7 @@ public final class OjbsHelper {
             return;
         }
         hudElementEnabled[i] = enabled;
+        hudEnabledOverride[i] = true;
         hudMarkDirty();
     }
 
@@ -2008,6 +2109,7 @@ public final class OjbsHelper {
             return;
         }
         hudElementAnchor[i] = a;
+        hudAnchorOverride[i] = true;
         hudMarkDirty();
     }
 
@@ -2025,6 +2127,7 @@ public final class OjbsHelper {
         }
         hudElementX[i] = x;
         hudElementY[i] = y;
+        hudOffsetOverride[i] = true;
         hudMarkDirty();
     }
 
@@ -2939,20 +3042,46 @@ public final class OjbsHelper {
         int color = hudAlphaFloor(argb);
         GL11.glEnable(GL11.GL_TEXTURE_2D);
         try {
-            if (!chroma) {
+            if (chroma) {
+                // Chroma derives a per-character colour from position and time, so a cached
+                // list would never hit: keep the existing per-character path unchanged.
+                String plain = hudStripFormatting(text);
+                float cx = x;
+                for (int i = 0; i < plain.length(); i++) {
+                    char c = plain.charAt(i);
+                    String ch = hudChar(c);
+                    int cc = hudChromaColor(color, cx + y, chromaSpeed, chromaType, width, height);
+                    fr.a(ch, cx, y, cc, shadow);
+                    // getCharWidth(char): the advance without a throwaway string measure.
+                    cx += fr.a(c);
+                }
+                return;
+            }
+            if (hudTextObfuscated(text)) {
+                // Vanilla re-randomizes §k glyphs on every draw: a list would freeze them.
                 fr.a(text, x, y, color, shadow);
                 return;
             }
-            String plain = hudStripFormatting(text);
-            float cx = x;
-            for (int i = 0; i < plain.length(); i++) {
-                char c = plain.charAt(i);
-                String ch = hudChar(c);
-                int cc = hudChromaColor(color, cx + y, chromaSpeed, chromaType, width, height);
-                fr.a(ch, cx, y, cc, shadow);
-                // getCharWidth(char): the advance without a throwaway string measure.
-                cx += fr.a(c);
+            int[] cached = hudTextCacheGet(fr, text, color, shadow);
+            if (cached != null) {
+                hudTextCacheDraw(cached[HUD_TEXT_REC_LIST], x, y);
+                return;
             }
+            hudTextCacheMisses++;
+            int list = hudTextCacheCompile(fr, text, color, shadow);
+            if (list == 0) {
+                // No display lists in this context (or the font threw): draw direct.
+                fr.a(text, x, y, color, shadow);
+                return;
+            }
+            int bytes = hudTextCacheEstimateBytes(text, shadow);
+            if (bytes > HUD_TEXT_CACHE_MAX_BYTES) {
+                GL11.glDeleteLists(list, 1);
+                fr.a(text, x, y, color, shadow);
+                return;
+            }
+            hudTextCachePut(text, color, shadow, list, bytes);
+            hudTextCacheDraw(list, x, y);
         } finally {
             GL11.glDisable(GL11.GL_TEXTURE_2D);
         }
@@ -2961,6 +3090,21 @@ public final class OjbsHelper {
     /** One-char string, no allocation for ASCII (chroma and key labels). */
     private static String hudChar(char c) {
         return c < HUD_ASCII.length ? HUD_ASCII[c] : String.valueOf(c);
+    }
+
+    /** True when the string contains a §k obfuscated run (randomized per draw). */
+    private static boolean hudTextObfuscated(String text) {
+        for (int i = 0; i + 1 < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == '\u00a7') {
+                char code = text.charAt(i + 1);
+                if (code == 'k' || code == 'K') {
+                    return true;
+                }
+                i++;
+            }
+        }
+        return false;
     }
 
     /**
@@ -2987,10 +3131,254 @@ public final class OjbsHelper {
         return width;
     }
 
-    /** Drops cached glyph widths (resource pack / font change). */
+    /** Drops cached glyph widths and string display lists (resource pack / font change). */
     public static void hudInvalidateTextMetrics() {
         hudWidthCache.clear();
         hudWidthCacheFont = null;
+        // Display lists bake in glyph quads and the font texture id; a reload may replace
+        // both. Deletion is deferred to the next HUD frame, which owns the GL context.
+        hudTextCacheInvalid = true;
+    }
+
+    // ---- Font string display-list cache (research/70 R1) --------------------------------
+
+    /**
+     * Per-frame upkeep, render thread only: advances the tick, applies a pending
+     * invalidation, drops everything when the GUI-scale signature changed and trims the
+     * expired entries every {@link #HUD_TEXT_CACHE_TRIM_INTERVAL} ticks.
+     */
+    private static void hudTextCacheBeginFrame(int sw, int sh) {
+        hudTextCacheTick++;
+        if (hudTextCacheInvalid) {
+            hudTextCacheDeleteAll();
+            hudTextCacheInvalid = false;
+        }
+        int signature = hudTextCacheSignature(sw, sh);
+        if (signature != hudTextCacheGuiSignature) {
+            hudTextCacheGuiSignature = signature;
+            hudTextCacheDeleteAll();
+        }
+        if (hudTextCacheTick % HUD_TEXT_CACHE_TRIM_INTERVAL == 0) {
+            hudTextCacheTrim();
+        }
+    }
+
+    /**
+     * Identity of the projection the cached quads replay under: display size, the resolved
+     * Minecraft GUI scale and the HUD scale options. Any change invalidates the cache.
+     */
+    private static int hudTextCacheSignature(int sw, int sh) {
+        int h = sw;
+        h = h * 31 + sh;
+        h = h * 31 + Float.floatToIntBits(hudMinecraftGuiScale());
+        h = h * 31 + Float.floatToIntBits(hudGuiScale);
+        h = h * 31 + (hudUseMinecraftGuiScale ? 1 : 0);
+        return h;
+    }
+
+    /**
+     * Looks one string up; also swaps the font identity and re-arms on a font change.
+     * Returns the record array { color, shadow, list, bytes, tick } or null.
+     */
+    private static int[] hudTextCacheGet(avn fr, String text, int color, boolean shadow) {
+        if (hudTextCacheFont != fr) {
+            hudTextCacheDeleteAll();
+            hudTextCacheFont = fr;
+            return null;
+        }
+        java.util.ArrayList<int[]> records = hudTextCache.get(text);
+        if (records == null) {
+            return null;
+        }
+        for (int i = 0; i < records.size(); i++) {
+            int[] record = records.get(i);
+            if (record[HUD_TEXT_REC_COLOR] == color
+                    && (record[HUD_TEXT_REC_SHADOW] != 0) == shadow) {
+                record[HUD_TEXT_REC_TICK] = hudTextCacheTick;
+                hudTextCacheHits++;
+                return record;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Compiles one string at the origin into a display list. Returns 0 when the list could
+     * not be created (no display-list support, or the font renderer threw); nothing is
+     * cached in that case and the caller draws directly.
+     */
+    private static int hudTextCacheCompile(avn fr, String text, int color, boolean shadow) {
+        int list = GL11.glGenLists(1);
+        if (list == 0) {
+            return 0;
+        }
+        boolean compiling = false;
+        try {
+            GL11.glNewList(list, GL11.GL_COMPILE);
+            compiling = true;
+            fr.a(text, 0.0f, 0.0f, color, shadow);
+        } catch (Throwable t) {
+            if (compiling) {
+                try {
+                    GL11.glEndList();
+                } catch (Throwable ignored) {
+                    // Context lost mid-compile: the list is discarded below either way.
+                }
+            }
+            try {
+                GL11.glDeleteLists(list, 1);
+            } catch (Throwable ignored) {
+                // Nothing to release in a context that cannot make lists.
+            }
+            return 0;
+        }
+        GL11.glEndList();
+        return list;
+    }
+
+    /** Replays one cached list at (x, y); the list was compiled at the origin. */
+    private static void hudTextCacheDraw(int list, float x, float y) {
+        GL11.glPushMatrix();
+        try {
+            GL11.glTranslatef(x, y, 0.0f);
+            GL11.glCallList(list);
+        } finally {
+            GL11.glPopMatrix();
+        }
+    }
+
+    /**
+     * Estimated display-list bytes for one string: a fixed list overhead plus 80 bytes per
+     * glyph pass. GL exposes no size query, so this is the accounting unit for the budget.
+     */
+    private static int hudTextCacheEstimateBytes(String text, boolean shadow) {
+        return HUD_TEXT_CACHE_BASE_BYTES
+                + text.length() * HUD_TEXT_CACHE_GLYPH_BYTES * (shadow ? 2 : 1);
+    }
+
+    /** Inserts one record and enforces the entry-count and byte caps, evicting the LRU. */
+    private static void hudTextCachePut(String text, int color, boolean shadow,
+            int list, int bytes) {
+        java.util.ArrayList<int[]> records = hudTextCache.get(text);
+        if (records == null) {
+            records = new java.util.ArrayList<int[]>(2);
+            hudTextCache.put(text, records);
+        }
+        records.add(new int[] { color, shadow ? 1 : 0, list, bytes, hudTextCacheTick });
+        hudTextCacheSize++;
+        hudTextCacheBytes += bytes;
+        while (hudTextCacheSize > HUD_TEXT_CACHE_MAX_ENTRIES
+                || hudTextCacheBytes > HUD_TEXT_CACHE_MAX_BYTES) {
+            if (!hudTextCacheEvictEldest()) {
+                break;
+            }
+        }
+    }
+
+    /** Deletes the least-recently-used record. Returns false when the cache is empty. */
+    private static boolean hudTextCacheEvictEldest() {
+        String eldestText = null;
+        java.util.ArrayList<int[]> eldestRecords = null;
+        int eldestIndex = -1;
+        int eldestTick = 0;
+        java.util.Iterator<java.util.Map.Entry<String, java.util.ArrayList<int[]>>> it =
+                hudTextCache.entrySet().iterator();
+        while (it.hasNext()) {
+            java.util.Map.Entry<String, java.util.ArrayList<int[]>> mapEntry = it.next();
+            java.util.ArrayList<int[]> records = mapEntry.getValue();
+            for (int i = 0; i < records.size(); i++) {
+                int tick = records.get(i)[HUD_TEXT_REC_TICK];
+                if (eldestIndex < 0 || tick < eldestTick) {
+                    eldestText = mapEntry.getKey();
+                    eldestRecords = records;
+                    eldestIndex = i;
+                    eldestTick = tick;
+                }
+            }
+        }
+        if (eldestIndex < 0) {
+            return false;
+        }
+        int[] record = eldestRecords.get(eldestIndex);
+        if (record[HUD_TEXT_REC_LIST] != 0) {
+            GL11.glDeleteLists(record[HUD_TEXT_REC_LIST], 1);
+        }
+        hudTextCacheBytes -= record[HUD_TEXT_REC_BYTES];
+        hudTextCacheSize--;
+        // Swap-remove: record order is irrelevant, the LRU order lives in the tick.
+        int last = eldestRecords.size() - 1;
+        eldestRecords.set(eldestIndex, eldestRecords.get(last));
+        eldestRecords.remove(last);
+        if (eldestRecords.isEmpty()) {
+            hudTextCache.remove(eldestText);
+        }
+        return true;
+    }
+
+    /** Ages the cache: drops records older than the TTL (every 50 ticks from begin-frame). */
+    private static void hudTextCacheTrim() {
+        int oldest = hudTextCacheTick - HUD_TEXT_CACHE_TTL_TICKS;
+        java.util.Iterator<java.util.Map.Entry<String, java.util.ArrayList<int[]>>> it =
+                hudTextCache.entrySet().iterator();
+        while (it.hasNext()) {
+            java.util.ArrayList<int[]> records = it.next().getValue();
+            for (int i = records.size() - 1; i >= 0; i--) {
+                int[] record = records.get(i);
+                if (record[HUD_TEXT_REC_TICK] > oldest) {
+                    continue;
+                }
+                if (record[HUD_TEXT_REC_LIST] != 0) {
+                    GL11.glDeleteLists(record[HUD_TEXT_REC_LIST], 1);
+                }
+                hudTextCacheBytes -= record[HUD_TEXT_REC_BYTES];
+                hudTextCacheSize--;
+                int last = records.size() - 1;
+                records.set(i, records.get(last));
+                records.remove(last);
+            }
+            if (records.isEmpty()) {
+                it.remove();
+            }
+        }
+    }
+
+    /** Deletes every cached list. GL thread only: display lists need the context. */
+    private static void hudTextCacheDeleteAll() {
+        java.util.Iterator<java.util.Map.Entry<String, java.util.ArrayList<int[]>>> it =
+                hudTextCache.entrySet().iterator();
+        while (it.hasNext()) {
+            for (int[] record : it.next().getValue()) {
+                if (record[HUD_TEXT_REC_LIST] != 0) {
+                    GL11.glDeleteLists(record[HUD_TEXT_REC_LIST], 1);
+                }
+            }
+            it.remove();
+        }
+        hudTextCache.clear();
+        hudTextCacheSize = 0;
+        hudTextCacheBytes = 0;
+        hudTextCacheFont = null;
+    }
+
+    /** Drops every cached string list on the next HUD frame (any thread). */
+    public static void clearHudTextCache() {
+        hudTextCacheInvalid = true;
+    }
+
+    public static int getHudTextCacheEntries() {
+        return hudTextCacheSize;
+    }
+
+    public static int getHudTextCacheBytes() {
+        return hudTextCacheBytes;
+    }
+
+    public static int getHudTextCacheHits() {
+        return hudTextCacheHits;
+    }
+
+    public static int getHudTextCacheMisses() {
+        return hudTextCacheMisses;
     }
 
     // ---- Lunar HUD framework: element drawing -------------------------------------------
@@ -8722,6 +9110,10 @@ public final class OjbsHelper {
         if (sw <= 0 || sh <= 0) {
             return;
         }
+
+        // Age/trim/invalidate the font display-list cache once per rendered frame, before
+        // any hudDrawText call can consume it.
+        hudTextCacheBeginFrame(sw, sh);
 
         if (colorBuf == null) {
             colorBuf = BufferUtils.createFloatBuffer(16);
