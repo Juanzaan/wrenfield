@@ -26,8 +26,11 @@
 //!
 //! [`ReplayRecorder::on_world_join`] starts a session, [`on_tick`] drives the
 //! snapshot cadence and the ring flush, and [`ReplayRecorder::stop`] ends it
-//! (world leave, VM death, option off, record limit). `stop` hands the final
-//! batch and the metadata to the writer and waits for the atomic file write.
+//! (world leave, VM death, option off, record limit). [`ReplayRecorder::stop_detached`]
+//! is the same end without waiting for the file: world leave uses it so the game
+//! thread never waits on the write, while VM death / unload call `stop` and wait.
+//! `stop` hands the final batch and the metadata to the writer and waits for the
+//! atomic file write.
 //!
 //! # Wire mapping
 //!
@@ -455,6 +458,12 @@ pub trait RecordSink {
     /// Write the finished recording. Called once per session.
     fn finish(&mut self, metadata: RecordingMetadata, summary: RecordingSummary) -> bool;
 
+    /// Like [`Self::finish`], but the write is left to the writer thread.
+    /// Default: wait, like [`Self::finish`].
+    fn finish_detached(&mut self, metadata: RecordingMetadata, summary: RecordingSummary) -> bool {
+        self.finish(metadata, summary)
+    }
+
     /// Whether the sink can still take work.
     fn is_open(&self) -> bool {
         true
@@ -693,6 +702,18 @@ impl<C: Clock, S: RecordSink> ReplayRecorder<C, S> {
 
     /// End the session and write the file. Idempotent: a second call is a no-op.
     pub fn stop(&mut self, reason: StopReason) -> bool {
+        self.end_session(reason, true)
+    }
+
+    /// End the session like [`Self::stop`], but hand the final write to the
+    /// writer thread instead of waiting for the file: the game thread only
+    /// enqueues. Use on world leave; use [`Self::stop`] on VM death / unload,
+    /// where the process may exit before the writer finishes.
+    pub fn stop_detached(&mut self, reason: StopReason) -> bool {
+        self.end_session(reason, false)
+    }
+
+    fn end_session(&mut self, reason: StopReason, wait: bool) -> bool {
         if self.state != RecorderState::Recording {
             return false;
         }
@@ -714,7 +735,11 @@ impl<C: Clock, S: RecordSink> ReplayRecorder<C, S> {
         self.summary.duration_ms = self.summary.duration_ms.max(time);
         self.summary.stop_reason = Some(reason);
         let metadata = self.metadata.take().unwrap_or_default();
-        let written = self.sink.finish(metadata, self.summary.clone());
+        let written = if wait {
+            self.sink.finish(metadata, self.summary.clone())
+        } else {
+            self.sink.finish_detached(metadata, self.summary.clone())
+        };
         self.state = RecorderState::Idle;
         eprintln!(
             "[ojbs-agent] replay: stopped reason={reason:?} records={} dropped={} snapshots={} duration={}ms written={written}",
@@ -917,6 +942,20 @@ impl RecordSink for ReplaySink {
             eprintln!("[ojbs-agent] replay: writer did not finish in time; leaving it to complete");
         }
         written
+    }
+
+    fn finish_detached(&mut self, metadata: RecordingMetadata, summary: RecordingSummary) -> bool {
+        // The ack receiver is dropped: the writer completes the file on its own
+        // thread and its `ack.send` failure is ignored. The worker handle stays in
+        // the sink (dropped with it), so the thread is never joined here.
+        let (ack_tx, _ack_rx) = mpsc::channel();
+        self.tx
+            .send(WriteJob::Finish {
+                metadata,
+                summary,
+                ack: ack_tx,
+            })
+            .is_ok()
     }
 
     fn is_open(&self) -> bool {
@@ -1357,6 +1396,22 @@ mod tests {
             assert_eq!(rec.sink().finished.len(), 1);
             assert_eq!(rec.sink().finished[0].1.stop_reason, Some(reason));
         }
+    }
+
+    #[test]
+    fn detached_stop_ends_the_session_without_waiting() {
+        let mut rec = recorder("C:/replays/run.rewind");
+        rec.on_world_join(join());
+        rec.on_packet(Direction::Inbound, S3F_CUSTOM_PAYLOAD, &[1, 2]);
+        assert!(rec.stop_detached(StopReason::WorldLeave));
+        assert_eq!(rec.state(), RecorderState::Idle);
+        assert_eq!(rec.sink().pushed.len(), 1, "the tail reached the sink");
+        assert_eq!(rec.sink().finished.len(), 1);
+        assert_eq!(
+            rec.sink().finished[0].1.stop_reason,
+            Some(StopReason::WorldLeave)
+        );
+        assert!(!rec.stop_detached(StopReason::WorldLeave), "idempotent");
     }
 
     #[test]

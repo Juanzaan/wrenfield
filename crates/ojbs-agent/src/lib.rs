@@ -10,6 +10,9 @@
 //!   outbound custom payloads (`bcy.a(ff)` when the packet is `im`), reading fields through
 //!   JNI without transforming bytecode. Chat lines are scanned for coordinates with the same
 //!   patterns Lunar ships in `waypoint-patterns.json` (the `/f rally` waypoint path).
+//!   With `replay=<file>` the same breakpoints feed the replay recorder: every intercepted
+//!   plugin message is enqueued into a bounded ring (the game thread never does the IO) and a
+//!   writer thread produces the `.mcpr` / `.rewind` file.
 //! - On outbound `MC|Brand` (once per join) the agent injects `REGISTER` with the NUL-separated
 //!   channel list `lunar:apollo\0apollo:json\0lunarclient:pm` and then sends the Apollo
 //!   `PlayerHandshakeMessage` (`google.protobuf.Any`) on `lunar:apollo`. A server `REGISTER`
@@ -67,6 +70,18 @@
 //!                               defined, duplicate, or past the registry cap - is skipped
 //!                               with one log line and never aborts the VM. A rule that fails
 //!                               while patching leaves that class's original bytes in place.
+//!   replay=<file.mcpr|file.rewind>[,limit=<records>][,snapshot=<seconds>]
+//!                               record intercepted plugin messages (both directions) plus
+//!                               tick markers into a ReplayMod `.mcpr` or Lunar Rewind
+//!                               `.rewind` file (see `replay_recording`). `replay=` arms the
+//!                               tick hook; the session starts on world join, stops on world
+//!                               leave and is flushed on VM death / unload. Payload hooks are
+//!                               required for packets to be captured (`limit=` caps records,
+//!                               `snapshot=` sets the keyframe cadence). Capture is limited to
+//!                               what the armed breakpoints expose: every plugin message in
+//!                               both directions plus tick markers. Full S2C/C2S capture would
+//!                               need the generic `ek.channelRead0` inbound path and outbound
+//!                               `ff` serialization with the id from `el.a(fg, ff)`.
 //!
 //! Route A appearance metadata (`cosmetics=on`; default off — no network, no files):
 //!   cosmetics=on|off            enable periodic Route A appearance refresh (default off). Every
@@ -106,6 +121,7 @@
 mod apollo_client;
 mod apollo_modules;
 mod appearance_display;
+pub mod dryrun;
 mod hooks;
 mod native;
 mod render;
@@ -125,6 +141,10 @@ use apollo_modules::{ApolloModuleSnapshot, ApolloModuleState};
 use appearance_display::{derive_display, AppearanceDisplayState};
 use hooks::{HookFlags, HookKind, HookState};
 use render_scene::{ModelCache, RenderSceneState, TextureCache};
+use replay_recording::{
+    Direction, JoinInfo, RecorderState, ReplayRecorder, ReplaySink, ReplaySpec, StopReason,
+    SystemClock,
+};
 use jvmti_bindings::prelude::*;
 use ojbs_core::apollo::{
     self, ApolloWaypointSnapshot, ApolloWaypoints, DisplayBeaconBeam, DisplayBorder,
@@ -173,6 +193,10 @@ struct Config {
     /// False when `rules=off`: only explicit `transform=` specs are armed.
     rules_enabled: bool,
     transform: Vec<String>,
+    /// Replay capture (`replay=<file.mcpr|file.rewind>[,limit=<records>][,snapshot=<seconds>]`).
+    replay: Option<ReplaySpec>,
+    /// Why `replay=` was rejected; logged once at load.
+    replay_error: Option<String>,
 }
 
 impl Default for Config {
@@ -199,6 +223,8 @@ impl Default for Config {
             rules: None,
             rules_enabled: true,
             transform: Vec::new(),
+            replay: None,
+            replay_error: None,
         }
     }
 }
@@ -213,6 +239,12 @@ fn normalize_prefixes(value: &str) -> Vec<String> {
 
 fn parse_config(options: &str) -> Config {
     let mut config = Config::default();
+    // `replay=` is the only option with comma-separated sub-fields. The JVM splits
+    // `-agentpath:...=a,b` on every comma, so `limit=` / `snapshot=` arrive as separate
+    // options: collect them here and re-join them with the path before parsing.
+    let mut replay_text: Option<String> = None;
+    let mut replay_limit: Option<String> = None;
+    let mut replay_snapshot: Option<String> = None;
     for part in options.split(',') {
         let part = part.trim();
         if part.is_empty() {
@@ -310,6 +342,14 @@ fn parse_config(options: &str) -> Config {
                     config.rules_enabled = true;
                 }
             },
+            "replay" => {
+                if !value.is_empty() {
+                    replay_text = Some(value.to_string());
+                }
+            }
+            // Continuation fields of `replay=` (see the split note above).
+            "limit" => replay_limit = Some(value.to_string()),
+            "snapshot" | "snapshot-interval" => replay_snapshot = Some(value.to_string()),
             "log" => match value.to_ascii_lowercase().as_str() {
                 "classes" => config.log_classes = true,
                 "all" => {
@@ -322,9 +362,26 @@ fn parse_config(options: &str) -> Config {
             _ => {}
         }
     }
-    // The state snapshot and the appearance collector are fed from the tick hook; requesting
-    // either arms tick.
-    if config.state.is_some() || config.cosmetics {
+    // A path with its continuation fields re-joined parses like the documented
+    // `replay=<path>[,limit=..][,snapshot=..]`; a bad value is logged at load, never guessed.
+    if let Some(path) = replay_text {
+        let mut text = path;
+        if let Some(limit) = replay_limit {
+            text.push_str(",limit=");
+            text.push_str(&limit);
+        }
+        if let Some(snapshot) = replay_snapshot {
+            text.push_str(",snapshot=");
+            text.push_str(&snapshot);
+        }
+        match ReplaySpec::parse(&text) {
+            Ok(spec) => config.replay = Some(spec),
+            Err(error) => config.replay_error = Some(error.to_string()),
+        }
+    }
+    // The state snapshot, the appearance collector and the replay recorder are fed from the
+    // tick hook; requesting any arms tick.
+    if config.state.is_some() || config.cosmetics || config.replay.is_some() {
         config.hooks.tick = true;
     }
     config
@@ -958,6 +1015,70 @@ fn spawn_cosmetic_worker(
     }
 }
 
+/// Replay capture state: the recorder is created lazily on the first hook that
+/// feeds it and dropped when its writer can no longer take a session.
+struct ReplayState {
+    recorder: Option<ReplayRecorder<SystemClock, ReplaySink>>,
+    /// Set after a recorder panic or the final VM-death/unload stop: the
+    /// recorder is never called again (a failed recorder must not break a hook).
+    closed: bool,
+}
+
+impl ReplayState {
+    fn new() -> Self {
+        Self {
+            recorder: None,
+            closed: false,
+        }
+    }
+
+    /// Disable replay for the rest of the session, with one log line.
+    fn fail(&mut self) {
+        if !self.closed {
+            eprintln!("[ojbs-agent] replay recorder failed; disabled for this session");
+        }
+        self.closed = true;
+        self.recorder = None;
+    }
+}
+
+/// One tick's view of the world, for the replay join/leave trigger.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WorldPresence {
+    /// World and local player are both set: a session can record.
+    Loaded,
+    /// World set, player not yet: a transition (respawn/dimension), not a leave.
+    Loading,
+    /// No world: disconnected or not joined yet.
+    Gone,
+}
+
+/// Fold `ave.f` (world) / `ave.h` (player) presence into [`WorldPresence`].
+fn world_presence(world: bool, player: bool) -> WorldPresence {
+    match (world, player) {
+        (true, true) => WorldPresence::Loaded,
+        (true, false) => WorldPresence::Loading,
+        (false, _) => WorldPresence::Gone,
+    }
+}
+
+/// What the replay wiring does for one world observation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReplayAction {
+    Start,
+    Stop,
+    None,
+}
+
+/// Pure join/leave decision: one recording per continuous world presence.
+fn replay_action(recording: bool, presence: WorldPresence) -> ReplayAction {
+    match (recording, presence) {
+        (false, WorldPresence::Loaded) => ReplayAction::Start,
+        (true, WorldPresence::Gone) => ReplayAction::Stop,
+        _ => ReplayAction::None,
+    }
+}
+
 pub struct OjbsAgent {
     config: OnceLock<Config>,
     counters: Counters,
@@ -1003,6 +1124,8 @@ pub struct OjbsAgent {
     /// In-world cosmetics scene (decoded cloak/wings textures + attachments) built by the same
     /// worker; the render thread pushes `scene` into `OjbsWorld` when `revision` changes.
     render_scene: Arc<Mutex<RenderSceneState>>,
+    /// Replay capture (`replay=`): hooks only enqueue; the writer thread owns the file.
+    replay: Mutex<ReplayState>,
 }
 
 impl Default for OjbsAgent {
@@ -1029,6 +1152,7 @@ impl Default for OjbsAgent {
             render: Mutex::new(render::RenderState::default()),
             appearance_display: Arc::new(Mutex::new(AppearanceDisplayState::default())),
             render_scene: Arc::new(Mutex::new(RenderSceneState::default())),
+            replay: Mutex::new(ReplayState::new()),
         }
     }
 }
@@ -1243,6 +1367,20 @@ impl OjbsAgent {
                     .filter(|n| *n >= 0)
                     .map(|n| n as usize),
             };
+            // Replay capture: the Apollo paths above already hold the bytes; every other
+            // channel is read here, bounded by the record cap. Non-consuming getBytes.
+            let replay_bytes = if self.config().replay.is_some() && bytes.is_none() {
+                read_buffer_bytes(
+                    jni,
+                    cls,
+                    packet,
+                    c"b",
+                    c"Lem;",
+                    replay_recording::MAX_RECORD_BYTES,
+                )
+            } else {
+                None
+            };
             let net_handler = jvmti
                 .get_local_object(thread, 0, 0)
                 .ok()
@@ -1261,6 +1399,12 @@ impl OjbsAgent {
                 .map(|b| b.to_string())
                 .unwrap_or_else(|| "?".into());
             eprintln!("[ojbs-agent] payload-in #{count} channel={channel} bytes={len_text}");
+            // Replay: every inbound plugin message, with the bytes already read above.
+            self.replay_payload(
+                Direction::Inbound,
+                &channel,
+                bytes.as_deref().or(replay_bytes.as_deref()),
+            );
             if is_apollo {
                 match bytes {
                     Some(bytes) => match apollo::decode_any_ext(&bytes) {
@@ -1318,6 +1462,12 @@ impl OjbsAgent {
                     ),
                 }
             } else if is_register {
+                // A server REGISTER arrives on join; it opens the replay even when the
+                // outbound MC|Brand hook is off.
+                if self.config().replay.is_some() {
+                    let join = read_join_info(jni, net_handler.unwrap_or(std::ptr::null_mut()));
+                    self.replay_join(join);
+                }
                 match &bytes {
                     Some(raw) => {
                         let channels = apollo_client::parse_register_channels(raw);
@@ -1540,6 +1690,19 @@ impl OjbsAgent {
             }
             let channel = read_string_field(jni, cls, packet, c"a").unwrap_or_else(|| "<null>".into());
             let bytes = read_buffer_len(jni, cls, packet, c"b", c"Lem;");
+            // Replay needs the payload bytes, not just the length; bounded, non-consuming.
+            let replay_bytes = if self.config().replay.is_some() {
+                read_buffer_bytes(
+                    jni,
+                    cls,
+                    packet,
+                    c"b",
+                    c"Lem;",
+                    replay_recording::MAX_RECORD_BYTES,
+                )
+            } else {
+                None
+            };
             let net_handler = jvmti.get_local_object(thread, 0, 0).ok().filter(|h| !h.is_null());
             jni.delete_local_ref(cls);
             jni.delete_local_ref(packet);
@@ -1555,6 +1718,13 @@ impl OjbsAgent {
                 "[ojbs-agent] payload-out #{count} channel={channel} bytes={}",
                 bytes.map(|b| b.to_string()).unwrap_or_else(|| "?".into())
             );
+            // Replay: every outbound plugin message, and the session opens on MC|Brand
+            // (the client's once-per-join marker, independent of the Apollo register).
+            self.replay_payload(Direction::Outbound, &channel, replay_bytes.as_deref());
+            if channel == "MC|Brand" && self.config().replay.is_some() {
+                let join = read_join_info(jni, net_handler.unwrap_or(std::ptr::null_mut()));
+                self.replay_join(join);
+            }
             // The client sends `MC|Brand` once per join: register our Apollo channels and send
             // the Apollo `PlayerHandshakeMessage` right there so Apollo servers see us as a
             // Lunar-compatible client. The handshake latch resets for each join.
@@ -1668,6 +1838,7 @@ impl OjbsAgent {
                     self.queue_cosmetics(uuids);
                 }
             }
+            self.replay_tick(jni, this);
             jni.delete_local_ref(this);
         }
     }
@@ -1725,6 +1896,129 @@ impl OjbsAgent {
         } else {
             eprintln!("[ojbs-agent] cosmetics flush timed out; leaving the worker to finish");
         }
+    }
+
+    // -- replay capture -----------------------------------------------------
+
+    /// Run `f` on the replay recorder, creating it on first use.
+    ///
+    /// Hooks only enqueue into the recorder's bounded ring; the writer thread does
+    /// the IO. A recorder panic is caught and disables replay for the session so a
+    /// broken recorder can never break the hook that fed it.
+    fn with_replay(&self, f: impl FnOnce(&mut ReplayRecorder<SystemClock, ReplaySink>)) {
+        let Some(spec) = self.config().replay.clone() else {
+            return;
+        };
+        let Ok(mut state) = self.replay.lock() else {
+            return;
+        };
+        if state.closed {
+            return;
+        }
+        if state.recorder.is_none() {
+            state.recorder = Some(ReplayRecorder::new(
+                spec.clone(),
+                SystemClock::new(),
+                replay_recording::spawn_replay_writer(spec),
+            ));
+        }
+        let Some(recorder) = state.recorder.as_mut() else {
+            return;
+        };
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(recorder)));
+        if outcome.is_err() {
+            state.fail();
+        }
+    }
+
+    /// Open a replay session. The first join signal wins; later ones while
+    /// recording (dimension change, repeated REGISTER) are ignored by the recorder.
+    fn replay_join(&self, join: JoinInfo) {
+        self.with_replay(|recorder| {
+            recorder.on_world_join(join);
+        });
+    }
+
+    /// One intercepted plugin message, inbound or outbound.
+    fn replay_payload(&self, direction: Direction, channel: &str, payload: Option<&[u8]>) {
+        let Some(payload) = payload else {
+            return;
+        };
+        if channel == "<null>" {
+            // The channel field was unreadable; a wrong label is worse than no record.
+            return;
+        }
+        self.with_replay(|recorder| {
+            recorder.on_custom_payload(direction, channel, payload);
+        });
+    }
+
+    /// Whether a replay session is open (the tick join/leave trigger reads this).
+    fn replay_recording(&self) -> bool {
+        self.replay
+            .lock()
+            .ok()
+            .and_then(|state| state.recorder.as_ref().map(|recorder| recorder.state()))
+            .is_some_and(|state| state == RecorderState::Recording)
+    }
+
+    /// Per-tick replay housekeeping: join/leave from world presence, then the
+    /// snapshot cadence and ring flush. Only cheap field reads and bounded enqueues.
+    fn replay_tick(&self, jni: &JniEnvRef<'_>, minecraft: jni::jobject) {
+        if self.config().replay.is_none() {
+            return;
+        }
+        let (world, player) = unsafe { world_flags(jni, minecraft) };
+        match replay_action(self.replay_recording(), world_presence(world, player)) {
+            ReplayAction::Start => {
+                let join = unsafe { read_join_info_from_mc(jni, minecraft) };
+                self.replay_join(join);
+            }
+            ReplayAction::Stop => self.replay_leave(),
+            ReplayAction::None => {}
+        }
+        self.with_replay(|recorder| {
+            recorder.on_tick();
+        });
+    }
+
+    /// Stop the session at a world leave without waiting for the file write, then
+    /// drop the recorder so the next join opens a fresh file.
+    fn replay_leave(&self) {
+        let Ok(mut state) = self.replay.lock() else {
+            return;
+        };
+        if let Some(recorder) = state.recorder.as_mut() {
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                recorder.stop_detached(StopReason::WorldLeave)
+            }));
+            if outcome.is_err() {
+                state.fail();
+                return;
+            }
+        }
+        state.recorder = None;
+    }
+
+    /// Final stop for VM death / agent unload: writes the file and waits for it.
+    fn replay_stop(&self) {
+        let Ok(mut state) = self.replay.lock() else {
+            return;
+        };
+        if state.closed {
+            return;
+        }
+        if let Some(recorder) = state.recorder.as_mut() {
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                recorder.stop(StopReason::VmDeath)
+            }));
+            if outcome.is_err() {
+                state.fail();
+                return;
+            }
+        }
+        state.closed = true;
+        state.recorder = None;
     }
 
     /// Per-frame render helper at breakpoint on `ave.h()V` (`updateDisplay`, after world +
@@ -2384,6 +2678,160 @@ unsafe fn read_entity_uuid(jni: &JniEnvRef<'_>, entity: jni::jobject) -> Option<
             clear_exc(jni);
         }
         result
+    }
+}
+
+/// `ave.f` (world) / `ave.h` (player) presence for the replay join/leave trigger.
+unsafe fn world_flags(jni: &JniEnvRef<'_>, minecraft: jni::jobject) -> (bool, bool) {
+    unsafe {
+        let mc_cls = jni.get_object_class(minecraft);
+        if mc_cls.is_null() {
+            clear_exc(jni);
+            return (false, false);
+        }
+        let mut world = false;
+        if let Some(fid) = jni.get_field_id_cstr(mc_cls, c"f", c"Lbdb;") {
+            let obj = jni.get_object_field(minecraft, fid);
+            world = !obj.is_null();
+            if !obj.is_null() {
+                jni.delete_local_ref(obj);
+            }
+        }
+        clear_exc(jni);
+        let mut player = false;
+        if let Some(fid) = jni.get_field_id_cstr(mc_cls, c"h", c"Lbew;") {
+            let obj = jni.get_object_field(minecraft, fid);
+            player = !obj.is_null();
+            if !obj.is_null() {
+                jni.delete_local_ref(obj);
+            }
+        }
+        clear_exc(jni);
+        jni.delete_local_ref(mc_cls);
+        (world, player)
+    }
+}
+
+/// Join labels for the replay metadata, read through `bcy` (NetHandlerPlayClient):
+/// - server address: `bcy.f` (`ave`) -> `ave.Q` (`bde`) -> `b` (`String`)
+/// - world name: `bcy.g` (`bdb`) -> `bdb.x` (`ato`, WorldInfo) -> `k()` (`String`)
+/// - player: `bcy.d` (`GameProfile`) -> `getName()` / `getId().toString()`
+///
+/// Every read is defensive: a missing field clears its exception and leaves that
+/// label empty, and every local reference is released.
+unsafe fn read_join_info(jni: &JniEnvRef<'_>, net_handler: jni::jobject) -> JoinInfo {
+    let mut info = JoinInfo::default();
+    unsafe {
+        if net_handler.is_null() {
+            return info;
+        }
+        let cls = jni.get_object_class(net_handler);
+        if cls.is_null() {
+            clear_exc(jni);
+            return info;
+        }
+
+        // Server address (null in singleplayer / before a server is picked).
+        if let Some(fid) = jni.get_field_id_cstr(cls, c"f", c"Lave;") {
+            let mc = jni.get_object_field(net_handler, fid);
+            clear_exc(jni);
+            if !mc.is_null() {
+                let mc_cls = jni.get_object_class(mc);
+                if let Some(sf) = jni.get_field_id_cstr(mc_cls, c"Q", c"Lbde;") {
+                    let server = jni.get_object_field(mc, sf);
+                    clear_exc(jni);
+                    if !server.is_null() {
+                        let scls = jni.get_object_class(server);
+                        info.server = read_string_field(jni, scls, server, c"b");
+                        jni.delete_local_ref(scls);
+                        jni.delete_local_ref(server);
+                    }
+                }
+                clear_exc(jni);
+                jni.delete_local_ref(mc_cls);
+                jni.delete_local_ref(mc);
+            }
+        } else {
+            clear_exc(jni);
+        }
+
+        // World name.
+        if let Some(fid) = jni.get_field_id_cstr(cls, c"g", c"Lbdb;") {
+            let world = jni.get_object_field(net_handler, fid);
+            clear_exc(jni);
+            if !world.is_null() {
+                let wcls = jni.get_object_class(world);
+                if let Some(inf) = jni.get_field_id_cstr(wcls, c"x", c"Lato;") {
+                    let world_info = jni.get_object_field(world, inf);
+                    clear_exc(jni);
+                    if !world_info.is_null() {
+                        info.world = component_text(jni, world_info, c"k");
+                        jni.delete_local_ref(world_info);
+                    }
+                }
+                clear_exc(jni);
+                jni.delete_local_ref(wcls);
+                jni.delete_local_ref(world);
+            }
+        } else {
+            clear_exc(jni);
+        }
+
+        // Player profile: name and UUID.
+        if let Some(fid) = jni.get_field_id_cstr(cls, c"d", c"Lcom/mojang/authlib/GameProfile;") {
+            let profile = jni.get_object_field(net_handler, fid);
+            clear_exc(jni);
+            if !profile.is_null() {
+                let pcls = jni.get_object_class(profile);
+                info.player_name = component_text(jni, profile, c"getName");
+                if let Some(mid) = jni.get_method_id_cstr(pcls, c"getId", c"()Ljava/util/UUID;") {
+                    let uuid = jni.call_object_method(profile, mid, &[]);
+                    clear_exc(jni);
+                    if !uuid.is_null() {
+                        info.player_uuid = component_text(jni, uuid, c"toString");
+                        jni.delete_local_ref(uuid);
+                    }
+                }
+                clear_exc(jni);
+                jni.delete_local_ref(pcls);
+                jni.delete_local_ref(profile);
+            }
+        } else {
+            clear_exc(jni);
+        }
+
+        clear_exc(jni);
+        jni.delete_local_ref(cls);
+    }
+    info
+}
+
+/// [`read_join_info`] for a callback that holds the `Minecraft` instance: `ave.u()` is the
+/// net handler.
+unsafe fn read_join_info_from_mc(jni: &JniEnvRef<'_>, minecraft: jni::jobject) -> JoinInfo {
+    unsafe {
+        let mc_cls = jni.get_object_class(minecraft);
+        if mc_cls.is_null() {
+            clear_exc(jni);
+            return JoinInfo::default();
+        }
+        let handler = match jni.get_method_id_cstr(mc_cls, c"u", c"()Lbcy;") {
+            Some(mid) => {
+                let handler = jni.call_object_method(minecraft, mid, &[]);
+                clear_exc(jni);
+                handler
+            }
+            None => {
+                clear_exc(jni);
+                std::ptr::null_mut()
+            }
+        };
+        let info = read_join_info(jni, handler);
+        if !handler.is_null() {
+            jni.delete_local_ref(handler);
+        }
+        jni.delete_local_ref(mc_cls);
+        info
     }
 }
 
@@ -3227,8 +3675,11 @@ impl Agent for OjbsAgent {
         ) {
             eprintln!("[ojbs-agent] {warning}");
         }
+        if let Some(error) = &config.replay_error {
+            eprintln!("[ojbs-agent] replay option ignored: {error}");
+        }
         eprintln!(
-            "[ojbs-agent] load inspect={:?} show={:?} log_classes={} log_methods={} dump={:?} hooks={:?} apollo={:?} apollo_state={:?} cosmetics={} appearance={:?} appearance_cache={:?} rules={:?} rules_enabled={} transform={:?}",
+            "[ojbs-agent] load inspect={:?} show={:?} log_classes={} log_methods={} dump={:?} hooks={:?} apollo={:?} apollo_state={:?} cosmetics={} appearance={:?} appearance_cache={:?} rules={:?} rules_enabled={} transform={:?} replay={:?}",
             config.inspect,
             config.show,
             config.log_classes,
@@ -3243,6 +3694,7 @@ impl Agent for OjbsAgent {
             config.rules.as_ref().map(|p| p.display().to_string()),
             config.rules_enabled,
             config.transform,
+            config.replay.as_ref().map(|s| s.path.display().to_string()),
         );
         let _ = self.config.set(config.clone());
 
@@ -3546,6 +3998,8 @@ impl Agent for OjbsAgent {
     }
 
     fn vm_death(&self, _context: CallbackContext<'_>) {
+        // Finish the replay file before the VM goes away (idempotent with unload).
+        self.replay_stop();
         let (armed, chat, pin, pout, ticks, entities) = self
             .hooks
             .lock()
@@ -3573,6 +4027,8 @@ impl Agent for OjbsAgent {
     }
 
     fn on_unload(&self, _context: AgentUnloadContext<'_>) {
+        // Finish the replay file first: it is the only output with a pending write.
+        self.replay_stop();
         // Drain queued waypoint writes before the VM goes away; the worker owns the store.
         self.flush_waypoints();
         self.flush_state();
@@ -3693,6 +4149,63 @@ mod tests {
         assert!(none.hooks.tick && !none.hooks.chat && !none.hooks.payload_in);
         let empty = parse_config("state=");
         assert_eq!(empty.state, None);
+    }
+
+    #[test]
+    fn replay_option_arms_tick_and_merges_continuation_fields() {
+        let off = parse_config("");
+        assert!(off.replay.is_none());
+        assert!(off.replay_error.is_none());
+        assert!(!off.hooks.tick, "tick stays off unless asked for or needed by replay=");
+
+        let on = parse_config("replay=C:/replays/session.rewind");
+        let spec = on.replay.expect("replay spec");
+        assert_eq!(spec.path, PathBuf::from("C:/replays/session.rewind"));
+        assert!(on.hooks.tick, "replay= arms the tick hook automatically");
+        assert!(on.hooks.payload_in && on.hooks.payload_out, "default hooks stay on");
+
+        // The JVM splits agent options on ',': limit= / snapshot= arrive separately and are
+        // re-joined with the replay path.
+        let merged = parse_config("replay=C:/r/s.mcpr,limit=50,snapshot=10");
+        let spec = merged.replay.expect("merged spec");
+        assert_eq!(spec.limit, 50);
+        assert_eq!(spec.snapshot_interval_ms, 10_000);
+
+        let bad = parse_config("replay=session.mp4");
+        assert!(bad.replay.is_none());
+        assert!(bad.replay_error.is_some(), "a bad value is reported, never guessed");
+    }
+
+    #[test]
+    fn replay_join_leave_trigger() {
+        // First world load starts one recording.
+        assert_eq!(
+            replay_action(false, world_presence(true, true)),
+            ReplayAction::Start
+        );
+        // Re-fires while recording (dimension change, repeated REGISTER) do not restart.
+        assert_eq!(
+            replay_action(true, world_presence(true, true)),
+            ReplayAction::None
+        );
+        // A world object without a player is a transition, not a leave.
+        assert_eq!(
+            replay_action(true, world_presence(true, false)),
+            ReplayAction::None
+        );
+        assert_eq!(
+            replay_action(false, world_presence(true, false)),
+            ReplayAction::None
+        );
+        // Disconnect stops exactly once.
+        assert_eq!(
+            replay_action(true, world_presence(false, false)),
+            ReplayAction::Stop
+        );
+        assert_eq!(
+            replay_action(false, world_presence(false, false)),
+            ReplayAction::None
+        );
     }
 
     #[test]
