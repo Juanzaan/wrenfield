@@ -56,6 +56,11 @@ import java.nio.IntBuffer;
  *   public static void playTrack(String)                descriptor (Ljava/lang/String;)V
  *   public static void stopTrack()                      descriptor ()V
  *
+ * Client commands (research/120): executeClientCommand(String) runs one '/'-prefixed
+ * line and returns its feedback; getCommandCompletions(String) returns tab values for
+ * the text before the cursor; pollChatOutgoing() carries the server-bound line and
+ * pollPendingAction() what a stubbed handler queued for the agent.
+ *
  * onFrame never throws into the game: every failure is caught, counted, and after
  * MAX_CONSECUTIVE_ERRORS in a row the helper disables itself for the life of the JVM.
  *
@@ -14436,6 +14441,12 @@ public final class OjbsHelper {
      * The agent bridge is the sender: the helper owns the field, not the connection.
      */
     public static String pollChatOutgoing() {
+        // Command-generated lines (sendcoords, warp, locraw) share this bridge with the
+        // chat input; the bounded command ring drains first so a typed line is never lost.
+        String queued = commandPollOutgoing();
+        if (queued != null) {
+            return queued;
+        }
         String out = chatOutgoing;
         chatOutgoing = null;
         return out;
@@ -14574,8 +14585,17 @@ public final class OjbsHelper {
         if (result == CHAT_INPUT_SUBMIT) {
             String line = chatInputSubmit();
             if (line != null && !line.isEmpty()) {
-                chatOutgoing = truncate(line, CHAT_PENDING_MAX);
+                // Client commands are consumed here; only a line the registry does not
+                // know goes to the server unchanged (Lunar cancels on match only).
+                if (line.charAt(0) != COMMAND_PREFIX || !commandDispatch(line)) {
+                    chatOutgoing = truncate(line, CHAT_PENDING_MAX);
+                } else if (commandFeedback != null && !commandFeedback.isEmpty()) {
+                    addChatMessage(commandFeedback);
+                }
             }
+            chatRepeatKey = -1;
+        } else if (result == CHAT_INPUT_COMPLETE) {
+            chatComplete(getCommandCompletions(chatInput.substring(0, chatInputCursor)));
             chatRepeatKey = -1;
         } else if (result == CHAT_INPUT_CONSUMED) {
             chatRepeatKey = key;
@@ -17429,6 +17449,1304 @@ public final class OjbsHelper {
         }
         lastSoundErrorMillis = now;
         System.err.println("[ojbs] sound " + where + " failed: " + t);
+    }
+
+    // ---- Client command registry (research/120) -------------------------------------------
+    // Port of Lunar's ClientCommand framework (research/120 §1-2): fixed '/' prefix,
+    // case-sensitive literal match, whitespace-only tokens, no quote handling, terminal
+    // greedy argument. Everything is parallel arrays - the helper ships a fixed class list,
+    // so no per-command object and no inner class exists.
+    //
+    // Entry points:
+    //   executeClientCommand(String)    agent/JNI: run one line, echo feedback, return it
+    //   getCommandCompletions(String)   agent/JNI: tab values for the text before the cursor
+    //   pollChatOutgoing()              the next server-bound line (command queue first)
+    //   pollPendingAction()             what a stubbed handler queued for the agent
+    //
+    // Handlers return their feedback string; a handler with multi-line output echoes it
+    // itself and returns null. Extra arguments after the declared spec fail the parse,
+    // exactly like Brigadier.
+
+    /** Client command prefix: fixed '/', like Lunar (research/120 §1.1). */
+    public static final char COMMAND_PREFIX = '/';
+    /** Maximum whitespace-separated tokens read from one command line. */
+    public static final int COMMAND_MAX_ARGS = 16;
+    /** Maximum characters kept from one argument. */
+    public static final int COMMAND_MAX_ARG_CHARS = 256;
+    /** Maximum characters kept from one pending action. */
+    public static final int COMMAND_MAX_PENDING = 160;
+    /** Pending agent actions kept before the oldest is dropped. */
+    public static final int COMMAND_MAX_PENDING_ACTIONS = 16;
+    /** Server-bound command lines kept before the agent polls them. */
+    public static final int COMMAND_MAX_OUTGOING = 8;
+    /** Player names kept by the chat-waypoint blacklist (Lunar's resets on restart). */
+    public static final int COMMAND_MAX_BLACKLIST = 64;
+    /** Warp names kept for /warp completion. */
+    public static final int COMMAND_MAX_WARPS = 128;
+    /** Item ids kept for /lcitem completion. */
+    public static final int COMMAND_MAX_ITEMS = 128;
+    /** Tier lines kept per provider. */
+    public static final int COMMAND_MAX_TIER_LINES = 16;
+    /** Players with pushed tier data. */
+    public static final int COMMAND_MAX_TIER_PLAYERS = 8;
+    /** Longest duration accepted by the duration parser: one year. */
+    public static final long COMMAND_MAX_DURATION_MILLIS = 365L * 24L * 60L * 60L * 1000L;
+    /** Completion values returned at most. */
+    public static final int COMMAND_MAX_COMPLETIONS = 64;
+
+    private static final Object COMMAND_LOCK = new Object();
+
+    // Argument kinds, Lunar's parser set (research/120 §1.2).
+    private static final int ARG_STRING = 0;
+    private static final int ARG_GREEDY = 1;
+    private static final int ARG_INT = 2;
+    private static final int ARG_DOUBLE = 3;
+    private static final int ARG_DURATION = 4;
+    private static final int ARG_PLAYER = 5;
+    private static final int ARG_ENUM = 6;
+
+    // Registry indices; the order is the order COMMAND_NAMES declares.
+    private static final int CMD_SENDCOORDS = 0;
+    private static final int CMD_WARP = 1;
+    private static final int CMD_LCDWP = 2;
+    private static final int CMD_CHATWAYPOINTBLACKLIST = 3;
+    private static final int CMD_LCITEM = 4;
+    private static final int CMD_PV = 5;
+    private static final int CMD_LCPV = 6;
+    private static final int CMD_LCTIERS = 7;
+    private static final int CMD_ROUTE = 8;
+    private static final int CMD_TESTCMD = 9;
+    private static final int CMD_LOCRAW = 10;
+    private static final int CMD_TOGGLE = 11;
+    private static final int CMD_WAYPOINT = 12;
+    private static final int CMD_HUD = 13;
+    private static final int CMD_HELP = 14;
+    private static final int CMD_CONFIG = 15;
+
+    /** Registered command names, matched case-sensitively against the first token. */
+    private static final String[] COMMAND_NAMES = {
+        "sendcoords", "warp", "lcdwp", "chatwaypointblacklist", "lcitem", "pv", "lcpv",
+        "lctiers", "route", "testcmd", "locraw", "toggle", "waypoint", "hud", "help", "config"
+    };
+    /**
+     * Alias lists, one row per command. Lunar's framework has no alias mechanism (the only
+     * same-action pair is pv/lcpv, selected by a setting), so every row is empty; the table
+     * exists so an alias can be added without touching the dispatch.
+     */
+    private static final String[][] COMMAND_ALIASES = new String[COMMAND_NAMES.length][];
+    /**
+     * Argument spec, one token per argument: {@code req:} or {@code opt:} + kind
+     * ({@code string|greedy|int|double|duration|player|enum}) + optional {@code :values}
+     * for enums. A missing spec means the command takes no arguments.
+     */
+    private static final String[] COMMAND_ARGS = {
+        "opt:enum:all,party,guild,officer,coop", // sendcoords
+        "opt:greedy",                            // warp
+        "opt:enum:deleteall",                    // lcdwp
+        "req:string",                            // chatwaypointblacklist (usage on a bad name)
+        "opt:greedy",                            // lcitem
+        "req:player",                            // pv
+        "req:player",                            // lcpv
+        "opt:player",                            // lctiers
+        "opt:greedy",                            // route
+        "req:enum:word,greedy,username,int,double,time opt:greedy", // testcmd
+        "",                                      // locraw
+        "req:string opt:enum:on,off",             // toggle
+        "req:enum:add,remove,list opt:greedy",    // waypoint
+        "opt:string",                            // hud
+        "",                                      // help
+        "opt:greedy"                             // config
+    };
+
+    /** Route subcommands, the static map from ndyozxjoysoalj (research/120 §2.1). */
+    private static final String[] ROUTE_SUBCOMMANDS = {
+        "help", "save", "start", "clone", "cancel", "reset", "info", "show", "delete",
+        "select", "deselect", "section", "list", "meta", "sectionmeta", "whitelist", "blacklist"
+    };
+    /** Route subcommands that are nested groups needing a child. */
+    private static final String[] ROUTE_GROUPS = {"meta", "sectionmeta", "whitelist", "blacklist"};
+    /** One-line usage per route subcommand, same order as ROUTE_SUBCOMMANDS. */
+    private static final String[] ROUTE_USAGE = {
+        "help", "save <name>", "start [section]", "clone <name> <new>", "cancel",
+        "reset", "info", "show [name]", "delete <name>", "select <name>", "deselect",
+        "section <name>", "list", "meta <get|set|hide>", "sectionmeta <get|set|hide>",
+        "whitelist <add|remove|list>", "blacklist <add|remove|list>"
+    };
+
+    /** sendcoords mode -> channel prefix, same order as the enum (research/120 §2.1). */
+    private static final String[] SENDCOORDS_MODES = {"all", "party", "guild", "officer", "coop"};
+    private static final String[] SENDCOORDS_CHANNELS = {"/ac ", "/pc ", "/gc ", "/oc ", "/cc "};
+
+    // Parsed line: token[0] is the command, commandArgValues holds the spec arguments.
+    private static final String[] commandTokens = new String[COMMAND_MAX_ARGS];
+    private static final String[] commandArgValues = new String[COMMAND_MAX_ARGS];
+    private static int commandArgCount;
+
+    /** Feedback of the last dispatch; null when the handler produced none. */
+    private static String commandFeedback;
+
+    // Server-bound lines (bounded ring, drained by pollChatOutgoing).
+    private static final String[] commandOutgoingLines = new String[COMMAND_MAX_OUTGOING];
+    private static int commandOutgoingHead;
+    private static int commandOutgoingCount;
+
+    // Stubbed-handler actions for the agent (bounded ring, drained by pollPendingAction).
+    private static final String[] commandPendingActions =
+            new String[COMMAND_MAX_PENDING_ACTIONS];
+    private static int commandPendingHead;
+    private static int commandPendingCount;
+
+    // Stores a handler reads. Every one is bounded; setters are safe from any thread.
+    private static final String[] commandBlacklist = new String[COMMAND_MAX_BLACKLIST];
+    private static int commandBlacklistCount;
+    private static final String[] commandWarps = new String[COMMAND_MAX_WARPS];
+    private static int commandWarpCount;
+    private static final String[] commandItems = new String[COMMAND_MAX_ITEMS];
+    private static int commandItemCount;
+    private static volatile String lastLocRaw = "";
+
+    // Tier data pushed by the agent; a name without data prints the documented format
+    // with placeholders. Oldest slot is reused when full.
+    private static final String[] tierPlayerNames = new String[COMMAND_MAX_TIER_PLAYERS];
+    private static final String[] tierProviders = new String[COMMAND_MAX_TIER_PLAYERS];
+    private static final String[] tierOverallLines = new String[COMMAND_MAX_TIER_PLAYERS];
+    private static final String[][] tierModeLines =
+            new String[COMMAND_MAX_TIER_PLAYERS][COMMAND_MAX_TIER_LINES];
+    private static final int[] tierModeCounts = new int[COMMAND_MAX_TIER_PLAYERS];
+    private static int tierPlayerCount;
+
+    // Completion scratch, one bounded pass at a time (TAB only, never per frame).
+    private static final String[] commandCompletion = new String[COMMAND_MAX_COMPLETIONS];
+    private static int commandCompletionCount;
+
+    // ---- Client command registry: entry points -------------------------------------------
+
+    /**
+     * Agent/JNI entry: runs one client command line, echoes its feedback into chat and
+     * returns it. Returns null when the line is not a client command (no '/' prefix or an
+     * unregistered name), so the caller can send it to the server unchanged. Never throws.
+     */
+    public static String executeClientCommand(String line) {
+        try {
+            if (!commandDispatch(line)) {
+                return null;
+            }
+            String feedback = commandFeedback;
+            if (feedback != null && !feedback.isEmpty()) {
+                addChatMessage(feedback);
+            }
+            return feedback;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /**
+     * Tab values for the text before the cursor (agent/JNI and the helper's own TAB path).
+     * Bounded to {@link #COMMAND_MAX_COMPLETIONS}; never null, never throws.
+     */
+    public static String[] getCommandCompletions(String beforeCursor) {
+        try {
+            return commandCompletions(beforeCursor);
+        } catch (Throwable t) {
+            return new String[0];
+        }
+    }
+
+    /** Next pending action queued for the agent, or null. Oldest first. */
+    public static String pollPendingAction() {
+        synchronized (COMMAND_LOCK) {
+            if (commandPendingCount <= 0) {
+                return null;
+            }
+            String out = commandPendingActions[commandPendingHead];
+            commandPendingActions[commandPendingHead] = null;
+            commandPendingHead = (commandPendingHead + 1) % COMMAND_MAX_PENDING_ACTIONS;
+            commandPendingCount--;
+            return out;
+        }
+    }
+
+    /** True when {@code name} is blacklisted from creating temporary chat waypoints. */
+    public static boolean isChatWaypointBlacklisted(String name) {
+        if (name == null) {
+            return false;
+        }
+        synchronized (COMMAND_LOCK) {
+            for (int i = 0; i < commandBlacklistCount; i++) {
+                if (name.equalsIgnoreCase(commandBlacklist[i])) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    public static int getChatWaypointBlacklistCount() {
+        synchronized (COMMAND_LOCK) {
+            return commandBlacklistCount;
+        }
+    }
+
+    /** Server warp list for /warp completion; null or blank entries are dropped. */
+    public static void setWarpList(String[] warps) {
+        synchronized (COMMAND_LOCK) {
+            commandWarpCount = 0;
+            if (warps == null) {
+                return;
+            }
+            for (int i = 0; i < warps.length && commandWarpCount < COMMAND_MAX_WARPS; i++) {
+                String warp = commandCleanToken(warps[i], 32);
+                if (warp != null) {
+                    commandWarps[commandWarpCount++] = warp;
+                }
+            }
+        }
+    }
+
+    /** SkyBlock item ids for /lcitem completion. */
+    public static void setItemList(String[] items) {
+        synchronized (COMMAND_LOCK) {
+            commandItemCount = 0;
+            if (items == null) {
+                return;
+            }
+            for (int i = 0; i < items.length && commandItemCount < COMMAND_MAX_ITEMS; i++) {
+                String item = commandCleanToken(items[i], 48);
+                if (item != null) {
+                    commandItems[commandItemCount++] = item;
+                }
+            }
+        }
+    }
+
+    /**
+     * Tier data for /lctiers: provider name, the "Overall: ..." line and per-mode lines.
+     * Replaces the row for an existing player, appends otherwise, reuses the oldest slot
+     * when full. Null lines are dropped.
+     */
+    public static void pushTierData(String player, String provider, String overall,
+            String[] modes) {
+        String name = commandCleanToken(player, 16);
+        if (name == null) {
+            return;
+        }
+        synchronized (COMMAND_LOCK) {
+            int slot = -1;
+            for (int i = 0; i < tierPlayerCount; i++) {
+                if (name.equalsIgnoreCase(tierPlayerNames[i])) {
+                    slot = i;
+                    break;
+                }
+            }
+            if (slot < 0) {
+                if (tierPlayerCount < COMMAND_MAX_TIER_PLAYERS) {
+                    slot = tierPlayerCount++;
+                } else {
+                    slot = 0; // bounded: the oldest row is the one at 0 after the shift below
+                    for (int i = 0; i < COMMAND_MAX_TIER_PLAYERS - 1; i++) {
+                        tierPlayerNames[i] = tierPlayerNames[i + 1];
+                        tierProviders[i] = tierProviders[i + 1];
+                        tierOverallLines[i] = tierOverallLines[i + 1];
+                        tierModeLines[i] = tierModeLines[i + 1];
+                        tierModeCounts[i] = tierModeCounts[i + 1];
+                    }
+                    slot = COMMAND_MAX_TIER_PLAYERS - 1;
+                }
+            }
+            tierPlayerNames[slot] = name;
+            tierProviders[slot] = commandCleanToken(provider, 48);
+            tierOverallLines[slot] = overall == null ? null : truncate(overall.trim(), 96);
+            String[] lines = new String[COMMAND_MAX_TIER_LINES];
+            int n = 0;
+            if (modes != null) {
+                for (int i = 0; i < modes.length && n < COMMAND_MAX_TIER_LINES; i++) {
+                    if (modes[i] != null && !modes[i].trim().isEmpty()) {
+                        lines[n++] = truncate(modes[i].trim(), 96);
+                    }
+                }
+            }
+            tierModeLines[slot] = lines;
+            tierModeCounts[slot] = n;
+        }
+    }
+
+    /**
+     * Stores the parsed /locraw reply. Lunar gets a JSON object from the server; the four
+     * fields it shows are extracted with a bounded scan, anything else is ignored.
+     */
+    public static void setLocRawReply(String reply) {
+        if (reply == null || reply.trim().isEmpty()) {
+            lastLocRaw = "";
+            return;
+        }
+        String json = truncate(reply.replace('\r', ' ').replace('\n', ' '), 512);
+        StringBuilder sb = new StringBuilder();
+        commandAppendJsonField(sb, json, "server");
+        commandAppendJsonField(sb, json, "gametype");
+        commandAppendJsonField(sb, json, "mode");
+        commandAppendJsonField(sb, json, "map");
+        lastLocRaw = truncate(sb.length() == 0 ? json : sb.toString(), COMMAND_MAX_PENDING);
+    }
+
+    public static String getLocRaw() {
+        return lastLocRaw;
+    }
+
+    // ---- Client command registry: dispatch -----------------------------------------------
+
+    /** Tokenises, matches and runs one line; false when it is not a client command. */
+    private static boolean commandDispatch(String line) {
+        commandFeedback = null;
+        if (line == null || line.isEmpty() || line.charAt(0) != COMMAND_PREFIX) {
+            return false;
+        }
+        int count = commandTokenize(line, commandTokens);
+        if (count == 0 || commandTokens[0].length() < 2) {
+            return false;
+        }
+        // Exactly one leading '/' is stripped before the literal match (CommandParser).
+        int cmd = commandFind(commandTokens[0].substring(1));
+        if (cmd < 0) {
+            return false;
+        }
+        if (!commandParse(cmd, count)) {
+            commandFeedback = "Failed to execute command: " + truncate(line, 120);
+            return true;
+        }
+        try {
+            commandFeedback = commandRun(cmd);
+        } catch (Throwable t) {
+            commandFeedback = "Failed to execute command: " + truncate(line, 120);
+        }
+        return true;
+    }
+
+    /** Registry index for an exact (case-sensitive) command name or alias; -1 unknown. */
+    private static int commandFind(String name) {
+        if (name == null) {
+            return -1;
+        }
+        for (int i = 0; i < COMMAND_NAMES.length; i++) {
+            if (name.equals(COMMAND_NAMES[i])) {
+                return i;
+            }
+        }
+        for (int i = 0; i < COMMAND_ALIASES.length; i++) {
+            String[] aliases = COMMAND_ALIASES[i];
+            if (aliases == null) {
+                continue;
+            }
+            for (int a = 0; a < aliases.length; a++) {
+                if (name.equals(aliases[a])) {
+                    return i;
+                }
+            }
+        }
+        return -1;
+    }
+
+    /** Whitespace split, no quoting; at most {@code out.length} tokens, each capped. */
+    private static int commandTokenize(String line, String[] out) {
+        int count = 0;
+        int i = 0;
+        int n = line.length();
+        while (i < n && count < out.length) {
+            while (i < n && (line.charAt(i) == ' ' || line.charAt(i) == '\t')) {
+                i++;
+            }
+            if (i >= n) {
+                break;
+            }
+            int start = i;
+            while (i < n && line.charAt(i) != ' ' && line.charAt(i) != '\t') {
+                i++;
+            }
+            out[count++] = truncate(line.substring(start, i), COMMAND_MAX_ARG_CHARS);
+        }
+        return count;
+    }
+
+    /** Validates and stores the arguments of one command; false on a parse failure. */
+    private static boolean commandParse(int cmd, int tokenCount) {
+        commandArgCount = 0;
+        String spec = COMMAND_ARGS[cmd];
+        int t = 1;
+        if (spec.isEmpty()) {
+            return tokenCount <= 1;
+        }
+        String[] specs = spec.split(" ");
+        for (int a = 0; a < specs.length && a < COMMAND_MAX_ARGS; a++) {
+            String argSpec = specs[a];
+            boolean required = argSpec.startsWith("req:");
+            String body = argSpec.substring(4);
+            int colon = body.indexOf(':');
+            String kindName = colon < 0 ? body : body.substring(0, colon);
+            String values = colon < 0 ? null : body.substring(colon + 1);
+            int kind = commandKindFromName(kindName);
+            if (kind < 0) {
+                return false;
+            }
+            if (t >= tokenCount) {
+                if (required) {
+                    return false;
+                }
+                break;
+            }
+            if (kind == ARG_GREEDY) {
+                StringBuilder sb = new StringBuilder();
+                while (t < tokenCount) {
+                    if (sb.length() > 0) {
+                        sb.append(' ');
+                    }
+                    sb.append(commandTokens[t++]);
+                }
+                commandArgValues[a] = truncate(sb.toString(), COMMAND_MAX_ARG_CHARS);
+            } else {
+                String token = commandTokens[t++];
+                if (kind == ARG_INT && !commandIsInt(token)) {
+                    return false;
+                }
+                if (kind == ARG_DOUBLE && !commandIsDouble(token)) {
+                    return false;
+                }
+                if (kind == ARG_DURATION && commandParseDuration(token) < 0) {
+                    return false;
+                }
+                if (kind == ARG_PLAYER && !commandIsPlayer(token)) {
+                    return false;
+                }
+                if (kind == ARG_ENUM && !commandInList(values, token)) {
+                    return false;
+                }
+                commandArgValues[a] = token;
+            }
+            commandArgCount = a + 1;
+        }
+        return t >= tokenCount;
+    }
+
+    private static int commandKindFromName(String name) {
+        if ("string".equals(name)) {
+            return ARG_STRING;
+        }
+        if ("greedy".equals(name)) {
+            return ARG_GREEDY;
+        }
+        if ("int".equals(name) || "integer".equals(name)) {
+            return ARG_INT;
+        }
+        if ("double".equals(name)) {
+            return ARG_DOUBLE;
+        }
+        if ("duration".equals(name) || "time".equals(name)) {
+            return ARG_DURATION;
+        }
+        if ("player".equals(name)) {
+            return ARG_PLAYER;
+        }
+        if ("enum".equals(name)) {
+            return ARG_ENUM;
+        }
+        return -1;
+    }
+
+    /** Argument {@code index} of the parsed line, or null. */
+    private static String commandArg(int index) {
+        return index >= 0 && index < commandArgCount ? commandArgValues[index] : null;
+    }
+
+    /** Runs one parsed command. Returns its feedback, or null when it has none. */
+    private static String commandRun(int cmd) {
+        switch (cmd) {
+            case CMD_SENDCOORDS: return commandSendCoords();
+            case CMD_WARP: return commandWarp();
+            case CMD_LCDWP: return commandLcdwp();
+            case CMD_CHATWAYPOINTBLACKLIST: return commandChatWaypointBlacklist();
+            case CMD_LCITEM: return commandLcItem();
+            case CMD_PV:
+            case CMD_LCPV: return commandProfileViewer();
+            case CMD_LCTIERS: return commandLcTiers();
+            case CMD_ROUTE: return commandRoute();
+            case CMD_TESTCMD: return commandTestCmd();
+            case CMD_LOCRAW: return commandLocRaw();
+            case CMD_TOGGLE: return commandToggle();
+            case CMD_WAYPOINT: return commandWaypoint();
+            case CMD_HUD: return commandHud();
+            case CMD_HELP: return commandHelp();
+            case CMD_CONFIG: return commandConfig();
+            default: return null;
+        }
+    }
+
+    // ---- Client command registry: server-bound output and pending actions ----------------
+
+    private static void commandQueueOutgoing(String line) {
+        if (line == null || line.isEmpty()) {
+            return;
+        }
+        synchronized (COMMAND_LOCK) {
+            if (commandOutgoingCount >= COMMAND_MAX_OUTGOING) {
+                commandOutgoingHead = (commandOutgoingHead + 1) % COMMAND_MAX_OUTGOING;
+                commandOutgoingCount--;
+            }
+            int slot = (commandOutgoingHead + commandOutgoingCount) % COMMAND_MAX_OUTGOING;
+            commandOutgoingLines[slot] = truncate(line, CHAT_PENDING_MAX);
+            commandOutgoingCount++;
+        }
+    }
+
+    private static String commandPollOutgoing() {
+        synchronized (COMMAND_LOCK) {
+            if (commandOutgoingCount <= 0) {
+                return null;
+            }
+            String out = commandOutgoingLines[commandOutgoingHead];
+            commandOutgoingLines[commandOutgoingHead] = null;
+            commandOutgoingHead = (commandOutgoingHead + 1) % COMMAND_MAX_OUTGOING;
+            commandOutgoingCount--;
+            return out;
+        }
+    }
+
+    private static void commandQueuePending(String action) {
+        if (action == null || action.isEmpty()) {
+            return;
+        }
+        synchronized (COMMAND_LOCK) {
+            if (commandPendingCount >= COMMAND_MAX_PENDING_ACTIONS) {
+                commandPendingHead = (commandPendingHead + 1) % COMMAND_MAX_PENDING_ACTIONS;
+                commandPendingCount--;
+            }
+            int slot = (commandPendingHead + commandPendingCount) % COMMAND_MAX_PENDING_ACTIONS;
+            commandPendingActions[slot] = truncate(action, COMMAND_MAX_PENDING);
+            commandPendingCount++;
+        }
+    }
+
+    // ---- Client command handlers ---------------------------------------------------------
+
+    /** /sendcoords [all|party|guild|officer|coop]: the channel prefix plus position. */
+    private static String commandSendCoords() {
+        String mode = commandArg(0);
+        String channel = "";
+        if (mode != null) {
+            for (int i = 0; i < SENDCOORDS_MODES.length; i++) {
+                if (SENDCOORDS_MODES[i].equals(mode)) {
+                    channel = SENDCOORDS_CHANNELS[i];
+                    break;
+                }
+            }
+        }
+        bew player = commandLocalPlayer();
+        if (player == null) {
+            return "Failed to execute command: /sendcoords";
+        }
+        // Entity positions are doubles; chat shares block coordinates (floor), the same
+        // rounding the F3 line and Hypixel's coordinate messages use [INFERRED].
+        StringBuilder sb = new StringBuilder(48);
+        sb.append(channel)
+                .append("x: ").append((int) Math.floor(player.s))
+                .append(", y: ").append((int) Math.floor(player.t))
+                .append(", z: ").append((int) Math.floor(player.u));
+        commandQueueOutgoing(sb.toString());
+        return null;
+    }
+
+    /**
+     * /warp [destination]: forwards as a normal chat message. The outgoing ring is the
+     * recursion guard - the forwarded line never re-enters the command input.
+     */
+    private static String commandWarp() {
+        String destination = commandArg(0);
+        commandQueueOutgoing(destination == null ? "/warp" : "/warp " + destination);
+        return null;
+    }
+
+    /**
+     * /lcdwp [deleteall]: the saved dungeon waypoint store lives in the agent, not here.
+     * With no store to clear, the documented "nothing to delete" feedback prints and the
+     * request is queued for the agent.
+     */
+    private static String commandLcdwp() {
+        String action = commandArg(0);
+        if (action == null) {
+            return "/lcdwp deleteall deletes every saved dungeon waypoint, across all rooms and boss floors.";
+        }
+        commandQueuePending("lcdwp:" + action);
+        return "Nothing to delete.";
+    }
+
+    /** /chatwaypointblacklist <username>: the in-memory set Lunar resets on restart. */
+    private static String commandChatWaypointBlacklist() {
+        String name = commandArg(0);
+        if (!commandIsPlayer(name)) {
+            return "Usage: /chatwaypointblacklist <username>";
+        }
+        synchronized (COMMAND_LOCK) {
+            boolean known = false;
+            for (int i = 0; i < commandBlacklistCount; i++) {
+                if (name.equalsIgnoreCase(commandBlacklist[i])) {
+                    known = true;
+                    break;
+                }
+            }
+            if (!known) {
+                if (commandBlacklistCount >= COMMAND_MAX_BLACKLIST) {
+                    for (int i = 0; i < COMMAND_MAX_BLACKLIST - 1; i++) {
+                        commandBlacklist[i] = commandBlacklist[i + 1];
+                    }
+                    commandBlacklistCount = COMMAND_MAX_BLACKLIST - 1;
+                }
+                commandBlacklist[commandBlacklistCount++] = name;
+            }
+        }
+        return "Blacklisted " + name + " from creating temporary waypoints, this will reset"
+                + " the next time you open your game.";
+    }
+
+    /**
+     * /lcitem [remove|whitelist|<item>]: the SkyBlock item-model registry lives in the
+     * agent. With no registry here, the documented usage prints (or the request queues).
+     */
+    private static String commandLcItem() {
+        String action = commandArg(0);
+        if (action == null) {
+            return "Hold a SkyBlock item, then /lcitem <item> to change its model,"
+                    + " /lcitem whitelist to keep its Hypixel model, or /lcitem remove to undo.";
+        }
+        commandQueuePending("lcitem:" + action);
+        return "[ojbs] Queued /lcitem " + truncate(action, 48) + " for the item store.";
+    }
+
+    /**
+     * /pv <name> and /lcpv <name>: the OSR profile-viewer route is not reachable from the
+     * helper, so the route command it would run prints and the open queues for the agent.
+     */
+    private static String commandProfileViewer() {
+        String name = commandArg(0);
+        if (!commandIsPlayer(name)) {
+            return "Failed to execute command: /pv";
+        }
+        commandQueuePending("profile_viewer:" + name);
+        return "/profile_viewer " + name;
+    }
+
+    /** /lctiers [username]: the documented [TierTagger] block, pushed data if present. */
+    private static String commandLcTiers() {
+        String name = commandArg(0);
+        if (name == null) {
+            bew player = commandLocalPlayer();
+            name = player == null ? "unknown" : hudShort(player.e_());
+        }
+        String provider = "tiertests.com"; // 1.8 tier source (lunar-lang tiertests)
+        String overall = "Overall: #-- (--) --";
+        String[] modes = null;
+        int modeCount = 0;
+        synchronized (COMMAND_LOCK) {
+            for (int i = 0; i < tierPlayerCount; i++) {
+                if (name.equalsIgnoreCase(tierPlayerNames[i])) {
+                    if (tierProviders[i] != null) {
+                        provider = tierProviders[i];
+                    }
+                    if (tierOverallLines[i] != null) {
+                        overall = tierOverallLines[i];
+                    }
+                    modes = tierModeLines[i];
+                    modeCount = tierModeCounts[i];
+                    break;
+                }
+            }
+        }
+        StringBuilder sb = new StringBuilder(96);
+        sb.append("[TierTagger] ").append(name).append("'s tiers (").append(provider).append("):");
+        addChatMessage(sb.toString());
+        addChatMessage(overall);
+        for (int i = 0; i < modeCount && modes != null && i < modes.length; i++) {
+            if (modes[i] != null) {
+                addChatMessage(modes[i]);
+            }
+        }
+        return null;
+    }
+
+    /** /route <sub>: parses the subcommand tree; the store-backed ones queue for the agent. */
+    private static String commandRoute() {
+        String sub = commandArg(0);
+        if (sub == null || "help".equals(sub)) {
+            addChatMessage("[LC] Route commands:");
+            for (int i = 0; i < ROUTE_SUBCOMMANDS.length; i++) {
+                addChatMessage("  /route " + ROUTE_USAGE[i]);
+            }
+            return null;
+        }
+        int index = -1;
+        for (int i = 0; i < ROUTE_SUBCOMMANDS.length; i++) {
+            if (ROUTE_SUBCOMMANDS[i].equals(sub)) {
+                index = i;
+                break;
+            }
+        }
+        if (index < 0) {
+            return "[LC] Unknown route subcommand '" + truncate(sub, 32) + "'. Try /route help.";
+        }
+        for (int i = 0; i < ROUTE_GROUPS.length; i++) {
+            if (ROUTE_GROUPS[i].equals(sub)) {
+                String child = commandArg(1);
+                if (child == null) {
+                    return "[LC] Usage: /route " + ROUTE_USAGE[index];
+                }
+            }
+        }
+        StringBuilder action = new StringBuilder("route:").append(sub);
+        if (commandArgCount > 1 && commandArg(1) != null) {
+            action.append(' ').append(commandArg(1));
+        }
+        commandQueuePending(action.toString());
+        return "[LC] /route " + ROUTE_USAGE[index] + " needs the route store; queued.";
+    }
+
+    /** /testcmd word|greedy|username|int|double|time <v>: parser conformance harness. */
+    private static String commandTestCmd() {
+        String kind = commandArg(0);
+        String value = commandArg(1);
+        if (kind == null) {
+            return "Failed to execute command: /testcmd";
+        }
+        if ("word".equals(kind)) {
+            return value == null ? "Failed to execute command: /testcmd word" : "word: " + value;
+        }
+        if ("greedy".equals(kind)) {
+            return value == null ? "Failed to execute command: /testcmd greedy" : "greedy: " + value;
+        }
+        if ("username".equals(kind)) {
+            if (!commandIsPlayer(value)) {
+                return "Failed to execute command: /testcmd username"
+                        + (value == null ? "" : " " + value);
+            }
+            return "username: " + value;
+        }
+        if ("int".equals(kind)) {
+            return commandIsInt(value) ? "int: " + value
+                    : "Failed to execute command: /testcmd int" + (value == null ? "" : " " + value);
+        }
+        if ("double".equals(kind)) {
+            return commandIsDouble(value) ? "double: " + value
+                    : "Failed to execute command: /testcmd double"
+                            + (value == null ? "" : " " + value);
+        }
+        if ("time".equals(kind)) {
+            long millis = commandParseDuration(value);
+            return millis < 0 ? "Failed to execute command: /testcmd time"
+                    + (value == null ? "" : " " + value) : "time: " + millis + "ms";
+        }
+        return "Failed to execute command: /testcmd";
+    }
+
+    /** /locraw: sends the server query and prints the last parsed reply, if any. */
+    private static String commandLocRaw() {
+        commandQueueOutgoing("/locraw");
+        String known = lastLocRaw;
+        return known == null || known.isEmpty() ? null : "[LC] Last location: " + known;
+    }
+
+    /**
+     * /toggle <module> [on|off]: HUD elements flip their real flag; other mods queue an
+     * "enabled" edit for the agent, which owns the Rust registry.
+     */
+    private static String commandToggle() {
+        String module = commandArg(0);
+        String state = commandArg(1);
+        Boolean wanted = state == null ? null : commandBool(state);
+        if (state != null && wanted == null) {
+            return "[ojbs] expected on or off";
+        }
+        int element = hudIndexOf(module);
+        if (element >= 0) {
+            boolean on = wanted == null ? !hudElementEnabled[element] : wanted.booleanValue();
+            setHudElementEnabled(hudElementIds[element], on);
+            return "[ojbs] " + hudElementIds[element] + " " + (on ? "on" : "off");
+        }
+        String[] fields = commandModRow(module);
+        if (fields != null) {
+            boolean on = wanted == null
+                    ? !(fields.length > 2 && "true".equalsIgnoreCase(fields[2].trim()))
+                    : wanted.booleanValue();
+            addModEdit(fields[0], "enabled", on ? "true" : "false");
+            return "[ojbs] queued " + fields[0] + " " + (on ? "on" : "off");
+        }
+        return "[ojbs] unknown module '" + truncate(module, 32) + "'";
+    }
+
+    /**
+     * /waypoint add|remove|list: the named waypoint store lives in the agent. Every form
+     * queues the action; list also reports the in-world marker count the helper can see.
+     */
+    private static String commandWaypoint() {
+        String action = commandArg(0);
+        StringBuilder queued = new StringBuilder("waypoint:").append(action);
+        if (commandArgCount > 1 && commandArg(1) != null) {
+            queued.append(' ').append(commandArg(1));
+        }
+        commandQueuePending(queued.toString());
+        if ("list".equals(action)) {
+            return "[ojbs] queued waypoint list (" + OjbsWorld.getMarkerCount() + " world markers)";
+        }
+        return "[ojbs] queued: " + truncate(queued.toString(), 96);
+    }
+
+    /** /hud [element]: no argument summarises the HUD, one argument prints that element. */
+    private static String commandHud() {
+        String id = commandArg(0);
+        if (id == null) {
+            int enabled = 0;
+            for (int i = 0; i < HUD_ELEMENT_COUNT; i++) {
+                if (hudElementEnabled[i]) {
+                    enabled++;
+                }
+            }
+            return "[ojbs] " + HUD_ELEMENT_COUNT + " HUD elements, " + enabled + " enabled.";
+        }
+        int i = hudIndexOf(id);
+        if (i < 0) {
+            return "[ojbs] unknown HUD element '" + truncate(id, 32) + "'";
+        }
+        return "[ojbs] " + hudElementIds[i] + (hudElementEnabled[i] ? " on" : " off")
+                + " anchor=" + hudAnchorName(hudElementAnchor[i])
+                + " x=" + hudElementX[i] + " y=" + hudElementY[i];
+    }
+
+    /** /help: every registered command, one line. */
+    private static String commandHelp() {
+        StringBuilder sb = new StringBuilder(160);
+        sb.append("[ojbs] Commands:");
+        for (int i = 0; i < COMMAND_NAMES.length; i++) {
+            sb.append(' ').append(COMMAND_PREFIX).append(COMMAND_NAMES[i]);
+        }
+        return truncate(sb.toString(), CHAT_MAX_LINE_LENGTH);
+    }
+
+    /** /config: opens the mod menu when a game instance is reachable. */
+    private static String commandConfig() {
+        ave mc = null;
+        try {
+            mc = ave.A();
+        } catch (Throwable ignored) {
+            mc = null;
+        }
+        if (mc == null) {
+            return "[ojbs] config: no game instance.";
+        }
+        openMenu(mc);
+        return "[ojbs] menu opened.";
+    }
+
+    // ---- Client command registry: completion ---------------------------------------------
+
+    private static String[] commandCompletions(String text) {
+        commandCompletionCount = 0;
+        if (text == null || text.isEmpty()) {
+            return new String[0];
+        }
+        int n = text.length();
+        int tokenStart = n;
+        while (tokenStart > 0) {
+            char c = text.charAt(tokenStart - 1);
+            if (c == ' ' || c == '\t') {
+                break;
+            }
+            tokenStart--;
+        }
+        String token = text.substring(tokenStart, n);
+        // First token (nothing but blanks before it): complete command names.
+        boolean firstToken = true;
+        for (int i = 0; i < tokenStart; i++) {
+            char c = text.charAt(i);
+            if (c != ' ' && c != '\t') {
+                firstToken = false;
+                break;
+            }
+        }
+        if (firstToken) {
+            String prefix = token.isEmpty() ? String.valueOf(COMMAND_PREFIX) : token;
+            for (int i = 0; i < COMMAND_NAMES.length; i++) {
+                commandAddCompletion(COMMAND_PREFIX + COMMAND_NAMES[i], prefix);
+                String[] aliases = COMMAND_ALIASES[i];
+                if (aliases != null) {
+                    for (int a = 0; a < aliases.length; a++) {
+                        commandAddCompletion(COMMAND_PREFIX + aliases[a], prefix);
+                    }
+                }
+            }
+            return commandCompletionSnapshot();
+        }
+        // Which command, and which argument, is the cursor in?
+        int firstEnd = 0;
+        while (firstEnd < text.length() && text.charAt(firstEnd) != ' '
+                && text.charAt(firstEnd) != '\t') {
+            firstEnd++;
+        }
+        int cmd = commandFind(text.substring(1, firstEnd));
+        if (cmd < 0) {
+            return new String[0];
+        }
+        // Arguments before the token being completed: one token is the command itself.
+        int tokensBefore = 0;
+        int t = 0;
+        while (t < tokenStart) {
+            while (t < tokenStart && (text.charAt(t) == ' ' || text.charAt(t) == '\t')) {
+                t++;
+            }
+            if (t >= tokenStart) {
+                break;
+            }
+            while (t < tokenStart && text.charAt(t) != ' ' && text.charAt(t) != '\t') {
+                t++;
+            }
+            tokensBefore++;
+        }
+        int argIndex = tokensBefore - 1;
+        String spec = COMMAND_ARGS[cmd];
+        if (spec.isEmpty()) {
+            return new String[0];
+        }
+        String[] specs = spec.split(" ");
+        if (argIndex >= specs.length) {
+            return new String[0];
+        }
+        String body = specs[argIndex].substring(4);
+        int colon = body.indexOf(':');
+        String kindName = colon < 0 ? body : body.substring(0, colon);
+        String values = colon < 0 ? null : body.substring(colon + 1);
+        int kind = commandKindFromName(kindName);
+        if (kind == ARG_ENUM) {
+            if (values != null) {
+                String[] options = values.split(",");
+                for (int i = 0; i < options.length; i++) {
+                    commandAddCompletion(options[i], token);
+                }
+            }
+        } else if (kind == ARG_PLAYER) {
+            commandAddPlayers(token);
+        } else if (kind == ARG_DURATION) {
+            commandAddCompletion("s", token);
+            commandAddCompletion("m", token);
+            commandAddCompletion("h", token);
+            commandAddCompletion("d", token);
+        } else {
+            commandArgCompletions(cmd, argIndex, token);
+        }
+        return commandCompletionSnapshot();
+    }
+
+    /** Command-specific values for string and greedy arguments. */
+    private static void commandArgCompletions(int cmd, int argIndex, String prefix) {
+        if (cmd == CMD_WARP) {
+            synchronized (COMMAND_LOCK) {
+                for (int i = 0; i < commandWarpCount; i++) {
+                    commandAddCompletion(commandWarps[i], prefix);
+                }
+            }
+        } else if (cmd == CMD_LCITEM) {
+            commandAddCompletion("remove", prefix);
+            commandAddCompletion("whitelist", prefix);
+            synchronized (COMMAND_LOCK) {
+                for (int i = 0; i < commandItemCount; i++) {
+                    commandAddCompletion(commandItems[i], prefix);
+                }
+            }
+        } else if (cmd == CMD_ROUTE) {
+            if (argIndex == 0) {
+                for (int i = 0; i < ROUTE_SUBCOMMANDS.length; i++) {
+                    commandAddCompletion(ROUTE_SUBCOMMANDS[i], prefix);
+                }
+            }
+        } else if (cmd == CMD_TOGGLE) {
+            if (argIndex == 0) {
+                for (int i = 0; i < HUD_ELEMENT_COUNT; i++) {
+                    commandAddCompletion(hudElementIds[i], prefix);
+                }
+                String[] rows = getModTable();
+                for (int r = 0; r < rows.length; r++) {
+                    int bar = rows[r] == null ? -1 : rows[r].indexOf('|');
+                    if (bar > 0) {
+                        commandAddCompletion(rows[r].substring(0, bar), prefix);
+                    }
+                }
+            }
+        } else if (cmd == CMD_WAYPOINT) {
+            if (argIndex == 0) {
+                commandAddCompletion("add", prefix);
+                commandAddCompletion("remove", prefix);
+                commandAddCompletion("list", prefix);
+            }
+        } else if (cmd == CMD_HUD) {
+            if (argIndex == 0) {
+                for (int i = 0; i < HUD_ELEMENT_COUNT; i++) {
+                    commandAddCompletion(hudElementIds[i], prefix);
+                }
+            }
+        } else if (cmd == CMD_TESTCMD && argIndex == 1) {
+            // Duration suffixes for /testcmd time.
+            commandAddCompletion("s", prefix);
+            commandAddCompletion("m", prefix);
+            commandAddCompletion("h", prefix);
+            commandAddCompletion("d", prefix);
+        }
+    }
+
+    /** Adds one completion value if it starts with {@code prefix}; de-duplicated. */
+    private static void commandAddCompletion(String value, String prefix) {
+        if (value == null || value.isEmpty() || commandCompletionCount >= COMMAND_MAX_COMPLETIONS) {
+            return;
+        }
+        if (prefix != null && !prefix.isEmpty() && !value.startsWith(prefix)) {
+            return;
+        }
+        for (int i = 0; i < commandCompletionCount; i++) {
+            if (value.equals(commandCompletion[i])) {
+                return;
+            }
+        }
+        commandCompletion[commandCompletionCount++] = truncate(value, 64);
+    }
+
+    private static String[] commandCompletionSnapshot() {
+        String[] out = new String[commandCompletionCount];
+        System.arraycopy(commandCompletion, 0, out, 0, commandCompletionCount);
+        return out;
+    }
+
+    /** Player names: local player first, then the world player list, bounded. */
+    private static void commandAddPlayers(String prefix) {
+        ave mc = null;
+        try {
+            mc = ave.A();
+        } catch (Throwable ignored) {
+            mc = null;
+        }
+        if (mc == null || mc.h == null) {
+            return;
+        }
+        try {
+            commandAddCompletion(mc.h.e_(), prefix);
+            if (mc.f != null && mc.f.j != null) {
+                int limit = mc.f.j.size();
+                for (int i = 0; i < limit && commandCompletionCount < COMMAND_MAX_COMPLETIONS; i++) {
+                    wn player = mc.f.j.get(i);
+                    if (player != null) {
+                        commandAddCompletion(player.e_(), prefix);
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+            // Completion only: never let a world read failure escape.
+        }
+    }
+
+    // ---- Client command registry: value helpers ------------------------------------------
+
+    private static bew commandLocalPlayer() {
+        try {
+            ave mc = ave.A();
+            return mc == null ? null : mc.h;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** Mod table row whose id or display name matches, or null. */
+    private static String[] commandModRow(String idOrName) {
+        if (idOrName == null) {
+            return null;
+        }
+        String[] rows = getModTable();
+        for (int r = 0; r < rows.length; r++) {
+            if (rows[r] == null) {
+                continue;
+            }
+            String[] fields = rows[r].split("\\|", -1);
+            if (fields.length > 0 && fields[0].equalsIgnoreCase(idOrName)) {
+                return fields;
+            }
+            if (fields.length > 1 && fields[1].equalsIgnoreCase(idOrName)) {
+                return fields;
+            }
+        }
+        return null;
+    }
+
+    private static Boolean commandBool(String text) {
+        if (text == null) {
+            return null;
+        }
+        if ("on".equalsIgnoreCase(text) || "true".equalsIgnoreCase(text)
+                || "1".equals(text) || "yes".equalsIgnoreCase(text)) {
+            return Boolean.TRUE;
+        }
+        if ("off".equalsIgnoreCase(text) || "false".equalsIgnoreCase(text)
+                || "0".equals(text) || "no".equalsIgnoreCase(text)) {
+            return Boolean.FALSE;
+        }
+        return null;
+    }
+
+    private static boolean commandInList(String values, String token) {
+        if (values == null || token == null) {
+            return false;
+        }
+        String[] options = values.split(",");
+        for (int i = 0; i < options.length; i++) {
+            if (options[i].equals(token)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean commandIsInt(String token) {
+        if (token == null || token.isEmpty() || token.length() > 12) {
+            return false;
+        }
+        int start = token.charAt(0) == '-' ? 1 : 0;
+        if (start >= token.length()) {
+            return false;
+        }
+        for (int i = start; i < token.length(); i++) {
+            if (!Character.isDigit(token.charAt(i))) {
+                return false;
+            }
+        }
+        try {
+            Integer.parseInt(token);
+            return true;
+        } catch (NumberFormatException e) {
+            return false;
+        }
+    }
+
+    private static boolean commandIsDouble(String token) {
+        if (token == null || token.isEmpty() || token.length() > 32) {
+            return false;
+        }
+        try {
+            double value = Double.parseDouble(token);
+            return !Double.isNaN(value) && !Double.isInfinite(value);
+        } catch (NumberFormatException e) {
+            return false;
+        }
+    }
+
+    private static boolean commandIsPlayer(String token) {
+        if (token == null || token.isEmpty() || token.length() > 16) {
+            return false;
+        }
+        for (int i = 0; i < token.length(); i++) {
+            char c = token.charAt(i);
+            boolean ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+                    || (c >= '0' && c <= '9') || c == '_';
+            if (!ok) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Duration to millis: a run of {@code <number><s|m|h|d>} segments ("1h30m"), or a bare
+     * number read as seconds. Returns -1 on a bad value or past the one-year cap.
+     */
+    private static long commandParseDuration(String text) {
+        if (text == null || text.isEmpty() || text.length() > 32) {
+            return -1L;
+        }
+        long total = 0L;
+        int i = 0;
+        int n = text.length();
+        boolean any = false;
+        while (i < n) {
+            int start = i;
+            while (i < n && Character.isDigit(text.charAt(i))) {
+                i++;
+            }
+            if (i == start) {
+                return -1L;
+            }
+            long value;
+            try {
+                value = Long.parseLong(text.substring(start, i));
+            } catch (NumberFormatException e) {
+                return -1L;
+            }
+            char unit = 's';
+            if (i < n) {
+                unit = text.charAt(i);
+                i++;
+            }
+            long multiplier;
+            if (unit == 's') {
+                multiplier = 1000L;
+            } else if (unit == 'm') {
+                multiplier = 60000L;
+            } else if (unit == 'h') {
+                multiplier = 3600000L;
+            } else if (unit == 'd') {
+                multiplier = 86400000L;
+            } else {
+                return -1L;
+            }
+            if (value > COMMAND_MAX_DURATION_MILLIS / multiplier) {
+                return -1L;
+            }
+            total += value * multiplier;
+            if (total > COMMAND_MAX_DURATION_MILLIS) {
+                return -1L;
+            }
+            any = true;
+        }
+        return any ? total : -1L;
+    }
+
+    /** One token kept from pushed data: trimmed, no controls, capped; null when empty. */
+    private static String commandCleanToken(String value, int max) {
+        if (value == null) {
+            return null;
+        }
+        String clean = value.trim();
+        if (clean.isEmpty()) {
+            return null;
+        }
+        for (int i = 0; i < clean.length(); i++) {
+            char c = clean.charAt(i);
+            if (c < ' ' || c == 0x7f) {
+                return null;
+            }
+        }
+        return truncate(clean, max);
+    }
+
+    /** Appends {@code key: "value"} from a flat JSON reply when the key is present. */
+    private static void commandAppendJsonField(StringBuilder sb, String json, String key) {
+        int at = json.indexOf("\"" + key + "\"");
+        if (at < 0) {
+            return;
+        }
+        int colon = json.indexOf(':', at + key.length() + 2);
+        if (colon < 0) {
+            return;
+        }
+        int first = json.indexOf('"', colon + 1);
+        if (first < 0) {
+            return;
+        }
+        int second = json.indexOf('"', first + 1);
+        if (second < 0) {
+            return;
+        }
+        if (sb.length() > 0) {
+            sb.append(" | ");
+        }
+        sb.append(key).append(": ").append(truncate(json.substring(first + 1, second), 48));
     }
 
     // CHAT_SECTION_ANCHOR
