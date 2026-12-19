@@ -20,15 +20,23 @@
 
 use std::collections::VecDeque;
 use std::fmt;
-use std::io::{self, Read, Write};
+use std::fs::File;
+use std::io::{self, BufWriter, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use crate::capture::{
+    direction_byte, state_byte, CaptureError, CAPTURE_HEADER_LEN, CAPTURE_MAGIC,
+    CAPTURE_RECORD_HEADER_LEN, CAPTURE_VERSION, MAX_CAPTURE_BYTES, MAX_CAPTURE_PACKET,
+    MAX_CAPTURE_RECORDS,
+};
 use crate::crypto::{encrypt_handshake_response, random_shared_secret, Cfb8, CryptoError};
 use crate::frame::{read_frame, Frame, FrameCodec, FrameError};
 use crate::packet::{Direction, NextState, Packet, PacketError, State};
 use crate::play::{ClientboundPacket, PlayError, ServerboundPacket};
 use crate::status::{parse_status, StatusError, StatusInfo, DEFAULT_PORT};
+use crate::varint::{varint_len, write_varint};
 
 /// Default connect/read/write timeout for the convenience constructors.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -57,6 +65,7 @@ pub enum ClientError {
     Play(PlayError),
     Crypto(CryptoError),
     Status(StatusError),
+    Capture(CaptureError),
     /// A read or write did not finish within the configured timeout.
     Timeout { after: Duration },
     /// The connection is closed and its events are drained.
@@ -85,6 +94,7 @@ impl fmt::Display for ClientError {
             Self::Play(err) => write!(f, "play packet error: {err}"),
             Self::Crypto(err) => write!(f, "crypto error: {err}"),
             Self::Status(err) => write!(f, "status error: {err}"),
+            Self::Capture(err) => write!(f, "capture error: {err}"),
             Self::Timeout { after } => write!(f, "timed out after {after:?}"),
             Self::Closed => write!(f, "connection is closed"),
             Self::Disconnected { reason } => write!(f, "disconnected: {reason}"),
@@ -112,6 +122,7 @@ impl std::error::Error for ClientError {
             Self::Play(err) => Some(err),
             Self::Crypto(err) => Some(err),
             Self::Status(err) => Some(err),
+            Self::Capture(err) => Some(err),
             _ => None,
         }
     }
@@ -150,6 +161,12 @@ impl From<CryptoError> for ClientError {
 impl From<StatusError> for ClientError {
     fn from(err: StatusError) -> Self {
         Self::Status(err)
+    }
+}
+
+impl From<CaptureError> for ClientError {
+    fn from(err: CaptureError) -> Self {
+        Self::Capture(err)
     }
 }
 
@@ -254,6 +271,156 @@ pub struct Joined {
 }
 
 // ---------------------------------------------------------------------------
+// Capture tap
+// ---------------------------------------------------------------------------
+
+/// Where and how a [`CaptureTap`] writes its OJBSPCAP stream.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TapOptions {
+    pub path: PathBuf,
+    /// Hard cap on the whole capture file, clamped to [`MAX_CAPTURE_BYTES`].
+    pub max_bytes: usize,
+    /// Record play-phase keep-alives (id `0x00`) in both directions.
+    pub include_keepalives: bool,
+}
+
+impl TapOptions {
+    /// Options for `path` with the default caps and keep-alives omitted.
+    pub fn new(path: impl Into<PathBuf>) -> Self {
+        Self {
+            path: path.into(),
+            max_bytes: MAX_CAPTURE_BYTES,
+            include_keepalives: false,
+        }
+    }
+}
+
+/// A live OJBSPCAP sink attached to a [`TcpClient`].
+///
+/// Every sent or received packet is appended as one record holding its
+/// direction, the protocol state at that moment, a millisecond timestamp
+/// relative to the tap's creation, and the uncompressed `varint id + payload`
+/// bytes. The tap is bounded by its byte cap and [`MAX_CAPTURE_RECORDS`];
+/// writes fail closed with [`ClientError::Capture`] instead of growing without
+/// limit. Dropping the tap flushes its buffered writer.
+pub struct CaptureTap {
+    writer: BufWriter<File>,
+    path: PathBuf,
+    max_bytes: usize,
+    include_keepalives: bool,
+    records: usize,
+    bytes: usize,
+    epoch: Instant,
+}
+
+impl CaptureTap {
+    /// Create (or truncate) the capture file and write its header.
+    pub fn open(options: TapOptions) -> Result<Self, ClientError> {
+        let max_bytes = options.max_bytes.min(MAX_CAPTURE_BYTES);
+        let file = File::create(&options.path)?;
+        let mut writer = BufWriter::new(file);
+        writer.write_all(CAPTURE_MAGIC)?;
+        writer.write_all(&CAPTURE_VERSION.to_le_bytes())?;
+        writer.flush()?;
+        Ok(Self {
+            writer,
+            path: options.path,
+            max_bytes,
+            include_keepalives: options.include_keepalives,
+            records: 0,
+            bytes: CAPTURE_HEADER_LEN,
+            epoch: Instant::now(),
+        })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Records written so far.
+    pub fn records(&self) -> usize {
+        self.records
+    }
+
+    /// Bytes accounted for so far, header included.
+    pub fn bytes(&self) -> usize {
+        self.bytes
+    }
+
+    /// Flush buffered records to the file.
+    pub fn flush(&mut self) -> Result<(), ClientError> {
+        self.writer.flush()?;
+        Ok(())
+    }
+
+    fn timestamp_ms(&self) -> u64 {
+        u64::try_from(self.epoch.elapsed().as_millis()).unwrap_or(u64::MAX)
+    }
+
+    fn record(
+        &mut self,
+        direction: Direction,
+        state: State,
+        id: i32,
+        payload: &[u8],
+    ) -> Result<(), ClientError> {
+        if !self.include_keepalives && state == State::Play && id == 0x00 {
+            return Ok(());
+        }
+        let id_len = varint_len(id);
+        let raw_len = id_len
+            .checked_add(payload.len())
+            .ok_or(CaptureError::PacketTooLarge {
+                len: usize::MAX,
+                max: MAX_CAPTURE_PACKET,
+            })?;
+        if raw_len > MAX_CAPTURE_PACKET {
+            return Err(CaptureError::PacketTooLarge {
+                len: raw_len,
+                max: MAX_CAPTURE_PACKET,
+            }
+            .into());
+        }
+        if self.records >= MAX_CAPTURE_RECORDS {
+            return Err(CaptureError::TooManyRecords {
+                count: self.records + 1,
+                max: MAX_CAPTURE_RECORDS,
+            }
+            .into());
+        }
+        let added = CAPTURE_RECORD_HEADER_LEN.saturating_add(raw_len);
+        let total = self.bytes.saturating_add(added);
+        if total > self.max_bytes {
+            return Err(CaptureError::CaptureTooLarge {
+                len: total,
+                max: self.max_bytes,
+            }
+            .into());
+        }
+
+        let mut header = [0u8; CAPTURE_RECORD_HEADER_LEN];
+        header[0] = direction_byte(direction);
+        header[1] = state_byte(state);
+        header[2..10].copy_from_slice(&self.timestamp_ms().to_le_bytes());
+        header[10..14].copy_from_slice(&(raw_len as u32).to_le_bytes());
+        let mut id_bytes = Vec::with_capacity(id_len);
+        write_varint(&mut id_bytes, id);
+        self.writer.write_all(&header)?;
+        self.writer.write_all(&id_bytes)?;
+        self.writer.write_all(payload)?;
+        self.records += 1;
+        self.bytes = total;
+        Ok(())
+    }
+}
+
+impl Drop for CaptureTap {
+    fn drop(&mut self) {
+        let _ = self.writer.flush();
+    }
+}
+
+// ---------------------------------------------------------------------------
 // TcpClient
 // ---------------------------------------------------------------------------
 
@@ -271,6 +438,7 @@ pub struct TcpClient {
     callback: Option<Box<dyn FnMut(&ClientboundPacket)>>,
     login: Option<LoginInfo>,
     joined: Option<Joined>,
+    tap: Option<CaptureTap>,
     closed: bool,
 }
 
@@ -318,6 +486,7 @@ impl TcpClient {
             callback: None,
             login: None,
             joined: None,
+            tap: None,
             closed: false,
         })
     }
@@ -384,6 +553,30 @@ impl TcpClient {
 
     pub fn clear_callback(&mut self) {
         self.callback = None;
+    }
+
+    /// Install or remove the packet capture tap. Replacing an existing tap
+    /// flushes it first; any I/O or bound failure is returned as a
+    /// [`ClientError`].
+    pub fn set_capture_tap(&mut self, tap: Option<CaptureTap>) -> Result<(), ClientError> {
+        if let Some(existing) = &mut self.tap {
+            existing.flush()?;
+        }
+        self.tap = tap;
+        Ok(())
+    }
+
+    /// Borrow the installed capture tap, if any.
+    pub fn capture_tap(&self) -> Option<&CaptureTap> {
+        self.tap.as_ref()
+    }
+
+    /// Flush the installed capture tap, if any.
+    pub fn flush_capture_tap(&mut self) -> Result<(), ClientError> {
+        if let Some(tap) = &mut self.tap {
+            tap.flush()?;
+        }
+        Ok(())
     }
 
     /// Change the read timeout (and the stored default) in one step.
@@ -562,6 +755,7 @@ impl TcpClient {
         if self.closed {
             return Err(ClientError::Closed);
         }
+        self.require_state(State::Play, "play")?;
         match self.read_frame_raw()? {
             FrameRead::Timeout => Ok(ClientEvent::Timeout),
             FrameRead::Closed => {
@@ -571,7 +765,6 @@ impl TcpClient {
                 })
             }
             FrameRead::Frame(frame) => {
-                self.require_state(State::Play, "play")?;
                 self.handle_play_frame(frame)?;
                 self.events
                     .pop()
@@ -609,7 +802,11 @@ impl TcpClient {
 
     /// Half-close and mark the client closed. Later sends fail with
     /// [`ClientError::Closed`]; dropping the client closes the socket anyway.
+    /// The capture tap, if installed, is flushed.
     pub fn disconnect(&mut self) {
+        if let Some(tap) = &mut self.tap {
+            let _ = tap.flush();
+        }
         if self.closed {
             return;
         }
@@ -639,6 +836,10 @@ impl TcpClient {
             cipher.process(&mut wire);
         }
         self.stream.write_all(&wire)?;
+        let state = self.state;
+        if let Some(tap) = &mut self.tap {
+            tap.record(Direction::Serverbound, state, id, payload)?;
+        }
         Ok(())
     }
 
@@ -660,7 +861,13 @@ impl TcpClient {
         };
         self.inbound = cipher;
         match result {
-            Ok(frame) => Ok(FrameRead::Frame(frame)),
+            Ok(frame) => {
+                let state = self.state;
+                if let Some(tap) = &mut self.tap {
+                    tap.record(Direction::Clientbound, state, frame.id, &frame.payload)?;
+                }
+                Ok(FrameRead::Frame(frame))
+            }
             Err(FrameError::Io { kind, .. })
                 if matches!(kind, io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut)
                     && consumed == 0 =>

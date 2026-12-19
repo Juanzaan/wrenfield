@@ -70,8 +70,8 @@ pub use crypto::{
     Cfb8Writer, CryptoError, RsaPublicKey, Sha1,
 };
 pub use client::{
-    join_world, login_offline, ping_server, ClientError, ClientEvent, EventQueue, EventStream,
-    Joined, LoginInfo, TcpClient, DEFAULT_EVENT_CAPACITY, DEFAULT_TIMEOUT,
+    join_world, login_offline, ping_server, CaptureTap, ClientError, ClientEvent, EventQueue,
+    EventStream, Joined, LoginInfo, TapOptions, TcpClient, DEFAULT_EVENT_CAPACITY, DEFAULT_TIMEOUT,
 };
 pub use mock::{
     serve as serve_mock, spawn as spawn_mock, ApolloFixture, MockConfig, MockHandle, MockStats,

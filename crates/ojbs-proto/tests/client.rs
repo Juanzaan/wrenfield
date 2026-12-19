@@ -8,12 +8,17 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use ojbs_proto::capture::{
+    read_capture_file, replay_capture, CaptureError, CaptureReader, CAPTURE_HEADER_LEN,
+    MAX_CAPTURE_BYTES,
+};
 use ojbs_proto::client::{
-    join_world, login_offline, ping_server, ClientError, ClientEvent, TcpClient,
+    join_world, login_offline, ping_server, CaptureTap, ClientError, ClientEvent, TapOptions,
+    TcpClient,
 };
 use ojbs_proto::frame::{FrameError, MAX_PACKET_SIZE};
 use ojbs_proto::mock::{self, ApolloFixture, MockConfig};
-use ojbs_proto::packet::NextState;
+use ojbs_proto::packet::{Direction, NextState, State};
 use ojbs_proto::play::ClientboundPacket;
 use ojbs_proto::varint::write_varint;
 
@@ -254,6 +259,212 @@ fn malformed_server_frames_fail_closed() {
     );
     client.disconnect();
     server.join().expect("server thread");
+}
+
+#[test]
+fn capture_tap_records_handshake_login_play_and_replays_exactly() {
+    let mut config = test_config();
+    config.apollo_fixtures = vec![ApolloFixture::TeamUpdate];
+    config.chat = vec!["tap chat".to_string()];
+    let server = mock::spawn(config).expect("spawn");
+
+    let path = std::env::temp_dir().join(format!(
+        "ojbs-proto-tap-{}-{}.pcaps",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    let _ = std::fs::remove_file(&path);
+
+    let tap = CaptureTap::open(TapOptions {
+        path: path.clone(),
+        max_bytes: MAX_CAPTURE_BYTES,
+        include_keepalives: false,
+    })
+    .expect("open tap");
+
+    let mut client = TcpClient::connect("127.0.0.1", server.port(), Duration::from_secs(5))
+        .expect("connect");
+    client.set_capture_tap(Some(tap)).expect("install tap");
+
+    client.handshake(NextState::Login).expect("handshake");
+    client.login_start("Tapper").expect("login start");
+    client.finish_login(true).expect("login");
+    client
+        .wait_for_join(Duration::from_secs(5))
+        .expect("join game");
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut saw_apollo = false;
+    let mut saw_chat = false;
+    while Instant::now() < deadline
+        && !(saw_chat && saw_apollo && server.stats().keep_alives_answered >= 2)
+    {
+        client
+            .set_read_timeout(Duration::from_millis(200))
+            .expect("timeout");
+        match client.next_event() {
+            Ok(ClientEvent::Chat { json }) if json.contains("tap chat") => saw_chat = true,
+            Ok(ClientEvent::Packet { id }) if id == 0x3F => saw_apollo = true,
+            Ok(_) => {}
+            Err(ClientError::Closed) => break,
+            Err(err) => panic!("client error: {err}"),
+        }
+    }
+    assert!(saw_chat && saw_apollo);
+    assert!(server.stats().keep_alives_answered >= 2);
+
+    client.send_chat("tap outbound").expect("send chat");
+    wait_for(|| server.stats().chat_received >= 1);
+    client.disconnect();
+
+    let records = read_capture_file(&path).expect("read capture");
+    assert!(records.len() >= 10, "records={}", records.len());
+
+    // Handshake -> login transition, then the encryption/compression login
+    // exchange, all with the state and direction they happened in.
+    let expected_prefix = [
+        (Direction::Serverbound, State::Handshake, 0x00),
+        (Direction::Serverbound, State::Login, 0x00),
+        (Direction::Clientbound, State::Login, 0x01),
+        (Direction::Serverbound, State::Login, 0x01),
+        (Direction::Clientbound, State::Login, 0x03),
+        (Direction::Clientbound, State::Login, 0x02),
+    ];
+    for (index, (direction, state, id)) in expected_prefix.iter().enumerate() {
+        let record = &records[index];
+        assert_eq!(record.direction, *direction, "record {index} direction");
+        assert_eq!(record.state, *state, "record {index} state");
+        assert_eq!(record.id().expect("packet id"), *id, "record {index} id");
+    }
+
+    // Play traffic carries the real packet ids both ways; keep-alives are
+    // omitted by default, so no play id 0x00 appears in either direction.
+    let mut saw_join = false;
+    let mut saw_plugin = false;
+    let mut saw_inbound_chat = false;
+    let mut saw_outbound_chat = false;
+    for record in &records[expected_prefix.len()..] {
+        assert_eq!(record.state, State::Play);
+        let id = record.id().expect("packet id");
+        assert!(
+            !(id == 0x00 && record.state == State::Play),
+            "keep-alive leaked into capture: {record:?}"
+        );
+        match (record.direction, id) {
+            (Direction::Clientbound, 0x01) => saw_join = true,
+            (Direction::Clientbound, 0x3F) => saw_plugin = true,
+            (Direction::Clientbound, 0x02) => {
+                let payload = record.payload().expect("payload");
+                if payload.windows(b"tap chat".len()).any(|w| w == b"tap chat") {
+                    saw_inbound_chat = true;
+                }
+            }
+            (Direction::Serverbound, 0x01) => {
+                let payload = record.payload().expect("payload");
+                if payload
+                    .windows(b"tap outbound".len())
+                    .any(|w| w == b"tap outbound")
+                {
+                    saw_outbound_chat = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    assert!(saw_join, "missing Join Game");
+    assert!(saw_plugin, "missing Apollo plugin message");
+    assert!(saw_inbound_chat, "missing inbound chat");
+    assert!(saw_outbound_chat, "missing outbound chat");
+
+    // Timestamps are non-decreasing relative to the tap epoch.
+    for pair in records.windows(2) {
+        assert!(pair[0].timestamp_ms <= pair[1].timestamp_ms);
+    }
+
+    // Read the raw bytes back through CaptureReader and replay them exactly.
+    let bytes = std::fs::read(&path).expect("read raw capture");
+    let mut reader = CaptureReader::new(bytes.as_slice()).expect("capture reader");
+    let from_reader = reader.read_all().expect("read all records");
+    assert_eq!(from_reader, records);
+    let replayed = replay_capture(&bytes, &from_reader).expect("replay");
+    assert_eq!(replayed, bytes, "replay must re-emit the captured stream");
+
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn capture_tap_includes_keepalives_when_asked_and_fails_closed_on_cap() {
+    let server = mock::spawn(test_config()).expect("spawn");
+    let path = std::env::temp_dir().join(format!(
+        "ojbs-proto-tap-ka-{}-{}.pcaps",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    let _ = std::fs::remove_file(&path);
+
+    let mut options = TapOptions::new(&path);
+    options.include_keepalives = true;
+    let tap = CaptureTap::open(options).expect("open tap");
+    let mut client = TcpClient::connect("127.0.0.1", server.port(), Duration::from_secs(5))
+        .expect("connect");
+    client.set_capture_tap(Some(tap)).expect("install tap");
+    client.handshake(NextState::Login).expect("handshake");
+    client.login_start("Keeper").expect("login start");
+    client.finish_login(true).expect("login");
+    client
+        .wait_for_join(Duration::from_secs(5))
+        .expect("join game");
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline && server.stats().keep_alives_answered < 2 {
+        client
+            .set_read_timeout(Duration::from_millis(200))
+            .expect("timeout");
+        match client.next_event() {
+            Ok(_) => {}
+            Err(ClientError::Closed) => break,
+            Err(err) => panic!("client error: {err}"),
+        }
+    }
+    assert!(server.stats().keep_alives_answered >= 2);
+    client.disconnect();
+
+    let records = read_capture_file(&path).expect("read capture");
+    assert!(records
+        .iter()
+        .any(|r| r.direction == Direction::Clientbound && r.state == State::Play && r.id() == Ok(0x00)));
+    assert!(records
+        .iter()
+        .any(|r| r.direction == Direction::Serverbound && r.state == State::Play && r.id() == Ok(0x00)));
+    let _ = std::fs::remove_file(&path);
+
+    // A tap capped at just the header refuses the first record through
+    // ClientError instead of writing past its bound.
+    let tight_path = path.with_extension("tight");
+    let tap = CaptureTap::open(TapOptions {
+        path: tight_path.clone(),
+        max_bytes: CAPTURE_HEADER_LEN,
+        include_keepalives: false,
+    })
+    .expect("open tight tap");
+    let mut client = TcpClient::connect("127.0.0.1", server.port(), Duration::from_secs(5))
+        .expect("connect");
+    client.set_capture_tap(Some(tap)).expect("install tap");
+    let err = client
+        .handshake(NextState::Status)
+        .expect_err("tap bound must fail closed");
+    assert!(
+        matches!(err, ClientError::Capture(CaptureError::CaptureTooLarge { .. })),
+        "err={err:?}"
+    );
+    client.disconnect();
+    let _ = std::fs::remove_file(&tight_path);
 }
 
 /// Write `bytes` to the first accepted connection and hold it open briefly.
