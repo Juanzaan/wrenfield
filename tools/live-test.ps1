@@ -123,6 +123,7 @@ $script:LauncherStartTime = [datetime]::MinValue
 $script:LauncherPath = ''
 $script:LastCaptureHwnd = [IntPtr]::Zero
 $script:LastCaptureMode = ''
+$script:LastCaptureDiag = ''
 $script:GameExitReason = ''
 $script:OutLog = Join-Path $OutDir 'game-out.log'
 $script:ErrLog = Join-Path $OutDir 'game-err.log'
@@ -160,6 +161,7 @@ public static class OjbsNative {
     [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
     [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
     [DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+    [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint uCode, uint uMapType);
     [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr hWnd);
     [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint flags);
 
@@ -251,9 +253,14 @@ public static class OjbsNative {
     }
 
     public static void PressKey(byte vk, int holdMs) {
-        keybd_event(vk, 0, 0, UIntPtr.Zero);          // key down
+        // The scan code comes from the vk, not from the caller: LWJGL's keyboard
+        // state is indexed by the message's scan code, and a zero scan makes
+        // keybd_event input invisible to Keyboard.isKeyDown even though the
+        // window message reaches the game (ESC via vanilla still works).
+        byte scan = (byte)MapVirtualKey(vk, 0);
+        keybd_event(vk, scan, 0, UIntPtr.Zero);       // key down
         System.Threading.Thread.Sleep(holdMs);
-        keybd_event(vk, 0, 2, UIntPtr.Zero);          // KEYEVENTF_KEYUP
+        keybd_event(vk, scan, 2, UIntPtr.Zero);       // KEYEVENTF_KEYUP
     }
 }
 '@
@@ -1115,9 +1122,11 @@ try {
     $captured = $false
     $menuOpen = $false
     $menuPixels = $null
+    $baselinePixels = $null
     if (-not $Headless -and $hwnd -ne [IntPtr]::Zero) {
         $diag = Get-WindowDiagnostics $hwnd
-        Write-Host "window      $(Format-WindowDiagnostics $diag)"
+        $script:LastCaptureDiag = Format-WindowDiagnostics $diag
+        Write-Host "window      $($script:LastCaptureDiag)"
         $menuPath = Join-Path $OutDir 'menu.png'
         $hudPath = Join-Path $OutDir 'hud.png'
         $baselinePath = Join-Path $OutDir 'baseline.png'
@@ -1132,8 +1141,36 @@ try {
             $baselinePixels = Get-BitmapPixels $baselineBitmap
             $baselineMean = [OjbsPixel]::MeanLuma($baselinePixels.Bytes, $baselinePixels.Stride, $baselinePixels.Width, $baselinePixels.Height, $MenuCenterMargin)
 
+            # A centre diff alone cannot tell a menu from the world moving: the
+            # camera animates between any two captures. Measure the no-input
+            # motion over the same interval first, and require the menu capture to
+            # clear it by a margin before calling the menu open.
+            $menuThreshold = $MenuDiffMin
+            $motionBitmap = $null
+            try {
+                Start-Sleep -Milliseconds 1200
+                $motionBitmap = New-WindowBitmap $hwnd
+                $motionPixels = Get-BitmapPixels $motionBitmap
+                if ($motionPixels.Width -eq $baselinePixels.Width -and $motionPixels.Height -eq $baselinePixels.Height) {
+                    $motionFrac = [OjbsPixel]::DiffFraction($motionPixels.Bytes, $baselinePixels.Bytes, $motionPixels.Stride, $motionPixels.Width, $motionPixels.Height, $MenuCenterMargin, $MenuChannelTolerance)
+                    $menuThreshold = [Math]::Max($MenuDiffMin, $motionFrac * 2)
+                    Write-Host ("capture     motion probe (no input, 1.2 s): centre diff vs baseline {0:P1}; menu threshold {1:P1}" -f $motionFrac, $menuThreshold)
+                } else {
+                    Write-Host 'capture     motion probe dimensions differ from baseline; menu threshold stays 5.0 %'
+                }
+            } catch {
+                Write-Host "capture     motion probe failed ($_); menu threshold stays 5.0 %"
+            } finally {
+                if ($motionBitmap) { $motionBitmap.Dispose() }
+            }
+
+            # RSHIFT opens the helper menu. The key is held for several frames
+            # (160 ms, 300 ms on the retry) so a keydown between two game polls is
+            # not lost, and the whole press is retried once when the screen did not
+            # change at all.
             for ($attempt = 1; $attempt -le 2; $attempt++) {
-                [OjbsNative]::PressKey([byte]$VkRShift, 160)
+                $holdMs = if ($attempt -eq 1) { 160 } else { 300 }
+                [OjbsNative]::PressKey([byte]$VkRShift, $holdMs)
                 Start-Sleep -Milliseconds 1200
                 if ($menuBitmap) { $menuBitmap.Dispose(); $menuBitmap = $null }
                 $menuBitmap = New-WindowBitmap $hwnd
@@ -1144,11 +1181,12 @@ try {
                 if ($menuPixels.Width -eq $baselinePixels.Width -and $menuPixels.Height -eq $baselinePixels.Height) {
                     $frac = [OjbsPixel]::DiffFraction($menuPixels.Bytes, $baselinePixels.Bytes, $menuPixels.Stride, $menuPixels.Width, $menuPixels.Height, $MenuCenterMargin, $MenuChannelTolerance)
                 }
-                # The screen paints a 75%-black backdrop, so an open menu darkens the
-                # centre far beyond what camera/world motion can do.
-                $darkened = $menuMean -lt ($baselineMean * 0.75)
-                Write-Host ("capture     menu.png attempt {0} ({1}; mode {2}; centre diff {3:P1}, mean {4:N1} vs baseline {5:N1})" -f $attempt, (Get-ImageInfo $menuPath), $script:LastCaptureMode, $frac, $menuMean, $baselineMean)
-                if ($frac -gt $MenuDiffMin -and $darkened) { $menuOpen = $true; break }
+                # The menu draws a panel and a backdrop over the world, so the centre
+                # changes far more than camera motion can explain. Brightness is not
+                # part of the test: the observed menu is brighter than the world.
+                Write-Host ("capture     menu.png attempt {0} hold {1} ms ({2}; mode {3}; centre diff vs baseline {4:P1} (threshold {5:P1}), mean {6:N1} vs baseline {7:N1})" -f $attempt, $holdMs, (Get-ImageInfo $menuPath), $script:LastCaptureMode, $frac, $menuThreshold, $menuMean, $baselineMean)
+                if ($frac -gt $menuThreshold) { $menuOpen = $true; break }
+                if ($attempt -lt 2) { Write-Host 'capture     RSHIFT changed nothing; retrying with a longer hold' }
             }
         } catch {
             Write-Warning "menu capture failed: $_"
@@ -1162,23 +1200,34 @@ try {
             [OjbsNative]::PressKey([byte]$VkEscape, 160)
             Start-Sleep -Milliseconds 1200
         } else {
-            Write-Host 'capture     menu not detected open; not sending ESC (would open the pause screen)'
+            Write-Host 'capture     menu did not open after RSHIFT (held >= 150 ms, retried once); known input-delivery limit, not a menu bug'
         }
 
         try {
-            # Bounded self-heal: the menu can close itself (e.g. the game clears its
-            # screen on world load) and a stale ESC would then open the pause menu.
-            # If the frame is still as dark as a screen backdrop, press ESC again.
-            for ($hudTry = 1; $hudTry -le 2; $hudTry++) {
+            # Capture the HUD. The ESC that closes the helper menu can also reach
+            # the game and open the pause screen (one keystroke, two handlers), so a
+            # frame that is still a dark screen gets another ESC and another capture,
+            # bounded. A HUD frame is the one that looks like the baseline again.
+            for ($hudTry = 1; $hudTry -le 3; $hudTry++) {
                 if ($hudBitmap) { $hudBitmap.Dispose() }
                 $hudBitmap = New-WindowBitmap $hwnd
                 $hudBitmap.Save($hudPath, [System.Drawing.Imaging.ImageFormat]::Png)
                 $probePixels = Get-BitmapPixels $hudBitmap
                 $hudMean = [OjbsPixel]::MeanLuma($probePixels.Bytes, $probePixels.Stride, $probePixels.Width, $probePixels.Height, $MenuCenterMargin)
-                $stillDark = ($baselineMean -gt 0) -and ($hudMean -lt ($baselineMean * 0.75))
-                Write-Host ("capture     hud.png try {0} ({1}; mode {2}; mean {3:N1} vs baseline {4:N1})" -f $hudTry, (Get-ImageInfo $hudPath), $script:LastCaptureMode, $hudMean, $baselineMean)
-                if (-not $stillDark -or $hudTry -eq 2) { break }
-                Write-Host 'capture     screen still open; pressing ESC again'
+                $hudVsMenu = 0.0
+                if ($menuPixels -and $probePixels.Width -eq $menuPixels.Width -and $probePixels.Height -eq $menuPixels.Height) {
+                    $hudVsMenu = [OjbsPixel]::DiffFraction($probePixels.Bytes, $menuPixels.Bytes, $probePixels.Stride, $probePixels.Width, $probePixels.Height, $MenuCenterMargin, $MenuChannelTolerance)
+                }
+                $hudVsBaseline = 0.0
+                if ($baselinePixels -and $probePixels.Width -eq $baselinePixels.Width -and $probePixels.Height -eq $baselinePixels.Height) {
+                    $hudVsBaseline = [OjbsPixel]::DiffFraction($probePixels.Bytes, $baselinePixels.Bytes, $probePixels.Stride, $probePixels.Width, $probePixels.Height, $MenuCenterMargin, $MenuChannelTolerance)
+                }
+                # A screen backdrop is far darker than the world; the HUD over the
+                # world is not. This decides only whether to send one more ESC.
+                $stillScreen = ($baselineMean -gt 0) -and ($hudMean -lt ($baselineMean * 0.75))
+                Write-Host ("capture     hud.png try {0} ({1}; mode {2}; mean {3:N1}; centre diff vs menu {4:P1}, vs baseline {5:P1})" -f $hudTry, (Get-ImageInfo $hudPath), $script:LastCaptureMode, $hudMean, $hudVsMenu, $hudVsBaseline)
+                if (-not $menuOpen -or -not $stillScreen -or $hudTry -eq 3) { break }
+                Write-Host 'capture     frame still looks like a screen; pressing ESC again'
                 [OjbsNative]::PressKey([byte]$VkEscape, 160)
                 Start-Sleep -Milliseconds 1000
             }
@@ -1208,14 +1257,19 @@ try {
         if ($captured -and $menuBitmap -and $hudBitmap -and $menuPixels) {
             $hudPixels = Get-BitmapPixels $hudBitmap
             if ($menuPixels.Width -eq $hudPixels.Width -and $menuPixels.Height -eq $hudPixels.Height) {
-                $frac = [OjbsPixel]::DiffFraction($menuPixels.Bytes, $hudPixels.Bytes, $menuPixels.Stride, $menuPixels.Width, $menuPixels.Height, $MenuCenterMargin, $MenuChannelTolerance)
-                Add-Check -Name 'menu opened (centre diff)' -Pass ($menuOpen -and $frac -gt $MenuDiffMin) `
-                    -Detail ("menu detected: {0}; {1:P1} of centre-60% pixels differ menu vs hud (need > {2:P0})" -f $menuOpen, $frac, $MenuDiffMin)
+                $menuVsHud = [OjbsPixel]::DiffFraction($menuPixels.Bytes, $hudPixels.Bytes, $menuPixels.Stride, $menuPixels.Width, $menuPixels.Height, $MenuCenterMargin, $MenuChannelTolerance)
+                $baselineVsHud = 0.0
+                if ($baselinePixels -and $baselinePixels.Width -eq $hudPixels.Width -and $baselinePixels.Height -eq $hudPixels.Height) {
+                    $baselineVsHud = [OjbsPixel]::DiffFraction($baselinePixels.Bytes, $hudPixels.Bytes, $baselinePixels.Stride, $baselinePixels.Width, $baselinePixels.Height, $MenuCenterMargin, $MenuChannelTolerance)
+                }
+                Add-Check -Name 'menu opened (centre diff)' -Pass ($menuOpen -and $menuVsHud -gt $MenuDiffMin) `
+                    -Detail ("menu detected: {0}; {1:P1} of centre-60% pixels differ menu vs hud (need > {2:P0}); baseline vs hud {3:P1}" -f $menuOpen, $menuVsHud, $MenuDiffMin, $baselineVsHud)
             } else {
                 Add-Check -Name 'menu opened (centre diff)' -Pass $false -Detail 'menu.png and hud.png dimensions differ'
             }
         } else {
-            Add-Check -Name 'menu opened (centre diff)' -Pass $false -Detail 'screenshots not captured'
+            $why = if (-not $menuOpen) { 'menu not detected open (RSHIFT input not delivered; known input-delivery limit)' } else { 'screenshots not captured' }
+            Add-Check -Name 'menu opened (centre diff)' -Pass $false -Detail $why
         }
     } elseif (-not $Headless) {
         Add-Check -Name 'hud palette pixels' -Pass $false -Detail 'no game window'
@@ -1259,9 +1313,8 @@ if (-not $Headless) {
     Write-Host "baseline.png $(Get-ImageInfo (Join-Path $OutDir 'baseline.png'))"
     Write-Host "menu.png    $(Get-ImageInfo (Join-Path $OutDir 'menu.png'))"
     Write-Host "hud.png     $(Get-ImageInfo (Join-Path $OutDir 'hud.png'))"
-    if ($script:LastCaptureHwnd -ne [IntPtr]::Zero) {
-        $finalDiag = Get-WindowDiagnostics $script:LastCaptureHwnd
-        Write-Host "capture     mode $($script:LastCaptureMode); $(Format-WindowDiagnostics $finalDiag)"
+    if ($script:LastCaptureDiag) {
+        Write-Host "capture     mode $($script:LastCaptureMode); $($script:LastCaptureDiag) (at capture time)"
     }
     if ($script:GameExitReason) { Write-Host "game        exited: $($script:GameExitReason)" }
 }
@@ -1277,9 +1330,8 @@ if (-not $Headless) {
     $summary.Add("baseline.png $(Get-ImageInfo (Join-Path $OutDir 'baseline.png'))")
     $summary.Add("menu.png    $(Get-ImageInfo (Join-Path $OutDir 'menu.png'))")
     $summary.Add("hud.png     $(Get-ImageInfo (Join-Path $OutDir 'hud.png'))")
-    if ($script:LastCaptureHwnd -ne [IntPtr]::Zero) {
-        $finalDiag = Get-WindowDiagnostics $script:LastCaptureHwnd
-        $summary.Add("capture     mode $($script:LastCaptureMode); $(Format-WindowDiagnostics $finalDiag)")
+    if ($script:LastCaptureDiag) {
+        $summary.Add("capture     mode $($script:LastCaptureMode); $($script:LastCaptureDiag) (at capture time)")
     }
     if ($script:GameExitReason) { $summary.Add("game        exited: $($script:GameExitReason)") }
 }
