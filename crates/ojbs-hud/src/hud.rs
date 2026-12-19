@@ -9,7 +9,7 @@ use std::cell::RefCell;
 use std::time::Instant;
 
 use ojbs_core::{
-    find, Anchor, Config, GameState, InputState, LocalTime, ModuleConfig, ModuleDef, MouseButton,
+    find, Anchor, Config, GameState, InputState, LocalTime, ModuleConfig, MouseButton,
     Theme, REGISTRY,
 };
 use serde_json::Value;
@@ -148,7 +148,8 @@ pub fn render_with_cache(
         let Some(def) = find(id) else {
             continue;
         };
-        if placeholders < MAX_PLACEHOLDER_PANELS && draw_placeholder(canvas, cfg, def, s) {
+        if placeholders < MAX_PLACEHOLDER_PANELS && draw_placeholder(canvas, cfg, def.id, def.name, s)
+        {
             placeholders += 1;
         }
     }
@@ -157,20 +158,23 @@ pub fn render_with_cache(
         // Modules with no live data drew nothing; give them a placeholder panel so they
         // stay visible and draggable. Placeholders from the main loop already have a box.
         let drawn: Vec<&'static str> = canvas.bounds().iter().map(|b| b.id).collect();
-        for id in ordered_ids(cfg) {
+        for id in ordered_ids_with_extras(cfg) {
             if placeholders >= MAX_PLACEHOLDER_PANELS {
                 break;
             }
             if drawn.contains(&id) {
                 continue;
             }
-            let Some(def) = find(id) else {
+            let label = find(id).map(|d| d.name).or_else(|| {
+                crate::hud_extras::extra_def(id).map(|d| d.name)
+            });
+            let Some(label) = label else {
                 continue;
             };
             let Some(m) = cfg.module(id) else {
                 continue;
             };
-            if draw_placeholder(canvas, cfg, def, element_scale(base, m)) {
+            if draw_placeholder(canvas, cfg, id, label, element_scale(base, m)) {
                 placeholders += 1;
             }
         }
@@ -184,8 +188,14 @@ pub fn render_with_cache(
 /// `textShadow` options, so it lays out exactly like a real panel would.
 ///
 /// Draws nothing (returns `false`) when the module is disabled or missing from the config.
-fn draw_placeholder(canvas: &mut Canvas, cfg: &Config, def: &ModuleDef, s: f32) -> bool {
-    let Some(m) = enabled_module(cfg, def.id) else {
+fn draw_placeholder(
+    canvas: &mut Canvas,
+    cfg: &Config,
+    id: &'static str,
+    label: &'static str,
+    s: f32,
+) -> bool {
+    let Some(m) = enabled_module(cfg, id) else {
         return false;
     };
     let theme = &cfg.hud.theme;
@@ -200,7 +210,7 @@ fn draw_placeholder(canvas: &mut Canvas, cfg: &Config, def: &ModuleDef, s: f32) 
     let cw = canvas.width() as f32;
     let ch = canvas.height() as f32;
     let max_name_w = (cw - pad_x * 2.0 - gap - tag_w).max(0.0);
-    let name = fit_text(canvas, def.name, name_px, max_name_w);
+    let name = fit_text(canvas, label, name_px, max_name_w);
     let name_w = canvas.text_width(&name, name_px);
     let line_h = canvas
         .line_height(name_px)
@@ -211,7 +221,7 @@ fn draw_placeholder(canvas: &mut Canvas, cfg: &Config, def: &ModuleDef, s: f32) 
     // Pin inside the canvas like the list panel: a huge scale never pushes it off-screen.
     let x = x.clamp(0.0, (cw - w).max(0.0));
     let y = y.clamp(0.0, (ch - h).max(0.0));
-    canvas.note_bounds(def.id, x, y, w, h);
+    canvas.note_bounds(id, x, y, w, h);
     draw_panel_styled(canvas, &style, x, y, w, h, s);
     let shadow = style.shadow;
     let top = crate::canvas::lunar_text_top(y, h, line_h);
@@ -540,16 +550,19 @@ pub fn ordered_ids(cfg: &Config) -> Vec<&'static str> {
 /// Same draw order as [`ordered_ids`], with the HUD-only OneClient rows appended to the
 /// stack. Unset `panelIndex` entries sort last, ties keep declaration order.
 pub fn ordered_ids_with_extras(cfg: &Config) -> Vec<&'static str> {
-    let mut ids: Vec<(&'static str, u32, usize)> = REGISTRY
+    // Start from the core draw order (already panel-sorted) and re-insert the extras
+    // by their own panelIndex; the stable sort keeps every existing tie order.
+    let core = ordered_ids(cfg);
+    let mut ids: Vec<(&'static str, u32, usize)> = core
         .iter()
         .enumerate()
-        .map(|(i, def)| (def.id, cfg.module(def.id).map(panel_index).unwrap_or(0), i))
+        .map(|(order, id)| (*id, cfg.module(id).map(panel_index).unwrap_or(0), order))
         .collect();
     for (i, def) in crate::hud_extras::EXTRAS.iter().enumerate() {
         ids.push((
             def.id,
             cfg.module(def.id).map(panel_index).unwrap_or(0),
-            REGISTRY.len() + i,
+            core.len() + i,
         ));
     }
     ids.sort_by_key(|&(_, index, order)| (index == 0, index, order));
@@ -1686,6 +1699,41 @@ mod tests {
                 assert!(edited.iter().any(|b| b.id == def.id), "{} needs a box", def.id);
             }
         }
+    }
+
+    #[test]
+    fn editor_mode_gives_an_enabled_extra_without_content_a_box() {
+        let mut canvas = test_canvas();
+        let mut cfg = Config::new();
+        crate::hud_extras::ensure_config_rows(&mut cfg);
+        for def in REGISTRY {
+            cfg.modules.get_mut(def.id).unwrap().enabled = false;
+        }
+        for def in crate::hud_extras::EXTRAS {
+            cfg.modules.get_mut(def.id).unwrap().enabled = false;
+        }
+        let m = cfg.modules.get_mut("custom-text").unwrap();
+        m.enabled = true;
+        // An empty label gives the module no live content: the editor must still
+        // keep a box so the HUD-only row stays selectable and draggable.
+        m.options
+            .insert("text".into(), serde_json::Value::String(String::new()));
+
+        let mut input = InputState::new();
+        let bounds = render_with(
+            &mut canvas,
+            &cfg,
+            &mut input,
+            Instant::now(),
+            LocalTime::new(0, 0, 0),
+            None,
+            0,
+            true,
+        );
+        assert!(
+            bounds.iter().any(|b| b.id == "custom-text"),
+            "enabled extra needs an editor box: {bounds:?}"
+        );
     }
 
     #[test]

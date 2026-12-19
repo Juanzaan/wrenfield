@@ -25,6 +25,8 @@ use ojbs_core::lunar_import::{
 use ojbs_core::modules::{Anchor, ModuleDef};
 use ojbs_core::{Config, HudConfig, ModuleConfig};
 
+use crate::hud::{set_lunar_anchor, LunarAnchor, LUNAR_ANCHOR_OPTION};
+
 /// Lunar module names listed in one report. A real install has hundreds of mod
 /// records; twenty names is enough to see what was skipped without a wall.
 pub const MAX_REPORTED_SKIPPED: usize = 20;
@@ -45,6 +47,8 @@ pub struct MergeReport {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ModuleState {
     pub anchor: Anchor,
+    /// Exact ten-value Lunar anchor; the core `anchor` only names five of them.
+    pub lunar: LunarAnchor,
     pub dx: i32,
     pub dy: i32,
     pub scale: Option<f32>,
@@ -55,6 +59,7 @@ impl ModuleState {
     fn from_config(m: &ModuleConfig) -> Self {
         Self {
             anchor: m.anchor,
+            lunar: crate::hud::lunar_anchor(m),
             dx: m.dx,
             dy: m.dy,
             scale: m.option_f32("scale"),
@@ -145,6 +150,15 @@ pub fn merge_lunar_hud(
                 dst.dx = src.dx;
                 dst.dy = src.dy;
                 dst.enabled = src.enabled;
+                // The core anchor only names five positions. When Lunar's exact id is
+                // known, store it too (or clear a stale one) so the shared anchor model
+                // does not silently round bottom-centre/top-centre to a corner.
+                match src.option_str("lunarPosition").and_then(exact_lunar_anchor) {
+                    Some(a) => set_lunar_anchor(dst, a),
+                    None => {
+                        dst.options.remove(LUNAR_ANCHOR_OPTION);
+                    }
+                }
                 if let Some(scale) = src.option_f32("scale") {
                     let scale = scale.clamp(MIN_HUD_SCALE, MAX_HUD_SCALE);
                     dst.options.insert("scale".into(), serde_json::Value::from(scale as f64));
@@ -167,6 +181,15 @@ fn push_skipped(skipped: &mut Vec<String>, id: &str) {
     if skipped.len() < MAX_REPORTED_SKIPPED {
         skipped.push(id.to_string());
     }
+}
+
+/// Exact Lunar anchor for a persisted `position` name, accepting the loose
+/// JVM spellings the core parser already understands.
+fn exact_lunar_anchor(name: &str) -> Option<LunarAnchor> {
+    LunarAnchor::from_id(name.trim()).or_else(|| {
+        let hud = ojbs_core::hud_model::HudAnchor::from_lunar_name(name)?;
+        LunarAnchor::ALL.into_iter().find(|a| a.hud_anchor() == hud)
+    })
 }
 
 /// Lunar HUD ids with no registry twin, in key order, capped at
@@ -301,6 +324,7 @@ pub fn backup_config(config_path: &Path) -> io::Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::hud::{lunar_anchor, set_lunar_anchor, LunarAnchor};
     use ojbs_core::lunar_import::load;
     use ojbs_core::modules::REGISTRY;
     use serde_json::json;
@@ -356,6 +380,37 @@ mod tests {
         assert_eq!((fps.dx, fps.dy), (12, -34));
         assert!(!fps.enabled);
         assert_eq!(fps.option_f32("scale"), Some(1.5));
+    }
+
+    #[test]
+    fn exact_lunar_anchor_survives_the_merge_and_shows_in_the_diff() {
+        let root = lunar_root_with_mods(json!({
+            "FPS": {"enabled": true, "position": "topLeft", "x": 0.0, "y": 0.0}
+        }));
+        let configs = module_configs(&root);
+
+        let mut current = Config::new();
+        {
+            let fps = current.modules.get_mut("fps").unwrap();
+            set_lunar_anchor(fps, LunarAnchor::TopCenter);
+            fps.dx = 0;
+            fps.dy = 0;
+            fps.enabled = true;
+        }
+        let before = current.clone();
+
+        merge_lunar_hud(&mut current, &HudConfig::default(), &configs, REGISTRY);
+
+        assert_eq!(
+            lunar_anchor(current.module("fps").unwrap()),
+            LunarAnchor::TopLeft,
+            "the imported position replaces the extended anchor option"
+        );
+        let changes = changed_modules(&before, &current);
+        assert!(
+            changes.iter().any(|c| c.id == "fps"),
+            "an exact-anchor-only change must be reported so it gets saved: {changes:?}"
+        );
     }
 
     #[test]

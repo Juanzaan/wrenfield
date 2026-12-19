@@ -414,10 +414,9 @@ impl Editor {
         let before = cfg.clone();
         let mut moved = false;
         let hud_scale = cfg.hud.scale;
-        for def in ojbs_core::REGISTRY {
-            let Some(m) = cfg.modules.get_mut(def.id) else {
-                continue;
-            };
+        // Every config row, not just the core registry: HUD-only extras have rows
+        // too and must be pulled back in when the canvas shrinks.
+        for (id, m) in cfg.modules.iter_mut() {
             if !m.enabled {
                 continue;
             }
@@ -425,7 +424,7 @@ impl Editor {
             // so it still gets pulled back into view.
             let (bw, bh) = boxes
                 .iter()
-                .find(|b| b.id == def.id)
+                .find(|b| b.id == id.as_str())
                 .map(|b| (b.w, b.h))
                 .unwrap_or((140.0, 24.0));
             let scale = element_scale(hud_scale, m);
@@ -499,12 +498,16 @@ impl Editor {
                     .selected
                     .iter()
                     .filter_map(|sid| {
-                        let def = ojbs_core::find(sid)?;
+                        // HUD-only extras have a config row but no core registry def;
+                        // resolve their static id through the extra table.
+                        let static_id = ojbs_core::find(sid)
+                            .map(|d| d.id)
+                            .or_else(|| crate::hud_extras::extra_def(sid).map(|d| d.id))?;
                         let m = cfg.module(sid).filter(|m| m.enabled)?;
                         let (w, h) = self
                             .bounds
                             .iter()
-                            .find(|b| b.id == def.id)
+                            .find(|b| b.id == static_id)
                             .map(|b| (b.w, b.h))
                             .unwrap_or((140.0, 24.0));
                         let (x, y) = resolve_position(
@@ -515,7 +518,7 @@ impl Editor {
                             self.canvas_h,
                             effective_scale(cfg, sid),
                         );
-                        Some((def.id, x, y, w, h))
+                        Some((static_id, x, y, w, h))
                     })
                     .collect();
                 self.drag = Some(MoveDrag {
@@ -1352,6 +1355,53 @@ mod tests {
             (p1.0 - p0.0).abs() <= 0.5 && (p1.1 - p0.1).abs() <= 0.5,
             "pivot {p0:?} moved to {p1:?}"
         );
+    }
+
+    #[test]
+    fn hud_only_extra_modules_drag_with_their_config_row() {
+        let mut cfg = Config::new();
+        crate::hud_extras::ensure_config_rows(&mut cfg);
+        cfg.modules.get_mut("custom-text").unwrap().enabled = true;
+        let before = cfg.module("custom-text").unwrap().clone();
+        let mut ed = open();
+        ed.bounds = vec![rect("custom-text", 100.0, 100.0, 80.0, 24.0)];
+
+        ed.mouse_down(&mut cfg, 120.0, 110.0, Modifiers::default());
+        ed.mouse_move(&mut cfg, 140.0, 130.0);
+        ed.mouse_up();
+
+        let after = cfg.module("custom-text").unwrap();
+        assert_ne!(
+            (after.dx, after.dy),
+            (before.dx, before.dy),
+            "an extra module has a config row and must move like a core one"
+        );
+        assert_eq!(ed.undo.depth(), 1, "one drag is one undo step");
+    }
+
+    #[test]
+    fn clamp_all_pulls_hud_only_extra_rows_back_into_view() {
+        let mut cfg = Config::new();
+        crate::hud_extras::ensure_config_rows(&mut cfg);
+        let row = cfg.modules.get_mut("custom-text").unwrap();
+        row.enabled = true;
+        row.dx = 5000;
+        let mut ed = Editor::default();
+        ed.set_canvas_size(1280.0, 720.0);
+        ed.set_active(true);
+
+        assert!(ed.clamp_all(&mut cfg, 1280.0, 720.0), "the extra was off-screen");
+        let s = effective_scale(&cfg, "custom-text");
+        let (x, _) = resolve_position(
+            cfg.module("custom-text").unwrap(),
+            140.0,
+            24.0,
+            1280.0,
+            720.0,
+            s,
+        );
+        assert!(x <= 1280.0 - 140.0, "extra clamped on screen, got {x}");
+        assert_eq!(ed.undo.depth(), 1, "one clamp gesture is one snapshot");
     }
 
     #[test]

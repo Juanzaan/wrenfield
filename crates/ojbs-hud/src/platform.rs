@@ -519,9 +519,9 @@ impl App {
         // Accumulate in-world playtime between frames; cap a single delta so a suspended
         // or locked session cannot dump minutes into the counter on resume.
         if let Some(prev) = self.playtime_at {
-            if state.is_some() {
-                let delta = now.saturating_duration_since(prev);
-                self.playtime += delta.min(std::time::Duration::from_secs(5));
+            if let Some(st) = state {
+                self.playtime +=
+                    playtime_delta(st.in_game, now.saturating_duration_since(prev));
             }
         }
         self.playtime_at = Some(now);
@@ -941,4 +941,43 @@ pub fn run(
     drop(app);
 
     result
+}
+
+/// Longest wall-clock span one frame may add to the in-world playtime counter. A
+/// suspended or debugger-paused session resumes with a huge delta; the counter
+/// should not jump by minutes for time the player was not playing.
+pub const MAX_PLAYTIME_DELTA: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Playtime added for one frame: nothing outside a world, and at most
+/// [`MAX_PLAYTIME_DELTA`] after a pause.
+fn playtime_delta(in_game: bool, delta: std::time::Duration) -> std::time::Duration {
+    if in_game {
+        delta.min(MAX_PLAYTIME_DELTA)
+    } else {
+        std::time::Duration::ZERO
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn playtime_accumulates_only_in_a_world_and_caps_one_delta() {
+        assert_eq!(
+            playtime_delta(false, Duration::from_secs(2)),
+            Duration::ZERO,
+            "a fresh snapshot outside a world (menu, title screen) adds nothing"
+        );
+        assert_eq!(
+            playtime_delta(true, Duration::from_millis(500)),
+            Duration::from_millis(500)
+        );
+        assert_eq!(
+            playtime_delta(true, Duration::from_secs(60)),
+            MAX_PLAYTIME_DELTA,
+            "a suspended session cannot dump minutes into the counter"
+        );
+    }
 }

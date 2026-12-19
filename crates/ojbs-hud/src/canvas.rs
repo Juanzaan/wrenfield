@@ -258,8 +258,8 @@ impl Canvas {
         if bitmap.width == 0 || bitmap.height == 0 {
             return bitmap.advance;
         }
-        let bx = x.round() as i32 + bitmap.offset_x;
-        let by = top_y.round() as i32 + bitmap.offset_y;
+        let bx = (x.round() as i32).saturating_add(bitmap.offset_x);
+        let by = (top_y.round() as i32).saturating_add(bitmap.offset_y);
         for row in 0..bitmap.height as i32 {
             let cy = by.saturating_add(row);
             if cy < 0 || cy >= self.height as i32 {
@@ -521,6 +521,23 @@ mod tests {
         c.stroke_rounded_rect(f32::MAX, 0.0, f32::MAX, 10.0, 4.0, 2.0, [255; 4]);
         c.stroke_rounded_rect(f32::MIN, 0.0, 10.0, 10.0, 4.0, 2.0, [255; 4]);
         c.draw_text(f32::MAX, f32::MAX, "Ag", 20.0, [255; 4]);
+    }
+
+    #[test]
+    fn bitmap_blit_saturates_at_extreme_pen_origins() {
+        let mut c = Canvas::new(16, 16, &font_bytes()).unwrap();
+        let bitmap = TextBitmap {
+            offset_x: 1,
+            offset_y: 1,
+            width: 1,
+            height: 1,
+            advance: 1.0,
+            coverage: vec![255],
+        };
+        // A hand-edited offset can push the panel to the f32 edge; the blit must clamp
+        // instead of overflowing the i32 cast plus the bitmap offset.
+        c.draw_text_bitmap(f32::MAX, f32::MAX, &bitmap, [255, 255, 255, 255]);
+        c.draw_text_bitmap(f32::MIN, f32::MIN, &bitmap, [255, 255, 255, 255]);
     }
 
     #[test]
