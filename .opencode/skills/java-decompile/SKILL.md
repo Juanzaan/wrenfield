@@ -29,11 +29,28 @@ Whole-jar decompiles produce hundreds of MB of noise. Work in batches:
 4. Decompile that dir.
 5. Read the `.java`, cross-check numeric constants with `javap -c`.
 
+## Local tools
+
+- Vineflower is already downloaded: `%TEMP%\lunar-tools\vineflower.jar`.
+- JDK 21: `C:\Users\jpzan\tools\jdk-21.0.12.1+1\bin\java.exe` (pass it with `-Java` when the
+  script cannot find a JVM).
+- `ojbs-decomp` is pure Rust: `list`, `stat`, `dump`, `json`, `verify`, `graph` and `diff`
+  parse class files with no JVM at all. Reach for it first when you only need signatures,
+  constants or a dependency graph.
+
 ## Script
 
 ```powershell
 & .opencode\skills\java-decompile\scripts\decompile.ps1 -Input "$env:TEMP\lunar-hits" -Out "$env:TEMP\lunar-src"
 # -Tool vineflower|cfr|procyon  -Java <java.exe>
+```
+
+Or drive the local Vineflower through our own CLI:
+
+```powershell
+cargo run -p ojbs-decomp -- decompile "$env:TEMP\lunar-hits" --out "$env:TEMP\lunar-src" `
+    --vineflower "$env:TEMP\lunar-tools\vineflower.jar" `
+    --java "C:\Users\jpzan\tools\jdk-21.0.12.1+1\bin\java.exe"
 ```
 
 The script downloads the chosen decompiler into `%TEMP%\lunar-tools` once, then runs it.

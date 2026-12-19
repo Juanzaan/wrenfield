@@ -33,12 +33,10 @@ Select-String -Path research\mcp\mcp_stable-22-1.8.9\fields.csv -Pattern '^field
 | Display size (px) | `ave.d` width, `ave.e` height |
 | World | `ave.f` (`bdb`, WorldClient) |
 | Local player | `ave.h` (`bew` -> `wn` -> `pr` -> `pk`) |
-| Current screen | `ave.m` (`axu`) |
 | Font renderer | `ave.k` (`avn`) |
-| Entity renderer | `ave.o` (`bfk`) |
+| Entity renderer | `ave.o` (`bfk`, `EntityRenderer`) |
 | Settings / FOV | `ave.t` (`avh`), `avh.aI` float |
 | Timer / partial ticks | private `ave.Y` (`avl`), `avl.c` |
-| Net handler | `ave.u()` (`bcy`) |
 | Player position | `pk.s/t/u` doubles (prev `p/q/r`) |
 | Player motion | `pk.v/w/x` doubles |
 | Player yaw/pitch | `pk.y` / `pk.z` |
@@ -46,10 +44,13 @@ Select-String -Path research\mcp\mcp_stable-22-1.8.9\fields.csv -Pattern '^field
 | Camera yaw/pitch | `auz.f` / `auz.g` (ActiveRenderInfo) |
 | Eye height | `wn.bI()` float |
 | ModelBiped | `bbj` |
-| RenderPlayer | `bln` |
-| RendererLivingEntity | `bjl` |
-| RenderManager | `biu` |
-| GuiIngame / GuiNewChat | `avo` / `avt` |
+| RenderPlayer | `bln` (`RenderPlayer`) |
+| RendererLivingEntity | `bjl` (`RendererLivingEntity`) |
+| RenderManager | `biu` (`RenderManager`); per-entity dispatcher `biu.a(Lpk;DDDFFZ)Z` |
+| RenderGlobal | `bfr` (`ave.g`) |
+| GuiIngame / GuiNewChat | `avo` (`GuiIngame`) / `avt` (`GuiNewChat`) |
+| NetHandlerPlayClient | `bcy` (`ave.u()`) |
+| GuiScreen | `axu` (`ave.m`, current screen) |
 | ActiveRenderInfo | `auz` (yaw `f`, pitch-ish `g`) |
 | TileEntityRendererDispatcher | `bhc` (camera x/y/z are its static `b/c/d`) |
 | Held item | `wn.bZ()Lzx;`, name `zx.q()`, count `zx.b` |
@@ -64,6 +65,31 @@ Read `research/25-render-pipeline-bible.md` before choosing a hook. Short versio
 drawn and before `Display.update()`, so it is the safe place for overlays; drawing that
 needs the world camera should hook `bfk` instead.
 
+**Class-loader rule for patched classes.** A class that calls into a callback host must be
+able to see that host from its own loader. Define `ojbs/Hooks` (and bridge interfaces) in the
+loader that loaded the patched class - the system/app loader at `VMInit`, then each class's
+own loader from `ClassPrepare` - never in the helper's child `ByteLoader`; a child-loader
+class is invisible to vanilla classes and the first callback dies with
+`NoClassDefFoundError`. See `crates/ojbs-agent/src/render.rs`
+(`ensure_callback_classes*`) and `research/74-lunar-patch-rules.md`.
+
+## Hot render sites
+
+`research/77-minecraft-hot-render-sites.md` ranks the 1.8.9 render/tick methods by expected
+win. Static instruction counts from `javap -c` (complexity, not a profile):
+
+| Site | Method | Count |
+|---|---|---|
+| `bht` RenderChunk | `rebuildChunk(FFFLbhn;)V` | whole-section mesher, top target |
+| `bgf` BlockModelRenderer | `renderModelAmbientOcclusionQuads` | 314 ins / 57 calls |
+| `bgf` | `fillQuadBounds` | 415 ins / 64 branches / 46 calls |
+| `bgf` | `renderModelStandardQuads` | 214 ins / 29 calls |
+| `bff` RegionRenderCache | `getBlockState` / `getCombinedLight` | 22 ins / 24 ins |
+| `bbj` ModelBiped | `setRotationAngles` | 604 ins |
+| `bfn` ItemRenderer | first-person hand path | 145 + 204 + 122 ins |
+| `bho` ChunkRenderDispatcher | `updateChunkNow` / `updateChunkLater` / `updateTransparencyLater` / `runChunkUploads` | 25 / 35 / 38 / 49 ins |
+| `aug` AxisAlignedBB | `calculateX/Y/ZOffset` | 73 ins / 13 branches each |
+
 ## OptiFine
 
 - 1.8.9 OptiFine ships as ~1,050 xdelta patches over vanilla classes (`bfk` included), so
@@ -71,6 +97,11 @@ needs the world camera should hook `bfk` instead.
 - Fast Render disables shaders and blocks HUD Caching; if a hook goes dark with Fast
   Render on, find the OptiFine replacement method rather than the vanilla one.
 - `net/optifine/*` classes are on the classpath at runtime; grep for `Config.isFastRender()`.
+- Version on this machine: **HD U M6_pre2** (`OptiFine_1.8.9_HD_U_M6_pre2`, build
+  `20211101-204933`). Shader surface: 97 archive entries under `net/optifine/shaders/`,
+  four program stages (`GBUFFERS`, `SHADOW`, `DEFERRED`, `COMPOSITE`) plus `final`, and
+  34 named programs. Inventory in `research/101-intel-1889-modding.md` section 2.2;
+  our own shader/post findings in `research/72-lunar-shaders-post-re.md`.
 
 ## Rules
 

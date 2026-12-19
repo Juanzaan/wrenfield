@@ -17,6 +17,19 @@ Patterns: `String s = a.b(new int[]{3,7,11})`, giant `switch` state machines, ca
 - Grep the strings index (`lunar-deobf/scripts/strings-index.ps1`) for `decrypt`, `decode`,
   `Base64`, `xor`, `javax.crypto`.
 
+## Lunar 1.8.9 note
+
+Lunar's obfuscation in the 1.8.9 multiver build is **identifier-based** - random package and
+class names, no encrypted string constants observed. If a strings index shows no decryptor
+calls, skip this skill and go straight to `lunar-deobf` + `java-decompile`.
+
+Our own transformer has a string-constant rewrite unit: `StringConstantRule` in
+`crates/ojbs-agent/src/transformer.rs`, configured as `string:<from>=><to>`. It edits only
+`String` constants (reuses an existing Utf8, rewrites in place when safe, otherwise appends
+and retargets), never descriptors, branches or frames, and re-parses the class before
+returning. Use it for known plaintext swaps on a live jar, not for decrypting unknown
+strings.
+
 ## Transformer frameworks
 
 | Tool | License | What it gives you |

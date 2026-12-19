@@ -21,13 +21,70 @@ Sibling skills (each has its own folder and scripts):
 
 ## Inputs on this machine
 
-- `%USERPROFILE%\.lunarclient\offline\multiver\lunar.jar` (read-only, ~70 MB)
+`%USERPROFILE%\.lunarclient\offline\multiver\` holds the whole Lunar runtime, read-only:
+
+| Jar | What it is |
+|---|---|
+| `lunar.jar` | the client itself (~70 MB) |
+| `genesis-0.1.0-SNAPSHOT-all.jar` | Lunar's Genesis framework |
+| `common-0.1.0-SNAPSHOT-all-nomappings.jar` | shared platform code, no mapping pass |
+| `legacy-0.1.0-SNAPSHOT-all-nomappings.jar` | pre-Apollo/legacy bundle |
+| `lunar-lang.jar` | `en_US.json` and the other language files |
+| `lunar-platform-mappings-v1_8.jar` | 309 `.kin` rename tables (see `java-remap`) |
+| `optifine-0.1.0-SNAPSHOT-all.jar` | Lunar's xdelta/OptiFine bridge |
+| `OptiFine_v1_8.jar` | OptiFine HD U M6_pre2 installer bundle |
+
 - `%USERPROFILE%\.lunarclient\textures\assets\lunar\`, `jit\assets\lunar-jit\`
 - MCP 1.8.9: `research/mcp/1.8.9/joined.srg`, `research/mcp/mcp_stable-22-1.8.9/*.csv`
 - JDK 21: `C:\Users\jpzan\tools\jdk-21.0.12.1+1\bin\{javap,javac,jar}.exe`
 - Zulu 17 for running jars: `%USERPROFILE%\.lunarclient\jre\c4515e204454410ef90d7ae04b36057d35ca66f7\zulu17.70.201-ca-jre17.0.21.1-win_x64\bin\java.exe`
 
 Everything extracted or downloaded goes to `%TEMP%`, never the repo.
+
+### Readable Lunar source tree
+
+`%TEMP%\swarm\web\Lunar-Client-Reversal` is a sparse, renamed Lunar 2.22.35-2637 tree:
+
+| Path | Contents |
+|---|---|
+| `src/main/java` | 3,613 compiling renamed files |
+| `src/reference/java` | 5,778 readable reference files (the better read for feature logic) |
+| `libs/lunar-assets` | Lunar assets: `cosmetics.json`, emotes, molang, indexes |
+| `tools/` | `mappings-snapshot/restructure/module-renames.tsv` (764 old -> new paths) |
+
+The tree is older than the installed jar: algorithms and constants transfer, exact names do
+not. Map it with `research/60-lunar-reversal-code-map.md`; harvested catalogue/profile data is
+in `research/61-lunar-reversal-data-harvest.md`.
+
+### Proto corpus
+
+`research/data/lunar-protocol-protos/` - 180 harvested `.proto` files (176 extracted from
+`lunar.jar` plus 4 hand-written) and `SOURCE.txt`. Parsed inventory (88 packages, 806
+messages, 1,764 fields, 151 enums, 41 services, 153 RPCs) is in
+`research/93-lunar-protocol-proto-inventory.md`; use it for Apollo and websocket work.
+
+### Our own class tooling (`ojbs-decomp`)
+
+Pure Rust; parses class files without a JVM. Run it as
+`cargo run -p ojbs-decomp -- <command>`:
+
+| Command | Use |
+|---|---|
+| `list <jar> [--filter S]` / `stat <jar>` / `verify <jar>` | inventory, package counts, parse check |
+| `dump <jar> <class> [--no-insns]` | disassemble one class |
+| `json <jar> [--insns] -o FILE` / `gen <jar> --out DIR` | structured export |
+| `graph --dir DIR [--focus CLASS] [--hops N] [--dot\|--svg]` | class dependency graph |
+| `mappings <mappings.kin> [--format tsrg\|tiny\|tiny1\|srg]` | render a `.kin` mapping set |
+| `remap <jar\|dir> <mappings.kin> --out <path> [--format tsrg\|tiny\|srg]` | remap a jar or tree |
+| `export <jar> [--format ...]` | mappings implied by a jar |
+| `diff <a.jar\|dir> <b.jar\|dir> [--methods]` | jar/tree diff |
+| `decompile <class\|jar\|dir> --out DIR [--vineflower JAR] [--java PATH]` | drive Vineflower |
+
+### Dossier index
+
+The numbered run `research/46` onward is the Lunar RE corpus. Read first: `60` (tree map),
+`61` (data harvest), `74` (patch rules), `77` (hot render sites), `93` (proto inventory),
+`106` (bytecode tooling). `46` is the gap register; `49` verifies it.
 
 ## 1. Extract
 

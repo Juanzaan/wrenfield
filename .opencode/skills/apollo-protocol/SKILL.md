@@ -1,0 +1,120 @@
+---
+name: apollo-protocol
+description: Work on Lunar's Apollo plugin protocol - channels, Any envelopes, module codecs, handshake, mock server and agent module state. Use when adding or fixing an Apollo message family, fixture, scenario or REGISTER/PlayerHandshake behaviour.
+---
+
+# Apollo protocol
+
+Apollo is Lunar's server -> client plugin-message protocol. One binary channel carries a
+`google.protobuf.Any` per message; a JSON mirror channel carries the same messages with an
+`@type` envelope.
+
+## Channels and envelope
+
+| Channel | Payload |
+|---|---|
+| `lunar:apollo` | binary `google.protobuf.Any` |
+| `apollo:json` | JSON object with `@type` and optional `request_id` |
+| `lunarclient:pm` | legacy pre-Apollo Lunar channel; registered but not decoded |
+| `REGISTER` | vanilla channel-list exchange, NUL-separated names |
+
+`Any` is field 1 `type_url` (string) + field 2 `value` (bytes). The type URL is
+`type.googleapis.com/<full.proto.name>`; the prefix is `TYPE_URL_PREFIX` in
+`crates/ojbs-core/src/apollo.rs`. Bounds: 1 MiB per message (`MAX_MESSAGE_BYTES`), nesting
+depth 32 (`MAX_DEPTH`), 16,384 items per repeated field/map (`MAX_REPEATED_ITEMS`). Unknown
+fields are skipped; unknown types decode to `Unsupported`, never an error.
+
+There are **38 module families** (`lunarclient.apollo.<family>.v1.<Message>`), one codec
+file per family under `crates/ojbs-core/src/apollo/`. The agent keeps bounded typed state
+for most of them and a one-line last-event summary for every family, so a message is never
+dropped just because it has no typed view.
+
+## Handshake (REGISTER intersection)
+
+1. On join, on the outbound `MC|Brand` packet (once per join), the agent injects
+   `REGISTER` with `lunar:apollo\0apollo:json\0lunarclient:pm` (NUL-separated, no trailing
+   NUL). A server `REGISTER` naming any Apollo/Lunar channel triggers the same path once
+   per join. `register=off` disables it; the latch resets each join.
+2. `REGISTER` is an intersection exchange: each side names the channels it supports and
+   only the overlap is used. The agent's reply intersection considers `KNOWN_CHANNELS`
+   (the three above plus `badlion:timers`).
+3. The agent then sends `Any.pack(PlayerHandshakeMessage)` on `lunar:apollo`, byte-identical
+   to Lunar's protobuf output:
+   - type `lunarclient.apollo.player.v1.PlayerHandshakeMessage`
+   - field 1 `MinecraftVersion { string enum = 1; }` (`v1_8_9`)
+   - field 2 `LunarClientVersion { git_branch = 1; git_commit = 2; semver = 3; }`
+   - field 4 `EmbeddedCheckoutSupport` varint, omitted when `0` (UNSPECIFIED)
+
+The mock's `handshake.json` scenario asserts the full flow:
+`expect_client_register` -> `expect_reply REGISTER` -> `player handshakes=1` -> first push
+over the intersection.
+
+## Where things live
+
+| Path | What |
+|---|---|
+| `crates/ojbs-core/src/apollo.rs` | `Reader`/`put_*` primitives, `ApolloAnyMessage`, `ApolloModuleMessage`, `decode_any_ext` / `encode_any_ext`, `type_name`, `summary` |
+| `crates/ojbs-core/src/apollo/<family>.rs` | per-family TYPE constants, message enums, structs, `decode_*` / `encode_*` |
+| `crates/ojbs-core/src/apollo/wire.rs` | fixed64/double, packed repeated scalars, bounded collection helpers |
+| `crates/ojbs-core/src/apollo/fixture_tests.rs` | official `research/apollo/fixtures.json` fixtures + round trips + malformed input |
+| `crates/ojbs-agent/src/apollo_client.rs` | REGISTER, `PlayerHandshakeMessage`, `apollo:json` decoder, channel caps |
+| `crates/ojbs-agent/src/apollo_modules.rs` | bounded module state, expiry deadlines, caps, JSON snapshot, render push |
+| `crates/ojbs-apollo-mock/` | mock server (`src/`), `fixtures/<family>/*.bin|*.json`, `scenarios/*.json` |
+| `research/data/lunar-protocol-protos/` | 180 harvested `.proto` files + `SOURCE.txt` |
+| `research/apollo/protos/`, `research/apollo/fixtures.json` | vendored BSR schemas and official fixtures |
+| `research/93-lunar-protocol-proto-inventory.md` | parsed proto inventory and delta vs our codecs |
+
+## Add a codec
+
+1. **Proto.** Find the message in `research/data/lunar-protocol-protos/` (or
+   `research/apollo/protos/`). Note every field number, wire type, and whether it repeats,
+   is a map, a oneof, or a nested message.
+2. **Module file.** Add `crates/ojbs-core/src/apollo/<family>.rs`:
+   - `pub const <NAME>_TYPE: &str = "lunarclient.apollo.<family>.v1.<Message>";`
+   - a message enum (`<Family>Message`) and structs with
+     `#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]` and
+     `#[serde(default, rename_all = "camelCase")]`;
+   - `decode_*` using `Reader`, `expect_wire`, `wire::read_message`/`guard_len` and the
+     `put_*` helpers; skip unknown fields with `r.skip(wire)?`; reject wrong wire types;
+   - `encode_*` omitting proto3 defaults.
+3. **Dispatch.** Re-export from `apollo.rs`; add the variant to `ApolloAnyMessage` (and
+   `ApolloModuleMessage` if it has a module aggregate), then wire `type_name`, `summary`,
+   `decode_any_ext` and `encode_any_ext` match arms.
+4. **Agent state.** In `apollo_modules.rs` apply the message to a capped collection with an
+   expiry deadline where the proto carries a duration; add its `MAX_*` cap; mirror any
+   `OjbsWorld`/`OjbsHelper` cap in the Java helper. Every family still lands in
+   `last_events`.
+5. **Fixtures.** Put `crates/ojbs-apollo-mock/fixtures/<family>/<case>.bin` plus a
+   `<case>.json` description next to it; register it in `fixtures/index.json` /
+   `fixtures/cases.json`. Encode from the proto, not from your decoder, so the fixture is
+   independent evidence.
+6. **Tests.** `fixture_tests.rs` round trip (`decode -> encode -> exact bytes`), malformed
+   and truncated inputs, cap behaviour. Add a scenario step in
+   `crates/ojbs-apollo-mock/scenarios/` when the flow is stateful.
+7. **Run:** `cargo test -p ojbs-core -p ojbs-apollo-mock -p ojbs-agent`.
+
+## Mock server
+
+```powershell
+cargo test -p ojbs-apollo-mock
+cargo run -p ojbs-apollo-mock -- --list-families
+cargo run -p ojbs-apollo-mock -- --bind 127.0.0.1:25565 --scenario crates\ojbs-apollo-mock\scenarios\team_update.json
+cargo run -p ojbs-apollo-mock -- run crates\ojbs-apollo-mock\scenarios --agent in-process --verbose
+```
+
+- Serve mode speaks framed 1.8.9 play packets carrying `0x17` plugin messages, sends its
+  server `REGISTER`, intersects the client's, then pushes the scenario over the overlap.
+- `run` replays scenario files and asserts each step. Steps: `expect_client_register`,
+  `send_fixture`, `send_raw`, `expect_agent_state`, `sleep_ms`, `expect_reply`,
+  `disconnect`, `reconnect`. Probes: count/present/last_type/last_summary per module plus
+  family-specific fields (see `run --help`).
+- `--agent <dll>` is accepted but not driven; in-process decoding is what asserts.
+
+## Rules
+
+- Bounded always: check length before allocating, cap repeated items, cap nesting.
+- Fail closed: a bad frame is refused, never half-applied; original state stays.
+- Wire constants mirrored on both sides (agent and mock); no magic values in handlers.
+- Fixtures are byte-exact evidence. Never regenerate a fixture from the code under test.
+- Proto names are the identity: `type.googleapis.com/` + the exact full message name.
+- Do not paste Lunar code; record field numbers, constants and behaviour.

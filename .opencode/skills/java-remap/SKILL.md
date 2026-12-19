@@ -17,9 +17,36 @@ Do it before decompiling when you have mappings; do it after when you only need 
 | Tiny v1/v2 | tab-separated `obf named` columns with a header naming namespaces | Fabric yarn/intermediary, Quilt |
 | Enigma | Tiny with mapping metadata comments, edited by hand | Fabric Enigma editor |
 | Lorenz | Lunar's in-memory mapping model (fields/methods/params per class) | `LunarClient/Lorenz`, community sets |
+| KIN | Lunar's binary rename table: `0x05E8F046` magic, class records with nested inners, field/method rows with full JVM descriptors | `lunar-platform-mappings-v1_8.jar` (309 payloads) |
 
 Namespace pairs you will meet for 1.8.9: `obf -> srg -> mcp` (MCP), `obf -> intermediary -> yarn -> named`
 (Fabric-era), `obf -> mojang` (modern, proguard), `obf -> named` (Lunar via Lorenz/solstice).
+
+## Route 0 - our Rust remapper (preferred)
+
+`ojbs-decomp` remaps jars and class directories natively, reads Lunar's `.kin` directly and
+needs no JVM:
+
+```powershell
+cargo run -p ojbs-decomp -- remap "$env:TEMP\lunar.jar" <mappings.kin> --out "$env:TEMP\lunar-remapped.jar"
+cargo run -p ojbs-decomp -- remap "$env:TEMP\lunar-classes" <mappings.kin> --out "$env:TEMP\lunar-renamed" --format tsrg
+
+# inspect / convert a mapping set
+cargo run -p ojbs-decomp -- mappings <mappings.kin> --format tsrg --out "$env:TEMP\lunar.tsrg"
+cargo run -p ojbs-decomp -- export "$env:TEMP\lunar.jar" --format tiny --out "$env:TEMP\lunar.tiny"
+```
+
+- `.kin` magic is `0x05E8F046` (99,151,942), version 1; a binary payload is detected by its
+  magic even when a text format was named on the command line.
+- Clash policy: exact member entries are first-wins; a member name whose global
+  (owner-independent) target disagrees across owners is dropped as ambiguous rather than
+  guessed. Every clash is recorded and the `remap`/`mappings` summary prints the count.
+- Verified on the 1.8 runtime mapping payload: 2,092 classes and 45,442 methods parse and
+  remap; a class that needs no edit is returned byte for byte.
+- `remap` reports `classes renamed`, `fields/methods renamed`, `skipped` and `collisions` -
+  read the collisions line, a non-zero count means two targets wanted one name.
+
+Fallbacks below only when a mapping format or a hierarchy quirk our tool does not cover.
 
 ## Route A - SpecialSource (SRG/TSRG)
 
@@ -35,7 +62,8 @@ SpecialSource resolution: `--srg-in <file>` for SRG, `--srg-in <file.tsrg>` auto
 & .opencode\skills\java-remap\scripts\remap.ps1 -Jar in.jar -Mappings mappings.tiny -Out out.jar -Format tiny -From obf -To named
 ```
 
-Tiny Remapper is the fastest remapper and handles hierarchy-aware member renaming correctly.
+Tiny Remapper is the fastest JVM-side fallback and handles hierarchy-aware member renaming
+correctly; use it when the Rust remapper cannot express the mapping set.
 
 ## Route C - Lorenz + Atlas (Lunar-native)
 
