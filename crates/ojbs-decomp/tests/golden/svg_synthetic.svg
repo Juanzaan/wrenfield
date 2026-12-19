@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="556" height="284" viewBox="0 0 556 284">
+  <defs>
+    <marker id="arrow-extends" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#111111"/></marker>
+    <marker id="arrow-implements" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#7a3e00"/></marker>
+    <marker id="arrow-references" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#777777"/></marker>
+    <marker id="arrow-calls" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#1f4e9c"/></marker>
+  </defs>
+  <style>
+    .node { fill: #ffffff; stroke: #555555; stroke-width: 1; }
+    .label { font-family: Consolas, Menlo, monospace; font-size: 11px; fill: #111111; }
+    .cluster { stroke: #999999; stroke-width: 1; stroke-dasharray: 4 3; }
+    .cluster-label { font-family: Consolas, Menlo, monospace; font-size: 12px; font-weight: bold; fill: #333333; }
+    .title { font-family: Consolas, Menlo, monospace; font-size: 14px; fill: #111111; }
+    .note { font-family: Consolas, Menlo, monospace; font-size: 11px; fill: #777777; }
+    .edge-extends { stroke: #111111; stroke-width: 1.2; }
+    .edge-implements { stroke: #7a3e00; stroke-width: 1.2; stroke-dasharray: 5 3; }
+    .edge-references { stroke: #777777; stroke-width: 1; stroke-dasharray: 2 3; }
+    .edge-calls { stroke: #1f4e9c; stroke-width: 1.6; }
+  </style>
+  <text class="title" x="24" y="24">class graph: 4 classes, 2 edges</text>
+  <line class="edge-extends" x1="146" y1="93" x2="146" y2="129" marker-end="url(#arrow-extends)"/>
+  <line class="edge-extends" x1="410" y1="93" x2="146" y2="129" marker-end="url(#arrow-extends)"/>
+  <rect class="cluster" x="24" y="56" width="244" height="110" rx="6" fill="#f6f8fa"/>
+  <text class="cluster-label" x="36" y="73">p</text>
+  <rect class="node" x="36" y="80" width="220" height="26" rx="4">
+    <title>p.Child</title>
+  </rect>
+  <text class="label" x="44" y="97">Child</text>
+  <rect class="node" x="36" y="116" width="220" height="26" rx="4">
+    <title>p.Parent</title>
+  </rect>
+  <text class="label" x="44" y="133">Parent</text>
+  <rect class="cluster" x="288" y="56" width="244" height="74" rx="6" fill="#fff7ed"/>
+  <text class="cluster-label" x="300" y="73">q</text>
+  <rect class="node" x="300" y="80" width="220" height="26" rx="4">
+    <title>q.Other</title>
+  </rect>
+  <text class="label" x="308" y="97">Other</text>
+  <rect class="cluster" x="24" y="186" width="244" height="74" rx="6" fill="#eef7f1"/>
+  <text class="cluster-label" x="36" y="203">r</text>
+  <rect class="node" x="36" y="210" width="220" height="26" rx="4">
+    <title>r.Lonely</title>
+  </rect>
+  <text class="label" x="44" y="227">Lonely</text>
+</svg>

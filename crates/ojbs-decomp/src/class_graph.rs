@@ -42,7 +42,7 @@
 //! cap counts distinct edges rather than repeated descriptor mentions.
 
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::fs;
 use std::io;
@@ -58,6 +58,8 @@ pub const MAX_CLASSES: usize = 65_536;
 pub const MAX_EDGES: usize = 2_000_000;
 /// Longest name, descriptor or edge endpoint the graph will store.
 pub const MAX_STRING: usize = 4_096;
+/// Most hops a focus query walks from its centre class.
+pub const MAX_FOCUS_HOPS: usize = 16;
 
 // ---------------------------------------------------------------- errors
 
@@ -165,6 +167,55 @@ pub struct GraphStats {
     pub implements: usize,
     pub references: usize,
     pub calls: usize,
+    /// Strongly connected components that contain a cycle.
+    pub cycles: usize,
+    /// Classes that sit in at least one cycle.
+    pub cycle_nodes: usize,
+    /// Classes with no edge in or out.
+    pub isolated: usize,
+}
+
+/// A node/edge slice of a graph: the whole graph, or one focus neighbourhood.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SubGraph {
+    /// Focus centre, when the slice came from [`ClassGraph::focus`].
+    pub center: Option<String>,
+    /// Class names, sorted.
+    pub nodes: Vec<String>,
+    /// Edges whose two ends are both in `nodes`, sorted.
+    pub edges: Vec<SubEdge>,
+}
+
+impl SubGraph {
+    pub fn node_count(&self) -> usize {
+        self.nodes.len()
+    }
+
+    pub fn edge_count(&self) -> usize {
+        self.edges.len()
+    }
+
+    /// `(package, classes)` groups in package order. The default package is
+    /// the empty string.
+    pub fn packages(&self) -> Vec<(String, Vec<&str>)> {
+        let mut groups: BTreeMap<String, Vec<&str>> = BTreeMap::new();
+        for node in &self.nodes {
+            let package = match node.rfind('.') {
+                Some(index) => &node[..index],
+                None => "",
+            };
+            groups.entry(package.to_string()).or_default().push(node);
+        }
+        groups.into_iter().collect()
+    }
+}
+
+/// One edge of a [`SubGraph`], owned so the slice can outlive a query borrow.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubEdge {
+    pub from: String,
+    pub to: String,
+    pub kind: EdgeKind,
 }
 
 // ---------------------------------------------------------------- interned ids
@@ -536,7 +587,225 @@ impl ClassGraph {
                 EdgeKind::Calls => stats.calls += 1,
             }
         }
+        let cycles = self.cycles();
+        stats.cycles = cycles.len();
+        stats.cycle_nodes = cycles.iter().map(Vec::len).sum();
+        stats.isolated = self.isolated_nodes().len();
         stats
+    }
+
+    // ------------------------------------------------------------ exports
+
+    /// The whole graph as one owned slice, nodes and edges sorted by name.
+    pub fn whole(&self) -> SubGraph {
+        let mut nodes: Vec<String> = self.nodes.iter().map(|node| node.name.clone()).collect();
+        nodes.sort_unstable();
+        let mut edges: Vec<SubEdge> = self
+            .edges
+            .iter()
+            .map(|edge| SubEdge {
+                from: self.nodes[edge.from.0 as usize].name.clone(),
+                to: self.strings.get(edge.to).to_string(),
+                kind: edge.kind,
+            })
+            .collect();
+        edges.sort_by(|a, b| (&a.from, &a.to, a.kind).cmp(&(&b.from, &b.to, b.kind)));
+        edges.dedup();
+        SubGraph {
+            center: None,
+            nodes,
+            edges,
+        }
+    }
+
+    /// Up to `hops` edges in either direction around `name`, the class itself
+    /// included. Empty when the class is not in the graph. `hops` is capped at
+    /// [`MAX_FOCUS_HOPS`]; edges to classes that are not loaded are not walked.
+    pub fn focus(&self, name: &str, hops: usize) -> SubGraph {
+        let Some(start) = self.node_id(name) else {
+            return SubGraph::default();
+        };
+        let hops = hops.min(MAX_FOCUS_HOPS);
+        let count = self.nodes.len();
+        let mut forward: Vec<Vec<NodeId>> = vec![Vec::new(); count];
+        let mut reverse: Vec<Vec<NodeId>> = vec![Vec::new(); count];
+        for edge in &self.edges {
+            if let Some(&to) = self.by_name.get(&edge.to) {
+                forward[edge.from.0 as usize].push(to);
+                reverse[to.0 as usize].push(edge.from);
+            }
+        }
+        for list in forward.iter_mut().chain(reverse.iter_mut()) {
+            list.sort_by(|a, b| {
+                self.nodes[a.0 as usize]
+                    .name
+                    .cmp(&self.nodes[b.0 as usize].name)
+            });
+            list.dedup();
+        }
+
+        let mut depth = vec![usize::MAX; count];
+        depth[start.0 as usize] = 0;
+        let mut queue = VecDeque::from([start]);
+        while let Some(current) = queue.pop_front() {
+            let current_depth = depth[current.0 as usize];
+            if current_depth >= hops {
+                continue;
+            }
+            let index = current.0 as usize;
+            for &next in forward[index].iter().chain(reverse[index].iter()) {
+                if depth[next.0 as usize] == usize::MAX {
+                    depth[next.0 as usize] = current_depth + 1;
+                    queue.push_back(next);
+                }
+            }
+        }
+
+        let mut selected: Vec<NodeId> = (0..count)
+            .filter(|&index| depth[index] != usize::MAX)
+            .map(|index| NodeId(index as u32))
+            .collect();
+        selected.sort_by(|a, b| {
+            self.nodes[a.0 as usize]
+                .name
+                .cmp(&self.nodes[b.0 as usize].name)
+        });
+        let mut in_view = vec![false; count];
+        for &node in &selected {
+            in_view[node.0 as usize] = true;
+        }
+        let nodes: Vec<String> = selected
+            .iter()
+            .map(|&node| self.nodes[node.0 as usize].name.clone())
+            .collect();
+        let mut edges: Vec<SubEdge> = self
+            .edges
+            .iter()
+            .filter(|edge| {
+                in_view[edge.from.0 as usize]
+                    && self
+                        .by_name
+                        .get(&edge.to)
+                        .map_or(false, |&to| in_view[to.0 as usize])
+            })
+            .map(|edge| SubEdge {
+                from: self.nodes[edge.from.0 as usize].name.clone(),
+                to: self.strings.get(edge.to).to_string(),
+                kind: edge.kind,
+            })
+            .collect();
+        edges.sort_by(|a, b| (&a.from, &a.to, a.kind).cmp(&(&b.from, &b.to, b.kind)));
+        edges.dedup();
+
+        SubGraph {
+            center: Some(name.to_string()),
+            nodes,
+            edges,
+        }
+    }
+
+    // ------------------------------------------------------------ cycles
+
+    /// Strongly connected components that contain a cycle, each sorted by
+    /// name and the list sorted by its first member. Empty for a DAG.
+    ///
+    /// Two passes of iterative DFS (Kosaraju), so a 65k-class input cannot
+    /// overflow the stack. Self edges are dropped at build time, so a cycle
+    /// is always a component of two or more classes.
+    pub fn cycles(&self) -> Vec<Vec<String>> {
+        let count = self.nodes.len();
+        let mut by_name: Vec<usize> = (0..count).collect();
+        by_name.sort_by(|&a, &b| self.nodes[a].name.cmp(&self.nodes[b].name));
+
+        let mut forward: Vec<Vec<usize>> = vec![Vec::new(); count];
+        let mut reverse: Vec<Vec<usize>> = vec![Vec::new(); count];
+        for edge in &self.edges {
+            if let Some(&to) = self.by_name.get(&edge.to) {
+                let from = edge.from.0 as usize;
+                forward[from].push(to.0 as usize);
+                reverse[to.0 as usize].push(from);
+            }
+        }
+        for list in forward.iter_mut().chain(reverse.iter_mut()) {
+            list.sort_by(|&a, &b| self.nodes[a].name.cmp(&self.nodes[b].name));
+            list.dedup();
+        }
+
+        // Pass one: post-order on the forward graph.
+        let mut visited = vec![false; count];
+        let mut order = Vec::with_capacity(count);
+        for &start in &by_name {
+            if visited[start] {
+                continue;
+            }
+            visited[start] = true;
+            let mut stack = vec![(start, 0usize)];
+            while let Some(frame) = stack.last_mut() {
+                let node = frame.0;
+                let next = frame.1;
+                if next < forward[node].len() {
+                    frame.1 += 1;
+                    let child = forward[node][next];
+                    if !visited[child] {
+                        visited[child] = true;
+                        stack.push((child, 0));
+                    }
+                } else {
+                    order.push(node);
+                    stack.pop();
+                }
+            }
+        }
+
+        // Pass two: components on the reverse graph, in reverse post-order.
+        let mut assigned = vec![false; count];
+        let mut cycles = Vec::new();
+        for &start in order.iter().rev() {
+            if assigned[start] {
+                continue;
+            }
+            assigned[start] = true;
+            let mut members = Vec::new();
+            let mut stack = vec![start];
+            while let Some(node) = stack.pop() {
+                members.push(node);
+                for &next in &reverse[node] {
+                    if !assigned[next] {
+                        assigned[next] = true;
+                        stack.push(next);
+                    }
+                }
+            }
+            if members.len() > 1 {
+                members.sort_by(|&a, &b| self.nodes[a].name.cmp(&self.nodes[b].name));
+                cycles.push(
+                    members
+                        .into_iter()
+                        .map(|index| self.nodes[index].name.clone())
+                        .collect(),
+                );
+            }
+        }
+        cycles.sort();
+        cycles
+    }
+
+    /// Classes with no edge in or out, sorted. Edges to classes that are not
+    /// loaded still count as an edge out of their source.
+    pub fn isolated_nodes(&self) -> Vec<String> {
+        let mut touched = vec![false; self.nodes.len()];
+        for edge in &self.edges {
+            touched[edge.from.0 as usize] = true;
+            if let Some(&to) = self.by_name.get(&edge.to) {
+                touched[to.0 as usize] = true;
+            }
+        }
+        self.nodes
+            .iter()
+            .zip(&touched)
+            .filter(|(_, touched)| !**touched)
+            .map(|(node, _)| node.name.clone())
+            .collect()
     }
 
     // ------------------------------------------------------------ queries
@@ -1359,5 +1628,109 @@ mod tests {
         let stats = graph.stats();
         assert!(stats.edges > 0);
         eprintln!("lunar-re capped scan: {stats:?}");
+    }
+
+    #[test]
+    fn detects_cycles_and_isolated_nodes() {
+        let a = TestClass::new().build(ACC_PUBLIC, "k/A", Some("k/B"), &[]);
+        let b = TestClass::new().build(ACC_PUBLIC, "k/B", Some("k/A"), &[]);
+        let c = TestClass::new().build(ACC_PUBLIC, "k/C", Some("k/A"), &[]);
+        let lonely = TestClass::new().build(ACC_PUBLIC, "k/Lonely", None, &[]);
+        let graph = graph_of(&[
+            ("A.class", a),
+            ("B.class", b),
+            ("C.class", c),
+            ("Lonely.class", lonely),
+        ]);
+
+        assert_eq!(
+            graph.cycles(),
+            vec![vec!["k.A".to_string(), "k.B".to_string()]]
+        );
+        assert_eq!(graph.isolated_nodes(), vec!["k.Lonely".to_string()]);
+        let stats = graph.stats();
+        assert_eq!(stats.cycles, 1);
+        assert_eq!(stats.cycle_nodes, 2);
+        assert_eq!(stats.isolated, 1);
+    }
+
+    #[test]
+    fn focus_walks_both_directions_to_the_hop_limit() {
+        let a = TestClass::new().build(ACC_PUBLIC, "d/A", Some("d/B"), &[]);
+        let b = TestClass::new().build(ACC_PUBLIC, "d/B", Some("d/C"), &[]);
+        let c = TestClass::new().build(ACC_PUBLIC, "d/C", Some("d/D"), &[]);
+        let d = TestClass::new().build(ACC_PUBLIC, "d/D", Some("java/lang/Object"), &[]);
+        let e = TestClass::new().build(ACC_PUBLIC, "d/E", Some("d/C"), &[]);
+        let graph = graph_of(&[
+            ("A.class", a),
+            ("B.class", b),
+            ("C.class", c),
+            ("D.class", d),
+            ("E.class", e),
+        ]);
+
+        let zero = graph.focus("d.C", 0);
+        assert_eq!(zero.center.as_deref(), Some("d.C"));
+        assert_eq!(zero.nodes, vec!["d.C".to_string()]);
+        assert_eq!(zero.edge_count(), 0);
+
+        let one = graph.focus("d.C", 1);
+        assert_eq!(
+            one.nodes,
+            vec![
+                "d.B".to_string(),
+                "d.C".to_string(),
+                "d.D".to_string(),
+                "d.E".to_string()
+            ]
+        );
+        assert_eq!(one.edge_count(), 3);
+
+        let two = graph.focus("d.C", 2);
+        assert_eq!(
+            two.nodes,
+            vec![
+                "d.A".to_string(),
+                "d.B".to_string(),
+                "d.C".to_string(),
+                "d.D".to_string(),
+                "d.E".to_string()
+            ]
+        );
+        // The hop count is capped, and a missing centre is an empty view.
+        assert_eq!(graph.focus("d.C", usize::MAX), two);
+        assert_eq!(graph.focus("d.Missing", 2), SubGraph::default());
+    }
+
+    #[test]
+    fn whole_and_packages_cover_every_class() {
+        let parent = TestClass::new().build(ACC_PUBLIC, "g/Parent", Some("java/lang/Object"), &[]);
+        let child = TestClass::new().build(ACC_PUBLIC, "g/Child", Some("g/Parent"), &[]);
+        let other = TestClass::new().build(ACC_PUBLIC, "h/Other", Some("g/Parent"), &[]);
+        let graph = graph_of(&[
+            ("Parent.class", parent),
+            ("Child.class", child),
+            ("Other.class", other),
+        ]);
+
+        let whole = graph.whole();
+        assert_eq!(whole.node_count(), 3);
+        assert_eq!(
+            whole.nodes,
+            vec![
+                "g.Child".to_string(),
+                "g.Parent".to_string(),
+                "h.Other".to_string()
+            ]
+        );
+        // All edges are kept in the whole slice, including the extends edge to
+        // the unloaded java.lang.Object.
+        assert_eq!(whole.edge_count(), 3);
+
+        let packages = whole.packages();
+        assert_eq!(packages.len(), 2);
+        assert_eq!(packages[0].0, "g");
+        assert_eq!(packages[0].1, vec!["g.Child", "g.Parent"]);
+        assert_eq!(packages[1].0, "h");
     }
 }

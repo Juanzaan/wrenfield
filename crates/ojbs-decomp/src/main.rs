@@ -9,6 +9,7 @@
 //! ojbs-decomp gen    <jar> --out DIR [--filter S] [--limit N]
 //! ojbs-decomp types  <descriptor>
 //! ojbs-decomp graph  --dir DIR [--max N] [--query KIND] [--name NAME] [--json]
+//! ojbs-decomp graph  --dir DIR [--focus CLASS] [--hops N] [--dot|--svg]
 //! ojbs-decomp mappings <mappings.kin> [--format tsrg|tiny|tiny1|srg] [--out FILE]
 //! ojbs-decomp remap  <input.jar|dir> <mappings.kin> --out <path> [--format tsrg|tiny|srg]
 //! ojbs-decomp export <jar> [--entry NAME] [--format tsrg|tiny|srg] [--out FILE]
@@ -136,6 +137,7 @@ fn usage() -> String {
   ojbs-decomp gen    <jar> --out DIR [--filter S] [--limit N]
   ojbs-decomp types  <descriptor>
   ojbs-decomp graph  --dir DIR [--max N] [--query KIND] [--name NAME] [--json]
+  ojbs-decomp graph  --dir DIR [--focus CLASS] [--hops N] [--dot|--svg]
   ojbs-decomp mappings <mappings.kin> [--format tsrg|tiny|tiny1|srg] [--out FILE]
   ojbs-decomp remap  <input.jar|dir> <mappings.kin> --out <path> [--format tsrg|tiny|srg]
   ojbs-decomp export <jar> [--entry NAME] [--format tsrg|tiny|srg] [--out FILE]
