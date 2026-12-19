@@ -73,6 +73,7 @@ COMMANDS:
         friends                   list friends
         conversations             list conversations
         messages <id>             list messages
+    social-session ...            Social session store: friends/requests/conversations/note/favourite/mute/privacy
     lunar-api appearance/refresh  Public keyless Lunar appearance endpoint
         appearance <uuid>         fetch appearance (--offline to skip network)
         refresh <uuid>...         refresh appearance for one or more uuids
@@ -102,7 +103,7 @@ EXAMPLES:
     ojbs-accounts refresh --lunar
 ";
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct Args {
     command: Option<String>,
     positionals: Vec<String>,
@@ -120,6 +121,7 @@ struct Args {
     token_file: Option<PathBuf>,
     mc_data_dir: Option<PathBuf>,
     offline: bool,
+    social_store: Option<PathBuf>,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -154,6 +156,10 @@ fn parse_args() -> Result<Args, String> {
                 args.mc_data_dir = Some(PathBuf::from(v));
             }
             "--offline" => args.offline = true,
+            "--social-store" => {
+                let v = it.next().ok_or_else(|| "--social-store needs a path".to_string())?;
+                args.social_store = Some(PathBuf::from(v));
+            }
             "-h" | "--help" => args.help = true,
             "-V" | "--version" => args.version = true,
             other if other.starts_with('-') && other.len() > 1 => {
@@ -242,6 +248,7 @@ fn main() -> ExitCode {
         "token" => cmd_token(&ctx, &args),
         "alt" => cmd_alt(&ctx, &args),
         "social" => cmd_social(&ctx, &args),
+        "social-session" | "social_session" | "socialsession" => cmd_social_session(&ctx, &args),
         "lunar-api" | "lunar_api" => cmd_lunar_api(&ctx, &args),
         other => Err(format!("unknown command: {other}")),
     };
@@ -1320,6 +1327,11 @@ fn cmd_alt_use(ctx: &Ctx, args: &Args) -> Result<u8, String> {
 // ---------------------------------------------------------------------------
 
 fn cmd_social(ctx: &Ctx, args: &Args) -> Result<u8, String> {
+    if args.positionals.first().map(|s| s.as_str()) == Some("session") {
+        let mut forwarded = args.clone();
+        forwarded.positionals.remove(0);
+        return cmd_social_session(ctx, &forwarded);
+    }
     let sub = args.positionals.first().cloned().ok_or_else(|| "missing social subcommand (status, friends, conversations, messages)".to_string())?;
     // optional positional token file after subcommand
     let token_path = args.token_file.clone().or_else(|| {
@@ -1352,6 +1364,507 @@ fn cmd_social(ctx: &Ctx, args: &Args) -> Result<u8, String> {
             Ok(1)
         }
         other => Err(format!("unknown social subcommand: {other}")),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// social-session (local store + gated network ops)
+// ---------------------------------------------------------------------------
+fn social_store_path(_ctx: &Ctx, args: &Args) -> PathBuf {
+    if let Some(p) = args.social_store.clone() {
+        return p;
+    }
+    if let Some(p) = args.store.clone() {
+        return p;
+    }
+    if let Ok(v) = std::env::var("OJBS_SOCIAL_STORE") {
+        if !v.is_empty() {
+            return PathBuf::from(v);
+        }
+    }
+    if let Ok(v) = std::env::var("SOCIAL_STORE") {
+        if !v.is_empty() {
+            return PathBuf::from(v);
+        }
+    }
+    ojbs_accounts::social_store::default_social_path()
+}
+
+fn load_social_store(path: &Path) -> Result<ojbs_accounts::social_store::SocialStore, String> {
+    ojbs_accounts::social_store::SocialStore::load_or_default(path).map_err(|e| e.to_string())
+}
+
+fn social_network_allowed(args: &Args) -> bool {
+    if !args.live {
+        return false;
+    }
+    let token_path = args.token_file.clone().or_else(|| {
+        args.positionals
+            .iter()
+            .map(PathBuf::from)
+            .find(|p| p.is_file())
+    });
+    token_path.map(|p| p.is_file()).unwrap_or(false)
+}
+
+fn cmd_social_session(ctx: &Ctx, args: &Args) -> Result<u8, String> {
+    let tokens = args.positionals.clone();
+    if tokens.is_empty() {
+        return Err("missing social-session subcommand (friends, requests, conversations, note, favourite, mute, privacy)".to_string());
+    }
+    let path = social_store_path(ctx, args);
+
+    let group = tokens[0].as_str();
+    let rest: &[String] = if tokens.len() > 1 { &tokens[1..] } else { &[] };
+
+    match group {
+        "friends" | "friend" | "fr" => {
+            let action = rest.first().cloned().unwrap_or_else(|| "list".to_string());
+            let action_args = if rest.is_empty() { &[] as &[String] } else { &rest[1..] };
+            match action.as_str() {
+                "list" | "ls" => {
+                    let store = load_social_store(&path)?;
+                    if ctx.json {
+                        let rows: Vec<Value> = store
+                            .friends
+                            .iter()
+                            .map(|f| {
+                                json!({
+                                    "uuid": f.uuid,
+                                    "name": f.name,
+                                    "status": f.status.to_string(),
+                                    "online": f.is_online(),
+                                    "lastSeen": f.last_seen,
+                                    "note": f.note,
+                                    "favourite": f.favourite,
+                                    "group": f.group,
+                                })
+                            })
+                            .collect();
+                        println!(
+                            "{}",
+                            serde_json::to_string_pretty(&json!({
+                                "store": path,
+                                "friends": rows,
+                                "count": rows.len(),
+                            }))
+                            .expect("json")
+                        );
+                    } else {
+                        println!("social friends: {}", path.display());
+                        if store.friends.is_empty() {
+                            println!("no friends");
+                        } else {
+                            let mut friends: Vec<&ojbs_accounts::social_store::StoredFriend> =
+                                store.friends.iter().collect();
+                            friends.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.uuid.cmp(&b.uuid)));
+                            println!("{:<36} {:<16} {:<10} {:<4} {}", "UUID", "NAME", "STATUS", "FAV", "NOTE");
+                            for f in friends {
+                                println!(
+                                    "{:<36} {:<16} {:<10} {:<4} {}",
+                                    f.uuid,
+                                    if f.name.is_empty() { "-" } else { &f.name },
+                                    f.status.to_string(),
+                                    if f.favourite { "yes" } else { "no" },
+                                    if f.note.is_empty() { "-" } else { &f.note },
+                                );
+                            }
+                        }
+                    }
+                    Ok(0)
+                }
+                "add" => {
+                    if !social_network_allowed(args) {
+                        println!("social-session: network disabled; rerun with --live and a token file");
+                        return Ok(1);
+                    }
+                    println!("social-session friends add: live mode not implemented in this build");
+                    Ok(1)
+                }
+                "remove" | "rm" | "delete" => {
+                    if !social_network_allowed(args) {
+                        println!("social-session: network disabled; rerun with --live and a token file");
+                        return Ok(1);
+                    }
+                    println!("social-session friends remove: live mode not implemented in this build");
+                    Ok(1)
+                }
+                "note" => {
+                    if action_args.len() < 2 {
+                        return Err("usage: social-session friends note <uuid> <text...>".to_string());
+                    }
+                    let uuid = &action_args[0];
+                    let text = action_args[1..].join(" ");
+                    let mut store = load_social_store(&path)?;
+                    if !store.set_note(uuid, &text) {
+                        return Err(format!("no friend {uuid} in the social store"));
+                    }
+                    store.save(&path).map_err(|e| e.to_string())?;
+                    if ctx.json {
+                        println!(
+                            "{}",
+                            serde_json::to_string_pretty(&json!({"ok": true, "uuid": uuid, "note": text})).expect("json")
+                        );
+                    } else {
+                        println!("note set for {uuid}");
+                    }
+                    Ok(0)
+                }
+                "favourite" | "favorite" | "fav" | "pin" => {
+                    if action_args.is_empty() {
+                        return Err("usage: social-session friends favourite <uuid> [true|false]".to_string());
+                    }
+                    let uuid = &action_args[0];
+                    let fav = action_args
+                        .get(1)
+                        .map(|v| matches!(v.to_ascii_lowercase().as_str(), "true" | "1" | "yes" | "on"))
+                        .unwrap_or(true);
+                    let mut store = load_social_store(&path)?;
+                    if !store.set_favourite(uuid, fav) {
+                        return Err(format!("no friend {uuid} in the social store"));
+                    }
+                    store.save(&path).map_err(|e| e.to_string())?;
+                    if ctx.json {
+                        println!(
+                            "{}",
+                            serde_json::to_string_pretty(&json!({"ok": true, "uuid": uuid, "favourite": fav})).expect("json")
+                        );
+                    } else {
+                        println!("favourite set for {uuid}: {fav}");
+                    }
+                    Ok(0)
+                }
+                other => Err(format!("unknown friends subcommand: {other}")),
+            }
+        }
+        "requests" | "request" | "req" => {
+            let action = rest.first().cloned().unwrap_or_else(|| "list".to_string());
+            match action.as_str() {
+                "list" | "ls" => {
+                    let store = load_social_store(&path)?;
+                    if ctx.json {
+                        let rows: Vec<Value> = store
+                            .requests
+                            .iter()
+                            .map(|r| {
+                                json!({
+                                    "uuid": r.uuid,
+                                    "name": r.name,
+                                    "direction": r.direction.to_string(),
+                                    "sentAt": r.sent_at,
+                                })
+                            })
+                            .collect();
+                        println!(
+                            "{}",
+                            serde_json::to_string_pretty(&json!({
+                                "store": path,
+                                "requests": rows,
+                                "count": rows.len(),
+                            }))
+                            .expect("json")
+                        );
+                    } else {
+                        println!("social requests: {}", path.display());
+                        if store.requests.is_empty() {
+                            println!("no pending requests");
+                        } else {
+                            println!("{:<36} {:<16} {:<10} {}", "UUID", "NAME", "DIRECTION", "SENT_AT");
+                            for r in &store.requests {
+                                println!(
+                                    "{:<36} {:<16} {:<10} {}",
+                                    r.uuid,
+                                    if r.name.is_empty() { "-" } else { &r.name },
+                                    r.direction.to_string(),
+                                    r.sent_at,
+                                );
+                            }
+                        }
+                    }
+                    Ok(0)
+                }
+                "accept" => {
+                    if !social_network_allowed(args) {
+                        println!("social-session: network disabled; rerun with --live and a token file");
+                        return Ok(1);
+                    }
+                    println!("social-session requests accept: live mode not implemented in this build");
+                    Ok(1)
+                }
+                "deny" => {
+                    if !social_network_allowed(args) {
+                        println!("social-session: network disabled; rerun with --live and a token file");
+                        return Ok(1);
+                    }
+                    println!("social-session requests deny: live mode not implemented in this build");
+                    Ok(1)
+                }
+                "cancel" => {
+                    if !social_network_allowed(args) {
+                        println!("social-session: network disabled; rerun with --live and a token file");
+                        return Ok(1);
+                    }
+                    println!("social-session requests cancel: live mode not implemented in this build");
+                    Ok(1)
+                }
+                other => Err(format!("unknown requests subcommand: {other}")),
+            }
+        }
+        "conversations" | "conversation" | "conv" | "chats" => {
+            let action = rest.first().cloned().unwrap_or_else(|| "list".to_string());
+            let action_args = if rest.is_empty() { &[] as &[String] } else { &rest[1..] };
+            match action.as_str() {
+                "list" | "ls" => {
+                    let store = load_social_store(&path)?;
+                    if ctx.json {
+                        let rows: Vec<Value> = store
+                            .conversations
+                            .iter()
+                            .map(|(id, c)| {
+                                json!({
+                                    "id": id,
+                                    "participants": c.participants,
+                                    "unread": c.unread,
+                                    "muted": c.muted,
+                                    "lastMessage": c.last_message,
+                                    "messageCount": c.messages.len(),
+                                })
+                            })
+                            .collect();
+                        println!(
+                            "{}",
+                            serde_json::to_string_pretty(&json!({
+                                "store": path,
+                                "conversations": rows,
+                                "count": rows.len(),
+                                "totalUnread": store.total_unread(),
+                            }))
+                            .expect("json")
+                        );
+                    } else {
+                        println!("social conversations: {}", path.display());
+                        if store.conversations.is_empty() {
+                            println!("no conversations");
+                        } else {
+                            println!("{:<36} {:<8} {:<6} {:<6} {}", "ID", "UNREAD", "MUTED", "MSGS", "LAST");
+                            for (id, c) in &store.conversations {
+                                let last = c
+                                    .last_message
+                                    .as_ref()
+                                    .map(|m| m.text.as_str())
+                                    .unwrap_or("-");
+                                println!(
+                                    "{:<36} {:<8} {:<6} {:<6} {}",
+                                    id,
+                                    c.unread,
+                                    if c.muted { "yes" } else { "no" },
+                                    c.messages.len(),
+                                    last,
+                                );
+                            }
+                        }
+                    }
+                    Ok(0)
+                }
+                "read" => {
+                    if action_args.is_empty() {
+                        return Err("usage: social-session conversations read <id>".to_string());
+                    }
+                    let id = &action_args[0];
+                    let mut store = load_social_store(&path)?;
+                    let cleared = store.mark_read(id);
+                    store.save(&path).map_err(|e| e.to_string())?;
+                    let conv = store.conversation(id);
+                    if ctx.json {
+                        let messages: Vec<Value> = conv
+                            .map(|c| {
+                                c.messages
+                                    .iter()
+                                    .map(|m| {
+                                        json!({
+                                            "id": m.id,
+                                            "sender": m.sender,
+                                            "senderName": m.sender_name,
+                                            "at": m.at,
+                                            "text": m.text,
+                                            "edited": m.edited,
+                                        })
+                                    })
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        println!(
+                            "{}",
+                            serde_json::to_string_pretty(&json!({
+                                "store": path,
+                                "conversation": id,
+                                "cleared": cleared,
+                                "unread": conv.map(|c| c.unread).unwrap_or(0),
+                                "muted": conv.map(|c| c.muted).unwrap_or(false),
+                                "messages": messages,
+                            }))
+                            .expect("json")
+                        );
+                    } else {
+                        println!("conversation {id}:");
+                        if let Some(c) = conv {
+                            for m in &c.messages {
+                                println!(
+                                    "[{}] {}: {}",
+                                    m.at,
+                                    if m.sender_name.is_empty() { &m.sender } else { &m.sender_name },
+                                    m.text
+                                );
+                            }
+                            if c.messages.is_empty() {
+                                println!("(no messages)");
+                            }
+                        } else {
+                            println!("(unknown conversation)");
+                        }
+                        if cleared > 0 {
+                            println!("marked read: cleared {cleared}");
+                        }
+                    }
+                    Ok(0)
+                }
+                "send" => {
+                    if action_args.len() < 2 {
+                        return Err("usage: social-session conversations send <id> <text...>".to_string());
+                    }
+                    if !social_network_allowed(args) {
+                        println!("social-session: network disabled; rerun with --live and a token file");
+                        return Ok(1);
+                    }
+                    println!("social-session conversations send: live mode not implemented in this build");
+                    Ok(1)
+                }
+                "mute" => {
+                    if action_args.is_empty() {
+                        return Err("usage: social-session conversations mute <id> [true|false]".to_string());
+                    }
+                    let id = &action_args[0];
+                    let muted = action_args
+                        .get(1)
+                        .map(|v| matches!(v.to_ascii_lowercase().as_str(), "true" | "1" | "yes" | "on"))
+                        .unwrap_or(true);
+                    let mut store = load_social_store(&path)?;
+                    if store.conversation(id).is_none() {
+                        return Err(format!("no conversation {id} in the social store"));
+                    }
+                    store.set_muted(id, muted);
+                    store.save(&path).map_err(|e| e.to_string())?;
+                    if ctx.json {
+                        println!(
+                            "{}",
+                            serde_json::to_string_pretty(&json!({"ok": true, "conversation": id, "muted": muted})).expect("json")
+                        );
+                    } else {
+                        println!("conversation {id} muted={muted}");
+                    }
+                    Ok(0)
+                }
+                other => Err(format!("unknown conversations subcommand: {other}")),
+            }
+        }
+        "note" => {
+            if rest.len() < 2 {
+                return Err("usage: social-session note <uuid> <text...>".to_string());
+            }
+            let uuid = &rest[0];
+            let text = rest[1..].join(" ");
+            let mut store = load_social_store(&path)?;
+            if !store.set_note(uuid, &text) {
+                return Err(format!("no friend {uuid} in the social store"));
+            }
+            store.save(&path).map_err(|e| e.to_string())?;
+            if ctx.json {
+                println!("{}", serde_json::to_string_pretty(&json!({"ok": true, "uuid": uuid, "note": text})).expect("json"));
+            } else {
+                println!("note set for {uuid}");
+            }
+            Ok(0)
+        }
+        "favourite" | "favorite" | "fav" | "pin" => {
+            if rest.is_empty() {
+                return Err("usage: social-session favourite <uuid> [true|false]".to_string());
+            }
+            let uuid = &rest[0];
+            let fav = rest
+                .get(1)
+                .map(|v| matches!(v.to_ascii_lowercase().as_str(), "true" | "1" | "yes" | "on"))
+                .unwrap_or(true);
+            let mut store = load_social_store(&path)?;
+            if !store.set_favourite(uuid, fav) {
+                return Err(format!("no friend {uuid} in the social store"));
+            }
+            store.save(&path).map_err(|e| e.to_string())?;
+            if ctx.json {
+                println!("{}", serde_json::to_string_pretty(&json!({"ok": true, "uuid": uuid, "favourite": fav})).expect("json"));
+            } else {
+                println!("favourite set for {uuid}: {fav}");
+            }
+            Ok(0)
+        }
+        "mute" => {
+            if rest.is_empty() {
+                return Err("usage: social-session mute <conversation> [true|false]".to_string());
+            }
+            let id = &rest[0];
+            let muted = rest
+                .get(1)
+                .map(|v| matches!(v.to_ascii_lowercase().as_str(), "true" | "1" | "yes" | "on"))
+                .unwrap_or(true);
+            let mut store = load_social_store(&path)?;
+            if store.conversation(id).is_none() {
+                return Err(format!("no conversation {id} in the social store"));
+            }
+            store.set_muted(id, muted);
+            store.save(&path).map_err(|e| e.to_string())?;
+            if ctx.json {
+                println!("{}", serde_json::to_string_pretty(&json!({"ok": true, "conversation": id, "muted": muted})).expect("json"));
+            } else {
+                println!("conversation {id} muted={muted}");
+            }
+            Ok(0)
+        }
+        "privacy" => {
+            let action = rest.first().cloned().unwrap_or_else(|| "show".to_string());
+            match action.as_str() {
+                "show" => {
+                    let store = load_social_store(&path)?;
+                    let p = &store.settings.privacy;
+                    if ctx.json {
+                        println!(
+                            "{}",
+                            serde_json::to_string_pretty(&json!({
+                                "store": path,
+                                "privacy": p,
+                            }))
+                            .expect("json")
+                        );
+                    } else {
+                        println!("privacy: {}", path.display());
+                        println!("  allowFriendRequests: {}", p.allow_friend_requests);
+                        println!("  lastSeenVisibility: {}", p.last_seen_visibility);
+                        println!("  countryFlagVisibility: {}", p.country_flag_visibility);
+                        println!("  groupInvitePrivacy: {}", p.group_invite_privacy);
+                        println!("  showStatus: {}", p.show_status);
+                    }
+                    Ok(0)
+                }
+                "set" => {
+                    if !social_network_allowed(args) {
+                        println!("social-session: network disabled; rerun with --live and a token file");
+                        return Ok(1);
+                    }
+                    println!("social-session privacy set: live mode not implemented in this build");
+                    Ok(1)
+                }
+                other => Err(format!("unknown privacy subcommand: {other}")),
+            }
+        }
+        other => Err(format!("unknown social-session subcommand: {other}")),
     }
 }
 
