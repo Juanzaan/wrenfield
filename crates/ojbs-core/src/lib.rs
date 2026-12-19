@@ -21,6 +21,7 @@ pub mod modules;
 pub mod mods_spec;
 pub mod options;
 pub mod server_mappings;
+pub mod serverdata;
 pub mod sound;
 pub mod staff;
 pub mod teamview;
