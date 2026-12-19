@@ -53,8 +53,16 @@
 //!                               constant replacement), `redirect=<class>#<method><desc>=
 //!                               <class>#<method><desc>` (retarget invokes inside one class,
 //!                               same descriptor). Capped at 64 rules, 64 MiB in/out and
-//!                               4 transforms per class; a failing rule leaves the class
+//!                               16 transforms per class; a failing rule leaves the class
 //!                               unchanged (see `transformer`).
+//!   rules=<file>                rule file armed at load, one rule per line (`patches=` is an
+//!                               alias). Default: the embedded `patches/lunar-v1_8.rules`.
+//!                               `rules=off` disables it (explicit `transform=` entries still
+//!                               apply). A rule that cannot bind - malformed, callback not
+//!                               declared in the helper's Hooks.java, helper interface not
+//!                               defined, duplicate, or past the registry cap - is skipped
+//!                               with one log line and never aborts the VM. A rule that fails
+//!                               while patching leaves that class's original bytes in place.
 //!
 //! Route A appearance metadata (`cosmetics=on`; default off — no network, no files):
 //!   cosmetics=on|off            enable periodic Route A appearance refresh (default off). Every
@@ -155,6 +163,10 @@ struct Config {
     cosmetics: bool,
     appearance: Option<PathBuf>,
     appearance_cache: Option<PathBuf>,
+    /// Rule file armed at load (`rules=` / `patches=`); `None` uses the embedded Lunar set.
+    rules: Option<PathBuf>,
+    /// False when `rules=off`: only explicit `transform=` specs are armed.
+    rules_enabled: bool,
     transform: Vec<String>,
 }
 
@@ -179,6 +191,8 @@ impl Default for Config {
             cosmetics: false,
             appearance: None,
             appearance_cache: None,
+            rules: None,
+            rules_enabled: true,
             transform: Vec::new(),
         }
     }
@@ -283,6 +297,14 @@ fn parse_config(options: &str) -> Config {
                     .map(str::to_string)
                     .collect();
             }
+            "rules" | "patches" => match value.to_ascii_lowercase().as_str() {
+                "off" | "none" | "false" | "0" => config.rules_enabled = false,
+                _ if value.is_empty() => {}
+                _ => {
+                    config.rules = Some(PathBuf::from(value));
+                    config.rules_enabled = true;
+                }
+            },
             "log" => match value.to_ascii_lowercase().as_str() {
                 "classes" => config.log_classes = true,
                 "all" => {
@@ -3197,7 +3219,7 @@ impl Agent for OjbsAgent {
             eprintln!("[ojbs-agent] {warning}");
         }
         eprintln!(
-            "[ojbs-agent] load inspect={:?} show={:?} log_classes={} log_methods={} dump={:?} hooks={:?} apollo={:?} apollo_state={:?} cosmetics={} appearance={:?} appearance_cache={:?} transform={:?}",
+            "[ojbs-agent] load inspect={:?} show={:?} log_classes={} log_methods={} dump={:?} hooks={:?} apollo={:?} apollo_state={:?} cosmetics={} appearance={:?} appearance_cache={:?} rules={:?} rules_enabled={} transform={:?}",
             config.inspect,
             config.show,
             config.log_classes,
@@ -3209,19 +3231,47 @@ impl Agent for OjbsAgent {
             config.cosmetics,
             config.appearance.as_ref().map(|p| p.display().to_string()),
             config.appearance_cache.as_ref().map(|p| p.display().to_string()),
+            config.rules.as_ref().map(|p| p.display().to_string()),
+            config.rules_enabled,
             config.transform,
         );
         let _ = self.config.set(config.clone());
 
-        // Transform rules are optional; a bad spec disables transforms and the game runs on.
-        if !config.transform.is_empty() {
-            match transformer::build_registry(&config.transform) {
-                Ok(registry) => {
-                    let rules = registry.rules().len();
-                    let _ = self.transformer.set(transformer::Transformer::new(registry));
-                    eprintln!("[ojbs-agent] transform armed rules={rules}");
+        // Transform rules: the Lunar rule file (embedded by default, `rules=<file>` to
+        // override, `rules=off` to disable) followed by explicit `transform=` entries.
+        // Arming never fails: unparsable or unbindable rules are skipped with a reason, and
+        // the class hook keeps the original bytes whenever a rule cannot complete.
+        if config.rules_enabled || !config.transform.is_empty() {
+            let mut lines = Vec::new();
+            if config.rules_enabled {
+                let loaded = match &config.rules {
+                    Some(path) => std::fs::read_to_string(path).map_err(|error| {
+                        format!("rules file {} not read: {error}", path.display())
+                    }),
+                    None => Ok(transformer::EMBEDDED_LUNAR_RULES.to_string()),
+                };
+                match loaded {
+                    Ok(text) => lines.extend(transformer::parse_rules_text(&text)),
+                    Err(error) => {
+                        eprintln!("[ojbs-agent] {error}; falling back to the embedded Lunar rules");
+                        lines.extend(transformer::parse_rules_text(
+                            transformer::EMBEDDED_LUNAR_RULES,
+                        ));
+                    }
                 }
-                Err(e) => eprintln!("[ojbs-agent] transform disabled: {e}"),
+            }
+            lines.extend(
+                config
+                    .transform
+                    .iter()
+                    .map(|spec| transformer::RuleLine::new(None, spec.clone())),
+            );
+            let (registry, report) = transformer::arm_rules(&lines);
+            for line in report.summary_lines() {
+                eprintln!("[ojbs-agent] {line}");
+            }
+            if !registry.is_empty() {
+                let _ = self.transformer.set(transformer::Transformer::new(registry));
             }
         }
 
@@ -3570,6 +3620,20 @@ mod tests {
         );
         assert!(parse_config("transform=").transform.is_empty());
         assert_eq!(parse_config("dump=C:/tmp/x").transform, Vec::<String>::new());
+    }
+
+    #[test]
+    fn rules_option() {
+        let default = parse_config("");
+        assert!(default.rules.is_none(), "no file override");
+        assert!(default.rules_enabled, "the embedded Lunar set is armed by default");
+        let file = parse_config("rules=C:/tmp/lunar.rules");
+        assert_eq!(file.rules, Some(PathBuf::from("C:/tmp/lunar.rules")));
+        assert!(file.rules_enabled);
+        let alias = parse_config("patches=C:/tmp/lunar.rules");
+        assert_eq!(alias.rules, file.rules, "patches= is an alias");
+        assert!(!parse_config("rules=off").rules_enabled);
+        assert_eq!(parse_config("rules=").rules, None);
     }
 
     #[test]

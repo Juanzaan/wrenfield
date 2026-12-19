@@ -12,7 +12,7 @@
 //! | [`MAX_RULES`] | 64 | a rule table is a fixed, small program, not a plugin marketplace |
 //! | [`MAX_CLASS_BYTES`] | 64 MiB | matches `ojbs-decomp`'s parser limit; real classes are kilobytes |
 //! | [`MAX_OUT_BYTES`] | 64 MiB | a rule cannot expand a class past what the next stage will parse |
-//! | [`MAX_TRANSFORMS_PER_CLASS`] | 4 | one class gets a few patches, never an unbounded chain |
+//! | [`MAX_TRANSFORMS_PER_CLASS`] | 16 | the largest armed class (`ave`) carries 11 rules; still a fixed bound |
 //! | [`MAX_PATCHES_PER_METHOD`] | 32 | one method gets a few body edits, never an unbounded chain |
 //! | [`MAX_INSERT_BYTES`] | 4096 | inserted code is a hook, not a rewrite |
 //!
@@ -234,7 +234,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fmt;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 use ojbs_decomp::bytecode::{self, Insn, Operand};
 use ojbs_decomp::classfile::{ClassFile, ConstantPool, CpEntry};
@@ -248,7 +248,7 @@ pub const MAX_CLASS_BYTES: usize = 64 << 20;
 /// Largest class file a rule is allowed to produce.
 pub const MAX_OUT_BYTES: usize = 64 << 20;
 /// Maximum number of matching rules applied to one class.
-pub const MAX_TRANSFORMS_PER_CLASS: usize = 4;
+pub const MAX_TRANSFORMS_PER_CLASS: usize = 16;
 /// Maximum number of instructions one matcher or rule scans in one method.
 ///
 /// A method's `code_length` is a `u2`, so no valid method can exceed this; the constant
@@ -262,6 +262,23 @@ const MAX_LOG_NAME: usize = 256;
 
 const CP_UTF8: u8 = 1;
 const CP_STRING: u8 = 8;
+
+/// The authored Lunar 1.8.9 patch set, compiled into the agent so `rules=` has a default.
+pub const EMBEDDED_LUNAR_RULES: &str = include_str!("../patches/lunar-v1_8.rules");
+
+/// The callback host. Read only at arm time to check that a rule's
+/// `ojbs.Hooks.<name>` callback is actually declared before the rule is armed.
+const HELPER_HOOKS_SOURCE: &str = include_str!("../../../java/ojbs-helper/src/Hooks.java");
+
+/// In-game Java helper sources, read only to validate rule targets at arm time
+/// (interface merges must name a type the helper defines). Never written.
+const HELPER_SOURCES: &[&str] = &[
+    HELPER_HOOKS_SOURCE,
+    include_str!("../../../java/ojbs-helper/src/OjbsHelper.java"),
+    include_str!("../../../java/ojbs-helper/src/OjbsWorld.java"),
+    include_str!("../../../java/ojbs-helper/src/OjbsScreen.java"),
+    include_str!("../../../java/ojbs-helper/src/ojbs/ingame/Boot.java"),
+];
 
 // ---------------------------------------------------------------- errors
 
@@ -480,6 +497,13 @@ pub trait TransformRule: Send + Sync {
     fn matches(&self, class: &ClassInfo) -> bool;
     /// Apply the edit. `bytes` is a complete, already bounded class file.
     fn transform(&self, bytes: &[u8]) -> Result<Vec<u8>, TransformError>;
+
+    /// Cheap name-only pre-check run before the class is parsed. A rule that targets one
+    /// class (or one prefix) overrides it so the JVM's other ten thousand classes are not
+    /// parsed for nothing. The default accepts everything.
+    fn may_match_name(&self, _internal_name: &str) -> bool {
+        true
+    }
 }
 
 // ---------------------------------------------------------------- noop
@@ -709,10 +733,22 @@ impl Transformer {
     /// Explicit-result entry point used by tests and by future non-VM callers.
     pub fn transform_checked(
         &self,
-        _class_name: &str,
+        class_name: &str,
         bytes: &[u8],
     ) -> Result<Option<Vec<u8>>, TransformError> {
         if self.registry.is_empty() {
+            return Ok(None);
+        }
+        // Name-only pre-filter: the hook sees every class in the JVM, and most rules
+        // target exactly one notch class, so skip the parse when nothing can match.
+        let internal_name = class_name.trim().replace('.', "/");
+        if !internal_name.is_empty()
+            && !self
+                .registry
+                .rules()
+                .iter()
+                .any(|rule| rule.may_match_name(&internal_name))
+        {
             return Ok(None);
         }
         let limits = self.registry.limits();
@@ -827,6 +863,18 @@ impl TransformRule for StringConstantRule {
         match &self.class_filter {
             Some(filter) => class.matches_filter(filter),
             None => true,
+        }
+    }
+
+    fn may_match_name(&self, internal_name: &str) -> bool {
+        let Some(filter) = &self.class_filter else {
+            return true;
+        };
+        let normalized = filter.replace('.', "/");
+        if normalized.starts_with('L') && normalized.ends_with(';') {
+            format!("L{internal_name};").starts_with(&normalized)
+        } else {
+            internal_name.starts_with(&normalized)
         }
     }
 
@@ -1040,6 +1088,10 @@ impl TransformRule for RedirectRule {
 
     fn matches(&self, class: &ClassInfo) -> bool {
         class.internal_name == self.from.class
+    }
+
+    fn may_match_name(&self, internal_name: &str) -> bool {
+        internal_name == self.from.class
     }
 
     fn transform(&self, bytes: &[u8]) -> Result<Vec<u8>, TransformError> {
@@ -1443,6 +1495,17 @@ impl TransformRule for UnitRule {
 
     fn matches(&self, class: &ClassInfo) -> bool {
         self.matches_class(class)
+    }
+
+    /// Same filter test on the raw name, before the class is parsed.
+    fn may_match_name(&self, internal_name: &str) -> bool {
+        self.filters
+            .iter()
+            .any(|filter| internal_name.starts_with(filter.as_str()))
+            && !self
+                .excludes
+                .iter()
+                .any(|filter| internal_name.starts_with(filter.as_str()))
     }
 
     fn transform(&self, bytes: &[u8]) -> Result<Vec<u8>, TransformError> {
@@ -2385,6 +2448,10 @@ impl TransformRule for MixinRule {
         class.internal_name == self.target.class
     }
 
+    fn may_match_name(&self, internal_name: &str) -> bool {
+        internal_name == self.target.class
+    }
+
     fn transform(&self, bytes: &[u8]) -> Result<Vec<u8>, TransformError> {
         if bytes.len() > MAX_CLASS_BYTES {
             return Err(TransformError::ClassTooLarge {
@@ -2769,6 +2836,10 @@ impl TransformRule for MemberRule {
 
     fn matches(&self, class: &ClassInfo) -> bool {
         class.internal_name == self.class
+    }
+
+    fn may_match_name(&self, internal_name: &str) -> bool {
+        internal_name == self.class
     }
 
     fn transform(&self, bytes: &[u8]) -> Result<Vec<u8>, TransformError> {
@@ -6054,7 +6125,411 @@ fn has_dynamic_constants(class: &ClassFile, count: u16) -> bool {
     })
 }
 
+// ---------------------------------------------------------------- rule arming
+
+/// One rule spec plus the rules-file line it came from (`None` for `transform=` entries).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuleLine {
+    /// 1-based line in the rules file, when the spec came from one.
+    pub line: Option<usize>,
+    /// Rule text without the trailing newline.
+    pub spec: String,
+}
+
+impl RuleLine {
+    pub fn new(line: Option<usize>, spec: impl Into<String>) -> Self {
+        Self {
+            line,
+            spec: spec.into(),
+        }
+    }
+}
+
+/// Splits a rules file into rule lines.
+///
+/// Blank lines and lines whose first non-space character is `#` are dropped. `#` inside a
+/// rule is the class/method separator (`ave#av()V`), so inline comment stripping would
+/// corrupt specs - only whole-line comments are comments.
+pub fn parse_rules_text(text: &str) -> Vec<RuleLine> {
+    text.lines()
+        .enumerate()
+        .filter_map(|(index, raw)| {
+            let spec = raw.trim();
+            if spec.is_empty() || spec.starts_with('#') {
+                return None;
+            }
+            Some(RuleLine::new(Some(index + 1), spec))
+        })
+        .collect()
+}
+
+/// One rule that made it into the registry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArmedRule {
+    pub line: Option<usize>,
+    pub spec: String,
+    pub class: Option<String>,
+    pub callback: Option<String>,
+}
+
+/// One rule that was dropped, with the reason. Never fatal: the VM keeps running.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkippedRule {
+    pub line: Option<usize>,
+    pub spec: String,
+    pub reason: String,
+}
+
+/// Armed/skipped counters for one target class.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ClassArming {
+    pub armed: usize,
+    pub skipped: usize,
+}
+
+/// Result of arming a rule set: what went in, what stayed out and why.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ArmingReport {
+    pub armed: Vec<ArmedRule>,
+    pub skipped: Vec<SkippedRule>,
+    /// Per target class counters, sorted.
+    pub per_class: BTreeMap<String, ClassArming>,
+    pub max_rules: usize,
+    pub max_transforms_per_class: usize,
+}
+
+impl ArmingReport {
+    pub fn armed_count(&self) -> usize {
+        self.armed.len()
+    }
+
+    pub fn skipped_count(&self) -> usize {
+        self.skipped.len()
+    }
+
+    /// Distinct target classes named by armed or skipped rules.
+    pub fn classes(&self) -> usize {
+        self.per_class.len()
+    }
+
+    fn arm(&mut self, entry: &RuleLine, class: Option<String>, callback: Option<String>) {
+        if let Some(class) = &class {
+            self.per_class.entry(class.clone()).or_default().armed += 1;
+        }
+        self.armed.push(ArmedRule {
+            line: entry.line,
+            spec: entry.spec.clone(),
+            class,
+            callback,
+        });
+    }
+
+    fn skip(&mut self, entry: &RuleLine, reason: impl Into<String>) {
+        if let Some(class) = spec_class(&entry.spec) {
+            self.per_class.entry(class).or_default().skipped += 1;
+        }
+        self.skipped.push(SkippedRule {
+            line: entry.line,
+            spec: entry.spec.clone(),
+            reason: reason.into(),
+        });
+    }
+
+    /// Bounded log lines: one summary, one per class, then every skipped rule
+    /// (capped at [`MAX_LOGGED_HITS`] followed by a count of the rest).
+    pub fn summary_lines(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+        lines.push(format!(
+            "rules: armed={} skipped={} classes={} cap={} per-class={}",
+            self.armed_count(),
+            self.skipped_count(),
+            self.classes(),
+            self.max_rules,
+            self.max_transforms_per_class
+        ));
+        for (class, counts) in &self.per_class {
+            lines.push(format!(
+                "rules class={class} armed={} skipped={}",
+                counts.armed, counts.skipped
+            ));
+        }
+        for skipped in self.skipped.iter().take(MAX_LOGGED_HITS) {
+            lines.push(format!(
+                "rules skipped line={} reason={} spec={}",
+                skipped
+                    .line
+                    .map(|n| n.to_string())
+                    .unwrap_or_else(|| "-".into()),
+                skipped.reason,
+                bounded_name(&skipped.spec)
+            ));
+        }
+        if self.skipped.len() > MAX_LOGGED_HITS {
+            lines.push(format!(
+                "rules skipped ... {} more",
+                self.skipped.len() - MAX_LOGGED_HITS
+            ));
+        }
+        lines
+    }
+}
+
+/// Best-effort target class of a rule spec, for the per-class tally of skipped rules.
+fn spec_class(spec: &str) -> Option<String> {
+    let rest = spec
+        .strip_prefix("mixin=")
+        .or_else(|| spec.strip_prefix("member="))
+        .or_else(|| spec.strip_prefix("redirect="))
+        .or_else(|| spec.strip_prefix("redirect:"))?;
+    let class = rest.split(['#', ':']).next()?.trim();
+    if class.is_empty() || class.contains([' ', '(', '@']) {
+        return None;
+    }
+    Some(normalize_class(class))
+}
+
+/// `public static` method names declared by the callback host, parsed once.
+pub fn helper_callback_names() -> &'static HashSet<String> {
+    static NAMES: OnceLock<HashSet<String>> = OnceLock::new();
+    NAMES.get_or_init(|| scan_public_static_methods(HELPER_HOOKS_SOURCE))
+}
+
+/// Simple type names declared by the helper sources, parsed once.
+fn helper_type_names() -> &'static HashSet<String> {
+    static NAMES: OnceLock<HashSet<String>> = OnceLock::new();
+    NAMES.get_or_init(|| {
+        let mut names = HashSet::new();
+        for source in HELPER_SOURCES {
+            names.extend(scan_type_declarations(source));
+        }
+        names
+    })
+}
+
+/// Names of `public static <type> <name>(...)` declarations in a Java source.
+///
+/// Fields (`public static final int X = ...;`) are rejected because the text between
+/// `public static` and the first `(` contains `;` or `=`.
+fn scan_public_static_methods(source: &str) -> HashSet<String> {
+    const MARK: &str = "public static";
+    let mut names = HashSet::new();
+    let mut rest = source;
+    while let Some(found) = rest.find(MARK) {
+        rest = &rest[found + MARK.len()..];
+        let Some(open) = rest.find('(') else {
+            break;
+        };
+        let head = &rest[..open];
+        if head.contains(';') || head.contains('=') {
+            continue;
+        }
+        let name: String = head
+            .trim_end()
+            .chars()
+            .rev()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        if !name.is_empty()
+            && name
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        {
+            names.insert(name);
+        }
+    }
+    names
+}
+
+/// Simple names declared with `class`, `interface` or `enum` in a Java source.
+fn scan_type_declarations(source: &str) -> HashSet<String> {
+    let mut names = HashSet::new();
+    for keyword in ["class ", "interface ", "enum "] {
+        let mut rest = source;
+        while let Some(found) = rest.find(keyword) {
+            rest = &rest[found + keyword.len()..];
+            let name: String = rest
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect();
+            if !name.is_empty() && name.chars().next().is_some_and(|c| c.is_ascii_alphabetic()) {
+                names.insert(name);
+            }
+        }
+    }
+    names
+}
+
+/// Arms a rule set without ever failing.
+///
+/// A malformed spec, a callback the helper does not declare, an interface the helper does
+/// not define, a duplicate rule or a full registry becomes one [`SkippedRule`] with the
+/// reason; everything else is registered in order. Nothing here can abort the VM, and the
+/// registry caps stay in force ([`Limits`]): a rule past the cap is skipped, not armed.
+///
+/// `member=` field/method rules have no external target to check here - their class is
+/// validated when it loads, and a duplicate member fails that one class closed.
+pub fn arm_rules(lines: &[RuleLine]) -> (RuleRegistry, ArmingReport) {
+    let mut registry = RuleRegistry::new();
+    let limits = registry.limits();
+    let mut report = ArmingReport {
+        max_rules: limits.max_rules,
+        max_transforms_per_class: limits.max_transforms_per_class,
+        ..ArmingReport::default()
+    };
+    let callbacks = helper_callback_names();
+    let types = helper_type_names();
+    for entry in lines {
+        if entry.spec.trim().is_empty() {
+            continue;
+        }
+        let parsed = match parse_rule_spec(&entry.spec) {
+            Ok(parsed) => parsed,
+            Err(error) => {
+                report.skip(entry, format!("malformed: {error}"));
+                continue;
+            }
+        };
+        if let Some((class, name)) = &parsed.callback {
+            if class == "ojbs/Hooks" && !callbacks.contains(name) {
+                report.skip(
+                    entry,
+                    format!("callback ojbs.Hooks.{name} is not declared in Hooks.java"),
+                );
+                continue;
+            }
+        }
+        if let Some(interface) = &parsed.interface {
+            if let Some(simple) = interface.strip_prefix("ojbs/") {
+                if !types.contains(simple) {
+                    report.skip(
+                        entry,
+                        format!("interface {interface} is not declared by the helper sources"),
+                    );
+                    continue;
+                }
+            }
+        }
+        let class = parsed.class.clone();
+        let callback = parsed
+            .callback
+            .as_ref()
+            .map(|(class, name)| format!("{class}#{name}"));
+        match registry.register(parsed.rule) {
+            Ok(()) => report.arm(entry, class, callback),
+            Err(error) => report.skip(entry, error.to_string()),
+        }
+    }
+    (registry, report)
+}
+
 // ---------------------------------------------------------------- built-in registry
+
+/// One parsed rule plus the metadata arming needs to validate it.
+struct ParsedRule {
+    rule: Box<dyn TransformRule>,
+    /// Target class, when the rule names one.
+    class: Option<String>,
+    /// Static callback as `(class, method)`, when the rule calls one.
+    callback: Option<(String, String)>,
+    /// Interface a `member=#interface:` rule merges.
+    interface: Option<String>,
+}
+
+/// Parses one `transform=` / rules-file spec into a rule.
+fn parse_rule_spec(spec: &str) -> Result<ParsedRule, TransformError> {
+    let spec = spec.trim();
+    let none = |rule: Box<dyn TransformRule>| ParsedRule {
+        rule,
+        class: None,
+        callback: None,
+        interface: None,
+    };
+    if spec == "noop" {
+        return Ok(none(Box::new(NoopRule::default())));
+    }
+    if let Some(replacement) = spec.strip_prefix("string:") {
+        let (from, to) = replacement.split_once("=>").ok_or_else(|| {
+            TransformError::RuleFailed {
+                rule: "string".to_string(),
+                reason: format!("expected string:<from>=><to>, got {spec:?}"),
+            }
+        })?;
+        if from.is_empty() {
+            return Err(TransformError::RuleFailed {
+                rule: "string".to_string(),
+                reason: "the string to replace is empty".to_string(),
+            });
+        }
+        return Ok(none(Box::new(StringConstantRule::new(
+            format!("string:{from}=>{to}"),
+            from,
+            to,
+        ))));
+    }
+    if let Some(redirect) = spec
+        .strip_prefix("redirect=")
+        .or_else(|| spec.strip_prefix("redirect:"))
+    {
+        let (from, to) = redirect.split_once('=').ok_or_else(|| TransformError::RuleFailed {
+            rule: "redirect".to_string(),
+            reason: format!(
+                "expected redirect:<class>#<method><desc>=<class>#<method><desc>, got {spec:?}"
+            ),
+        })?;
+        let from = MethodRef::parse(from)?;
+        let to = MethodRef::parse(to)?;
+        if from.descriptor != to.descriptor {
+            return Err(TransformError::RuleFailed {
+                rule: "redirect".to_string(),
+                reason: format!(
+                    "descriptor mismatch: {from} and {to} must have the same descriptor"
+                ),
+            });
+        }
+        return Ok(ParsedRule {
+            class: Some(from.class.clone()),
+            rule: Box::new(RedirectRule::new(from, to)),
+            callback: None,
+            interface: None,
+        });
+    }
+    if let Some(mixin) = spec.strip_prefix("mixin=") {
+        let mixin = MixinRule::parse(mixin)?;
+        return Ok(ParsedRule {
+            class: Some(mixin.target.class.clone()),
+            callback: Some((mixin.callback.class.clone(), mixin.callback.name.clone())),
+            rule: Box::new(mixin),
+            interface: None,
+        });
+    }
+    if let Some(member) = spec.strip_prefix("member=") {
+        let member = MemberRule::parse(member)?;
+        let class = member.class.clone();
+        let (callback, interface) = match &member.kind {
+            MemberKind::Method { callback, .. } => {
+                (Some((callback.class.clone(), callback.name.clone())), None)
+            }
+            MemberKind::Interface { name } => (None, Some(name.clone())),
+            MemberKind::Field { .. } => (None, None),
+        };
+        return Ok(ParsedRule {
+            rule: Box::new(member),
+            class: Some(class),
+            callback,
+            interface,
+        });
+    }
+    if let Some(unit) = spec.strip_prefix("unit=") {
+        return Ok(none(Box::new(UnitRule::parse(unit)?)));
+    }
+    Err(TransformError::UnknownRule {
+        name: spec.to_string(),
+    })
+}
 
 /// Resolve `transform=` entries into a registry.
 ///
@@ -6071,7 +6546,12 @@ fn has_dynamic_constants(class: &ClassFile, count: u16) -> bool {
 ///   docs): `random`, `gl-guard` or `gson-fix`.
 ///
 /// Entries are applied in the order written. Unknown or malformed specs are an error; the
-/// caller logs it once and runs without transforms.
+/// caller logs it once and runs without transforms. [`arm_rules`] is the lenient variant
+/// used for the Lunar rule file: it skips what cannot bind and keeps the rest.
+//
+// The agent arms rules through `arm_rules`; this strict parser stays as the small,
+// testable API for callers that want a hard error on the first bad spec.
+#[allow(dead_code)]
 pub fn build_registry(specs: &[String]) -> Result<RuleRegistry, TransformError> {
     let mut registry = RuleRegistry::new();
     for spec in specs {
@@ -6079,61 +6559,7 @@ pub fn build_registry(specs: &[String]) -> Result<RuleRegistry, TransformError> 
         if spec.is_empty() {
             continue;
         }
-        let rule: Box<dyn TransformRule> = if spec == "noop" {
-            Box::new(NoopRule::default())
-        } else if let Some(replacement) = spec.strip_prefix("string:") {
-            let (from, to) = replacement.split_once("=>").ok_or_else(|| {
-                TransformError::RuleFailed {
-                    rule: "string".to_string(),
-                    reason: format!("expected string:<from>=><to>, got {spec:?}"),
-                }
-            })?;
-            if from.is_empty() {
-                return Err(TransformError::RuleFailed {
-                    rule: "string".to_string(),
-                    reason: "the string to replace is empty".to_string(),
-                });
-            }
-            Box::new(StringConstantRule::new(
-                format!("string:{from}=>{to}"),
-                from,
-                to,
-            ))
-        } else if let Some(redirect) = spec
-            .strip_prefix("redirect=")
-            .or_else(|| spec.strip_prefix("redirect:"))
-        {
-            let (from, to) = redirect.split_once('=').ok_or_else(|| {
-                TransformError::RuleFailed {
-                    rule: "redirect".to_string(),
-                    reason: format!(
-                        "expected redirect:<class>#<method><desc>=<class>#<method><desc>, got {spec:?}"
-                    ),
-                }
-            })?;
-            let from = MethodRef::parse(from)?;
-            let to = MethodRef::parse(to)?;
-            if from.descriptor != to.descriptor {
-                return Err(TransformError::RuleFailed {
-                    rule: "redirect".to_string(),
-                    reason: format!(
-                        "descriptor mismatch: {from} and {to} must have the same descriptor"
-                    ),
-                });
-            }
-            Box::new(RedirectRule::new(from, to))
-        } else if let Some(mixin) = spec.strip_prefix("mixin=") {
-            Box::new(MixinRule::parse(mixin)?)
-        } else if let Some(member) = spec.strip_prefix("member=") {
-            Box::new(MemberRule::parse(member)?)
-        } else if let Some(unit) = spec.strip_prefix("unit=") {
-            Box::new(UnitRule::parse(unit)?)
-        } else {
-            return Err(TransformError::UnknownRule {
-                name: spec.to_string(),
-            });
-        };
-        registry.register(rule)?;
+        registry.register(parse_rule_spec(spec)?.rule)?;
     }
     Ok(registry)
 }
@@ -6351,7 +6777,7 @@ mod tests {
         assert_eq!(limits.max_rules, 64);
         assert_eq!(limits.max_class_bytes, 64 << 20);
         assert_eq!(limits.max_out_bytes, 64 << 20);
-        assert_eq!(limits.max_transforms_per_class, 4);
+        assert_eq!(limits.max_transforms_per_class, 16);
     }
 
     #[test]
@@ -6440,25 +6866,33 @@ mod tests {
     #[test]
     fn transforms_per_class_are_capped() {
         let bytes = helper_class();
-        let chain = [
-            (BRAND, "a1"),
-            ("a1", "a2"),
-            ("a2", "a3"),
-            ("a3", "a4"),
-            ("a4", "a5"),
-        ];
+        let cap = Limits::default().max_transforms_per_class;
+        // A chain of cap+1 replacements: each rule consumes the previous rule's output.
+        let mut chain: Vec<(String, String)> = Vec::with_capacity(cap + 1);
+        let mut previous = BRAND.to_string();
+        for index in 0..=cap {
+            let next = format!("a{index}");
+            chain.push((previous, next.clone()));
+            previous = next;
+        }
         let rules = chain
             .iter()
             .enumerate()
             .map(|(index, (from, to))| {
-                Box::new(StringConstantRule::new(format!("r{index}"), *from, *to))
+                Box::new(StringConstantRule::new(format!("r{index}"), from.clone(), to.clone()))
                     as Box<dyn TransformRule>
             })
             .collect();
         let t = transformer(rules);
         let out = t.transform("OjbsHelper", &bytes).expect("changed");
-        assert!(has_string(&out, "a4"), "four transforms ran");
-        assert!(!has_string(&out, "a5"), "the fifth was capped off");
+        assert!(
+            has_string(&out, &format!("a{}", cap - 1)),
+            "the last transform inside the cap ran"
+        );
+        assert!(
+            !has_string(&out, &format!("a{cap}")),
+            "the transform past the cap did not"
+        );
     }
 
     #[test]
@@ -8386,5 +8820,134 @@ mod tests {
                 "{spec} should be rejected"
             );
         }
+    }
+
+    // ------------------------------------------------------------ rule arming
+
+    #[test]
+    fn embedded_rules_parse_and_arm() {
+        let lines = parse_rules_text(EMBEDDED_LUNAR_RULES);
+        assert!(!lines.is_empty());
+        for line in &lines {
+            assert!(
+                parse_rule_spec(&line.spec).is_ok(),
+                "line {:?}: {}",
+                line.line,
+                line.spec
+            );
+        }
+        let (registry, report) = arm_rules(&lines);
+        // 57 mixin rules arm; the 16 interface merges are skipped because the helper
+        // does not define the bridge interfaces yet.
+        assert_eq!(registry.len(), 57);
+        assert_eq!(report.armed_count(), 57);
+        assert_eq!(report.skipped_count(), 16);
+        assert_eq!(report.classes(), 16);
+        assert_eq!(report.per_class["ave"].armed, 11);
+        assert_eq!(report.per_class["ave"].skipped, 1);
+        assert_eq!(report.max_rules, MAX_RULES);
+        assert_eq!(report.max_transforms_per_class, MAX_TRANSFORMS_PER_CLASS);
+        assert!(report
+            .skipped
+            .iter()
+            .all(|skipped| skipped.spec.starts_with("member=")
+                && skipped.reason.contains("interface")));
+        let summary = report.summary_lines();
+        assert!(
+            summary[0].starts_with("rules: armed=57 skipped=16 classes=16"),
+            "{}",
+            summary[0]
+        );
+        assert!(summary.iter().any(|line| line == "rules class=ave armed=11 skipped=1"));
+    }
+
+    #[test]
+    fn embedded_rules_callbacks_exist_in_the_helper() {
+        let callbacks = helper_callback_names();
+        assert!(callbacks.contains("onFrame"));
+        assert!(!callbacks.contains("MAX_CACHED_TEXT"), "fields are not callbacks");
+        let mut checked = 0;
+        for line in parse_rules_text(EMBEDDED_LUNAR_RULES) {
+            let parsed = parse_rule_spec(&line.spec).expect("parses");
+            if let Some((class, name)) = &parsed.callback {
+                assert_eq!(class, "ojbs/Hooks", "line {:?}", line.line);
+                assert!(callbacks.contains(name), "missing callback {name}");
+                checked += 1;
+            }
+        }
+        assert_eq!(checked, 57);
+    }
+
+    #[test]
+    fn missing_callback_is_skipped_not_fatal() {
+        let lines = vec![
+            RuleLine::new(Some(1), "mixin=ave#av()V:head:ojbs.Hooks.onFrame:this=true"),
+            RuleLine::new(Some(2), "mixin=ave#av()V:head:ojbs.Hooks.notARealHook:this=true"),
+        ];
+        let (registry, report) = arm_rules(&lines);
+        assert_eq!(registry.len(), 1);
+        assert_eq!(report.armed_count(), 1);
+        assert_eq!(report.skipped_count(), 1);
+        assert_eq!(report.skipped[0].line, Some(2));
+        assert!(report.skipped[0].reason.contains("notARealHook"));
+        assert!(report.summary_lines().iter().any(|line| line.contains("line=2")));
+    }
+
+    #[test]
+    fn malformed_rule_line_is_skipped_not_fatal() {
+        let lines = vec![
+            RuleLine::new(Some(7), "mixin=ave#av()V:nope:ojbs.Hooks.onFrame"),
+            RuleLine::new(Some(8), "not-a-rule"),
+        ];
+        let (registry, report) = arm_rules(&lines);
+        assert!(registry.is_empty());
+        assert_eq!(report.skipped_count(), 2);
+        assert!(report.skipped[0].reason.starts_with("malformed:"));
+        assert!(report.skipped[1].reason.contains("unknown transform rule"));
+    }
+
+    #[test]
+    fn rules_text_skips_comments_and_blanks() {
+        let lines = parse_rules_text(
+            "# comment\n\nmixin=ave#av()V:head:ojbs.Hooks.onFrame\n   \nmember=ave#interface:ojbs/MinecraftBridge\n",
+        );
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].line, Some(3));
+        assert_eq!(lines[0].spec, "mixin=ave#av()V:head:ojbs.Hooks.onFrame");
+        assert_eq!(lines[1].line, Some(5));
+    }
+
+    #[test]
+    fn duplicate_rule_is_skipped() {
+        let spec = "mixin=ave#av()V:head:ojbs.Hooks.onFrame:this=true";
+        let (registry, report) = arm_rules(&[
+            RuleLine::new(Some(1), spec),
+            RuleLine::new(Some(2), spec),
+        ]);
+        assert_eq!(registry.len(), 1);
+        assert_eq!(report.skipped_count(), 1);
+        assert!(report.skipped[0].reason.contains("duplicate"));
+    }
+
+    #[test]
+    fn helper_and_external_interfaces() {
+        let (registry, report) = arm_rules(&[
+            RuleLine::new(Some(1), "member=ave#interface:java/lang/Runnable"),
+            RuleLine::new(Some(2), "member=ave#interface:ojbs/MinecraftBridge"),
+        ]);
+        assert_eq!(registry.len(), 1);
+        assert_eq!(report.armed_count(), 1);
+        assert_eq!(report.skipped_count(), 1);
+        assert!(report.skipped[0].reason.contains("ojbs/MinecraftBridge"));
+    }
+
+    #[test]
+    fn name_prefilter_is_exact_for_mixin_rules() {
+        let registry =
+            build_registry(&["mixin=ave#av()V:head:OjbsHooks.onFrame".to_string()]).expect("registry");
+        let rule = &registry.rules()[0];
+        assert!(rule.may_match_name("ave"));
+        assert!(!rule.may_match_name("bfk"));
+        assert!(!rule.may_match_name("java/lang/String"));
     }
 }

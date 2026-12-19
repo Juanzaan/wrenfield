@@ -38,8 +38,8 @@ mixin=ave#e()V:head:ojbs.Hooks.onRefreshResources:this=true
 mixin=ave#a(Lbmj;)V:head:ojbs.Hooks.onDrawSplash:cancellable=true:this=true
 # shutdownMinecraftApplet HEAD (59 L594)
 mixin=ave#g()V:head:ojbs.Hooks.onShutdown:this=true
-# getSystemTime HEAD (59 L595)
-mixin=ave#J()J:head:ojbs.Hooks.onGetSystemTime:this=true:mode=return
+# getSystemTime RETURN (59 L595) - J() is static in 1.8.9, so no this=true
+mixin=ave#J()J:return:ojbs.Hooks.onGetSystemTime:mode=return
 # interface merge (59 sec 7.1)
 member=ave#interface:ojbs/MinecraftBridge
 
@@ -105,8 +105,8 @@ mixin=bfk#a(IF)V:head:ojbs.Hooks.onSetupFog:this=true
 mixin=bfk#f(F)V:head:ojbs.Hooks.onOrientCamera:this=true
 # updateFogColor HEAD (59 L634)
 mixin=bfk#i(F)V:head:ojbs.Hooks.onUpdateFogColor:this=true
-# getFOVModifier HEAD + return (59 L635)
-mixin=bfk#a(FZ)F:head:ojbs.Hooks.onGetFOV:this=true:mode=return
+# getFOVModifier RETURN (59 L635)
+mixin=bfk#a(FZ)F:return:ojbs.Hooks.onGetFOV:this=true:mode=return
 # renderRainSnow HEAD (59 L637)
 mixin=bfk#c(F)V:head:ojbs.Hooks.onRenderRainSnow:this=true
 # hurtCameraEffect HEAD (59 L638)
@@ -119,9 +119,9 @@ member=bfk#interface:ojbs/EntityRendererBridge
 # ek - net/minecraft/network/NetworkManager  (research/59 sec 6.11)
 # =====================================================================
 # channelActive HEAD (59 L794)
-mixin=ek/channelActive(Lio/netty/channel/ChannelHandlerContext;)V:head:ojbs.Hooks.onChannelActive:this=true
+mixin=ek#channelActive(Lio/netty/channel/ChannelHandlerContext;)V:head:ojbs.Hooks.onChannelActive:this=true
 # channelInactive HEAD
-mixin=ek/channelInactive(Lio/netty/channel/ChannelHandlerContext;)V:head:ojbs.Hooks.onChannelInactive:this=true
+mixin=ek#channelInactive(Lio/netty/channel/ChannelHandlerContext;)V:head:ojbs.Hooks.onChannelInactive:this=true
 # sendPacket HEAD (ek/a (Lff;)V) (59 L794)
 mixin=ek#a(Lff;)V:head:ojbs.Hooks.onSendPacket:this=true
 member=ek#interface:ojbs/NetworkManagerBridge
@@ -144,12 +144,12 @@ member=bfr#interface:ojbs/RenderGlobalBridge
 # =====================================================================
 # doRender HEAD (59 L698)
 mixin=bjl#a(Lpr;DDDFF)V:head:ojbs.Hooks.onRenderLiving:this=true
-# canRenderName HEAD (59 L700)
-mixin=bjl#a(Lpr;)Z:head:ojbs.Hooks.onCanRenderName:this=true:mode=return
+# canRenderName RETURN (59 L700)
+mixin=bjl#a(Lpr;)Z:return:ojbs.Hooks.onCanRenderName:this=true:mode=return
 # renderLayers HEAD (59 L702)
 mixin=bjl#a(Lpr;FFFFFFF)V:head:ojbs.Hooks.onRenderLayers:this=true
-# setBrightness HEAD (59 L704)
-mixin=bjl#a(Lpr;FZ)Z:head:ojbs.Hooks.onSetBrightness:this=true:mode=return
+# setBrightness RETURN (59 L704)
+mixin=bjl#a(Lpr;FZ)Z:return:ojbs.Hooks.onSetBrightness:this=true:mode=return
 member=bjl#interface:ojbs/RendererLivingBridge
 
 # =====================================================================
@@ -170,12 +170,12 @@ member=bln#interface:ojbs/RenderPlayerBridge
 # =====================================================================
 # avn - net/minecraft/client/gui/FontRenderer  (research/59 sec 6.9)
 # =====================================================================
-# renderChar HEAD (59 L768)
-mixin=avn#a(CZ)F:head:ojbs.Hooks.onRenderChar:this=true:mode=return
+# renderChar RETURN (59 L768)
+mixin=avn#a(CZ)F:return:ojbs.Hooks.onRenderChar:this=true:mode=return
 # renderStringAtPos HEAD (59 L770)
 mixin=avn#a(Ljava/lang/String;Z)V:head:ojbs.Hooks.onRenderStringAtPos:this=true
-# renderUnicodeChar HEAD (59 L770)
-mixin=avn#b(CZ)F:head:ojbs.Hooks.onRenderUnicodeChar:this=true:mode=return
+# renderUnicodeChar RETURN (59 L770)
+mixin=avn#b(CZ)F:return:ojbs.Hooks.onRenderUnicodeChar:this=true:mode=return
 member=avn#interface:ojbs/FontRendererBridge
 
 # =====================================================================
