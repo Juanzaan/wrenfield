@@ -815,7 +815,7 @@ pub fn run(
 
     let font_path = resolve_font_path(&cfg).ok_or_else(|| "no usable system font found".to_string())?;
     let font_bytes = std::fs::read(&font_path).map_err(|e| format!("read font {}: {e}", font_path.display()))?;
-    let canvas = Canvas::new(16, 16, &font_bytes)?;
+    let canvas = Canvas::with_lunar_fonts(16, 16, &font_bytes)?;
 
     let hmodule = unsafe { GetModuleHandleW(None) }.map_err(|e| format!("GetModuleHandleW: {e}"))?;
     let hinstance = windows::Win32::Foundation::HINSTANCE(hmodule.0);

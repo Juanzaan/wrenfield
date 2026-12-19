@@ -617,7 +617,15 @@ pub(crate) fn draw_panel_styled(
         canvas.fill_rounded_rect(x, y, w, h, r, style.panel_rgba());
     }
     if style.border {
-        canvas.stroke_rounded_rect(x, y, w, h, r, 1.0, style.border_rgba());
+        canvas.stroke_rounded_rect(
+            x,
+            y,
+            w,
+            h,
+            r,
+            crate::hud_style::DEFAULT_BORDER_THICKNESS * s,
+            style.border_rgba(),
+        );
     }
 }
 

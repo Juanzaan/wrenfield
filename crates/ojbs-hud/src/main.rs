@@ -6,7 +6,10 @@ mod hud_extras;
 mod hud_modules;
 mod hud_style;
 mod lunar;
+mod lunar_chrome;
+mod lunar_fonts;
 mod platform;
+mod png;
 
 use std::path::PathBuf;
 use std::process::ExitCode;

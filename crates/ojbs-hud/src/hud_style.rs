@@ -5,8 +5,8 @@
 //! from the config through [`HudStyle::from_config`], so changing the shared defaults
 //! moves every module together.
 //!
-//! The defaults are Lunar-compatible: a `0x6F000000` panel, a `0x9F000000` border,
-//! radius 4, 4 px padding, white (`-1`) text and a text shadow.
+//! The defaults are Lunar-compatible: a `0x6F000000` panel, a `0x9F000000` border at
+//! `0.5` px, radius 4, 4 px padding, white (`-1`) text and a text shadow.
 
 use ojbs_core::{Config, ModuleConfig};
 
@@ -18,6 +18,8 @@ pub const DEFAULT_BORDER_ARGB: u32 = 0x9F00_0000;
 pub const DEFAULT_RADIUS: f32 = 4.0;
 /// Panel padding in unscaled HUD pixels.
 pub const DEFAULT_PAD: f32 = 4.0;
+/// Lunar's panel border thickness in unscaled pixels (`borderThickness = 0.5`).
+pub const DEFAULT_BORDER_THICKNESS: f32 = 0.5;
 /// Opaque white text as a signed ARGB integer (`-1 == 0xFFFFFFFF`).
 pub const DEFAULT_TEXT_ARGB: i32 = -1;
 /// Text shadow on by default.
@@ -203,5 +205,32 @@ mod tests {
         for variant in variants {
             assert_ne!(variant.revision(), rev, "{variant:?}");
         }
+    }
+
+    #[test]
+    fn style_helper_uses_lunar_panel_geometry_and_half_pixel_border() {
+        let style = HudStyle::LUNAR_DEFAULT;
+        assert_eq!(DEFAULT_BORDER_THICKNESS, 0.5);
+        assert_eq!(style.radius, DEFAULT_RADIUS);
+        assert_eq!(style.pad, DEFAULT_PAD);
+        assert_eq!(style.text, DEFAULT_TEXT_ARGB);
+        assert!(style.shadow);
+
+        // Shared draw helper: fill + 0.5 px border at radius 4 on a canvas.
+        let bytes = std::fs::read(r"C:\Windows\Fonts\consolab.ttf")
+            .or_else(|_| std::fs::read(r"C:\Windows\Fonts\segoeui.ttf"))
+            .expect("system font");
+        let mut canvas = crate::canvas::Canvas::new(64, 40, &bytes).unwrap();
+        let bordered = HudStyle { border: true, ..style };
+        crate::hud::draw_panel_styled(&mut canvas, &bordered, 4.0, 4.0, 48.0, 28.0, 1.0);
+        // Panel fill alpha 0x6F at the centre.
+        let center = canvas.pixels()[18 * 64 + 28];
+        assert_eq!((center >> 24) & 0xff, 0x6F, "0x6F000000 fill");
+        // Border is thinner than 1 px: the outer edge alpha is between fill and full border.
+        let edge = canvas.pixels()[4 * 64 + 28];
+        let edge_a = (edge >> 24) & 0xff;
+        assert!(edge_a > 0x6F, "border adds alpha on the edge, got {edge_a:#x}");
+        // Radius 4 rounds the corner: the exact corner pixel is transparent.
+        assert_eq!(canvas.pixels()[4 * 64 + 4], 0, "rounded corner stays clear");
     }
 }

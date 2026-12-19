@@ -7,7 +7,8 @@ use std::time::{Duration, Instant};
 
 use ojbs_core::{Config, ModuleConfig, Theme};
 
-use crate::canvas::{Canvas, ElementRect};
+use crate::canvas::{Canvas, ElementRect, FontFace};
+use crate::lunar_chrome::{draw_element_row, icon_image, ElementRow, ROW_HEIGHT};
 use crate::hud::{
     anchor_origin, anchor_pivot, element_scale, effective_scale, lunar_anchor, LunarAnchor,
     next_lunar_anchor, panel_index, position_for_pivot, resolve_position, set_lunar_anchor,
@@ -482,6 +483,8 @@ pub struct Editor {
     pub snap_guide_x: Option<f32>,
     pub snap_guide_y: Option<f32>,
     panel_hits: Vec<(PanelAction, (f32, f32, f32, f32))>,
+    /// Clickable element-list rows shown when nothing is selected: `(module id, rect)`.
+    element_hits: Vec<(String, (f32, f32, f32, f32))>,
     undo: UndoStack,
     dirty: bool,
     /// Canvas size of the last painted frame, in pixels.
@@ -707,6 +710,16 @@ impl Editor {
             return;
         }
         // The panel owns its strip; clicks there never start a drag.
+        if let Some((id, _)) = self
+            .element_hits
+            .iter()
+            .find(|(_, (rx, ry, rw, rh))| x >= *rx && x <= rx + rw && y >= *ry && y <= ry + rh)
+            .cloned()
+        {
+            self.selected.clear();
+            self.selected.insert(id);
+            return;
+        }
         if let Some(action) = self.panel_hit(x, y) {
             self.apply_action(cfg, action);
             return;
@@ -1281,6 +1294,7 @@ impl Editor {
         self.set_canvas_size(canvas.width() as f32, canvas.height() as f32);
         self.bounds = bounds.to_vec();
         self.panel_hits.clear();
+        self.element_hits.clear();
         if !self.active {
             return;
         }
@@ -1388,19 +1402,24 @@ impl Editor {
 
         let px = (12.0 * s).clamp(9.0, 14.0);
         let dim = (10.0 * s).clamp(8.0, 12.0);
+        let value_px = (crate::lunar_fonts::VALUE_PX * s).clamp(9.0, 14.0);
         let pad = 12.0;
-        canvas.draw_text(x + pad, 14.0, "HUD EDITOR", px, theme.accent);
+        // Lunar chrome: settings icon + Raleway label for the panel title.
+        if let Some(icon) = icon_image("settings") {
+            canvas.draw_rgba(x + pad, 12.0, 16.0, 16.0, icon);
+            canvas.draw_text_face(x + pad + 20.0, 14.0, "HUD EDITOR", px, theme.accent, FontFace::Label);
+        } else {
+            canvas.draw_text_face(x + pad, 14.0, "HUD EDITOR", px, theme.accent, FontFace::Label);
+        }
         let hint = "F8 toggle  Esc close";
-        canvas.draw_text(x + pad, 32.0, hint, dim, theme.text_dim);
+        canvas.draw_text_face(x + pad, 32.0, hint, dim, theme.text_dim, FontFace::Label);
 
         let mut ry = PANEL_TOP;
         let row_x = x + pad;
         let row_w = w - pad * 2.0;
         let rows = self.rows(cfg);
         if rows.is_empty() {
-            canvas.draw_text(x + pad, ry, "nothing selected", px, theme.text_dim);
-            canvas.draw_text(x + pad, ry + 20.0, "click a module box", dim, theme.text_dim);
-            canvas.draw_text(x + pad, ry + 34.0, "Ctrl+click adds to selection", dim, theme.text_dim);
+            self.paint_element_list(canvas, cfg, theme, x, pad, row_w);
             return;
         }
         for row in rows {
@@ -1408,16 +1427,17 @@ impl Editor {
             let mut row_bg = theme.key;
             row_bg[3] = 90;
             canvas.fill_rounded_rect(row_x, ry, row_w, ROW_H - 4.0, 3.0, row_bg);
-            canvas.draw_text(row_x + 6.0, ry + 5.0, &row.label, px, theme.text);
+            canvas.draw_text_face(row_x + 6.0, ry + 5.0, &row.label, px, theme.text, FontFace::Label);
             let steppers =
                 22.0 * f32::from(row.minus.is_some()) + 22.0 * f32::from(row.plus.is_some());
-            let vw = canvas.text_width(&row.value, px);
-            canvas.draw_text(
+            let vw = canvas.text_width_face(&row.value, value_px, FontFace::Value);
+            canvas.draw_text_face(
                 row_x + row_w - 6.0 - steppers - vw,
                 ry + 5.0,
                 &row.value,
-                px,
+                value_px,
                 theme.text_dim,
+                FontFace::Value,
             );
 
             let mut bx = row_x + row_w - 6.0;
@@ -1449,6 +1469,69 @@ impl Editor {
             dim,
             theme.text_dim,
         );
+    }
+
+    /// Lunar-style element list shown when nothing is selected: one row per drawn
+    /// element with its feature icon, Raleway name, toggle pill and anchor chip. Rows
+    /// are clickable to select that element.
+    fn paint_element_list(
+        &mut self,
+        canvas: &mut Canvas,
+        cfg: &Config,
+        theme: &Theme,
+        x: f32,
+        pad: f32,
+        row_w: f32,
+    ) {
+        let row_x = x + pad;
+        let mut ry = PANEL_TOP;
+        let ch = self.canvas_h;
+        for b in &self.bounds {
+            if ry + ROW_HEIGHT > ch - 8.0 {
+                break;
+            }
+            let Some(m) = cfg.module(b.id) else {
+                continue;
+            };
+            let name = ojbs_core::find(b.id)
+                .map(|d| d.name)
+                .or_else(|| crate::hud_extras::extra_def(b.id).map(|d| d.name))
+                .unwrap_or(b.id);
+            let anchor = lunar_anchor(m).id();
+            let row = ElementRow {
+                id: b.id,
+                name,
+                enabled: m.enabled,
+                anchor,
+            };
+            let style = crate::hud_style::HudStyle::from_config(cfg, m);
+            draw_element_row(
+                canvas,
+                &style,
+                theme.accent,
+                &row,
+                row_x,
+                ry,
+                row_w,
+                ROW_HEIGHT,
+                1.0,
+            );
+            self.element_hits
+                .push((b.id.to_string(), (row_x, ry, row_w, ROW_HEIGHT)));
+            ry += ROW_HEIGHT + 2.0;
+        }
+        if self.bounds.is_empty() {
+            canvas.draw_text_face(row_x, ry, "no elements on screen", 11.0, theme.text_dim, FontFace::Label);
+        } else {
+            canvas.draw_text_face(
+                row_x,
+                ry + 4.0,
+                "click a row to edit it",
+                10.0,
+                theme.text_dim,
+                FontFace::Label,
+            );
+        }
     }
 
     fn paint_cheatsheet(&self, canvas: &mut Canvas, theme: &Theme, s: f32, ch: f32) {
@@ -2130,6 +2213,30 @@ mod tests {
             .expect("enabled row is hit-testable");
         ed.mouse_down(&mut cfg, rect.0 + 2.0, rect.1 + 2.0, Modifiers::default());
         assert!(!cfg.module("fps").unwrap().enabled);
+    }
+
+    #[test]
+    fn empty_selection_paints_lunar_element_rows_and_click_selects() {
+        let mut c = canvas();
+        let mut cfg = Config::new();
+        let mut ed = Editor::default();
+        ed.set_active(true);
+        let boxes = [
+            rect("fps", 100.0, 100.0, 80.0, 24.0),
+            rect("clock", 100.0, 140.0, 90.0, 24.0),
+        ];
+        ed.paint(&mut c, &cfg, &boxes, 1.0);
+        assert_eq!(ed.element_hits.len(), 2, "one Lunar row per element");
+        let (id, (rx, ry, rw, rh)) = ed.element_hits[0].clone();
+        assert_eq!(id, "fps");
+        assert_eq!((rw, rh), (PANEL_WIDTH - 24.0, ROW_HEIGHT));
+        assert!(painted_in(&c, rx as usize, ry as usize, (rx + rw) as usize, (ry + rh) as usize) > 50);
+
+        // Clicking the first row selects that element; the panel switches to options.
+        ed.mouse_down(&mut cfg, rx + 4.0, ry + 4.0, Modifiers::default());
+        assert!(ed.is_selected("fps"));
+        ed.paint(&mut c, &cfg, &boxes, 1.0);
+        assert!(ed.element_hits.is_empty(), "selected element shows option rows");
     }
 }
 

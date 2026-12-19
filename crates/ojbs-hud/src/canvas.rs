@@ -6,6 +6,16 @@ use fontdue::{Font, FontSettings};
 
 const MAX_TEXT_PX: f32 = 256.0;
 
+/// Which typeface a text draw uses. `Primary` is the configured system font; `Label`
+/// and `Value` are Lunar's Raleway and Roboto faces, falling back to `Primary` when
+/// the embedded face is unavailable or failed to parse.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FontFace {
+    Primary,
+    Label,
+    Value,
+}
+
 /// A module's drawn rectangle in canvas pixels. The HUD records one per module while it
 /// draws, so the layout editor hit-tests exactly what is on screen instead of re-deriving
 /// sizes from a second copy of the layout math.
@@ -64,20 +74,68 @@ pub struct Canvas {
     height: u32,
     pixels: Vec<u32>,
     font: Font,
+    label_font: Option<Font>,
+    value_font: Option<Font>,
     bounds: Vec<ElementRect>,
 }
 
 impl Canvas {
     pub fn new(width: u32, height: u32, font_bytes: &[u8]) -> Result<Self, String> {
-        let font = Font::from_bytes(font_bytes, FontSettings::default())
+        Self::with_optional_fonts(width, height, font_bytes, None, None)
+    }
+
+    /// Canvas with the embedded Lunar faces (Raleway labels, Roboto values). Each face
+    /// falls back to the primary system font when it fails to parse.
+    pub fn with_lunar_fonts(width: u32, height: u32, primary_bytes: &[u8]) -> Result<Self, String> {
+        Self::with_optional_fonts(
+            width,
+            height,
+            primary_bytes,
+            Some(crate::lunar_fonts::LABEL_TTF),
+            Some(crate::lunar_fonts::VALUE_TTF),
+        )
+    }
+
+    /// Canvas with explicit optional face bytes. Invalid face bytes are dropped, not
+    /// fatal: that face falls back to the primary font.
+    pub fn with_optional_fonts(
+        width: u32,
+        height: u32,
+        primary_bytes: &[u8],
+        label_bytes: Option<&[u8]>,
+        value_bytes: Option<&[u8]>,
+    ) -> Result<Self, String> {
+        let font = Font::from_bytes(primary_bytes, FontSettings::default())
             .map_err(|e| format!("font parse failed: {e}"))?;
+        let parse = |bytes: Option<&[u8]>| {
+            bytes.and_then(|b| Font::from_bytes(b, FontSettings::default()).ok())
+        };
         Ok(Self {
             width,
             height,
             pixels: vec![0; width as usize * height as usize],
             font,
+            label_font: parse(label_bytes),
+            value_font: parse(value_bytes),
             bounds: Vec::new(),
         })
+    }
+
+    /// True when the requested face resolved to its own font rather than the fallback.
+    pub fn has_face(&self, face: FontFace) -> bool {
+        match face {
+            FontFace::Primary => true,
+            FontFace::Label => self.label_font.is_some(),
+            FontFace::Value => self.value_font.is_some(),
+        }
+    }
+
+    fn font_for(&self, face: FontFace) -> &Font {
+        match face {
+            FontFace::Primary => &self.font,
+            FontFace::Label => self.label_font.as_ref().unwrap_or(&self.font),
+            FontFace::Value => self.value_font.as_ref().unwrap_or(&self.font),
+        }
     }
 
     pub fn width(&self) -> u32 {
@@ -120,9 +178,9 @@ impl Canvas {
 
     // ----- text -----
 
-    fn line(&self, px: f32) -> (f32, f32) {
+    fn line_with(&self, px: f32, face: FontFace) -> (f32, f32) {
         let px = px.clamp(1.0, MAX_TEXT_PX);
-        match self.font.horizontal_line_metrics(px) {
+        match self.font_for(face).horizontal_line_metrics(px) {
             // fontdue reports descent as a negative value below the baseline.
             Some(lm) => (lm.ascent, -lm.descent),
             None => (px * 0.8, px * 0.2),
@@ -131,25 +189,47 @@ impl Canvas {
 
     /// Height of one line box at `px`. HUD panels use it to space rows before drawing.
     pub fn line_height(&self, px: f32) -> f32 {
-        let (a, d) = self.line(px);
+        self.line_height_face(px, FontFace::Primary)
+    }
+
+    pub fn line_height_face(&self, px: f32, face: FontFace) -> f32 {
+        let (a, d) = self.line_with(px, face);
         a + d
     }
 
     pub fn text_width(&self, text: &str, px: f32) -> f32 {
+        self.text_width_face(text, px, FontFace::Primary)
+    }
+
+    pub fn text_width_face(&self, text: &str, px: f32, face: FontFace) -> f32 {
         let px = px.clamp(1.0, MAX_TEXT_PX);
+        let font = self.font_for(face);
         text.chars()
-            .map(|c| self.font.metrics(c, px).advance_width)
+            .map(|c| font.metrics(c, px).advance_width)
             .sum()
     }
 
     /// Draws text with the top of the line box at `top_y`. Returns the advance width.
     pub fn draw_text(&mut self, x: f32, top_y: f32, text: &str, px: f32, color: [u8; 4]) -> f32 {
+        self.draw_text_face(x, top_y, text, px, color, FontFace::Primary)
+    }
+
+    /// Face-aware [`Canvas::draw_text`]: Raleway for labels, Roboto for values.
+    pub fn draw_text_face(
+        &mut self,
+        x: f32,
+        top_y: f32,
+        text: &str,
+        px: f32,
+        color: [u8; 4],
+        face: FontFace,
+    ) -> f32 {
         let px = px.clamp(1.0, MAX_TEXT_PX);
-        let (ascent, _descent) = self.line(px);
+        let (ascent, _descent) = self.line_with(px, face);
         let baseline = top_y + ascent;
         let mut pen = x;
         for ch in text.chars() {
-            let (metrics, bitmap) = self.font.rasterize(ch, px);
+            let (metrics, bitmap) = self.font_for(face).rasterize(ch, px);
             if metrics.width > 0 && metrics.height > 0 {
                 let gx = (pen + metrics.xmin as f32).round() as i32;
                 let gy = (baseline - metrics.ymin as f32 - metrics.height as f32).round() as i32;
@@ -180,9 +260,15 @@ impl Canvas {
     /// the pen origin and the top of the line box. Matches [`Canvas::draw_text`] glyph
     /// placement and advance width.
     pub fn rasterize_text(&self, text: &str, px: f32) -> TextBitmap {
+        self.rasterize_text_face(text, px, FontFace::Primary)
+    }
+
+    /// Face-aware [`Canvas::rasterize_text`].
+    pub fn rasterize_text_face(&self, text: &str, px: f32, face: FontFace) -> TextBitmap {
         let px = px.clamp(1.0, MAX_TEXT_PX);
-        let (ascent, _descent) = self.line(px);
+        let (ascent, _descent) = self.line_with(px, face);
         let baseline = ascent;
+        let font = self.font_for(face);
         let mut glyphs: Vec<(i32, i32, u32, u32, Vec<u8>)> = Vec::new();
         let mut pen = 0.0f32;
         let mut min_x = i32::MAX;
@@ -190,7 +276,7 @@ impl Canvas {
         let mut max_x = i32::MIN;
         let mut max_y = i32::MIN;
         for ch in text.chars() {
-            let (metrics, bitmap) = self.font.rasterize(ch, px);
+            let (metrics, bitmap) = font.rasterize(ch, px);
             if metrics.width > 0 && metrics.height > 0 {
                 let gx = (pen + metrics.xmin as f32).round() as i32;
                 let gy = (baseline - metrics.ymin as f32 - metrics.height as f32).round() as i32;
@@ -283,15 +369,43 @@ impl Canvas {
 
     /// Draws text with its line box vertically centered on `cy`; left edge at `x`.
     pub fn draw_text_vcenter(&mut self, x: f32, cy: f32, text: &str, px: f32, color: [u8; 4]) -> f32 {
-        let (a, d) = self.line(px);
+        self.draw_text_vcenter_face(x, cy, text, px, color, FontFace::Primary)
+    }
+
+    /// Face-aware [`Canvas::draw_text_vcenter`].
+    pub fn draw_text_vcenter_face(
+        &mut self,
+        x: f32,
+        cy: f32,
+        text: &str,
+        px: f32,
+        color: [u8; 4],
+        face: FontFace,
+    ) -> f32 {
+        let (a, d) = self.line_with(px, face);
         let top = cy - (a + d) * 0.5;
-        self.draw_text(x, top, text, px, color)
+        self.draw_text_face(x, top, text, px, color, face)
     }
 
     /// Draws text vertically centered on `cy` and horizontally centered on `cx`.
     pub fn draw_text_vcenter_centered(&mut self, cx: f32, cy: f32, text: &str, px: f32, color: [u8; 4]) -> f32 {
         let w = self.text_width(text, px);
         self.draw_text_vcenter(cx - w * 0.5, cy, text, px, color);
+        w
+    }
+
+    /// Face-aware [`Canvas::draw_text_vcenter_centered`].
+    pub fn draw_text_vcenter_centered_face(
+        &mut self,
+        cx: f32,
+        cy: f32,
+        text: &str,
+        px: f32,
+        color: [u8; 4],
+        face: FontFace,
+    ) -> f32 {
+        let w = self.text_width_face(text, px, face);
+        self.draw_text_vcenter_face(cx - w * 0.5, cy, text, px, color, face);
         w
     }
 
@@ -362,6 +476,45 @@ impl Canvas {
                 let cov = (outer - inner).max(0.0);
                 if cov > 0.0 {
                     self.blend(px, py, color, cov);
+                }
+            }
+        }
+    }
+
+    // ----- images -----
+
+    /// Blits a decoded RGBA8 image (non-premultiplied, as [`PngImage`] stores it) into the
+    /// destination rect with nearest-neighbour sampling. Fully clipped and bounded: no
+    /// pixel outside the canvas is touched and non-positive rects are ignored.
+    pub fn draw_rgba(&mut self, x: f32, y: f32, w: f32, h: f32, image: &crate::png::PngImage) {
+        if image.width == 0 || image.height == 0 || w <= 0.0 || h <= 0.0 {
+            return;
+        }
+        if !x.is_finite() || !y.is_finite() || !w.is_finite() || !h.is_finite() {
+            return;
+        }
+        let x0 = (x.floor() as i32).max(0);
+        let y0 = (y.floor() as i32).max(0);
+        let x1 = ((x + w).ceil() as i32).min(self.width as i32);
+        let y1 = ((y + h).ceil() as i32).min(self.height as i32);
+        if x1 <= x0 || y1 <= y0 {
+            return;
+        }
+        for py in y0..y1 {
+            let v = ((py as f32 + 0.5 - y) / h).clamp(0.0, 0.999_999);
+            let sy = (v * image.height as f32) as u32;
+            for px in x0..x1 {
+                let u = ((px as f32 + 0.5 - x) / w).clamp(0.0, 0.999_999);
+                let sx = (u * image.width as f32) as u32;
+                let idx = (sy as usize * image.width as usize + sx as usize) * 4;
+                let color = [
+                    image.rgba[idx],
+                    image.rgba[idx + 1],
+                    image.rgba[idx + 2],
+                    image.rgba[idx + 3],
+                ];
+                if color[3] != 0 {
+                    self.blend(px, py, color, 1.0);
                 }
             }
         }
@@ -549,6 +702,58 @@ mod tests {
         let top = lunar_multiline_top(20.0, 100.0, 10.0, 3, 0);
         assert_eq!(top, 20.0 + (50.0 - 16.5 + 1.0));
         assert_eq!(lunar_multiline_top(20.0, 100.0, 10.0, 3, 2), top + 2.0 * 11.0);
+    }
+
+    #[test]
+    fn lunar_fonts_load_and_fall_back_to_primary_on_bad_face_bytes() {
+        let primary = font_bytes();
+        let c = Canvas::with_lunar_fonts(64, 32, &primary).unwrap();
+        assert!(c.has_face(FontFace::Primary));
+        assert!(c.has_face(FontFace::Label), "embedded Raleway parses");
+        assert!(c.has_face(FontFace::Value), "embedded Roboto parses");
+        // Raleway/Roboto measure differently from the system primary face.
+        let label_w = c.text_width_face("FPS", 13.0, FontFace::Label);
+        let value_w = c.text_width_face("FPS", 13.0, FontFace::Value);
+        let primary_w = c.text_width("FPS", 13.0);
+        assert!(label_w > 0.0 && value_w > 0.0 && primary_w > 0.0);
+        assert!(
+            (label_w - primary_w).abs() > 0.01 || (value_w - primary_w).abs() > 0.01,
+            "Lunar faces are actually in use"
+        );
+
+        // Garbage face bytes are dropped; both faces fall back to the primary font.
+        let fallback = Canvas::with_optional_fonts(64, 32, &primary, Some(b"junk"), Some(b"junk")).unwrap();
+        assert!(!fallback.has_face(FontFace::Label));
+        assert!(!fallback.has_face(FontFace::Value));
+        assert_eq!(fallback.text_width_face("FPS", 13.0, FontFace::Label), fallback.text_width("FPS", 13.0));
+        assert_eq!(fallback.text_width_face("FPS", 13.0, FontFace::Value), fallback.text_width("FPS", 13.0));
+        assert_eq!(
+            fallback.line_height_face(13.0, FontFace::Label),
+            fallback.line_height(13.0)
+        );
+        // Missing faces still draw text.
+        let mut fallback = fallback;
+        let w = fallback.draw_text_face(2.0, 2.0, "FPS", 13.0, [255; 4], FontFace::Label);
+        assert!(w > 0.0);
+        assert!(fallback.pixels().iter().any(|&p| p != 0));
+    }
+
+    #[test]
+    fn draw_rgba_scales_blends_and_clips() {
+        use crate::png::PngImage;
+        let mut c = Canvas::new(8, 8, &font_bytes()).unwrap();
+        let img = PngImage {
+            width: 1,
+            height: 1,
+            rgba: vec![255, 0, 0, 255],
+        };
+        c.draw_rgba(2.0, 2.0, 4.0, 4.0, &img);
+        assert_eq!(c.pixels()[4 * 8 + 4], 0xFFFF0000);
+        assert_eq!(c.pixels()[0], 0, "outside the dest rect stays clear");
+        // Out-of-bounds and degenerate rects are clipped, never panic.
+        c.draw_rgba(-4.0, -4.0, 100.0, 100.0, &img);
+        c.draw_rgba(0.0, 0.0, 0.0, 0.0, &img);
+        c.draw_rgba(f32::NAN, 0.0, 4.0, 4.0, &img);
     }
 
     #[test]
