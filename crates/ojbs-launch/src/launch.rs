@@ -317,32 +317,43 @@ impl LowLatencySettings {
         cores.clamp(1, GC_THREADS_MAX)
     }
 
+    /// JVM arguments for this profile with the default GC tuning on the pinned
+    /// Java 8 runtime. [`Self::jvm_args_with`] is the full form.
+    pub fn jvm_args(&self, refresh_hz: u32, cores: u32) -> Vec<String> {
+        self.jvm_args_with(
+            &JvmTuning::default(),
+            &JvmPlanContext {
+                java_major: Some(8),
+                xmx: None,
+                logs_dir: None,
+                refresh_hz,
+                cores,
+            },
+        )
+    }
+
     /// JVM arguments for this profile. Empty when the mode is off. The caller merges
     /// them into the extra JVM args with [`merge_jvm_args`] so user flags are never
     /// duplicated (the user's value wins by being there first).
-    pub fn jvm_args(&self, refresh_hz: u32, cores: u32) -> Vec<String> {
+    pub fn jvm_args_with(&self, tuning: &JvmTuning, ctx: &JvmPlanContext<'_>) -> Vec<String> {
         if !self.enabled {
             return Vec::new();
         }
-        let cap = self.resolved_fps_cap(refresh_hz);
+        let lane = JavaLane::from_major(ctx.java_major);
+        let cap = self.resolved_fps_cap(ctx.refresh_hz);
         let mut args = Vec::new();
         if self.gc_preset {
             // G1 tuned for a 1.8.9 client: short pause target, a reserved old-gen slice
             // so a chunk rebuild does not force a full collection, and few GC threads
             // so the collector does not fight the render thread for cores.
-            // G1NewSizePercent is experimental in JDK 8, hence the unlock flag.
-            args.push("-XX:+UnlockExperimentalVMOptions".to_string());
-            args.push("-XX:+UseG1GC".to_string());
-            args.push("-XX:MaxGCPauseMillis=20".to_string());
-            args.push("-XX:G1NewSizePercent=20".to_string());
-            args.push("-XX:G1ReservePercent=20".to_string());
-            args.push(format!(
-                "-XX:ParallelGCThreads={}",
-                Self::gc_threads(cores)
-            ));
-            // Keeps the JVM from mapping the perf-data page shared with other tools;
-            // removes a known pause source on Windows.
-            args.push("-XX:+PerfDisableSharedMem".to_string());
+            // G1NewSizePercent is experimental on 8u51 and on 17/21/25, hence the unlock.
+            args.extend(gc_preset_args(tuning, lane, ctx.cores));
+        }
+        args.extend(gc_extra_args(tuning, ctx.cores, ctx.xmx));
+        if tuning.gc_log {
+            if let Some(logs_dir) = ctx.logs_dir {
+                args.extend(gc_log_args(lane, &gc_log_path(logs_dir)));
+            }
         }
         let properties = [
             (LOW_LATENCY_PROPERTY, "on".to_string()),
@@ -385,6 +396,739 @@ impl LowLatencySettings {
             on_off(self.gc_preset),
             on_off(self.raw_input),
         )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// JVM flag hardening (research/100-intel-jvm-tuning.md §2-3, §8, §11-13)
+//
+// The base preset is validated against the pinned runtime, Mojang
+// `jre-legacy` = Java 8u51-b16 (HotSpot 25.51-b03), with
+//   java.exe -XX:+PrintFlagsFinal -version
+// and by launching the exact flag set (exit 0). The observed values live in
+// [`JRE_LEGACY_8U51_FLAGS`]; G1NewSizePercent is experimental there (default 5)
+// and only listed with -XX:+UnlockExperimentalVMOptions, which the preset
+// always passes. Every flag the preset emits exists on 8u51; the flags that
+// are 17+ only (UseZGC, ZGenerational) are recorded as absent and are never
+// emitted on the Java 8 lane.
+//
+// Tuning is a separate value ([`JvmTuning`]) so the persisted GUI profile
+// keeps its existing JSON shape: the same knobs are reachable as -Dojbs.gc*
+// JVM properties (CLI `--jvm-arg -Dojbs.gcPause=37`, or the GUI extra-JVM-args
+// field) and through [`JvmTuningFlags`] for a future dedicated CLI switch.
+// ---------------------------------------------------------------------------
+
+/// The pinned runtime's exact build, the reference for the flag table below.
+pub const JRE_LEGACY_VERSION: &str = "1.8.0_51-b16 (HotSpot 25.51-b03)";
+
+/// Default `-XX:MaxGCPauseMillis` for the low-latency G1 preset.
+pub const GC_PAUSE_DEFAULT_MS: u32 = 20;
+/// A/B values the preset is tuned against (research/100 §13 action 2).
+pub const GC_PAUSE_AB_MS: &[u32] = &[20, 37, 50];
+/// Accepted range for a configured pause target, clamped on both ends.
+pub const GC_PAUSE_MIN_MS: u32 = 5;
+/// Upper bound of the pause target; a longer target is a different collector question.
+pub const GC_PAUSE_MAX_MS: u32 = 200;
+/// `ConcGCThreads` never exceeds this: concurrent marking competes with the render thread.
+pub const CONC_GC_THREADS_MAX: u32 = 2;
+/// GC log file name inside the game's `logs` directory.
+pub const GC_LOG_FILE: &str = "gc.log";
+
+/// `-Dojbs.gcPause=<ms>`: override `MaxGCPauseMillis` (A/B: 20 / 37 / 50).
+pub const GC_PAUSE_PROPERTY: &str = "ojbs.gcPause";
+/// `-Dojbs.gcParallelRefProc=on|off`.
+pub const GC_PARALLEL_REF_PROC_PROPERTY: &str = "ojbs.gcParallelRefProc";
+/// `-Dojbs.gcDisableExplicit=on|off`.
+pub const GC_DISABLE_EXPLICIT_PROPERTY: &str = "ojbs.gcDisableExplicit";
+/// `-Dojbs.gcPreTouch=on|off`: `-Xms` = `-Xmx` plus `AlwaysPreTouch`.
+pub const GC_PRE_TOUCH_PROPERTY: &str = "ojbs.gcPreTouch";
+/// `-Dojbs.gcConcThreads=on|off`: capped `ConcGCThreads`.
+pub const GC_CONC_THREADS_PROPERTY: &str = "ojbs.gcConcThreads";
+/// `-Dojbs.gcThreadPriority=on|off`: `ThreadPriorityPolicy=1` experiment.
+pub const GC_THREAD_PRIORITY_PROPERTY: &str = "ojbs.gcThreadPriority";
+/// `-Dojbs.gcAttach=on|off`: attach mechanism (off = `DisableAttachMechanism`).
+pub const GC_ATTACH_PROPERTY: &str = "ojbs.gcAttach";
+/// `-Dojbs.gcSecure=on|off`: `--secure` policy, attach off unless overridden.
+pub const GC_SECURE_PROPERTY: &str = "ojbs.gcSecure";
+/// `-Dojbs.gcLog=on|off`: write `<game_dir>/logs/gc.log`.
+pub const GC_LOG_PROPERTY: &str = "ojbs.gcLog";
+
+/// Runtime lane for JVM flags: the exact major, bucketed only for display.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct JavaLane {
+    major: u32,
+}
+
+impl JavaLane {
+    /// The pinned 1.8.9 runtime (`jre-legacy`, 8u51).
+    pub const JAVA8: Self = Self { major: 8 };
+    /// Lunar's own 1.8.9 runtime (Zulu 17).
+    pub const JAVA17: Self = Self { major: 17 };
+
+    /// Bucket a detected major. `None` (undeterminable) keeps the pinned Java 8
+    /// lane, which is what 1.8.9 launches on today.
+    pub fn from_major(major: Option<u32>) -> Self {
+        Self {
+            major: major.unwrap_or(8).max(1),
+        }
+    }
+
+    /// Detect from a `java` executable via [`crate::jre::java_major`].
+    pub fn detect(java: &Path) -> Self {
+        Self::from_major(jre::java_major(java))
+    }
+
+    pub fn major(self) -> u32 {
+        self.major
+    }
+
+    pub fn is_java8(self) -> bool {
+        self.major <= 8
+    }
+
+    pub fn is_java17_plus(self) -> bool {
+        self.major >= 17
+    }
+
+    /// Java 9+ has unified logging; the legacy `-Xloggc` string is for 8 only.
+    pub fn uses_unified_gc_log(self) -> bool {
+        self.major >= 9
+    }
+
+    pub fn label(self) -> &'static str {
+        match self.major {
+            0..=8 => "Java 8 (jre-legacy 8u51)",
+            9..=16 => "Java 9-16",
+            _ => "Java 17+",
+        }
+    }
+}
+
+/// Garbage collector the preset selects. ZGC needs Java 11+; the Java 8 lane
+/// falls back to G1, the only collector the preset is validated on there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GcCollector {
+    G1,
+    Zgc,
+}
+
+impl Default for GcCollector {
+    fn default() -> Self {
+        Self::G1
+    }
+}
+
+/// Clamp a configured pause target into [`GC_PAUSE_MIN_MS`]..=[`GC_PAUSE_MAX_MS`].
+pub fn gc_pause_millis(ms: u32) -> u32 {
+    ms.clamp(GC_PAUSE_MIN_MS, GC_PAUSE_MAX_MS)
+}
+
+/// Parse a pause target from text (CLI value or property).
+pub fn parse_gc_pause(value: &str) -> Option<u32> {
+    value.trim().parse::<u32>().ok().map(gc_pause_millis)
+}
+
+/// Parse the `on|off|true|false|1|0|yes|no` spelling the CLI and properties share.
+pub fn parse_on_off(value: &str) -> Option<bool> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "on" | "true" | "1" | "yes" => Some(true),
+        "off" | "false" | "0" | "no" => Some(false),
+        _ => None,
+    }
+}
+
+/// Opt-in GC/JVM tuning on top of the low-latency base preset.
+///
+/// Kept separate from [`LowLatencySettings`] so the persisted GUI profile keeps
+/// its shape; [`JvmTuningFlags`] parses the CLI form and [`Self::from_properties`]
+/// reads the `-Dojbs.gc*` form that `--jvm-arg` and the GUI extra-args field
+/// already carry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JvmTuning {
+    /// `-XX:MaxGCPauseMillis`; `None` keeps [`GC_PAUSE_DEFAULT_MS`].
+    pub max_gc_pause_millis: Option<u32>,
+    pub collector: GcCollector,
+    pub parallel_ref_proc: bool,
+    pub disable_explicit_gc: bool,
+    /// `-Xms` = `-Xmx` plus `-XX:+AlwaysPreTouch`.
+    pub always_pre_touch: bool,
+    /// Emit a capped `-XX:ConcGCThreads`.
+    pub conc_gc_threads: bool,
+    /// `-XX:ThreadPriorityPolicy=1` experiment.
+    pub thread_priority_policy: bool,
+    /// `None` follows [`Self::secure`]; `Some` is an explicit override.
+    pub disable_attach: Option<bool>,
+    /// `--secure`: disables the attach mechanism unless overridden.
+    pub secure: bool,
+    /// Write `<logs_dir>/gc.log`.
+    pub gc_log: bool,
+}
+
+impl Default for JvmTuning {
+    fn default() -> Self {
+        Self {
+            max_gc_pause_millis: None,
+            collector: GcCollector::G1,
+            parallel_ref_proc: false,
+            disable_explicit_gc: false,
+            always_pre_touch: false,
+            conc_gc_threads: false,
+            thread_priority_policy: false,
+            disable_attach: None,
+            secure: false,
+            gc_log: false,
+        }
+    }
+}
+
+impl JvmTuning {
+    /// Resolved pause target: the explicit value clamped, or the 20 ms default.
+    pub fn pause_millis(&self) -> u32 {
+        gc_pause_millis(self.max_gc_pause_millis.unwrap_or(GC_PAUSE_DEFAULT_MS))
+    }
+
+    /// Attach mechanism disabled: explicit toggle first, `--secure` otherwise.
+    pub fn attach_disabled(&self) -> bool {
+        self.disable_attach.unwrap_or(self.secure)
+    }
+
+    /// Capped concurrent GC threads, or `None` when the toggle is off.
+    pub fn conc_gc_threads_for(&self, cores: u32) -> Option<u32> {
+        if !self.conc_gc_threads {
+            return None;
+        }
+        Some(((cores.max(1) + 2) / 4).clamp(1, CONC_GC_THREADS_MAX))
+    }
+
+    /// Collector that can actually run on `lane`: ZGC is Java 11+ only.
+    pub fn effective_collector(&self, lane: JavaLane) -> GcCollector {
+        match self.collector {
+            GcCollector::Zgc if lane.major() < 11 => GcCollector::G1,
+            other => other,
+        }
+    }
+
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Read `-Dojbs.gc*` properties from an argument list. Later occurrences win;
+    /// unknown values are ignored (the token stays a plain JVM property).
+    pub fn from_properties(args: &[String]) -> Self {
+        let mut tuning = Self::default();
+        for arg in args {
+            let Some(rest) = arg.strip_prefix("-D") else {
+                continue;
+            };
+            let Some((name, value)) = rest.split_once('=') else {
+                continue;
+            };
+            match name {
+                GC_PAUSE_PROPERTY => {
+                    if let Some(ms) = parse_gc_pause(value) {
+                        tuning.max_gc_pause_millis = Some(ms);
+                    }
+                }
+                GC_PARALLEL_REF_PROC_PROPERTY => {
+                    if let Some(on) = parse_on_off(value) {
+                        tuning.parallel_ref_proc = on;
+                    }
+                }
+                GC_DISABLE_EXPLICIT_PROPERTY => {
+                    if let Some(on) = parse_on_off(value) {
+                        tuning.disable_explicit_gc = on;
+                    }
+                }
+                GC_PRE_TOUCH_PROPERTY => {
+                    if let Some(on) = parse_on_off(value) {
+                        tuning.always_pre_touch = on;
+                    }
+                }
+                GC_CONC_THREADS_PROPERTY => {
+                    if let Some(on) = parse_on_off(value) {
+                        tuning.conc_gc_threads = on;
+                    }
+                }
+                GC_THREAD_PRIORITY_PROPERTY => {
+                    if let Some(on) = parse_on_off(value) {
+                        tuning.thread_priority_policy = on;
+                    }
+                }
+                GC_ATTACH_PROPERTY => {
+                    if let Some(on) = parse_on_off(value) {
+                        tuning.disable_attach = Some(!on);
+                    }
+                }
+                GC_SECURE_PROPERTY => {
+                    if let Some(on) = parse_on_off(value) {
+                        tuning.secure = on;
+                    }
+                }
+                GC_LOG_PROPERTY => {
+                    if let Some(on) = parse_on_off(value) {
+                        tuning.gc_log = on;
+                    }
+                }
+                _ => {}
+            }
+        }
+        tuning
+    }
+
+    /// Tuning-only JVM arguments (pause target, opt-in extras, GC log). The G1
+    /// base preset stays in [`LowLatencySettings::jvm_args_with`].
+    pub fn flag_args(
+        &self,
+        lane: JavaLane,
+        cores: u32,
+        xmx: Option<&str>,
+        logs_dir: Option<&Path>,
+    ) -> Vec<String> {
+        let mut args = Vec::new();
+        if self.max_gc_pause_millis.is_some() {
+            args.push(format!("-XX:MaxGCPauseMillis={}", self.pause_millis()));
+        }
+        args.extend(gc_extra_args(self, cores, xmx));
+        if self.gc_log {
+            if let Some(logs_dir) = logs_dir {
+                args.extend(gc_log_args(lane, &gc_log_path(logs_dir)));
+            }
+        }
+        args
+    }
+
+    /// One-line state for `--print-latency-plan`.
+    pub fn summary(&self, lane: JavaLane, cores: u32, xmx: Option<&str>) -> String {
+        let pre_touch = match (self.always_pre_touch, xmx) {
+            (false, _) => "off".to_string(),
+            (true, Some(xmx)) => format!("on (-Xms={xmx})"),
+            (true, None) => "on (skipped: no -Xmx)".to_string(),
+        };
+        let conc = self
+            .conc_gc_threads_for(cores)
+            .map_or("off".to_string(), |threads| threads.to_string());
+        format!(
+            "tuning      {} · pause {} ms · {} · ref-proc {} · explicit-gc {} · pre-touch {} · conc {} · prio {} · attach {} · gc-log {}",
+            lane.label(),
+            self.pause_millis(),
+            match self.effective_collector(lane) {
+                GcCollector::G1 => "G1",
+                GcCollector::Zgc => "ZGC",
+            },
+            on_off(self.parallel_ref_proc),
+            on_off(self.disable_explicit_gc),
+            pre_touch,
+            conc,
+            on_off(self.thread_priority_policy),
+            on_off(self.attach_disabled()),
+            on_off(self.gc_log),
+        )
+    }
+}
+
+/// Everything [`LowLatencySettings::jvm_args_with`] needs besides the profile:
+/// runtime version, heap, log directory and the machine's core count.
+#[derive(Debug, Clone, Default)]
+pub struct JvmPlanContext<'a> {
+    pub java_major: Option<u32>,
+    /// `-Xmx` as configured ("4G", "3072M"); required for the `-Xms`/pre-touch pair.
+    pub xmx: Option<&'a str>,
+    /// Directory that receives `gc.log` when the log toggle is on.
+    pub logs_dir: Option<&'a Path>,
+    pub refresh_hz: u32,
+    pub cores: u32,
+}
+
+/// Base G1/ZGC preset for one runtime lane.
+pub fn gc_preset_args(tuning: &JvmTuning, lane: JavaLane, cores: u32) -> Vec<String> {
+    let mut args = Vec::new();
+    match tuning.effective_collector(lane) {
+        GcCollector::G1 => {
+            args.push("-XX:+UnlockExperimentalVMOptions".to_string());
+            args.push("-XX:+UseG1GC".to_string());
+            args.push(format!("-XX:MaxGCPauseMillis={}", tuning.pause_millis()));
+            args.push("-XX:G1NewSizePercent=20".to_string());
+            args.push("-XX:G1ReservePercent=20".to_string());
+            args.push(format!(
+                "-XX:ParallelGCThreads={}",
+                LowLatencySettings::gc_threads(cores)
+            ));
+            // Keeps the JVM from mapping the perf-data page shared with other tools;
+            // removes a known pause source on Windows.
+            args.push("-XX:+PerfDisableSharedMem".to_string());
+        }
+        GcCollector::Zgc => {
+            args.push("-XX:+UseZGC".to_string());
+            // ZGenerational exists in 21u only: absent in 17u, removed from 25u
+            // after JEP 474 made generational ZGC the default (never on Java 8).
+            if lane.major() == 21 {
+                args.push("-XX:+ZGenerational".to_string());
+            }
+        }
+    }
+    args
+}
+
+/// Opt-in extras, each independent of the base preset.
+pub fn gc_extra_args(tuning: &JvmTuning, cores: u32, xmx: Option<&str>) -> Vec<String> {
+    let mut args = Vec::new();
+    if tuning.parallel_ref_proc {
+        args.push("-XX:+ParallelRefProcEnabled".to_string());
+    }
+    if tuning.disable_explicit_gc {
+        args.push("-XX:+DisableExplicitGC".to_string());
+    }
+    if tuning.always_pre_touch {
+        // -Xms must equal -Xmx for pre-touch to commit the whole heap once.
+        if let Some(xmx) = xmx {
+            args.push(format!("-Xms{xmx}"));
+            args.push("-XX:+AlwaysPreTouch".to_string());
+        }
+    }
+    if let Some(threads) = tuning.conc_gc_threads_for(cores) {
+        args.push(format!("-XX:ConcGCThreads={threads}"));
+    }
+    if tuning.thread_priority_policy {
+        args.push("-XX:ThreadPriorityPolicy=1".to_string());
+    }
+    if tuning.attach_disabled() {
+        args.push("-XX:+DisableAttachMechanism".to_string());
+    }
+    args
+}
+
+/// `gc.log` under the game's logs directory.
+pub fn gc_log_path(logs_dir: &Path) -> PathBuf {
+    logs_dir.join(GC_LOG_FILE)
+}
+
+/// Aikar's GC logging strings, split by runtime: `-Xloggc` plus rotation flags
+/// for Java 8-10 (every flag verified on 8u51), unified `-Xlog:gc*` for Java 9+.
+pub fn gc_log_args(lane: JavaLane, path: &Path) -> Vec<String> {
+    let path = path.display();
+    if lane.uses_unified_gc_log() {
+        // `file=` keeps a Windows drive-letter colon from splitting the output field.
+        vec![format!(
+            "-Xlog:gc*:file={path}:time,uptime:filecount=5,filesize=1M"
+        )]
+    } else {
+        vec![
+            format!("-Xloggc:{path}"),
+            "-verbose:gc".to_string(),
+            "-XX:+PrintGCDetails".to_string(),
+            "-XX:+PrintGCDateStamps".to_string(),
+            "-XX:+PrintGCTimeStamps".to_string(),
+            "-XX:+UseGCLogFileRotation".to_string(),
+            "-XX:NumberOfGCLogFiles=5".to_string(),
+            "-XX:GCLogFileSize=1M".to_string(),
+        ]
+    }
+}
+
+/// Merge [`JvmTuning::flag_args`] into an existing argument list. The list's
+/// flags always win, including a user `-Xms`: the paired `-Xms`/pre-touch
+/// additions are dropped when one is already present. Returns how many were added.
+pub fn merge_tuning_args(
+    args: &mut Vec<String>,
+    tuning: &JvmTuning,
+    lane: JavaLane,
+    cores: u32,
+    xmx: Option<&str>,
+    logs_dir: Option<&Path>,
+) -> usize {
+    let mut additions = tuning.flag_args(lane, cores, xmx, logs_dir);
+    if args.iter().any(|arg| arg.starts_with("-Xms")) {
+        additions.retain(|arg| !arg.starts_with("-Xms") && arg != "-XX:+AlwaysPreTouch");
+    }
+    merge_jvm_args(args, additions)
+}
+
+/// Lunar's documented heap targets (system RAM MiB -> heap MiB): 3 GB for 8 GB,
+/// 4 GB for 16 GB, 6 GB for 32 GB+, and never more than half of system RAM.
+pub const LUNAR_HEAP_GUIDANCE_MB: &[(u32, u32)] = &[(8192, 3072), (16384, 4096), (32768, 6144)];
+
+/// Recommended heap for `system_ram_mb`, following [`LUNAR_HEAP_GUIDANCE_MB`]
+/// and the never-more-than-half rule. Small or unknown RAM falls back to 2 GB,
+/// then to half of RAM.
+pub fn lunar_heap_guidance_mb(system_ram_mb: u32) -> u32 {
+    let mut target = 2048;
+    for &(ram, heap) in LUNAR_HEAP_GUIDANCE_MB {
+        if system_ram_mb >= ram {
+            target = heap;
+        }
+    }
+    let half = system_ram_mb / 2;
+    target.min(half).max(512.min(half))
+}
+
+fn gb_label(mb: u32) -> String {
+    if mb % 1024 == 0 {
+        format!("{} GB", mb / 1024)
+    } else {
+        format!("{:.1} GB", mb as f64 / 1024.0)
+    }
+}
+
+/// The Lunar RAM guidance line for `--print-latency-plan`, printed when the heap
+/// is user-set. Informational: an over-half heap is called out, never rejected.
+pub fn heap_guidance_line(system_ram_mb: u32, heap_mb: u32) -> String {
+    let recommended = lunar_heap_guidance_mb(system_ram_mb);
+    let verdict = if heap_mb > system_ram_mb / 2 {
+        "over half of RAM: lower it (the launch is not blocked)"
+    } else if heap_mb > recommended {
+        "above guidance, under half of RAM"
+    } else if heap_mb < recommended / 2 {
+        "well below guidance"
+    } else {
+        "within guidance"
+    };
+    format!(
+        "heap        guidance 3 GB for 8 GB RAM, 4 GB for 16 GB, 6 GB for 32 GB+, never more than half of RAM; this machine {} -> {}, configured {} ({})",
+        gb_label(system_ram_mb),
+        gb_label(recommended),
+        gb_label(heap_mb),
+        verdict
+    )
+}
+
+/// Parse an `-Xmx` value ("4G", "3072M") into MiB. A unit suffix is required.
+pub fn heap_mb_from_xmx(xmx: &str) -> Option<u32> {
+    let mut chars = xmx.trim().chars();
+    let unit = chars.next_back()?.to_ascii_uppercase();
+    let value: u32 = chars.as_str().trim().parse().ok()?;
+    match unit {
+        'M' => Some(value),
+        'G' => Some(value.saturating_mul(1024)),
+        'T' => Some(value.saturating_mul(1024 * 1024)),
+        _ => None,
+    }
+}
+
+/// Apply a requested pause target over the preset's own default. An explicit
+/// user value (anything other than the 20 ms preset default) still wins.
+/// Returns true when the list changed.
+pub fn apply_pause_override(args: &mut Vec<String>, ms: Option<u32>) -> bool {
+    let Some(ms) = ms else {
+        return false;
+    };
+    let wanted = format!("-XX:MaxGCPauseMillis={}", gc_pause_millis(ms));
+    let preset = format!("-XX:MaxGCPauseMillis={GC_PAUSE_DEFAULT_MS}");
+    match args
+        .iter()
+        .position(|arg| arg.starts_with("-XX:MaxGCPauseMillis="))
+    {
+        Some(index) if args[index] == preset => {
+            if args[index] == wanted {
+                return false;
+            }
+            args[index] = wanted;
+            true
+        }
+        Some(_) => false,
+        None => {
+            args.push(wanted);
+            true
+        }
+    }
+}
+
+/// Lines `--print-latency-plan` adds beyond the existing profile dump: the GC
+/// tuning state and, when the heap is user-set, Lunar's RAM guidance.
+pub fn latency_plan_extras(
+    tuning: &JvmTuning,
+    java_major: Option<u32>,
+    cores: u32,
+    xmx: Option<&str>,
+    system_ram_mb: Option<u32>,
+) -> Vec<String> {
+    let lane = JavaLane::from_major(java_major);
+    let mut lines = vec![tuning.summary(lane, cores, xmx)];
+    if let (Some(ram), Some(xmx)) = (system_ram_mb, xmx) {
+        if let Some(heap) = heap_mb_from_xmx(xmx) {
+            lines.push(heap_guidance_line(ram, heap));
+        }
+    }
+    lines
+}
+
+/// CLI form of [`JvmTuning`], parsed like [`OptionsFlags`]: one flag at a time,
+/// last one wins. `main.rs` can feed tokens through [`Self::apply`].
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct JvmTuningFlags {
+    pub tuning: JvmTuning,
+    pub explicit: bool,
+}
+
+impl JvmTuningFlags {
+    /// Consume one flag, with the next token when it takes a value. Returns
+    /// `Ok(true)` when it was ours, `Ok(false)` when not, `Err` on a bad value.
+    pub fn apply(&mut self, flag: &str, value: Option<&str>) -> std::result::Result<bool, String> {
+        let (flag, inline) = match flag.split_once('=') {
+            Some((flag, inline)) => (flag, Some(inline)),
+            None => (flag, None),
+        };
+        let value = inline.or(value);
+        match flag {
+            "--gc-pause" => {
+                let raw = value.ok_or("--gc-pause needs a value in milliseconds")?;
+                let ms = parse_gc_pause(raw)
+                    .ok_or_else(|| format!("--gc-pause must be a number, got '{raw}'"))?;
+                self.tuning.max_gc_pause_millis = Some(ms);
+            }
+            "--gc-g1" => self.tuning.collector = GcCollector::G1,
+            "--gc-zgc" => self.tuning.collector = GcCollector::Zgc,
+            "--gc-parallel-ref-proc" => self.tuning.parallel_ref_proc = true,
+            "--no-gc-parallel-ref-proc" => self.tuning.parallel_ref_proc = false,
+            "--gc-disable-explicit" => self.tuning.disable_explicit_gc = true,
+            "--no-gc-disable-explicit" => self.tuning.disable_explicit_gc = false,
+            "--gc-pretouch" => self.tuning.always_pre_touch = true,
+            "--no-gc-pretouch" => self.tuning.always_pre_touch = false,
+            "--gc-conc-threads" => self.tuning.conc_gc_threads = true,
+            "--no-gc-conc-threads" => self.tuning.conc_gc_threads = false,
+            "--gc-thread-priority" => self.tuning.thread_priority_policy = true,
+            "--no-gc-thread-priority" => self.tuning.thread_priority_policy = false,
+            "--secure" => self.tuning.secure = true,
+            "--no-secure" => self.tuning.secure = false,
+            "--disable-attach" => self.tuning.disable_attach = Some(true),
+            "--enable-attach" => self.tuning.disable_attach = Some(false),
+            "--gc-log" => self.tuning.gc_log = true,
+            "--no-gc-log" => self.tuning.gc_log = false,
+            _ => return Ok(false),
+        }
+        self.explicit = true;
+        Ok(true)
+    }
+
+    pub fn usage() -> &'static [(&'static str, &'static str)] {
+        &[
+            (
+                "--gc-pause <ms>",
+                "MaxGCPauseMillis target for the G1 preset (default 20; A/B: 37, 50)",
+            ),
+            (
+                "--gc-g1 | --gc-zgc",
+                "collector for the preset (ZGC needs Java 11+, ignored on Java 8)",
+            ),
+            ("--gc-parallel-ref-proc", "add -XX:+ParallelRefProcEnabled"),
+            ("--gc-disable-explicit", "add -XX:+DisableExplicitGC"),
+            ("--gc-pretouch", "add -Xms=-Xmx and -XX:+AlwaysPreTouch"),
+            ("--gc-conc-threads", "cap -XX:ConcGCThreads at 2"),
+            (
+                "--gc-thread-priority",
+                "experiment: -XX:ThreadPriorityPolicy=1",
+            ),
+            (
+                "--secure",
+                "disable the JVM attach mechanism (-XX:+DisableAttachMechanism)",
+            ),
+            ("--gc-log", "write the GC log to <game_dir>/logs/gc.log"),
+        ]
+    }
+}
+
+/// One `-XX` flag checked against the pinned runtime.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VerifiedJvmFlag {
+    pub name: &'static str,
+    /// `PrintFlagsFinal` value, or `None` when the flag does not exist.
+    pub observed: Option<&'static str>,
+}
+
+const fn vf(name: &'static str, observed: Option<&'static str>) -> VerifiedJvmFlag {
+    VerifiedJvmFlag { name, observed }
+}
+
+/// `-XX` flags the preset can emit, verified on [`JRE_LEGACY_VERSION`] with
+/// `java.exe -XX:+PrintFlagsFinal -version`. Experimental flags are only listed
+/// by that command with `-XX:+UnlockExperimentalVMOptions`, which the preset
+/// passes. `None` means the flag does not exist on 8u51 and must never be
+/// emitted there. Values were read on an 8-core host (ergonomics like
+/// `ParallelGCThreads=8` depend on the machine).
+pub const JRE_LEGACY_8U51_FLAGS: &[VerifiedJvmFlag] = &[
+    vf(
+        "UnlockExperimentalVMOptions",
+        Some("accepted; not listed by PrintFlagsFinal"),
+    ),
+    vf("UseG1GC", Some("false {product}")),
+    vf("MaxGCPauseMillis", Some("4294967295 {product}")),
+    vf(
+        "G1NewSizePercent",
+        Some("5 {experimental}; needs +UnlockExperimentalVMOptions"),
+    ),
+    vf("G1ReservePercent", Some("10 {product}")),
+    vf("ParallelGCThreads", Some("8 {product} on this host")),
+    vf("PerfDisableSharedMem", Some("false {product}")),
+    vf("AlwaysPreTouch", Some("false {product}")),
+    vf("DisableExplicitGC", Some("false {product}")),
+    vf("ParallelRefProcEnabled", Some("false {product}")),
+    vf("ConcGCThreads", Some("0 {product}")),
+    vf("ThreadPriorityPolicy", Some("0 {product}")),
+    vf("DisableAttachMechanism", Some("false {product}")),
+    vf("UseGCLogFileRotation", Some("false {product}")),
+    vf("NumberOfGCLogFiles", Some("0 {product}")),
+    vf("GCLogFileSize", Some("8192 {product}")),
+    vf("PrintGCDetails", Some("false {manageable}")),
+    vf("PrintGCDateStamps", Some("false {manageable}")),
+    vf("PrintGCTimeStamps", Some("false {manageable}")),
+    vf("G1HeapRegionSize", Some("0 {product}")),
+    vf("InitiatingHeapOccupancyPercent", Some("45 {product}")),
+    vf("G1HeapWastePercent", Some("5 {product}")),
+    vf("G1MixedGCCountTarget", Some("8 {product}")),
+    vf(
+        "G1MixedGCLiveThresholdPercent",
+        Some("85 {experimental}"),
+    ),
+    vf("G1RSetUpdatingPauseTimePercent", Some("10 {product}")),
+    vf("ReservedCodeCacheSize", Some("251658240 {pd product}")),
+    vf("ExplicitGCInvokesConcurrent", Some("false {product}")),
+    vf("UseDynamicNumberOfGCThreads", Some("false {product}")),
+    vf("SurvivorRatio", Some("8 {product}")),
+    vf("MaxTenuringThreshold", Some("15 {product}")),
+    vf("GCTimeRatio", Some("99 {product}")),
+    vf(
+        "G1SATBBufferEnqueueingThresholdPercent",
+        Some("60 {product}"),
+    ),
+    vf("G1ConcMarkStepDurationMillis", Some("10.000000 {product}")),
+    vf("G1ConcRSHotCardLimit", Some("4 {product}")),
+    vf(
+        "G1ConcRefinementServiceIntervalMillis",
+        Some("300 {product}"),
+    ),
+    vf("AggressiveOpts", Some("false {product}; absent on 17u+")),
+    vf(
+        "UseFastAccessorMethods",
+        Some("false {product}; absent on 17u+"),
+    ),
+    vf("MaxInlineLevel", Some("9 {product}")),
+    vf("MaxNodeLimit", Some("75000 {C2 product}")),
+    vf("NodeLimitFudgeFactor", Some("2000 {C2 product}")),
+    vf("DontCompileHugeMethods", Some("true {product}")),
+    vf("NmethodSweepActivity", Some("10 {product}")),
+    vf("UseFPUForSpilling", Some("true {C2 product}")),
+    vf("UseXMMForArrayCopy", Some("true {product}")),
+    vf("UseZGC", None),
+    vf("ZGenerational", None),
+];
+
+/// Lookup in [`JRE_LEGACY_8U51_FLAGS`].
+pub fn verified_flag_8u51(name: &str) -> Option<&'static VerifiedJvmFlag> {
+    JRE_LEGACY_8U51_FLAGS.iter().find(|flag| flag.name == name)
+}
+
+/// `-XX` flag name from one argument (`-XX:+UseG1GC` -> `UseG1GC`), sign and
+/// value dropped like [`jvm_flag_key`] does.
+pub fn xx_flag_name(arg: &str) -> Option<&str> {
+    let rest = arg.strip_prefix("-XX:")?;
+    let rest = rest
+        .strip_prefix('+')
+        .or_else(|| rest.strip_prefix('-'))
+        .unwrap_or(rest);
+    let name = rest.split('=').next().unwrap_or(rest);
+    if name.is_empty() {
+        None
+    } else {
+        Some(name)
     }
 }
 
@@ -743,6 +1487,37 @@ pub fn build_plan(req: &LaunchRequest, log: &mut dyn FnMut(&str)) -> Result<Laun
         }
     }
     jvm_args.extend(req.extra_jvm_args.iter().cloned());
+
+    // Optional GC tuning carried as -Dojbs.gc* JVM properties (CLI --jvm-arg, or the
+    // GUI's extra JVM args field). Appended after the user args with the same merge
+    // rules, so an explicit -XX flag or -Xms still wins.
+    let mut tuning = JvmTuning::from_properties(&req.extra_jvm_args);
+    if !tuning.is_default() {
+        let lane = JavaLane::from_major(jre::java_major(&java));
+        let cores = std::thread::available_parallelism()
+            .map(|n| n.get() as u32)
+            .unwrap_or(1);
+        let logs_dir = req.game_dir.join("logs");
+        if tuning.gc_log {
+            std::fs::create_dir_all(&logs_dir)?;
+        }
+        // The property beats our own preset default, never an explicit user flag.
+        apply_pause_override(&mut jvm_args, tuning.max_gc_pause_millis.take());
+        let added = merge_tuning_args(
+            &mut jvm_args,
+            &tuning,
+            lane,
+            cores,
+            Some(req.xmx.as_str()),
+            Some(&logs_dir),
+        );
+        if added > 0 {
+            log(&format!(
+                "gc-tuning: {added} flag(s) from -Dojbs.gc* properties ({})",
+                lane.label()
+            ));
+        }
+    }
 
     // Classpath.
     let classpath_string = std::env::join_paths(classpath.iter())
@@ -1991,6 +2766,383 @@ mod tests {
         assert!(summary.contains("144 Hz"), "{summary}");
         assert!(summary.contains("cap 141"), "{summary}");
         assert!(summary.contains("vsync off"), "{summary}");
+    }
+
+    // -- JVM flag hardening (research/100) -----------------------------------
+
+    fn java8_tuning_all_on() -> JvmTuning {
+        JvmTuning {
+            max_gc_pause_millis: Some(37),
+            parallel_ref_proc: true,
+            disable_explicit_gc: true,
+            always_pre_touch: true,
+            conc_gc_threads: true,
+            thread_priority_policy: true,
+            disable_attach: Some(true),
+            gc_log: true,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn java_lanes_split_at_8_9_and_17() {
+        assert_eq!(JavaLane::from_major(Some(8)), JavaLane::JAVA8);
+        assert_eq!(JavaLane::from_major(Some(17)), JavaLane::JAVA17);
+        assert!(JavaLane::from_major(Some(8)).is_java8());
+        assert!(JavaLane::from_major(None).is_java8(), "unknown keeps the pin");
+        assert!(JavaLane::from_major(Some(9)).uses_unified_gc_log());
+        assert!(!JavaLane::from_major(Some(8)).uses_unified_gc_log());
+        assert!(JavaLane::from_major(Some(17)).is_java17_plus());
+        assert!(!JavaLane::from_major(Some(16)).is_java17_plus());
+        assert_eq!(JavaLane::from_major(Some(21)).major(), 21);
+        assert_eq!(JavaLane::from_major(Some(21)).label(), "Java 17+");
+        assert_eq!(JavaLane::from_major(Some(8)).label(), "Java 8 (jre-legacy 8u51)");
+    }
+
+    #[test]
+    fn every_emitted_java8_flag_is_verified_on_8u51() {
+        let tuning = java8_tuning_all_on();
+        let mut args = gc_preset_args(&tuning, JavaLane::JAVA8, 8);
+        args.extend(gc_extra_args(&tuning, 8, Some("4G")));
+        args.extend(gc_log_args(JavaLane::JAVA8, Path::new("logs/gc.log")));
+        assert!(args.iter().filter(|arg| arg.starts_with("-XX:")).count() >= 10);
+        for arg in &args {
+            let Some(name) = xx_flag_name(arg) else {
+                continue;
+            };
+            let verified = verified_flag_8u51(name)
+                .unwrap_or_else(|| panic!("{name} missing from JRE_LEGACY_8U51_FLAGS"));
+            assert!(
+                verified.observed.is_some(),
+                "{name} does not exist on 8u51: {verified:?}"
+            );
+        }
+        assert!(verified_flag_8u51("UseZGC").unwrap().observed.is_none());
+        assert!(verified_flag_8u51("ZGenerational").unwrap().observed.is_none());
+        assert!(verified_flag_8u51("NoSuchFlag").is_none());
+        assert!(JRE_LEGACY_VERSION.contains("8u51") || JRE_LEGACY_VERSION.contains("1.8.0_51"));
+    }
+
+    #[test]
+    fn pause_target_is_ab_configurable_and_clamped() {
+        assert_eq!(GC_PAUSE_AB_MS, &[20, 37, 50]);
+        assert_eq!(JvmTuning::default().pause_millis(), GC_PAUSE_DEFAULT_MS);
+        for ms in GC_PAUSE_AB_MS {
+            let tuning = JvmTuning {
+                max_gc_pause_millis: Some(*ms),
+                ..Default::default()
+            };
+            assert_eq!(tuning.pause_millis(), *ms);
+            assert!(gc_preset_args(&tuning, JavaLane::JAVA8, 4)
+                .contains(&format!("-XX:MaxGCPauseMillis={ms}")));
+        }
+        assert_eq!(gc_pause_millis(0), GC_PAUSE_MIN_MS);
+        assert_eq!(gc_pause_millis(9999), GC_PAUSE_MAX_MS);
+        assert_eq!(parse_gc_pause("37"), Some(37));
+        assert_eq!(parse_gc_pause("nope"), None);
+    }
+
+    #[test]
+    fn extras_are_off_by_default_and_toggle_individually() {
+        assert!(gc_extra_args(&JvmTuning::default(), 8, Some("4G")).is_empty());
+        let cases: [(JvmTuning, &str); 4] = [
+            (
+                JvmTuning {
+                    parallel_ref_proc: true,
+                    ..Default::default()
+                },
+                "-XX:+ParallelRefProcEnabled",
+            ),
+            (
+                JvmTuning {
+                    disable_explicit_gc: true,
+                    ..Default::default()
+                },
+                "-XX:+DisableExplicitGC",
+            ),
+            (
+                JvmTuning {
+                    thread_priority_policy: true,
+                    ..Default::default()
+                },
+                "-XX:ThreadPriorityPolicy=1",
+            ),
+            (
+                JvmTuning {
+                    disable_attach: Some(true),
+                    ..Default::default()
+                },
+                "-XX:+DisableAttachMechanism",
+            ),
+        ];
+        for (tuning, expected) in cases {
+            assert_eq!(
+                gc_extra_args(&tuning, 8, None),
+                vec![expected.to_string()],
+                "{expected}"
+            );
+        }
+    }
+
+    #[test]
+    fn pre_touch_pairs_xms_with_xmx() {
+        let tuning = JvmTuning {
+            always_pre_touch: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            gc_extra_args(&tuning, 8, Some("4G")),
+            vec!["-Xms4G".to_string(), "-XX:+AlwaysPreTouch".to_string()]
+        );
+        assert!(
+            gc_extra_args(&tuning, 8, None).is_empty(),
+            "no -Xmx means no half pair"
+        );
+        // A user -Xms wins: both paired additions are dropped on merge.
+        let mut args = vec!["-Xms2G".to_string()];
+        let added = merge_tuning_args(&mut args, &tuning, JavaLane::JAVA8, 8, Some("4G"), None);
+        assert_eq!(added, 0);
+        assert_eq!(args, vec!["-Xms2G"]);
+    }
+
+    #[test]
+    fn conc_threads_are_capped() {
+        let tuning = JvmTuning {
+            conc_gc_threads: true,
+            ..Default::default()
+        };
+        assert_eq!(tuning.conc_gc_threads_for(0), Some(1));
+        assert_eq!(tuning.conc_gc_threads_for(4), Some(1));
+        assert_eq!(tuning.conc_gc_threads_for(8), Some(2));
+        assert_eq!(tuning.conc_gc_threads_for(64), Some(CONC_GC_THREADS_MAX));
+        assert!(gc_extra_args(&tuning, 8, None).contains(&"-XX:ConcGCThreads=2".to_string()));
+        assert!(gc_extra_args(&JvmTuning::default(), 8, None).is_empty());
+    }
+
+    #[test]
+    fn secure_disables_attach_unless_overridden() {
+        let secure = JvmTuning {
+            secure: true,
+            ..Default::default()
+        };
+        assert!(secure.attach_disabled());
+        assert!(gc_extra_args(&secure, 4, None).contains(&"-XX:+DisableAttachMechanism".to_string()));
+        let overridden = JvmTuning {
+            secure: true,
+            disable_attach: Some(false),
+            ..Default::default()
+        };
+        assert!(!overridden.attach_disabled());
+        assert!(gc_extra_args(&overridden, 4, None).is_empty());
+        let explicit = JvmTuning {
+            disable_attach: Some(true),
+            ..Default::default()
+        };
+        assert!(explicit.attach_disabled());
+    }
+
+    #[test]
+    fn gc_log_uses_the_runtime_syntax_and_the_logs_dir() {
+        let path = gc_log_path(Path::new("game/logs"));
+        assert_eq!(path, PathBuf::from("game/logs").join("gc.log"));
+        let java8 = gc_log_args(JavaLane::JAVA8, &path);
+        assert!(java8[0].starts_with("-Xloggc:"));
+        assert!(java8.contains(&"-XX:+PrintGCDateStamps".to_string()));
+        assert!(java8.contains(&"-XX:+UseGCLogFileRotation".to_string()));
+        assert!(!java8.iter().any(|arg| arg.starts_with("-Xlog:")));
+        for lane in [JavaLane::from_major(Some(11)), JavaLane::JAVA17] {
+            let unified = gc_log_args(lane, &path);
+            assert_eq!(unified.len(), 1);
+            assert!(unified[0].starts_with("-Xlog:gc*:file="));
+            assert!(unified[0].ends_with(":time,uptime:filecount=5,filesize=1M"));
+            assert!(!unified[0].contains("-Xloggc"));
+        }
+        // Off by default; the log only appears with the toggle and a logs dir.
+        let settings = LowLatencySettings {
+            enabled: true,
+            ..Default::default()
+        };
+        let ctx = JvmPlanContext {
+            java_major: Some(8),
+            xmx: Some("4G"),
+            logs_dir: Some(Path::new("game/logs")),
+            refresh_hz: 60,
+            cores: 8,
+        };
+        assert!(!settings
+            .jvm_args_with(&JvmTuning::default(), &ctx)
+            .iter()
+            .any(|arg| arg.starts_with("-Xloggc:")));
+        let tuning = JvmTuning {
+            gc_log: true,
+            ..Default::default()
+        };
+        assert!(settings
+            .jvm_args_with(&tuning, &ctx)
+            .iter()
+            .any(|arg| arg.starts_with("-Xloggc:")));
+        // No logs directory: the log flag is skipped, the rest still applies.
+        let no_dir = JvmPlanContext {
+            logs_dir: None,
+            ..ctx
+        };
+        assert!(!settings
+            .jvm_args_with(&tuning, &no_dir)
+            .iter()
+            .any(|arg| arg.starts_with("-Xloggc:")));
+    }
+
+    #[test]
+    fn collector_flags_follow_the_runtime() {
+        let zgc = JvmTuning {
+            collector: GcCollector::Zgc,
+            ..Default::default()
+        };
+        let java8 = gc_preset_args(&zgc, JavaLane::JAVA8, 4);
+        assert!(java8.contains(&"-XX:+UseG1GC".to_string()));
+        assert!(!java8.iter().any(|arg| arg.contains("UseZGC")));
+        let java17 = gc_preset_args(&zgc, JavaLane::from_major(Some(17)), 4);
+        assert!(java17.contains(&"-XX:+UseZGC".to_string()));
+        assert!(!java17.iter().any(|arg| arg.contains("ZGenerational")));
+        let java21 = gc_preset_args(&zgc, JavaLane::from_major(Some(21)), 4);
+        assert!(java21.contains(&"-XX:+ZGenerational".to_string()));
+        let java25 = gc_preset_args(&zgc, JavaLane::from_major(Some(25)), 4);
+        assert!(!java25.iter().any(|arg| arg.contains("ZGenerational")));
+        // No Java-8-only flags on the 17+ lane.
+        let g1 = gc_preset_args(&JvmTuning::default(), JavaLane::JAVA17, 4);
+        assert!(!g1
+            .iter()
+            .any(|arg| arg.contains("AggressiveOpts") || arg.contains("UseFastAccessorMethods")));
+    }
+
+    #[test]
+    fn heap_guidance_matches_lunar_and_never_blocks() {
+        assert_eq!(lunar_heap_guidance_mb(8192), 3072);
+        assert_eq!(lunar_heap_guidance_mb(16384), 4096);
+        assert_eq!(lunar_heap_guidance_mb(32768), 6144);
+        assert_eq!(lunar_heap_guidance_mb(65536), 6144, "rarely more than 6 GB");
+        assert_eq!(lunar_heap_guidance_mb(4096), 2048, "never more than half");
+        assert_eq!(lunar_heap_guidance_mb(2048), 1024);
+        let line = heap_guidance_line(16384, 3072);
+        assert!(line.contains("3 GB for 8 GB RAM"), "{line}");
+        assert!(line.contains("4 GB for 16 GB"), "{line}");
+        assert!(line.contains("6 GB for 32 GB+"), "{line}");
+        assert!(line.contains("never more than half"), "{line}");
+        assert!(line.contains("within guidance"), "{line}");
+        let over = heap_guidance_line(8192, 6144);
+        assert!(over.contains("over half of RAM"), "{over}");
+        assert!(over.contains("not blocked"), "{over}");
+        let extras = latency_plan_extras(&JvmTuning::default(), Some(8), 8, Some("4G"), Some(16384));
+        assert_eq!(extras.len(), 2);
+        assert!(extras[1].contains("configured 4 GB"), "{extras:?}");
+        assert_eq!(
+            latency_plan_extras(&JvmTuning::default(), Some(8), 8, None, Some(16384)).len(),
+            1,
+            "heap not user-set: tuning line only"
+        );
+    }
+
+    #[test]
+    fn xmx_parses_to_mebibytes() {
+        assert_eq!(heap_mb_from_xmx("4G"), Some(4096));
+        assert_eq!(heap_mb_from_xmx("3072M"), Some(3072));
+        assert_eq!(heap_mb_from_xmx("2g"), Some(2048));
+        assert_eq!(heap_mb_from_xmx("1T"), Some(1024 * 1024));
+        assert_eq!(heap_mb_from_xmx("4096"), None, "unit required");
+        assert_eq!(heap_mb_from_xmx(""), None);
+        assert_eq!(heap_mb_from_xmx("G"), None);
+    }
+
+    #[test]
+    fn tuning_properties_are_opt_in_and_last_wins() {
+        assert!(JvmTuning::from_properties(&[]).is_default());
+        let args = vec![
+            format!("-D{GC_PAUSE_PROPERTY}=37"),
+            format!("-D{GC_PAUSE_PROPERTY}=50"),
+            format!("-D{GC_PRE_TOUCH_PROPERTY}=on"),
+            format!("-D{GC_ATTACH_PROPERTY}=off"),
+            "-Dunrelated=1".to_string(),
+        ];
+        let tuning = JvmTuning::from_properties(&args);
+        assert_eq!(tuning.max_gc_pause_millis, Some(50), "last property wins");
+        assert!(tuning.always_pre_touch);
+        assert!(tuning.attach_disabled());
+        assert!(!tuning.is_default());
+        let flags = tuning.flag_args(JavaLane::JAVA8, 8, Some("4G"), Some(Path::new("logs")));
+        assert!(flags.contains(&"-XX:MaxGCPauseMillis=50".to_string()));
+        assert!(flags.contains(&"-XX:+AlwaysPreTouch".to_string()));
+        assert!(flags.contains(&"-Xms4G".to_string()));
+        assert!(flags.contains(&"-XX:+DisableAttachMechanism".to_string()));
+    }
+
+    #[test]
+    fn tuning_flag_parser_covers_every_toggle() {
+        let mut flags = JvmTuningFlags::default();
+        assert!(!flags.apply("--not-ours", None).unwrap());
+        assert!(!flags.explicit);
+        assert!(flags.apply("--gc-pause", Some("37")).unwrap());
+        assert!(flags.apply("--gc-parallel-ref-proc", None).unwrap());
+        assert!(flags.apply("--gc-disable-explicit", None).unwrap());
+        assert!(flags.apply("--gc-pretouch", None).unwrap());
+        assert!(flags.apply("--gc-conc-threads", None).unwrap());
+        assert!(flags.apply("--gc-thread-priority", None).unwrap());
+        assert!(flags.apply("--secure", None).unwrap());
+        assert!(flags.apply("--gc-log", None).unwrap());
+        assert!(flags.apply("--gc-zgc", None).unwrap());
+        let tuning = &flags.tuning;
+        assert_eq!(tuning.max_gc_pause_millis, Some(37));
+        assert!(tuning.parallel_ref_proc && tuning.disable_explicit_gc && tuning.always_pre_touch);
+        assert!(tuning.conc_gc_threads && tuning.thread_priority_policy && tuning.attach_disabled());
+        assert!(tuning.gc_log);
+        assert_eq!(tuning.collector, GcCollector::Zgc);
+        // Explicit toggles and the last flag win.
+        assert!(flags.apply("--no-gc-log", None).unwrap());
+        assert!(flags.apply("--enable-attach", None).unwrap());
+        assert!(flags.apply("--no-secure", None).unwrap());
+        assert!(!flags.tuning.gc_log);
+        assert!(!flags.tuning.attach_disabled());
+        assert!(flags.apply("--gc-pause=50", None).unwrap());
+        assert_eq!(flags.tuning.max_gc_pause_millis, Some(50));
+        assert!(flags.apply("--gc-pause", Some("nope")).is_err());
+        assert!(flags.apply("--gc-pause", None).is_err());
+        assert_eq!(JvmTuningFlags::usage().len(), 9);
+    }
+
+    #[test]
+    fn pause_property_overrides_the_preset_default_only() {
+        let mut args = vec!["-XX:MaxGCPauseMillis=20".to_string()];
+        assert!(apply_pause_override(&mut args, Some(37)));
+        assert_eq!(args, vec!["-XX:MaxGCPauseMillis=37"]);
+        let mut user = vec!["-XX:MaxGCPauseMillis=50".to_string()];
+        assert!(!apply_pause_override(&mut user, Some(37)));
+        assert_eq!(user, vec!["-XX:MaxGCPauseMillis=50"], "user value wins");
+        let mut empty: Vec<String> = Vec::new();
+        assert!(apply_pause_override(&mut empty, Some(50)));
+        assert_eq!(empty, vec!["-XX:MaxGCPauseMillis=50"]);
+        assert!(!apply_pause_override(&mut empty, None));
+        assert!(!apply_pause_override(&mut args, Some(37)), "already there");
+    }
+
+    #[test]
+    fn merge_keeps_user_tuning_flags() {
+        let tuning = JvmTuning {
+            max_gc_pause_millis: Some(20),
+            disable_explicit_gc: true,
+            ..Default::default()
+        };
+        let mut args = vec![
+            "-XX:MaxGCPauseMillis=50".to_string(),
+            "-XX:+DisableExplicitGC".to_string(),
+        ];
+        let added = merge_tuning_args(&mut args, &tuning, JavaLane::JAVA8, 8, None, None);
+        assert_eq!(added, 0);
+        assert_eq!(
+            args,
+            vec![
+                "-XX:MaxGCPauseMillis=50".to_string(),
+                "-XX:+DisableExplicitGC".to_string(),
+            ]
+        );
     }
 
     // -- options.txt / optionsof.txt -----------------------------------------
