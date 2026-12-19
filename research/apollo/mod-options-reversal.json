@@ -4,97 +4,116 @@
     "2ditems": {
       "displayName": "2D Items",
       "description": "Render blocks and items in a 2D perspective or with sprites.",
-      "category": "render"
+      "category": "render",
+      "jarClass": "com.lunarclient.apollo.mods.impl.Mod2dItems"
     },
     "3dskins": {
       "displayName": "3D Skins",
       "description": "Adds additional depth and detail to player and skull models.",
-      "category": "render"
+      "category": "render",
+      "jarClass": "com.lunarclient.apollo.mods.impl.Mod3dSkins"
     },
     "actionbar": {
       "displayName": "Action Bar",
       "description": "Allows you to move and scale Minecraft's action bar.",
-      "category": "hud"
+      "category": "hud",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModActionBar"
     },
     "armorstatus": {
       "displayName": "Armor Status",
       "description": "Displays information about the armor you have equipped and the item you are holding on the HUD.",
-      "category": "render"
+      "category": "render",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModArmorstatus"
     },
     "attackindicator": {
       "displayName": "Attack Indicator",
       "description": "Allows you to customize the crosshair attack indicator",
-      "category": "combat"
+      "category": "combat",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModAttackIndicator"
     },
     "audiosubtitles": {
       "displayName": "Audio Subtitles",
       "description": "Allows you to customize Minecraft's audio subtitles, if enabled.",
-      "category": "hud"
+      "category": "hud",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModAudioSubtitles"
     },
     "autotextactions": {
       "displayName": "Auto Text Actions",
       "description": "Allows you to set up certain actions to be triggered on received chat messages.",
-      "category": "misc"
+      "category": "misc",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModAutoTextActions"
     },
     "autotexthotkey": {
       "displayName": "Auto Text Hot Key",
       "description": "Allows you to set a key or key combination that will send a command or chat message when pres...",
-      "category": "misc"
+      "category": "misc",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModAutoTextHotkey"
     },
     "blockoutline": {
       "displayName": "Block Outline",
       "description": "Allows you to customize the outline or add an overlay to the block you are pointing at.",
-      "category": "render"
+      "category": "render",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModBlockOutline"
     },
     "bossbar": {
       "displayName": "Boss Bar",
       "description": "Allows you to hide, move or customize the Minecraft boss bar.",
-      "category": "hud"
+      "category": "hud",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModBossbar"
     },
     "chat": {
       "displayName": "Chat",
       "description": "Customize your chat options to your liking.",
-      "category": "misc"
+      "category": "misc",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModChat"
     },
     "chunkborders": {
       "displayName": "Chunk Borders",
       "description": "View the border of the current chunk",
-      "category": "render"
+      "category": "render",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModChunkBorders"
     },
     "clock": {
       "displayName": "Clock",
       "description": "Display the current time on the HUD.",
-      "category": "hud"
+      "category": "hud",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModClock"
     },
     "colorsaturation": {
       "displayName": "Color Saturation",
       "description": "Lunar mod: Color Saturation.",
-      "category": "render"
+      "category": "render",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModColorSaturation"
     },
     "combo": {
       "displayName": "Combo Counter",
       "description": "Displays how often you have hit another player within a certain amount of time on the HUD.",
-      "category": "combat"
+      "category": "combat",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModCombo"
     },
     "cooldowns": {
       "displayName": "Cooldowns",
       "description": "Allows servers to display items or abilities that are on cooldown on the HUD.",
-      "category": "combat"
+      "category": "combat",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModCooldowns"
     },
     "coordinates": {
       "displayName": "Coordinates",
       "description": "Displays your coordinates on the HUD.",
-      "category": "hud"
+      "category": "hud",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModCoordinates"
     },
     "cps": {
       "displayName": "CPS",
       "description": "Displays your clicking speed on the HUD.",
-      "category": "hud"
+      "category": "hud",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModCps"
     },
     "crosshair": {
       "displayName": "Crosshair",
       "description": "Replace the default Minecraft crosshair with a customizable crosshair.",
-      "category": "render"
+      "category": "render",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModCrosshair"
     },
     "customdroppeditems": {
       "displayName": "Dropped Item Size",
@@ -109,57 +128,68 @@
     "damagetint": {
       "displayName": "Damage Tint",
       "description": "Adds a tint to the screen when you are low on health.",
-      "category": "combat"
+      "category": "combat",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModDamageTint"
     },
     "daycounter": {
       "displayName": "Day Counter",
       "description": "View the number of Minecraft Days you have played in a world.",
-      "category": "hud"
+      "category": "hud",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModDayCounter"
     },
     "directionhud": {
       "displayName": "Direction HUD",
       "description": "Display your cardinal direction on the HUD.",
-      "category": "hud"
+      "category": "hud",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModDirectionHud"
     },
     "f3display": {
       "displayName": "F3 Display",
       "description": "Allows you to move and customize the F3 Debug Screen.",
-      "category": "hud"
+      "category": "hud",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModF3Display"
     },
     "fog": {
       "displayName": "Fog Customizer",
       "description": "Allows you to adjust the strength of fog for various fog types",
-      "category": "render"
+      "category": "render",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModFog"
     },
     "fov": {
       "displayName": "FOV Changer",
       "description": "Allows you to customize your field of view for different potion or speed states.",
-      "category": "render"
+      "category": "render",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModFov"
     },
     "fps": {
       "displayName": "FPS",
       "description": "Display your FPS on the HUD.",
-      "category": "hud"
+      "category": "hud",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModFps"
     },
     "freelook": {
       "displayName": "Freelook",
       "description": "When activated, allows you to change your camera perspective without rotating your player.",
-      "category": "movement"
+      "category": "movement",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModFreelook"
     },
     "glintcolorizer": {
       "displayName": "Glint Colorizer",
       "description": "Customize the color of enchantment glints",
-      "category": "render"
+      "category": "render",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModGlintColorizer"
     },
     "guiscale": {
       "displayName": "GUI Scale",
       "description": "Allows you to set a custom GUI scale different from the Minecraft settings.",
-      "category": "misc"
+      "category": "misc",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModGuiScale"
     },
     "heightlimit": {
       "displayName": "Height Limit",
       "description": "Block overlay and HUD display to help you build up to map height limits",
-      "category": "render"
+      "category": "render",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModHeightLimit"
     },
     "helditemanimations": {
       "displayName": "Animations",
@@ -169,17 +199,20 @@
     "hitbox": {
       "displayName": "Hitbox",
       "description": "Customize the hitbox displayed in F3+B",
-      "category": "combat"
+      "category": "combat",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModHitbox"
     },
     "hitcolor": {
       "displayName": "Hit Color",
       "description": "Changes the color of the damage indicator.",
-      "category": "combat"
+      "category": "combat",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModHitColor"
     },
     "horsestats": {
       "displayName": "Horse Stats",
       "description": "Display the stats of the horse you are riding in the horse's inventory.",
-      "category": "hud"
+      "category": "hud",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModHorseStats"
     },
     "hotbarkeyoverlay": {
       "displayName": "Hotbar Key Overlay",
@@ -189,17 +222,20 @@
     "hurtcam": {
       "displayName": "Hurt Cam",
       "description": "Manage the hurt camera shaking animation.",
-      "category": "render"
+      "category": "render",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModHurtCam"
     },
     "hypixelbedwars": {
       "displayName": "Hypixel Bedwars",
       "description": "Various enhancements to assist you when playing Hypixel Bedwars",
-      "category": "misc"
+      "category": "misc",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModHypixelBedwars"
     },
     "hypixelmod": {
       "displayName": "Hypixel Mods",
       "description": "A collection of mods that directly integrate with the Hypixel server network.",
-      "category": "misc"
+      "category": "misc",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModHypixelMod"
     },
     "hypixeltps": {
       "displayName": "TPS Hud",
@@ -209,7 +245,8 @@
     "inventorymod": {
       "displayName": "Inventory",
       "description": "A collection of quality of life tweaks for the inventory.",
-      "category": "player"
+      "category": "player",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModInventoryMod"
     },
     "inventorysearch": {
       "displayName": "Inventory Search",
@@ -219,12 +256,14 @@
     "itemcounter": {
       "displayName": "Item Counter",
       "description": "Displays how many of the items you have selected are currently in your inventory, on the HUD.",
-      "category": "hud"
+      "category": "hud",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModItemCounter"
     },
     "itemcustomizer": {
       "displayName": "Item Customizer",
       "description": "Allows you to customize the rendering/animation of held and dropped items.",
-      "category": "render"
+      "category": "render",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModItemCustomizer"
     },
     "itemdropprotection": {
       "displayName": "Item Drop Protection",
@@ -234,22 +273,26 @@
     "itemphysics": {
       "displayName": "Item Physics",
       "description": "Replaces ground items with ones that have physics.",
-      "category": "render"
+      "category": "render",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModItemPhysics"
     },
     "itemtracker": {
       "displayName": "Item Tracker",
       "description": "Shows you when and how much items you pick up or drop.",
-      "category": "misc"
+      "category": "misc",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModItemTracker"
     },
     "keystrokes": {
       "displayName": "Key Strokes",
       "description": "Displays when your movement, mouse or space bar is pressed.",
-      "category": "hud"
+      "category": "hud",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModKeystrokes"
     },
     "killsounds": {
       "displayName": "Kill Sounds",
       "description": "Allows you to change kill sounds for players.",
-      "category": "combat"
+      "category": "combat",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModKillSounds"
     },
     "knockbackgroundgraph": {
       "displayName": "Ground Distance Graph",
@@ -269,162 +312,194 @@
     "knockbacktrainer": {
       "displayName": "Knockback Trainer",
       "description": "Train jump resets: how close your jump press lands to the tick you were hit.",
-      "category": "combat"
+      "category": "combat",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModKnockbackTrainer"
     },
     "lighting": {
       "displayName": "Lighting",
       "description": "Allows you to configure or disable lighting effects, which can increase FPS.",
-      "category": "render"
+      "category": "render",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModLighting"
     },
     "lightoverlay": {
       "displayName": "Light Overlay",
       "description": "Shows the light levels of blocks where mobs can spawn",
-      "category": "render"
+      "category": "render",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModLightOverlay"
     },
     "markers": {
       "displayName": "Markers",
       "description": "Allows you and your team to mark things in the world, like in various FPS games.",
-      "category": "render"
+      "category": "render",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModMarkers"
     },
     "memory": {
       "displayName": "Memory Usage",
       "description": "Displays your total and free memory usage.",
-      "category": "hud"
+      "category": "hud",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModMemory"
     },
     "menublur": {
       "displayName": "Menu Blur",
       "description": "Blurs the background behind menus.",
-      "category": "render"
+      "category": "render",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModMenuBlur"
     },
     "minimap": {
       "displayName": "Minimap",
       "description": "Display a miniature map of the world on your HUD.",
-      "category": "render"
+      "category": "render",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModMinimap"
     },
     "mobsize": {
       "displayName": "Mob Size",
       "description": "Changes the size of mobs.",
-      "category": "render"
+      "category": "render",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModMobSize"
     },
     "momentum": {
       "displayName": "Momentum",
       "description": "Shows your current velocity",
-      "category": "movement"
+      "category": "movement",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModMomentum"
     },
     "motionblur": {
       "displayName": "Motion Blur",
       "description": "Blur your surroundings when moving.",
-      "category": "render"
+      "category": "render",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModMotionBlur"
     },
     "nametag": {
       "displayName": "Nametags",
       "description": "A mod that allows you to modify nametags.",
-      "category": "render"
+      "category": "render",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModNametag"
     },
     "nickhider": {
       "displayName": "Nick Hider",
       "description": "Allows you to hide skins and usernames for yourself or others.",
-      "category": "render"
+      "category": "render",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModNickHider"
     },
     "onesevenvisuals": {
       "displayName": "1.7 Visuals",
       "description": "Revert certain visuals and animations to how they behaved on 1.7.\nNote: the settings of this ...",
-      "category": "render"
+      "category": "render",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModOneSevenVisuals"
     },
     "overlaymod": {
       "displayName": "Overlay",
       "description": "Configure various texture overlays, tweaks, and modifiers.",
-      "category": "render"
+      "category": "render",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModOverlayMod"
     },
     "packdisplay": {
       "displayName": "Pack Display",
       "description": "Shows the currently active Resource Pack on the HUD.",
-      "category": "hud"
+      "category": "hud",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModPackDisplay"
     },
     "packorganizer": {
       "displayName": "Pack Organizer",
       "description": "Allows you to organize your resource packs into folders",
-      "category": "misc"
+      "category": "misc",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModPackOrganizer"
     },
     "particlechanger": {
       "displayName": "Particle Changer",
       "description": "Change how particles look and work.",
-      "category": "render"
+      "category": "render",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModParticleChanger"
     },
     "ping": {
       "displayName": "Ping",
       "description": "Displays server latency on a nametag or HUD.",
-      "category": "hud"
+      "category": "hud",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModPing"
     },
     "playtime": {
       "displayName": "Playtime",
       "description": "Track how long you are playing on Lunar Client!",
-      "category": "hud"
+      "category": "hud",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModPlaytime"
     },
     "potioncounter": {
       "displayName": "Potion Counter",
       "description": "Displays how many healing potions or soups are currently in your inventory on the HUD.",
-      "category": "combat"
+      "category": "combat",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModPotionCounter"
     },
     "potioneffects": {
       "displayName": "Potion Effects",
       "description": "Display your currently active potion effects on the HUD.",
-      "category": "render"
+      "category": "render",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModPotionEffects"
     },
     "pvpinfo": {
       "displayName": "PvP Info",
       "description": "Displays various PvP statistics",
-      "category": "combat"
+      "category": "combat",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModPvpInfo"
     },
     "quickplay": {
       "displayName": "Hypixel Quickplay",
       "description": "Quickly join games on the Hypixel network",
-      "category": "misc"
+      "category": "misc",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModQuickplay"
     },
     "radio": {
       "displayName": "Radio",
       "description": "Enjoy some of your favorite songs provided by Styngr.",
-      "category": "misc"
+      "category": "misc",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModRadio"
     },
     "reachdisplay": {
       "displayName": "Reach Display",
       "description": "Display how far away you attacked another player from.",
-      "category": "combat"
+      "category": "combat",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModReachDisplay"
     },
     "replaymod": {
       "displayName": "ReplayMod",
       "description": "Record your game sessions and replay them from any perspective.",
-      "category": "misc"
+      "category": "misc",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModReplaymod"
     },
     "rewind": {
       "displayName": "Rewind",
       "description": "Record your game sessions and rewind them from any perspective.",
-      "category": "misc"
+      "category": "misc",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModRewind"
     },
     "saturation": {
       "displayName": "Saturation",
       "description": "Saturation HUD with AppleSkin features",
-      "category": "render"
+      "category": "render",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModSaturation"
     },
     "scoreboard": {
       "displayName": "Scoreboard",
       "description": "Allows you to hide, move, or customize the Minecraft scoreboard.",
-      "category": "hud"
+      "category": "hud",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModScoreboard"
     },
     "screenshot": {
       "displayName": "Screenshot Uploader",
       "description": "Updates the screenshot behaviour allowing you to instantly open, upload or tweet the image.",
-      "category": "misc"
+      "category": "misc",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModScreenshot"
     },
     "scrollabletooltips": {
       "displayName": "Scrollable Tooltips",
       "description": "Use your scroll wheel to read overly long item descriptions.",
-      "category": "render"
+      "category": "render",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModScrollableTooltips"
     },
     "serveraddress": {
       "displayName": "Server Address",
       "description": "Displays the server you are currently connected to on the HUD.",
-      "category": "hud"
+      "category": "hud",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModServerAddress"
     },
     "servercommandconfig": {
       "displayName": "Server Command Config",
@@ -439,17 +514,20 @@
     "shields": {
       "displayName": "Shields",
       "description": "Some QoL features for Minecraft shields",
-      "category": "combat"
+      "category": "combat",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModShields"
     },
     "shinypots": {
       "displayName": "Shiny Pots",
       "description": "Gives potions the full box shiny enchantment effect.",
-      "category": "render"
+      "category": "render",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModShinyPots"
     },
     "shulkerpreview": {
       "displayName": "Shulker Preview",
       "description": "Display a preview of the shulker box directly from your inventory.",
-      "category": "render"
+      "category": "render",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModShulkerPreview"
     },
     "slotbinding": {
       "displayName": "Slot Binding",
@@ -464,12 +542,14 @@
     "snaplook": {
       "displayName": "Snaplook",
       "description": "When activated, allows you to change your camera perspective while a button is pressed.",
-      "category": "movement"
+      "category": "movement",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModSnaplook"
     },
     "soundchanger": {
       "displayName": "Better Sounds",
       "description": "Modify the volume of any sound in the game",
-      "category": "misc"
+      "category": "misc",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModSoundChanger"
     },
     "staffxray": {
       "displayName": "XRAY",
@@ -479,62 +559,75 @@
     "stopwatch": {
       "displayName": "Stopwatch",
       "description": "Adds stopwatches and timers to the HUD.",
-      "category": "hud"
+      "category": "hud",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModStopwatch"
     },
     "tab": {
       "displayName": "Tab Editor",
       "description": "Allows you to customize the in-game tab.",
-      "category": "hud"
+      "category": "hud",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModTab"
     },
     "tiertagger": {
       "displayName": "Tier Tagger",
       "description": "Show player's PvP tier on their Name Tag. Also has a /lctiers command to look up player tiers",
-      "category": "render"
+      "category": "render",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModTierTagger"
     },
     "timechanger": {
       "displayName": "Time Changer",
       "description": "Customize the current time of day to a fixed position.",
-      "category": "render"
+      "category": "render",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModTimeChanger"
     },
     "titles": {
       "displayName": "Titles",
       "description": "Adjust the minecraft title and subtitle scale and location.",
-      "category": "render"
+      "category": "render",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModTitles"
     },
     "tntcountdown": {
       "displayName": "TNT Countdown",
       "description": "Displays the fuse countdown above TNT.",
-      "category": "combat"
+      "category": "combat",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModTntCountdown"
     },
     "togglesneak": {
       "displayName": "Toggle Sneak/Sprint",
       "description": "Make the sprinting and sneaking keys toggleable instead of needing to be held down.",
-      "category": "movement"
+      "category": "movement",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModToggleSneak"
     },
     "totemcounter": {
       "displayName": "Totem Counter",
       "description": "Keep track of players' totem usages. Totem pops aren't tracked when the mod is disabled, so t...",
-      "category": "combat"
+      "category": "combat",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModTotemCounter"
     },
     "waila": {
       "displayName": "WAILA",
       "description": "What am I looking at?",
-      "category": "hud"
+      "category": "hud",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModWaila"
     },
     "waypoints": {
       "displayName": "Waypoints",
       "description": "Create a waypoint anywhere in the world that will show how for away from a location you are a...",
-      "category": "render"
+      "category": "render",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModWaypoints"
     },
     "weatherchanger": {
       "displayName": "Weather Changer",
       "description": "Customize the current weather.",
-      "category": "render"
+      "category": "render",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModWeatherChanger"
     },
     "zoom": {
       "displayName": "Zoom",
       "description": "Allows you to smoothly zoom in and out.",
-      "category": "movement"
+      "category": "movement",
+      "jarClass": "com.lunarclient.apollo.mods.impl.ModZoom"
     }
-  }
+  },
+  "reconciled": "2026-12-19 against lunar.jar 2.23.41: jarClass added where a 2.23.41 twin exists; the option surface for each twin is in research/data/lunar-modules-options.json."
 }

@@ -314,7 +314,7 @@
         {
           "constant": "ModArmorstatus.BACKGROUND_COLOR",
           "configKey": "background-color",
-          "type": "String",
+          "type": "Color",
           "default": "#6F000000",
           "min": null,
           "max": null,
@@ -341,7 +341,7 @@
         {
           "constant": "ModArmorstatus.BORDER_COLOR",
           "configKey": "border-color",
-          "type": "String",
+          "type": "Color",
           "default": "#9F000000",
           "min": null,
           "max": null,
@@ -422,7 +422,7 @@
         {
           "constant": "ModArmorstatus.NAME_TEXT_COLOR",
           "configKey": "name-text-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -431,7 +431,7 @@
         {
           "constant": "ModArmorstatus.HIGHEST_COLOR",
           "configKey": "highest-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -440,7 +440,7 @@
         {
           "constant": "ModArmorstatus.HIGH_COLOR",
           "configKey": "high-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FF55FF55",
           "min": null,
           "max": null,
@@ -449,7 +449,7 @@
         {
           "constant": "ModArmorstatus.MEDIUM_COLOR",
           "configKey": "medium-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFF55",
           "min": null,
           "max": null,
@@ -458,7 +458,7 @@
         {
           "constant": "ModArmorstatus.MEDIUM_LOW_COLOR",
           "configKey": "medium-low-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFAA00",
           "min": null,
           "max": null,
@@ -467,7 +467,7 @@
         {
           "constant": "ModArmorstatus.LOW_COLOR",
           "configKey": "low-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFF5555",
           "min": null,
           "max": null,
@@ -476,7 +476,7 @@
         {
           "constant": "ModArmorstatus.LOWEST_COLOR",
           "configKey": "lowest-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFAA0000",
           "min": null,
           "max": null,
@@ -574,7 +574,7 @@
         {
           "constant": "ModAttackIndicator.BACKGROUND_COLOR",
           "configKey": "background-color",
-          "type": "String",
+          "type": "Color",
           "default": "#6F000000",
           "min": null,
           "max": null,
@@ -601,7 +601,7 @@
         {
           "constant": "ModAttackIndicator.BORDER_COLOR",
           "configKey": "border-color",
-          "type": "String",
+          "type": "Color",
           "default": "#9F000000",
           "min": null,
           "max": null,
@@ -628,7 +628,7 @@
         {
           "constant": "ModAttackIndicator.COLOR_LOW",
           "configKey": "color-low",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFF0000",
           "min": null,
           "max": null,
@@ -637,7 +637,7 @@
         {
           "constant": "ModAttackIndicator.COLOR_HIGH",
           "configKey": "color-high",
-          "type": "String",
+          "type": "Color",
           "default": "#FF00FF00",
           "min": null,
           "max": null,
@@ -646,7 +646,7 @@
         {
           "constant": "ModAttackIndicator.COLOR",
           "configKey": "color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -834,7 +834,7 @@
         {
           "constant": "ModAudioSubtitles.BORDER_COLOR",
           "configKey": "border-color",
-          "type": "String",
+          "type": "Color",
           "default": "#9F000000",
           "min": null,
           "max": null,
@@ -843,7 +843,7 @@
         {
           "constant": "ModAudioSubtitles.BACKGROUND_COLOR",
           "configKey": "background-color",
-          "type": "String",
+          "type": "Color",
           "default": "#CC000000",
           "min": null,
           "max": null,
@@ -861,7 +861,7 @@
         {
           "constant": "ModAudioSubtitles.TEXT_COLOR",
           "configKey": "text-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -948,7 +948,7 @@
         {
           "constant": "ModBlockOutline.BLOCK_OUTLINE_COLOR",
           "configKey": "block-outline-color",
-          "type": "String",
+          "type": "Color",
           "default": "#66000000",
           "min": null,
           "max": null,
@@ -957,7 +957,7 @@
         {
           "constant": "ModBlockOutline.BLOCK_OUTLINE_COLOR_END",
           "configKey": "block-outline-color-end",
-          "type": "String",
+          "type": "Color",
           "default": "#66000000",
           "min": null,
           "max": null,
@@ -1011,7 +1011,7 @@
         {
           "constant": "ModBlockOutline.BLOCK_OVERLAY_COLOR",
           "configKey": "block-overlay-color",
-          "type": "String",
+          "type": "Color",
           "default": "#1A000000",
           "min": null,
           "max": null,
@@ -1020,7 +1020,7 @@
         {
           "constant": "ModBlockOutline.BLOCK_OVERLAY_COLOR_END",
           "configKey": "block-overlay-color-end",
-          "type": "String",
+          "type": "Color",
           "default": "#1A000000",
           "min": null,
           "max": null,
@@ -1154,7 +1154,7 @@
         {
           "constant": "ModBossbar.BAR_COLOR",
           "configKey": "bar-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFF249F2",
           "min": null,
           "max": null,
@@ -1499,7 +1499,7 @@
           "default": "false",
           "min": null,
           "max": null,
-          "description": "§aENABLED: §fCompletely hides filtered messages\n§4DISABLED: §fReplaces filtered words with asterisks"
+          "description": "\u00a7aENABLED: \u00a7fCompletely hides filtered messages\n\u00a74DISABLED: \u00a7fReplaces filtered words with asterisks"
         },
         {
           "constant": "ModChat.CHAT_TIMESTAMPS",
@@ -1611,7 +1611,7 @@
         {
           "constant": "ModChunkBorders.GRID_COLOR",
           "configKey": "grid-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFF00",
           "min": null,
           "max": null,
@@ -1638,7 +1638,7 @@
         {
           "constant": "ModChunkBorders.INNER_CHUNK_CORNER_COLOR",
           "configKey": "inner-chunk-corner-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FF0000FF",
           "min": null,
           "max": null,
@@ -1665,7 +1665,7 @@
         {
           "constant": "ModChunkBorders.OUTER_CHUNK_CORNER_COLOR",
           "configKey": "outer-chunk-corner-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFF0000",
           "min": null,
           "max": null,
@@ -1736,7 +1736,7 @@
         {
           "constant": "ModClock.BRACKET_COLOR",
           "configKey": "bracket-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -1808,7 +1808,7 @@
         {
           "constant": "ModClock.BORDER_COLOR",
           "configKey": "border-color",
-          "type": "String",
+          "type": "Color",
           "default": "#9F000000",
           "min": null,
           "max": null,
@@ -1817,7 +1817,7 @@
         {
           "constant": "ModClock.BACKGROUND_COLOR",
           "configKey": "background-color",
-          "type": "String",
+          "type": "Color",
           "default": "#6F000000",
           "min": null,
           "max": null,
@@ -1826,7 +1826,7 @@
         {
           "constant": "ModClock.TEXT_COLOR",
           "configKey": "text-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -1941,7 +1941,7 @@
         {
           "constant": "ModCombo.BRACKET_COLOR",
           "configKey": "bracket-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -2013,7 +2013,7 @@
         {
           "constant": "ModCombo.BORDER_COLOR",
           "configKey": "border-color",
-          "type": "String",
+          "type": "Color",
           "default": "#9F000000",
           "min": null,
           "max": null,
@@ -2022,7 +2022,7 @@
         {
           "constant": "ModCombo.BACKGROUND_COLOR",
           "configKey": "background-color",
-          "type": "String",
+          "type": "Color",
           "default": "#6F000000",
           "min": null,
           "max": null,
@@ -2031,7 +2031,7 @@
         {
           "constant": "ModCombo.TEXT_COLOR",
           "configKey": "text-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -2066,7 +2066,7 @@
         {
           "constant": "ModCooldowns.COOLDOWN_CIRCLE_START_COLOR",
           "configKey": "cooldown-circle-start-color",
-          "type": "String",
+          "type": "Color",
           "default": "#99595959",
           "min": null,
           "max": null,
@@ -2075,7 +2075,7 @@
         {
           "constant": "ModCooldowns.COOLDOWN_CIRCLE_END_COLOR",
           "configKey": "cooldown-circle-end-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFE5E5E5",
           "min": null,
           "max": null,
@@ -2084,7 +2084,7 @@
         {
           "constant": "ModCooldowns.COOLDOWN_EDGE_COLOR",
           "configKey": "cooldown-edge-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FF404040",
           "min": null,
           "max": null,
@@ -2093,7 +2093,7 @@
         {
           "constant": "ModCooldowns.TEXT_COLOR",
           "configKey": "text-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -2200,7 +2200,7 @@
         {
           "constant": "ModCoordinates.BACKGROUND_COLOR",
           "configKey": "background-color",
-          "type": "String",
+          "type": "Color",
           "default": "#6F000000",
           "min": null,
           "max": null,
@@ -2209,7 +2209,7 @@
         {
           "constant": "ModCoordinates.BORDER_COLOR",
           "configKey": "border-color",
-          "type": "String",
+          "type": "Color",
           "default": "#9F000000",
           "min": null,
           "max": null,
@@ -2253,7 +2253,7 @@
         {
           "constant": "ModCps.LINE_COLOR",
           "configKey": "line-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FF202020",
           "min": null,
           "max": null,
@@ -2307,7 +2307,7 @@
         {
           "constant": "ModCps.BRACKET_COLOR",
           "configKey": "bracket-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -2379,7 +2379,7 @@
         {
           "constant": "ModCps.BORDER_COLOR",
           "configKey": "border-color",
-          "type": "String",
+          "type": "Color",
           "default": "#9F000000",
           "min": null,
           "max": null,
@@ -2388,7 +2388,7 @@
         {
           "constant": "ModCps.BACKGROUND_COLOR",
           "configKey": "background-color",
-          "type": "String",
+          "type": "Color",
           "default": "#6F000000",
           "min": null,
           "max": null,
@@ -2397,7 +2397,7 @@
         {
           "constant": "ModCps.TEXT_COLOR",
           "configKey": "text-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -2449,7 +2449,7 @@
         {
           "constant": "ModDamageTint.VIGNETTE_COLOR",
           "configKey": "vignette-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFF0000",
           "min": null,
           "max": null,
@@ -2529,7 +2529,7 @@
         {
           "constant": "ModDayCounter.BRACKET_COLOR",
           "configKey": "bracket-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -2601,7 +2601,7 @@
         {
           "constant": "ModDayCounter.BORDER_COLOR",
           "configKey": "border-color",
-          "type": "String",
+          "type": "Color",
           "default": "#9F000000",
           "min": null,
           "max": null,
@@ -2610,7 +2610,7 @@
         {
           "constant": "ModDayCounter.BACKGROUND_COLOR",
           "configKey": "background-color",
-          "type": "String",
+          "type": "Color",
           "default": "#6F000000",
           "min": null,
           "max": null,
@@ -2619,7 +2619,7 @@
         {
           "constant": "ModDayCounter.TEXT_COLOR",
           "configKey": "text-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -2762,7 +2762,7 @@
         {
           "constant": "ModDirectionHud.BACKGROUND_COLOR",
           "configKey": "background-color",
-          "type": "String",
+          "type": "Color",
           "default": "#6F000000",
           "min": null,
           "max": null,
@@ -2771,7 +2771,7 @@
         {
           "constant": "ModDirectionHud.BORDER_COLOR",
           "configKey": "border-color",
-          "type": "String",
+          "type": "Color",
           "default": "#9F000000",
           "min": null,
           "max": null,
@@ -2780,7 +2780,7 @@
         {
           "constant": "ModDirectionHud.MARKER_COLOR",
           "configKey": "marker-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -2789,7 +2789,7 @@
         {
           "constant": "ModDirectionHud.DIRECTION_COLOR",
           "configKey": "direction-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -2860,7 +2860,7 @@
         {
           "constant": "ModF3Display.BACKGROUND_COLOR",
           "configKey": "background-color",
-          "type": "String",
+          "type": "Color",
           "default": "#55000000",
           "min": null,
           "max": null,
@@ -2869,7 +2869,7 @@
         {
           "constant": "ModF3Display.LABEL_COLOR",
           "configKey": "label-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -2878,7 +2878,7 @@
         {
           "constant": "ModF3Display.VALUE_COLOR",
           "configKey": "value-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -2949,7 +2949,7 @@
         {
           "constant": "ModFog.RENDER_DISTANCE_FOG_COLOR",
           "configKey": "render-distance-fog-color",
-          "type": "String",
+          "type": "Color",
           "default": "#C0D8FF",
           "min": null,
           "max": null,
@@ -2967,7 +2967,7 @@
         {
           "constant": "ModFog.ATMOSPHERIC_FOG_COLOR",
           "configKey": "atmospheric-fog-color",
-          "type": "String",
+          "type": "Color",
           "default": "#C0D0FF",
           "min": null,
           "max": null,
@@ -2985,7 +2985,7 @@
         {
           "constant": "ModFog.DIMENSION_FOG_COLOR",
           "configKey": "dimension-fog-color",
-          "type": "String",
+          "type": "Color",
           "default": "#C0D0FF",
           "min": null,
           "max": null,
@@ -3280,7 +3280,7 @@
         {
           "constant": "ModFps.BRACKET_COLOR",
           "configKey": "bracket-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -3352,7 +3352,7 @@
         {
           "constant": "ModFps.BORDER_COLOR",
           "configKey": "border-color",
-          "type": "String",
+          "type": "Color",
           "default": "#9F000000",
           "min": null,
           "max": null,
@@ -3361,7 +3361,7 @@
         {
           "constant": "ModFps.BACKGROUND_COLOR",
           "configKey": "background-color",
-          "type": "String",
+          "type": "Color",
           "default": "#6F000000",
           "min": null,
           "max": null,
@@ -3370,7 +3370,7 @@
         {
           "constant": "ModFps.TEXT_COLOR",
           "configKey": "text-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -3476,7 +3476,7 @@
         {
           "constant": "ModGlintColorizer.ITEM_GLINT_LUNAR_COLOR",
           "configKey": "item-glint-lunar-color",
-          "type": "String",
+          "type": "Color",
           "default": "#CC6419FF",
           "min": null,
           "max": null,
@@ -3485,7 +3485,7 @@
         {
           "constant": "ModGlintColorizer.ITEM_GLINT_VANILLA_COLOR",
           "configKey": "item-glint-vanilla-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FF8040CC",
           "min": null,
           "max": null,
@@ -3503,7 +3503,7 @@
         {
           "constant": "ModGlintColorizer.ARMOR_GLINT_LUNAR",
           "configKey": "armor-glint-lunar",
-          "type": "String",
+          "type": "Color",
           "default": "#CC6419FF",
           "min": null,
           "max": null,
@@ -3512,7 +3512,7 @@
         {
           "constant": "ModGlintColorizer.ARMOR_GLINT_VANILLA",
           "configKey": "armor-glint-vanilla",
-          "type": "String",
+          "type": "Color",
           "default": "#FF8040CC",
           "min": null,
           "max": null,
@@ -3521,7 +3521,7 @@
         {
           "constant": "ModGlintColorizer.GLINT_COLOR",
           "configKey": "glint-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FF8040CC",
           "min": null,
           "max": null,
@@ -3663,7 +3663,7 @@
         {
           "constant": "ModHeightLimit.TITLE_COLOR",
           "configKey": "title-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFF55",
           "min": null,
           "max": null,
@@ -3672,7 +3672,7 @@
         {
           "constant": "ModHeightLimit.TEXT_COLOR",
           "configKey": "text-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -3681,7 +3681,7 @@
         {
           "constant": "ModHeightLimit.NUMBER_COLOR",
           "configKey": "number-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FF55FF55",
           "min": null,
           "max": null,
@@ -3690,7 +3690,7 @@
         {
           "constant": "ModHeightLimit.BACKGROUND_COLOR",
           "configKey": "background-color",
-          "type": "String",
+          "type": "Color",
           "default": "#6F000000",
           "min": null,
           "max": null,
@@ -3699,7 +3699,7 @@
         {
           "constant": "ModHeightLimit.BORDER_COLOR",
           "configKey": "border-color",
-          "type": "String",
+          "type": "Color",
           "default": "#9F000000",
           "min": null,
           "max": null,
@@ -3761,7 +3761,7 @@
         {
           "constant": "ModHitbox.HITBOX_PLAYER_LINE_COLOR",
           "configKey": "hitbox-player-line-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -3779,7 +3779,7 @@
         {
           "constant": "ModHitbox.HITBOX_PLAYER_HITTABLE_COLOR",
           "configKey": "hitbox-player-hittable-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FF00FF00",
           "min": null,
           "max": null,
@@ -3806,7 +3806,7 @@
         {
           "constant": "ModHitbox.HITBOX_PLAYER_DAMAGED_COLOR",
           "configKey": "hitbox-player-damaged-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFF0000",
           "min": null,
           "max": null,
@@ -3842,7 +3842,7 @@
         {
           "constant": "ModHitbox.HITBOX_ITEM_LINE_COLOR",
           "configKey": "hitbox-item-line-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -3860,7 +3860,7 @@
         {
           "constant": "ModHitbox.HITBOX_ITEM_HITTABLE_COLOR",
           "configKey": "hitbox-item-hittable-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FF00FF00",
           "min": null,
           "max": null,
@@ -3887,7 +3887,7 @@
         {
           "constant": "ModHitbox.HITBOX_ITEM_DAMAGED_COLOR",
           "configKey": "hitbox-item-damaged-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFF0000",
           "min": null,
           "max": null,
@@ -3923,7 +3923,7 @@
         {
           "constant": "ModHitbox.HITBOX_EXP_ORB_LINE_COLOR",
           "configKey": "hitbox-exp-orb-line-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -3941,7 +3941,7 @@
         {
           "constant": "ModHitbox.HITBOX_EXP_ORB_HITTABLE_COLOR",
           "configKey": "hitbox-exp-orb-hittable-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FF00FF00",
           "min": null,
           "max": null,
@@ -3968,7 +3968,7 @@
         {
           "constant": "ModHitbox.HITBOX_EXP_ORB_DAMAGED_COLOR",
           "configKey": "hitbox-exp-orb-damaged-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFF0000",
           "min": null,
           "max": null,
@@ -4004,7 +4004,7 @@
         {
           "constant": "ModHitbox.HITBOX_ITEM_FRAME_LINE_COLOR",
           "configKey": "hitbox-item-frame-line-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -4022,7 +4022,7 @@
         {
           "constant": "ModHitbox.HITBOX_ITEM_FRAME_HITTABLE_COLOR",
           "configKey": "hitbox-item-frame-hittable-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FF00FF00",
           "min": null,
           "max": null,
@@ -4049,7 +4049,7 @@
         {
           "constant": "ModHitbox.HITBOX_ITEM_FRAME_DAMAGED_COLOR",
           "configKey": "hitbox-item-frame-damaged-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFF0000",
           "min": null,
           "max": null,
@@ -4085,7 +4085,7 @@
         {
           "constant": "ModHitbox.HITBOX_FIREWORK_LINE_COLOR",
           "configKey": "hitbox-firework-line-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -4103,7 +4103,7 @@
         {
           "constant": "ModHitbox.HITBOX_FIREWORK_HITTABLE_COLOR",
           "configKey": "hitbox-firework-hittable-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FF00FF00",
           "min": null,
           "max": null,
@@ -4130,7 +4130,7 @@
         {
           "constant": "ModHitbox.HITBOX_FIREWORK_DAMAGED_COLOR",
           "configKey": "hitbox-firework-damaged-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFF0000",
           "min": null,
           "max": null,
@@ -4166,7 +4166,7 @@
         {
           "constant": "ModHitbox.HITBOX_WITHER_SKULL_LINE_COLOR",
           "configKey": "hitbox-wither-skull-line-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -4184,7 +4184,7 @@
         {
           "constant": "ModHitbox.HITBOX_WITHER_SKULL_HITTABLE_COLOR",
           "configKey": "hitbox-wither-skull-hittable-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FF00FF00",
           "min": null,
           "max": null,
@@ -4211,7 +4211,7 @@
         {
           "constant": "ModHitbox.HITBOX_WITHER_SKULL_DAMAGED_COLOR",
           "configKey": "hitbox-wither-skull-damaged-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFF0000",
           "min": null,
           "max": null,
@@ -4247,7 +4247,7 @@
         {
           "constant": "ModHitbox.HITBOX_SNOWBALL_LINE_COLOR",
           "configKey": "hitbox-snowball-line-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -4265,7 +4265,7 @@
         {
           "constant": "ModHitbox.HITBOX_SNOWBALL_HITTABLE_COLOR",
           "configKey": "hitbox-snowball-hittable-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FF00FF00",
           "min": null,
           "max": null,
@@ -4292,7 +4292,7 @@
         {
           "constant": "ModHitbox.HITBOX_SNOWBALL_DAMAGED_COLOR",
           "configKey": "hitbox-snowball-damaged-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFF0000",
           "min": null,
           "max": null,
@@ -4328,7 +4328,7 @@
         {
           "constant": "ModHitbox.HITBOX_FIREBALL_LINE_COLOR",
           "configKey": "hitbox-fireball-line-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -4346,7 +4346,7 @@
         {
           "constant": "ModHitbox.HITBOX_FIREBALL_HITTABLE_COLOR",
           "configKey": "hitbox-fireball-hittable-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FF00FF00",
           "min": null,
           "max": null,
@@ -4373,7 +4373,7 @@
         {
           "constant": "ModHitbox.HITBOX_FIREBALL_DAMAGED_COLOR",
           "configKey": "hitbox-fireball-damaged-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFF0000",
           "min": null,
           "max": null,
@@ -4409,7 +4409,7 @@
         {
           "constant": "ModHitbox.HITBOX_ARROW_LINE_COLOR",
           "configKey": "hitbox-arrow-line-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -4427,7 +4427,7 @@
         {
           "constant": "ModHitbox.HITBOX_ARROW_HITTABLE_COLOR",
           "configKey": "hitbox-arrow-hittable-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FF00FF00",
           "min": null,
           "max": null,
@@ -4454,7 +4454,7 @@
         {
           "constant": "ModHitbox.HITBOX_ARROW_DAMAGED_COLOR",
           "configKey": "hitbox-arrow-damaged-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFF0000",
           "min": null,
           "max": null,
@@ -4490,7 +4490,7 @@
         {
           "constant": "ModHitbox.HITBOX_PROJECTILE_LINE_COLOR",
           "configKey": "hitbox-projectile-line-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -4508,7 +4508,7 @@
         {
           "constant": "ModHitbox.HITBOX_PROJECTILE_HITTABLE_COLOR",
           "configKey": "hitbox-projectile-hittable-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FF00FF00",
           "min": null,
           "max": null,
@@ -4535,7 +4535,7 @@
         {
           "constant": "ModHitbox.HITBOX_PROJECTILE_DAMAGED_COLOR",
           "configKey": "hitbox-projectile-damaged-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFF0000",
           "min": null,
           "max": null,
@@ -4571,7 +4571,7 @@
         {
           "constant": "ModHitbox.HITBOX_MONSTER_LINE_COLOR",
           "configKey": "hitbox-monster-line-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -4589,7 +4589,7 @@
         {
           "constant": "ModHitbox.HITBOX_MONSTER_HITTABLE_COLOR",
           "configKey": "hitbox-monster-hittable-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FF00FF00",
           "min": null,
           "max": null,
@@ -4616,7 +4616,7 @@
         {
           "constant": "ModHitbox.HITBOX_MONSTER_DAMAGED_COLOR",
           "configKey": "hitbox-monster-damaged-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFF0000",
           "min": null,
           "max": null,
@@ -4652,7 +4652,7 @@
         {
           "constant": "ModHitbox.HITBOX_PASSIVE_LINE_COLOR",
           "configKey": "hitbox-passive-line-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -4670,7 +4670,7 @@
         {
           "constant": "ModHitbox.HITBOX_PASSIVE_HITTABLE_COLOR",
           "configKey": "hitbox-passive-hittable-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FF00FF00",
           "min": null,
           "max": null,
@@ -4697,7 +4697,7 @@
         {
           "constant": "ModHitbox.HITBOX_PASSIVE_DAMAGED_COLOR",
           "configKey": "hitbox-passive-damaged-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFF0000",
           "min": null,
           "max": null,
@@ -4733,7 +4733,7 @@
         {
           "constant": "ModHitbox.HITBOX_OTHER_LINE_COLOR",
           "configKey": "hitbox-other-line-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -4751,7 +4751,7 @@
         {
           "constant": "ModHitbox.HITBOX_OTHER_HITTABLE_COLOR",
           "configKey": "hitbox-other-hittable-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FF00FF00",
           "min": null,
           "max": null,
@@ -4778,7 +4778,7 @@
         {
           "constant": "ModHitbox.HITBOX_OTHER_DAMAGED_COLOR",
           "configKey": "hitbox-other-damaged-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFF0000",
           "min": null,
           "max": null,
@@ -4813,7 +4813,7 @@
         {
           "constant": "ModHitColor.HIT_ARMOR_COLOR",
           "configKey": "hit-armor-color",
-          "type": "String",
+          "type": "Color",
           "default": "#66990000",
           "min": null,
           "max": null,
@@ -4848,7 +4848,7 @@
         {
           "constant": "ModHorseStats.TEXT_COLOR",
           "configKey": "text-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FF404040",
           "min": null,
           "max": null,
@@ -4857,7 +4857,7 @@
         {
           "constant": "ModHorseStats.SPEED_COLOR",
           "configKey": "speed-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FF2D68CF",
           "min": null,
           "max": null,
@@ -4866,7 +4866,7 @@
         {
           "constant": "ModHorseStats.JUMP_COLOR",
           "configKey": "jump-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FF12AF0D",
           "min": null,
           "max": null,
@@ -4875,7 +4875,7 @@
         {
           "constant": "ModHorseStats.HEALTH_COLOR",
           "configKey": "health-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFCF2D2D",
           "min": null,
           "max": null,
@@ -5008,7 +5008,7 @@
         {
           "constant": "ModHypixelBedwars.ALERT_PRIMARY_COLOR",
           "configKey": "alert-primary-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -5017,7 +5017,7 @@
         {
           "constant": "ModHypixelBedwars.ALERT_SUB_COLOR",
           "configKey": "alert-sub-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -5133,7 +5133,7 @@
         {
           "constant": "ModHypixelMod.LEVEL_COLOR",
           "configKey": "level-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFF55",
           "min": null,
           "max": null,
@@ -5142,7 +5142,7 @@
         {
           "constant": "ModHypixelMod.LEVEL_HEAD_NUMBER_COLOR",
           "configKey": "level-head-number-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FF55FFFF",
           "min": null,
           "max": null,
@@ -5391,7 +5391,7 @@
         {
           "constant": "ModItemCounter.BACKGROUND_COLOR",
           "configKey": "background-color",
-          "type": "String",
+          "type": "Color",
           "default": "#6F000000",
           "min": null,
           "max": null,
@@ -5400,7 +5400,7 @@
         {
           "constant": "ModItemCounter.BORDER_COLOR",
           "configKey": "border-color",
-          "type": "String",
+          "type": "Color",
           "default": "#6F000000",
           "min": null,
           "max": null,
@@ -5648,7 +5648,7 @@
         {
           "constant": "ModKeystrokes.ANIMATION_START_COLOR",
           "configKey": "animation-start-color",
-          "type": "String",
+          "type": "Color",
           "default": "#C0FFFFFF",
           "min": null,
           "max": null,
@@ -5657,7 +5657,7 @@
         {
           "constant": "ModKeystrokes.ANIMATION_CENTER_COLOR",
           "configKey": "animation-center-color",
-          "type": "String",
+          "type": "Color",
           "default": "#6FFFFFFF",
           "min": null,
           "max": null,
@@ -5666,7 +5666,7 @@
         {
           "constant": "ModKeystrokes.ANIMATION_END_COLOR",
           "configKey": "animation-end-color",
-          "type": "String",
+          "type": "Color",
           "default": "#6FFFFFFF",
           "min": null,
           "max": null,
@@ -5693,7 +5693,7 @@
         {
           "constant": "ModKeystrokes.BORDER_COLOR",
           "configKey": "border-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -5702,7 +5702,7 @@
         {
           "constant": "ModKeystrokes.TEXT_COLOR",
           "configKey": "text-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -5711,7 +5711,7 @@
         {
           "constant": "ModKeystrokes.TEXT_PRESSED_COLOR",
           "configKey": "text-pressed-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FF000000",
           "min": null,
           "max": null,
@@ -5720,7 +5720,7 @@
         {
           "constant": "ModKeystrokes.BACKGROUND_COLOR",
           "configKey": "background-color",
-          "type": "String",
+          "type": "Color",
           "default": "#6F000000",
           "min": null,
           "max": null,
@@ -5729,7 +5729,7 @@
         {
           "constant": "ModKeystrokes.BACKGROUND_PRESSED_COLOR",
           "configKey": "background-pressed-color",
-          "type": "String",
+          "type": "Color",
           "default": "#6FFFFFFF",
           "min": null,
           "max": null,
@@ -5864,7 +5864,7 @@
           "default": "2",
           "min": "1",
           "max": "12",
-          "description": "The rendering limit (in chunks) for light overlay values. §eHigher values might lower your FPS."
+          "description": "The rendering limit (in chunks) for light overlay values. \u00a7eHigher values might lower your FPS."
         },
         {
           "constant": "ModLightOverlay.FAST_UPDATES",
@@ -5873,7 +5873,7 @@
           "default": "false",
           "min": null,
           "max": null,
-          "description": "With this option on, the overlay updates aren't deferred, and happen as fast as possible.\nThis looks nicer (less \"pop in\"), but §eturning this option on comes at a potential performance cost."
+          "description": "With this option on, the overlay updates aren't deferred, and happen as fast as possible.\nThis looks nicer (less \"pop in\"), but \u00a7eturning this option on comes at a potential performance cost."
         },
         {
           "constant": "ModLightOverlay.CULLING",
@@ -5941,7 +5941,7 @@
         {
           "constant": "ModLightOverlay.TEXT_COLOR",
           "configKey": "text-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -5950,7 +5950,7 @@
         {
           "constant": "ModLightOverlay.BRIGHT_COLOR",
           "configKey": "bright-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FF00FF00",
           "min": null,
           "max": null,
@@ -5959,7 +5959,7 @@
         {
           "constant": "ModLightOverlay.DARK_COLOR",
           "configKey": "dark-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFF0000",
           "min": null,
           "max": null,
@@ -6371,7 +6371,7 @@
         {
           "constant": "ModMarkers.BACKGROUND_COLOR",
           "configKey": "background-color",
-          "type": "String",
+          "type": "Color",
           "default": "#40000000",
           "min": null,
           "max": null,
@@ -6380,7 +6380,7 @@
         {
           "constant": "ModMarkers.MARKER_COLOR",
           "configKey": "marker-color",
-          "type": "String",
+          "type": "Color",
           "default": "#BEAEE1FC",
           "min": null,
           "max": null,
@@ -6389,7 +6389,7 @@
         {
           "constant": "ModMarkers.DANGER_MARKER_COLOR",
           "configKey": "danger-marker-color",
-          "type": "String",
+          "type": "Color",
           "default": "#BEFF4200",
           "min": null,
           "max": null,
@@ -6398,7 +6398,7 @@
         {
           "constant": "ModMarkers.INFO_MARKER_COLOR",
           "configKey": "info-marker-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FF349EEB",
           "min": null,
           "max": null,
@@ -6407,7 +6407,7 @@
         {
           "constant": "ModMarkers.INTEREST_MARKER_COLOR",
           "configKey": "interest-marker-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFAA00",
           "min": null,
           "max": null,
@@ -6451,7 +6451,7 @@
         {
           "constant": "ModMemory.LOW_MEM_COLOR",
           "configKey": "low-mem-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFF0000",
           "min": null,
           "max": null,
@@ -6460,7 +6460,7 @@
         {
           "constant": "ModMemory.MED_MEM_COLOR",
           "configKey": "med-mem-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFF00",
           "min": null,
           "max": null,
@@ -6469,7 +6469,7 @@
         {
           "constant": "ModMemory.HIGH_MEM_COLOR",
           "configKey": "high-mem-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FF00FF00",
           "min": null,
           "max": null,
@@ -6478,7 +6478,7 @@
         {
           "constant": "ModMemory.TEXT_COLOR",
           "configKey": "text-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -6505,7 +6505,7 @@
         {
           "constant": "ModMemory.BRACKET_COLOR",
           "configKey": "bracket-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -6577,7 +6577,7 @@
         {
           "constant": "ModMemory.BORDER_COLOR",
           "configKey": "border-color",
-          "type": "String",
+          "type": "Color",
           "default": "#9F000000",
           "min": null,
           "max": null,
@@ -6586,7 +6586,7 @@
         {
           "constant": "ModMemory.BACKGROUND_COLOR",
           "configKey": "background-color",
-          "type": "String",
+          "type": "Color",
           "default": "#6F000000",
           "min": null,
           "max": null,
@@ -6630,7 +6630,7 @@
         {
           "constant": "ModMenuBlur.BLUR_LUNAR_BACKGROUND",
           "configKey": "blur-lunar-background",
-          "type": "String",
+          "type": "Color",
           "default": "#0",
           "min": null,
           "max": null,
@@ -6648,7 +6648,7 @@
         {
           "constant": "ModMenuBlur.BLUR_INVENTORY_BACKGROUND",
           "configKey": "blur-inventory-background",
-          "type": "String",
+          "type": "Color",
           "default": "#6F000000",
           "min": null,
           "max": null,
@@ -6666,7 +6666,7 @@
         {
           "constant": "ModMenuBlur.BLUR_PAUSE_BACKGROUND",
           "configKey": "blur-pause-background",
-          "type": "String",
+          "type": "Color",
           "default": "#6F000000",
           "min": null,
           "max": null,
@@ -6764,7 +6764,7 @@
         {
           "constant": "ModMinimap.BORDER_COLOR",
           "configKey": "border-color",
-          "type": "String",
+          "type": "Color",
           "default": "#9F000000",
           "min": null,
           "max": null,
@@ -6791,7 +6791,7 @@
         {
           "constant": "ModMinimap.COMPASS_COLOR",
           "configKey": "compass-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -6809,7 +6809,7 @@
         {
           "constant": "ModMinimap.PLAYER_MARKER_COLOR",
           "configKey": "player-marker-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FF0000FF",
           "min": null,
           "max": null,
@@ -7041,7 +7041,7 @@
         {
           "constant": "ModMomentum.BRACKET_COLOR",
           "configKey": "bracket-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -7113,7 +7113,7 @@
         {
           "constant": "ModMomentum.BORDER_COLOR",
           "configKey": "border-color",
-          "type": "String",
+          "type": "Color",
           "default": "#9F000000",
           "min": null,
           "max": null,
@@ -7122,7 +7122,7 @@
         {
           "constant": "ModMomentum.BACKGROUND_COLOR",
           "configKey": "background-color",
-          "type": "String",
+          "type": "Color",
           "default": "#6F000000",
           "min": null,
           "max": null,
@@ -7131,7 +7131,7 @@
         {
           "constant": "ModMomentum.TEXT_COLOR",
           "configKey": "text-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -7263,7 +7263,7 @@
         {
           "constant": "ModNametag.OWN_NAMETAG_COLOR",
           "configKey": "own-nametag-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -7719,7 +7719,7 @@
         {
           "constant": "ModOverlayMod.BARRIER_OUTLINE_COLOR",
           "configKey": "barrier-outline-color",
-          "type": "String",
+          "type": "Color",
           "default": "#BFFF0000",
           "min": null,
           "max": null,
@@ -7746,7 +7746,7 @@
         {
           "constant": "ModOverlayMod.STRING_COLOR",
           "configKey": "string-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFF0000",
           "min": null,
           "max": null,
@@ -7764,7 +7764,7 @@
         {
           "constant": "ModOverlayMod.XP_ORB_COLOR",
           "configKey": "xp-orb-color",
-          "type": "String",
+          "type": "Color",
           "default": "#8080FF20",
           "min": null,
           "max": null,
@@ -7773,7 +7773,7 @@
         {
           "constant": "ModOverlayMod.XP_HOTBAR_TEXT_COLOR",
           "configKey": "xp-hotbar-text-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FF80FF20",
           "min": null,
           "max": null,
@@ -7800,7 +7800,7 @@
         {
           "constant": "ModOverlayMod.FISHING_LINE_COLOR",
           "configKey": "fishing-line-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FF000000",
           "min": null,
           "max": null,
@@ -7818,7 +7818,7 @@
         {
           "constant": "ModOverlayMod.CONTAINER_TINT",
           "configKey": "container-tint",
-          "type": "String",
+          "type": "Color",
           "default": "#FF4B4B4B",
           "min": null,
           "max": null,
@@ -7827,7 +7827,7 @@
         {
           "constant": "ModOverlayMod.HOTBAR_TINT",
           "configKey": "hotbar-tint",
-          "type": "String",
+          "type": "Color",
           "default": "#FF4B4B4B",
           "min": null,
           "max": null,
@@ -7836,7 +7836,7 @@
         {
           "constant": "ModOverlayMod.MENU_TINT",
           "configKey": "menu-tint",
-          "type": "String",
+          "type": "Color",
           "default": "#FF4B4B4B",
           "min": null,
           "max": null,
@@ -7845,7 +7845,7 @@
         {
           "constant": "ModOverlayMod.GUI_TEXT_COLOR",
           "configKey": "gui-text-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFD7D7D7",
           "min": null,
           "max": null,
@@ -7854,7 +7854,7 @@
         {
           "constant": "ModOverlayMod.MENU_TEXT_COLOR",
           "configKey": "menu-text-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFD7D7D7",
           "min": null,
           "max": null,
@@ -8051,7 +8051,7 @@
         {
           "constant": "ModPackDisplay.BRACKET_COLOR",
           "configKey": "bracket-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -8096,7 +8096,7 @@
         {
           "constant": "ModPackDisplay.BORDER_COLOR",
           "configKey": "border-color",
-          "type": "String",
+          "type": "Color",
           "default": "#9F000000",
           "min": null,
           "max": null,
@@ -8105,7 +8105,7 @@
         {
           "constant": "ModPackDisplay.BACKGROUND_COLOR",
           "configKey": "background-color",
-          "type": "String",
+          "type": "Color",
           "default": "#6F000000",
           "min": null,
           "max": null,
@@ -8114,7 +8114,7 @@
         {
           "constant": "ModPackDisplay.TEXT_COLOR",
           "configKey": "text-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -8123,7 +8123,7 @@
         {
           "constant": "ModPackDisplay.DESCRIPTION_REPLACEMENT_COLOR",
           "configKey": "description-replacement-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -8292,7 +8292,7 @@
         {
           "constant": "ModParticleChanger.COLOR",
           "configKey": "color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -8354,7 +8354,7 @@
         {
           "constant": "ModPing.MEDIUM_SPIKE_COLOR",
           "configKey": "medium-spike-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFF9100",
           "min": null,
           "max": null,
@@ -8372,7 +8372,7 @@
         {
           "constant": "ModPing.LARGE_SPIKE_COLOR",
           "configKey": "large-spike-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFF0000",
           "min": null,
           "max": null,
@@ -8399,7 +8399,7 @@
         {
           "constant": "ModPing.PING_PREFIX_COLOR",
           "configKey": "ping-prefix-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -8417,7 +8417,7 @@
         {
           "constant": "ModPing.PING_NUMBER_COLOR",
           "configKey": "ping-number-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFF55",
           "min": null,
           "max": null,
@@ -8426,7 +8426,7 @@
         {
           "constant": "ModPing.LOW_PING_NUMBER_COLOR",
           "configKey": "low-ping-number-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FF55FF55",
           "min": null,
           "max": null,
@@ -8435,7 +8435,7 @@
         {
           "constant": "ModPing.MEDIUM_PING_NUMBER_COLOR",
           "configKey": "medium-ping-number-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFF55",
           "min": null,
           "max": null,
@@ -8444,7 +8444,7 @@
         {
           "constant": "ModPing.HIGH_PING_NUMBER_COLOR",
           "configKey": "high-ping-number-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFF5555",
           "min": null,
           "max": null,
@@ -8453,7 +8453,7 @@
         {
           "constant": "ModPing.EXTREME_PING_NUMBER_COLOR",
           "configKey": "extreme-ping-number-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFAA0000",
           "min": null,
           "max": null,
@@ -8506,7 +8506,7 @@
         {
           "constant": "ModPlaytime.BRACKET_COLOR",
           "configKey": "bracket-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -8578,7 +8578,7 @@
         {
           "constant": "ModPlaytime.BORDER_COLOR",
           "configKey": "border-color",
-          "type": "String",
+          "type": "Color",
           "default": "#9F000000",
           "min": null,
           "max": null,
@@ -8587,7 +8587,7 @@
         {
           "constant": "ModPlaytime.BACKGROUND_COLOR",
           "configKey": "background-color",
-          "type": "String",
+          "type": "Color",
           "default": "#6F000000",
           "min": null,
           "max": null,
@@ -8596,7 +8596,7 @@
         {
           "constant": "ModPlaytime.TEXT_COLOR",
           "configKey": "text-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -8649,7 +8649,7 @@
         {
           "constant": "ModPotionCounter.BRACKET_COLOR",
           "configKey": "bracket-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -8721,7 +8721,7 @@
         {
           "constant": "ModPotionCounter.BORDER_COLOR",
           "configKey": "border-color",
-          "type": "String",
+          "type": "Color",
           "default": "#9F000000",
           "min": null,
           "max": null,
@@ -8730,7 +8730,7 @@
         {
           "constant": "ModPotionCounter.BACKGROUND_COLOR",
           "configKey": "background-color",
-          "type": "String",
+          "type": "Color",
           "default": "#6F000000",
           "min": null,
           "max": null,
@@ -8739,7 +8739,7 @@
         {
           "constant": "ModPotionCounter.TEXT_COLOR",
           "configKey": "text-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -8918,7 +8918,7 @@
         {
           "constant": "ModPotionEffects.VANILLA_BLINK_COLOR",
           "configKey": "vanilla-blink-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -9017,7 +9017,7 @@
         {
           "constant": "ModPotionEffects.EFFECT_BAR_COLOR",
           "configKey": "effect-bar-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -9035,7 +9035,7 @@
         {
           "constant": "ModPotionEffects.BACKGROUND_COLOR",
           "configKey": "background-color",
-          "type": "String",
+          "type": "Color",
           "default": "#6F000000",
           "min": null,
           "max": null,
@@ -9062,7 +9062,7 @@
         {
           "constant": "ModPotionEffects.BORDER_COLOR",
           "configKey": "border-color",
-          "type": "String",
+          "type": "Color",
           "default": "#9F000000",
           "min": null,
           "max": null,
@@ -9107,7 +9107,7 @@
         {
           "constant": "ModPotionEffects.TEXT_COLOR",
           "configKey": "text-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -9116,7 +9116,7 @@
         {
           "constant": "ModPotionEffects.INFO_COLOR",
           "configKey": "info-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -9608,7 +9608,7 @@
         {
           "constant": "ModRadio.BORDER_COLOR",
           "configKey": "border-color",
-          "type": "String",
+          "type": "Color",
           "default": "#9F000000",
           "min": null,
           "max": null,
@@ -9617,7 +9617,7 @@
         {
           "constant": "ModRadio.BACKGROUND_COLOR",
           "configKey": "background-color",
-          "type": "String",
+          "type": "Color",
           "default": "#6F000000",
           "min": null,
           "max": null,
@@ -9626,7 +9626,7 @@
         {
           "constant": "ModRadio.SONG_NAME_TEXT_COLOR",
           "configKey": "song-name-text-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -9635,7 +9635,7 @@
         {
           "constant": "ModRadio.ARTIST_NAME_TEXT_COLOR",
           "configKey": "artist-name-text-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -9644,7 +9644,7 @@
         {
           "constant": "ModRadio.RADIO_PROGRESS_BAR_COLOR",
           "configKey": "radio-progress-bar-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FF4F94FC",
           "min": null,
           "max": null,
@@ -9706,7 +9706,7 @@
         {
           "constant": "ModReachDisplay.HIGHLIGHT_COLOR",
           "configKey": "highlight-color",
-          "type": "String",
+          "type": "Color",
           "default": "#4D00FF00",
           "min": null,
           "max": null,
@@ -9733,7 +9733,7 @@
         {
           "constant": "ModReachDisplay.BRACKET_COLOR",
           "configKey": "bracket-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -9805,7 +9805,7 @@
         {
           "constant": "ModReachDisplay.BORDER_COLOR",
           "configKey": "border-color",
-          "type": "String",
+          "type": "Color",
           "default": "#9F000000",
           "min": null,
           "max": null,
@@ -9814,7 +9814,7 @@
         {
           "constant": "ModReachDisplay.BACKGROUND_COLOR",
           "configKey": "background-color",
-          "type": "String",
+          "type": "Color",
           "default": "#6F000000",
           "min": null,
           "max": null,
@@ -9823,7 +9823,7 @@
         {
           "constant": "ModReachDisplay.TEXT_COLOR",
           "configKey": "text-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -10072,7 +10072,7 @@
         {
           "constant": "ModSaturation.SATURATION_COLOR",
           "configKey": "saturation-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFC600",
           "min": null,
           "max": null,
@@ -10170,7 +10170,7 @@
         {
           "constant": "ModScoreboard.BACKGROUND_COLOR",
           "configKey": "background-color",
-          "type": "String",
+          "type": "Color",
           "default": "#50000000",
           "min": null,
           "max": null,
@@ -10179,7 +10179,7 @@
         {
           "constant": "ModScoreboard.HEADER_COLOR",
           "configKey": "header-color",
-          "type": "String",
+          "type": "Color",
           "default": "#50000000",
           "min": null,
           "max": null,
@@ -10188,7 +10188,7 @@
         {
           "constant": "ModScoreboard.BORDER_COLOR",
           "configKey": "border-color",
-          "type": "String",
+          "type": "Color",
           "default": "#9F000000",
           "min": null,
           "max": null,
@@ -10383,7 +10383,7 @@
         {
           "constant": "ModServerAddress.BRACKET_COLOR",
           "configKey": "bracket-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -10455,7 +10455,7 @@
         {
           "constant": "ModServerAddress.BORDER_COLOR",
           "configKey": "border-color",
-          "type": "String",
+          "type": "Color",
           "default": "#9F000000",
           "min": null,
           "max": null,
@@ -10464,7 +10464,7 @@
         {
           "constant": "ModServerAddress.BACKGROUND_COLOR",
           "configKey": "background-color",
-          "type": "String",
+          "type": "Color",
           "default": "#6F000000",
           "min": null,
           "max": null,
@@ -10473,7 +10473,7 @@
         {
           "constant": "ModServerAddress.TEXT_COLOR",
           "configKey": "text-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -10508,7 +10508,7 @@
         {
           "constant": "ModShields.SHIELD_ACTIVE_COLOR",
           "configKey": "shield-active-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FF00FF00",
           "min": null,
           "max": null,
@@ -10517,7 +10517,7 @@
         {
           "constant": "ModShields.SHIELD_INACTIVE_COLOR",
           "configKey": "shield-inactive-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFF0000",
           "min": null,
           "max": null,
@@ -10721,7 +10721,7 @@
         {
           "constant": "ModSkyblock.SKYBLOCK_SUBJECT_COLOR",
           "configKey": "skyblock-subject-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFAA00",
           "min": null,
           "max": null,
@@ -10730,7 +10730,7 @@
         {
           "constant": "ModSkyblock.SKYBLOCK_SEPARATOR_COLOR",
           "configKey": "skyblock-separator-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -10739,7 +10739,7 @@
         {
           "constant": "ModSkyblock.SKYBLOCK_VALUE_COLOR",
           "configKey": "skyblock-value-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFAAAAAA",
           "min": null,
           "max": null,
@@ -10915,7 +10915,7 @@
         {
           "constant": "ModTab.HEADER_COLOR",
           "configKey": "header-color",
-          "type": "String",
+          "type": "Color",
           "default": "#80000000",
           "min": null,
           "max": null,
@@ -10924,7 +10924,7 @@
         {
           "constant": "ModTab.FOOTER_COLOR",
           "configKey": "footer-color",
-          "type": "String",
+          "type": "Color",
           "default": "#80000000",
           "min": null,
           "max": null,
@@ -10933,7 +10933,7 @@
         {
           "constant": "ModTab.BACKGROUND_COLOR",
           "configKey": "background-color",
-          "type": "String",
+          "type": "Color",
           "default": "#80000000",
           "min": null,
           "max": null,
@@ -10951,7 +10951,7 @@
         {
           "constant": "ModTab.ROWS_COLOR",
           "configKey": "rows-color",
-          "type": "String",
+          "type": "Color",
           "default": "#20000000",
           "min": null,
           "max": null,
@@ -10969,7 +10969,7 @@
         {
           "constant": "ModTab.NAME_COLOR",
           "configKey": "name-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFF0000",
           "min": null,
           "max": null,
@@ -11041,7 +11041,7 @@
         {
           "constant": "ModTab.LOW_PING_NUMBER_COLOR",
           "configKey": "low-ping-number-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FF55FF55",
           "min": null,
           "max": null,
@@ -11050,7 +11050,7 @@
         {
           "constant": "ModTab.MEDIUM_PING_NUMBER_COLOR",
           "configKey": "medium-ping-number-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFF55",
           "min": null,
           "max": null,
@@ -11059,7 +11059,7 @@
         {
           "constant": "ModTab.HIGH_PING_NUMBER_COLOR",
           "configKey": "high-ping-number-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFF5555",
           "min": null,
           "max": null,
@@ -11068,7 +11068,7 @@
         {
           "constant": "ModTab.EXTREME_PING_NUMBER_COLOR",
           "configKey": "extreme-ping-number-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFAA0000",
           "min": null,
           "max": null,
@@ -11077,7 +11077,7 @@
         {
           "constant": "ModTab.PING_NUMBER_COLOR",
           "configKey": "ping-number-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFF55",
           "min": null,
           "max": null,
@@ -11121,7 +11121,7 @@
         {
           "constant": "ModTeamView.HYPIXEL_TEAM_COLOR",
           "configKey": "hypixel-team-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FF2BFF41",
           "min": null,
           "max": null,
@@ -11130,7 +11130,7 @@
         {
           "constant": "ModTeamView.HYPIXEL_PARTY_COLOR",
           "configKey": "hypixel-party-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFF6C634",
           "min": null,
           "max": null,
@@ -11174,7 +11174,7 @@
         {
           "constant": "ModTierTagger.COLOR_HT1",
           "configKey": "color-h-t1",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFCF4A",
           "min": null,
           "max": null,
@@ -11183,7 +11183,7 @@
         {
           "constant": "ModTierTagger.COLOR_MT1",
           "configKey": "color-m-t1",
-          "type": "String",
+          "type": "Color",
           "default": "#FFEAC14F",
           "min": null,
           "max": null,
@@ -11192,7 +11192,7 @@
         {
           "constant": "ModTierTagger.COLOR_LT1",
           "configKey": "color-l-t1",
-          "type": "String",
+          "type": "Color",
           "default": "#FFD5B355",
           "min": null,
           "max": null,
@@ -11201,7 +11201,7 @@
         {
           "constant": "ModTierTagger.COLOR_HT2",
           "configKey": "color-h-t2",
-          "type": "String",
+          "type": "Color",
           "default": "#FFA4B3C7",
           "min": null,
           "max": null,
@@ -11210,7 +11210,7 @@
         {
           "constant": "ModTierTagger.COLOR_MT2",
           "configKey": "color-m-t2",
-          "type": "String",
+          "type": "Color",
           "default": "#FF96A0AE",
           "min": null,
           "max": null,
@@ -11219,7 +11219,7 @@
         {
           "constant": "ModTierTagger.COLOR_LT2",
           "configKey": "color-l-t2",
-          "type": "String",
+          "type": "Color",
           "default": "#FF888D95",
           "min": null,
           "max": null,
@@ -11228,7 +11228,7 @@
         {
           "constant": "ModTierTagger.COLOR_HT3",
           "configKey": "color-h-t3",
-          "type": "String",
+          "type": "Color",
           "default": "#FFDD8849",
           "min": null,
           "max": null,
@@ -11237,7 +11237,7 @@
         {
           "constant": "ModTierTagger.COLOR_MT3",
           "configKey": "color-m-t3",
-          "type": "String",
+          "type": "Color",
           "default": "#FFC8783C",
           "min": null,
           "max": null,
@@ -11246,7 +11246,7 @@
         {
           "constant": "ModTierTagger.COLOR_LT3",
           "configKey": "color-l-t3",
-          "type": "String",
+          "type": "Color",
           "default": "#FFB36830",
           "min": null,
           "max": null,
@@ -11255,7 +11255,7 @@
         {
           "constant": "ModTierTagger.COLOR_HT4",
           "configKey": "color-h-t4",
-          "type": "String",
+          "type": "Color",
           "default": "#FF655B79",
           "min": null,
           "max": null,
@@ -11264,7 +11264,7 @@
         {
           "constant": "ModTierTagger.COLOR_MT4",
           "configKey": "color-m-t4",
-          "type": "String",
+          "type": "Color",
           "default": "#FF655B79",
           "min": null,
           "max": null,
@@ -11273,7 +11273,7 @@
         {
           "constant": "ModTierTagger.COLOR_LT4",
           "configKey": "color-l-t4",
-          "type": "String",
+          "type": "Color",
           "default": "#FF655B79",
           "min": null,
           "max": null,
@@ -11282,7 +11282,7 @@
         {
           "constant": "ModTierTagger.COLOR_HT5",
           "configKey": "color-h-t5",
-          "type": "String",
+          "type": "Color",
           "default": "#FF655B79",
           "min": null,
           "max": null,
@@ -11291,7 +11291,7 @@
         {
           "constant": "ModTierTagger.COLOR_MT5",
           "configKey": "color-m-t5",
-          "type": "String",
+          "type": "Color",
           "default": "#FF655B79",
           "min": null,
           "max": null,
@@ -11300,7 +11300,7 @@
         {
           "constant": "ModTierTagger.COLOR_LT5",
           "configKey": "color-l-t5",
-          "type": "String",
+          "type": "Color",
           "default": "#FF655B79",
           "min": null,
           "max": null,
@@ -11406,7 +11406,7 @@
         {
           "constant": "ModTitles.TITLE_COLOR",
           "configKey": "title-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFF5555",
           "min": null,
           "max": null,
@@ -11415,7 +11415,7 @@
         {
           "constant": "ModTitles.SUBTITLE_COLOR",
           "configKey": "subtitle-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -11522,7 +11522,7 @@
         {
           "constant": "ModTntCountdown.COLOR",
           "configKey": "color",
-          "type": "String",
+          "type": "Color",
           "default": "#FF00FF00",
           "min": null,
           "max": null,
@@ -11531,7 +11531,7 @@
         {
           "constant": "ModTntCountdown.PREFIX_COLOR",
           "configKey": "prefix-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -11736,7 +11736,7 @@
         {
           "constant": "ModTotemCounter.PREFIX_COLOR",
           "configKey": "prefix-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFF55",
           "min": null,
           "max": null,
@@ -11897,7 +11897,7 @@
         {
           "constant": "ModViewAngles.BRACKET_COLOR",
           "configKey": "bracket-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -11969,7 +11969,7 @@
         {
           "constant": "ModViewAngles.BORDER_COLOR",
           "configKey": "border-color",
-          "type": "String",
+          "type": "Color",
           "default": "#9F000000",
           "min": null,
           "max": null,
@@ -11978,7 +11978,7 @@
         {
           "constant": "ModViewAngles.BACKGROUND_COLOR",
           "configKey": "background-color",
-          "type": "String",
+          "type": "Color",
           "default": "#6F000000",
           "min": null,
           "max": null,
@@ -11987,7 +11987,7 @@
         {
           "constant": "ModViewAngles.LABEL_COLOR",
           "configKey": "label-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFAA00",
           "min": null,
           "max": null,
@@ -11996,7 +11996,7 @@
         {
           "constant": "ModViewAngles.VALUE_COLOR",
           "configKey": "value-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFAAAAAA",
           "min": null,
           "max": null,
@@ -12005,7 +12005,7 @@
         {
           "constant": "ModViewAngles.TEXT_COLOR",
           "configKey": "text-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -12130,7 +12130,7 @@
         {
           "constant": "ModWaila.BLOCK_COORDS_COLOR",
           "configKey": "block-coords-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -12148,7 +12148,7 @@
         {
           "constant": "ModWaila.CORRECT_TOOL_COLOR",
           "configKey": "correct-tool-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -12166,7 +12166,7 @@
         {
           "constant": "ModWaila.BREAK_TIME_COLOR",
           "configKey": "break-time-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -12184,7 +12184,7 @@
         {
           "constant": "ModWaila.LIGHT_LEVEL_COLOR",
           "configKey": "light-level-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -12193,7 +12193,7 @@
         {
           "constant": "ModWaila.TEXT_COLOR",
           "configKey": "text-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -12202,7 +12202,7 @@
         {
           "constant": "ModWaila.BACKGROUND_COLOR",
           "configKey": "background-color",
-          "type": "String",
+          "type": "Color",
           "default": "#80000000",
           "min": null,
           "max": null,
@@ -12211,7 +12211,7 @@
         {
           "constant": "ModWaila.BORDER_COLOR",
           "configKey": "border-color",
-          "type": "String",
+          "type": "Color",
           "default": "#9F000000",
           "min": null,
           "max": null,
@@ -12425,7 +12425,7 @@
         {
           "constant": "ModWeatherChanger.RAIN_COLOR",
           "configKey": "rain-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFFFFFF",
           "min": null,
           "max": null,
@@ -12496,7 +12496,7 @@
         {
           "constant": "ModWorldeditCui.POSITION_ONE_COLOR",
           "configKey": "position-one-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FF0000FF",
           "min": null,
           "max": null,
@@ -12505,7 +12505,7 @@
         {
           "constant": "ModWorldeditCui.POSITION_TWO_COLOR",
           "configKey": "position-two-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FFFF0000",
           "min": null,
           "max": null,
@@ -12514,7 +12514,7 @@
         {
           "constant": "ModWorldeditCui.OUTLINE_COLOR",
           "configKey": "outline-color",
-          "type": "String",
+          "type": "Color",
           "default": "#FF00FF00",
           "min": null,
           "max": null,
@@ -12602,5 +12602,6 @@
         }
       ]
     }
-  }
+  },
+  "reconciled": "2026-12-19 against lunar.jar 2.23.41: colour options retyped String -> Color (267 options); mod and option sets unchanged (99 mods / 1312 options)."
 }
