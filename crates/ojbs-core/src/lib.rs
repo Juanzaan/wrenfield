@@ -12,6 +12,7 @@ pub mod config;
 pub mod cosmetics;
 pub mod game_state;
 pub mod hcf;
+pub mod hud_layout;
 pub mod hud_model;
 pub mod hypixel;
 pub mod input;
@@ -39,6 +40,11 @@ pub use hcf::{
     parse_dtr_token, parse_money, parse_sidebar_lines, parse_tab_entry, raidable_state,
     strip_colour_codes, DtrToken, HcfConfig, HcfRoster, HcfRosterEntry, HcfSidebar,
     RaidableState,
+};
+pub use hud_layout::{
+    clamp_to_screen, hit_test, merge_hud, resolve_and_merge, resolve_element, snap_axis, snap_rect,
+    ElementLayout, HudAnchor, HudElementSpec, HudLayoutConfig, MergeMode, MergeSnapshot, Rect,
+    TextAlign, VanillaFootprint, VanillaHudId,
 };
 pub use input::{CpsTracker, InputState, MouseButton};
 pub use keybinds::{
