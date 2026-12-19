@@ -2281,9 +2281,11 @@ public final class OjbsWorld {
     //
     // Pass notes:
     //   - glow: a stencil silhouette (model written to stencil, scaled model drawn with
-    //     GL_NOTEQUAL) when the model hook is armed and the framebuffer has stencil bits;
-    //     a stencil-less scaled prepass silhouette when it has none; the expanded box only
-    //     when the model hook is not armed at all
+    //     GL_NOTEQUAL) when the full model-render pair (applyModelRender/restoreModelRender)
+    //     is armed and the framebuffer has stencil bits; a stencil-less scaled prepass
+    //     silhouette when it has none; the expanded box when that pair is not armed at all.
+    //     The limb pair does not carry the pose floats, so it never starts the stencil; if
+    //     both pairs are armed the limb callbacks yield to the model-render entry
     //   - coloured fire: a tinted additive billboard at the entity, not a tint of the vanilla
     //     fire quads (the fire overlay's own renderer is not reachable from this hook)
     //   - rainbow sheep: the fleece colour is rotated through EntitySheep#setFleeceColor and
@@ -3672,7 +3674,11 @@ public final class OjbsWorld {
 
     /**
      * One marker icon centred on the local text-space origin: the pre-rendered texture from
-     * the marker's icon slot when it resolves, else the kind's fallback letter.
+     * the marker's icon slot when it resolves, else the kind's fallback letter. The icon
+     * slot is whatever the agent pushed through
+     * {@link #setTexture(int, int, int, int, int, byte[])} for this marker's icon
+     * (item / block / head / entity icons are all just textures here); the letter is
+     * {@code I}, {@code B}, {@code H} or {@code E}.
      */
     private static void drawMarkerIcon(ave mc, int i, float top, int textColor) {
         int slot = markerIconSlot[i];
@@ -3682,7 +3688,8 @@ public final class OjbsWorld {
             if (fi >= 0 && fi < ids.length && ids[fi] > 0) {
                 GL11.glEnable(GL11.GL_TEXTURE_2D);
                 GL11.glBindTexture(GL11.GL_TEXTURE_2D, ids[fi]);
-                GL11.glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+                float alpha = ((textColor >>> 24) & 0xFF) / 255.0f;
+                GL11.glColor4f(1.0f, 1.0f, 1.0f, alpha);
                 float y0 = top;
                 float y1 = top + 8.0f;
                 GL11.glBegin(GL11.GL_QUADS);
@@ -3695,6 +3702,7 @@ public final class OjbsWorld {
                 GL11.glTexCoord2f(1.0f, 0.0f);
                 GL11.glVertex2f(4.0f, y0);
                 GL11.glEnd();
+                GL11.glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
                 return;
             }
         }
@@ -4651,6 +4659,16 @@ public final class OjbsWorld {
     private static final Object[] modelStackModel = new Object[MODEL_STACK];
     private static final int[] modelStackMask = new int[MODEL_STACK];
     private static final boolean[] modelStackFlip = new boolean[MODEL_STACK];
+    /**
+     * Which callback pushed each entry: the limb pair ({@code applyLimbMasks}) or the full
+     * model-render pair ({@code applyModelRender}). When both pairs are armed on the same
+     * {@code bbj#a} method the model-render entry owns the push and the limb callbacks
+     * no-op against it, so one model render costs one stack slot instead of two
+     * ({@link #modelStackDepth} is the counter that decides this).
+     */
+    private static final int[] modelStackOwner = new int[MODEL_STACK];
+    private static final int OWNER_LIMB_MASKS = 0;
+    private static final int OWNER_MODEL_RENDER = 1;
     private static int modelStackDepth;
 
     // ModelBiped parts in bbj field order e..k (e head, f headwear, g body, h right arm,
@@ -4662,6 +4680,17 @@ public final class OjbsWorld {
     private static final int MODEL_PART_LEFT_ARM = 1 << 4;
     private static final int MODEL_PART_RIGHT_LEG = 1 << 5;
     private static final int MODEL_PART_LEFT_LEG = 1 << 6;
+
+    /**
+     * Armour-layer identity: {@code bkx.a()} builds the two armour models as
+     * {@code new bbj(0.5f)} (leggings) and {@code new bbj(1.0f)} (helmet/chestplate/boots);
+     * the player body model is {@code bbj(0.0f)} / {@code ModelPlayer(0.0f)}. The
+     * constructor inflation is the only per-instance identity the render callback carries,
+     * so the layer is classified from the head box size (base 8 + 2 * inflation).
+     */
+    private static final float MODEL_HEAD_BOX_SIZE = 8.0f;
+    private static final float MODEL_INFLATE_LEGGINGS_MIN = 0.2f;
+    private static final float MODEL_INFLATE_ARMOR_MIN = 0.75f;
 
     /** Last time the model hook ran; the glow box fallback returns when this goes stale. */
     private static long lastModelHookNanos;
@@ -4684,6 +4713,14 @@ public final class OjbsWorld {
      * One model render's Apollo model pass: limb masks, the 180-degree flip and the stencil
      * glow silhouette setup. Call at the head of {@code ModelBase.render}; pair it with
      * {@link #restoreModelRender(Object)} at the method's return. Never throws.
+     *
+     * <p>Glow: this pair is the stencil owner. The limb pair
+     * ({@link #applyLimbMasks(Object, Object)} / {@link #restoreLimbMasks(Object)}) receives
+     * no pose floats, so it cannot re-render the model for the outline and never starts the
+     * stencil; when both pairs are armed on the same method the limb callbacks no-op
+     * against this entry (coordinated through {@link #modelStackDepth} and the entry
+     * owner). Until a rule arms this pair the entity overlay keeps the expanded-box
+     * silhouette fallback.
      */
     public static void applyModelRender(Object model, Object entity, float f0, float f1,
             float f2, float f3, float f4, float f5) {
@@ -4695,9 +4732,9 @@ public final class OjbsWorld {
         }
         int saved = model instanceof bbj ? visibleBits((bbj) model) : 0;
         boolean flip = entity instanceof pk && isFlipped(uuidOf((pk) entity));
-        pushModelEntry(model, saved, flip);
+        pushModelEntry(model, saved, flip, OWNER_MODEL_RENDER);
         if (model instanceof bbj) {
-            int hide = limbHideBits(entity);
+            int hide = limbHideBits(model, entity);
             if (hide != 0) {
                 setVisibleBits((bbj) model, saved & ~hide);
             }
@@ -4758,11 +4795,12 @@ public final class OjbsWorld {
     }
 
     /** One model-hook save: the model identity, its saved part bits and whether it flipped. */
-    private static void pushModelEntry(Object model, int savedMask, boolean flip) {
+    private static void pushModelEntry(Object model, int savedMask, boolean flip, int owner) {
         int top = modelStackDepth;
         modelStackModel[top] = model;
         modelStackMask[top] = savedMask;
         modelStackFlip[top] = flip;
+        modelStackOwner[top] = owner;
         modelStackDepth++;
     }
 
@@ -4780,39 +4818,120 @@ public final class OjbsWorld {
             setVisibleBits((bbj) model, modelStackMask[top]);
         }
         modelStackModel[top] = null;
+        modelStackOwner[top] = OWNER_LIMB_MASKS;
         modelStackDepth--;
     }
 
-    /** Hidden-part bits for a body-part / armor mask, in {@link #MODEL_PART_HEAD} order. */
-    private static int limbHideBits(Object entity) {
-        int mask = entity instanceof pk ? getLimbMask(uuidOf((pk) entity)) : 0;
+    /**
+     * Constructor inflation of one {@code ModelBiped} instance, read from the head part's
+     * first box ({@code bct.l -> bcr.d - bcr.a}, base 8). 0 for the body model, 0.5 for the
+     * leggings layer, 1.0 for the helmet/chestplate/boots layer; any unreadable value is 0
+     * (treated as the body model).
+     */
+    private static float modelInflate(Object model) {
+        if (!(model instanceof bbj)) {
+            return 0.0f;
+        }
+        try {
+            bct head = ((bbj) model).e;
+            if (head == null || head.l == null || head.l.isEmpty()) {
+                return 0.0f;
+            }
+            bcr box = head.l.get(0);
+            if (box == null) {
+                return 0.0f;
+            }
+            float size = box.d - box.a;
+            if (!isFinite(size) || size <= MODEL_HEAD_BOX_SIZE) {
+                return 0.0f;
+            }
+            float inflate = (size - MODEL_HEAD_BOX_SIZE) * 0.5f;
+            return inflate > 4.0f ? 4.0f : inflate;
+        } catch (Throwable t) {
+            return 0.0f;
+        }
+    }
+
+    /**
+     * Hidden-part bits for one model render, in {@link #MODEL_PART_HEAD} order. The body
+     * model follows the six Apollo body parts; the armour layers follow the four armour
+     * pieces on the parts each layer actually draws (bkx slot mapping: helmet 4 = head and
+     * headwear, chestplate 3 = body + arms, leggings 2 = body + legs on the 0.5 model,
+     * boots 1 = legs). A hidden body part also hides the armour covering it, so the two
+     * masks cannot leave a floating helmet on a hidden head.
+     */
+    private static int limbHideBits(Object model, Object entity) {
+        if (!(entity instanceof pk)) {
+            return 0;
+        }
+        int mask = getLimbMask(uuidOf((pk) entity));
+        if (mask == 0) {
+            return 0;
+        }
         int hide = 0;
-        if ((mask & BODY_PART_HEAD) != 0) {
-            hide |= MODEL_PART_HEAD | MODEL_PART_HEADWEAR;
-        }
-        if ((mask & BODY_PART_TORSO) != 0) {
-            hide |= MODEL_PART_BODY;
-        }
-        if ((mask & BODY_PART_RIGHT_ARM) != 0) {
-            hide |= MODEL_PART_RIGHT_ARM;
-        }
-        if ((mask & BODY_PART_LEFT_ARM) != 0) {
-            hide |= MODEL_PART_LEFT_ARM;
-        }
-        if ((mask & BODY_PART_RIGHT_LEG) != 0) {
-            hide |= MODEL_PART_RIGHT_LEG;
-        }
-        if ((mask & BODY_PART_LEFT_LEG) != 0) {
-            hide |= MODEL_PART_LEFT_LEG;
+        float inflate = modelInflate(model);
+        if (inflate >= MODEL_INFLATE_ARMOR_MIN) {
+            if ((mask & (ARMOR_PIECE_HELMET | BODY_PART_HEAD)) != 0) {
+                hide |= MODEL_PART_HEAD | MODEL_PART_HEADWEAR;
+            }
+            if ((mask & (ARMOR_PIECE_CHESTPLATE | BODY_PART_TORSO)) != 0) {
+                hide |= MODEL_PART_BODY;
+            }
+            if ((mask & (ARMOR_PIECE_CHESTPLATE | BODY_PART_RIGHT_ARM)) != 0) {
+                hide |= MODEL_PART_RIGHT_ARM;
+            }
+            if ((mask & (ARMOR_PIECE_CHESTPLATE | BODY_PART_LEFT_ARM)) != 0) {
+                hide |= MODEL_PART_LEFT_ARM;
+            }
+            if ((mask & (ARMOR_PIECE_BOOTS | BODY_PART_RIGHT_LEG)) != 0) {
+                hide |= MODEL_PART_RIGHT_LEG;
+            }
+            if ((mask & (ARMOR_PIECE_BOOTS | BODY_PART_LEFT_LEG)) != 0) {
+                hide |= MODEL_PART_LEFT_LEG;
+            }
+        } else if (inflate >= MODEL_INFLATE_LEGGINGS_MIN) {
+            if ((mask & (ARMOR_PIECE_LEGGINGS | BODY_PART_TORSO)) != 0) {
+                hide |= MODEL_PART_BODY;
+            }
+            if ((mask & (ARMOR_PIECE_LEGGINGS | BODY_PART_RIGHT_LEG)) != 0) {
+                hide |= MODEL_PART_RIGHT_LEG;
+            }
+            if ((mask & (ARMOR_PIECE_LEGGINGS | BODY_PART_LEFT_LEG)) != 0) {
+                hide |= MODEL_PART_LEFT_LEG;
+            }
+        } else {
+            if ((mask & BODY_PART_HEAD) != 0) {
+                hide |= MODEL_PART_HEAD | MODEL_PART_HEADWEAR;
+            }
+            if ((mask & BODY_PART_TORSO) != 0) {
+                hide |= MODEL_PART_BODY;
+            }
+            if ((mask & BODY_PART_RIGHT_ARM) != 0) {
+                hide |= MODEL_PART_RIGHT_ARM;
+            }
+            if ((mask & BODY_PART_LEFT_ARM) != 0) {
+                hide |= MODEL_PART_LEFT_ARM;
+            }
+            if ((mask & BODY_PART_RIGHT_LEG) != 0) {
+                hide |= MODEL_PART_RIGHT_LEG;
+            }
+            if ((mask & BODY_PART_LEFT_LEG) != 0) {
+                hide |= MODEL_PART_LEFT_LEG;
+            }
         }
         return hide;
     }
 
     /**
-     * Hides the {@code ModelRenderer} parts masked for the last entity and saves their
-     * previous visibility. Returns false when the model is not a {@code ModelBiped} or the
-     * bounded save stack is full (nothing is hidden then). Pair with
-     * {@link #restoreLimbMasks(Object)}.
+     * Hides the {@code ModelRenderer} parts masked for the entity and saves their previous
+     * visibility. Body parts map onto the body model, armour pieces onto the armour layers
+     * (see {@link #limbHideBits(Object, Object)}). Returns false when the model is not a
+     * {@code ModelBiped} or the bounded save stack is full (nothing is hidden then). Pair
+     * with {@link #restoreLimbMasks(Object)}.
+     *
+     * <p>When the full model-render pair already owns the top save for this model (both
+     * pairs armed on the same method), this is a no-op: the masks were applied by
+     * {@link #applyModelRender} and are restored by {@link #restoreModelRender}.
      */
     public static boolean applyLimbMasks(Object model) {
         return applyLimbMasks(model, modelEntity);
@@ -4823,10 +4942,14 @@ public final class OjbsWorld {
         if (!(model instanceof bbj) || modelStackDepth >= MODEL_STACK) {
             return false;
         }
+        if (modelStackDepth > 0 && modelStackModel[modelStackDepth - 1] == model
+                && modelStackOwner[modelStackDepth - 1] == OWNER_MODEL_RENDER) {
+            return true;
+        }
         bbj biped = (bbj) model;
         int saved = visibleBits(biped);
-        pushModelEntry(model, saved, false);
-        int hide = limbHideBits(entity);
+        pushModelEntry(model, saved, false, OWNER_LIMB_MASKS);
+        int hide = limbHideBits(model, entity);
         if (hide != 0) {
             setVisibleBits(biped, saved & ~hide);
         }
@@ -4835,6 +4958,10 @@ public final class OjbsWorld {
 
     /** Restores the part visibility saved by the matching {@link #applyLimbMasks(Object)}. */
     public static void restoreLimbMasks(Object model) {
+        if (modelStackDepth > 0 && modelStackModel[modelStackDepth - 1] == model
+                && modelStackOwner[modelStackDepth - 1] == OWNER_MODEL_RENDER) {
+            return;
+        }
         popModelEntry(model);
     }
 
