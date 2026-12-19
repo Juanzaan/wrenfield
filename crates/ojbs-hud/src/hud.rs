@@ -9,15 +9,17 @@ use std::cell::RefCell;
 use std::time::Instant;
 
 use ojbs_core::{
-    find, Anchor, Config, GameState, InputState, LocalTime, ModuleConfig, MouseButton,
-    Theme, REGISTRY,
+    find, Anchor, Config, GameState, InputState, LocalTime, ModuleConfig, MouseButton, REGISTRY,
 };
 use serde_json::Value;
 
 use crate::canvas::{Canvas, ElementRect};
 use crate::hud_cache::HudCache;
 use crate::hud_modules::{extended_registry, HudContext};
-use crate::hud_style::HudStyle;
+use crate::hud_style::{
+    argb_to_rgba, HudStyle, ACCENT_ARGB, DEFAULT_TEXT_ARGB, HAIRLINE_ARGB, KEY_ARGB,
+    KEY_PRESSED_ARGB, KEY_TEXT_PRESSED_ARGB, SUBTLE_TEXT_ARGB, TEXT_SHADOW_ARGB,
+};
 
 /// Virtual keys rendered by the keystrokes module.
 const VK_W: u16 = 0x57;
@@ -198,8 +200,7 @@ fn draw_placeholder(
     let Some(m) = enabled_module(cfg, id) else {
         return false;
     };
-    let theme = &cfg.hud.theme;
-    let style = HudStyle::from_config(cfg, m);
+    let style = HudStyle::from_module(m);
     let name_px = 12.0 * s;
     let tag_px = 9.0 * s;
     let pad_x = 8.0 * s;
@@ -232,7 +233,7 @@ fn draw_placeholder(
         top,
         tag,
         tag_px,
-        theme.text_dim,
+        argb_to_rgba(SUBTLE_TEXT_ARGB),
         shadow,
         s,
     );
@@ -813,8 +814,7 @@ pub(crate) fn draw_watermark_custom(
     let Some(m) = enabled_module(cfg, "watermark") else {
         return;
     };
-    let theme = &cfg.hud.theme;
-    let style = HudStyle::from_config(cfg, m);
+    let style = HudStyle::from_module(m);
     let style_rev = style.revision();
     let text = m.option_str("text").unwrap_or("ojbs");
     let brand_px = 15.0 * s;
@@ -836,19 +836,19 @@ pub(crate) fn draw_watermark_custom(
         2.5 * s,
         h - 12.0 * s,
         1.25 * s,
-        theme.accent,
+        argb_to_rgba(ACCENT_ARGB),
     );
 
     let line_h = brand_metrics.line_height.max(sub_metrics.line_height);
     let top = crate::canvas::lunar_text_top(y, h, line_h);
     let mut cx = x + pad + 3.0 * s;
     cx += cached_draw(
-        canvas, cache, "watermark", 0, cx, top, text, brand_px, theme.text, style.shadow, s,
+        canvas, cache, "watermark", 0, cx, top, text, brand_px, style.text_rgba(), style.shadow, s,
         style_rev,
     );
     cached_draw(
-        canvas, cache, "watermark", 1, cx, top, sub_text, sub_px, theme.text_dim, style.shadow,
-        s, style_rev,
+        canvas, cache, "watermark", 1, cx, top, sub_text, sub_px,
+        argb_to_rgba(SUBTLE_TEXT_ARGB), style.shadow, s, style_rev,
     );
 }
 
@@ -867,8 +867,7 @@ pub(crate) fn draw_cps_custom(
     let Some(m) = enabled_module(cfg, "cps") else {
         return;
     };
-    let theme = &cfg.hud.theme;
-    let style = HudStyle::from_config(cfg, m);
+    let style = HudStyle::from_module(m);
     let style_rev = style.revision();
     let (left, right) = ctx.input.cps_values(ctx.now);
 
@@ -892,19 +891,29 @@ pub(crate) fn draw_cps_custom(
 
     let top = crate::canvas::lunar_text_top(y, h, whole_metrics.line_height);
     let mut cx = x + pad;
-    let left_color = if left > 0 { theme.accent } else { theme.text };
+    let left_color = if left > 0 {
+        argb_to_rgba(ACCENT_ARGB)
+    } else {
+        style.text_rgba()
+    };
     cx += cached_draw(
         canvas, cache, "cps", 1, cx, top, &left_text, px, left_color, style.shadow, s, style_rev,
     );
     cx += cached_draw(
-        canvas, cache, "cps", 2, cx, top, sep, px, theme.text_dim, style.shadow, s, style_rev,
+        canvas, cache, "cps", 2, cx, top, sep, px, argb_to_rgba(SUBTLE_TEXT_ARGB),
+        style.shadow, s, style_rev,
     );
-    let right_color = if right > 0 { theme.accent } else { theme.text };
+    let right_color = if right > 0 {
+        argb_to_rgba(ACCENT_ARGB)
+    } else {
+        style.text_rgba()
+    };
     cx += cached_draw(
         canvas, cache, "cps", 3, cx, top, &right_text, px, right_color, style.shadow, s, style_rev,
     );
     cached_draw(
-        canvas, cache, "cps", 4, cx, top, suffix, px, theme.text, style.shadow, s, style_rev,
+        canvas, cache, "cps", 4, cx, top, suffix, px, style.text_rgba(), style.shadow, s,
+        style_rev,
     );
 }
 
@@ -918,8 +927,7 @@ pub(crate) fn draw_keystrokes_custom(
     let Some(m) = enabled_module(cfg, "keystrokes") else {
         return;
     };
-    let theme = &cfg.hud.theme;
-    let style = HudStyle::from_config(cfg, m);
+    let style = HudStyle::from_module(m);
     let (left_cps, right_cps) = ctx.input.cps_values(ctx.now);
 
     // Lunar's key solver (research/56 §2): 18 px boxes, 1 px gaps, W over the A/S/D
@@ -942,21 +950,20 @@ pub(crate) fn draw_keystrokes_custom(
 
     // Row 0: W above the middle column.
     draw_key(
-        canvas, theme, col(1.0), row(0.0), b, b, radius, ctx.input.key_held(VK_W), "W", None, b,
+        canvas, col(1.0), row(0.0), b, b, radius, ctx.input.key_held(VK_W), "W", None, b,
     );
     // Row 1: A S D.
-    draw_key(canvas, theme, col(0.0), row(1.0), b, b, radius, ctx.input.key_held(VK_A), "A", None, b);
-    draw_key(canvas, theme, col(1.0), row(1.0), b, b, radius, ctx.input.key_held(VK_S), "S", None, b);
-    draw_key(canvas, theme, col(2.0), row(1.0), b, b, radius, ctx.input.key_held(VK_D), "D", None, b);
+    draw_key(canvas, col(0.0), row(1.0), b, b, radius, ctx.input.key_held(VK_A), "A", None, b);
+    draw_key(canvas, col(1.0), row(1.0), b, b, radius, ctx.input.key_held(VK_S), "S", None, b);
+    draw_key(canvas, col(2.0), row(1.0), b, b, radius, ctx.input.key_held(VK_D), "D", None, b);
     // Row 2: SPACE spans the whole width under A/S/D.
     draw_key(
-        canvas, theme, x, row(2.0), grid_w, b, radius, ctx.input.key_held(VK_SPACE), "SPACE", None, b,
+        canvas, x, row(2.0), grid_w, b, radius, ctx.input.key_held(VK_SPACE), "SPACE", None, b,
     );
     // Row 3: LMB / RMB with live CPS.
     let half_w = (grid_w - gap) * 0.5;
     draw_key(
         canvas,
-        theme,
         x,
         row(3.0),
         half_w,
@@ -969,7 +976,6 @@ pub(crate) fn draw_keystrokes_custom(
     );
     draw_key(
         canvas,
-        theme,
         x + half_w + gap,
         row(3.0),
         half_w,
@@ -1109,7 +1115,7 @@ fn draw_optional_shadow(
     s: f32,
 ) -> f32 {
     if shadow {
-        canvas.draw_text(x + s, top_y + s, text, px, [0, 0, 0, 160]);
+        canvas.draw_text(x + s, top_y + s, text, px, argb_to_rgba(TEXT_SHADOW_ARGB));
     }
     canvas.draw_text(x, top_y, text, px, color)
 }
@@ -1119,7 +1125,6 @@ fn draw_optional_shadow(
 fn draw_progress_bar_styled(
     canvas: &mut Canvas,
     cache: &mut HudCache,
-    theme: &Theme,
     id: &'static str,
     m: &ModuleConfig,
     style: &HudStyle,
@@ -1161,7 +1166,14 @@ fn draw_progress_bar_styled(
     );
     let track_y = y + pad_y + label_h + 3.0 * s;
     let track_w = w - pad_x * 2.0;
-    canvas.fill_rounded_rect(x + pad_x, track_y, track_w, bar_h, bar_h * 0.5, theme.border);
+    canvas.fill_rounded_rect(
+        x + pad_x,
+        track_y,
+        track_w,
+        bar_h,
+        bar_h * 0.5,
+        argb_to_rgba(HAIRLINE_ARGB),
+    );
     if fraction > 0.0 {
         canvas.fill_rounded_rect(
             x + pad_x,
@@ -1169,7 +1181,7 @@ fn draw_progress_bar_styled(
             track_w * fraction,
             bar_h,
             bar_h * 0.5,
-            theme.accent,
+            argb_to_rgba(ACCENT_ARGB),
         );
     }
 }
@@ -1187,14 +1199,13 @@ pub(crate) fn draw_xp_bar_custom(
     let Some(state) = ctx.state.filter(|st| st.in_game) else {
         return;
     };
-    let style = HudStyle::from_config(cfg, m);
+    let style = HudStyle::from_module(m);
     let style_rev = style.revision();
     let next_level = state.xp_level.saturating_mul(10).saturating_add(10);
     let label = format!("XP {} ({}/{})", state.xp_level, state.xp_total, next_level);
     draw_progress_bar_styled(
         canvas,
         cache,
-        &cfg.hud.theme,
         "xp_bar",
         m,
         &style,
@@ -1218,7 +1229,7 @@ pub(crate) fn draw_food_bar_custom(
     let Some(state) = ctx.state.filter(|st| st.in_game) else {
         return;
     };
-    let style = HudStyle::from_config(cfg, m);
+    let style = HudStyle::from_module(m);
     let style_rev = style.revision();
     let food = if state.food.is_finite() {
         state.food.clamp(0.0, 20.0)
@@ -1234,7 +1245,6 @@ pub(crate) fn draw_food_bar_custom(
     draw_progress_bar_styled(
         canvas,
         cache,
-        &cfg.hud.theme,
         "food_bar",
         m,
         &style,
@@ -1248,7 +1258,6 @@ pub(crate) fn draw_food_bar_custom(
 #[allow(clippy::too_many_arguments)]
 fn draw_key(
     canvas: &mut Canvas,
-    theme: &Theme,
     x: f32,
     y: f32,
     w: f32,
@@ -1259,21 +1268,34 @@ fn draw_key(
     sub: Option<&str>,
     base: f32,
 ) {
-    let bg = if pressed { theme.key_pressed } else { theme.key };
+    let bg = if pressed {
+        argb_to_rgba(KEY_PRESSED_ARGB)
+    } else {
+        argb_to_rgba(KEY_ARGB)
+    };
     canvas.fill_rounded_rect(x, y, w, h, radius, bg);
-    canvas.stroke_rounded_rect(x, y, w, h, radius, 1.0, theme.border);
+    canvas.stroke_rounded_rect(x, y, w, h, radius, 1.0, argb_to_rgba(HAIRLINE_ARGB));
 
     let cx = x + w * 0.5;
     let label_px = base * 0.42;
+    let label_color = if pressed {
+        argb_to_rgba(KEY_TEXT_PRESSED_ARGB)
+    } else {
+        argb_to_rgba(DEFAULT_TEXT_ARGB as u32)
+    };
     match sub {
         Some(sub) => {
-            canvas.draw_text_vcenter_centered(cx, y + h * 0.36, label, label_px, theme.text);
+            canvas.draw_text_vcenter_centered(cx, y + h * 0.36, label, label_px, label_color);
             let sub_px = base * 0.28;
-            let sub_color = if pressed { [255, 255, 255, 235] } else { theme.text_dim };
+            let sub_color = if pressed {
+                argb_to_rgba(KEY_TEXT_PRESSED_ARGB)
+            } else {
+                argb_to_rgba(SUBTLE_TEXT_ARGB)
+            };
             canvas.draw_text_vcenter_centered(cx, y + h * 0.72, sub, sub_px, sub_color);
         }
         None => {
-            canvas.draw_text_vcenter_centered(cx, y + h * 0.5, label, label_px, theme.text);
+            canvas.draw_text_vcenter_centered(cx, y + h * 0.5, label, label_px, label_color);
         }
     }
 }
@@ -1295,29 +1317,47 @@ mod tests {
         canvas.pixels().iter().filter(|&&p| p != 0).count()
     }
 
+    /// Enables a module and pins it to an explicit Lunar anchor and inward offsets, so a
+    /// layout test does not depend on the registry's current defaults.
+    fn pin(cfg: &mut Config, id: &str, anchor: LunarAnchor, dx: i32, dy: i32) {
+        let m = cfg.modules.get_mut(id).unwrap();
+        m.enabled = true;
+        set_lunar_anchor(m, anchor);
+        m.dx = dx;
+        m.dy = dy;
+    }
+
+    fn painted(canvas: &Canvas, x0: usize, y0: usize, x1: usize, y1: usize) -> usize {
+        let mut n = 0;
+        for y in y0..y1 {
+            for x in x0..x1 {
+                if canvas.pixels()[y * 1280 + x] != 0 {
+                    n += 1;
+                }
+            }
+        }
+        n
+    }
+
     #[test]
     fn default_render_paints_all_four_modules() {
         let mut canvas = test_canvas();
-        let cfg = Config::new();
+        let mut cfg = Config::new();
+        for def in ojbs_core::REGISTRY {
+            cfg.modules.get_mut(def.id).unwrap().enabled = false;
+        }
+        pin(&mut cfg, "watermark", LunarAnchor::TopLeft, 14, 14);
+        pin(&mut cfg, "clock", LunarAnchor::TopLeft, 14, 50);
+        pin(&mut cfg, "cps", LunarAnchor::BottomLeft, 20, 20);
+        pin(&mut cfg, "keystrokes", LunarAnchor::BottomRight, 24, 24);
         let mut input = InputState::new();
         let now = Instant::now();
         render(&mut canvas, &cfg, &mut input, now, LocalTime::new(13, 5, 9), None, 0);
 
         // Each module lives in its own corner region.
-        let painted = |x0: usize, y0: usize, x1: usize, y1: usize| -> usize {
-            let mut n = 0;
-            for y in y0..y1 {
-                for x in x0..x1 {
-                    if canvas.pixels()[y * 1280 + x] != 0 {
-                        n += 1;
-                    }
-                }
-            }
-            n
-        };
-        assert!(painted(0, 0, 400, 110) > 500, "watermark + clock should paint top-left");
-        assert!(painted(0, 560, 400, 720) > 300, "cps should paint bottom-left");
-        assert!(painted(1000, 500, 1280, 720) > 800, "keystrokes should paint bottom-right");
+        assert!(painted(&canvas, 0, 0, 400, 110) > 500, "watermark + clock should paint top-left");
+        assert!(painted(&canvas, 0, 560, 400, 720) > 300, "cps should paint bottom-left");
+        assert!(painted(&canvas, 1000, 500, 1280, 720) > 800, "keystrokes should paint bottom-right");
     }
 
     #[test]
@@ -1343,7 +1383,7 @@ mod tests {
     }
 
     #[test]
-    fn pressing_keys_and_clicking_adds_accent_pixels() {
+    fn pressing_keys_and_clicking_lights_the_lunar_pressed_key() {
         let mut canvas = test_canvas();
         // Only the keystrokes module, so the diff is purely key highlights.
         let mut cfg = Config::new();
@@ -1355,32 +1395,31 @@ mod tests {
 
         render(&mut canvas, &cfg, &mut input, now, LocalTime::new(12, 0, 0), None, 0);
         let idle = canvas.pixels().to_vec();
-        let accent = cfg.hud.theme.accent;
-        let count_accent = |px: &[u32]| -> usize {
+        // `hud.key-pressed` is white at 0x6F alpha; idle caps are black at the same alpha.
+        let count_lit = |px: &[u32]| -> usize {
             px.iter()
                 .filter(|&&p| {
-                    let (r, g, b) = (((p >> 16) & 0xff) as i32, ((p >> 8) & 0xff) as i32, (p & 0xff) as i32);
-                    (r - accent[0] as i32).abs() < 40
-                        && (g - accent[1] as i32).abs() < 40
-                        && (b - accent[2] as i32).abs() < 40
+                    let a = (p >> 24) & 0xff;
+                    let r = (p >> 16) & 0xff;
+                    (0x60..=0x80).contains(&a) && r > 0x50
                 })
                 .count()
         };
-        assert_eq!(count_accent(&idle), 0, "idle keys should use the neutral key color");
+        assert_eq!(count_lit(&idle), 0, "idle keys should use the neutral key color");
 
         input.key_down(VK_W, now);
         input.mouse_down(MouseButton::Left, now);
         input.mouse_down(MouseButton::Left, now);
         render(&mut canvas, &cfg, &mut input, now + std::time::Duration::from_millis(10), LocalTime::new(12, 0, 0), None, 0);
         let pressed = canvas.pixels().to_vec();
-        let lit = count_accent(&pressed);
-        assert!(lit > 600, "W + LMB pressed should light accent, got {lit}");
+        let lit = count_lit(&pressed);
+        assert!(lit > 500, "W + LMB pressed should light the pressed key, got {lit}");
         assert!(pressed != idle);
 
         input.key_up(VK_W);
         input.mouse_up(MouseButton::Left);
         render(&mut canvas, &cfg, &mut input, now + std::time::Duration::from_millis(20), LocalTime::new(12, 0, 0), None, 0);
-        assert_eq!(count_accent(canvas.pixels()), 0, "released keys return to neutral");
+        assert_eq!(count_lit(canvas.pixels()), 0, "released keys return to neutral");
     }
 
     /// A module carrying an exact Lunar anchor and raw inward offsets.
@@ -1599,7 +1638,11 @@ mod tests {
         .unwrap();
         assert_eq!(lunar_anchor(cfg.module("fps").unwrap()), LunarAnchor::TopRight);
         assert_eq!(lunar_anchor(cfg.module("cps").unwrap()), LunarAnchor::BottomLeft);
-        assert_eq!(lunar_anchor(cfg.module("clock").unwrap()), LunarAnchor::TopLeft);
+        let clock_default = ojbs_core::find("clock").unwrap().default_anchor;
+        assert_eq!(
+            lunar_anchor(cfg.module("clock").unwrap()),
+            LunarAnchor::from_anchor(clock_default)
+        );
         assert_eq!(panel_index(cfg.module("fps").unwrap()), 0);
         assert_eq!(
             resolve_position(cfg.module("fps").unwrap(), 100.0, 30.0, 1920.0, 1080.0, 1.0),
@@ -1659,7 +1702,9 @@ mod tests {
     #[test]
     fn render_records_boxes_and_editor_mode_keeps_placeholders() {
         let mut canvas = test_canvas();
-        let cfg = Config::new();
+        let mut cfg = Config::new();
+        // Watermark is off by default now; this test wants one always-visible module.
+        cfg.modules.get_mut("watermark").unwrap().enabled = true;
         let mut input = InputState::new();
         let plain = render(
             &mut canvas,
@@ -1939,13 +1984,15 @@ mod tests {
             .options
             .insert("textShadow".into(), Value::from(false));
         let off = paint(&mut canvas, &cfg, &state);
-        let lum = |p: u32| ((p >> 16) & 0xff) + ((p >> 8) & 0xff) + (p & 0xff);
-        let darker = default
+        let more_alpha = default
             .iter()
             .zip(&off)
-            .filter(|(a, b)| lum(**a) < lum(**b))
+            .filter(|(a, b)| ((**a >> 24) & 0xff) > ((**b >> 24) & 0xff))
             .count();
-        assert!(darker > 0, "textShadow defaults to on ({darker} darker pixels)");
+        assert!(
+            more_alpha > 0,
+            "textShadow defaults to on ({more_alpha} pixels gain coverage)"
+        );
         cfg.modules
             .get_mut("coordinates")
             .unwrap()
@@ -1959,9 +2006,12 @@ mod tests {
         let mut canvas = test_canvas();
         let mut cfg = Config::new();
         for def in ojbs_core::REGISTRY {
-            let enabled = matches!(def.id, "coordinates" | "direction" | "fps" | "ping");
-            cfg.modules.get_mut(def.id).unwrap().enabled = enabled;
+            cfg.modules.get_mut(def.id).unwrap().enabled = false;
         }
+        pin(&mut cfg, "coordinates", LunarAnchor::TopLeft, 14, 86);
+        pin(&mut cfg, "direction", LunarAnchor::TopLeft, 14, 122);
+        pin(&mut cfg, "fps", LunarAnchor::TopRight, 14, 14);
+        pin(&mut cfg, "ping", LunarAnchor::TopRight, 14, 50);
         let mut input = InputState::new();
         render(&mut canvas, &cfg, &mut input, Instant::now(), LocalTime::new(0, 0, 0), None, 0);
         assert_eq!(count_painted(&canvas), 0, "no state means no state modules");
@@ -2064,6 +2114,8 @@ mod tests {
             cfg.modules.get_mut(def.id).unwrap().enabled =
                 matches!(def.id, "armor-status" | "potion-effects");
         }
+        pin(&mut cfg, "armor-status", LunarAnchor::TopLeft, 14, 158);
+        pin(&mut cfg, "potion-effects", LunarAnchor::TopLeft, 14, 190);
         let mut input = InputState::new();
         fn painted(canvas: &Canvas, x0: usize, y0: usize, x1: usize, y1: usize) -> usize {
             let mut n = 0;
@@ -2141,6 +2193,12 @@ mod tests {
                     | "playtime"
             );
         }
+        pin(&mut cfg, "saturation", LunarAnchor::TopLeft, 14, 245);
+        pin(&mut cfg, "potion-counter", LunarAnchor::TopLeft, 14, 275);
+        pin(&mut cfg, "day-counter", LunarAnchor::TopLeft, 14, 305);
+        pin(&mut cfg, "server-address", LunarAnchor::TopRight, 14, 80);
+        pin(&mut cfg, "memory", LunarAnchor::TopRight, 14, 110);
+        pin(&mut cfg, "playtime", LunarAnchor::TopRight, 14, 170);
         let mut input = InputState::new();
         fn painted(canvas: &Canvas, x0: usize, y0: usize, x1: usize, y1: usize) -> usize {
             let mut n = 0;
@@ -2272,6 +2330,13 @@ mod tests {
                 "velocity" | "reach" | "item_counter" | "scoreboard" | "staff_list" | "xp_bar" | "food_bar"
             );
         }
+        pin(&mut cfg, "velocity", LunarAnchor::BottomLeft, 0, 20);
+        pin(&mut cfg, "reach", LunarAnchor::BottomLeft, 0, 50);
+        pin(&mut cfg, "item_counter", LunarAnchor::BottomLeft, 0, 80);
+        pin(&mut cfg, "scoreboard", LunarAnchor::TopRight, 0, 150);
+        pin(&mut cfg, "staff_list", LunarAnchor::BottomRight, 0, 0);
+        pin(&mut cfg, "xp_bar", LunarAnchor::BottomLeft, 0, 140);
+        pin(&mut cfg, "food_bar", LunarAnchor::BottomLeft, 0, 180);
         let mut input = InputState::new();
         fn painted(canvas: &Canvas, x0: usize, y0: usize, x1: usize, y1: usize) -> usize {
             let mut n = 0;
@@ -2385,7 +2450,7 @@ mod tests {
             let m = cfg.module(id).unwrap_or_else(|| panic!("{id} missing after legacy merge"));
             assert_eq!(m.anchor, def.default_anchor, "{id} anchor");
             assert_eq!((m.dx, m.dy), (def.default_dx, def.default_dy), "{id} offsets");
-            assert!(m.enabled, "{id} defaults to enabled");
+            assert_eq!(m.enabled, def.default_enabled, "{id} enabled default");
         }
         assert_eq!(cfg.module("staff_list").unwrap().option_str("title"), Some("Staff List"));
         assert_eq!(cfg.module("scoreboard").unwrap().option_bool("background"), Some(true));
@@ -2403,6 +2468,10 @@ mod tests {
         for def in ojbs_core::REGISTRY {
             cfg.modules.get_mut(def.id).unwrap().enabled = def.id == "coordinates";
         }
+        let m = cfg.modules.get_mut("coordinates").unwrap();
+        set_lunar_anchor(m, LunarAnchor::TopLeft);
+        m.dx = 14;
+        m.dy = 86;
         let state = GameState {
             in_game: true,
             x: 1.0,
@@ -2529,16 +2598,15 @@ mod tests {
             0,
         );
         let shadowed = canvas.pixels().to_vec();
-        let lum = |p: u32| ((p >> 16) & 0xff) + ((p >> 8) & 0xff) + (p & 0xff);
         let differing = flat.iter().zip(&shadowed).filter(|(a, b)| a != b).count();
-        let darker = flat
+        let more_alpha = flat
             .iter()
             .zip(&shadowed)
-            .filter(|(a, b)| lum(**b) + 3 < lum(**a))
+            .filter(|(a, b)| ((**b >> 24) & 0xff) > ((**a >> 24) & 0xff))
             .count();
         assert!(flat.iter().any(|&p| p != 0), "scoreboard draws without a shadow");
         assert!(differing > 0, "textShadow=true changes the render");
-        assert!(darker > 0, "the offset copy is darker than the plain text");
+        assert!(more_alpha > 0, "the offset copy adds coverage under the text");
     }
 
     #[test]

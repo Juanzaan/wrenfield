@@ -1,29 +1,75 @@
-//! Shared HUD panel style.
+//! The HUD's Lunar design tokens.
+//!
+//! Every colour, radius, spacing and motion value the overlay draws with lives here,
+//! transcribed from Lunar's own UI: research/112 §1.3 (HUD palette), §1.2 (menu palette),
+//! §2.4 (text shadow), §3.1 (4/8 px spacing), §4.1 (radii) and §7 (motion). Modules do not
+//! invent colours; they resolve a [`HudStyle`] from these tokens and draw through the
+//! shared helpers.
 //!
 //! One [`HudStyle`] describes the look of a HUD panel (background, border, shadow,
 //! rounded corners, colours, radius and padding). Every module resolves its own style
-//! from the config through [`HudStyle::from_config`], so changing the shared defaults
-//! moves every module together.
-//!
-//! The defaults are Lunar-compatible: a `0x6F000000` panel, a `0x9F000000` border at
-//! `0.5` px, radius 4, 4 px padding, white (`-1`) text and a text shadow.
+//! from its config row through [`HudStyle::from_module`], so changing the shared
+//! defaults moves every module together.
 
-use ojbs_core::{Config, ModuleConfig};
+use ojbs_core::ModuleConfig;
 
-/// Lunar's dark panel fill, ARGB (`0x6F000000`: black at 43.5% alpha).
+// ---------------------------------------------------------------------------
+// Colour tokens (ARGB, Lunar's own encoding)
+// ---------------------------------------------------------------------------
+
+/// Lunar's dark panel fill, ARGB (`0x6F000000`: black at 43.5% alpha, `hud.panel`).
 pub const DEFAULT_PANEL_ARGB: u32 = 0x6F00_0000;
-/// Lunar's panel outline, ARGB (`0x9F000000`: black at 62.4% alpha).
+/// Lunar's panel outline, ARGB (`0x9F000000`: black at 62.4% alpha, `hud.border`).
 pub const DEFAULT_BORDER_ARGB: u32 = 0x9F00_0000;
-/// Corner radius in unscaled HUD pixels.
+/// Opaque white text as a signed ARGB integer (`-1 == 0xFFFFFFFF`, `hud.text`).
+pub const DEFAULT_TEXT_ARGB: i32 = -1;
+/// Secondary text: `menu.label` white at 69%.
+pub const SUBTLE_TEXT_ARGB: u32 = 0xAF_FF_FF_FF;
+/// Text shadow: `0x33000000`, the one-pixel Minecraft shadow (research/112 §2.4).
+pub const TEXT_SHADOW_ARGB: u32 = 0x33_00_00_00;
+/// The single in-game accent, `menu.chip-blue` (`0x805788D2`).
+pub const ACCENT_ARGB: u32 = 0x80_57_88_D2;
+/// Hairline dividers and faint outlines, `menu.hairline` (`0x20FFFFFF`).
+pub const HAIRLINE_ARGB: u32 = 0x20_FF_FF_FF;
+/// Hover outline, `menu.pencil` (`0x33FFFFFF`).
+pub const HOVER_ARGB: u32 = 0x33_FF_FF_FF;
+/// Drag/selection fill, `menu.selection` (`0x2AFFFFFF`).
+pub const SELECTION_ARGB: u32 = 0x2A_FF_FF_FF;
+/// Snap guide, `menu.guide` (`0xFFD93CFF`).
+pub const GUIDE_ARGB: u32 = 0xFF_D9_3C_FF;
+/// Scale grip, `menu.scale-handle` (`0xFF7FFFD4`).
+pub const SCALE_HANDLE_ARGB: u32 = 0xFF_7F_FF_D4;
+/// Key-cap fill, `hud.key-cap` (`0x6F000000`).
+pub const KEY_ARGB: u32 = 0x6F00_0000;
+/// Pressed key-cap fill, `hud.key-pressed` (`0x6FFFFFFF`).
+pub const KEY_PRESSED_ARGB: u32 = 0x6F_FF_FF_FF;
+/// Pressed key glyph, `hud.key-text-pressed` (`0xFF000000`).
+pub const KEY_TEXT_PRESSED_ARGB: u32 = 0xFF00_0000;
+/// Enabled toggle track, `menu.toggle-on` (`0xAF29D67A`).
+pub const TOGGLE_ON_ARGB: u32 = 0xAF29_D67A;
+/// Disabled toggle track, `menu.toggle-off` (`0xAFDE2152`).
+pub const TOGGLE_OFF_ARGB: u32 = 0xAFDE_2152;
+/// Tooltip and editor plate fill, `menu.tooltip` (`0xB4000000`).
+pub const TOOLTIP_ARGB: u32 = 0xB400_0000;
+
+// ---------------------------------------------------------------------------
+// Geometry and motion tokens
+// ---------------------------------------------------------------------------
+
+/// Corner radius in unscaled HUD pixels (Lunar's `radius = 4`).
 pub const DEFAULT_RADIUS: f32 = 4.0;
-/// Panel padding in unscaled HUD pixels.
+/// Panel padding in unscaled HUD pixels (Lunar's text inset, 4).
 pub const DEFAULT_PAD: f32 = 4.0;
 /// Lunar's panel border thickness in unscaled pixels (`borderThickness = 0.5`).
 pub const DEFAULT_BORDER_THICKNESS: f32 = 0.5;
-/// Opaque white text as a signed ARGB integer (`-1 == 0xFFFFFFFF`).
-pub const DEFAULT_TEXT_ARGB: i32 = -1;
 /// Text shadow on by default.
 pub const DEFAULT_SHADOW: bool = true;
+/// The 8 px layout grid (research/112 §3.1: 4 is the base unit, 8 the panel gap).
+pub const GRID: f32 = 8.0;
+/// Fast UI transition, `motion.fast` (research/112 §7).
+pub const MOTION_FAST_MS: u64 = 120;
+/// Standard UI transition, `motion.base`.
+pub const MOTION_BASE_MS: u64 = 150;
 
 /// Look of one HUD panel. Colours are ARGB words (matching Lunar's config format);
 /// [`argb_to_rgba`] converts to the canvas's RGBA byte order.
@@ -60,21 +106,16 @@ impl HudStyle {
         text: DEFAULT_TEXT_ARGB,
     };
 
-    /// Resolves the style a module draws with: the shared defaults overridden by the
-    /// module's `background`, `border`, `textShadow` and `roundedCorners` options and
-    /// the configured theme colours.
-    pub fn from_config(cfg: &Config, m: &ModuleConfig) -> Self {
-        let theme = &cfg.hud.theme;
+    /// Resolves the style a module draws with: the Lunar defaults overridden by the
+    /// module's `background`, `border`, `textShadow` and `roundedCorners` options.
+    /// Colours are always the Lunar tokens - there is no second palette to read.
+    pub fn from_module(m: &ModuleConfig) -> Self {
         Self {
             background: m.option_bool("background").unwrap_or(true),
             border: m.option_bool("border").unwrap_or(false),
             shadow: m.option_bool("textShadow").unwrap_or(DEFAULT_SHADOW),
             rounded: m.option_bool("roundedCorners").unwrap_or(true),
-            panel: rgba_to_argb(theme.panel),
-            border_color: rgba_to_argb(theme.border),
-            radius: DEFAULT_RADIUS,
-            pad: DEFAULT_PAD,
-            text: rgba_to_argb(theme.text) as i32,
+            ..Self::LUNAR_DEFAULT
         }
     }
 
@@ -161,7 +202,37 @@ mod tests {
     }
 
     #[test]
-    fn config_options_override_the_shared_style() {
+    fn palette_tokens_are_lunar_values() {
+        // research/112 §1.2-1.3: one palette, every value Lunar's.
+        assert_eq!(DEFAULT_PANEL_ARGB, 0x6F00_0000, "hud.panel");
+        assert_eq!(DEFAULT_BORDER_ARGB, 0x9F00_0000, "hud.border");
+        assert_eq!(DEFAULT_TEXT_ARGB, -1, "hud.text");
+        assert_eq!(SUBTLE_TEXT_ARGB, 0xAF_FF_FF_FF, "menu.label");
+        assert_eq!(TEXT_SHADOW_ARGB, 0x33_00_00_00, "text shadow");
+        assert_eq!(ACCENT_ARGB, 0x80_57_88_D2, "menu.chip-blue");
+        assert_eq!(HAIRLINE_ARGB, 0x20_FF_FF_FF, "menu.hairline");
+        assert_eq!(HOVER_ARGB, 0x33_FF_FF_FF, "menu.pencil");
+        assert_eq!(SELECTION_ARGB, 0x2A_FF_FF_FF, "menu.selection");
+        assert_eq!(GUIDE_ARGB, 0xFF_D9_3C_FF, "menu.guide");
+        assert_eq!(SCALE_HANDLE_ARGB, 0xFF_7F_FF_D4, "menu.scale-handle");
+        assert_eq!(KEY_ARGB, 0x6F00_0000, "hud.key-cap");
+        assert_eq!(KEY_PRESSED_ARGB, 0x6F_FF_FF_FF, "hud.key-pressed");
+        assert_eq!(KEY_TEXT_PRESSED_ARGB, 0xFF00_0000, "hud.key-text-pressed");
+        assert_eq!(TOGGLE_ON_ARGB, 0xAF29_D67A, "menu.toggle-on");
+        assert_eq!(TOGGLE_OFF_ARGB, 0xAFDE_2152, "menu.toggle-off");
+        assert_eq!(TOOLTIP_ARGB, 0xB400_0000, "menu.tooltip");
+
+        // Geometry and motion tokens.
+        assert_eq!(GRID, 8.0);
+        assert_eq!(MOTION_FAST_MS, 120);
+        assert_eq!(MOTION_BASE_MS, 150);
+        assert_eq!(DEFAULT_RADIUS, 4.0);
+        assert_eq!(DEFAULT_PAD, 4.0);
+        assert_eq!(DEFAULT_BORDER_THICKNESS, 0.5);
+    }
+
+    #[test]
+    fn module_options_override_the_shared_style() {
         let mut cfg = Config::new();
         {
             let m = cfg.modules.get_mut("coordinates").unwrap();
@@ -175,15 +246,16 @@ mod tests {
                 .insert("roundedCorners".into(), serde_json::Value::from(false));
         }
         let m = cfg.module("coordinates").unwrap();
-        let style = HudStyle::from_config(&cfg, m);
+        let style = HudStyle::from_module(m);
         assert!(!style.background);
         assert!(style.border);
         assert!(!style.shadow);
         assert!(!style.rounded);
-        // Theme colours flow through the style.
-        assert_eq!(style.panel_rgba(), cfg.hud.theme.panel);
-        assert_eq!(style.border_rgba(), cfg.hud.theme.border);
-        assert_eq!(style.text_rgba(), cfg.hud.theme.text);
+        // The old HUD theme is not a second palette: colours stay Lunar's.
+        assert_eq!(style.panel, DEFAULT_PANEL_ARGB);
+        assert_eq!(style.border_color, DEFAULT_BORDER_ARGB);
+        assert_eq!(style.text, DEFAULT_TEXT_ARGB);
+        assert_ne!(style.panel_rgba(), cfg.hud.theme.panel, "theme ignored");
     }
 
     #[test]
@@ -232,5 +304,46 @@ mod tests {
         assert!(edge_a > 0x6F, "border adds alpha on the edge, got {edge_a:#x}");
         // Radius 4 rounds the corner: the exact corner pixel is transparent.
         assert_eq!(canvas.pixels()[4 * 64 + 4], 0, "rounded corner stays clear");
+    }
+
+    /// Every bracketed integer list in the production half of the drawing files must be
+    /// a palette token reference, never an inline colour.
+    fn inline_integer_lists(src: &str) -> Vec<String> {
+        let production = src.split("#[cfg(test)]").next().unwrap_or(src);
+        let mut found = Vec::new();
+        let mut rest = production;
+        while let Some(start) = rest.find('[') {
+            rest = &rest[start + 1..];
+            let Some(end) = rest.find(']') else { break };
+            let inner = &rest[..end];
+            rest = &rest[end + 1..];
+            let parts: Vec<&str> = inner.split(',').map(str::trim).collect();
+            if (3..=4).contains(&parts.len())
+                && parts.iter().all(|p| p.parse::<u8>().is_ok())
+            {
+                found.push(format!("[{inner}]"));
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn palette_constants_are_the_only_colours_used_by_the_draw_helpers() {
+        for (name, src) in [
+            ("hud.rs", include_str!("hud.rs")),
+            ("editor.rs", include_str!("editor.rs")),
+            ("lunar_chrome.rs", include_str!("lunar_chrome.rs")),
+            ("hud_extras.rs", include_str!("hud_extras.rs")),
+            ("hud_modules.rs", include_str!("hud_modules.rs")),
+            ("platform.rs", include_str!("platform.rs")),
+        ] {
+            let inline = inline_integer_lists(src);
+            assert!(inline.is_empty(), "{name} inlines colours: {inline:?}");
+            let production = src.split("#[cfg(test)]").next().unwrap_or(src);
+            assert!(
+                !production.contains("hud.theme"),
+                "{name} still reads the old HUD theme"
+            );
+        }
     }
 }

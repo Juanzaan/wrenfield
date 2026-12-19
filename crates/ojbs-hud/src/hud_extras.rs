@@ -23,7 +23,10 @@ use crate::canvas::Canvas;
 use crate::hud::{resolve_lunar_position, LunarAnchor};
 use crate::hud_cache::HudCache;
 use crate::hud_modules::{CustomHud, HudContext, HudLines, HudModule, LinesHud, TextHud};
-use crate::hud_style::HudStyle;
+use crate::hud_style::{
+    argb_to_rgba, HudStyle, ACCENT_ARGB, DEFAULT_RADIUS, DEFAULT_TEXT_ARGB, HAIRLINE_ARGB,
+    KEY_ARGB, SUBTLE_TEXT_ARGB,
+};
 
 /// Hard cap on rows any extra module emits.
 pub const MAX_EXTRA_LINES: usize = 16;
@@ -103,8 +106,8 @@ pub const EXTRAS: &[ExtraModuleDef] = &[
             ("dotRadius", "9"),
             ("snakeThickness", "5"),
             ("drawHead", "true"),
-            ("dotColor", "0xFFFF5555"),
-            ("headColor", "0xFF55FFFF"),
+            ("dotColor", "0x805788D2"),
+            ("headColor", "0xFFFFFFFF"),
         ],
         enabled: false,
     },
@@ -208,7 +211,7 @@ pub const EXTRAS: &[ExtraModuleDef] = &[
             ("type", "PLAYER"),
             ("showTitle", "true"),
             ("slotBounds", "false"),
-            ("slotBoundsColor", "0x60000000"),
+            ("slotBoundsColor", "0x6F000000"),
             ("slotBoundsRadius", "0"),
         ],
         enabled: false,
@@ -548,7 +551,7 @@ fn draw_mouse_strokes(
     if !m.enabled {
         return;
     }
-    let style = HudStyle::from_config(ctx.cfg, &m);
+    let style = HudStyle::from_module(&m);
     // `boxSize`, not `scale`: the shared scale option drives the whole element.
     let box_size = (clamp_px(m.option_f32("boxSize").unwrap_or(60.0), 20.0, 120.0) * s)
         .min(canvas.width() as f32)
@@ -557,8 +560,8 @@ fn draw_mouse_strokes(
     crate::hud::draw_panel_styled(canvas, &style, x, y, box_size, box_size, s);
 
     let (left, right) = ctx.input.cps_values(ctx.now);
-    let dot_color = option_color(&m, "dotColor", [255, 85, 85, 255]);
-    let head_color = option_color(&m, "headColor", [85, 255, 255, 255]);
+    let dot_color = option_color(&m, "dotColor", argb_to_rgba(ACCENT_ARGB));
+    let head_color = option_color(&m, "headColor", argb_to_rgba(DEFAULT_TEXT_ARGB as u32));
     let dot = (clamp_px(m.option_f32("dotRadius").unwrap_or(9.0), 1.0, 30.0) * s)
         .min(box_size * 0.12);
     let thickness = (clamp_px(m.option_f32("snakeThickness").unwrap_or(5.0), 1.0, 15.0) * s)
@@ -1092,7 +1095,7 @@ fn draw_inventory_grid(
     let Some(state) = ctx.state.filter(|st| st.in_game) else {
         return;
     };
-    let style = HudStyle::from_config(ctx.cfg, &m);
+    let style = HudStyle::from_module(&m);
     let style_rev = style.revision();
     let (cols, rows, title) = inventory_grid(m.option_str("type").unwrap_or("PLAYER"));
     let show_title = m.option_bool("showTitle").unwrap_or(true);
@@ -1133,7 +1136,7 @@ fn draw_inventory_grid(
             style_rev,
         );
     }
-    let bounds_color = option_color(&m, "slotBoundsColor", [0, 0, 0, 0x60]);
+    let bounds_color = option_color(&m, "slotBoundsColor", argb_to_rgba(KEY_ARGB));
     let slot_radius = clamp_px(m.option_f32("slotBoundsRadius").unwrap_or(0.0), 0.0, 8.0) * s;
     let show_bounds = m.option_bool("slotBounds").unwrap_or(false);
     let grid_top = y + pad + title_h;
@@ -1147,14 +1150,14 @@ fn draw_inventory_grid(
             }
             let idx = row * cols + col;
             if let Some(Some(label)) = cells.get(idx) {
-                canvas.fill_rounded_rect(sx, sy, slot, slot, slot_radius, ctx.cfg.hud.theme.key);
+                canvas.fill_rounded_rect(sx, sy, slot, slot, slot_radius, argb_to_rgba(KEY_ARGB));
                 let first: String = label.chars().take(1).collect();
                 canvas.draw_text_vcenter_centered(
                     sx + slot * 0.5,
                     sy + slot * 0.5,
                     &first,
                     label_px,
-                    ctx.cfg.hud.theme.text,
+                    argb_to_rgba(DEFAULT_TEXT_ARGB as u32),
                 );
             }
         }
@@ -1166,7 +1169,7 @@ fn draw_inventory_grid(
 // ---------------------------------------------------------------------------
 
 /// Bounded head/name card derived from the snapshot: the first tab-list name (or the
-/// world name), the server/world subtitle and a stable colour from the name hash.
+/// world name), the server/world subtitle and Lunar's single accent for the head.
 pub fn player_card(state: &GameState) -> (String, String, [u8; 4]) {
     let name = state
         .tab_players
@@ -1194,15 +1197,7 @@ pub fn player_card(state: &GameState) -> (String, String, [u8; 4]) {
             _ => "Overworld".to_string(),
         }
     };
-    let hash = name
-        .bytes()
-        .fold(2166136261u32, |h, b| (h ^ b as u32).wrapping_mul(16777619));
-    let color = [
-        (hash & 0xff) as u8,
-        ((hash >> 8) & 0xff) as u8,
-        ((hash >> 16) & 0xff) as u8,
-        255,
-    ];
+    let color = argb_to_rgba(ACCENT_ARGB);
     (name, subtitle, color)
 }
 
@@ -1222,7 +1217,7 @@ fn draw_player_preview(
         return;
     };
     let (name, subtitle, head_color) = player_card(state);
-    let style = HudStyle::from_config(ctx.cfg, &m);
+    let style = HudStyle::from_module(&m);
     let style_rev = style.revision();
     let nametag = m.option_bool("nametag").unwrap_or(false);
     let paper_doll = m.option_bool("paperDoll").unwrap_or(false);
@@ -1261,7 +1256,7 @@ fn draw_player_preview(
 
     let hx = x + (w - head) * 0.5;
     let hy = y + pad;
-    canvas.fill_rounded_rect(hx, hy, head, head, 6.0 * s, head_color);
+    canvas.fill_rounded_rect(hx, hy, head, head, DEFAULT_RADIUS * s, head_color);
     // Rotation/pitch move a bounded highlight across the head instead of a 3D render.
     let phase = rotation.to_radians();
     let pitch_fraction = ((pitch + 90.0) / 180.0).clamp(0.0, 1.0);
@@ -1272,7 +1267,7 @@ fn draw_player_preview(
         hi,
         hi,
         hi * 0.5,
-        [255, 255, 255, 90],
+        argb_to_rgba(HAIRLINE_ARGB),
     );
     let initial: String = name.chars().take(1).collect();
     canvas.draw_text_vcenter_centered(
@@ -1280,7 +1275,7 @@ fn draw_player_preview(
         hy + head * 0.5,
         &initial,
         (head * 0.5).clamp(6.0, 40.0),
-        [255, 255, 255, 235],
+        argb_to_rgba(DEFAULT_TEXT_ARGB as u32),
     );
     if paper_doll {
         canvas.fill_rounded_rect(
@@ -1288,13 +1283,8 @@ fn draw_player_preview(
             hy + head + 3.0 * s,
             head * 0.6,
             body,
-            4.0 * s,
-            [
-                head_color[0] / 2,
-                head_color[1] / 2,
-                head_color[2] / 2,
-                head_color[3],
-            ],
+            DEFAULT_RADIUS * s,
+            argb_to_rgba(KEY_ARGB),
         );
     }
     if nametag {
@@ -1322,7 +1312,7 @@ fn draw_player_preview(
             top + canvas.line_height(name_px) + 2.0 * s,
             &subtitle,
             sub_px,
-            ctx.cfg.hud.theme.text_dim,
+            argb_to_rgba(SUBTLE_TEXT_ARGB),
             style.shadow,
             s,
             style_rev,
@@ -1444,7 +1434,7 @@ mod tests {
             }
         }
         // Shared Lunar chrome defaults apply to every extra.
-        let style = HudStyle::from_config(&Config::new(), &EXTRAS[0].module_config());
+        let style = HudStyle::from_module(&EXTRAS[0].module_config());
         assert_eq!(style.radius, 4.0);
         assert_eq!(style.pad, 4.0);
         assert!(style.background);
@@ -1670,7 +1660,7 @@ mod tests {
         let (name, subtitle, color) = player_card(&st);
         assert_eq!(name, "olliE");
         assert_eq!(subtitle, "mc.example.net:25565");
-        assert_eq!(color[3], 255);
+        assert_eq!(color, argb_to_rgba(ACCENT_ARGB), "Lunar's single accent");
         let again = player_card(&st);
         assert_eq!(again, (name, subtitle, color), "no per-frame randomness");
         let empty = GameState::default();

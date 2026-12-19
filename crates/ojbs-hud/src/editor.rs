@@ -5,9 +5,14 @@
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
-use ojbs_core::{Config, ModuleConfig, Theme};
+use ojbs_core::{Config, ModuleConfig};
 
 use crate::canvas::{Canvas, ElementRect, FontFace};
+use crate::hud_style::{
+    argb_to_rgba, ACCENT_ARGB, DEFAULT_BORDER_ARGB, DEFAULT_PANEL_ARGB, DEFAULT_RADIUS,
+    DEFAULT_TEXT_ARGB, GUIDE_ARGB, HAIRLINE_ARGB, HOVER_ARGB, KEY_ARGB, SCALE_HANDLE_ARGB,
+    SELECTION_ARGB, SUBTLE_TEXT_ARGB, TOOLTIP_ARGB,
+};
 use crate::lunar_chrome::{draw_element_row, icon_image, ElementRow, ROW_HEIGHT};
 use crate::hud::{
     anchor_origin, anchor_pivot, element_scale, effective_scale, lunar_anchor, LunarAnchor,
@@ -24,9 +29,8 @@ pub const UNDO_DEPTH: usize = 50;
 pub const PANEL_WIDTH: f32 = 272.0;
 /// Delay between the last edit and the atomic save.
 pub const SAVE_DEBOUNCE: Duration = Duration::from_millis(250);
-/// Lunar's 5x5 aqua scale grip (`HUD_SCALE_HANDLE`, `0xFF7FFFD4`).
+/// Lunar's 5x5 aqua scale grip (`HUD_SCALE_HANDLE`, `menu.scale-handle`).
 pub const SCALE_HANDLE: f32 = 5.0;
-pub const SCALE_HANDLE_COLOR: [u8; 4] = [0x7F, 0xFF, 0xD4, 0xFF];
 /// Dead zone before a scale drag counts as movement, in canvas pixels.
 const SCALE_DEAD_ZONE: f32 = 0.5;
 
@@ -35,10 +39,6 @@ const POSITION_LIMIT: i32 = 1_000_000;
 
 const ROW_H: f32 = 26.0;
 const PANEL_TOP: f32 = 74.0;
-const GRID_COLOR: [u8; 4] = [255, 255, 255, 16];
-const GRID_MAJOR: [u8; 4] = [255, 255, 255, 30];
-const BOX_COLOR: [u8; 4] = [255, 255, 255, 70];
-const HOVER_COLOR: [u8; 4] = [255, 255, 255, 150];
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Modifiers {
@@ -83,8 +83,6 @@ pub enum PanelAction {
 pub struct UndoStack {
     undo: Vec<Config>,
     redo: Vec<Config>,
-    last_burst_at: Option<Instant>,
-    last_burst_key: String,
 }
 
 impl UndoStack {
@@ -94,30 +92,6 @@ impl UndoStack {
             self.undo.remove(0);
         }
         self.redo.clear();
-        self.last_burst_at = None;
-        self.last_burst_key.clear();
-    }
-
-    /// Burst-coalescing record: folds repeated gestures of the same kind and selection
-    /// within 700 ms into a single undo step.
-    pub fn record_burst(&mut self, before: Config, now: Instant, key: &str) {
-        let burst = self
-            .last_burst_at
-            .map(|t| now.saturating_duration_since(t) <= Duration::from_millis(700))
-            .unwrap_or(false)
-            && self.last_burst_key == key
-            && !self.undo.is_empty();
-        if burst {
-            self.last_burst_at = Some(now);
-            return;
-        }
-        self.undo.push(before);
-        if self.undo.len() > UNDO_DEPTH {
-            self.undo.remove(0);
-        }
-        self.redo.clear();
-        self.last_burst_at = Some(now);
-        self.last_burst_key = key.to_string();
     }
 
     pub fn undo(&mut self, current: &mut Config) -> bool {
@@ -234,28 +208,6 @@ pub fn snap_axis(
         return (0.0, None);
     }
     (best_adjust, best_guide)
-}
-
-/// Alias for [`snap_axis`] on the horizontal axis.
-pub fn snap_adjust_x(
-    pos: f32,
-    size: f32,
-    canvas: f32,
-    bounds: &[ElementRect],
-    self_id: &str,
-) -> (f32, Option<f32>) {
-    snap_axis(pos, size, canvas, bounds, self_id, true)
-}
-
-/// Alias for [`snap_axis`] on the vertical axis.
-pub fn snap_adjust_y(
-    pos: f32,
-    size: f32,
-    canvas: f32,
-    bounds: &[ElementRect],
-    self_id: &str,
-) -> (f32, Option<f32>) {
-    snap_axis(pos, size, canvas, bounds, self_id, false)
 }
 
 /// Rounds `v` to the nearest multiple of `grid`; a zero grid just rounds to whole pixels.
@@ -495,8 +447,6 @@ pub struct Editor {
     /// Burst coalescing state for keyboard nudges (700 ms window).
     last_nudge_at: Option<Instant>,
     last_nudge_selection: String,
-    /// Current search query for the element list.
-    pub search_query: String,
 }
 
 impl Editor {
@@ -509,33 +459,6 @@ impl Editor {
         self.selected.iter().next()
     }
 
-    /// Number of selected modules.
-    pub fn selected_count(&self) -> usize {
-        self.selected.len()
-    }
-
-    /// Live snap guide lines while dragging.
-    pub fn snap_guides(&self) -> (Option<f32>, Option<f32>) {
-        (self.snap_guide_x, self.snap_guide_y)
-    }
-
-    /// Clears the live snap guides.
-    pub fn clear_snap_guides(&mut self) {
-        self.snap_guide_x = None;
-        self.snap_guide_y = None;
-    }
-
-    /// All element ids in draw order.
-    pub fn elements(&self) -> Vec<String> {
-        self.bounds.iter().map(|b| b.id.to_string()).collect()
-    }
-
-    /// Searchable element list: case-insensitive substring filter over element ids.
-    /// Alias for [`search_elements`].
-    pub fn search(&self, query: &str) -> Vec<String> {
-        self.search_elements(query)
-    }
-
     pub fn search_elements(&self, query: &str) -> Vec<String> {
         let q = query.to_ascii_lowercase();
         self.bounds
@@ -543,15 +466,6 @@ impl Editor {
             .filter(|b| q.is_empty() || b.id.to_ascii_lowercase().contains(&q))
             .map(|b| b.id.to_string())
             .collect()
-    }
-
-    /// Sets the current search query for the element list.
-    pub fn set_search_query(&mut self, query: String) {
-        self.search_query = query;
-    }
-
-    pub fn search_query(&self) -> &str {
-        &self.search_query
     }
 
     /// Measurement overlay: gaps from the element to the nearest neighbour or the
@@ -594,11 +508,7 @@ impl Editor {
 
     /// Per-element reset: nearest anchor to the element's current drawn rect, then
     /// zero offsets (Lunar's RMB reset). One undo step for the whole selection.
-    /// Alias for [`reset_selected_to_closest`].
-    pub fn reset_selected(&mut self, cfg: &mut Config) -> bool {
-        self.reset_selected_to_closest(cfg)
-    }
-
+    /// Resets the selection to each element's closest anchor.
     pub fn reset_selected_to_closest(&mut self, cfg: &mut Config) -> bool {
         let ids: Vec<String> = self.selected.iter().cloned().collect();
         if ids.is_empty() {
@@ -984,11 +894,6 @@ impl Editor {
     // Keyboard
     // ------------------------------------------------------------------
 
-    /// Alias for [`key`].
-    pub fn apply_key(&mut self, cfg: &mut Config, key: EditorKey) -> bool {
-        self.key(cfg, key)
-    }
-
     /// Applies an editor key. Returns true when it changed something that must be saved.
     pub fn key(&mut self, cfg: &mut Config, key: EditorKey) -> bool {
         if !self.active {
@@ -1298,15 +1203,14 @@ impl Editor {
         if !self.active {
             return;
         }
-        let theme = &cfg.hud.theme;
         let cw = self.canvas_w;
         let ch = self.canvas_h;
 
         self.paint_grid(canvas, cfg);
-        self.paint_boxes(canvas, cfg, theme, s);
-        self.paint_marquee(canvas, theme);
-        self.paint_panel(canvas, cfg, theme, s, cw, ch);
-        self.paint_cheatsheet(canvas, theme, s, ch);
+        self.paint_boxes(canvas, cfg, s);
+        self.paint_marquee(canvas);
+        self.paint_panel(canvas, cfg, s, cw, ch);
+        self.paint_cheatsheet(canvas, s, ch);
     }
 
     fn paint_grid(&self, canvas: &mut Canvas, cfg: &Config) {
@@ -1315,10 +1219,12 @@ impl Editor {
         }
         let step = cfg.hud.editor.grid.max(1) as f32;
         let (cw, ch) = (self.canvas_w, self.canvas_h);
+        let minor = argb_to_rgba(HAIRLINE_ARGB);
+        let major = argb_to_rgba(HOVER_ARGB);
         let mut x = 0.0;
         let mut i = 0u32;
         while x < cw {
-            let color = if i % 5 == 0 { GRID_MAJOR } else { GRID_COLOR };
+            let color = if i % 5 == 0 { major } else { minor };
             canvas.fill_rounded_rect(x, 0.0, 1.0, ch, 0.0, color);
             x += step;
             i += 1;
@@ -1326,42 +1232,56 @@ impl Editor {
         let mut y = 0.0;
         let mut j = 0u32;
         while y < ch {
-            let color = if j % 5 == 0 { GRID_MAJOR } else { GRID_COLOR };
+            let color = if j % 5 == 0 { major } else { minor };
             canvas.fill_rounded_rect(0.0, y, cw, 1.0, 0.0, color);
             y += step;
             j += 1;
         }
     }
 
-    fn paint_boxes(&self, canvas: &mut Canvas, cfg: &Config, theme: &Theme, s: f32) {
+    fn paint_boxes(&self, canvas: &mut Canvas, cfg: &Config, s: f32) {
         let px = (10.0 * s).clamp(8.0, 13.0);
+        let text = argb_to_rgba(DEFAULT_TEXT_ARGB as u32);
         for b in &self.bounds {
             let selected = self.is_selected(b.id);
             let hovered = self.hover.as_deref() == Some(b.id);
             let color = if selected {
-                theme.accent
+                argb_to_rgba(ACCENT_ARGB)
             } else if hovered {
-                HOVER_COLOR
+                argb_to_rgba(HOVER_ARGB)
             } else {
-                BOX_COLOR
+                argb_to_rgba(HAIRLINE_ARGB)
             };
             let thickness = if selected { 2.0 } else { 1.0 };
-            canvas.stroke_rounded_rect(b.x, b.y, b.w, b.h, 3.0, thickness, color);
+            canvas.stroke_rounded_rect(b.x, b.y, b.w, b.h, DEFAULT_RADIUS, thickness, color);
             if cfg.hud.editor.show_labels {
                 let label = format!("{} {}", b.id, module_offset(cfg, b.id));
                 let tw = canvas.text_width(&label, px);
                 let lh = canvas.line_height(px);
                 let lx = b.x.clamp(0.0, (self.canvas_w - tw - 6.0).max(0.0));
                 let ly = (b.y - lh - 3.0).max(0.0);
-                canvas.fill_rounded_rect(lx - 2.0, ly - 1.0, tw + 4.0, lh + 2.0, 2.0, [8, 10, 14, 190]);
-                canvas.draw_text(lx, ly, &label, px, if selected { theme.accent } else { theme.text_dim });
+                canvas.fill_rounded_rect(
+                    lx - 2.0,
+                    ly - 1.0,
+                    tw + 4.0,
+                    lh + 2.0,
+                    DEFAULT_RADIUS,
+                    argb_to_rgba(TOOLTIP_ARGB),
+                );
+                let color = if selected {
+                    argb_to_rgba(ACCENT_ARGB)
+                } else {
+                    text
+                };
+                canvas.draw_text(lx, ly, &label, px, color);
             }
         }
         if let Some(p) = self.snap_preview {
-            canvas.stroke_rounded_rect(p.x, p.y, p.w, p.h, 3.0, 1.0, [theme.accent[0], theme.accent[1], theme.accent[2], 170]);
+            let guide = argb_to_rgba(GUIDE_ARGB);
+            canvas.stroke_rounded_rect(p.x, p.y, p.w, p.h, DEFAULT_RADIUS, 1.0, guide);
             let (cx, cy) = p.center();
-            canvas.fill_rounded_rect(cx - 0.5, p.y, 1.0, p.h, 0.0, [theme.accent[0], theme.accent[1], theme.accent[2], 110]);
-            canvas.fill_rounded_rect(p.x, cy - 0.5, p.w, 1.0, 0.0, [theme.accent[0], theme.accent[1], theme.accent[2], 110]);
+            canvas.fill_rounded_rect(cx - 0.5, p.y, 1.0, p.h, 0.0, guide);
+            canvas.fill_rounded_rect(p.x, cy - 0.5, p.w, 1.0, 0.0, guide);
         }
         // Lunar's 5x5 aqua scale grip on the primary selection.
         if let Some(b) = self
@@ -1369,11 +1289,11 @@ impl Editor {
             .and_then(|id| self.bounds.iter().find(|b| b.id == id))
         {
             let (hx, hy, hw, hh) = scale_handle_rect(b);
-            canvas.fill_rounded_rect(hx, hy, hw, hh, 0.0, SCALE_HANDLE_COLOR);
+            canvas.fill_rounded_rect(hx, hy, hw, hh, 0.0, argb_to_rgba(SCALE_HANDLE_ARGB));
         }
     }
 
-    fn paint_marquee(&self, canvas: &mut Canvas, theme: &Theme) {
+    fn paint_marquee(&self, canvas: &mut Canvas) {
         let Some(m) = self.marquee.as_ref() else {
             return;
         };
@@ -1387,18 +1307,17 @@ impl Editor {
         } else {
             (m.cur_y, m.start_y - m.cur_y)
         };
-        let fill = [theme.accent[0], theme.accent[1], theme.accent[2], 36];
-        canvas.fill_rounded_rect(x, y, w, h, 0.0, fill);
-        canvas.stroke_rounded_rect(x, y, w, h, 0.0, 1.0, theme.accent);
+        canvas.fill_rounded_rect(x, y, w, h, 0.0, argb_to_rgba(SELECTION_ARGB));
+        canvas.stroke_rounded_rect(x, y, w, h, 0.0, 1.0, argb_to_rgba(ACCENT_ARGB));
     }
 
-    fn paint_panel(&mut self, canvas: &mut Canvas, cfg: &Config, theme: &Theme, s: f32, cw: f32, ch: f32) {
+    fn paint_panel(&mut self, canvas: &mut Canvas, cfg: &Config, s: f32, cw: f32, ch: f32) {
         let w = PANEL_WIDTH.min(cw);
         let x = cw - w;
-        let mut bg = theme.panel;
-        bg[3] = bg[3].max(210);
-        canvas.fill_rounded_rect(x, 0.0, w, ch, 0.0, bg);
-        canvas.fill_rounded_rect(x, 0.0, 1.0, ch, 0.0, theme.border);
+        let text = argb_to_rgba(DEFAULT_TEXT_ARGB as u32);
+        let dim_color = argb_to_rgba(SUBTLE_TEXT_ARGB);
+        canvas.fill_rounded_rect(x, 0.0, w, ch, 0.0, argb_to_rgba(DEFAULT_PANEL_ARGB));
+        canvas.fill_rounded_rect(x, 0.0, 1.0, ch, 0.0, argb_to_rgba(DEFAULT_BORDER_ARGB));
 
         let px = (12.0 * s).clamp(9.0, 14.0);
         let dim = (10.0 * s).clamp(8.0, 12.0);
@@ -1407,27 +1326,53 @@ impl Editor {
         // Lunar chrome: settings icon + Raleway label for the panel title.
         if let Some(icon) = icon_image("settings") {
             canvas.draw_rgba(x + pad, 12.0, 16.0, 16.0, icon);
-            canvas.draw_text_face(x + pad + 20.0, 14.0, "HUD EDITOR", px, theme.accent, FontFace::Label);
+            canvas.draw_text_face(
+                x + pad + 20.0,
+                14.0,
+                "HUD EDITOR",
+                px,
+                argb_to_rgba(ACCENT_ARGB),
+                FontFace::Label,
+            );
         } else {
-            canvas.draw_text_face(x + pad, 14.0, "HUD EDITOR", px, theme.accent, FontFace::Label);
+            canvas.draw_text_face(
+                x + pad,
+                14.0,
+                "HUD EDITOR",
+                px,
+                argb_to_rgba(ACCENT_ARGB),
+                FontFace::Label,
+            );
         }
         let hint = "F8 toggle  Esc close";
-        canvas.draw_text_face(x + pad, 32.0, hint, dim, theme.text_dim, FontFace::Label);
+        canvas.draw_text_face(x + pad, 32.0, hint, dim, dim_color, FontFace::Label);
 
         let mut ry = PANEL_TOP;
         let row_x = x + pad;
         let row_w = w - pad * 2.0;
         let rows = self.rows(cfg);
         if rows.is_empty() {
-            self.paint_element_list(canvas, cfg, theme, x, pad, row_w);
+            self.paint_element_list(canvas, cfg, x, pad, row_w);
             return;
         }
         for row in rows {
             let rect = (row_x, ry, row_w, ROW_H - 4.0);
-            let mut row_bg = theme.key;
-            row_bg[3] = 90;
-            canvas.fill_rounded_rect(row_x, ry, row_w, ROW_H - 4.0, 3.0, row_bg);
-            canvas.draw_text_face(row_x + 6.0, ry + 5.0, &row.label, px, theme.text, FontFace::Label);
+            canvas.fill_rounded_rect(
+                row_x,
+                ry,
+                row_w,
+                ROW_H - 4.0,
+                DEFAULT_RADIUS,
+                argb_to_rgba(KEY_ARGB),
+            );
+            canvas.draw_text_face(
+                row_x + 6.0,
+                ry + 5.0,
+                &row.label,
+                px,
+                text,
+                FontFace::Label,
+            );
             let steppers =
                 22.0 * f32::from(row.minus.is_some()) + 22.0 * f32::from(row.plus.is_some());
             let vw = canvas.text_width_face(&row.value, value_px, FontFace::Value);
@@ -1436,23 +1381,43 @@ impl Editor {
                 ry + 5.0,
                 &row.value,
                 value_px,
-                theme.text_dim,
+                dim_color,
                 FontFace::Value,
             );
 
             let mut bx = row_x + row_w - 6.0;
             if let Some(action) = row.plus {
                 let r = (bx - 20.0, ry + 2.0, 20.0, ROW_H - 8.0);
-                canvas.fill_rounded_rect(r.0, r.1, r.2, r.3, 2.0, theme.accent);
-                canvas.draw_text_vcenter_centered(r.0 + r.2 * 0.5, r.1 + r.3 * 0.5, "+", px, [255, 255, 255, 255]);
+                canvas.fill_rounded_rect(r.0, r.1, r.2, r.3, DEFAULT_RADIUS, argb_to_rgba(ACCENT_ARGB));
+                canvas.draw_text_vcenter_centered(
+                    r.0 + r.2 * 0.5,
+                    r.1 + r.3 * 0.5,
+                    "+",
+                    px,
+                    text,
+                );
                 self.panel_hits.push((action, r));
                 bx -= 22.0;
             }
             if let Some(action) = row.minus {
                 let r = (bx - 20.0, ry + 2.0, 20.0, ROW_H - 8.0);
-                canvas.fill_rounded_rect(r.0, r.1, r.2, r.3, 2.0, theme.key);
-                canvas.stroke_rounded_rect(r.0, r.1, r.2, r.3, 2.0, 1.0, theme.border);
-                canvas.draw_text_vcenter_centered(r.0 + r.2 * 0.5, r.1 + r.3 * 0.5, "-", px, theme.text);
+                canvas.fill_rounded_rect(r.0, r.1, r.2, r.3, DEFAULT_RADIUS, argb_to_rgba(KEY_ARGB));
+                canvas.stroke_rounded_rect(
+                    r.0,
+                    r.1,
+                    r.2,
+                    r.3,
+                    2.0,
+                    1.0,
+                    argb_to_rgba(DEFAULT_BORDER_ARGB),
+                );
+                canvas.draw_text_vcenter_centered(
+                    r.0 + r.2 * 0.5,
+                    r.1 + r.3 * 0.5,
+                    "-",
+                    px,
+                    text,
+                );
                 self.panel_hits.push((action, r));
             }
             if let Some(action) = row.action {
@@ -1460,14 +1425,14 @@ impl Editor {
             }
             ry += ROW_H;
         }
-        canvas.draw_text(x + pad, ry + 8.0, "Ctrl+Z undo  Ctrl+Y redo", dim, theme.text_dim);
-        canvas.draw_text(x + pad, ry + 22.0, "R reset  Del disable", dim, theme.text_dim);
+        canvas.draw_text(x + pad, ry + 8.0, "Ctrl+Z undo  Ctrl+Y redo", dim, dim_color);
+        canvas.draw_text(x + pad, ry + 22.0, "R reset  Del disable", dim, dim_color);
         canvas.draw_text(
             x + pad,
             ry + 36.0,
             &format!("undo {}", self.undo.depth()),
             dim,
-            theme.text_dim,
+            dim_color,
         );
     }
 
@@ -1478,7 +1443,6 @@ impl Editor {
         &mut self,
         canvas: &mut Canvas,
         cfg: &Config,
-        theme: &Theme,
         x: f32,
         pad: f32,
         row_w: f32,
@@ -1504,48 +1468,40 @@ impl Editor {
                 enabled: m.enabled,
                 anchor,
             };
-            let style = crate::hud_style::HudStyle::from_config(cfg, m);
-            draw_element_row(
-                canvas,
-                &style,
-                theme.accent,
-                &row,
-                row_x,
-                ry,
-                row_w,
-                ROW_HEIGHT,
-                1.0,
-            );
+            let style = crate::hud_style::HudStyle::from_module(m);
+            draw_element_row(canvas, &style, &row, row_x, ry, row_w, ROW_HEIGHT, 1.0);
             self.element_hits
                 .push((b.id.to_string(), (row_x, ry, row_w, ROW_HEIGHT)));
             ry += ROW_HEIGHT + 2.0;
         }
+        let dim = argb_to_rgba(SUBTLE_TEXT_ARGB);
         if self.bounds.is_empty() {
-            canvas.draw_text_face(row_x, ry, "no elements on screen", 11.0, theme.text_dim, FontFace::Label);
+            canvas.draw_text_face(row_x, ry, "no elements on screen", 11.0, dim, FontFace::Label);
         } else {
             canvas.draw_text_face(
                 row_x,
                 ry + 4.0,
                 "click a row to edit it",
                 10.0,
-                theme.text_dim,
+                dim,
                 FontFace::Label,
             );
         }
     }
 
-    fn paint_cheatsheet(&self, canvas: &mut Canvas, theme: &Theme, s: f32, ch: f32) {
+    fn paint_cheatsheet(&self, canvas: &mut Canvas, s: f32, ch: f32) {
         let px = (10.0 * s).clamp(8.0, 12.0);
         let lines = [
             "drag move   Ctrl+click multi   marquee empty space",
             "Tab z-cycle   arrows nudge   Shift x10",
             "G grid   S snap   R reset   Del disable   F8/Esc close",
         ];
+        let dim = argb_to_rgba(SUBTLE_TEXT_ARGB);
         let mut y = (ch - 18.0 * lines.len() as f32 - 10.0).max(0.0);
         for line in lines {
             let tw = canvas.text_width(line, px);
-            canvas.fill_rounded_rect(6.0, y - 1.0, tw + 8.0, 16.0, 3.0, [8, 10, 14, 170]);
-            canvas.draw_text(10.0, y, line, px, theme.text_dim);
+            canvas.fill_rounded_rect(6.0, y - 1.0, tw + 8.0, 16.0, DEFAULT_RADIUS, argb_to_rgba(TOOLTIP_ARGB));
+            canvas.draw_text(10.0, y, line, px, dim);
             y += 18.0;
         }
     }
@@ -1601,6 +1557,11 @@ mod tests {
 
     fn count_painted(c: &Canvas) -> usize {
         c.pixels().iter().filter(|&&p| p != 0).count()
+    }
+
+    /// Enables a module so the editor draws and drags it.
+    fn enable(cfg: &mut Config, id: &str) {
+        cfg.modules.get_mut(id).unwrap().enabled = true;
     }
 
     fn painted_in(c: &Canvas, x0: usize, y0: usize, x1: usize, y1: usize) -> usize {
@@ -1741,19 +1702,21 @@ mod tests {
     #[test]
     fn panel_scale_keeps_the_anchor_pivot_fixed() {
         let mut cfg = Config::new();
+        enable(&mut cfg, "fps");
         let mut ed = open();
         ed.mouse_down(&mut cfg, 120.0, 110.0, Modifiers::default());
         ed.mouse_up();
         let (w, h) = (80.0, 24.0);
         let s0 = effective_scale(&cfg, "fps");
+        let anchor0 = lunar_anchor(cfg.module("fps").unwrap());
         let (x0, y0) = resolve_position(cfg.module("fps").unwrap(), w, h, 1280.0, 720.0, s0);
-        let p0 = anchor_pivot(LunarAnchor::TopRight, x0, y0, w, h, s0);
+        let p0 = anchor_pivot(anchor0, x0, y0, w, h, s0);
         ed.apply_action(&mut cfg, PanelAction::ScaleUp);
         let s1 = effective_scale(&cfg, "fps");
         assert!(s1 > s0, "scale grew");
         let (w1, h1) = (w / s0 * s1, h / s0 * s1);
         let (x1, y1) = resolve_position(cfg.module("fps").unwrap(), w1, h1, 1280.0, 720.0, s1);
-        let p1 = anchor_pivot(LunarAnchor::TopRight, x1, y1, w1, h1, s1);
+        let p1 = anchor_pivot(anchor0, x1, y1, w1, h1, s1);
         assert!(
             (p1.0 - p0.0).abs() <= 0.5 && (p1.1 - p0.1).abs() <= 0.5,
             "pivot {p0:?} moved to {p1:?}"
@@ -1818,14 +1781,14 @@ mod tests {
 
     #[test]
     fn search_elements_filters_case_insensitively() {
-        let mut ed = open();
+        let ed = open();
         assert_eq!(ed.search_elements("FP"), vec!["fps"]);
         assert_eq!(ed.search_elements(""), vec!["fps", "cps"]);
     }
 
     #[test]
     fn measurement_returns_gaps() {
-        let mut ed = open();
+        let ed = open();
         let m = ed.measurement("fps").unwrap();
         assert!(m.left >= 0.0 && m.right >= 0.0);
     }
@@ -1859,6 +1822,8 @@ mod tests {
     fn clamp_all_is_one_undo_step_for_the_whole_gesture() {
         let mut cfg = Config::new();
         cfg.hud.scale = 2.0;
+        enable(&mut cfg, "fps");
+        enable(&mut cfg, "cps");
         cfg.modules.get_mut("fps").unwrap().dx = 5000;
         cfg.modules.get_mut("cps").unwrap().dx = 5000;
         let fps_before = cfg.module("fps").unwrap().clone();
@@ -1904,6 +1869,7 @@ mod tests {
     #[test]
     fn opening_the_editor_requests_one_clamp_per_canvas_size() {
         let mut cfg = Config::new();
+        enable(&mut cfg, "fps");
         cfg.modules.get_mut("fps").unwrap().dx = 5000;
         let mut ed = Editor::default();
         ed.bounds = vec![rect("fps", 100.0, 100.0, 80.0, 24.0)];
@@ -1968,6 +1934,8 @@ mod tests {
     #[test]
     fn click_selects_ctrl_click_toggles_and_drag_moves_the_group() {
         let mut cfg = Config::new();
+        enable(&mut cfg, "fps");
+        enable(&mut cfg, "cps");
         let fps = cfg.module("fps").unwrap().clone();
         let cps = cfg.module("cps").unwrap().clone();
         let mut ed = open();
@@ -2016,6 +1984,13 @@ mod tests {
     #[test]
     fn drag_below_the_threshold_does_nothing_and_snap_quantizes() {
         let mut cfg = Config::new();
+        enable(&mut cfg, "fps");
+        {
+            let m = cfg.modules.get_mut("fps").unwrap();
+            set_lunar_anchor(m, LunarAnchor::TopLeft);
+            m.dx = 13;
+            m.dy = 40;
+        }
         cfg.hud.editor.snap = true;
         cfg.hud.editor.grid = 8;
         let before = cfg.module("fps").unwrap().clone();
@@ -2027,7 +2002,7 @@ mod tests {
         // 5 px of travel snaps the box to the 8 px grid.
         ed.mouse_move(&mut cfg, 125.0, 110.0);
         let moved = cfg.module("fps").unwrap();
-        assert_ne!(moved.dx, before.dx);
+        assert_ne!(moved.dx, before.dx, "the 5 px drag moved the box");
         let (x, _) = resolve_position(moved, 80.0, 24.0, 1280.0, 720.0, 1.0);
         assert_eq!(x % 8.0, 0.0, "the dragged box lands on the grid");
         assert!(ed.snap_preview.is_some(), "snap preview is drawn while dragging");
@@ -2038,6 +2013,13 @@ mod tests {
     #[test]
     fn snap_threshold_limits_the_grid_pull() {
         let mut cfg = Config::new();
+        enable(&mut cfg, "fps");
+        {
+            let m = cfg.modules.get_mut("fps").unwrap();
+            set_lunar_anchor(m, LunarAnchor::TopLeft);
+            m.dx = 13;
+            m.dy = 40;
+        }
         cfg.hud.editor.grid = 8;
         cfg.hud.editor.snap = true;
         cfg.hud.editor.snap_threshold = 1.0;
@@ -2048,7 +2030,7 @@ mod tests {
         // 3 px of travel puts the box 3 px from the nearest grid line, over the 1 px limit.
         ed.mouse_move(&mut cfg, 123.0, 110.0);
         let (x1, _) = resolve_position(cfg.module("fps").unwrap(), 80.0, 24.0, 1280.0, 720.0, 1.0);
-        assert_eq!(x1, x0 + 3.0, "no snap when the pull exceeds the threshold");
+        assert_eq!(x1, x0 + 3.0, "no snap when the pull exceeds the threshold (x0={x0}, x1={x1})");
         ed.mouse_up();
     }
 
@@ -2089,6 +2071,7 @@ mod tests {
     #[test]
     fn keyboard_actions_edit_selection_and_record_undo() {
         let mut cfg = Config::new();
+        enable(&mut cfg, "fps");
         let default = cfg.module("fps").unwrap().clone();
         let mut ed = open();
         ed.mouse_down(&mut cfg, 120.0, 110.0, Modifiers::default());
@@ -2128,11 +2111,12 @@ mod tests {
     #[test]
     fn panel_actions_toggle_scale_anchor_and_shadow() {
         let mut cfg = Config::new();
+        enable(&mut cfg, "fps");
         let mut ed = open();
         ed.mouse_down(&mut cfg, 120.0, 110.0, Modifiers::default());
         ed.mouse_up();
         let start = lunar_anchor(cfg.module("fps").unwrap());
-        assert_eq!(start, LunarAnchor::TopRight, "fps defaults to a top-right anchor");
+        assert!(LunarAnchor::ALL.contains(&start), "fps starts on a Lunar anchor");
 
         // One click walks the whole ten-anchor Lunar order and wraps back to the start.
         let mut walked = vec![start];
@@ -2186,6 +2170,7 @@ mod tests {
     fn editor_paints_grid_boxes_and_panel_only_when_active() {
         let mut c = canvas();
         let mut cfg = Config::new();
+        enable(&mut cfg, "fps");
         let mut ed = Editor::default();
         let boxes = [rect("fps", 100.0, 100.0, 80.0, 24.0)];
         ed.set_canvas_size(1280.0, 720.0);

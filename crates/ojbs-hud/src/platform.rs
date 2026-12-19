@@ -45,6 +45,7 @@ use crate::canvas::{Canvas, ElementRect};
 use crate::editor::{Debounce, Editor, EditorKey, Modifiers};
 use crate::hud;
 use crate::hud_cache::HudCache;
+use crate::hud_style::{argb_to_rgba, DEFAULT_TEXT_ARGB, TOOLTIP_ARGB};
 
 /// Single-threaded app pointer: hooks and the window proc both run on the UI thread that
 /// owns the message loop, so they can hand the same `&mut App` back and forth without locks.
@@ -544,9 +545,21 @@ impl App {
             self.editor.paint(&mut self.canvas, &self.cfg, &self.bounds, s);
             if let Some(warning) = self.config_warning.as_deref() {
                 let text = format!("config: {warning} - defaults in use, file untouched");
-                let theme = &self.cfg.hud.theme;
-                self.canvas.fill_rounded_rect(6.0, 6.0, 420.0, 20.0, 3.0, [40, 16, 16, 210]);
-                self.canvas.draw_text(12.0, 11.0, &text, 10.0, theme.text);
+                self.canvas.fill_rounded_rect(
+                    6.0,
+                    6.0,
+                    420.0,
+                    20.0,
+                    crate::hud_style::DEFAULT_RADIUS,
+                    argb_to_rgba(TOOLTIP_ARGB),
+                );
+                self.canvas.draw_text(
+                    12.0,
+                    11.0,
+                    &text,
+                    10.0,
+                    argb_to_rgba(DEFAULT_TEXT_ARGB as u32),
+                );
             }
         }
 

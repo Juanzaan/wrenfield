@@ -16,11 +16,14 @@ use std::sync::OnceLock;
 
 use crate::canvas::{Canvas, FontFace};
 use crate::hud::draw_panel_styled;
-use crate::hud_style::HudStyle;
+use crate::hud_style::{
+    argb_to_rgba, HudStyle, DEFAULT_RADIUS, DEFAULT_TEXT_ARGB, TEXT_SHADOW_ARGB, TOGGLE_OFF_ARGB,
+    TOGGLE_ON_ARGB,
+};
 use crate::lunar_fonts::{CHIP_PX, LABEL_PX};
 use crate::png::{self, PngImage};
 
-/// Unscaled height of one element row.
+/// Unscaled height of one element row (Lunar's compact card height, 22).
 pub const ROW_HEIGHT: f32 = 22.0;
 /// Unscaled icon box side.
 pub const ROW_ICON: f32 = 20.0;
@@ -28,9 +31,9 @@ pub const ROW_ICON: f32 = 20.0;
 pub const ROW_ICON_GAP: f32 = 6.0;
 /// Unscaled horizontal padding inside the row.
 pub const ROW_PAD: f32 = 4.0;
-/// Toggle pill size in unscaled pixels.
-pub const PILL_W: f32 = 24.0;
-pub const PILL_H: f32 = 12.0;
+/// Toggle track size in unscaled pixels (Lunar's 30x10 toggle, research/112 §5.6).
+pub const PILL_W: f32 = 30.0;
+pub const PILL_H: f32 = 10.0;
 /// Anchor chip height and horizontal text padding in unscaled pixels.
 pub const CHIP_H: f32 = 16.0;
 pub const CHIP_PAD: f32 = 4.0;
@@ -56,7 +59,7 @@ pub fn layout_row(x: f32, y: f32, w: f32, h: f32, s: f32, chip_w: f32) -> RowLay
     let pad = ROW_PAD * s;
     let icon = ROW_ICON * s;
     let pill_w = PILL_W * s;
-    let pill_h = PILL_H * s.min(1.0);
+    let pill_h = PILL_H * s;
     let chip_h = CHIP_H * s;
     let chip_w = chip_w.max(0.0);
     let gap = ROW_ICON_GAP * s;
@@ -89,12 +92,12 @@ pub struct ElementRow<'a> {
 }
 
 /// Draws one Lunar-style element row: icon, Raleway name, toggle pill, Roboto anchor
-/// chip. `accent` is the enabled pill colour; disabled pills use the panel fill/border.
+/// chip. Every colour is a Lunar token: enabled toggles use `menu.toggle-on`, disabled
+/// ones `menu.toggle-off`, and the chrome uses the shared panel style.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_element_row(
     canvas: &mut Canvas,
     style: &HudStyle,
-    accent: [u8; 4],
     row: &ElementRow<'_>,
     x: f32,
     y: f32,
@@ -116,9 +119,9 @@ pub fn draw_element_row(
             background: true,
             border: true,
             rounded: true,
-            radius: 3.0,
-            panel: 0x6F00_0000,
-            border_color: 0x9F00_0000,
+            radius: DEFAULT_RADIUS,
+            panel: crate::hud_style::DEFAULT_PANEL_ARGB,
+            border_color: crate::hud_style::DEFAULT_BORDER_ARGB,
             ..style.clone()
         };
         draw_panel_styled(canvas, &placeholder, ix, iy, iw, ih, s);
@@ -130,42 +133,44 @@ pub fn draw_element_row(
     if nw > 0.0 {
         let top = ny + (nh - canvas.line_height_face(label_px, FontFace::Label)) * 0.5;
         if style.shadow {
-            canvas.draw_text_face(nx + s, top + s, row.name, label_px, [0, 0, 0, 160], FontFace::Label);
+            canvas.draw_text_face(
+                nx + s,
+                top + s,
+                row.name,
+                label_px,
+                argb_to_rgba(TEXT_SHADOW_ARGB),
+                FontFace::Label,
+            );
         }
         canvas.draw_text_face(nx, top, row.name, label_px, style.text_rgba(), FontFace::Label);
     }
 
-    // Toggle pill: accent fill + right knob when on, panel fill + 0.5 border + left knob when off.
+    // Toggle: Lunar's 30x10 track, radius 5, 20x10 knob; green on, red off.
     let (px, py, pw, ph) = l.pill;
-    let pill_style = if row.enabled {
-        HudStyle {
-            background: true,
-            border: false,
-            rounded: true,
-            radius: ph * 0.5 / s.max(0.01),
-            panel: crate::hud_style::rgba_to_argb(accent),
-            ..style.clone()
-        }
+    let track = if row.enabled {
+        TOGGLE_ON_ARGB
     } else {
-        HudStyle {
-            background: true,
-            border: true,
-            rounded: true,
-            radius: ph * 0.5 / s.max(0.01),
-            panel: crate::hud_style::DEFAULT_PANEL_ARGB,
-            border_color: crate::hud_style::DEFAULT_BORDER_ARGB,
-            ..style.clone()
-        }
+        TOGGLE_OFF_ARGB
+    };
+    let pill_style = HudStyle {
+        background: true,
+        border: false,
+        rounded: true,
+        radius: (ph * 0.5 / s.max(0.01)).max(0.0),
+        panel: track,
+        ..style.clone()
     };
     draw_panel_styled(canvas, &pill_style, px, py, pw, ph, s);
-    let knob = (ph - 4.0 * s).max(1.0);
-    let knob_x = if row.enabled {
-        px + pw - knob - 2.0 * s
-    } else {
-        px + 2.0 * s
-    };
-    let knob_color = if row.enabled { [255, 255, 255, 255] } else { [255, 255, 255, 180] };
-    canvas.fill_rounded_rect(knob_x, py + (ph - knob) * 0.5, knob, knob, knob * 0.5, knob_color);
+    let knob = ph.max(1.0);
+    let knob_x = if row.enabled { px + pw - knob } else { px };
+    canvas.fill_rounded_rect(
+        knob_x,
+        py,
+        knob,
+        knob,
+        knob * 0.5,
+        argb_to_rgba(DEFAULT_TEXT_ARGB as u32),
+    );
 
     // Anchor chip: shared panel chrome + Roboto value text.
     let (cx, cy, cw, ch) = l.chip;
@@ -174,7 +179,7 @@ pub fn draw_element_row(
             background: true,
             border: true,
             rounded: true,
-            radius: 3.0,
+            radius: DEFAULT_RADIUS,
             panel: crate::hud_style::DEFAULT_PANEL_ARGB,
             border_color: crate::hud_style::DEFAULT_BORDER_ARGB,
             ..style.clone()
@@ -347,21 +352,20 @@ mod tests {
     fn drawing_a_row_paints_icon_name_pill_and_chip() {
         let mut canvas = test_canvas();
         let style = HudStyle::LUNAR_DEFAULT;
-        let accent = [0x7F, 0x7F, 0xFF, 0xFF];
         let row = ElementRow {
             id: "fps",
             name: "FPS",
             enabled: true,
             anchor: "topRight",
         };
-        draw_element_row(&mut canvas, &style, accent, &row, 4.0, 4.0, 260.0, ROW_HEIGHT, 1.0);
+        draw_element_row(&mut canvas, &style, &row, 4.0, 4.0, 260.0, ROW_HEIGHT, 1.0);
         let painted = canvas.pixels().iter().filter(|&&p| p != 0).count();
         assert!(painted > 100, "row painted {painted} pixels");
 
         // Unknown id still draws the placeholder + chrome.
         let mut c2 = test_canvas();
         let unknown = ElementRow { id: "nope", name: "Nope", enabled: false, anchor: "topLeft" };
-        draw_element_row(&mut c2, &style, accent, &unknown, 4.0, 4.0, 260.0, ROW_HEIGHT, 1.0);
+        draw_element_row(&mut c2, &style, &unknown, 4.0, 4.0, 260.0, ROW_HEIGHT, 1.0);
         assert!(c2.pixels().iter().any(|&p| p != 0));
     }
 }

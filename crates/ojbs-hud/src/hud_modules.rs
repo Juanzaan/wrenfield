@@ -95,12 +95,12 @@ pub trait HudModule: Send + Sync {
         }
     }
 
-    /// Shared panel style resolved from the config row and theme (or the HUD-only row).
+    /// Shared panel style resolved from the config row (or the HUD-only row).
     fn style(&self, cfg: &Config) -> HudStyle {
         match cfg.module(self.id()) {
-            Some(m) => HudStyle::from_config(cfg, m),
+            Some(m) => HudStyle::from_module(m),
             None => extra_def(self.id())
-                .map(|d| HudStyle::from_config(cfg, &d.module_config()))
+                .map(|d| HudStyle::from_module(&d.module_config()))
                 .unwrap_or_default(),
         }
     }
@@ -126,7 +126,7 @@ pub trait HudModule: Send + Sync {
         let Some(m) = ctx.cfg.module(self.id()).or(synthetic.as_ref()) else {
             return true;
         };
-        let style = HudStyle::from_config(ctx.cfg, m);
+        let style = HudStyle::from_module(m);
         let style_rev = style.revision();
         match self.content(ctx) {
             HudContent::None => {}
@@ -136,7 +136,7 @@ pub trait HudModule: Send + Sync {
                 );
             }
             HudContent::Lines { title, lines } => {
-                let accent = ctx.cfg.hud.theme.accent;
+                let accent = crate::hud_style::argb_to_rgba(crate::hud_style::ACCENT_ARGB);
                 crate::hud::draw_lines_hud(
                     canvas,
                     cache,
@@ -635,9 +635,10 @@ mod tests {
         let reg = registry();
         let mut cfg = Config::new();
         let fps = reg.get("fps").unwrap();
-        assert_eq!(fps.anchor(&cfg), LunarAnchor::TopRight);
+        let def = ojbs_core::find("fps").unwrap();
+        assert_eq!(fps.anchor(&cfg), LunarAnchor::from_anchor(def.default_anchor));
         let (dx, dy) = fps.offsets(&cfg);
-        assert_eq!((dx, dy), (14, 14));
+        assert_eq!((dx, dy), (def.default_dx, def.default_dy));
         assert_eq!(fps.scale(&cfg), 1.0);
 
         let (x, y) = {
