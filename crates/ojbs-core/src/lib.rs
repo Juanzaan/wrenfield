@@ -21,6 +21,7 @@ pub mod mods_spec;
 pub mod options;
 pub mod server_mappings;
 pub mod sound;
+pub mod staff;
 pub mod teamview;
 pub mod warp;
 pub mod waypoint;
@@ -37,6 +38,7 @@ pub use keybinds::{
 pub use modules::{find, Anchor, Category, ModuleDef, REGISTRY};
 pub use options::{ConstOptionSpec, FactoryMethod, OptionType, OptionValue};
 pub use sound::{SoundCatalog, SoundEvent, SoundIdMap, SoundOption, SoundOptionKind};
+pub use staff::{Badge, BadgeCatalogue, BadgeExpiry, DisplayElements, DisplayModel, DisplaySettings, EquipBadgeRequest, KnownRank, OwnedBadge, RankDisplay, Rgb, StaffError, StaffMod, StaffModState, StaffModUpdate, StaffMods, StaffModsConfig};
 pub use teamview::{
     compute_indicators, CoordinateScale, EdgeIndicator, EdgeSide, LocalPlayerState, Position,
     TeamMemberSnapshot, TeamViewConfig, TeammateIndicator,
