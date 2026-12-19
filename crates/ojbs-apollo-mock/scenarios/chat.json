@@ -1,0 +1,25 @@
+{
+  "name": "chat",
+  "description": "Chat tabs, a popup and a live chat message across the chat module fixtures.",
+  "steps": [
+    {"step": "expect_client_register"},
+    {"step": "send_fixture", "fixture": "chat/display_tabs"},
+    {"step": "expect_reply", "type": "lunarclient.apollo.chat.v1.DisplayChatTabsMessage"},
+    {"step": "expect_agent_state", "module": "chat", "assert": "count=1"},
+    {"step": "expect_agent_state", "module": "chat", "assert": "tabs=1"},
+    {"step": "expect_agent_state", "module": "chat", "assert": "name=faction"},
+    {"step": "sleep_ms", "ms": 5},
+    {"step": "send_fixture", "fixture": "chat/display_popup"},
+    {"step": "expect_reply", "type": "lunarclient.apollo.chat.v1.DisplayChatPopupMessage"},
+    {"step": "expect_agent_state", "module": "chat", "assert": "count=2"},
+    {"step": "expect_agent_state", "module": "chat", "assert": "popups=1"},
+    {"step": "expect_agent_state", "module": "chat", "assert": "name=vote-popup"},
+    {"step": "send_fixture", "fixture": "chat/display_live"},
+    {"step": "expect_reply", "type": "lunarclient.apollo.chat.v1.DisplayLiveChatMessageMessage"},
+    {"step": "expect_agent_state", "module": "chat", "assert": "count=3"},
+    {"step": "expect_agent_state", "module": "chat", "assert": "live=1"},
+    {"step": "expect_agent_state", "module": "chat", "assert": "text=~Welcome"},
+    {"step": "expect_agent_state", "module": "chat", "assert": "tab_id=faction"},
+    {"step": "expect_agent_state", "module": "chat", "assert": "name=7"}
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "name": "team_update",
+  "description": "Team roster update with two members, then reset.",
+  "steps": [
+    {"expect_client_register": true},
+    {"send_fixture": "team/update"},
+    {"expect_reply": "lunarclient.apollo.team.v1.UpdateTeamMembersMessage"},
+    {"expect_agent_state": "team count=1"},
+    {"expect_agent_state": "team members=2"},
+    {"expect_agent_state": "team players=~Alex"},
+    {"expect_agent_state": "team last_type=lunarclient.apollo.team.v1.UpdateTeamMembersMessage"},
+    {"send_fixture": "team/reset"},
+    {"expect_reply": "lunarclient.apollo.team.v1.ResetTeamMembersMessage"},
+    {"expect_agent_state": "team count=2"},
+    {"expect_agent_state": "team members=0"}
+  ]
+}

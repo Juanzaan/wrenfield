@@ -1,0 +1,29 @@
+{
+  "name": "hologram",
+  "description": "Two holograms displayed, probed for location and text, then reset.",
+  "steps": [
+    {"step": "expect_client_register"},
+    {"step": "send_fixture", "fixture": "hologram/display"},
+    {"step": "expect_reply", "type": "lunarclient.apollo.hologram.v1.DisplayHologramMessage"},
+    {"step": "expect_agent_state", "module": "hologram", "assert": "count=1"},
+    {"step": "expect_agent_state", "module": "hologram", "assert": "names=welcome-holo"},
+    {"step": "expect_agent_state", "module": "hologram", "assert": "name=welcome-holo"},
+    {"step": "expect_agent_state", "module": "hologram", "assert": "world=world"},
+    {"step": "expect_agent_state", "module": "hologram", "assert": "x=0.5"},
+    {"step": "expect_agent_state", "module": "hologram", "assert": "y=65"},
+    {"step": "expect_agent_state", "module": "hologram", "assert": "z=-10.5"},
+    {"step": "expect_agent_state", "module": "hologram", "assert": "lines=1"},
+    {"step": "expect_agent_state", "module": "hologram", "assert": "text=~Welcome"},
+    {"step": "expect_agent_state", "module": "hologram", "assert": "through_walls=true"},
+    {"step": "send_fixture", "fixture": "hologram/display_second"},
+    {"step": "expect_agent_state", "module": "hologram", "assert": "count=2"},
+    {"step": "expect_agent_state", "module": "hologram", "assert": "names=stats-holo,welcome-holo"},
+    {"step": "expect_agent_state", "module": "hologram", "assert": "name=stats-holo"},
+    {"step": "expect_agent_state", "module": "hologram", "assert": "x=10"},
+    {"step": "expect_agent_state", "module": "hologram", "assert": "through_walls=false"},
+    {"step": "send_fixture", "fixture": "hologram/reset"},
+    {"step": "expect_reply", "type": "lunarclient.apollo.hologram.v1.ResetHologramsMessage"},
+    {"step": "expect_agent_state", "module": "hologram", "assert": "count=3"},
+    {"step": "expect_agent_state", "module": "hologram", "assert": "names="}
+  ]
+}

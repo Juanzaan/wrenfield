@@ -14,15 +14,16 @@
 
 use std::io::{BufRead, ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use ojbs_apollo_mock::{
-    family_of, handle_inbound, load_scenario, register_payload, route, summary_line,
-    InboundAction, ScenarioMessage, Session, FAMILY_TYPES, MAX_PLUGIN_PAYLOAD,
-    REGISTER_CHANNEL, SUPPORTED_CHANNELS,
+    family_of, handle_inbound, load_scenario, load_script, register_payload, route, run_script,
+    summary_line, AgentMode, InboundAction, RunOptions, ScenarioMessage, Session, FAMILY_TYPES,
+    MAX_PLUGIN_PAYLOAD, REGISTER_CHANNEL, SUPPORTED_CHANNELS,
 };
 use ojbs_proto::frame::{read_frame, Frame, FrameCodec, FrameError};
 use ojbs_proto::varint::{Cursor, Writer};
@@ -41,6 +42,7 @@ ojbs-apollo-mock - Apollo mock server (G-09): lunar:apollo / apollo:json plugin 
 usage:
   ojbs-apollo-mock [--bind <host:port>] [--scenario <file.json>]
                    [--max-clients <n>] [--no-wait-register]
+  ojbs-apollo-mock run <scenario.json|dir> [--agent in-process|<dll>] [--verbose]
   ojbs-apollo-mock --list-families
   ojbs-apollo-mock --help
 
@@ -54,7 +56,55 @@ serve options:
   --list-families           print every emittable family and whether the
                             agent-side binary/JSON decoders support it, then exit
 
+scenario runner (run):
+  run <scenario.json|dir>   replay one scenario file, or every *.json in a directory,
+                            printing PASS/FAIL per step and a summary
+  --agent in-process        assert with the in-process decoded-message model (default)
+  --agent <path>            interface-compatible slot for an agent DLL; live DLL driving
+                            is not wired, the path is checked and assertions still use
+                            the in-process model (reported in the summary)
+  --verbose                 include the per-step wire trace in the output
+
 shutdown: Ctrl-C, or type \"quit\" on stdin.";
+
+const RUN_USAGE: &str = "\
+ojbs-apollo-mock run - replay an Apollo mock scenario and assert each step
+
+usage:
+  ojbs-apollo-mock run <scenario.json|dir> [--agent in-process|<dll>] [--verbose]
+
+steps (JSON object: name, optional description, steps array, max 256):
+  expect_client_register   channels=[...] handshake=true|false intersection=[...]
+  send_fixture             fixture=\"module/case\" encoding=auto|binary|json
+  send_raw                 hex=<hex> | file=<path> channel=<chan> decodable=true|false
+  expect_agent_state       module=<family> assert=\"<field>=<value>\"  (~value = contains)
+  sleep_ms                 ms=<0..10000>
+  expect_reply             type=<type url | bare type | channel>
+  disconnect               client drops; mock session is torn down
+  reconnect                new connection; mock re-sends REGISTER, agent model persists
+
+Every step takes a canonical object form {\"step\":\"send_fixture\",...} or the
+terse {\"send_fixture\":\"team/update\"} form.
+
+agent mode:
+  in-process  decodes every push with ojbs_core codecs and applies it to a bounded
+              AgentModel (typed state for the asserted families + per-module counts
+              and last summaries). Not the agent's ApolloModuleState and no live client.
+  <dll path>  acknowledged, not driven; the report's agent= field says so.
+
+probes (expect_agent_state):
+  every module: count, present, last_type, last_summary
+  waypoint: names, name, world, x, y, z, color, hidden, show_beam, prevent_removal
+  beam: names, name, world, x, y, z, color
+  border: names, name, world, min_x, min_z, max_x, max_z, color
+  cooldown: names, name, duration_ms
+  notification: notifications, title, description, resource
+  title: titles, title_type, scale, message
+  team: members, players
+  staffmod: mods, mod_count
+  hologram: names, name, lines, text, world, x, y, z, through_walls
+  chat: tabs, buttons, popups, live, name, text, tab_id
+  player: handshakes";
 
 /// Install a console control handler on Windows so Ctrl-C sets the shutdown
 /// flag instead of killing the process mid-frame. Other platforms rely on
@@ -102,6 +152,9 @@ struct Cli {
 }
 
 fn run(args: Vec<String>) -> Result<(), String> {
+    if args.first().map(String::as_str) == Some("run") {
+        return run_scenarios(&args[1..]);
+    }
     let mut cli = Cli {
         bind: "127.0.0.1:25565".to_string(),
         scenario: None,
@@ -189,6 +242,103 @@ fn print_families() {
     );
     println!("binary = apollo::decode_any_ext (lunar:apollo path)");
     println!("json   = apollo_client::json_message match arms (apollo:json path)");
+}
+
+fn run_scenarios(args: &[String]) -> Result<(), String> {
+    let mut agent = AgentMode::InProcess;
+    let mut verbose = false;
+    let mut target: Option<PathBuf> = None;
+    let mut index = 0;
+    while index < args.len() {
+        match args[index].as_str() {
+            "-h" | "--help" | "help" => {
+                println!("{RUN_USAGE}");
+                return Ok(());
+            }
+            "--verbose" | "-v" => verbose = true,
+            "--agent" => {
+                index += 1;
+                let spec = args
+                    .get(index)
+                    .ok_or("--agent needs a value (in-process or a dll path)")?;
+                if spec == "in-process" {
+                    agent = AgentMode::InProcess;
+                } else {
+                    let path = PathBuf::from(spec);
+                    if !path.is_file() {
+                        return Err(format!(
+                            "--agent {}: not a file (use `in-process` for the decoded-message model)",
+                            path.display()
+                        ));
+                    }
+                    agent = AgentMode::ExternalDll(path);
+                }
+            }
+            flag if flag.starts_with('-') => {
+                return Err(format!("unknown flag {flag:?} (try `run --help`)"))
+            }
+            other => {
+                if target.is_some() {
+                    return Err(format!("unexpected argument {other:?} (try `run --help`)"));
+                }
+                target = Some(PathBuf::from(other));
+            }
+        }
+        index += 1;
+    }
+    let target = target.ok_or("run needs a scenario file or directory (try `run --help`)")?;
+    let files = scenario_files(&target)?;
+    let options = RunOptions {
+        agent,
+        verbose,
+    };
+    let mut failed_steps = 0usize;
+    let mut total_steps = 0usize;
+    for file in &files {
+        let script = load_script(file).map_err(|e| e.to_string())?;
+        let report = run_script(&script, &options);
+        println!("{report}");
+        if files.len() > 1 {
+            println!();
+        }
+        failed_steps += report.failed();
+        total_steps += report.steps.len();
+    }
+    if files.len() > 1 {
+        println!(
+            "{} scenario(s), {} step(s), {} failed",
+            files.len(),
+            total_steps,
+            failed_steps
+        );
+    }
+    if failed_steps > 0 {
+        Err(format!("{failed_steps} step(s) failed"))
+    } else {
+        Ok(())
+    }
+}
+
+fn scenario_files(target: &PathBuf) -> Result<Vec<PathBuf>, String> {
+    if target.is_file() {
+        return Ok(vec![target.clone()]);
+    }
+    if !target.is_dir() {
+        return Err(format!("{}: not a file or directory", target.display()));
+    }
+    let mut files = Vec::new();
+    let entries = std::fs::read_dir(target).map_err(|e| format!("{}: {e}", target.display()))?;
+    for entry in entries {
+        let path = entry.map_err(|e| format!("{}: {e}", target.display()))?.path();
+        if path.is_file() && path.extension().and_then(|e| e.to_str()) == Some("json") {
+            files.push(path);
+        }
+    }
+    files.sort();
+    if files.is_empty() {
+        return Err(format!("{}: no *.json scenario files", target.display()));
+    }
+    Ok(files)
 }
 
 fn serve(cli: &Cli) -> Result<(), String> {

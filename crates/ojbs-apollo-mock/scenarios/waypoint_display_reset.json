@@ -1,0 +1,29 @@
+{
+  "name": "waypoint_display_reset",
+  "description": "Two waypoint displays (second one hidden), raw reset pushed from the fixture bytes.",
+  "steps": [
+    {"step": "expect_client_register"},
+    {"step": "send_fixture", "fixture": "waypoint/display"},
+    {"step": "expect_reply", "type": "type.googleapis.com/lunarclient.apollo.waypoint.v1.DisplayWaypointMessage"},
+    {"expect_agent_state": "waypoint count=1"},
+    {"expect_agent_state": "waypoint names=Rally"},
+    {"expect_agent_state": "waypoint name=Rally"},
+    {"expect_agent_state": "waypoint world=world"},
+    {"expect_agent_state": "waypoint x=120"},
+    {"expect_agent_state": "waypoint y=64"},
+    {"expect_agent_state": "waypoint z=-340"},
+    {"expect_agent_state": "waypoint color=4294923520"},
+    {"expect_agent_state": "waypoint hidden=false"},
+    {"expect_agent_state": "waypoint show_beam=true"},
+    {"step": "send_fixture", "fixture": "waypoint/display_second"},
+    {"expect_agent_state": "waypoint count=2"},
+    {"expect_agent_state": "waypoint names=Nether Portal,Rally"},
+    {"expect_agent_state": "waypoint name=Nether Portal"},
+    {"expect_agent_state": "waypoint world=world_nether"},
+    {"expect_agent_state": "waypoint hidden=true"},
+    {"send_raw": "waypoint/reset.bin"},
+    {"expect_reply": "lunarclient.apollo.waypoint.v1.ResetWaypointsMessage"},
+    {"expect_agent_state": "waypoint count=3"},
+    {"expect_agent_state": "waypoint names="}
+  ]
+}

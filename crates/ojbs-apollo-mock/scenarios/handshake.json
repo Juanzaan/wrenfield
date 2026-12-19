@@ -1,0 +1,15 @@
+{
+  "name": "handshake",
+  "description": "Server REGISTER -> client REGISTER + PlayerHandshakeMessage -> first Apollo push over the intersection.",
+  "steps": [
+    {"step": "expect_client_register"},
+    {"step": "expect_reply", "type": "REGISTER"},
+    {"step": "expect_agent_state", "module": "player", "assert": "handshakes=1"},
+    {"step": "send_fixture", "fixture": "beam/display"},
+    {"step": "expect_reply", "type": "lunarclient.apollo.beam.v1.DisplayBeaconBeamMessage"},
+    {"step": "expect_agent_state", "module": "beam", "assert": "count=1"},
+    {"step": "expect_agent_state", "module": "beam", "assert": "names=spawn-beam"},
+    {"step": "expect_agent_state", "module": "beam", "assert": "world=world"},
+    {"step": "expect_agent_state", "module": "beam", "assert": "x=32"}
+  ]
+}

@@ -33,7 +33,14 @@ use ojbs_core::apollo::{
 };
 use serde_json::{json, Map, Value};
 
+mod runner;
+mod scenario;
 mod sha256;
+pub use runner::{run_script, AgentMode, AgentModel, RunOptions, RunReport, StepReport};
+pub use scenario::{
+    load_script, parse_script, FixtureEncoding, ScenarioScript, ScriptStep, KNOWN_MODULES,
+    MAX_SCENARIO_BYTES, MAX_SCENARIO_FILE_BYTES, MAX_SCENARIO_SLEEP_MS,
+};
 pub use sha256::{sha256, sha256_hex};
 
 /// Binary Apollo plugin channel (also the presence/detection channel).
@@ -879,6 +886,16 @@ pub enum ScenarioError {
     UnknownFamily(String),
     UnknownAction { family: String, action: String },
     BadField { step: usize, field: &'static str, reason: String },
+    /// A runner step name outside the supported set.
+    UnknownStep { step: usize, name: String },
+    /// A step or the top-level object carried a field the format does not define.
+    UnknownField { step: usize, step_name: String, field: String },
+    /// A required field was absent.
+    MissingField { step: usize, step_name: String, field: &'static str },
+    /// A field was present with an unusable value.
+    BadValue { step: usize, step_name: String, field: &'static str, reason: String },
+    /// Scenario JSON or its embedded fixture/raw bytes exceed the load caps.
+    ScriptTooLarge(usize),
 }
 
 impl fmt::Display for ScenarioError {
@@ -895,6 +912,24 @@ impl fmt::Display for ScenarioError {
             }
             Self::BadField { step, field, reason } => {
                 write!(f, "scenario: step {step} field '{field}': {reason}")
+            }
+            Self::UnknownStep { step, name } => {
+                write!(f, "scenario: step {step}: unknown step '{name}'")
+            }
+            Self::UnknownField { step, step_name, field } => write!(
+                f,
+                "scenario: step {step} ({step_name}): unknown field '{field}'"
+            ),
+            Self::MissingField { step, step_name, field } => write!(
+                f,
+                "scenario: step {step} ({step_name}): missing field '{field}'"
+            ),
+            Self::BadValue { step, step_name, field, reason } => write!(
+                f,
+                "scenario: step {step} ({step_name}): field '{field}' {reason}"
+            ),
+            Self::ScriptTooLarge(n) => {
+                write!(f, "scenario: {n} bytes exceeds the load cap")
             }
         }
     }

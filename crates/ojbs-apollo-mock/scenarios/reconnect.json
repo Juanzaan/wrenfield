@@ -1,0 +1,19 @@
+{
+  "name": "reconnect",
+  "description": "Register, display a waypoint, drop the client, reconnect: the mock re-sends REGISTER and resets its session while agent state persists.",
+  "steps": [
+    {"step": "expect_client_register"},
+    {"step": "send_fixture", "fixture": "waypoint/display"},
+    {"step": "expect_agent_state", "module": "waypoint", "assert": "count=1"},
+    {"step": "disconnect"},
+    {"step": "reconnect"},
+    {"step": "expect_reply", "type": "REGISTER"},
+    {"step": "expect_client_register"},
+    {"step": "expect_agent_state", "module": "player", "assert": "handshakes=2"},
+    {"step": "send_fixture", "fixture": "waypoint/display_second"},
+    {"step": "expect_reply", "type": "lunarclient.apollo.waypoint.v1.DisplayWaypointMessage"},
+    {"step": "expect_agent_state", "module": "waypoint", "assert": "count=2"},
+    {"step": "expect_agent_state", "module": "waypoint", "assert": "names=Nether Portal,Rally"},
+    {"step": "expect_agent_state", "module": "waypoint", "assert": "name=Nether Portal"}
+  ]
+}
