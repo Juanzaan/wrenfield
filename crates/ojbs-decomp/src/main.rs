@@ -24,6 +24,8 @@
 //! ojbs-decomp index  [<src-dir>] [--out FILE] [--rebuild]
 //! ojbs-decomp search --index FILE [--string S]... [--class REGEX] [--member NAME]
 //!                                              [--ref CLASS] [--limit N] [--json]
+//! ojbs-decomp roles  [--maps FILE|DIR]... [--corpus DIR] [--asar PATH]...
+//!                                              [--min-confidence high|medium|low] [-o FILE]
 //! ojbs-decomp decompile <class|jar|dir> --out DIR [--vineflower JAR] [--java PATH]
 //!                                              [--keep-names] [--no-comments] [--max-classes N]
 //! ```
@@ -110,6 +112,7 @@ fn run(raw: Vec<String>) -> Result<(), String> {
         Some("decompile") => return ojbs_decomp::vineflower::run_cli(&raw[1..]),
         Some("index") => return ojbs_decomp::index::run_index_cli(&raw[1..]),
         Some("search") => return ojbs_decomp::search::run_cli(&raw[1..]),
+        Some("roles") => return ojbs_decomp::roles::run_cli(&raw[1..]),
         Some("verify") => return ojbs_decomp::verify::run_cli(&raw[1..]),
         _ => {}
     }
@@ -166,6 +169,8 @@ fn usage() -> String {
   ojbs-decomp index  [<src-dir>] [--out FILE] [--rebuild]
   ojbs-decomp search --index FILE [--string S]... [--class REGEX] [--member NAME] [--ref CLASS]
                               [--limit N] [--json]
+  ojbs-decomp roles  [--maps FILE|DIR]... [--corpus DIR] [--asar PATH]...
+                              [--min-confidence high|medium|low] [-o FILE]
   ojbs-decomp decompile <class|jar|dir> --out DIR [--vineflower JAR] [--java PATH]
                         [--keep-names] [--no-comments] [--max-classes N]"
         .to_string()
