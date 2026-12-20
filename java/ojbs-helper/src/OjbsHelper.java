@@ -8,6 +8,8 @@ import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GLContext;
 import org.lwjgl.opengl.GLSync;
 
+import java.io.File;
+import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
 
@@ -22,6 +24,7 @@ import java.nio.IntBuffer;
  *   public static void onFrame(Object minecraftObj)   descriptor (Ljava/lang/Object;)V
  *   public static void openMenu(Object minecraftObj)  descriptor (Ljava/lang/Object;)V
  *   public static void setHudEnabled(boolean)         descriptor (Z)V
+ *   public static void setHudEditorOpen(boolean)     descriptor (Z)V
  *   public static void setHudCosmetics(String)        descriptor (Ljava/lang/String;)V
  *   public static void setCosmeticsPanel(String)      descriptor (Ljava/lang/String;)V
  *   public static String getHudCosmetics()            descriptor ()Ljava/lang/String;
@@ -236,11 +239,11 @@ public final class OjbsHelper {
     public static final long HUD_CACHE_THROTTLE_MILLIS = 50L;
     /**
      * Number of HUD elements carried by the helper: 23 Lunar-style, 11 OneClient additions,
-     * 32 Lunar parity elements from research/82 (indices 34..65), and 4 more Lunar ids
+     * 32 Lunar parity elements from research/82 (indices 34..65), 4 more Lunar ids
      * closed in the second parity pass (indices 66..69: hurt-cam, cooldowns,
-     * audio-subtitles, replay-indicator).
+     * audio-subtitles, replay-indicator), and the WebOSR webui host at index 70.
      */
-    public static final int HUD_ELEMENT_COUNT = 70;
+    public static final int HUD_ELEMENT_COUNT = 71;
     /** Maximum scoreboard rows Lunar keeps. */
     public static final int HUD_MAX_SCOREBOARD_ROWS = 15;
 
@@ -367,7 +370,7 @@ public final class OjbsHelper {
     //   3  KEYSTROKES                         -> keystrokes / 3                 PARTIAL (no per-key options)
     //   4  COORDINATES                        -> coordinates / 4                DRAW
     //   5  POTION_EFFECTS                     -> potion-effects / 9            DRAW (rows, icons, durations)
-    //   6  ARMORSTATUS                        -> armor-status / 8              PARTIAL (sheet icons + durability; protection child)
+    //   6  ARMORSTATUS                        -> armor-status / 8              PARTIAL (sheet icons, durability, protection child)
     //   7  SCOREBOARD                         -> scoreboard / 18               PARTIAL (row source is the objective)
     //                                            + scoreboard-compact / 65      (alias, compact variant)
     //   8  BOSSBAR                            -> bossbar / 34                  PARTIAL (own bar, not vanilla texture)
@@ -437,21 +440,21 @@ public final class OjbsHelper {
     //
     //   fps (6)            Fps#registerOptions                  case 6            EXACT
     //   cps (2)            Cps.Data#registerOptions             case 2            EXACT (separator line, Cps$Data#renderDecoration)
-    //   coordinates (4)    CoordinatesHud$Data#render             case 4            EXACT X/Y/Z/direction layout; INERT C and biome (LevelRenderer counts, biome listener)
-    //   ping (7)           PingHud.Data#method3                 hudDrawPing       EXACT bars/text; INERT spike detection (server ping samples)
+    //   coordinates (4)    CoordinatesHud$Data#render             case 4            EXACT X/Y/Z/direction/C/biome layout
+    //   ping (7)           PingHud.Data#method3                 hudDrawPing       EXACT bars/text/spike marker (median window)
     //   clock (1)          Clock#method1 (SimpleDateFormat)     case 1            EXACT
     //   memory (14)        Memory.Data#getText                  case 14           EXACT (3 display modes)
-    //   day-counter (12)   DayCounter.Data#registerOptions      case 12           EXACT count; INERT useWorldType (WorldInfo#getGameTime)
+    //   day-counter (12)   DayCounter.Data#registerOptions      case 12           EXACT count + useWorldType split
     //   potion-counter(11) PotionCounter.Data#method2           case 11           EXACT
     //   playtime (15)      Playtime (TimeFormat.DEFAULT)        case 15           EXACT
     //   saturation (10)    SaturationHud#method2                case 10           EXACT
     //   combo (41)         Combo#method2                        case 41           EXACT
-    //   reach (17)         ReachDisplay#method2                 case 17           EXACT format; INERT attack-range cap (entityAttackRange)
-    //   server-address(13) ServerAddress.Data#method5           case 13           EXACT text; INERT server icon (dynamic texture)
+    //   reach (17)         ReachDisplay#method2                 case 17           EXACT format + real range/pointed entity
+    //   server-address(13) ServerAddress.Data#method5           case 13           EXACT text + favicon
     //   bossbar (34)       Bossbar.Data#method7                 case 34           EXACT text and icons.png bar; INERT multi-entry list
     //   scoreboard (18)    Scoreboard (gtsytwlbifmrwl)          hudDrawScoreboard EXACT geometry; INERT synthetic "Lunar Client" objective
     //   potion-effects (9) PotionEffects + Potioneffects3*      case 9           EXACT rows/durations/blink; icons + row sheet bound
-    //   armor-status (8)   Armorstatus + ArmorStatusHud         case 8            EXACT sheet icons/durability; INERT protection child
+    //   armor-status (8)   Armorstatus + ArmorStatusHud         case 8            EXACT sheet icons/durability/protection child
     //   keystrokes (3)     Keystrokes/wopwowcpwtdbjs            hudDrawKeystrokes EXACT W/A/S/D/SPACE/LMB/RMB; INERT mouse tracker
     //   action-bar (35)    ActionBar                            case 35           EXACT vanilla action text
     //   titles (36)        Titles                               case 36           EXACT title/subtitle; showInHudEditor gate via setHudEditorOpen
@@ -508,7 +511,9 @@ public final class OjbsHelper {
         "hypixel-bedwars", "skyblock", "totem-animation", "sticky-notes", "hotbar-customizer",
         "inventory-hud", "potion-timers", "arrow-counter", "chat", "scoreboard-compact",
         // Second parity pass: the four Lunar ids research/82 still listed as MISSING.
-        "hurt-cam", "cooldowns", "audio-subtitles", "replay-indicator"
+        "hurt-cam", "cooldowns", "audio-subtitles", "replay-indicator",
+        // WebOSR host for Lunar's HTML UI (research/132); opt-in via -Dojbs.webui=on.
+        "webui"
     };
     // Draw-path audit (research/82): one boolean per element, filled once in <clinit>.
     // A false entry means the id is empty, duplicated or has no measure/draw case; the
@@ -929,6 +934,25 @@ public final class OjbsHelper {
     private static long hudLastAttackMillis;
     private static double hudLastAttackDistance;
     private static boolean hudHasAttack;
+    // Last attack record, sampled on the click edge from EntityRenderer's pointed entity
+    // (bfk.n, falling back to ave.i). Distance is eyes -> nearest hitbox point; the range is
+    // the real client interaction reach (PlayerControllerMP), never a fixed constant.
+    private static double hudLastAttackRange = 3.0;
+    private static boolean hudLastAttackWithinRange;
+    private static boolean hudLastAttackTargetPlayer;
+
+    // Ping spike detection: the last HUD_PING_SAMPLES pings, one sample per second, median
+    // over the window, spike when the current value is more than twice the median.
+    private static final int HUD_PING_SAMPLES = 15;
+    private static final int HUD_PING_SPIKE_MIN_SAMPLES = 5;
+    private static final int[] hudPingSamples = new int[HUD_PING_SAMPLES];
+    private static final int[] hudPingScratch = new int[HUD_PING_SAMPLES];
+    private static int hudPingSampleHead;
+    private static int hudPingSampleCount;
+    private static long hudPingSampleMillis;
+    private static int hudPingCurrent = -1;
+    private static int hudPingMedian = -1;
+    private static boolean hudPingSpike;
 
     // ---- Lunar parity elements (research/82, indices 34..65) ----------------------------
     // Every store is fixed-size: a hostile server or a broken reflection can only fill a
@@ -990,6 +1014,27 @@ public final class OjbsHelper {
     private static java.lang.reflect.Field hudHealthField;
     private static boolean hudFovResolved;
     private static java.lang.reflect.Method hudFovMethod;
+    // Game-data reflection, resolved once. Targets verified against 1.8.9.jar with javap:
+    //   bfr.o  private bga  RenderGlobal.viewFrustum
+    //   bfk.n  private pk   EntityRenderer.pointedEntity
+    //   OjbsScreen.hudEditMode  private boolean (the HUD layout editor session flag)
+    private static boolean hudGameFieldsResolved;
+    private static java.lang.reflect.Field hudViewFrustumField;
+    private static java.lang.reflect.Field hudPointedEntityField;
+    private static boolean hudEditorFieldResolved;
+    private static java.lang.reflect.Field hudEditorModeField;
+
+    // Server favicon: one texture re-uploaded only when ServerData's icon string changes.
+    private static final int HUD_SERVER_ICON_MAX = 64;
+    private static final int HUD_SERVER_ICON_MAX_CHARS = 256 * 1024;
+    private static int hudServerIconGlId;
+    private static int hudServerIconW;
+    private static int hudServerIconH;
+    private static String hudServerIconSource = "";
+
+    // ArmorstatusProtection line, rebuilt on every armour measure (EPF from the worn
+    // pieces), hashed by the element's live signature so an enchant change repaints.
+    private static String hudArmorProtectionText = "";
 
     private static final String[] hudTabNames = new String[80];
     private static final int[] hudTabPings = new int[80];
@@ -1172,6 +1217,8 @@ public final class OjbsHelper {
             "67|COOLDOWNS|bottomCenterLeft|0|0|1|.|.|.|.",           // cooldowns
             "68|AUDIO_SUBTITLES|bottomRight|0|0|1|T|F|F|.",          // audio-subtitles
             "69|REPLAYMOD_RECORDING_INDICATOR_CHILD|topLeft|0|0|1|.|.|F|.", // replay-indicator
+            // WebOSR host (ours): no Lunar HUD row, no panel of its own, bare quad.
+            "70|-|topLeft|0|0|1|F|F|F|.",
         };
         hudApplyLunarDefaults(lunarDefaults);
         // Enabled is the sparse HUD port profile, the same set modules.rs ships
@@ -1329,6 +1376,10 @@ public final class OjbsHelper {
         hudOptionDefault(17, OPT_NEWEST_FIRST, "false");      // reverseOrder
         hudOptionDefault(14, OPT_TYPE, "PERCENTAGE");         // Memory.displayMode
         hudOptionDefault(4, OPT_FORMAT, "VERTICAL");          // Coordinates.mode
+        hudOptionDefault(4, OPT_SHOW_TYPES, "true");           // showC (active renderers)
+        hudOptionDefault(4, OPT_MAX_TYPES, "true");            // showBiome
+        hudOptionDefault(8, OPT_MAX_LINES, "false");           // protection child
+        hudOptionDefault(12, OPT_SHOW_TOTAL, "false");         // useWorldType (day cycle time)
         hudOptionDefault(16, OPT_SHOW_TOTAL, "false");        // useGroundSpeed
         hudOptionDefault(16, OPT_SHOW_NAME, "false");         // useAverageVelocity
         hudOptionDefault(16, OPT_WINDOW, "8");                // averagingPeriod
@@ -4823,6 +4874,13 @@ public final class OjbsHelper {
         float unscaledH = sh / s;
         float x = hudAnchorOriginX(hudElementAnchor[i], unscaledW, w) + hudElementX[i] / s;
         float y = hudAnchorOriginY(hudElementAnchor[i], unscaledH, h) + hudElementY[i] / s;
+        if (i == WEBUI_ELEMENT && "FULL".equals(hudOptString(i, OPT_FORMAT, "PANEL"))) {
+            // Fullscreen host: the browser covers the whole framebuffer, anchor ignored.
+            x = 0.0f;
+            y = 0.0f;
+            w = (int) (sw / s);
+            h = (int) (sh / s);
+        }
         if (i == 18 && hudScoreboardLockToVanilla) {
             // Lunar lockToVanillaPosition: the vanilla sidebar slot.
             x = unscaledW - w - 1.0f;
@@ -5626,6 +5684,7 @@ public final class OjbsHelper {
             case 3: case 7: case 8: case 9: case 10: case 18: case 20: case 21: case 22: case 24:
             case 32: case 33: case 34: case 37: case 38: case 39: case 44: case 46: case 50:
             case 51: case 53: case 54: case 58: case 59: case 60: case 61: case 62: case 65:
+            case 70:
                 return HUD_PATH_GEOMETRY;
             case 5: case 36:
                 return HUD_PATH_BODY;
@@ -5678,6 +5737,9 @@ public final class OjbsHelper {
                 break;
             case 10:
                 hudDrawSaturation(fr, mc, x, y, w, h);
+                break;
+            case 13:
+                hudDrawServerAddress(fr, mc, x, y, w, h);
                 break;
             case 18:
                 hudDrawScoreboard(fr, x, y, w, h);
@@ -5754,6 +5816,9 @@ public final class OjbsHelper {
                 break;
             case 65:
                 hudDrawScoreboardCompact(fr, x, y, w, h);
+                break;
+            case 70:
+                hudDrawWebUi(fr, x, y, w, h);
                 break;
             default:
                 if (hudElementPathOf(i) != HUD_PATH_LINES) {
@@ -6203,12 +6268,19 @@ public final class OjbsHelper {
                 boolean directionAffect = hudOptBool(4, OPT_COMBINE, true);
                 boolean showDirection = hudOptBool(4, OPT_SHOW_NAME, true);
                 boolean horizontal = "HORIZONTAL".equals(hudOptString(4, OPT_FORMAT, "VERTICAL"));
+                boolean showC = hudOptNamedBool(4, "cCoordinates", OPT_SHOW_TYPES, true);
+                boolean showBiome = hudOptNamedBool(4, "biome", OPT_MAX_TYPES, true);
                 hudCoordMarker = "";
                 hudCoordMarkerY = 0.0f;
                 if (player == null) {
                     hudAddLine(labels ? "X: --" : "--", hudElementTextColor[4]);
                     break;
                 }
+                // C child: active renderers from ViewFrustum.renderChunks (fallback: the
+                // chunk provider's loaded chunk count). Biome child: World.getBiomeGenForCoords
+                // (IBlockAccess.b) through the world object, named by BiomeGenBase.biomeName.
+                int chunks = showC ? hudChunkCount(mc) : -1;
+                String biome = showBiome ? hudBiomeName(mc, player) : "";
                 String dir = hudCardinal(player.y);
                 String xValue = hudCoordValue(player.s, decimal);
                 String yValue = hudCoordValue(player.t, decimal);
@@ -6227,8 +6299,12 @@ public final class OjbsHelper {
                     sb.append(", ").append(labels ? "Y: " : "").append(yValue);
                     sb.append(", ").append(labels ? "Z: " : "").append(zValue)
                             .append(zSuffix);
-                    // INERT: C (render count) and Biome children - no verified
-                    // LevelRenderer count / biome getter exists in the helper.
+                    if (chunks >= 0) {
+                        sb.append(", ").append(labels ? "C: " : "").append(chunks);
+                    }
+                    if (!biome.isEmpty()) {
+                        sb.append(", ").append(labels ? "Biome: " : "").append(biome);
+                    }
                     if (!hudElementBackground[4]) {
                         sb.append(')');
                     }
@@ -6242,6 +6318,13 @@ public final class OjbsHelper {
                     hudAddLine((labels ? "Y: " : "") + yValue, hudElementTextColor[4]);
                     hudAddLine((labels ? "Z: " : "") + zValue + zSuffix,
                             hudElementTextColor[4]);
+                    if (chunks >= 0) {
+                        hudAddLine((labels ? "C: " : "") + chunks, hudElementTextColor[4]);
+                    }
+                    if (!biome.isEmpty()) {
+                        hudAddLine((labels ? "Biome: " : "") + biome,
+                                hudElementTextColor[4]);
+                    }
                     if (showDirection) {
                         // Drawn beside the block, centred between the X and Z rows.
                         int fontHeight = fr.a;
@@ -6295,7 +6378,10 @@ public final class OjbsHelper {
                 boolean background = hudOptBool(7, OPT_SHOW_LABEL, true);
                 boolean icon = hudOptBool(7, OPT_SHOW_ICON, false);
                 boolean brackets = hudOptBool(7, OPT_NEWEST_FIRST, true);
-                String value = (ping < 0 ? "..." : Integer.toString(ping)) + " ms";
+                // The spike flag comes from hudUpdatePingSamples: current ping more than
+                // twice the median of the last HUD_PING_SAMPLES samples.
+                String value = (ping < 0 ? "..." : Integer.toString(ping)) + " ms"
+                        + (hudPingSpike ? " !" : "");
                 String prefix = hudOptString(7, OPT_PREFIX, "");
                 String text = prefix + (brackets && !background ? "[" + value + "]" : value);
                 int color = hudOptBool(7, OPT_COLOR_BY_VALUE, true)
@@ -6309,15 +6395,26 @@ public final class OjbsHelper {
             case 8: {
                 int pieces = hudArmorCount(player);
                 if (pieces <= 0) {
+                    hudArmorProtectionText = "";
                     hudElementVisible = false;
                     hudMeasureFinish(fr, i);
                     return;
                 }
+                // Protection child: EPF summed from the worn pieces' protection
+                // enchantments. Off by default (Lunar's default), forced on in the editor.
+                hudArmorProtectionText = hudProtectionEnabled() ? hudProtectionText(player) : "";
                 hudElementContentWidth = 14;
                 if (hudOptBool(8, OPT_SHOW_NAME, false)) {
                     hudElementContentWidth += hudWidth(fr, "Diamond Chestplate");
                 }
-                hudElementContentHeight = pieces * 18 + 2;
+                if (!hudArmorProtectionText.isEmpty()) {
+                    int protectionWidth = hudWidth(fr, hudArmorProtectionText);
+                    if (protectionWidth + 2 > hudElementContentWidth) {
+                        hudElementContentWidth = protectionWidth + 2;
+                    }
+                }
+                hudElementContentHeight = pieces * 18 + 2
+                        + (hudArmorProtectionText.isEmpty() ? 0 : 12);
                 hudMeasureFinish(fr, i);
                 return;
             }
@@ -6373,9 +6470,15 @@ public final class OjbsHelper {
             case 12: {
                 long day = 0L;
                 if (mc.f != null) {
-                    // INERT: DayCounter's useWorldType split needs WorldInfo#getGameTime;
-                    // the helper can only reach the world day time (K), Lunar's other branch.
-                    day = mc.f.K() / 24000L;
+                    // useWorldType ("Use Day Cycle Time", Lunar default off): on = the
+                    // world's day-cycle time (World.L, getWorldTime), off = total ticks
+                    // played in this world (World.K, getTotalWorldTime).
+                    boolean useWorldType = hudOptNamedBool(12, "useWorldType", OPT_SHOW_TOTAL, false);
+                    long time = useWorldType ? mc.f.L() : mc.f.K();
+                    if (time < 0L) {
+                        time = 0L;
+                    }
+                    day = time / 24000L;
                 }
                 hudAddLine(day + (day == 1L ? " Day" : " Days"), hudElementTextColor[12]);
                 hudElementContentWidth = Math.max(46, hudWidth(fr, "0000 Days"));
@@ -6386,7 +6489,12 @@ public final class OjbsHelper {
             case 13: {
                 String address = hudServerAddress(mc);
                 hudAddLine(address, hudElementTextColor[13]);
-                hudElementContentWidth = Math.max(56, hudWidth(fr, address));
+                // serverIcon option (Lunar default on): reserve 12 px for the favicon when
+                // the current ServerData actually carries one.
+                boolean icon = hudOptBool(13, OPT_SHOW_ICON, true)
+                        && !hudServerIconString(mc).isEmpty();
+                hudElementContentWidth = Math.max(56,
+                        hudWidth(fr, address) + (icon ? 12 : 0));
                 hudElementContentHeight = 18;
                 hudMeasureFinish(fr, i);
                 return;
@@ -6449,7 +6557,15 @@ public final class OjbsHelper {
                     hudElementVisible = false;
                     break;
                 }
-                hudAddLine(reach, hudElementTextColor[17]);
+                // ReachDisplay.highlightAttackablePlayers: the last attack's hitbox
+                // distance is inside the real interaction range of the controller.
+                int reachColor = hudElementTextColor[17];
+                if (hudOptNamedBool(17, "highlightAttackablePlayers", OPT_SHOW_ICON, false)
+                        && hudHasAttack && hudLastAttackTargetPlayer
+                        && hudLastAttackWithinRange) {
+                    reachColor = hudOptNamedColor(17, "highlightColor", OPT_COLOR, 0xFF55FF55);
+                }
+                hudAddLine(reach, reachColor);
                 break;
             }
             case 18:
@@ -6538,7 +6654,7 @@ public final class OjbsHelper {
                 hudCustomTextLines(hudOptColor(29, OPT_COLOR, -1));
                 break;
             case 30:
-                hudAddLine(hudOptString(30, OPT_PREFIX, "C: ") + hudChunkCount(mc),
+                hudAddLine(hudOptString(30, OPT_PREFIX, "C: ") + hudRenderedChunkCount(mc),
                         hudElementTextColor[30]);
                 break;
             case 31: {
@@ -6730,6 +6846,10 @@ public final class OjbsHelper {
                         recording ? 0xFFFF5555 : hudElementTextColor[69]);
                 break;
             }
+            case 70: // Lunar HTML UI host (WebOSR)
+                hudMeasureWebUi(fr);
+                hudMeasureFinish(fr, i);
+                return;
             default:
                 break;
         }
@@ -6876,8 +6996,12 @@ public final class OjbsHelper {
                         hash = hash * 31 + (armor[k] == null ? 0 : armor[k].c + 1);
                     }
                 }
+                hash = hash * 31 + hudArmorProtectionText.hashCode();
                 break;
             }
+            case 13:
+                hash = hash * 31 + hudServerIconString(ave.A()).hashCode();
+                break;
             case 18:
                 hash = hudScoreboardTitle == null ? 0 : hudScoreboardTitle.hashCode();
                 for (int r = 0; r < hudScoreboardRowCount; r++) {
@@ -7086,6 +7210,12 @@ public final class OjbsHelper {
                         HUD_CHROMA_WAVE, w, h);
             }
             row++;
+        }
+        // Protection child: one line under the armour rows (EPF, measured in case 8).
+        if (!hudArmorProtectionText.isEmpty()) {
+            hudDrawText(fr, hudArmorProtectionText, x + 2.0f, y + 3.0f + row * 18.0f,
+                    hudElementTextColor[8], hudElementShadow[8], false, 40,
+                    HUD_CHROMA_WAVE, w, h);
         }
     }
 
@@ -7587,6 +7717,387 @@ public final class OjbsHelper {
             return hudShort(data.b);
         } catch (Throwable t) {
             return "";
+        }
+    }
+
+    // ---- Game data reached by reflection (cached once, fail-soft) -----------------------
+
+    /**
+     * Resolves the private handles used for live game data. Every target was checked
+     * against the real 1.8.9 jar with javap:
+     *   bfr.o  private bga   RenderGlobal.viewFrustum
+     *   bfk.n  private pk    EntityRenderer.pointedEntity
+     * A miss leaves the documented fallback in place (chunk provider count, ave.i).
+     */
+    private static void hudResolveGameFields() {
+        if (hudGameFieldsResolved) {
+            return;
+        }
+        hudGameFieldsResolved = true;
+        hudViewFrustumField = hudPrivateField(bfr.class, "o");
+        hudPointedEntityField = hudPrivateField(bfk.class, "n");
+    }
+
+    /** EntityRenderer's pointed entity; ave.i carries the same value and is the fallback. */
+    private static pk hudPointedEntity(ave mc) {
+        if (mc == null) {
+            return null;
+        }
+        hudResolveGameFields();
+        Object value = hudFieldValue(hudPointedEntityField, mc.o);
+        if (value instanceof pk) {
+            return (pk) value;
+        }
+        return mc.i;
+    }
+
+    /**
+     * Real client interaction reach in blocks from PlayerControllerMP: block reach
+     * (4.5 survival, 5.0 creative) or 6.0 with extended reach. 3.0 is the vanilla melee
+     * default only when the controller is unreachable.
+     */
+    private static double hudAttackRange(ave mc) {
+        try {
+            bda controller = mc == null ? null : mc.c;
+            if (controller != null) {
+                if (controller.i()) {
+                    return 6.0;
+                }
+                float block = controller.d();
+                if (block > 0.0f) {
+                    return Math.min(block, 6.0);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return 3.0;
+    }
+
+    /** Biome name from World.getBiomeGenForCoords (IBlockAccess.b) at the player. */
+    private static String hudBiomeName(ave mc, bew player) {
+        try {
+            if (mc == null || mc.f == null || player == null) {
+                return "";
+            }
+            cj pos = new cj((int) Math.floor(player.s), (int) Math.floor(player.t),
+                    (int) Math.floor(player.u));
+            ady biome = mc.f.b(pos);
+            if (biome == null || biome.ah == null) {
+                return "";
+            }
+            return hudShort(biome.ah);
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    /**
+     * One ping sample per second into a fixed ring; the median is an insertion sort over
+     * at most HUD_PING_SAMPLES entries. A spike is the current ping more than twice the
+     * median once HUD_PING_SPIKE_MIN_SAMPLES exist.
+     */
+    private static void hudUpdatePingSamples(ave mc, long now) {
+        int ping = hudPing(mc);
+        hudPingCurrent = ping;
+        if (ping < 0) {
+            hudPingSpike = false;
+            return;
+        }
+        if (hudPingSampleCount > 0 && now >= hudPingSampleMillis
+                && now - hudPingSampleMillis < 1000L) {
+            // Keep evaluating against the existing window so a spike shows immediately.
+            hudPingSpike = hudPingIsSpike(ping);
+            return;
+        }
+        hudPingSamples[hudPingSampleHead % HUD_PING_SAMPLES] = ping;
+        hudPingSampleHead++;
+        if (hudPingSampleCount < HUD_PING_SAMPLES) {
+            hudPingSampleCount++;
+        }
+        hudPingSampleMillis = now;
+        hudPingMedian = hudPingComputeMedian();
+        hudPingSpike = hudPingIsSpike(ping);
+    }
+
+    private static int hudPingComputeMedian() {
+        int n = hudPingSampleCount;
+        if (n <= 0) {
+            return -1;
+        }
+        for (int k = 0; k < n; k++) {
+            hudPingScratch[k] = hudPingSamples[
+                    (hudPingSampleHead - 1 - k + HUD_PING_SAMPLES * 2) % HUD_PING_SAMPLES];
+        }
+        for (int a = 1; a < n; a++) {
+            int value = hudPingScratch[a];
+            int b = a - 1;
+            while (b >= 0 && hudPingScratch[b] > value) {
+                hudPingScratch[b + 1] = hudPingScratch[b];
+                b--;
+            }
+            hudPingScratch[b + 1] = value;
+        }
+        return hudPingScratch[n / 2];
+    }
+
+    private static boolean hudPingIsSpike(int ping) {
+        return hudPingSampleCount >= HUD_PING_SPIKE_MIN_SAMPLES
+                && hudPingMedian > 0 && ping > hudPingMedian * 2;
+    }
+
+    /** True while the newest ping is more than twice the median of the sample window. */
+    public static boolean isPingSpike() {
+        return hudPingSpike;
+    }
+
+    /** Median ping of the sample window, or -1 before any sample exists. */
+    public static int getPingMedian() {
+        return hudPingMedian;
+    }
+
+    /** Latest sampled ping in ms, or -1 when unknown. */
+    public static int getPingValue() {
+        return hudPingCurrent;
+    }
+
+    /** ServerData's favicon string (field k through func_147409_e), or "" when none. */
+    private static String hudServerIconString(ave mc) {
+        try {
+            bde data = mc == null ? null : mc.D();
+            if (data == null) {
+                return "";
+            }
+            String icon = data.c();
+            return icon == null ? "" : icon;
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    /** Server-address body: optional favicon, then the address text. */
+    private static void hudDrawServerAddress(avn fr, ave mc, float x, float y, int w, int h) {
+        hudLoadLines(13);
+        float textX = x + 4.0f;
+        if (hudOptBool(13, OPT_SHOW_ICON, true)) {
+            String icon = hudServerIconString(mc);
+            if (!icon.isEmpty() && hudDrawServerIcon(icon, x + 2.0f,
+                    y + (h - 10.0f) / 2.0f, 10.0f)) {
+                textX += 12.0f;
+            }
+        }
+        float textY = y + h / 1.88f - fr.a / 2.0f + 0.5f;
+        int textW = hudElementLineCount > 0 && hudElementLines[0] != null
+                ? hudWidth(fr, hudElementLines[0]) : 0;
+        if (hudElementAlign[13] == HUD_ALIGN_CENTER) {
+            textX = x + w / 2.0f - textW / 2.0f;
+        } else if (hudElementAlign[13] == HUD_ALIGN_RIGHT) {
+            textX = x + w - 4.0f - textW;
+        }
+        for (int l = 0; l < hudElementLineCount; l++) {
+            if (hudElementLines[l] == null) {
+                continue;
+            }
+            hudDrawText(fr, hudElementLines[l], textX, textY, hudElementLineColors[l],
+                    hudElementShadow[13], hudElementChroma[13], hudElementChromaSpeed[13],
+                    hudElementChromaType[13], w, h);
+        }
+    }
+
+    private static boolean hudDrawServerIcon(String icon, float x, float y, float size) {
+        int texture = hudServerIconTexture(icon);
+        if (texture == 0 || hudServerIconW <= 0 || hudServerIconH <= 0) {
+            return false;
+        }
+        hudFlushSolid();
+        int prev = hudTextureBinding();
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, texture);
+        try {
+            hudTexQuad(x, y, size, size, 0.0f, 0.0f, hudServerIconW, hudServerIconH,
+                    hudServerIconW, hudServerIconH, -1);
+        } finally {
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, prev);
+        }
+        return true;
+    }
+
+    /**
+     * Uploads the favicon once per distinct icon string. Dimensions are checked with an
+     * ImageReader before the raster is allocated (a small PNG can claim a huge bitmap),
+     * and anything over HUD_SERVER_ICON_MAX is refused. 0 means no texture.
+     */
+    private static int hudServerIconTexture(String icon) {
+        if (icon == null || icon.isEmpty() || icon.length() > HUD_SERVER_ICON_MAX_CHARS) {
+            return 0;
+        }
+        if (icon.equals(hudServerIconSource)) {
+            return hudServerIconGlId;
+        }
+        hudServerIconSource = icon;
+        if (hudServerIconGlId != 0) {
+            try {
+                GL11.glDeleteTextures(hudServerIconGlId);
+            } catch (Throwable ignored) {
+            }
+            hudServerIconGlId = 0;
+        }
+        hudServerIconW = 0;
+        hudServerIconH = 0;
+        try {
+            int comma = icon.indexOf(',');
+            String payload = comma >= 0 ? icon.substring(comma + 1) : icon;
+            byte[] png = java.util.Base64.getMimeDecoder().decode(payload);
+            javax.imageio.stream.ImageInputStream stream =
+                    javax.imageio.ImageIO.createImageInputStream(
+                            new java.io.ByteArrayInputStream(png));
+            if (stream == null) {
+                return 0;
+            }
+            java.awt.image.BufferedImage image;
+            javax.imageio.ImageReader reader = null;
+            try {
+                java.util.Iterator<javax.imageio.ImageReader> readers =
+                        javax.imageio.ImageIO.getImageReaders(stream);
+                if (!readers.hasNext()) {
+                    return 0;
+                }
+                reader = readers.next();
+                reader.setInput(stream, true, true);
+                int width = reader.getWidth(0);
+                int height = reader.getHeight(0);
+                if (width <= 0 || height <= 0
+                        || width > HUD_SERVER_ICON_MAX || height > HUD_SERVER_ICON_MAX) {
+                    return 0;
+                }
+                image = reader.read(0);
+            } finally {
+                if (reader != null) {
+                    reader.dispose();
+                }
+                stream.close();
+            }
+            if (image == null) {
+                return 0;
+            }
+            int texW = image.getWidth();
+            int texH = image.getHeight();
+            if (texW <= 0 || texH <= 0
+                    || texW > HUD_SERVER_ICON_MAX || texH > HUD_SERVER_ICON_MAX) {
+                return 0;
+            }
+            int[] pixels = new int[texW * texH];
+            image.getRGB(0, 0, texW, texH, pixels, 0, texW);
+            // GL wants RGBA bytes; ARGB ints little-endian would land as BGRA.
+            java.nio.ByteBuffer data = java.nio.ByteBuffer.allocateDirect(pixels.length * 4);
+            for (int p = 0; p < pixels.length; p++) {
+                int argb = pixels[p];
+                data.put((byte) ((argb >> 16) & 0xFF));
+                data.put((byte) ((argb >> 8) & 0xFF));
+                data.put((byte) (argb & 0xFF));
+                data.put((byte) ((argb >>> 24) & 0xFF));
+            }
+            data.flip();
+            int prev = hudTextureBinding();
+            int id = GL11.glGenTextures();
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, id);
+            try {
+                GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER,
+                        GL11.GL_NEAREST);
+                GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER,
+                        GL11.GL_NEAREST);
+                GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S,
+                        GL11.GL_CLAMP);
+                GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T,
+                        GL11.GL_CLAMP);
+                GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA, texW, texH, 0,
+                        GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, data);
+            } finally {
+                GL11.glBindTexture(GL11.GL_TEXTURE_2D, prev);
+            }
+            hudServerIconGlId = id;
+            hudServerIconW = texW;
+            hudServerIconH = texH;
+            return id;
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+
+    /** Protection child: named option, Lunar default off, forced on in the HUD editor. */
+    private static boolean hudProtectionEnabled() {
+        return hudEditorOpen || hudOptNamedBool(8, "protection", OPT_MAX_LINES, false);
+    }
+
+    /** "Prot: &lt;epf&gt;"; showArmorToughness has no 1.8.9 attribute source (added in 1.9). */
+    private static String hudProtectionText(bew player) {
+        int epf = hudProtectionEpf(player);
+        return epf <= 0 ? "" : "Prot: " + epf;
+    }
+
+    /**
+     * Vanilla 1.8.9 protection EPF: per piece, floor((6 + level*level) / 3 * factor),
+     * factor 0.75 protection / 1.25 fire / 2.5 feather falling / 1.5 blast or projectile
+     * (EnchantmentProtection.calcModifierDamage), capped at 25 like the damage pipeline.
+     */
+    private static int hudProtectionEpf(bew player) {
+        if (player == null || player.bi == null || player.bi.b == null) {
+            return 0;
+        }
+        int epf = 0;
+        for (int slot = 0; slot < player.bi.b.length && slot < 4; slot++) {
+            zx stack = player.bi.b[slot];
+            if (stack == null) {
+                continue;
+            }
+            java.util.Map<Integer, Integer> enchantments;
+            try {
+                enchantments = ack.a(stack);
+            } catch (Throwable t) {
+                continue;
+            }
+            if (enchantments == null) {
+                continue;
+            }
+            epf += hudProtectionEnchant(enchantments, 0, 0.75f);
+            epf += hudProtectionEnchant(enchantments, 1, 1.25f);
+            epf += hudProtectionEnchant(enchantments, 2, 2.5f);
+            epf += hudProtectionEnchant(enchantments, 3, 1.5f);
+            epf += hudProtectionEnchant(enchantments, 4, 1.5f);
+        }
+        return epf > 25 ? 25 : epf;
+    }
+
+    private static int hudProtectionEnchant(java.util.Map<Integer, Integer> enchantments,
+            int id, float factor) {
+        Integer level = enchantments.get(Integer.valueOf(id));
+        if (level == null || level.intValue() <= 0) {
+            return 0;
+        }
+        int l = level.intValue();
+        return (int) ((6.0f + l * l) / 3.0f * factor);
+    }
+
+    /**
+     * Mirrors OjbsScreen's private HUD-editor session flag into hudEditorOpen. The screen
+     * class ships in the same helper set, so only the field is reflected; a miss leaves
+     * the flag exactly where the agent set it.
+     */
+    private static void hudSyncEditorFlag(ave mc) {
+        boolean open = false;
+        try {
+            if (mc != null && mc.m instanceof OjbsScreen) {
+                if (!hudEditorFieldResolved) {
+                    hudEditorFieldResolved = true;
+                    hudEditorModeField = hudPrivateField(OjbsScreen.class, "hudEditMode");
+                }
+                if (hudEditorModeField != null) {
+                    open = hudEditorModeField.getBoolean(mc.m);
+                }
+            }
+        } catch (Throwable ignored) {
+            hudEditorModeField = null;
+        }
+        if (open != hudEditorOpen) {
+            setHudEditorOpen(open);
         }
     }
 
@@ -9867,6 +10378,7 @@ public final class OjbsHelper {
     private static void hudUpdateLiveData(ave mc, long now) {
         try {
             hudUpdateTps(mc, now);
+            hudUpdatePingSamples(mc, now);
             hudUpdateMouseTrail(now);
             hudUpdateItemTracker(mc, now);
             hudUpdateEntityCount(mc, now);
@@ -10475,8 +10987,32 @@ public final class OjbsHelper {
         }
     }
 
-    /** Rendered chunk count: the F3 "C: n/m" field, else the chunk provider's count. */
+    /**
+     * Coordinates C: loaded renderer chunks from ViewFrustum.renderChunks through
+     * RenderGlobal's private viewFrustum, else the chunk provider's loaded count.
+     * -1 when neither is reachable.
+     */
     private static int hudChunkCount(ave mc) {
+        if (mc == null) {
+            return -1;
+        }
+        try {
+            hudResolveGameFields();
+            Object frustum = hudFieldValue(hudViewFrustumField, mc.g);
+            if (frustum instanceof bga && ((bga) frustum).f != null) {
+                return ((bga) frustum).f.length;
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            return mc.f == null || mc.f.N() == null ? -1 : mc.f.N().g();
+        } catch (Throwable t) {
+            return -1;
+        }
+    }
+
+    /** Rendered chunk count for the C counter: the F3 "C: n/m" field, else the provider. */
+    private static int hudRenderedChunkCount(ave mc) {
         try {
             String debug = mc == null ? null : mc.C;
             if (debug != null) {
@@ -11053,18 +11589,49 @@ public final class OjbsHelper {
     /**
      * Lunar's REACH_DISPLAY keeps the last landed attack, not the current pointed entity.
      * The click edge is the only attack signal this file can see, so the hit is sampled
-     * there and shown for four ticks.
+     * there and shown for four ticks. The target is EntityRenderer's pointed entity
+     * (bfk.n, falling back to ave.i) and the distance is eyes -> nearest point of its
+     * hitbox, so the value is the real hit separation rather than a centre-to-centre
+     * approximation.
      */
     private static void hudRecordAttack(ave mc, long now) {
-        if (mc == null || mc.h == null || mc.i == null) {
+        if (mc == null || mc.h == null) {
+            return;
+        }
+        pk target = hudPointedEntity(mc);
+        if (target == null) {
             return;
         }
         bew player = mc.h;
-        pk target = mc.i;
-        double dx = target.s - player.s;
-        double dy = (target.t + target.aS()) - (player.t + player.aS());
-        double dz = target.u - player.u;
+        double eyeX = player.s;
+        double eyeY = player.t + player.aS();
+        double eyeZ = player.u;
+        double nearestX = eyeX;
+        double nearestY = eyeY;
+        double nearestZ = eyeZ;
+        try {
+            aug box = target.aR();
+            if (box != null) {
+                nearestX = Math.max(box.a, Math.min(eyeX, box.d));
+                nearestY = Math.max(box.b, Math.min(eyeY, box.e));
+                nearestZ = Math.max(box.c, Math.min(eyeZ, box.f));
+            } else {
+                nearestX = target.s;
+                nearestY = target.t + target.aS();
+                nearestZ = target.u;
+            }
+        } catch (Throwable ignored) {
+            nearestX = target.s;
+            nearestY = target.t + target.aS();
+            nearestZ = target.u;
+        }
+        double dx = nearestX - eyeX;
+        double dy = nearestY - eyeY;
+        double dz = nearestZ - eyeZ;
         hudLastAttackDistance = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        hudLastAttackRange = hudAttackRange(mc);
+        hudLastAttackWithinRange = hudLastAttackDistance <= hudLastAttackRange + 1.0E-4;
+        hudLastAttackTargetPlayer = target instanceof wn;
         hudLastAttackMillis = now;
         hudHasAttack = true;
         int timeout = hudOptInt(41, OPT_INTERVAL, 2000);
@@ -12080,10 +12647,20 @@ public final class OjbsHelper {
             frameCount++;
             updateFps();
             hudPollClicks(mc);
+            // The HUD layout editor lives inside OjbsScreen; mirror its session flag into
+            // hudEditorOpen so elements can force themselves visible while editing.
+            hudSyncEditorFlag(mc);
             // Sound requests queued by off-thread callers are played here, on the render
             // thread. A failing sound never counts towards the helper fail-safe.
             try {
                 soundDrainQueue();
+            } catch (Throwable ignored) {
+            }
+
+            // Lunar HTML UI host (WebOSR). Pumps the browser and forwards input while the
+            // element is open; every failure is contained to webui, never the helper.
+            try {
+                webUiFrame(mc);
             } catch (Throwable ignored) {
             }
 
@@ -12366,6 +12943,8 @@ public final class OjbsHelper {
             case 62: // potion timers
             case 64: // chat fade
                 return true;
+            case 70: // webui: the browser repaints while it is open
+                return webUiOpen;
             case 39: // team view: only while teammates are actually pushed
                 return hudTeamMarkerCount() > 0;
             default:
@@ -19660,5 +20239,1468 @@ public final class OjbsHelper {
         sb.append(key).append(": ").append(truncate(json.substring(first + 1, second), 48));
     }
 
-    // CHAT_SECTION_ANCHOR
+    // ---- Lunar Web UI (WebOSR host) ------------------------------------------------------
+    // Hosts Lunar's shipped HTML UI (com.moonsworth.webosr) inside the HUD pass. Every
+    // webosr type is reached by reflection, so this file still compiles against 1.8.9 +
+    // LWJGL only and the section stays inert on Java 8 or when lunar.jar is not on the
+    // class path. The offscreen recipe is research/132: the game's own HWND for the WGL
+    // context, a FileSystem serving the UI bundle plus the Ultralight resources, a CPU
+    // GraphicsDriver that captures the BGRA uploads, the window.lunar shim, and the payload
+    // providers that keep the React store from throwing.
+    //
+    // Feature gate: -Dojbs.webui=on|off (default off). Paths can be overridden with
+    // -Dojbs.webui.ui=<bundle dir> and -Dojbs.webui.natives=<natives dir>; the optional
+    // open/close key is -Dojbs.webui.key=<LWJGL key name> (default none). On hosts where the
+    // LWJGL window handle cannot be read, -Dojbs.webui.hwnd=<handle> supplies one. The HUD
+    // element id is "webui" (index 70), so the editor can place it. Any failure logs once
+    // and disables webui only - the rest of the HUD never sees it.
+
+    /** HUD index of the WebOSR host element. */
+    public static final int WEBUI_ELEMENT = 70;
+
+    private static final int WU_TEX_MAX = 4;
+    private static final long WU_TEX_MAX_BYTES = 16L * 1024L * 1024L;
+    private static final int WU_MAX_DIMENSION = 1920;
+    private static final int WU_MIN_BROWSER = 64;
+    private static final int WU_MAX_BROWSER_WIDTH = 1920;
+    private static final int WU_MAX_BROWSER_HEIGHT = 1080;
+    private static final int WU_DEFAULT_WIDTH = 854;
+    private static final int WU_DEFAULT_HEIGHT = 480;
+    private static final int WU_FILE_MAX_BYTES = 64 * 1024 * 1024;
+    private static final int WU_LOG_MAX = 64;
+    private static final int WU_BRIDGE_LOG_MAX = 32;
+    private static final int WU_KEY_COUNT = 256;
+    private static final Object WU_LOCK = new Object();
+
+    // Feature state. Everything is lazy: class init never touches lunar.jar, LWJGL GL or
+    // the user's .lunarclient directory.
+    private static boolean webUiPropertiesRead;
+    private static boolean webUiFeatureEnabled;
+    private static volatile boolean webUiFailed;
+    private static boolean webUiFailureLogged;
+    private static volatile boolean webUiOpen;
+    private static int webUiKey = Keyboard.KEY_NONE;
+    private static boolean webUiToggleHeld;
+    private static int webUiLogCount;
+    private static int webUiBridgeCount;
+    private static boolean webUiFocus;
+
+    // webosr classes and members, resolved once by webUiEnsureInit.
+    private static Class<?> wuWebOsrClass;
+    private static Class<?> wuWebEngineClass;
+    private static Class<?> wuBrowserClass;
+    private static Class<?> wuUltralightConfigClass;
+    private static Class<?> wuSystemConfigClass;
+    private static Class<?> wuThreadConfigClass;
+    private static Class<?> wuBrowserConfigClass;
+    private static Class<?> wuRendererClass;
+    private static Class<?> wuGraphicsDriverClass;
+    private static Class<?> wuFileSystemClass;
+    private static Class<?> wuPayloadClass;
+    private static Class<?> wuClipboardClass;
+    private static Class<?> wuLoggerClass;
+    private static Class<?> wuFunctionJsClass;
+    private static Class<?> wuBrowserListenerClass;
+    private static Class<?> wuPromiseJsClass;
+    private static Class<?> wuKeyboardActionClass;
+    private static Class<?> wuMouseButtonClass;
+    private static Class<?> wuMouseActionClass;
+    private static java.lang.reflect.Method wuLoadLibrariesMethod;
+    private static java.lang.reflect.Method wuCreateEngineMethod;
+    private static java.lang.reflect.Method wuInvokeIterationMethod;
+    private static java.lang.reflect.Method wuCreateSessionMethod;
+    private static java.lang.reflect.Method wuCreateBrowserMethod;
+    private static java.lang.reflect.Method wuBrowserLoadMethod;
+    private static java.lang.reflect.Method wuBrowserTextureMethod;
+    private static java.lang.reflect.Method wuBrowserConsumeMethod;
+    private static java.lang.reflect.Method wuBrowserTriggerFocusMethod;
+    private static java.lang.reflect.Method wuBrowserBindFunctionMethod;
+    private static java.lang.reflect.Method wuBrowserTriggerMouseMethod;
+    private static java.lang.reflect.Method wuBrowserTriggerKeyMethod;
+    private static java.lang.reflect.Method wuBrowserTriggerScrollMethod;
+    private static java.lang.reflect.Method wuBrowserTriggerResizeMethod;
+    private static java.lang.reflect.Method wuBrowserWidthMethod;
+    private static java.lang.reflect.Method wuBrowserHeightMethod;
+    private static java.lang.reflect.Method wuBrowserEvalNoResultMethod;
+    private static java.lang.reflect.Method wuPromiseResolveMethod;
+    private static java.lang.reflect.Constructor<?> wuPayloadConstructor;
+    private static Object wuEngine;
+    private static Object wuSession;
+    private static Object wuBrowser;
+    private static java.util.List<File> wuFileRoots;
+    private static int wuBrowserWidth = WU_DEFAULT_WIDTH;
+    private static int wuBrowserHeight = WU_DEFAULT_HEIGHT;
+
+    // CPU capture of the binding's texture uploads. Every buffer is bounded.
+    private static final int[] wuTexId = new int[WU_TEX_MAX];
+    private static final byte[][] wuTexBytes = new byte[WU_TEX_MAX][];
+    private static final int[] wuTexWidth = new int[WU_TEX_MAX];
+    private static final int[] wuTexHeight = new int[WU_TEX_MAX];
+    private static final int[] wuTexStride = new int[WU_TEX_MAX];
+    private static final boolean[] wuTexDirty = new boolean[WU_TEX_MAX];
+    private static int wuTexCount;
+    private static int wuTexNextId = 1;
+    private static int wuFrontTextureId;
+    private static int wuUploads;
+
+    // GL side: one texture, (re)allocated when the browser size changes.
+    private static int wuGlTexture;
+    private static int wuGlWidth;
+    private static int wuGlHeight;
+    private static byte[] wuRgbaScratch;
+    private static ByteBuffer wuGlBuffer;
+
+    // Polled input edges (the game drains LWJGL's event queues before this runs).
+    private static final boolean[] wuKeyDown = new boolean[WU_KEY_COUNT];
+    private static final boolean[] wuMouseDown = new boolean[3];
+    private static int wuLastMouseX = -1;
+    private static int wuLastMouseY = -1;
+    private static int wuLastWheel;
+
+    // Clipboard bridge, written from the browser threads.
+    private static volatile String wuClipboard = "";
+
+    /** HUD element measure: the browser quad's GUI-unit size, or an editor placeholder. */
+    private static void hudMeasureWebUi(avn fr) {
+        if (webUiCanDraw()) {
+            float s = hudGetScale(WEBUI_ELEMENT);
+            if (!(s > 0.0f)) {
+                s = 1.0f;
+            }
+            hudElementContentWidth = Math.max(1, Math.round(wuBrowserWidth / s));
+            hudElementContentHeight = Math.max(1, Math.round(wuBrowserHeight / s));
+            hudElementVisible = true;
+            return;
+        }
+        if (hudEditorOpen) {
+            hudAddLine(webUiFeatureEnabled ? "webui (closed)" : "webui (off)",
+                    hudElementTextColor[WEBUI_ELEMENT]);
+            return;
+        }
+        hudElementVisible = false;
+    }
+
+    /** True when a captured browser frame can be drawn this pass. */
+    private static boolean webUiCanDraw() {
+        if (!webUiFeatureEnabled || webUiFailed || !webUiOpen || wuFrontTextureId <= 0) {
+            return false;
+        }
+        int slot = webUiTextureSlot(wuFrontTextureId);
+        return slot >= 0 && wuTexBytes[slot] != null && wuTexWidth[slot] > 0
+                && wuTexHeight[slot] > 0;
+    }
+
+    /** One browser frame: pump the engine, pull the texture, forward input. */
+    private static void webUiFrame(ave mc) {
+        webUiReadProperties();
+        if (!webUiFeatureEnabled || webUiFailed) {
+            return;
+        }
+        if (webUiKey != Keyboard.KEY_NONE) {
+            boolean down = Keyboard.isKeyDown(webUiKey);
+            if (down && !webUiToggleHeld) {
+                webUiToggleHeld = true;
+                setWebUiOpen(!webUiOpen);
+            } else if (!down) {
+                webUiToggleHeld = false;
+            }
+        }
+        if (!webUiOpen) {
+            webUiApplyFocus(false);
+            return;
+        }
+        try {
+            webUiEnsureInit();
+            wuInvokeIterationMethod.invoke(wuEngine);
+            Object texture = wuBrowserTextureMethod.invoke(wuBrowser);
+            if (texture instanceof Integer) {
+                wuFrontTextureId = ((Integer) texture).intValue();
+            }
+            wuBrowserConsumeMethod.invoke(wuBrowser);
+            webUiApplyFocus(true);
+            boolean forward = hudEnabled && hudElementEnabled[WEBUI_ELEMENT] && mc.m == null;
+            webUiPollInput(mc, forward);
+        } catch (Throwable t) {
+            webUiFail("frame", t);
+        }
+    }
+
+    /** Reads the feature properties once. */
+    private static void webUiReadProperties() {
+        if (webUiPropertiesRead) {
+            return;
+        }
+        webUiPropertiesRead = true;
+        String value = System.getProperty("ojbs.webui", "off");
+        String v = value == null ? "off" : value.trim();
+        webUiFeatureEnabled = "on".equalsIgnoreCase(v) || "true".equalsIgnoreCase(v)
+                || "1".equals(v);
+        String key = System.getProperty("ojbs.webui.key", "");
+        if (key != null && key.trim().length() > 0 && !"none".equalsIgnoreCase(key.trim())) {
+            webUiKey = Keyboard.getKeyIndex(key.trim().toUpperCase(java.util.Locale.ROOT));
+        }
+        if (webUiFeatureEnabled) {
+            if (!hudEnabledOverride[WEBUI_ELEMENT]) {
+                hudElementEnabled[WEBUI_ELEMENT] = true;
+            }
+            webUiOpen = true;
+            hudMarkDirty();
+        }
+    }
+
+    /** Enables or disables the WebOSR host at runtime (property value is the default). */
+    public static void setWebUiEnabled(boolean enabled) {
+        webUiReadProperties();
+        webUiFeatureEnabled = enabled;
+        if (enabled && !webUiFailed) {
+            if (!hudEnabledOverride[WEBUI_ELEMENT]) {
+                hudElementEnabled[WEBUI_ELEMENT] = true;
+            }
+            webUiOpen = true;
+        } else {
+            webUiOpen = false;
+        }
+        hudMarkDirty();
+    }
+
+    public static boolean isWebUiEnabled() {
+        webUiReadProperties();
+        return webUiFeatureEnabled && !webUiFailed;
+    }
+
+    public static boolean isWebUiOpen() {
+        return webUiOpen;
+    }
+
+    /** Shows or hides the hosted UI; ignored when the feature is off or failed. */
+    public static void setWebUiOpen(boolean open) {
+        webUiReadProperties();
+        webUiOpen = open && webUiFeatureEnabled && !webUiFailed;
+        if (!webUiOpen) {
+            webUiApplyFocus(false);
+        }
+        hudMarkDirty();
+    }
+
+    public static int getWebUiKey() {
+        return webUiKey;
+    }
+
+    /** Open/close key, an LWJGL {@code Keyboard.KEY_*} value; {@code KEY_NONE} disables it. */
+    public static void setWebUiKey(int key) {
+        webUiKey = key;
+    }
+
+    public static boolean isWebUiFailed() {
+        return webUiFailed;
+    }
+
+    /** One-line state for logs and the agent's debug overlay. Never throws. */
+    public static String getWebUiDebug() {
+        StringBuilder out = new StringBuilder(128);
+        out.append("[ojbs-webui] ").append(webUiFeatureEnabled ? "on" : "off");
+        out.append(" open=").append(webUiOpen);
+        out.append(" failed=").append(webUiFailed);
+        out.append(" engine=").append(wuEngine != null);
+        out.append(" browser=").append(wuBrowser != null ? wuBrowserWidth + "x" + wuBrowserHeight : "none");
+        out.append(" tex=").append(wuFrontTextureId);
+        out.append(" uploads=").append(wuUploads);
+        return out.toString();
+    }
+
+    /** Applies browser focus, once per change. */
+    private static void webUiApplyFocus(boolean want) {
+        if (wuBrowser == null || wuBrowserTriggerFocusMethod == null || webUiFocus == want) {
+            return;
+        }
+        webUiFocus = want;
+        try {
+            wuBrowserTriggerFocusMethod.invoke(wuBrowser, Boolean.valueOf(want));
+        } catch (Throwable t) {
+            webUiFail("focus", t);
+        }
+    }
+
+    /**
+     * Forwards the helper's polled input to the browser. Mouse coordinates map the HUD
+     * element's display-pixel rect onto the browser viewport (the HUD's y axis already
+     * points down, matching the page); keys are edge-polled because Minecraft drains the
+     * LWJGL event queue before onFrame runs.
+     */
+    private static void webUiPollInput(ave mc, boolean forward) {
+        try {
+            int screenW = mc.d > 0 ? mc.d : Display.getWidth();
+            int screenH = mc.e > 0 ? mc.e : Display.getHeight();
+            if (screenW <= 0 || screenH <= 0) {
+                return;
+            }
+            float rx = hudRectX[WEBUI_ELEMENT];
+            float ry = hudRectY[WEBUI_ELEMENT];
+            float rw = hudRectW[WEBUI_ELEMENT];
+            float rh = hudRectH[WEBUI_ELEMENT];
+            int mouseX = Mouse.getX();
+            int mouseY = screenH - Mouse.getY();
+            boolean inside = forward && rw > 0.0f && rh > 0.0f
+                    && mouseX >= rx && mouseX < rx + rw && mouseY >= ry && mouseY < ry + rh;
+            int bx = 0;
+            int by = 0;
+            if (inside) {
+                bx = (int) ((mouseX - rx) * wuBrowserWidth / rw);
+                by = (int) ((mouseY - ry) * wuBrowserHeight / rh);
+                bx = bx < 0 ? 0 : (bx >= wuBrowserWidth ? wuBrowserWidth - 1 : bx);
+                by = by < 0 ? 0 : (by >= wuBrowserHeight ? wuBrowserHeight - 1 : by);
+            }
+            if (inside && (mouseX != wuLastMouseX || mouseY != wuLastMouseY)) {
+                wuLastMouseX = mouseX;
+                wuLastMouseY = mouseY;
+                webUiSendMouse("NONE", "MOVED", bx, by);
+            }
+            for (int button = 0; button < 3; button++) {
+                boolean down = Mouse.isButtonDown(button);
+                if (down != wuMouseDown[button]) {
+                    wuMouseDown[button] = down;
+                    if (inside || !down) {
+                        webUiSendMouse(button == 0 ? "LEFT" : (button == 1 ? "RIGHT" : "MIDDLE"),
+                                down ? "DOWN" : "UP", bx, by);
+                    }
+                }
+            }
+            int wheel = Mouse.getDWheel();
+            if (wheel != wuLastWheel) {
+                int delta = wheel - wuLastWheel;
+                wuLastWheel = wheel;
+                if (inside) {
+                    wuBrowserTriggerScrollMethod.invoke(wuBrowser, Integer.valueOf(0),
+                            Integer.valueOf(delta), Integer.valueOf(bx), Integer.valueOf(by),
+                            Integer.valueOf(webUiModifiers(true)));
+                }
+            }
+            if (!forward) {
+                java.util.Arrays.fill(wuKeyDown, false);
+                java.util.Arrays.fill(wuMouseDown, false);
+                return;
+            }
+            for (int vk = 0; vk < WU_KEY_COUNT; vk++) {
+                boolean down = Keyboard.isKeyDown(vk);
+                if (down == wuKeyDown[vk]) {
+                    continue;
+                }
+                wuKeyDown[vk] = down;
+                webUiSendKey(vk, down);
+                if (down) {
+                    char c = webUiKeyChar(vk);
+                    if (c != 0) {
+                        webUiSendChar(c);
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            webUiFail("input", t);
+        }
+    }
+
+    /** Keyboard modifier mask used by the webosr input bridge. */
+    private static int webUiModifiers(boolean withButtons) {
+        int mask = 0;
+        if (Keyboard.isKeyDown(Keyboard.KEY_LSHIFT) || Keyboard.isKeyDown(Keyboard.KEY_RSHIFT)) {
+            mask |= 2;
+        }
+        if (Keyboard.isKeyDown(Keyboard.KEY_LCONTROL) || Keyboard.isKeyDown(Keyboard.KEY_RCONTROL)) {
+            mask |= 4;
+        }
+        if (Keyboard.isKeyDown(Keyboard.KEY_LMENU) || Keyboard.isKeyDown(Keyboard.KEY_RMENU)) {
+            mask |= 8;
+        }
+        if (withButtons) {
+            if (Mouse.isButtonDown(0)) {
+                mask |= 32;
+            }
+            if (Mouse.isButtonDown(1)) {
+                mask |= 64;
+            }
+            if (Mouse.isButtonDown(2)) {
+                mask |= 128;
+            }
+        }
+        return mask;
+    }
+
+    private static void webUiSendMouse(String button, String action, int x, int y)
+            throws Exception {
+        Object b = webUiEnumValue(wuMouseButtonClass, button);
+        Object a = webUiEnumValue(wuMouseActionClass, action);
+        wuBrowserTriggerMouseMethod.invoke(wuBrowser, b, a, Integer.valueOf(x),
+                Integer.valueOf(y), Integer.valueOf(webUiModifiers(true)));
+    }
+
+    private static void webUiSendKey(int vk, boolean down) throws Exception {
+        Object action = webUiEnumValue(wuKeyboardActionClass, down ? "RAW_DOWN" : "UP");
+        wuBrowserTriggerKeyMethod.invoke(wuBrowser, "", Integer.valueOf(vk), "",
+                Integer.valueOf(vk), action, Integer.valueOf(webUiModifiers(false)));
+    }
+
+    private static void webUiSendChar(char c) throws Exception {
+        String s = String.valueOf(c);
+        Object action = webUiEnumValue(wuKeyboardActionClass, "CHAR");
+        wuBrowserTriggerKeyMethod.invoke(wuBrowser, s, Integer.valueOf(0), s,
+                Integer.valueOf(0), action, Integer.valueOf(0));
+    }
+
+    /** The character a key would type, US layout, shift applied; 0 when not printable. */
+    private static char webUiKeyChar(int vk) {
+        boolean shift = Keyboard.isKeyDown(Keyboard.KEY_LSHIFT)
+                || Keyboard.isKeyDown(Keyboard.KEY_RSHIFT);
+        if (vk >= Keyboard.KEY_A && vk <= Keyboard.KEY_Z) {
+            char c = (char) ('a' + (vk - Keyboard.KEY_A));
+            return shift ? Character.toUpperCase(c) : c;
+        }
+        if (vk >= Keyboard.KEY_1 && vk <= Keyboard.KEY_0) {
+            String digits = "1234567890";
+            String shifted = "!@#$%^&*()";
+            int at = vk - Keyboard.KEY_1;
+            return (shift ? shifted : digits).charAt(at);
+        }
+        if (vk >= Keyboard.KEY_NUMPAD0 && vk <= Keyboard.KEY_NUMPAD9) {
+            return (char) ('0' + (vk - Keyboard.KEY_NUMPAD0));
+        }
+        switch (vk) {
+            case Keyboard.KEY_SPACE: return ' ';
+            case Keyboard.KEY_RETURN:
+            case Keyboard.KEY_NUMPADENTER: return '\r';
+            case Keyboard.KEY_TAB: return '\t';
+            case Keyboard.KEY_MINUS: return shift ? '_' : '-';
+            case Keyboard.KEY_EQUALS: return shift ? '+' : '=';
+            case Keyboard.KEY_LBRACKET: return shift ? '{' : '[';
+            case Keyboard.KEY_RBRACKET: return shift ? '}' : ']';
+            case Keyboard.KEY_BACKSLASH: return shift ? '|' : '\\';
+            case Keyboard.KEY_SEMICOLON: return shift ? ':' : ';';
+            case Keyboard.KEY_APOSTROPHE: return shift ? '"' : '\'';
+            case Keyboard.KEY_COMMA: return shift ? '<' : ',';
+            case Keyboard.KEY_PERIOD: return shift ? '>' : '.';
+            case Keyboard.KEY_SLASH: return shift ? '?' : '/';
+            case Keyboard.KEY_GRAVE: return shift ? '~' : '`';
+            default: return 0;
+        }
+    }
+
+    /** Enum constant by name, without a compile-time dependency on the enum type. */
+    private static Object webUiEnumValue(Class<?> type, String name) {
+        Object[] values = type.getEnumConstants();
+        if (values != null) {
+            for (Object value : values) {
+                if (name.equals(String.valueOf(value))) {
+                    return value;
+                }
+            }
+        }
+        return null;
+    }
+
+    /** Resolves every webosr member and starts the engine + browser once. */
+    private static void webUiEnsureInit() throws Exception {
+        if (wuEngine != null) {
+            return;
+        }
+        if (webUiFailed) {
+            throw new IllegalStateException("webui already disabled");
+        }
+        ClassLoader loader = OjbsHelper.class.getClassLoader();
+        if (loader == null) {
+            loader = ClassLoader.getSystemClassLoader();
+        }
+        wuWebOsrClass = webUiClass(loader, "com.moonsworth.webosr.wrappers.WebOSR");
+        wuWebEngineClass = webUiClass(loader, "com.moonsworth.webosr.wrappers.WebEngine");
+        wuBrowserClass = webUiClass(loader, "com.moonsworth.webosr.wrappers.Browser");
+        wuUltralightConfigClass = webUiClass(loader, "com.moonsworth.webosr.config.UltralightConfig");
+        wuSystemConfigClass = webUiClass(loader, "com.moonsworth.webosr.config.SystemConfig");
+        wuThreadConfigClass = webUiClass(loader, "com.moonsworth.webosr.config.ThreadConfig");
+        wuBrowserConfigClass = webUiClass(loader, "com.moonsworth.webosr.config.BrowserConfig");
+        wuRendererClass = webUiClass(loader, "com.moonsworth.webosr.gpu.Renderer");
+        wuGraphicsDriverClass = webUiClass(loader, "com.moonsworth.webosr.gpu.GraphicsDriver");
+        wuFileSystemClass = webUiClass(loader, "com.moonsworth.webosr.handler.FileSystem");
+        wuPayloadClass = webUiClass(loader, "com.moonsworth.webosr.handler.FileSystem$Payload");
+        wuClipboardClass = webUiClass(loader, "com.moonsworth.webosr.handler.Clipboard");
+        wuLoggerClass = webUiClass(loader, "com.moonsworth.webosr.handler.Logger");
+        wuFunctionJsClass = webUiClass(loader, "com.moonsworth.webosr.handler.FunctionJS");
+        wuBrowserListenerClass = webUiClass(loader,
+                "com.moonsworth.webosr.wrappers.Browser$Listener");
+        wuPromiseJsClass = webUiClass(loader, "com.moonsworth.webosr.wrappers.PromiseJS");
+        wuKeyboardActionClass = webUiClass(loader,
+                "com.moonsworth.webosr.input.Keyboard$Action");
+        wuMouseButtonClass = webUiClass(loader, "com.moonsworth.webosr.input.Mouse$Button");
+        wuMouseActionClass = webUiClass(loader, "com.moonsworth.webosr.input.Mouse$Action");
+
+        wuLoadLibrariesMethod = wuWebOsrClass.getMethod("loadLibraries");
+        wuCreateEngineMethod = wuWebOsrClass.getMethod("createEngine", wuLoggerClass,
+                wuUltralightConfigClass, wuThreadConfigClass);
+        wuInvokeIterationMethod = wuWebEngineClass.getMethod("invokeIteration");
+        wuCreateSessionMethod = wuWebEngineClass.getMethod("createSession", String.class,
+                boolean.class);
+        wuCreateBrowserMethod = wuWebEngineClass.getMethod("createBrowser",
+                wuBrowserConfigClass);
+        wuBrowserLoadMethod = wuBrowserClass.getMethod("load", String.class);
+        wuBrowserTextureMethod = wuBrowserClass.getMethod("texture");
+        wuBrowserConsumeMethod = wuBrowserClass.getMethod("consume");
+        wuBrowserTriggerFocusMethod = wuBrowserClass.getMethod("triggerFocus", boolean.class);
+        wuBrowserBindFunctionMethod = wuBrowserClass.getMethod("bindFunction", String.class,
+                wuFunctionJsClass);
+        wuBrowserTriggerMouseMethod = wuBrowserClass.getMethod("triggerMouseEvent",
+                wuMouseButtonClass, wuMouseActionClass, int.class, int.class, int.class);
+        wuBrowserTriggerKeyMethod = wuBrowserClass.getMethod("triggerKeyEvent", String.class,
+                int.class, String.class, int.class, wuKeyboardActionClass, int.class);
+        wuBrowserTriggerScrollMethod = wuBrowserClass.getMethod("triggerScrollEvent",
+                int.class, int.class, int.class, int.class, int.class);
+        wuBrowserTriggerResizeMethod = wuBrowserClass.getMethod("triggerResize", int.class,
+                int.class);
+        wuBrowserWidthMethod = wuBrowserClass.getMethod("width");
+        wuBrowserHeightMethod = wuBrowserClass.getMethod("height");
+        wuBrowserEvalNoResultMethod = wuBrowserClass.getMethod("evalNoResult", String.class);
+        wuPromiseResolveMethod = wuPromiseJsClass.getMethod("_resolve", String.class);
+        wuPayloadConstructor = wuPayloadClass.getConstructor(ByteBuffer.class, int.class,
+                String.class, int.class);
+
+        File natives = webUiFindNativesDir();
+        if (natives == null) {
+            throw new IllegalStateException("Ultralight natives not found (set -Dojbs.webui.natives)");
+        }
+        File ui = webUiFindUiDir();
+        if (ui == null) {
+            throw new IllegalStateException("Lunar UI bundle not found (set -Dojbs.webui.ui)");
+        }
+        wuFileRoots = new java.util.ArrayList<File>(2);
+        wuFileRoots.add(ui.getCanonicalFile());
+        wuFileRoots.add(natives.getCanonicalFile());
+        webUiLoadNatives(natives);
+        webUiLog("natives " + natives + ", ui " + ui);
+
+        long hwnd = llGameWindowHandle();
+        String hwndOverride = System.getProperty("ojbs.webui.hwnd");
+        if (hwndOverride != null && hwndOverride.trim().length() > 0) {
+            try {
+                hwnd = Long.decode(hwndOverride.trim()).longValue();
+            } catch (NumberFormatException ignored) {
+                // malformed override: keep the handle read from the LWJGL window
+            }
+        }
+        if (hwnd == 0L) {
+            throw new IllegalStateException("game HWND unavailable");
+        }
+
+        Object config = wuUltralightConfigClass.getDeclaredConstructor().newInstance();
+        wuSetField(config, "resourcePath", "resources/");
+        wuSetField(config, "renderer", webUiEnumValue(wuRendererClass, "CUSTOM"));
+        wuSetField(config, "customRenderer", webUiProxy(wuGraphicsDriverClass,
+                (proxy, method, args) -> webUiGpuInvoke(proxy, method, args)));
+        wuSetField(config, "fileSystem", webUiProxy(wuFileSystemClass,
+                (proxy, method, args) -> webUiFileSystemInvoke(proxy, method, args)));
+        wuSetField(config, "clipboard", webUiProxy(wuClipboardClass,
+                (proxy, method, args) -> webUiClipboardInvoke(proxy, method, args)));
+        Object system = wuSystemConfigClass.getDeclaredConstructor().newInstance();
+        wuSetField(system, "display", Long.valueOf(0L));
+        wuSetField(system, "window", Long.valueOf(hwnd));
+        wuSetField(config, "system", system);
+        wuSetField(config, "animationTimer", Double.valueOf(1.0 / 120.0));
+        wuSetField(config, "scrollTimer", Double.valueOf(1.0 / 120.0));
+
+        Object timers = wuThreadConfigClass.getDeclaredConstructor().newInstance();
+        wuSetField(timers, "renderTimer", Double.valueOf(1.0 / 120.0));
+        wuSetField(timers, "updateTimer", Double.valueOf(1.0 / 120.0));
+
+        Object logger = webUiProxy(wuLoggerClass,
+                (proxy, method, args) -> webUiLoggerInvoke(proxy, method, args));
+        Object engine = wuCreateEngineMethod.invoke(null, logger, config, timers);
+        if (engine == null) {
+            throw new IllegalStateException("WebOSR.createEngine returned null");
+        }
+        wuEngine = engine;
+        for (int i = 0; i < 20; i++) {
+            wuInvokeIterationMethod.invoke(engine);
+            Thread.sleep(2L);
+        }
+
+        wuSession = wuCreateSessionMethod.invoke(engine, "ojbs-webui", Boolean.FALSE);
+        Object browserConfig = wuBrowserConfigClass.getDeclaredConstructor().newInstance();
+        wuSetField(browserConfig, "width", Integer.valueOf(wuBrowserWidth));
+        wuSetField(browserConfig, "height", Integer.valueOf(wuBrowserHeight));
+        wuSetField(browserConfig, "initialScale", Double.valueOf(1.0));
+        wuSetField(browserConfig, "session", wuSession);
+        wuSetField(browserConfig, "eventHandler", webUiProxy(wuBrowserListenerClass,
+                (proxy, method, args) -> webUiListenerInvoke(proxy, method, args)));
+        wuSetField(browserConfig, "accelerated", Boolean.FALSE);
+        wuSetField(browserConfig, "transparent", Boolean.FALSE);
+        wuSetField(browserConfig, "javascript", Boolean.TRUE);
+        wuSetField(browserConfig, "images", Boolean.TRUE);
+        wuSetField(browserConfig, "initialFocus", Boolean.TRUE);
+        Object browser = wuCreateBrowserMethod.invoke(engine, browserConfig);
+        if (browser == null) {
+            throw new IllegalStateException("WebEngine.createBrowser returned null");
+        }
+        wuBrowser = browser;
+        Object function = webUiProxy(wuFunctionJsClass, (proxy, method, args) -> {
+            if ("invoke".equals(method.getName())) {
+                webUiBridgeInvoke(args);
+            }
+            return null;
+        });
+        wuBrowserBindFunctionMethod.invoke(browser, "lunarInternalInvoke", function);
+        wuBrowserLoadMethod.invoke(browser, "file:///index.html");
+        wuBrowserTriggerFocusMethod.invoke(browser, Boolean.TRUE);
+        webUiFocus = true;
+        wuLastMouseX = -1;
+        wuLastMouseY = -1;
+    }
+
+    private static Class<?> webUiClass(ClassLoader loader, String name)
+            throws ClassNotFoundException {
+        return Class.forName(name, false, loader);
+    }
+
+    private static Object webUiProxy(Class<?> type, java.lang.reflect.InvocationHandler handler) {
+        ClassLoader loader = type.getClassLoader();
+        if (loader == null) {
+            loader = ClassLoader.getSystemClassLoader();
+        }
+        return java.lang.reflect.Proxy.newProxyInstance(loader, new Class<?>[]{type}, handler);
+    }
+
+    private static void wuSetField(Object target, String name, Object value) throws Exception {
+        java.lang.reflect.Field field = target.getClass().getField(name);
+        field.set(target, value);
+    }
+
+    /** UI bundle directory: newest bundle with an index.html, or the property override. */
+    private static File webUiFindUiDir() {
+        String override = System.getProperty("ojbs.webui.ui");
+        if (override != null && override.length() > 0) {
+            File dir = new File(override);
+            return new File(dir, "index.html").isFile() ? dir : null;
+        }
+        File base = new File(System.getProperty("user.home", "."), ".lunarclient/ui");
+        File[] children = base.listFiles();
+        File best = null;
+        long bestTime = Long.MIN_VALUE;
+        if (children != null) {
+            for (File child : children) {
+                if (child.isDirectory() && new File(child, "index.html").isFile()
+                        && child.lastModified() > bestTime) {
+                    bestTime = child.lastModified();
+                    best = child;
+                }
+            }
+        }
+        return best;
+    }
+
+    /** Natives directory holding WebOSR-Binding.dll, or the property override. */
+    private static File webUiFindNativesDir() {
+        String override = System.getProperty("ojbs.webui.natives");
+        if (override != null && override.length() > 0) {
+            File dir = new File(override);
+            return new File(dir, "WebOSR-Binding.dll").isFile() ? dir : null;
+        }
+        File base = new File(System.getProperty("user.home", "."),
+                ".lunarclient/offline/multiver/natives");
+        if (new File(base, "WebOSR-Binding.dll").isFile()) {
+            return base;
+        }
+        File[] children = base.listFiles();
+        File best = null;
+        long bestTime = Long.MIN_VALUE;
+        if (children != null) {
+            for (File child : children) {
+                if (child.isDirectory() && new File(child, "WebOSR-Binding.dll").isFile()
+                        && child.lastModified() > bestTime) {
+                    bestTime = child.lastModified();
+                    best = child;
+                }
+            }
+        }
+        return best;
+    }
+
+    /**
+     * Lunar's own load order, with an absolute-path fallback for when java.library.path does
+     * not contain the natives directory (the usual case when the game is launched without
+     * Lunar's launcher flags).
+     */
+    private static void webUiLoadNatives(File dir) {
+        try {
+            wuLoadLibrariesMethod.invoke(null);
+            return;
+        } catch (Throwable first) {
+            webUiLog("loadLibraries failed, loading by path: " + first);
+        }
+        String[] order = {"msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll",
+            "concrt140.dll", "UltralightCore.dll", "WebCore.dll", "Ultralight.dll",
+            "WebOSR-Binding.dll"};
+        int loaded = 0;
+        for (String name : order) {
+            File file = new File(dir, name);
+            if (!file.isFile()) {
+                continue;
+            }
+            try {
+                System.load(file.getAbsolutePath());
+                loaded++;
+            } catch (Throwable t) {
+                if ("WebOSR-Binding.dll".equals(name)) {
+                    throw new IllegalStateException("cannot load " + name + ": " + t);
+                }
+            }
+        }
+        if (loaded == 0) {
+            throw new IllegalStateException("no Ultralight libraries loaded from " + dir);
+        }
+    }
+
+    /** Logs at most {@link #WU_LOG_MAX} lines, then one suppression notice. */
+    private static void webUiLog(String message) {
+        if (webUiLogCount >= WU_LOG_MAX) {
+            if (webUiLogCount == WU_LOG_MAX) {
+                webUiLogCount++;
+                System.err.println("[ojbs] webui: further messages suppressed");
+            }
+            return;
+        }
+        webUiLogCount++;
+        System.err.println("[ojbs] webui: "
+                + (message == null ? "" : truncate(message, 400)));
+    }
+
+    /** Disables webui for the JVM, logging the first failure only. */
+    private static void webUiFail(String where, Throwable t) {
+        webUiFailed = true;
+        webUiOpen = false;
+        if (!webUiFailureLogged) {
+            webUiFailureLogged = true;
+            System.err.println("[ojbs] webui disabled (" + where + "): " + t);
+        }
+    }
+
+    /** Default value for an unimplemented proxy method. */
+    private static Object webUiDefaultValue(java.lang.reflect.Method method) {
+        Class<?> ret = method.getReturnType();
+        if (ret == Boolean.TYPE) {
+            return Boolean.TRUE;
+        }
+        if (ret == Integer.TYPE) {
+            return Integer.valueOf(0);
+        }
+        if (ret == Long.TYPE) {
+            return Long.valueOf(0L);
+        }
+        if (ret == Double.TYPE) {
+            return Double.valueOf(0.0);
+        }
+        if (ret == Float.TYPE) {
+            return Float.valueOf(0.0f);
+        }
+        if (ret == Short.TYPE) {
+            return Short.valueOf((short) 0);
+        }
+        if (ret == Byte.TYPE) {
+            return Byte.valueOf((byte) 0);
+        }
+        if (ret == Character.TYPE) {
+            return Character.valueOf((char) 0);
+        }
+        return null;
+    }
+
+    /** Object methods every proxy has to answer itself. */
+    private static Object webUiProxyObjectMethod(Object proxy, String name, Object[] args,
+            String label) {
+        if ("equals".equals(name)) {
+            return Boolean.valueOf(args != null && args.length == 1 && proxy == args[0]);
+        }
+        if ("hashCode".equals(name)) {
+            return Integer.valueOf(System.identityHashCode(proxy));
+        }
+        if ("toString".equals(name)) {
+            return label;
+        }
+        return null;
+    }
+
+    private static Object webUiLoggerInvoke(Object proxy, java.lang.reflect.Method method,
+            Object[] args) {
+        String name = method.getName();
+        Object object = webUiProxyObjectMethod(proxy, name, args, "ojbs-webui-logger");
+        if (object != null || "equals".equals(name) || "hashCode".equals(name)
+                || "toString".equals(name)) {
+            return object;
+        }
+        try {
+            if ("onBrowserMessage".equals(name)) {
+                String message = args != null && args.length > 2 ? String.valueOf(args[2]) : "";
+                String source = args != null && args.length > 3 && args[3] != null
+                        ? String.valueOf(args[3]) : "";
+                int line = args != null && args.length > 4 && args[4] instanceof Integer
+                        ? ((Integer) args[4]).intValue() : 0;
+                webUiLog("browser " + message
+                        + (source.length() > 0 ? " (" + source + ":" + line + ")" : ""));
+            } else if ("onStandardOut".equals(name)) {
+                webUiLog("ul-out " + (args != null && args.length > 1 ? args[1] : ""));
+            } else if ("onStandardErr".equals(name)) {
+                webUiLog("ul-err " + (args != null && args.length > 1 ? args[1] : ""));
+            }
+        } catch (Throwable t) {
+            webUiLog("logger error: " + t);
+        }
+        return null;
+    }
+
+    private static Object webUiClipboardInvoke(Object proxy, java.lang.reflect.Method method,
+            Object[] args) {
+        String name = method.getName();
+        Object object = webUiProxyObjectMethod(proxy, name, args, "ojbs-webui-clipboard");
+        if (object != null || "equals".equals(name) || "hashCode".equals(name)
+                || "toString".equals(name)) {
+            return object;
+        }
+        if ("read".equals(name)) {
+            return wuClipboard;
+        }
+        if ("write".equals(name)) {
+            wuClipboard = args != null && args.length > 0 && args[0] != null
+                    ? String.valueOf(args[0]) : "";
+            return null;
+        }
+        if ("clear".equals(name)) {
+            wuClipboard = "";
+        }
+        return null;
+    }
+
+    private static Object webUiFileSystemInvoke(Object proxy, java.lang.reflect.Method method,
+            Object[] args) {
+        String name = method.getName();
+        Object object = webUiProxyObjectMethod(proxy, name, args, "ojbs-webui-filesystem");
+        if (object != null || "equals".equals(name) || "hashCode".equals(name)
+                || "toString".equals(name)) {
+            return object;
+        }
+        try {
+            if ("onRequest".equals(name)) {
+                String url = args != null && args.length > 0 ? String.valueOf(args[0]) : "";
+                File file = webUiResolveFile(url);
+                if (file == null) {
+                    webUiLog("404 " + url);
+                    return wuPayloadConstructor.newInstance(ByteBuffer.allocateDirect(0),
+                            Integer.valueOf(0), "application/octet-stream", Integer.valueOf(404));
+                }
+                long length = file.length();
+                if (length < 0L || length > WU_FILE_MAX_BYTES) {
+                    webUiLog("413 " + url + " (" + length + " bytes)");
+                    return wuPayloadConstructor.newInstance(ByteBuffer.allocateDirect(0),
+                            Integer.valueOf(0), "application/octet-stream", Integer.valueOf(413));
+                }
+                byte[] data = java.nio.file.Files.readAllBytes(file.toPath());
+                ByteBuffer buffer = ByteBuffer.allocateDirect(data.length)
+                        .order(java.nio.ByteOrder.nativeOrder());
+                buffer.put(data);
+                return wuPayloadConstructor.newInstance(buffer, Integer.valueOf(data.length),
+                        webUiMime(file.getName()), Integer.valueOf(200));
+            }
+            if ("doesResourceExist".equals(name)) {
+                String url = args != null && args.length > 0 ? String.valueOf(args[0]) : "";
+                return Boolean.valueOf(webUiResolveFile(url) != null);
+            }
+        } catch (Throwable t) {
+            webUiLog("fs error: " + t);
+        }
+        return webUiDefaultValue(method);
+    }
+
+    /** Resolves a file:/// URL against the UI bundle root and the natives root. */
+    private static File webUiResolveFile(String url) {
+        if (url == null || wuFileRoots == null) {
+            return null;
+        }
+        String path = url;
+        int scheme = path.indexOf("://");
+        if (scheme >= 0) {
+            path = path.substring(scheme + 3);
+        }
+        if (path.startsWith("/")) {
+            path = path.substring(1);
+        }
+        path = path.replace('\\', '/');
+        int cut = path.indexOf('?');
+        if (cut >= 0) {
+            path = path.substring(0, cut);
+        }
+        cut = path.indexOf('#');
+        if (cut >= 0) {
+            path = path.substring(0, cut);
+        }
+        if (path.isEmpty()) {
+            path = "index.html";
+        }
+        if (path.indexOf("..") >= 0) {
+            return null;
+        }
+        for (File root : wuFileRoots) {
+            File file = new File(root, path);
+            if (file.isFile()) {
+                return file;
+            }
+        }
+        return null;
+    }
+
+    private static String webUiMime(String name) {
+        String lower = name.toLowerCase(java.util.Locale.ROOT);
+        if (lower.endsWith(".html") || lower.endsWith(".htm")) {
+            return "text/html";
+        }
+        if (lower.endsWith(".js") || lower.endsWith(".mjs")) {
+            return "application/javascript";
+        }
+        if (lower.endsWith(".css")) {
+            return "text/css";
+        }
+        if (lower.endsWith(".png")) {
+            return "image/png";
+        }
+        if (lower.endsWith(".webp")) {
+            return "image/webp";
+        }
+        if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) {
+            return "image/jpeg";
+        }
+        if (lower.endsWith(".svg")) {
+            return "image/svg+xml";
+        }
+        if (lower.endsWith(".ttf")) {
+            return "font/ttf";
+        }
+        if (lower.endsWith(".woff")) {
+            return "font/woff";
+        }
+        if (lower.endsWith(".woff2")) {
+            return "font/woff2";
+        }
+        if (lower.endsWith(".json")) {
+            return "application/json";
+        }
+        return "application/octet-stream";
+    }
+
+    private static Object webUiListenerInvoke(Object proxy, java.lang.reflect.Method method,
+            Object[] args) {
+        String name = method.getName();
+        Object object = webUiProxyObjectMethod(proxy, name, args, "ojbs-webui-listener");
+        if (object != null || "equals".equals(name) || "hashCode".equals(name)
+                || "toString".equals(name)) {
+            return object;
+        }
+        try {
+            if ("onDocumentReady".equals(name)) {
+                webUiEvalNoResult(WU_SHIM);
+                webUiLog("window.lunar shim injected");
+                return null;
+            }
+            if ("onFailLoading".equals(name)) {
+                String url = args != null && args.length > 3 ? String.valueOf(args[3]) : "";
+                String description = args != null && args.length > 4
+                        ? String.valueOf(args[4]) : "";
+                int code = args != null && args.length > 6 && args[6] instanceof Integer
+                        ? ((Integer) args[6]).intValue() : 0;
+                webUiLog("load failed " + url + " " + description + " code=" + code);
+                return null;
+            }
+            if ("onNetworkRequest".equals(name)) {
+                String url = args != null && args.length > 1 ? String.valueOf(args[1]) : "";
+                return Boolean.valueOf(url.startsWith("file:///") || url.startsWith("data:")
+                        || url.startsWith("blob:"));
+            }
+            if ("onEnforcePublicKey".equals(name)) {
+                return null;
+            }
+            if ("onCreateChild".equals(name)) {
+                return args != null && args.length > 0 ? args[0] : null;
+            }
+        } catch (Throwable t) {
+            webUiFail("listener " + name, t);
+            return null;
+        }
+        return webUiDefaultValue(method);
+    }
+
+    /** The single bound JS function: answers payload requests and mirrors route pushes. */
+    private static void webUiBridgeInvoke(Object[] args) {
+        Object promise = args != null && args.length > 0 ? args[0] : null;
+        String boundName = args != null && args.length > 1 ? String.valueOf(args[1]) : "";
+        String[] jsArgs = args != null && args.length > 3 && args[3] instanceof String[]
+                ? (String[]) args[3] : new String[0];
+        if (webUiBridgeCount < WU_BRIDGE_LOG_MAX) {
+            webUiBridgeCount++;
+            webUiLog("bridge " + boundName + " " + java.util.Arrays.toString(jsArgs));
+        }
+        String reply = "{}";
+        try {
+            if (jsArgs.length >= 2 && "requestPayload".equals(jsArgs[0])) {
+                String payload = webUiPayload(jsArgs[1]);
+                reply = payload == null ? "null" : payload;
+            } else if (jsArgs.length >= 2 && "setActiveRoute".equals(jsArgs[0])) {
+                webUiPushRoute(jsArgs[1]);
+            }
+        } catch (Throwable t) {
+            webUiLog("bridge error: " + t);
+        }
+        if (promise != null) {
+            try {
+                wuPromiseResolveMethod.invoke(promise, reply);
+            } catch (Throwable t) {
+                // Already-completed promises are routine; never disable webui for one.
+                webUiLog("resolve failed: " + t);
+            }
+        }
+    }
+
+    /** Pushes a route event the way the host does (window.lunarInternalAccept). */
+    private static void webUiPushRoute(String route) {
+        if (route == null || route.length() > 256) {
+            return;
+        }
+        webUiEvalNoResult("window.lunarInternalAccept && window.lunarInternalAccept('route',"
+                + " {route: " + webUiJsonString(route) + ", state: {}});");
+    }
+
+    /** Minimal JSON string literal, bounded by the caller. */
+    private static String webUiJsonString(String value) {
+        StringBuilder out = new StringBuilder(value.length() + 2);
+        out.append('"');
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            switch (c) {
+                case '"': out.append("\\\""); break;
+                case '\\': out.append("\\\\"); break;
+                case '\n': out.append("\\n"); break;
+                case '\r': out.append("\\r"); break;
+                case '\t': out.append("\\t"); break;
+                default:
+                    if (c < ' ') {
+                        out.append("\\u");
+                        String hex = Integer.toHexString(c);
+                        for (int p = hex.length(); p < 4; p++) {
+                            out.append('0');
+                        }
+                        out.append(hex);
+                    } else {
+                        out.append(c);
+                    }
+                    break;
+            }
+        }
+        out.append('"');
+        return out.toString();
+    }
+
+    private static void webUiEvalNoResult(String js) {
+        if (wuBrowser == null || wuBrowserEvalNoResultMethod == null) {
+            return;
+        }
+        try {
+            wuBrowserEvalNoResultMethod.invoke(wuBrowser, js);
+        } catch (Throwable t) {
+            webUiLog("eval failed: " + t);
+        }
+    }
+
+    /**
+     * Payload providers, ported from the spike (research/132 fixes 5-8). The reply string is
+     * dispatched straight into the slice reducer as {@code action.payload}, so it must be
+     * the payload object itself - never wrapped in {"payload": ...}. Unknown names return
+     * null, which the client skips, leaving the slice on its designed initial state.
+     */
+    private static String webUiPayload(String name) {
+        if (name == null) {
+            return null;
+        }
+        if ("metadata".equals(name)) {
+            return "{\"lunarInfo\":{\"branch\":\"unknown\",\"fullGitHash\":\"\","
+                    + "\"production\":false,\"sentrySendErrors\":false,"
+                    + "\"minecraftVersionStr\":\"1.8.9\",\"minecraftVersion\":47,"
+                    + "\"version\":\"\",\"scale\":1,\"uiBranch\":\"unknown\","
+                    + "\"uiGitHash\":\"\",\"modern\":false,\"legacy\":true},"
+                    + "\"loaded\":true,\"topbarVisible\":false}";
+        }
+        if ("friends".equals(name)) {
+            return "{\"friends\":[],\"friendRequests\":[],"
+                    + "\"discord\":{\"isLinked\":false,\"isInCommunity\":false}}";
+        }
+        if ("conversations".equals(name)) {
+            return "{\"threads\":[],\"service\":\"unknown\"}";
+        }
+        if ("accounts".equals(name)) {
+            return "{\"accounts\":[],\"selectedAccount\":null}";
+        }
+        if ("mods".equals(name)) {
+            return "{\"details\":[]}";
+        }
+        if ("settings".equals(name)) {
+            return "{\"features\":{},\"settings\":{}}";
+        }
+        if ("uiState".equals(name)) {
+            return "{\"windows\":{},\"sorts\":{}}";
+        }
+        if ("notification".equals(name)) {
+            return "{\"notifications\":[]}";
+        }
+        if ("hostedWorlds".equals(name)) {
+            return "{\"worlds\":[]}";
+        }
+        if ("waypoints".equals(name)) {
+            return "{\"waypoints\":[]}";
+        }
+        if ("colors".equals(name)) {
+            return "{}";
+        }
+        if ("cosmeticPreview".equals(name) || "language".equals(name)
+                || "assetsClient".equals(name) || "skyblock".equals(name)) {
+            return "null";
+        }
+        return null;
+    }
+
+    /**
+     * Verbatim shape of Lunar's own window.lunar shim (fiqkzbejvrojso.oddxiiulnqffam): an
+     * event bus on a <b> element plus a Proxy whose unknown properties become calls into the
+     * bound lunarInternalInvoke function.
+     */
+    private static final String WU_SHIM =
+            "if (!window.lunarInternalAccept) (function() {"
+            + " let eventBus = document.createElement(\"b\");"
+            + " window.lunarInternalAccept = function(name, data) {"
+            + " eventBus.dispatchEvent(new CustomEvent(name, {detail: data})); };"
+            + " window.lunarReady = true;"
+            + " window.lunar = new Proxy({"
+            + " subscribe(name, cb) { eventBus.addEventListener(name, cb); },"
+            + " unsubscribe(name, cb) { eventBus.removeEventListener(name, cb); }"
+            + " }, { get(obj, prop) {"
+            + " if (obj.hasOwnProperty(prop)) return obj[prop];"
+            + " return async (...args) => {"
+            + " let val = window[`lunarInternalInvoke`](prop, ...args);"
+            + " if (typeof val === 'symbol') return \"\";"
+            + " return val; }; } });"
+            + "})();";
+
+    /** GraphicsDriver proxy: CPU capture of every binding upload, bounded and fail-soft. */
+    private static Object webUiGpuInvoke(Object proxy, java.lang.reflect.Method method,
+            Object[] args) {
+        String name = method.getName();
+        Object object = webUiProxyObjectMethod(proxy, name, args, "ojbs-webui-gpu");
+        if (object != null || "equals".equals(name) || "hashCode".equals(name)
+                || "toString".equals(name)) {
+            return object;
+        }
+        try {
+            synchronized (WU_LOCK) {
+                if ("createTexture".equals(name)) {
+                    return Integer.valueOf(webUiGpuCreateTexture());
+                }
+                if ("deleteTexture".equals(name)) {
+                    webUiGpuDeleteTexture(webUiIntArg(args, 0));
+                    return null;
+                }
+                if ("allocateTextureData".equals(name)) {
+                    webUiGpuAllocate(webUiIntArg(args, 0), webUiIntArg(args, 1),
+                            webUiIntArg(args, 2), webUiBufferArg(args, 3), webUiIntArg(args, 4));
+                    return null;
+                }
+                if ("uploadToTexture".equals(name)) {
+                    webUiGpuUpload(webUiIntArg(args, 0), webUiIntArg(args, 1),
+                            webUiIntArg(args, 2), webUiIntArg(args, 3), webUiIntArg(args, 4),
+                            webUiIntArg(args, 5), webUiIntArg(args, 6), webUiBufferArg(args, 7),
+                            webUiIntArg(args, 8));
+                    return null;
+                }
+                if ("readTexture".equals(name)) {
+                    webUiGpuRead(webUiIntArg(args, 0), webUiIntArg(args, 1),
+                            webUiIntArg(args, 2), webUiIntArg(args, 3), webUiIntArg(args, 4),
+                            webUiBufferArg(args, 5), webUiIntArg(args, 6));
+                    return null;
+                }
+            }
+        } catch (Throwable t) {
+            // A malformed upload is dropped; the browser keeps its last good frame.
+        }
+        return webUiDefaultValue(method);
+    }
+
+    private static int webUiIntArg(Object[] args, int index) {
+        return args != null && index < args.length && args[index] instanceof Integer
+                ? ((Integer) args[index]).intValue() : 0;
+    }
+
+    private static ByteBuffer webUiBufferArg(Object[] args, int index) {
+        return args != null && index < args.length && args[index] instanceof ByteBuffer
+                ? (ByteBuffer) args[index] : null;
+    }
+
+    private static int webUiGpuCreateTexture() {
+        int id = wuTexNextId++;
+        if (wuTexCount < WU_TEX_MAX) {
+            int slot = wuTexCount++;
+            wuTexId[slot] = id;
+            wuTexBytes[slot] = null;
+            wuTexWidth[slot] = 0;
+            wuTexHeight[slot] = 0;
+            wuTexStride[slot] = 0;
+            wuTexDirty[slot] = false;
+        }
+        return id;
+    }
+
+    private static void webUiGpuDeleteTexture(int id) {
+        int slot = webUiTextureSlot(id);
+        if (slot >= 0) {
+            wuTexBytes[slot] = null;
+            wuTexWidth[slot] = 0;
+            wuTexHeight[slot] = 0;
+            wuTexStride[slot] = 0;
+            wuTexDirty[slot] = false;
+        }
+    }
+
+    private static void webUiGpuAllocate(int id, int width, int height, ByteBuffer src,
+            int stride) {
+        int slot = webUiTextureSlot(id);
+        if (slot < 0 || width <= 0 || height <= 0) {
+            return;
+        }
+        int w = Math.min(width, WU_MAX_DIMENSION);
+        int h = Math.min(height, WU_MAX_DIMENSION);
+        int st = stride <= 0 ? w * 4 : stride;
+        if (st < w * 4) {
+            st = w * 4;
+        }
+        long bytes = (long) st * (long) h;
+        if (bytes <= 0L || bytes > WU_TEX_MAX_BYTES) {
+            wuTexBytes[slot] = null;
+            return;
+        }
+        wuTexWidth[slot] = w;
+        wuTexHeight[slot] = h;
+        wuTexStride[slot] = st;
+        wuTexBytes[slot] = new byte[(int) bytes];
+        wuTexDirty[slot] = true;
+        if (src != null) {
+            webUiGpuUpload(id, 0, st, 0, 0, w, h, src, src.position());
+        }
+    }
+
+    /**
+     * Copies one upload into the capture buffer. Argument order is the binding's:
+     * {@code (texture, level, stride, x, y, w, h, src, offset)} (research/132 §2.3).
+     * Incremental uploads (stride 0 + offset) are handled the same way the spike did.
+     */
+    private static void webUiGpuUpload(int id, int level, int stride, int x, int y, int w,
+            int h, ByteBuffer src, int offset) {
+        int slot = webUiTextureSlot(id);
+        if (slot < 0 || level != 0 || src == null || w <= 0 || h <= 0) {
+            return;
+        }
+        byte[] target = wuTexBytes[slot];
+        if (target == null) {
+            return;
+        }
+        int textureWidth = wuTexWidth[slot];
+        int textureHeight = wuTexHeight[slot];
+        int textureStride = wuTexStride[slot];
+        if (x < 0 || y < 0 || x + w > textureWidth || y + h > textureHeight) {
+            return;
+        }
+        int srcStride = stride <= 0 ? w * 4 : stride;
+        ByteBuffer source = src.duplicate();
+        int capacity = source.capacity();
+        for (int row = 0; row < h; row++) {
+            long srcOffset = (long) offset + (long) row * (long) srcStride;
+            long dstOffset = (long) (y + row) * (long) textureStride + (long) x * 4L;
+            if (srcOffset < 0L || srcOffset + (long) w * 4L > capacity
+                    || dstOffset < 0L || dstOffset + (long) w * 4L > target.length) {
+                return;
+            }
+            source.position((int) srcOffset);
+            source.get(target, (int) dstOffset, w * 4);
+        }
+        wuTexDirty[slot] = true;
+        wuUploads++;
+    }
+
+    private static void webUiGpuRead(int id, int x, int y, int w, int h, ByteBuffer dst,
+            int stride) {
+        int slot = webUiTextureSlot(id);
+        if (slot < 0 || dst == null || w <= 0 || h <= 0) {
+            return;
+        }
+        byte[] source = wuTexBytes[slot];
+        if (source == null) {
+            return;
+        }
+        int textureStride = wuTexStride[slot];
+        int dstStride = stride <= 0 ? w * 4 : stride;
+        ByteBuffer target = dst.duplicate();
+        int capacity = target.capacity();
+        for (int row = 0; row < h; row++) {
+            long srcOffset = (long) (y + row) * (long) textureStride + (long) x * 4L;
+            long dstOffset = (long) row * (long) dstStride;
+            if (srcOffset < 0L || srcOffset + (long) w * 4L > source.length
+                    || dstOffset < 0L || dstOffset + (long) w * 4L > capacity) {
+                return;
+            }
+            target.position((int) dstOffset);
+            target.put(source, (int) srcOffset, w * 4);
+        }
+    }
+
+    private static int webUiTextureSlot(int id) {
+        for (int i = 0; i < wuTexCount; i++) {
+            if (wuTexId[i] == id) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /** Keeps the native browser viewport at the element's display-pixel size. */
+    private static void webUiMaybeResize(int pixelWidth, int pixelHeight) {
+        int w = pixelWidth < WU_MIN_BROWSER ? WU_MIN_BROWSER
+                : (pixelWidth > WU_MAX_BROWSER_WIDTH ? WU_MAX_BROWSER_WIDTH : pixelWidth);
+        int h = pixelHeight < WU_MIN_BROWSER ? WU_MIN_BROWSER
+                : (pixelHeight > WU_MAX_BROWSER_HEIGHT ? WU_MAX_BROWSER_HEIGHT : pixelHeight);
+        if (Math.abs(w - wuBrowserWidth) <= 2 && Math.abs(h - wuBrowserHeight) <= 2) {
+            return;
+        }
+        wuBrowserWidth = w;
+        wuBrowserHeight = h;
+        try {
+            if (wuBrowser != null && wuBrowserTriggerResizeMethod != null) {
+                wuBrowserTriggerResizeMethod.invoke(wuBrowser, Integer.valueOf(w),
+                        Integer.valueOf(h));
+            }
+        } catch (Throwable t) {
+            webUiLog("resize failed: " + t);
+        }
+    }
+
+    /**
+     * Draws the captured browser frame as one textured quad in the HUD's display-pixel space.
+     * The whole GL attribute set is pushed and popped, so the surrounding HUD pass keeps its
+     * blend, texture, colour and enable state even when this throws.
+     */
+    private static void hudDrawWebUi(avn fr, float x, float y, int w, int h) {
+        if (!webUiCanDraw()) {
+            if (hudEditorOpen) {
+                hudRoundedRect(x, y, w, h, 0.0f, 0x80000000);
+                hudDrawLines(fr, WEBUI_ELEMENT, x, y, w, h);
+            }
+            return;
+        }
+        int slot = webUiTextureSlot(wuFrontTextureId);
+        if (slot < 0) {
+            return;
+        }
+        webUiMaybeResize(Math.round(hudRectW[WEBUI_ELEMENT]),
+                Math.round(hudRectH[WEBUI_ELEMENT]));
+        hudFlushSolid();
+        GL11.glPushAttrib(-1);
+        try {
+            synchronized (WU_LOCK) {
+                if (wuTexDirty[slot]) {
+                    webUiUploadTexture(slot);
+                    wuTexDirty[slot] = false;
+                }
+            }
+            if (wuGlTexture == 0) {
+                return;
+            }
+            GL11.glEnable(GL11.GL_TEXTURE_2D);
+            GL11.glDisable(GL11.GL_CULL_FACE);
+            GL11.glEnable(GL11.GL_BLEND);
+            GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+            GL11.glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, wuGlTexture);
+            GL11.glBegin(GL11.GL_QUADS);
+            try {
+                GL11.glTexCoord2f(0.0f, 0.0f);
+                GL11.glVertex2f(x, y);
+                GL11.glTexCoord2f(1.0f, 0.0f);
+                GL11.glVertex2f(x + w, y);
+                GL11.glTexCoord2f(1.0f, 1.0f);
+                GL11.glVertex2f(x + w, y + h);
+                GL11.glTexCoord2f(0.0f, 1.0f);
+                GL11.glVertex2f(x, y + h);
+            } finally {
+                GL11.glEnd();
+            }
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0);
+        } catch (Throwable t) {
+            webUiFail("draw", t);
+        } finally {
+            GL11.glPopAttrib();
+        }
+    }
+
+    /** Swizzles the captured BGRA rows into tightly packed RGBA and uploads them. */
+    private static void webUiUploadTexture(int slot) {
+        int w = wuTexWidth[slot];
+        int h = wuTexHeight[slot];
+        int stride = wuTexStride[slot];
+        byte[] bgra = wuTexBytes[slot];
+        if (w <= 0 || h <= 0 || stride < w * 4 || bgra == null) {
+            return;
+        }
+        long need = (long) w * (long) h * 4L;
+        if (need <= 0L || need > WU_TEX_MAX_BYTES) {
+            return;
+        }
+        int size = (int) need;
+        if (wuRgbaScratch == null || wuRgbaScratch.length < size) {
+            wuRgbaScratch = new byte[size];
+        }
+        int out = 0;
+        for (int row = 0; row < h; row++) {
+            int base = row * stride;
+            for (int col = 0; col < w; col++) {
+                int at = base + col * 4;
+                wuRgbaScratch[out++] = bgra[at + 2];
+                wuRgbaScratch[out++] = bgra[at + 1];
+                wuRgbaScratch[out++] = bgra[at];
+                wuRgbaScratch[out++] = bgra[at + 3];
+            }
+        }
+        if (wuGlTexture == 0) {
+            wuGlTexture = GL11.glGenTextures();
+            wuGlWidth = 0;
+            wuGlHeight = 0;
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, wuGlTexture);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER,
+                    GL11.GL_NEAREST);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER,
+                    GL11.GL_LINEAR);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL11.GL_CLAMP);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL11.GL_CLAMP);
+        } else {
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, wuGlTexture);
+        }
+        if (wuGlBuffer == null || wuGlBuffer.capacity() < size) {
+            wuGlBuffer = BufferUtils.createByteBuffer(size);
+        }
+        wuGlBuffer.clear();
+        wuGlBuffer.put(wuRgbaScratch, 0, size);
+        wuGlBuffer.flip();
+        if (wuGlWidth != w || wuGlHeight != h) {
+            GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA, w, h, 0, GL11.GL_RGBA,
+                    GL11.GL_UNSIGNED_BYTE, wuGlBuffer);
+            wuGlWidth = w;
+            wuGlHeight = h;
+        } else {
+            GL11.glTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, w, h, GL11.GL_RGBA,
+                    GL11.GL_UNSIGNED_BYTE, wuGlBuffer);
+        }
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0);
+    }
 }
