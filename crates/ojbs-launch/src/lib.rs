@@ -12,6 +12,7 @@ pub mod assets;
 pub mod deeplink;
 pub mod download;
 pub mod game_ipc;
+pub mod genesis;
 #[cfg(windows)]
 pub mod gui;
 pub mod jre;
