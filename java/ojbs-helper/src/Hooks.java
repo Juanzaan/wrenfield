@@ -281,6 +281,62 @@ public final class Hooks {
         shuttingDown = true;
     }
 
+    // ---- temporary ESC-close probes (removed after the investigation) --------------------
+
+    private static void probe(String label) {
+        try {
+            StringBuilder out = new StringBuilder(label).append('\n');
+            StackTraceElement[] trace = Thread.currentThread().getStackTrace();
+            for (int i = 0; i < trace.length && i < 30; i++) {
+                out.append("  at ").append(trace[i]).append('\n');
+            }
+            java.io.FileOutputStream stream = new java.io.FileOutputStream(
+                    System.getProperty("java.io.tmpdir") + java.io.File.separator + "swarm"
+                            + java.io.File.separator + "esc-probe.txt", true);
+            try {
+                stream.write(out.toString().getBytes("UTF-8"));
+            } finally {
+                stream.close();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** {@code axu#a(CI)V} head: records the ESC key entry. */
+    public static void onKeyProbe(axu screen, char typedChar, int keyCode) {
+        if (keyCode == 1) {
+            probe("axu.keyTyped ESC screen=" + (screen == null ? "null" : screen.getClass().getName()));
+        }
+    }
+
+    /** {@code ave#a(Laxu;)V} head: records every displayGuiScreen argument. */
+    public static void onDisplayProbe(ave minecraft, axu screen) {
+        probe("ave.displayGuiScreen " + (screen == null ? "null" : screen.getClass().getName())
+                + " running=" + namedField(minecraft, "B"));
+    }
+
+    /** {@code ave#m()V} head: the method that clears the run flag. */
+    public static void onLoopStopProbe(ave minecraft) {
+        probe("ave.m() " + stateProbe(minecraft));
+    }
+
+    /** {@code ave#g()} head: shutdownMinecraftApplet. */
+    public static void onAppletStopProbe(ave minecraft) {
+        probe("ave.g() " + stateProbe(minecraft));
+    }
+
+    /** {@code ave#a()V} return: why run() left (hasCrashed true = crash branch). */
+    public static void onRunReturnProbe(ave minecraft) {
+        probe("ave.a() returned " + stateProbe(minecraft));
+    }
+
+    /** Run-loop flags by name: B=running, V=hasCrashed, W=crashReporter. */
+    private static String stateProbe(ave minecraft) {
+        return "running=" + namedField(minecraft, "B")
+                + " hasCrashed=" + namedField(minecraft, "V")
+                + " reporter=" + namedField(minecraft, "W");
+    }
+
     /**
      * {@code ave#J()J} return-mode. {@code J()} is static in 1.8.9, so the rule's
      * {@code this=true} is refused by the transformer; both shapes exist so either the
@@ -1948,10 +2004,65 @@ public final class Hooks {
                 || "bridge$setClashesWith".equals(name)) {
             return null;
         }
+        // ---- item model registry (kurrljpoyrplqr lists): every getter is indexed ----
+        if (ret == java.util.List.class && iface != null
+                && "com.moonsworth.lunar.dqzijtbjmcqnnv.vqydovpdbkovoo.esxcbgfaixexlc.btbqkctrirbxpz"
+                        .equals(iface.getName())) {
+            return itemModels(iface);
+        }
         // ---- pose stack (iruxwvimuputce / dsyiemeufrjqiy) ----
         if ("nwymqlznvumceu".equals(name) || "qhpbbyzjniyjme".equals(name)
                 || "jxplrjxciicnfo".equals(name) || "bridge$isIdentity".equals(name)) {
             return Boolean.FALSE;
+        }
+        if ("qzluseggtjayvx".equals(name)) {
+            return gpuInfo(ret);
+        }
+        // ---- 2D renderer (jaulzgjknckmal): the HUD's actual draw surface ----
+        if ("bridge$guiWidth".equals(name)) {
+            return Integer.valueOf(guiWidth());
+        }
+        if ("bridge$guiHeight".equals(name)) {
+            return Integer.valueOf(guiHeight());
+        }
+        if ("bridge$getPoseStack".equals(name) || "bridge$getBufferSource".equals(name)) {
+            return service(ret);
+        }
+        if ("bridge$fill$v1_20_0".equals(name)) {
+            rendererFill(args);
+            return null;
+        }
+        if ("bridge$fillGradient$v1_20_0".equals(name)) {
+            rendererGradient(args);
+            return null;
+        }
+        if ("bridge$scissor$1_20_0".equals(name)
+                || "bridge$scissorAbsolute$v1_21_6".equals(name)) {
+            rendererScissor(args);
+            return null;
+        }
+        if ("bridge$stopScissor$1_20_0".equals(name)) {
+            rendererStopScissor();
+            return null;
+        }
+        if ("bridge$peekScissor$v1_21_6".equals(name)) {
+            return rendererPeekScissor();
+        }
+        if ("bridge$drawStringNoBidi$v1_20_0".equals(name)) {
+            if (args != null && args.length >= 6) {
+                rendererText(String.valueOf(args[1]), ((Number) args[2]).intValue(),
+                        ((Number) args[3]).intValue(), ((Number) args[4]).intValue(),
+                        Boolean.TRUE.equals(args[5]));
+            }
+            return null;
+        }
+        if ("bridge$drawString$v1_20_0".equals(name) || "cqpilmunqpdhjt".equals(name)) {
+            if (args != null && args.length >= 6) {
+                rendererText(textOf(args[1]), ((Number) args[2]).intValue(),
+                        ((Number) args[3]).intValue(), ((Number) args[4]).intValue(),
+                        Boolean.TRUE.equals(args[5]));
+            }
+            return null;
         }
         // ---- game window (uohwjjaugtumyr): WebOSR needs the real HWND ----
         if ("bridge$getWindowHandle".equals(name)) {
@@ -1961,6 +2072,289 @@ public final class Hooks {
             return Long.valueOf(0L);
         }
         return NO_VALUE;
+    }
+
+    // ---- 2D renderer backing (jaulzgjknckmal) -------------------------------------------
+    // Lunar's HUD draws through this interface; no implementation ships in the jars, so the
+    // proxy answers with immediate-mode GL in the GUI space Boot's overlay ortho sets up.
+
+    private static final java.util.Deque<int[]> rendererScissors =
+            new java.util.ArrayDeque<int[]>();
+    private static final java.util.Set<String> rendererFailures =
+            new java.util.HashSet<String>();
+    private static int rendererFillCalls;
+    private static int rendererTextCalls;
+
+    /** GUI-space width: display width over the game's GUI scale, else the last screen size. */
+    private static int guiWidth() {
+        int display = namedInt(lastMinecraft, "d", 0);
+        int scale = namedInt(namedField(lastMinecraft, "t"), "aL", 1);
+        if (scale <= 0) {
+            scale = 1;
+        }
+        if (display > 0) {
+            return display / scale;
+        }
+        return screenWidth > 0 ? screenWidth : 854;
+    }
+
+    /** GUI-space height, same sources as {@link #guiWidth()}. */
+    private static int guiHeight() {
+        int display = namedInt(lastMinecraft, "e", 0);
+        int scale = namedInt(namedField(lastMinecraft, "t"), "aL", 1);
+        if (scale <= 0) {
+            scale = 1;
+        }
+        if (display > 0) {
+            return display / scale;
+        }
+        return screenHeight > 0 ? screenHeight : 480;
+    }
+
+    /** {@code bridge$fill$v1_20_0}: solid quad, ARGB, GUI space (origin top-left). */
+    private static void rendererFill(Object[] args) {
+        if (args == null || args.length < 5) {
+            return;
+        }
+        try {
+            int x1 = ((Number) args[0]).intValue();
+            int y1 = ((Number) args[1]).intValue();
+            int x2 = ((Number) args[2]).intValue();
+            int y2 = ((Number) args[3]).intValue();
+            int argb = ((Number) args[4]).intValue();
+            GL11.glEnable(GL11.GL_BLEND);
+            GL11.glDisable(GL11.GL_TEXTURE_2D);
+            GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+            rendererColor(argb);
+            GL11.glBegin(GL11.GL_QUADS);
+            GL11.glVertex2i(x1, y1);
+            GL11.glVertex2i(x1, y2);
+            GL11.glVertex2i(x2, y2);
+            GL11.glVertex2i(x2, y1);
+            GL11.glEnd();
+            GL11.glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+            rendererFillCalls++;
+        } catch (Throwable t) {
+            logRendererFailure("fill", t);
+        }
+    }
+
+    /** {@code bridge$fillGradient$v1_20_0}: vertical gradient between two ARGB colours. */
+    private static void rendererGradient(Object[] args) {
+        if (args == null || args.length < 6) {
+            return;
+        }
+        try {
+            int x1 = ((Number) args[0]).intValue();
+            int y1 = ((Number) args[1]).intValue();
+            int x2 = ((Number) args[2]).intValue();
+            int y2 = ((Number) args[3]).intValue();
+            int top = ((Number) args[4]).intValue();
+            int bottom = ((Number) args[5]).intValue();
+            GL11.glEnable(GL11.GL_BLEND);
+            GL11.glDisable(GL11.GL_TEXTURE_2D);
+            GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+            GL11.glShadeModel(GL11.GL_SMOOTH);
+            GL11.glBegin(GL11.GL_QUADS);
+            rendererColor(top);
+            GL11.glVertex2i(x1, y1);
+            GL11.glVertex2i(x2, y1);
+            rendererColor(bottom);
+            GL11.glVertex2i(x2, y2);
+            GL11.glVertex2i(x1, y2);
+            GL11.glEnd();
+            GL11.glShadeModel(GL11.GL_FLAT);
+            GL11.glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+            rendererFillCalls++;
+        } catch (Throwable t) {
+            logRendererFailure("gradient", t);
+        }
+    }
+
+    private static void rendererColor(int argb) {
+        GL11.glColor4f(((argb >> 16) & 0xFF) / 255.0f, ((argb >> 8) & 0xFF) / 255.0f,
+                (argb & 0xFF) / 255.0f, ((argb >> 24) & 0xFF) / 255.0f);
+    }
+
+    /** {@code bridge$scissor$1_20_0}: pushes a GUI-space box and applies it in display pixels. */
+    private static void rendererScissor(Object[] args) {
+        if (args == null || args.length < 4) {
+            return;
+        }
+        try {
+            int[] box = new int[]{((Number) args[0]).intValue(),
+                    ((Number) args[1]).intValue(), ((Number) args[2]).intValue(),
+                    ((Number) args[3]).intValue()};
+            rendererScissors.push(box);
+            applyRendererScissor();
+        } catch (Throwable t) {
+            logRendererFailure("scissor", t);
+        }
+    }
+
+    /** Pops the innermost scissor; disables the test when the stack is empty. */
+    private static void rendererStopScissor() {
+        try {
+            if (!rendererScissors.isEmpty()) {
+                rendererScissors.pop();
+            }
+            applyRendererScissor();
+        } catch (Throwable t) {
+            logRendererFailure("stopScissor", t);
+        }
+    }
+
+    private static void applyRendererScissor() {
+        if (rendererScissors.isEmpty()) {
+            GL11.glDisable(GL11.GL_SCISSOR_TEST);
+            return;
+        }
+        int[] box = rendererScissors.peek();
+        int guiW = Math.max(1, guiWidth());
+        int guiH = Math.max(1, guiHeight());
+        int displayW = namedInt(lastMinecraft, "d", 0);
+        int displayH = namedInt(lastMinecraft, "e", 0);
+        if (displayW <= 0 || displayH <= 0) {
+            displayW = guiW;
+            displayH = guiH;
+        }
+        int x = box[0] * displayW / guiW;
+        int w = box[2] * displayW / guiW;
+        int h = box[3] * displayH / guiH;
+        int y = displayH - (box[1] + box[3]) * displayH / guiH;
+        GL11.glEnable(GL11.GL_SCISSOR_TEST);
+        GL11.glScissor(x, y, Math.max(0, w), Math.max(0, h));
+    }
+
+    /** {@code bridge$peekScissor$v1_21_6}: current box, or the full GUI when none is set. */
+    private static int[] rendererPeekScissor() {
+        try {
+            if (!rendererScissors.isEmpty()) {
+                int[] box = rendererScissors.peek();
+                return new int[]{box[0], box[1], box[2], box[3]};
+            }
+        } catch (Throwable t) {
+            logRendererFailure("peekScissor", t);
+        }
+        return new int[]{0, 0, guiWidth(), guiHeight()};
+    }
+
+    /** Draws Lunar's string with Minecraft's own font renderer, shadow flag included. */
+    private static void rendererText(String text, int x, int y, int color, boolean shadow) {
+        if (text == null || text.length() == 0) {
+            return;
+        }
+        try {
+            avn font = rendererFont();
+            if (font == null) {
+                return;
+            }
+            font.a(text, (float) x, (float) y, color, shadow);
+            rendererTextCalls++;
+        } catch (Throwable t) {
+            logRendererFailure("text", t);
+        }
+    }
+
+    /** The game's primary font renderer ({@code ave.k}), null before the client exists. */
+    private static avn rendererFont() {
+        Object font = namedField(lastMinecraft, "k");
+        return font instanceof avn ? (avn) font : null;
+    }
+
+    /** Plain text of a Lunar/Adventure component without depending on its type. */
+    private static String textOf(Object component) {
+        if (component == null) {
+            return "";
+        }
+        if (component instanceof CharSequence) {
+            return component.toString();
+        }
+        String[] getters = {"content", "getTextContent", "getString"};
+        for (int i = 0; i < getters.length; i++) {
+            try {
+                Object value = component.getClass().getMethod(getters[i]).invoke(component);
+                if (value instanceof String) {
+                    return (String) value;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        try {
+            return String.valueOf(component);
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    /** One bounded line per distinct renderer failure; the HUD failure counter sees the rest. */
+    private static void logRendererFailure(String op, Throwable t) {
+        try {
+            String key = op + ": " + t.getClass().getName();
+            synchronized (rendererFailures) {
+                if (rendererFailures.size() >= 16 || !rendererFailures.add(key)) {
+                    return;
+                }
+            }
+            System.err.println("[ojbs-hooks] renderer " + op + " failed: "
+                    + t.getClass().getName()
+                    + (t.getMessage() == null ? "" : ": " + t.getMessage()));
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * A non-empty stand-in for Lunar's item model list: callers index it at 0 or 14, so an
+     * empty proxy answer is an IndexOutOfBounds. The entries are proxies of the model
+     * interface; a missing one only disables per-item rendering detail.
+     */
+    private static java.util.List<Object> itemModels(Class<?> iface) {
+        java.util.List<Object> entries = new java.util.ArrayList<Object>();
+        try {
+            Class<?> entryType = Class.forName(
+                    "com.moonsworth.lunar.dqzijtbjmcqnnv.ipdxrqqfrjdoyq.kurrljpoyrplqr",
+                    false, iface.getClassLoader());
+            Object entry = service(entryType);
+            for (int i = 0; i < 16 && entry != null; i++) {
+                entries.add(entry);
+            }
+        } catch (Throwable ignored) {
+        }
+        return entries;
+    }
+
+    /**
+     * The GPU info record behind {@code iruxwvimuputce.qzluseggtjayvx()}: the real GL
+     * strings so Lunar's renderer probe has something coherent to read instead of null.
+     */
+    private static Object gpuInfo(Class<?> type) {
+        if (type == null) {
+            return null;
+        }
+        try {
+            int maxTexture = 4096;
+            try {
+                maxTexture = GL11.glGetInteger(GL11.GL_MAX_TEXTURE_SIZE);
+            } catch (Throwable ignored) {
+            }
+            return type.getConstructor(String.class, String.class, String.class, String.class,
+                            int.class)
+                    .newInstance(glString(GL11.GL_RENDERER), glString(GL11.GL_VERSION),
+                            glString(GL11.GL_VERSION), glString(GL11.GL_VENDOR),
+                            Integer.valueOf(maxTexture));
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** One GL string, "unknown" when the context does not answer. */
+    private static String glString(int name) {
+        try {
+            String value = GL11.glGetString(name);
+            return value == null ? "unknown" : value;
+        } catch (Throwable t) {
+            return "unknown";
+        }
     }
 
     /**

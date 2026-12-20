@@ -147,6 +147,7 @@ public final class Boot {
     private static Field lunarWrapperWidth;
     private static Field lunarWrapperHeight;
     private static Field mcCurrentScreen;
+    private static Field mcWorld;
     private static Field mcDisplayWidth;
     private static Field mcDisplayHeight;
     // Platform bootstrap (fahpcbegjwhcpj): the handle first, then the Minecraft bridge.
@@ -245,6 +246,9 @@ public final class Boot {
     private static boolean lunarPoseStackSet;
     private static boolean lunarUploaderSet;
     private static boolean lunarPackRegistrySet;
+    private static boolean lunarClientSet;
+    private static boolean lunarItemRegistrySet;
+    private static int lunarItemPredicatesSeeded;
     private static boolean lunarWebOsrSeeded;
     private static boolean lunarRefPrepared;
 
@@ -1325,6 +1329,17 @@ public final class Boot {
             // frame; the helper defines one and touches Ref from inside it (Hooks).
             hooks.getMethod("prepareLunarRef").invoke(null);
 
+            // The version registry's statics are filled by its classpath init; a manager
+            // constructed before the first bridge version call reads a null entry
+            // (ymcojylhbgyccw NPE on inbrlcbzrsvdpb.getOrdinal).
+            try {
+                Class<?> versions = Class.forName(LUNAR_VERSION_REGISTRY, true, loader);
+                versions.getMethod("fwhuthfvcmyekr", java.nio.file.Path.class)
+                        .invoke(null, new Object[]{null});
+            } catch (Throwable versionFailure) {
+                logCrashSignature("lunarVersionRegistry", versionFailure);
+            }
+
             Class<?> poseType = Class.forName(
                     "com.moonsworth.lunar.dqzijtbjmcqnnv.kqsgbmqrcnszsl.tlvrtqfpxbycdb.iruxwvimuputce",
                     false, loader);
@@ -1359,14 +1374,141 @@ public final class Boot {
                     lunarPackRegistrySet = true;
                 }
             }
+            // The client singleton: Ref.client() reads it and several manager and nametag
+            // initializers require it. The factory is the same one the real client runs; a
+            // failure is isolated and only that path stays null.
+            try {
+                Class<?> clientType = Class.forName(
+                        "com.moonsworth.lunar.client.nmdiuynbtceezw", true, loader);
+                if (clientType.getMethod("dqgwmtgnuyenvh").invoke(null) == null) {
+                    clientType.getMethod("xpytmpjiunyhom").invoke(null);
+                }
+                lunarClientSet = clientType.getMethod("dqgwmtgnuyenvh").invoke(null) != null;
+            } catch (Throwable clientFailure) {
+                logCrashSignature("lunarClientSingleton", clientFailure);
+            }
+
+            // The item registry behind WebOSR/nametag drawing: a concrete class, so the
+            // generic interface pass above cannot fill it (jzipldmpaublsk stays null).
+            try {
+                Class<?> itemsType = Class.forName(
+                        "com.moonsworth.lunar.dqzijtbjmcqnnv.wlglfpwnovgxok.raiypaxeyuubdr.mmczsclmtrdnig",
+                        false, loader);
+                if (holder.getMethod("jzipldmpaublsk").invoke(null) == null) {
+                    Class<?> providerType = Class.forName(
+                            "com.moonsworth.lunar.dqzijtbjmcqnnv.wlglfpwnovgxok.raiypaxeyuubdr.cflaurqdmdzbpn",
+                            false, loader);
+                    Object provider = service.invoke(null, providerType);
+                    Object items = itemsType.getConstructor(int.class, providerType)
+                            .newInstance(Integer.valueOf(2), provider);
+                    holder.getMethod("mzyzkdudrafvyy", itemsType).invoke(null, items);
+                    lunarItemRegistrySet = true;
+                }
+            } catch (Throwable itemFailure) {
+                logCrashSignature("lunarItemRegistry", itemFailure);
+            }
+
+            // Item predicate statics read by the mod manager: null entries NPE on the first
+            // bftepqppgrroiv.or(...). A proxy answers false, which only disables a filter.
+            try {
+                Class<?> predicates = Class.forName(
+                        "com.moonsworth.lunar.dqzijtbjmcqnnv.wlglfpwnovgxok.yopedvqnehxaom.ykxsxouhqttyfy",
+                        true, loader);
+                lunarItemPredicatesSeeded = seedStaticInterfaceFields(predicates, service);
+            } catch (Throwable predicateFailure) {
+                logCrashSignature("lunarItemPredicates", predicateFailure);
+            }
+
             System.out.println("[ojbs-helper] Lunar platform seeded (pose=" + lunarPoseStackSet
-                    + ", uploader=" + lunarUploaderSet + ", packs=" + lunarPackRegistrySet + ")");
+                    + ", uploader=" + lunarUploaderSet + ", packs=" + lunarPackRegistrySet
+                    + ", client=" + lunarClientSet + ", items=" + lunarItemRegistrySet
+                    + ", predicates=" + lunarItemPredicatesSeeded
+                    + ", services=" + seedPlatformInterfaces(holder, service) + ")");
             seedWebOsr(loader);
         } catch (Throwable t) {
             System.err.println("[ojbs-helper] Boot.seedLunarPlatform failed: "
                     + describeThrowable(t));
             logCrashSignature("seedLunarPlatform", t);
         }
+    }
+
+    /**
+     * Fills every still-null interface static on the platform holder with a service proxy,
+     * mirroring what the real legacy handle constructor installs. Setters are matched by the
+     * exact parameter type. One failing pair stays null and the manager ladder continues.
+     */
+    private static int seedPlatformInterfaces(Class<?> holder, Method service) {
+        int seeded = 0;
+        Method[] methods;
+        try {
+            methods = holder.getMethods();
+        } catch (Throwable t) {
+            return 0;
+        }
+        for (int i = 0; i < methods.length; i++) {
+            Method getter = methods[i];
+            try {
+                if (!java.lang.reflect.Modifier.isStatic(getter.getModifiers())
+                        || getter.getParameterCount() != 0) {
+                    continue;
+                }
+                Class<?> type = getter.getReturnType();
+                if (!type.isInterface() || !type.getName().startsWith("com.moonsworth.lunar")) {
+                    continue;
+                }
+                if (getter.invoke(null) != null) {
+                    continue;
+                }
+                Method setter = null;
+                for (int j = 0; j < methods.length; j++) {
+                    Method candidate = methods[j];
+                    if (java.lang.reflect.Modifier.isStatic(candidate.getModifiers())
+                            && candidate.getParameterCount() == 1
+                            && candidate.getParameterTypes()[0] == type) {
+                        setter = candidate;
+                        break;
+                    }
+                }
+                if (setter == null) {
+                    continue;
+                }
+                Object proxy = service.invoke(null, type);
+                if (proxy != null) {
+                    setter.invoke(null, proxy);
+                    seeded++;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return seeded;
+    }
+
+    /** Fills every null interface static field of one Lunar class with a service proxy. */
+    private static int seedStaticInterfaceFields(Class<?> holder, Method service) {
+        int seeded = 0;
+        try {
+            Field[] fields = holder.getFields();
+            for (int i = 0; i < fields.length; i++) {
+                Field field = fields[i];
+                if (!java.lang.reflect.Modifier.isStatic(field.getModifiers())) {
+                    continue;
+                }
+                Class<?> type = field.getType();
+                if (!type.isInterface() || !type.getName().startsWith("com.moonsworth.lunar")) {
+                    continue;
+                }
+                if (field.get(null) != null) {
+                    continue;
+                }
+                Object proxy = service.invoke(null, type);
+                if (proxy != null) {
+                    field.set(null, proxy);
+                    seeded++;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return seeded;
     }
 
     /**
@@ -1632,6 +1774,7 @@ public final class Boot {
             Object shown = wrapLunarScreen(loader, screen);
             Method display = mcBridgeClass.getMethod("bridge$displayScreen", screenBridgeClass);
             display.invoke(lunarBridge, shown);
+            logLunarHudElements(loader);
             // displayScreen already ran setWorldAndResolution -> initGui -> init (research/97
             // section 3.3), so the screen is laid out; lunarAttach only re-runs init when the
             // adapter never got a size (older platform bridge).
@@ -2606,6 +2749,10 @@ public final class Boot {
             "com.moonsworth.lunar.client.ui.hwlvbzukbwyzzc$jwrfjzbrxnwvrj";
     private static final String LUNAR_HUD_RENDERER =
             "com.moonsworth.lunar.dqzijtbjmcqnnv.kqsgbmqrcnszsl.rkpqyrmmjgnvwb.jaulzgjknckmal";
+    private static final String LUNAR_HUD_WINDOWS =
+            "com.moonsworth.lunar.client.fezrnkshcocqyz.ptqluowbnpxkso.hbwveazvwwaphd.zhftjzvlzdoeyj";
+    private static final String LUNAR_HUD_ELEMENT =
+            "com.moonsworth.lunar.client.szqtukmelnhzeu.wlqmpowqqreyyo";
     private static final String LUNAR_HUD_SCALED =
             "com.moonsworth.lunar.client.util.qpasbndpcabich";
     private static final String LUNAR_HUD_SCALED_OWNER =
@@ -2632,6 +2779,8 @@ public final class Boot {
     private static boolean lunarHudDisabledLogged;
     private static boolean lunarHudWorldLogged;
     private static Method lunarHudHandler;
+    private static Class<?> lunarHudHandlerType;
+    private static Class<?> lunarHudEventType;
     private static Constructor<?> lunarHudEventCtor;
     private static Constructor<?> lunarHudCtxCtor;
     private static Constructor<?> lunarHudLegacyCtxCtor;
@@ -2661,6 +2810,10 @@ public final class Boot {
     private static Method lunarKeystrokesWidth;
     private static Method lunarKeystrokesHeight;
     private static boolean lunarKeystrokesForcedLogged;
+    private static final java.util.Set<String> lunarHudElementsLogged =
+            new java.util.HashSet<String>();
+    private static final java.util.Set<String> lunarHudSkipReasons =
+            new java.util.HashSet<String>();
     private static Field mcGameSettings;
     private static Field gameSettingsHideGui;
 
@@ -2743,20 +2896,25 @@ public final class Boot {
                 return;
             }
             if (readObject(currentScreenField(minecraft), minecraft) != null) {
+                logLunarHudSkip("a screen is open");
                 return;
             }
             if (lunarHideGui(minecraft)) {
+                logLunarHudSkip("F1 hide-gui");
                 return;
             }
             lunarBootstrap(minecraft);
             if (!lunarHudReady && !initLunarHud()) {
+                logLunarHudSkip("init failed");
                 return;
             }
             if (!lunarWorldLoaded(minecraft)) {
+                logLunarHudSkip("world not loaded");
                 return;
             }
             int[] size = lunarGuiSize(minecraft);
             if (size[0] <= 0 || size[1] <= 0) {
+                logLunarHudSkip("gui size " + size[0] + "x" + size[1]);
                 return;
             }
             Object event = buildLunarHudEvent(minecraft, size);
@@ -2765,7 +2923,7 @@ public final class Boot {
             }
             lunarHudPushGuiOrtho(size[0], size[1]);
             try {
-                lunarHudHandler.invoke(null, event);
+                drawLunarHudElements(event);
             } finally {
                 lunarHudPopGuiOrtho();
             }
@@ -2793,18 +2951,36 @@ public final class Boot {
             // Bridge methods are invoked on the bridge object, never on ave: ave does not
             // implement kewlwgzrxblseh, and Method.invoke on a non-instance is exactly the
             // IllegalArgumentException the last Java 17 run reported.
-            if (lunarBridge == null) {
-                return false;
+            if (lunarBridge != null) {
+                Object world = lunarMcType.getMethod("bridge$getWorld").invoke(lunarBridge);
+                if (world != null) {
+                    return true;
+                }
             }
-            return lunarMcType.getMethod("bridge$getWorld").invoke(lunarBridge) != null;
         } catch (Throwable t) {
             if (!lunarHudWorldLogged) {
                 lunarHudWorldLogged = true;
                 System.err.println("[ojbs-helper] Lunar HUD waits for the Lunar Minecraft bridge: "
                         + describeThrowable(t));
             }
-            return false;
         }
+        // The bridge answered null (or threw): the vanilla world field is the same object.
+        Object direct = readObject(worldField(minecraft), minecraft);
+        if (direct == null && !lunarHudWorldLogged) {
+            lunarHudWorldLogged = true;
+            System.err.println("[ojbs-helper] Lunar HUD world is null on both the bridge and ave");
+        }
+        return direct != null;
+    }
+
+    private static Field worldField(Object minecraft) {
+        Field field = mcWorld;
+        if (field == null && minecraft != null) {
+            // ave.f is the public World field in 1.8.9 (javap: public bdb f).
+            field = publicField(minecraft.getClass(), "f");
+            mcWorld = field;
+        }
+        return field;
     }
 
     /** F1 hide-GUI, read the same way {@code OjbsHelper.drawHud} does ({@code mc.t.aA}). */
@@ -2841,8 +3017,12 @@ public final class Boot {
         }
         handler.setAccessible(true);
         lunarHudHandler = handler;
+        logLunarHudGates(handlerType);
+        logLunarHudElements(loader);
 
         Class<?> eventType = Class.forName(LUNAR_HUD_EVENT, false, loader);
+        lunarHudHandlerType = handlerType;
+        lunarHudEventType = eventType;
         lunarPovizType = Class.forName(LUNAR_HUD_POVIZ, false, loader);
         Class<?> ctxType = Class.forName(LUNAR_HUD_CTX, false, loader);
         Class<?> mouseType = Class.forName(LUNAR_HUD_MOUSE, false, loader);
@@ -2896,8 +3076,114 @@ public final class Boot {
         }
         lunarHudReady = true;
         System.out.println("[ojbs-helper] Lunar HUD ready (renderer="
-                + (lunarRenderer != null) + ")");
+                + (lunarRenderer != null) + ", rendererCtx=" + (lunarHudCtxCtor != null) + ")");
         return true;
+    }
+
+    /** One line with the draw-gate values the HUD handler checks before any element runs. */
+    private static void logLunarHudGates(Class<?> handlerType) {
+        try {
+            Object hidden = handlerType.getMethod("bsufjtpibawixg").invoke(null);
+            Method other = handlerType.getDeclaredMethod("upqlpsvergfion");
+            other.setAccessible(true);
+            Object otherValue = other.invoke(null);
+            Method allowed = handlerType.getDeclaredMethod("gzrudelwuqtocl", boolean.class);
+            allowed.setAccessible(true);
+            Object allowedValue = allowed.invoke(null, hidden);
+            System.out.println("[ojbs-helper] Lunar HUD gates: hidden=" + hidden
+                    + " other=" + otherValue + " allowed=" + allowedValue);
+        } catch (Throwable t) {
+            logCrashSignature("lunarHudGates", t);
+        }
+    }
+
+    /** Lists the window stack's HUD elements and whether each is enabled (bounded by Lunar). */
+    private static void logLunarHudElements(ClassLoader loader) {
+        try {
+            Class<?> windows = Class.forName(LUNAR_HUD_WINDOWS, false, loader);
+            Object instance = windows.getMethod("buzrpqnfvndhic").invoke(null);
+            if (instance == null) {
+                return;
+            }
+            final int[] count = new int[1];
+            java.util.function.BiConsumer<Object, Object> consumer = (option, element) -> {
+                count[0]++;
+                logLunarHudElement(element);
+            };
+            windows.getMethod("jqkwglyujpynue", java.util.function.BiConsumer.class)
+                    .invoke(instance, consumer);
+            System.out.println("[ojbs-helper] HUD window entries: " + count[0]);
+        } catch (Throwable t) {
+            logCrashSignature("lunarHudElements", t);
+        }
+    }
+
+    /** One bounded line per distinct reason the Lunar HUD frame was skipped. */
+    private static void logLunarHudSkip(String reason) {
+        synchronized (lunarHudSkipReasons) {
+            if (lunarHudSkipReasons.size() >= 8 || !lunarHudSkipReasons.add(reason)) {
+                return;
+            }
+        }
+        System.out.println("[ojbs-helper] Lunar HUD skipped: " + reason);
+    }
+
+    /** One bounded line per element class, from the registry walk or a real draw. */
+    private static void logLunarHudElement(Object element) {
+        try {
+            if (element == null) {
+                return;
+            }
+            String name = element.getClass().getName();
+            synchronized (lunarHudElementsLogged) {
+                if (lunarHudElementsLogged.size() >= 64 || !lunarHudElementsLogged.add(name)) {
+                    return;
+                }
+            }
+            System.out.println("[ojbs-helper] HUD element " + name);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * Draws every enabled HUD element through Lunar's own per-element render method
+     * ({@code fffhzjqphggrtu.weuzcolpbkacmn}), bypassing the mod-manager gate that keeps
+     * returning early while a manager fails to construct. One element throwing disables
+     * nothing but that element for the frame; the failure is counted by the caller.
+     */
+    private static void drawLunarHudElements(Object event) {
+        try {
+            ClassLoader loader = lunarLoader();
+            Class<?> windowsType = Class.forName(LUNAR_HUD_WINDOWS, false, loader);
+            Object windows = windowsType.getMethod("buzrpqnfvndhic").invoke(null);
+            if (windows == null || lunarHudHandlerType == null || lunarHudEventType == null) {
+                return;
+            }
+            Class<?> elementType = Class.forName(LUNAR_HUD_ELEMENT, false, loader);
+            Method isEnabled = lunarHudHandlerType.getMethod("rpxdrddcafnprl", elementType);
+            Method draw = lunarHudHandlerType.getDeclaredMethod("weuzcolpbkacmn",
+                    lunarHudEventType, elementType, boolean.class);
+            draw.setAccessible(true);
+            java.util.function.BiConsumer<Object, Object> consumer =
+                    (option, element) -> drawLunarHudElement(draw, isEnabled, event, element);
+            windowsType.getMethod("jqkwglyujpynue", java.util.function.BiConsumer.class)
+                    .invoke(windows, consumer);
+        } catch (Throwable t) {
+            logCrashSignature("drawLunarHudElements", t);
+        }
+    }
+
+    private static void drawLunarHudElement(Method draw, Method isEnabled, Object event,
+            Object element) {
+        try {
+            if (element == null || !Boolean.TRUE.equals(isEnabled.invoke(null, element))) {
+                return;
+            }
+            draw.invoke(null, event, element, Boolean.FALSE);
+            logLunarHudElement(element);
+        } catch (Throwable t) {
+            logCrashSignature("hudElement", t);
+        }
     }
 
     /**
