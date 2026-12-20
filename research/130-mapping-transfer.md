@@ -63,8 +63,8 @@ Score histogram of the 1,268 structural pairs: 0.5-0.6: 95, 0.6-0.7: 352, 0.7-0.
 | 0.988 | `com/moonsworth/lunar/client/ruwjotouvkybqe/xbfzsefmomgacn/dlwbwfliduawss/qmkwyeyntufqrx` | `.../dlwbwfliduawss/Scoreboard` |
 | 0.982 | `com/moonsworth/lunar/client/xaoehfjlvlvess/wfdydhzzpdzkmp/mgdgpajtseises` | `.../wfdydhzzpdzkmp/Fps` |
 | 0.975 | `com/moonsworth/lunar/client/fezrnkshcocqyz/ptqluowbnpxkso/xydcqjzbovxjgc` | `cosmetics/CosmeticPreviewManager` |
-| 0.963 | `com/moonsworth/lunar/client/ui/dvrqlycmoiurbq` | `com/moonsworth/lunar/client/ui/GuiResolution` |
 | 0.966 | `com/moonsworth/lunar/client/fezrnkshcocqyz/ptqluowbnpxkso/jdqsdivcadrhqo` | `cosmetics/emote/EmoteManager` |
+| 0.963 | `com/moonsworth/lunar/client/ui/dvrqlycmoiurbq` | `com/moonsworth/lunar/client/ui/GuiResolution` |
 
 `GuiResolution` is an independent confirmation of the method: the named tree's own import lines say `GuiResolution` where the corpus says `dvrqlycmoiurbq`, and the matcher paired the two from structure alone.
 
