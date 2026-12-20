@@ -76,9 +76,11 @@ public class OjbsScreen extends axu {
 
     // ---- tabs --------------------------------------------------------------------------
     // Lunar's root order is mods, settings, waypoints and staff (only while a staff mod is
-    // enabled); HUD, cosmetics, emotes and Apollo are this client's own pages.
+    // enabled); HUD, cosmetics, emotes and Apollo are this client's own pages, and Web UI
+    // controls the hosted Lunar HTML UI (research/131-134).
     private static final String[] TABS = {
-        "HUD", "Mods", "Cosmetics", "Emotes", "Apollo", "Settings", "Waypoints", "Staff"
+        "HUD", "Mods", "Cosmetics", "Emotes", "Apollo", "Settings", "Waypoints", "Staff",
+        "Web UI"
     };
     private static final int TAB_HUD = 0;
     private static final int TAB_MODS = 1;
@@ -88,6 +90,7 @@ public class OjbsScreen extends axu {
     private static final int TAB_SETTINGS = 5;
     private static final int TAB_WAYPOINTS = 6;
     private static final int TAB_STAFF = 7;
+    private static final int TAB_WEBUI = 8;
 
     // ---- colours (ARGB) ------------------------------------------------------------------
     // Palette sampled from Lunar's local GUI textures (read-only install):
@@ -876,6 +879,9 @@ public class OjbsScreen extends axu {
     private int closeW;
     private int closeH;
     private int selectedTab = TAB_MODS;
+    /** Mouse position of the current draw pass; hover in the Web UI page reads it. */
+    private int webPointerX = -1;
+    private int webPointerY = -1;
 
     // ---- rail widgets --------------------------------------------------------------------
     private int searchX;
@@ -2103,6 +2109,8 @@ public class OjbsScreen extends axu {
         layoutEmotes();
         updateEmoteWheel(mouseX, mouseY);
         hoverTest(mouseX, mouseY);
+        webPointerX = mouseX;
+        webPointerY = mouseY;
 
         avp.a(0, 0, this.l, this.m, BACKDROP);
         drawPanel();
@@ -2293,6 +2301,10 @@ public class OjbsScreen extends axu {
             case TAB_APOLLO:
                 drawRailApollo();
                 drawApolloContent();
+                break;
+            case TAB_WEBUI:
+                drawRailWebUi();
+                drawWebUiContent();
                 break;
             default:
                 break;
@@ -7367,6 +7379,224 @@ public class OjbsScreen extends axu {
             case 7: OjbsWorld.clearWaypoints(); toast("Waypoints cleared"); break;
             default: break;
         }
+    }
+
+    // ======================================================================================
+    // Web UI tab (research/131, research/132, research/134)
+    // ======================================================================================
+    // OjbsHelper hosts Lunar's HTML UI (WebOSR) as HUD element 70 and exposes the public
+    // API this page drives:
+    //   setWebUiEnabled(boolean), setWebUiOpen(boolean), isWebUiEnabled(),
+    //   isWebUiOpen(), isWebUiFailed(), getWebUiDebug(), getWebUiKey(), setWebUiKey(int).
+    // OPEN enables and opens the host, then closes this menu: webUiPollInput only forwards
+    // input while no screen is open, so the HTML surface must be on top to be usable.
+    // No route setter exists on the helper, so a route click queues the edit ring line
+    // webui|route|<route> (OjbsHelper.addModEdit) for Rust to drain.
+    //
+    // Route table: Lunar's SPA routes with the route-specific payload extras beyond the
+    // 15-payload mount baseline and the distinct JS->Java bridge calls, counted from
+    // research/134 section 3 (section 4 ranks the same routes slightly differently).
+    private static final String[] WEB_ROUTES = {
+        "/home", "/hud", "/locker", "/navigator", "/configure_waypoint", "/profile_viewer",
+        "/profile_share", "/rewind", "/emote_wheel", "/spray_wheel", "/marker_wheel",
+        "/language", "/spirit_leap", "/screenshot_upload", "/shader_cloak_editor",
+        "/profit_tracker", "/server_discovery", "/multiplayer_wrapped"
+    };
+    /** Route-specific payload extras beyond the baseline (research/134 section 3). */
+    private static final int[] WEB_ROUTE_PAYLOADS = {
+        5, 0, 10, 4, 1, 0, 1, 10, 2, 1, 1, 0, 1, 1, 1, 1, 2, 1
+    };
+    /** Distinct JS->Java bridge calls (research/134 section 3). */
+    private static final int[] WEB_ROUTE_CALLS = {
+        21, 2, 50, 36, 7, 0, 8, 89, 4, 3, 1, 10, 7, 1, 13, 10, 14, 1
+    };
+    private static final int WEB_ROW_H = 12;
+    private static final int WEB_BTN_H = 12;
+    private static final int WEB_BTN_COUNT = 3;
+    private static final String[] WEB_BTN_LABELS = {"OPEN UI", "CLOSE", "OFF"};
+    private static final int WEB_STATUS_LINES = 3;
+
+    private int webRouteScroll;
+    private int webRowX;
+    private int webRowW;
+    private int webRowTop = -1;
+    private int webRowBottom = -1;
+    private int webRowsVisible;
+    private int webBtnX;
+    private int webBtnW;
+    private final int[] webBtnY = new int[WEB_BTN_COUNT];
+    private String webLastRoute = "";
+    private final String[] webStatusLines = new String[WEB_STATUS_LINES];
+
+    private void layoutWebUiTab() {
+        if (this.q == null) {
+            return;
+        }
+        webBtnX = railX + PAD;
+        webBtnW = Math.max(1, railW - PAD * 2);
+        for (int i = 0; i < WEB_BTN_COUNT; i++) {
+            webBtnY[i] = Math.max(railY + PAD,
+                    railY + railH - (WEB_BTN_COUNT - i) * (WEB_BTN_H + 2));
+        }
+        for (int i = 0; i < WEB_STATUS_LINES; i++) {
+            webStatusLines[i] = null;
+        }
+        wrapInto(OjbsHelper.getWebUiDebug(), webBtnW, webStatusLines);
+
+        webRowX = contentX + 1;
+        webRowW = Math.max(1, contentW - 8);
+        // Header: debug line, note line, column labels (drawn by drawWebUiContent).
+        int header = this.q.a * 3 + 14;
+        webRowTop = contentY + header;
+        webRowBottom = contentY + contentH - 12;
+        int span = Math.max(0, webRowBottom - webRowTop);
+        webRowsVisible = Math.max(1, span / WEB_ROW_H);
+        webRouteScroll = clampInt(webRouteScroll, 0,
+                Math.max(0, WEB_ROUTES.length - webRowsVisible));
+    }
+
+    private int webRouteRowY(int index) {
+        return webRowTop + index * WEB_ROW_H - webRouteScroll * WEB_ROW_H;
+    }
+
+    private void drawRailWebUi() {
+        int x = railX + PAD;
+        int y = railY + PAD;
+        int w = Math.max(1, railW - PAD * 2);
+        this.q.a("Web UI", x, y, TEXT_DIM);
+        y += 12;
+        boolean failed = OjbsHelper.isWebUiFailed();
+        boolean enabled = OjbsHelper.isWebUiEnabled();
+        String state = failed ? "FAILED" : (enabled ? "ENABLED" : "DISABLED");
+        roundRect(x, y - 1, w, 10, RADIUS_CHIP, 0x1AFFFFFF);
+        this.q.a(fit(state, w - 4), x + 3, y,
+                failed ? WARN : (enabled ? OK : TEXT_DISABLED));
+        y += 12;
+        this.q.a(OjbsHelper.isWebUiOpen() ? "open: yes" : "open: no", x, y,
+                OjbsHelper.isWebUiOpen() ? ACCENT_LIGHT : TEXT_DIM);
+        y += 10;
+        int key = OjbsHelper.getWebUiKey();
+        String keyName = key == 0 ? "none" : Keyboard.getKeyName(key);
+        this.q.a(fit("key: " + keyName, w), x, y, TEXT_DISABLED);
+        y += 10;
+        this.q.a(fit(webLastRoute.length() == 0 ? "route: -" : "route: " + webLastRoute, w),
+                x, y, TEXT_DISABLED);
+        y += 12;
+        for (int i = 0; i < WEB_STATUS_LINES; i++) {
+            if (webStatusLines[i] == null) {
+                continue;
+            }
+            this.q.a(fit(webStatusLines[i], w), x, y, TEXT_DISABLED);
+            y += 9;
+        }
+        for (int i = 0; i < WEB_BTN_COUNT; i++) {
+            boolean hover = inRect(webPointerX, webPointerY, webBtnX, webBtnY[i],
+                    webBtnW, WEB_BTN_H);
+            int fillArgb = i == 0 ? (hover ? ACCENT_DARK : 0x2E4F94FC)
+                    : (hover ? ROW_HOVER : TAB_BG);
+            roundRect(webBtnX, webBtnY[i], webBtnW, WEB_BTN_H, RADIUS_CHIP, fillArgb);
+            roundedOutline(webBtnX, webBtnY[i], webBtnW, WEB_BTN_H, RADIUS_CHIP,
+                    i == 0 ? 0x604F94FC : 0x30FFFFFF);
+            String label = WEB_BTN_LABELS[i];
+            this.q.a(label, webBtnX + (webBtnW - this.q.a(label)) / 2, webBtnY[i] + 2,
+                    i == 0 ? WHITE : TEXT_DIM);
+        }
+    }
+
+    private void drawWebUiContent() {
+        int x = contentX;
+        int y = contentY;
+        int w = contentW;
+        int fh = this.q.a;
+        boolean failed = OjbsHelper.isWebUiFailed();
+        boolean enabled = OjbsHelper.isWebUiEnabled();
+        roundRect(x, y - 2, w, fh + 4, RADIUS_CHIP,
+                failed ? 0x2EE86A6A : (enabled ? 0x1A5788D2 : 0x1AFFFFFF));
+        this.q.a(fit(OjbsHelper.getWebUiDebug(), w - 6), x + 3, y,
+                failed ? WARN : (enabled ? ACCENT_LIGHT : TEXT_DIM));
+        y += fh + 4;
+        fill(x, y, w, 1, PANEL_DIVIDER);
+        y += 5;
+        String hint = OjbsHelper.isWebUiOpen()
+                ? "webui is open - HTML surface on top; CLOSE hides it"
+                : "15 baseline payloads per route - click a route to push webui|route|<route>";
+        this.q.a(fit(hint, w), x, y, OjbsHelper.isWebUiOpen() ? OK : TEXT_DISABLED);
+        y += fh + 3;
+        this.q.a("ROUTE", x + 2, y, TEXT_DIM);
+        String cols = fit("p payloads / c calls", Math.max(0, w - this.q.a("ROUTE") - 8));
+        this.q.a(cols, x + w - this.q.a(cols), y, TEXT_DIM);
+        y += fh + 2;
+        webRowTop = y;
+        webRowBottom = contentY + contentH - 12;
+        int span = Math.max(0, webRowBottom - webRowTop);
+        webRowsVisible = Math.max(1, span / WEB_ROW_H);
+        for (int i = 0; i < WEB_ROUTES.length; i++) {
+            int ry = webRouteRowY(i);
+            if (ry < webRowTop || ry + WEB_ROW_H > webRowBottom) {
+                continue;
+            }
+            boolean selected = WEB_ROUTES[i].equals(webLastRoute);
+            boolean hover = inRect(webPointerX, webPointerY, webRowX, ry, webRowW, WEB_ROW_H - 1);
+            if (selected || hover) {
+                roundRect(webRowX, ry, webRowW, WEB_ROW_H - 1, RADIUS_ROW,
+                        selected ? ROW_SELECTED : ROW_HOVER);
+            }
+            if (selected) {
+                roundRect(webRowX, ry, 2, WEB_ROW_H - 1, 1, ACCENT);
+            }
+            String counts = "p" + WEB_ROUTE_PAYLOADS[i] + " c" + WEB_ROUTE_CALLS[i];
+            int countsW = this.q.a(counts);
+            this.q.a(fit(WEB_ROUTES[i], webRowW - countsW - 14), webRowX + 5, ry + 2,
+                    selected ? WHITE : (hover ? TEXT : TEXT_DIM));
+            this.q.a(counts, webRowX + webRowW - 5 - countsW, ry + 2, TEXT_DISABLED);
+        }
+        drawScrollbar(webRowX + webRowW + 2, webRowTop, 3, Math.max(0, webRowBottom - webRowTop),
+                WEB_ROUTES.length, webRowsVisible, webRouteScroll);
+        this.q.a("counts from research/134 section 3 - routes are Lunar's SPA table",
+                x, contentY + contentH - 10, TEXT_DISABLED);
+    }
+
+    private void mouseWebUi(int mouseX, int mouseY) {
+        layoutWebUiTab();
+        if (inRect(mouseX, mouseY, webBtnX, webBtnY[0], webBtnW, WEB_BTN_H)) {
+            openWebUi();
+            return;
+        }
+        if (inRect(mouseX, mouseY, webBtnX, webBtnY[1], webBtnW, WEB_BTN_H)) {
+            OjbsHelper.setWebUiOpen(false);
+            toast("Web UI closed");
+            return;
+        }
+        if (inRect(mouseX, mouseY, webBtnX, webBtnY[2], webBtnW, WEB_BTN_H)) {
+            OjbsHelper.setWebUiEnabled(false);
+            toast("Web UI disabled");
+            return;
+        }
+        for (int i = 0; i < WEB_ROUTES.length; i++) {
+            int ry = webRouteRowY(i);
+            if (ry < webRowTop || ry + WEB_ROW_H > webRowBottom) {
+                continue;
+            }
+            if (inRect(mouseX, mouseY, webRowX, ry, webRowW, WEB_ROW_H - 1)) {
+                webLastRoute = WEB_ROUTES[i];
+                // No helper route setter: the ring line is the documented path.
+                OjbsHelper.addModEdit("webui", "route", WEB_ROUTES[i]);
+                toast(WEB_ROUTES[i] + " queued");
+                return;
+            }
+        }
+    }
+
+    /** Enables and shows the HTML host, then leaves the menu so it can take input. */
+    private void openWebUi() {
+        OjbsHelper.setWebUiEnabled(true);
+        OjbsHelper.setWebUiOpen(true);
+        if (OjbsHelper.isWebUiFailed()) {
+            toast("Web UI failed - see log");
+            return;
+        }
+        toast("Web UI open");
+        closeScreen();
     }
 
     // ======================================================================================
@@ -12917,6 +13147,10 @@ public class OjbsScreen extends axu {
             layoutWaypointsTab();
             return;
         }
+        if (selectedTab == TAB_WEBUI) {
+            layoutWebUiTab();
+            return;
+        }
         int x = railX + PAD;
         int w = Math.max(1, railW - PAD * 2);
         int y = railY + PAD;
@@ -18113,6 +18347,9 @@ public class OjbsScreen extends axu {
                 }
                 apolloContentClick(mouseX, mouseY);
                 break;
+            case TAB_WEBUI:
+                mouseWebUi(mouseX, mouseY);
+                break;
             default:
                 break;
         }
@@ -18732,6 +18969,12 @@ public class OjbsScreen extends axu {
                         Math.max(0, settingsOptionsBottom - settingsOptionsTop))) {
                     optScroll = clampInt(optScroll + (wheel > 0 ? -1 : 1), 0,
                             Math.max(0, optMaxScroll));
+                }
+            } else if (selectedTab == TAB_WEBUI) {
+                if (inRect(mouseX, mouseY, webRowX, webRowTop, webRowW,
+                        Math.max(0, webRowBottom - webRowTop))) {
+                    webRouteScroll = clampInt(webRouteScroll + (wheel > 0 ? -1 : 1), 0,
+                            Math.max(0, WEB_ROUTES.length - webRowsVisible));
                 }
             }
             if (selectedTab == TAB_COSMETICS) {
