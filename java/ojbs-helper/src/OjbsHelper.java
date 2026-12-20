@@ -20359,6 +20359,41 @@ public final class OjbsHelper {
 
     // Clipboard bridge, written from the browser threads.
     private static volatile String wuClipboard = "";
+
+    // uiState mirror: the browser's setWindowState / setSortState / setQuickNavigationState
+    // callbacks are stored here and echoed back as the uiState payload (Lunar's
+    // gpjbqlsdmpzxwg does the same on the game side). Bounded fixed arrays.
+    private static final int WU_WINDOW_MAX = 16;
+    private static final int WU_SORT_MAX = 8;
+    private static final int WU_EVENT_MAX = 24;
+    private static final int WU_ID_MAX = 64;
+    private static final int WU_QUICK_NAV_MAX = 4096;
+    private static final String[] wuWindowIds = new String[WU_WINDOW_MAX];
+    private static final double[] wuWindowWidth = new double[WU_WINDOW_MAX];
+    private static final double[] wuWindowHeight = new double[WU_WINDOW_MAX];
+    private static final double[] wuWindowX = new double[WU_WINDOW_MAX];
+    private static final double[] wuWindowY = new double[WU_WINDOW_MAX];
+    private static final boolean[] wuWindowHasWidth = new boolean[WU_WINDOW_MAX];
+    private static final boolean[] wuWindowHasHeight = new boolean[WU_WINDOW_MAX];
+    private static final boolean[] wuWindowHasX = new boolean[WU_WINDOW_MAX];
+    private static final boolean[] wuWindowHasY = new boolean[WU_WINDOW_MAX];
+    private static final boolean[] wuWindowFullscreen = new boolean[WU_WINDOW_MAX];
+    private static final boolean[] wuWindowHasFullscreen = new boolean[WU_WINDOW_MAX];
+    private static final boolean[] wuWindowShown = new boolean[WU_WINDOW_MAX];
+    private static final boolean[] wuWindowHasShown = new boolean[WU_WINDOW_MAX];
+    private static int wuWindowCount;
+    private static final String[] wuSortIds = new String[WU_SORT_MAX];
+    private static final String[] wuSortValues = new String[WU_SORT_MAX];
+    private static int wuSortCount;
+    private static String wuQuickNavigation;
+    private static boolean wuUiStateDirty;
+    private static final String[] wuEventNames = new String[WU_EVENT_MAX];
+    private static final String[] wuEventPayloads = new String[WU_EVENT_MAX];
+    private static int wuEventCount;
+    private static boolean wuPrimed;
+    private static long wuPrimeUntilMillis;
+    private static long wuLastPrimeMillis;
+    private static boolean wuTrace;
     // Route pushes are queued from the JS bridge callback and evaluated after the next
     // iteration, so the browser is never re-entered from inside its own callback. The
     // dedupe window stops the app's setActiveRoute echo from feeding itself.
@@ -20425,6 +20460,7 @@ public final class OjbsHelper {
             }
             wuBrowserConsumeMethod.invoke(wuBrowser);
             webUiFlushRoute();
+            webUiFlushEvents();
             webUiApplyFocus(true);
             boolean forward = hudEnabled && hudElementEnabled[WEBUI_ELEMENT] && mc.m == null;
             webUiPollInput(mc, forward);
@@ -20447,6 +20483,9 @@ public final class OjbsHelper {
         if (key != null && key.trim().length() > 0 && !"none".equalsIgnoreCase(key.trim())) {
             webUiKey = Keyboard.getKeyIndex(key.trim().toUpperCase(java.util.Locale.ROOT));
         }
+        String trace = System.getProperty("ojbs.webui.trace", "off");
+        wuTrace = trace != null && ("on".equalsIgnoreCase(trace.trim())
+                || "true".equalsIgnoreCase(trace.trim()));
         if (webUiFeatureEnabled) {
             if (!hudEnabledOverride[WEBUI_ELEMENT]) {
                 hudElementEnabled[WEBUI_ELEMENT] = true;
@@ -21229,6 +21268,19 @@ public final class OjbsHelper {
             if ("onCreateChild".equals(name)) {
                 return args != null && args.length > 0 ? args[0] : null;
             }
+            if ("onBeginLoad".equals(name)) {
+                wuPrimed = false;
+                wuLastPrimeMillis = 0L;
+                return null;
+            }
+            if ("onFinishLoad".equals(name)) {
+                boolean main = args != null && args.length > 2 && args[2] instanceof Boolean
+                        && ((Boolean) args[2]).booleanValue();
+                if (main) {
+                    webUiPrimeEvents();
+                }
+                return null;
+            }
         } catch (Throwable t) {
             webUiFail("listener " + name, t);
             return null;
@@ -21253,6 +21305,21 @@ public final class OjbsHelper {
                 reply = payload == null ? "null" : payload;
             } else if (jsArgs.length >= 2 && "setActiveRoute".equals(jsArgs[0])) {
                 webUiPushRoute(jsArgs[1]);
+            } else if (jsArgs.length >= 3 && "setWindowState".equals(jsArgs[0])) {
+                webUiNoteWindowState(jsArgs);
+                reply = "null";
+            } else if (jsArgs.length >= 3 && "setSortState".equals(jsArgs[0])) {
+                webUiNoteSortState(jsArgs[1], jsArgs[2]);
+                reply = "null";
+            } else if (jsArgs.length >= 2 && "setQuickNavigationState".equals(jsArgs[0])) {
+                webUiNoteQuickNavigation(jsArgs[1]);
+                reply = "null";
+            } else if (jsArgs.length >= 1
+                    && ("setToastsVisible".equals(jsArgs[0]) || "setAllowKeybinds".equals(jsArgs[0])
+                            || "setPickingColor".equals(jsArgs[0])
+                            || "hideOverlay".equals(jsArgs[0])
+                            || "playClickSound".equals(jsArgs[0]))) {
+                reply = "null";
             }
         } catch (Throwable t) {
             webUiLog("bridge error: " + t);
@@ -21366,13 +21433,22 @@ public final class OjbsHelper {
             return "{\"accounts\":[],\"selectedAccount\":null}";
         }
         if ("mods".equals(name)) {
-            return "{\"details\":[]}";
+            return webUiModsJson();
         }
         if ("settings".equals(name)) {
-            return "{\"features\":{},\"settings\":{}}";
+            return webUiSettingsJson();
         }
         if ("uiState".equals(name)) {
-            return "{\"windows\":{},\"sorts\":{}}";
+            return webUiBuildUiState();
+        }
+        if ("language".equals(name)) {
+            return webUiLanguageJson();
+        }
+        if ("assetsClient".equals(name)) {
+            return webUiAssetsClientJson();
+        }
+        if ("profiles".equals(name) || "profile".equals(name)) {
+            return webUiProfilesJson();
         }
         if ("notification".equals(name)) {
             return "{\"notifications\":[]}";
@@ -21386,8 +21462,7 @@ public final class OjbsHelper {
         if ("colors".equals(name)) {
             return "{}";
         }
-        if ("cosmeticPreview".equals(name) || "language".equals(name)
-                || "assetsClient".equals(name) || "skyblock".equals(name)) {
+        if ("cosmeticPreview".equals(name) || "skyblock".equals(name)) {
             return "null";
         }
         return null;
@@ -21541,11 +21616,24 @@ public final class OjbsHelper {
         if (x < 0 || y < 0 || x + w > textureWidth || y + h > textureHeight) {
             return;
         }
-        int srcStride = stride <= 0 ? w * 4 : stride;
+        int srcStride = stride <= 0 ? textureStride : stride;
         ByteBuffer source = src.duplicate();
         int capacity = source.capacity();
+        int base = offset;
+        long lastEnd = (long) base + (long) (h - 1) * (long) srcStride + (long) w * 4L;
+        if (base < 0 || lastEnd > capacity) {
+            // The binding reports a stale offset on incremental full-frame uploads
+            // (stride 0, offset = one texture row). If the offset cannot address the
+            // whole rect, the frame is the buffer from its start.
+            base = 0;
+        }
+        if (wuTrace && wuUploads < 4) {
+            webUiLog("upload id=" + id + " level=" + level + " stride=" + stride + " x=" + x
+                    + " y=" + y + " w=" + w + " h=" + h + " off=" + offset
+                    + " base=" + base + " rem=" + source.remaining() + " cap=" + capacity);
+        }
         for (int row = 0; row < h; row++) {
-            long srcOffset = (long) offset + (long) row * (long) srcStride;
+            long srcOffset = (long) base + (long) row * (long) srcStride;
             long dstOffset = (long) (y + row) * (long) textureStride + (long) x * 4L;
             if (srcOffset < 0L || srcOffset + (long) w * 4L > capacity
                     || dstOffset < 0L || dstOffset + (long) w * 4L > target.length) {
@@ -21730,6 +21818,444 @@ public final class OjbsHelper {
                     GL11.GL_UNSIGNED_BYTE, wuGlBuffer);
         }
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0);
+    }
+
+    // ---- Web UI host state: payloads and the data:* event stream -------------------------
+
+    /** Queues one {@code data:<name>} event, coalescing by name and bounded by the ring. */
+    private static void webUiQueueEvent(String name, String payload) {
+        if (name == null || payload == null) {
+            return;
+        }
+        for (int i = 0; i < wuEventCount; i++) {
+            if (name.equals(wuEventNames[i])) {
+                wuEventPayloads[i] = payload;
+                return;
+            }
+        }
+        if (wuEventCount >= WU_EVENT_MAX) {
+            for (int i = 0; i < WU_EVENT_MAX - 1; i++) {
+                wuEventNames[i] = wuEventNames[i + 1];
+                wuEventPayloads[i] = wuEventPayloads[i + 1];
+            }
+            wuEventCount = WU_EVENT_MAX - 1;
+        }
+        wuEventNames[wuEventCount] = name;
+        wuEventPayloads[wuEventCount] = payload;
+        wuEventCount++;
+    }
+
+    /** Evaluates the queued events outside any bridge callback. */
+    private static void webUiFlushEvents() {
+        long now = System.currentTimeMillis();
+        if (wuPrimed && now < wuPrimeUntilMillis) {
+            // Providers subscribe when their React components mount, after the page's
+            // load event. Re-sending the burst for a few seconds makes delivery
+            // independent of that mount timing; events are idempotent.
+            webUiPrimeEvents();
+        }
+        if (wuUiStateDirty) {
+            wuUiStateDirty = false;
+            webUiQueueEvent("uiState", webUiBuildUiState());
+        }
+        while (wuEventCount > 0) {
+            String name = wuEventNames[0];
+            String payload = wuEventPayloads[0];
+            for (int i = 0; i < wuEventCount - 1; i++) {
+                wuEventNames[i] = wuEventNames[i + 1];
+                wuEventPayloads[i] = wuEventPayloads[i + 1];
+            }
+            wuEventCount--;
+            webUiEvalNoResult("window.lunarInternalAccept && window.lunarInternalAccept("
+                    + webUiJsonString("data:" + name) + ", " + payload + ");");
+        }
+    }
+
+    /**
+     * First host payload burst after the page finishes loading: the values every provider
+     * subscribes to, plus the home route's event-driven menu data. Real Lunar streams these
+     * with {@code data:<name>} events; the shapes here are the minimal valid ones its
+     * reducers accept.
+     */
+    private static void webUiPrimeEvents() {
+        long now = System.currentTimeMillis();
+        if (!wuPrimed) {
+            wuPrimed = true;
+            wuPrimeUntilMillis = now + 5000L;
+        }
+        if (wuLastPrimeMillis != 0L && now - wuLastPrimeMillis < 500L) {
+            return;
+        }
+        wuLastPrimeMillis = now;
+        webUiSeedWindows();
+        webUiQueueEvent("language", webUiLanguageJson());
+        webUiQueueEvent("profiles", webUiProfilesJson());
+        webUiQueueEvent("mods", webUiModsJson());
+        webUiQueueEvent("settings", webUiSettingsJson());
+        webUiQueueEvent("assetsClient", webUiAssetsClientJson());
+        webUiQueueEvent("metadata", webUiPayload("metadata"));
+        webUiQueueEvent("accounts", "{\"accounts\":[],\"selectedAccount\":null}");
+        webUiQueueEvent("homeButtons", webUiHomeButtonsJson());
+        webUiQueueEvent("homeTheme", webUiHomeThemeJson());
+        webUiQueueEvent("promotion", "{\"promotions\":[]}");
+        webUiQueueSocial();
+        webUiQueueEvent("blogPosts", "{\"posts\":[]}");
+        webUiQueueEvent("alerts", "{\"alerts\":[]}");
+        wuUiStateDirty = false;
+        webUiQueueEvent("uiState", webUiBuildUiState());
+    }
+
+    private static void webUiQueueSocial() {
+        webUiQueueEvent("socialMedia", "{\"connected\":false,\"socials\":[]}");
+    }
+
+    /** Seeds the uiState window map from what the helper knows is on screen right now. */
+    private static void webUiSeedWindows() {
+        try {
+            ave mc = ave.A();
+            if (mc == null) {
+                return;
+            }
+            if (mc.m instanceof OjbsScreen) {
+                webUiSeedWindow("modmenu", mc.d, mc.e, 0, 0, true);
+            }
+            if (hudEditorOpen) {
+                webUiSeedWindow("hud-editor", mc.d, mc.e, 0, 0, true);
+            }
+            if (chatInputOpen) {
+                webUiSeedWindow("chat", 320, 180, 20, mc.e - 200, true);
+            }
+            if (hudRectW[WEBUI_ELEMENT] > 0.0f) {
+                webUiSeedWindow("webui", Math.round(hudRectW[WEBUI_ELEMENT]),
+                        Math.round(hudRectH[WEBUI_ELEMENT]), Math.round(hudRectX[WEBUI_ELEMENT]),
+                        Math.round(hudRectY[WEBUI_ELEMENT]), true);
+            }
+        } catch (Throwable ignored) {
+            // No game state in a headless host: the window map simply stays empty.
+        }
+    }
+
+    private static int webUiWindowSlot(String id) {
+        for (int i = 0; i < wuWindowCount; i++) {
+            if (id.equals(wuWindowIds[i])) {
+                return i;
+            }
+        }
+        int slot;
+        if (wuWindowCount < WU_WINDOW_MAX) {
+            slot = wuWindowCount++;
+        } else {
+            slot = 0; // bounded: reuse the first slot once the table is full
+        }
+        wuWindowIds[slot] = id;
+        wuWindowHasWidth[slot] = false;
+        wuWindowHasHeight[slot] = false;
+        wuWindowHasX[slot] = false;
+        wuWindowHasY[slot] = false;
+        wuWindowHasFullscreen[slot] = false;
+        wuWindowHasShown[slot] = false;
+        return slot;
+    }
+
+    private static void webUiSeedWindow(String id, int width, int height, int x, int y,
+            boolean shown) {
+        int slot = webUiWindowSlot(id);
+        wuWindowWidth[slot] = width;
+        wuWindowHeight[slot] = height;
+        wuWindowX[slot] = x;
+        wuWindowY[slot] = y;
+        wuWindowHasWidth[slot] = true;
+        wuWindowHasHeight[slot] = true;
+        wuWindowHasX[slot] = true;
+        wuWindowHasY[slot] = true;
+        wuWindowShown[slot] = shown;
+        wuWindowHasShown[slot] = true;
+    }
+
+    /**
+     * setWindowState(id, width, height, x, y, fullscreen, shown) from the page, mirroring
+     * Lunar's gpjbqlsdmpzxwg#pddrrrdrteyquw. Null/undefined fields are omitted, not zeroed.
+     */
+    private static void webUiNoteWindowState(String[] args) {
+        if (args.length < 2) {
+            return;
+        }
+        String id = sanitizeDisplay(args[1], WU_ID_MAX);
+        if (id == null) {
+            return;
+        }
+        int slot = webUiWindowSlot(id);
+        Double number;
+        number = args.length > 2 ? webUiParseDouble(args[2]) : null;
+        if (number != null) {
+            wuWindowWidth[slot] = number.doubleValue();
+            wuWindowHasWidth[slot] = true;
+        }
+        number = args.length > 3 ? webUiParseDouble(args[3]) : null;
+        if (number != null) {
+            wuWindowHeight[slot] = number.doubleValue();
+            wuWindowHasHeight[slot] = true;
+        }
+        number = args.length > 4 ? webUiParseDouble(args[4]) : null;
+        if (number != null) {
+            wuWindowX[slot] = number.doubleValue();
+            wuWindowHasX[slot] = true;
+        }
+        number = args.length > 5 ? webUiParseDouble(args[5]) : null;
+        if (number != null) {
+            wuWindowY[slot] = number.doubleValue();
+            wuWindowHasY[slot] = true;
+        }
+        Boolean flag = args.length > 6 ? webUiParseBoolean(args[6]) : null;
+        if (flag != null) {
+            wuWindowFullscreen[slot] = flag.booleanValue();
+            wuWindowHasFullscreen[slot] = true;
+        }
+        flag = args.length > 7 ? webUiParseBoolean(args[7]) : null;
+        if (flag != null) {
+            wuWindowShown[slot] = flag.booleanValue();
+            wuWindowHasShown[slot] = true;
+        }
+        wuUiStateDirty = true;
+    }
+
+    private static void webUiNoteSortState(String id, String value) {
+        String key = sanitizeDisplay(id, WU_ID_MAX);
+        String sort = sanitizeDisplay(value, WU_ID_MAX);
+        if (key == null || sort == null) {
+            return;
+        }
+        for (int i = 0; i < wuSortCount; i++) {
+            if (key.equals(wuSortIds[i])) {
+                wuSortValues[i] = sort;
+                wuUiStateDirty = true;
+                return;
+            }
+        }
+        if (wuSortCount >= WU_SORT_MAX) {
+            return;
+        }
+        wuSortIds[wuSortCount] = key;
+        wuSortValues[wuSortCount] = sort;
+        wuSortCount++;
+        wuUiStateDirty = true;
+    }
+
+    private static void webUiNoteQuickNavigation(String json) {
+        if (json == null) {
+            return;
+        }
+        String value = json.trim();
+        if (value.length() < 2 || value.length() > WU_QUICK_NAV_MAX
+                || value.charAt(0) != '{' || value.charAt(value.length() - 1) != '}') {
+            return;
+        }
+        wuQuickNavigation = value;
+        wuUiStateDirty = true;
+    }
+
+    private static Double webUiParseDouble(String value) {
+        if (value == null) {
+            return null;
+        }
+        String text = value.trim();
+        if (text.length() == 0 || "null".equals(text) || "undefined".equals(text)) {
+            return null;
+        }
+        try {
+            double parsed = Double.parseDouble(text);
+            if (Double.isNaN(parsed) || Double.isInfinite(parsed)) {
+                return null;
+            }
+            return Double.valueOf(parsed);
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
+    }
+
+    private static Boolean webUiParseBoolean(String value) {
+        if (value == null) {
+            return null;
+        }
+        String text = value.trim();
+        if ("true".equalsIgnoreCase(text)) {
+            return Boolean.TRUE;
+        }
+        if ("false".equalsIgnoreCase(text)) {
+            return Boolean.FALSE;
+        }
+        return null;
+    }
+
+    /** The uiState payload: window geometry the page persisted, sorts and quick navigation. */
+    private static String webUiBuildUiState() {
+        StringBuilder out = new StringBuilder(512);
+        out.append("{\"windows\":{");
+        boolean first = true;
+        for (int i = 0; i < wuWindowCount; i++) {
+            String id = wuWindowIds[i];
+            if (id == null) {
+                continue;
+            }
+            boolean any = wuWindowHasWidth[i] || wuWindowHasHeight[i] || wuWindowHasX[i]
+                    || wuWindowHasY[i] || wuWindowHasFullscreen[i] || wuWindowHasShown[i];
+            if (!any) {
+                continue;
+            }
+            if (!first) {
+                out.append(',');
+            }
+            first = false;
+            out.append(webUiJsonString(id)).append(":{");
+            boolean field = true;
+            if (wuWindowHasWidth[i]) {
+                out.append("\"width\":").append(webUiNumber(wuWindowWidth[i]));
+                field = false;
+            }
+            if (wuWindowHasHeight[i]) {
+                if (!field) {
+                    out.append(',');
+                }
+                out.append("\"height\":").append(webUiNumber(wuWindowHeight[i]));
+                field = false;
+            }
+            if (wuWindowHasX[i]) {
+                if (!field) {
+                    out.append(',');
+                }
+                out.append("\"x\":").append(webUiNumber(wuWindowX[i]));
+                field = false;
+            }
+            if (wuWindowHasY[i]) {
+                if (!field) {
+                    out.append(',');
+                }
+                out.append("\"y\":").append(webUiNumber(wuWindowY[i]));
+                field = false;
+            }
+            if (wuWindowHasFullscreen[i]) {
+                if (!field) {
+                    out.append(',');
+                }
+                out.append("\"fullscreen\":").append(wuWindowFullscreen[i]);
+                field = false;
+            }
+            if (wuWindowHasShown[i]) {
+                if (!field) {
+                    out.append(',');
+                }
+                out.append("\"shown\":").append(wuWindowShown[i]);
+            }
+            out.append('}');
+        }
+        out.append("},\"sorts\":{");
+        for (int i = 0; i < wuSortCount; i++) {
+            if (i > 0) {
+                out.append(',');
+            }
+            out.append(webUiJsonString(wuSortIds[i])).append(':')
+                    .append(webUiJsonString(wuSortValues[i]));
+        }
+        out.append('}');
+        if (wuQuickNavigation != null) {
+            out.append(",\"quickNavigation\":").append(wuQuickNavigation);
+        }
+        out.append('}');
+        return out.toString();
+    }
+
+    /** JSON number, integral values without the trailing .0. */
+    private static String webUiNumber(double value) {
+        if (value == Math.rint(value) && Math.abs(value) < 1.0e15) {
+            return Long.toString((long) value);
+        }
+        return Double.toString(value);
+    }
+
+    /** English strings for the keys the host emits; Pm falls back to the key itself. */
+    private static String webUiLanguageJson() {
+        String map = "{\"gui\":{\"components\":{\"singleplayer\":\"Singleplayer\","
+                + "\"multiplayer\":\"Multiplayer\",\"discover\":\"Discover\"}},"
+                + "\"settings\":{\"labels\":{\"store\":\"Store\"}},"
+                + "\"main_menu\":{\"themes\":{\"storeOpenedTitle\":\"Store\","
+                + "\"storeOpenedMessage\":\"Opening the store...\","
+                + "\"storeFailedTitle\":\"Store unavailable\","
+                + "\"storeFailedMessage\":\"Could not open the store\"}}}";
+        return "{\"active\":\"en_US\",\"default\":\"en_US\",\"available\":[\"en_US\"],"
+                + "\"forceUnicode\":false,\"japaneseGlyphVariants\":false,\"lang\":" + map
+                + ",\"defaultLang\":" + map + "}";
+    }
+
+    /** Mods payload from the pushed mod table, the same rows the menu screen reads. */
+    private static String webUiModsJson() {
+        StringBuilder out = new StringBuilder(1024);
+        out.append("{\"details\":[");
+        String[] table = modTable;
+        int count = 0;
+        for (int r = 0; r < table.length && count < MAX_MODS; r++) {
+            String row = table[r];
+            if (row == null) {
+                continue;
+            }
+            String[] fields = row.split("\\|", -1);
+            String id = fields.length > 0 ? fields[0].trim() : "";
+            if (id.length() == 0) {
+                continue;
+            }
+            if (count > 0) {
+                out.append(',');
+            }
+            count++;
+            String name = fields.length > 1 ? fields[1].trim() : id;
+            boolean enabled = fields.length > 2 && "true".equalsIgnoreCase(fields[2].trim());
+            String category = fields.length > 3 ? fields[3].trim() : "general";
+            out.append("{\"id\":").append(webUiJsonString(truncate(id, MAX_MENU_ID_LENGTH)))
+                    .append(",\"name\":").append(webUiJsonString(
+                            truncate(name, MAX_MENU_NAME_LENGTH)))
+                    .append(",\"enabled\":").append(enabled)
+                    .append(",\"allowed\":true,\"category\":").append(webUiJsonString(
+                            truncate(category, MAX_MENU_NAME_LENGTH)))
+                    .append(",\"children\":[]}");
+        }
+        out.append("]}");
+        return out.toString();
+    }
+
+    private static String webUiSettingsJson() {
+        return "{\"general\":[],\"performance\":[],\"controls\":[],\"rewind\":[],"
+                + "\"features\":{},\"settings\":{}}";
+    }
+
+    /** assetsclient initial state, matching the bundle's WV1 default shape. */
+    private static String webUiAssetsClientJson() {
+        return "{\"state\":\"disconnected\",\"cosmeticState\":\"disconnected\","
+                + "\"serverDiscovery\":{\"state\":\"disconnected\",\"totalServers\":0,"
+                + "\"gameTypes\":[]},\"allowFriendRequests\":true,"
+                + "\"lastSeenVisibility\":\"UNSPECIFIED\","
+                + "\"cosmeticOwnershipVisibility\":\"UNSPECIFIED\",\"admin\":false,"
+                + "\"friends\":[],\"friendRequests\":[],\"onlineStatus\":\"OFFLINE\","
+                + "\"discord\":{\"isLinked\":false,\"isInCommunity\":false}}";
+    }
+
+    private static String webUiProfilesJson() {
+        return "{\"activeProfile\":\"Default\",\"defaultProfiles\":[],\"profiles\":[]}";
+    }
+
+    /** Home menu buttons; ids double as language keys. */
+    private static String webUiHomeButtonsJson() {
+        return "{\"buttons\":["
+                + "{\"id\":\"multiplayer\",\"style\":\"primary\",\"type\":\"vanilla\",\"icon\":1},"
+                + "{\"id\":\"singleplayer\",\"style\":\"primary\",\"type\":\"vanilla\",\"icon\":2},"
+                + "{\"id\":\"settings.labels.store\",\"style\":\"store\",\"type\":\"external\",\"icon\":3}"
+                + "]}";
+    }
+
+    /** Home theme payload: one selectable theme, no seasonal additions. */
+    private static String webUiHomeThemeJson() {
+        int year = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR);
+        return "{\"themes\":[{\"id\":\"default\",\"name\":\"Default\",\"splash\":\"\","
+                + "\"isSelected\":true,\"additions\":[]}],\"theme\":\"default\","
+                + "\"additions\":[],\"year\":" + year + ",\"balloonHighscore\":0}";
     }
 
     // CHAT_SECTION_ANCHOR
