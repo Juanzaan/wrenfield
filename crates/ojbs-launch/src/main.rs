@@ -814,6 +814,10 @@ fn apply_options_step(
 }
 
 fn run() -> Result<(), String> {
+    // `ojbs-launch genesis ...` runs Lunar's own Genesis runtime (see `genesis.rs`).
+    if std::env::args().nth(1).as_deref() == Some("genesis") {
+        return ojbs_launch::genesis::run_cli(std::env::args().skip(2));
+    }
     let mut cli = parse_cli()?;
     // `ojbs-launch ojbs://play?server=...` is shorthand for `deeplink <url>`.
     if cli.command.starts_with("ojbs://") && cli.positional.is_none() {

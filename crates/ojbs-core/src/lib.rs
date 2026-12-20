@@ -23,6 +23,7 @@ pub mod lunar_import;
 pub mod modules;
 pub mod mods_spec;
 pub mod options;
+pub mod osr;
 pub mod server_mappings;
 pub mod serverdata;
 pub mod sound;
@@ -54,6 +55,10 @@ pub use keybinds::{
 };
 pub use modules::{find, Anchor, Category, ModuleDef, REGISTRY};
 pub use options::{ConstOptionSpec, FactoryMethod, OptionType, OptionValue};
+pub use osr::{
+    lunar_internal_accept, parse_invoke, Bridge, BridgeError, InvokeMessage, InvokeReply,
+    PayloadRegistry, ProviderRequest, PushEvent,
+};
 pub use sound::{SoundCatalog, SoundEvent, SoundIdMap, SoundOption, SoundOptionKind};
 pub use staff::{Badge, BadgeCatalogue, BadgeExpiry, DisplayElements, DisplayModel, DisplaySettings, EquipBadgeRequest, KnownRank, OwnedBadge, RankDisplay, Rgb, StaffError, StaffMod, StaffModState, StaffModUpdate, StaffMods, StaffModsConfig};
 pub use teamview::{
