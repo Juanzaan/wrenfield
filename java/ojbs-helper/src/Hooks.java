@@ -1,9 +1,23 @@
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.lang.reflect.Proxy;
+import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 
 import io.netty.channel.ChannelHandlerContext;
+import org.lwjgl.BufferUtils;
 import org.lwjgl.input.Keyboard;
+import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL12;
 
 /**
  * Callback host for the declarative Lunar 1.8.9 patch rules
@@ -82,6 +96,8 @@ public final class Hooks {
     /** World and player last read off {@code ave} (fields {@code f}/{@code h}). */
     private static volatile Object lastWorld;
     private static volatile Object lastPlayer;
+    /** Last {@code ave} instance seen; the platform-service proxies read its settings. */
+    private static volatile Object lastMinecraft;
 
     // ---- input + keybind capture -------------------------------------------------------
     private static volatile int lastKeyCode = -1;
@@ -880,6 +896,7 @@ public final class Hooks {
         if (minecraft == null) {
             return;
         }
+        lastMinecraft = minecraft;
         Object world = readField(minecraft, "bdb");
         if (world != null) {
             lastWorld = world;
@@ -1364,9 +1381,19 @@ public final class Hooks {
             return null;
         }
         String name = method.getName();
+        Class<?> returnType = method.getReturnType();
         Object value = bridgeValue(minecraft, name, args);
+        // Interface-valued accessors (texture manager, resource manager, settings, ...)
+        // get the shared service proxy instead of null; world/player/screen getters keep
+        // null as meaningful.
+        if (value == null && returnType.isInterface()
+                && !returnType.getName().startsWith("java.")
+                && !name.startsWith("bridge$getCurrentScreen")
+                && !"bridge$getWorld".equals(name) && !"bridge$getPlayer".equals(name)) {
+            value = service(returnType);
+        }
         logBridgeCall(name, value);
-        return bridgeCoerce(method.getReturnType(), value);
+        return bridgeCoerce(returnType, value);
     }
 
     /**
@@ -1377,10 +1404,12 @@ public final class Hooks {
     private static Object bridgeValue(Object minecraft, String name, Object[] args) {
         try {
             if ("bridge$getWorld".equals(name)) {
-                return namedField(minecraft, "f");
+                Object world = readField(minecraft, "bdb");
+                return world != null ? world : lastWorld;
             }
             if ("bridge$getPlayer".equals(name)) {
-                return namedField(minecraft, "h");
+                Object player = readField(minecraft, "bew");
+                return player != null ? player : lastPlayer;
             }
             if ("bridge$displayWidth".equals(name)) {
                 return Integer.valueOf(namedInt(minecraft, "d", 0));
@@ -1444,15 +1473,48 @@ public final class Hooks {
             return null;
         }
         String name = method.getName();
+        Class<?> returnType = method.getReturnType();
         Object value = null;
         try {
             if ("frkilymuphofvf".equals(name)) {
                 value = readField(minecraft, screenField(minecraft));
+            } else if ("nkudldddcacxfm".equals(name)) {
+                value = location(String.valueOf(args == null || args.length < 1 ? "minecraft" : args[0]),
+                        String.valueOf(args == null || args.length < 2 ? "" : args[1]));
+            } else if ("getMinecraftVersion".equals(name)) {
+                value = lunarMinecraftVersion(returnType);
             }
         } catch (Throwable ignored) {
         }
+        // Interface-valued accessors (renderer, pose stack, colour manager, ...) get the
+        // shared service proxy instead of null; screen getters keep null as meaningful.
+        if (value == null && returnType.isInterface()
+                && !returnType.getName().startsWith("java.")
+                && !"frkilymuphofvf".equals(name)
+                && !"afasfiixlowaxu".equals(name)) {
+            value = service(returnType);
+        }
         logHandleCall(name, value);
-        return bridgeCoerce(method.getReturnType(), value);
+        return bridgeCoerce(returnType, value);
+    }
+
+    /**
+     * The 1.8.x version descriptor from Lunar's version registry. The registry reads
+     * {@code versions.conf} from the client files on first use; a null root means "use the
+     * default install layout", which is how the offscreen spike seeded it (research/96).
+     */
+    private static Object lunarMinecraftVersion(Class<?> versionType) {
+        if (versionType == null) {
+            return null;
+        }
+        try {
+            versionType.getMethod("fwhuthfvcmyekr", java.nio.file.Path.class)
+                    .invoke(null, new Object[]{null});
+            Object optional = versionType.getMethod("get", String.class).invoke(null, "1.8.9");
+            return optional instanceof Optional ? ((Optional<?>) optional).orElse(null) : null;
+        } catch (Throwable t) {
+            return null;
+        }
     }
 
     /** One line per distinct handle method (bounded); repeats stay silent. */
@@ -1485,6 +1547,19 @@ public final class Hooks {
     private static Object bridgeCoerce(Class<?> type, Object value) {
         if (type == null || type == void.class) {
             return null;
+        }
+        // Collections and Optionals are never handed back null: Lunar chains on them.
+        if (type == java.util.Optional.class) {
+            return value instanceof java.util.Optional ? value : java.util.Optional.empty();
+        }
+        if (type == java.util.List.class) {
+            return value instanceof java.util.List ? value : new ArrayList<Object>();
+        }
+        if (type == java.util.Set.class) {
+            return value instanceof java.util.Set ? value : new LinkedHashSet<Object>();
+        }
+        if (type == java.util.Map.class) {
+            return value instanceof java.util.Map ? value : new LinkedHashMap<Object, Object>();
         }
         if (type.isPrimitive()) {
             if (type == boolean.class) {
@@ -1595,6 +1670,942 @@ public final class Hooks {
             }
         } catch (Throwable ignored) {
         }
+    }
+
+    // ------------------------------------------------------------------
+    // Lunar platform services - Boot seeds the platform with these
+    // ------------------------------------------------------------------
+    // The real platform handle (legacy weaqwstgosdgnx) installs legacy wrapper objects
+    // for every Lunar interface. Those wrappers name MCP-mapped game classes, which the
+    // unremapped 1.8.9 runtime in this rig does not provide, so the helper answers the
+    // same interfaces with dynamic proxies: real data where a live Minecraft object has
+    // it (screen, world, player, settings, textures, resources), a typed zero otherwise.
+    // One class file only: every handler is a lambda, never an anonymous class.
+
+    /** Reused proxy per Lunar interface, so identity checks (==) in Lunar keep working. */
+    private static final Map<Class<?>, Object> serviceProxies = new HashMap<Class<?>, Object>();
+    /** Texture object per resource location (the font atlas keeps one per font page). */
+    private static final Map<Object, Object> textureByLocation = new HashMap<Object, Object>();
+    /** Resource location per texture object, for the atlas upload callback. */
+    private static final Map<Object, Object> locationByTexture = new HashMap<Object, Object>();
+    private static final Map<Object, Integer> textureGlIds = new HashMap<Object, Integer>();
+    private static final Map<Object, int[]> textureDimensions = new HashMap<Object, int[]>();
+    private static final Map<Object, Object> textureProviders = new HashMap<Object, Object>();
+    /** Resource location proxies by "domain/path". */
+    private static final Map<String, Object> locations = new HashMap<String, Object>();
+    /** Domain/path behind a location proxy. */
+    private static final Map<Object, String[]> locationTexts = new HashMap<Object, String[]>();
+    /** Location per resource proxy, so bridge$getInputStream can reopen the asset. */
+    private static final Map<Object, Object> resourceLocations = new HashMap<Object, Object>();
+    /** Implemented/default method names already logged, bounded. */
+    private static final Set<String> serviceLogged = new LinkedHashSet<String>();
+    private static final int MAX_SERVICE_LOGGED = 128;
+    private static int textureAllocations;
+    private static int textureUploads;
+
+    /** Marker for "this name is not handled" (null is a valid handled answer). */
+    private static final Object NO_VALUE = new Object();
+
+    /**
+     * Returns a dynamic proxy implementing one Lunar platform interface. Boot uses it to
+     * seed {@code fahpcbegjwhcpj} statics (pose stack, atlas uploader) and the handle/bridge
+     * dispatchers use it for interface-valued returns. Cached per interface so repeated
+     * lookups return the same object. Never throws.
+     */
+    public static Object service(Class<?> type) {
+        if (type == null || !type.isInterface()) {
+            return null;
+        }
+        synchronized (serviceProxies) {
+            Object cached = serviceProxies.get(type);
+            if (cached != null) {
+                return cached;
+            }
+            Object proxy = newService(type);
+            if (proxy != null) {
+                serviceProxies.put(type, proxy);
+            }
+            return proxy;
+        }
+    }
+
+    /** Uncached proxy of one interface; per-object services (resources) need their own. */
+    private static Object newService(Class<?> type) {
+        try {
+            return Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type},
+                    (p, m, a) -> serviceCall(type, p, m, a));
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    /** One call on a service proxy: known Lunar method names get real data, rest get zero. */
+    private static Object serviceCall(Class<?> iface, Object proxy, Method method, Object[] args) {
+        String name = method.getName();
+        Class<?> ret = method.getReturnType();
+        try {
+            if ("toString".equals(name)) {
+                String[] location = locationTexts.get(proxy);
+                return location != null ? location[0] + ":" + location[1]
+                        : "ojbs:" + iface.getSimpleName();
+            }
+            if ("hashCode".equals(name)) {
+                return Integer.valueOf(System.identityHashCode(proxy));
+            }
+            if ("equals".equals(name)) {
+                return Boolean.valueOf(args != null && args.length == 1 && proxy == args[0]);
+            }
+            Object known = serviceKnown(iface, proxy, name, ret, args);
+            if (known != NO_VALUE) {
+                logService(iface, name, "impl");
+                return known;
+            }
+        } catch (Throwable t) {
+            logService(iface, name, "failed: " + t);
+        }
+        Object fallback = serviceDefault(ret);
+        logService(iface, name, fallback == null ? "default null" : "default zero");
+        return fallback;
+    }
+
+    /** Known method names across the Lunar platform interfaces the menu path touches. */
+    private static Object serviceKnown(Class<?> iface, Object proxy, String name, Class<?> ret,
+            Object[] args) throws Exception {
+        // ---- resource location (fqdfmzespimhyp) ----
+        if ("bridge$getDomain".equals(name)) {
+            String[] location = locationTexts.get(proxy);
+            return location == null ? "minecraft" : location[0];
+        }
+        if ("bridge$getPath".equals(name)) {
+            String[] location = locationTexts.get(proxy);
+            return location == null ? "" : location[1];
+        }
+        // ---- texture object (dmrfjjjcbskmfx / grsqoxrvzjcdla) ----
+        if ("bridge$getGlTextureId".equals(name)) {
+            return Integer.valueOf(textureGlId(proxy));
+        }
+        if ("bridge$allocate".equals(name)) {
+            allocateTexture(proxy, args);
+            return null;
+        }
+        if ("bridge$upload".equals(name)) {
+            uploadTexture(proxy, args);
+            return null;
+        }
+        if ("bridge$uploadBgra".equals(name)) {
+            uploadTextureBgra(proxy, args);
+            return null;
+        }
+        if ("bridge$setFilter".equals(name)) {
+            setTextureFilter(proxy, args);
+            return null;
+        }
+        if ("bridge$release".equals(name)) {
+            releaseTextureObject(proxy);
+            return null;
+        }
+        if ("bridge$isAllocated".equals(name)) {
+            return Boolean.valueOf(textureGlId(proxy) != 0);
+        }
+        if ("getCustomTexture".equals(name) || "bridge$getCustomTexture".equals(name)) {
+            return textureProviders.get(proxy);
+        }
+        if ("bridge$setCustomTexture".equals(name)) {
+            if (args != null && args.length == 1) {
+                textureProviders.put(proxy, args[0]);
+            }
+            return null;
+        }
+        // ---- texture manager (cwhvusmysrterc) ----
+        if ("bridge$getTexture".equals(name)) {
+            return textureObject(args == null ? null : args[0], ret);
+        }
+        if ("bridge$readTexture".equals(name)) {
+            return textureByLocation.get(args == null ? null : args[0]);
+        }
+        if ("bridge$loadTexture".equals(name)) {
+            return Boolean.valueOf(loadTextureFromAssets(args == null ? null : args[0]));
+        }
+        if ("bridge$bindTexture".equals(name)) {
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, textureGlIdFor(args == null ? null : args[0]));
+            return null;
+        }
+        if ("bridge$deleteTexture".equals(name)) {
+            releaseTextureLocation(args == null ? null : args[0]);
+            return null;
+        }
+        if ("bridge$loadCustomTexture".equals(name)) {
+            return loadCustomTexture(args == null ? null : args[0],
+                    args == null || args.length < 2 ? null : args[1]);
+        }
+        if ("bridge$getDynamicTextureLocation".equals(name)) {
+            Object location = location("lunar",
+                    "dynamic/" + String.valueOf(args == null ? "texture" : args[0]) + ".png");
+            if (location != null && args != null && args.length > 1 && args[1] != null) {
+                textureByLocation.put(location, args[1]);
+                locationByTexture.put(args[1], location);
+            }
+            return location;
+        }
+        if ("bridge$getTextureMap".equals(name)) {
+            return new LinkedHashMap<Object, Object>(textureByLocation);
+        }
+        // ---- atlas uploader (yhfjgerbrmdhts) ----
+        if ("iredsmeezutynl".equals(name)) {
+            uploadDecodedAtlas(args == null || args.length < 2 ? null : args[0],
+                    args == null || args.length < 2 ? null : args[1]);
+            return null;
+        }
+        // ---- resource manager (jjjnqorkurijzq) and resource (qshhdyadcpwnmf) ----
+        if ("bridge$getResourceDomains".equals(name)) {
+            Set<String> domains = new LinkedHashSet<String>();
+            domains.add("lunar");
+            domains.add("minecraft");
+            return domains;
+        }
+        if ("bridge$getAllResources".equals(name)) {
+            return new ArrayList<Object>();
+        }
+        if ("bridge$getResource".equals(name)) {
+            return openResource(args == null || args.length == 0 ? null : args[0], ret);
+        }
+        if ("bridge$getInputStream".equals(name)) {
+            Object location = resourceLocations.get(proxy);
+            return openAsset(location != null ? location : args == null ? null : args[0]);
+        }
+        if ("bridge$hasMetadata".equals(name)) {
+            return Boolean.FALSE;
+        }
+        if ("bridge$getResourcePackName".equals(name)) {
+            return "lunar";
+        }
+        // ---- game settings (iizkhcotniljfe) and key bindings (oocxjjxnmtmxjq) ----
+        if ("bridge$getKeyBindings".equals(name)) {
+            return keyBindings(ret);
+        }
+        if ("bridge$getGuiScale".equals(name)) {
+            int scale = namedInt(namedField(lastMinecraft, "t"), "aL", 1);
+            return Integer.valueOf(scale <= 0 ? 1 : scale);
+        }
+        if ("bridge$isHideGui".equals(name)) {
+            return Boolean.valueOf(namedBoolean(namedField(lastMinecraft, "t"), "aA"));
+        }
+        if ("bridge$getKey".equals(name)) {
+            return keyEnum(namedInt(keyBindingOwners.get(proxy), "e", 0));
+        }
+        if ("bridge$getKeyName".equals(name) || "bridge$getKeyDescription".equals(name)
+                || "bridge$getUntranslatedKeyDescription".equals(name)) {
+            Object text = callNoArg(keyBindingOwners.get(proxy), "e");
+            return text == null ? "" : text;
+        }
+        if ("bridge$getCategory".equals(name)) {
+            Object text = callNoArg(keyBindingOwners.get(proxy), "g");
+            return text == null ? "" : text;
+        }
+        if ("bridge$isKeyDown".equals(name)) {
+            return Boolean.valueOf(Boolean.TRUE.equals(callNoArg(keyBindingOwners.get(proxy), "d")));
+        }
+        if ("bridge$getClashesWith".equals(name)) {
+            return new LinkedHashSet<Object>();
+        }
+        if ("bridge$setKey".equals(name) || "bridge$setKeyBindState".equals(name)
+                || "bridge$setKeyBindPressed".equals(name)
+                || "bridge$setSiblingName".equals(name)
+                || "bridge$setClashesWith".equals(name)) {
+            return null;
+        }
+        // ---- pose stack (iruxwvimuputce / dsyiemeufrjqiy) ----
+        if ("nwymqlznvumceu".equals(name) || "qhpbbyzjniyjme".equals(name)
+                || "jxplrjxciicnfo".equals(name) || "bridge$isIdentity".equals(name)) {
+            return Boolean.FALSE;
+        }
+        return NO_VALUE;
+    }
+
+    /** Return-type zero for a service method that has no real source. */
+    private static Object serviceDefault(Class<?> type) {
+        if (type == null || type == void.class) {
+            return null;
+        }
+        if (type == boolean.class) {
+            return Boolean.FALSE;
+        }
+        if (type == int.class) {
+            return Integer.valueOf(0);
+        }
+        if (type == long.class) {
+            return Long.valueOf(0L);
+        }
+        if (type == float.class) {
+            return Float.valueOf(0.0f);
+        }
+        if (type == double.class) {
+            return Double.valueOf(0.0d);
+        }
+        if (type == short.class) {
+            return Short.valueOf((short) 0);
+        }
+        if (type == byte.class) {
+            return Byte.valueOf((byte) 0);
+        }
+        if (type == char.class) {
+            return Character.valueOf('\0');
+        }
+        if (type == String.class) {
+            return "";
+        }
+        if (type == Optional.class) {
+            return Optional.empty();
+        }
+        if (type == List.class) {
+            return new ArrayList<Object>();
+        }
+        if (type == Set.class) {
+            return new LinkedHashSet<Object>();
+        }
+        if (type == Map.class) {
+            return new LinkedHashMap<Object, Object>();
+        }
+        if (type.isInterface() && !type.getName().startsWith("java.")) {
+            return service(type);
+        }
+        return null;
+    }
+
+    /** One bounded log line per interface+method: what was implemented and what is zero. */
+    private static void logService(Class<?> iface, String name, String how) {
+        if (name == null || serviceLogged.size() >= MAX_SERVICE_LOGGED) {
+            return;
+        }
+        String key = iface.getSimpleName() + "#" + name;
+        if (serviceLogged.add(key)) {
+            System.err.println("[ojbs-hooks] service " + key + " -> " + how);
+        }
+    }
+
+    // ---- resource locations -------------------------------------------------------------
+
+    /**
+     * One stable proxy per domain/path implementing Lunar's resource-location interface
+     * ({@code fqdfmzespimhyp}). The real platform returns a remapped
+     * {@code ResourceLocation} made to implement the interface by a mixin; without the
+     * remapper a vanilla {@code jy} does not satisfy the interface, so the proxy is the
+     * only shape that works.
+     */
+    private static Object location(String domain, String path) {
+        String key = domain + "/" + path;
+        synchronized (locations) {
+            Object cached = locations.get(key);
+            if (cached != null) {
+                return cached;
+            }
+            Class<?> type = interfaceNamed(
+                    "com.moonsworth.lunar.dqzijtbjmcqnnv.ghqtkprcdbowtf.fqdfmzespimhyp");
+            Object proxy = type == null ? null : newService(type);
+            if (proxy == null) {
+                return null;
+            }
+            locationTexts.put(proxy, new String[]{domain, path});
+            locations.put(key, proxy);
+            return proxy;
+        }
+    }
+
+    /** Domain of a location object through its Lunar methods, or "minecraft". */
+    private static String locationDomain(Object location) {
+        if (location == null) {
+            return "minecraft";
+        }
+        String[] known = locationTexts.get(location);
+        if (known != null) {
+            return known[0];
+        }
+        try {
+            return String.valueOf(location.getClass().getMethod("bridge$getDomain")
+                    .invoke(location));
+        } catch (Throwable t) {
+            return "minecraft";
+        }
+    }
+
+    /** Path of a location object through its Lunar methods, or "". */
+    private static String locationPath(Object location) {
+        if (location == null) {
+            return "";
+        }
+        String[] known = locationTexts.get(location);
+        if (known != null) {
+            return known[1];
+        }
+        try {
+            return String.valueOf(location.getClass().getMethod("bridge$getPath")
+                    .invoke(location));
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    /** First class of that name reachable from the helper's loader, or null. */
+    private static Class<?> interfaceNamed(String name) {
+        try {
+            return Class.forName(name, false, Hooks.class.getClassLoader());
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    // ---- resource manager ---------------------------------------------------------------
+
+    /** Opens {@code assets/<domain>/<path>} from the classpath (Lunar jars are on it). */
+    private static java.io.InputStream openAsset(Object location) {
+        String domain = locationDomain(location);
+        String path = locationPath(location);
+        ClassLoader loader = Hooks.class.getClassLoader();
+        java.io.InputStream stream = loader == null ? null
+                : loader.getResourceAsStream("assets/" + domain + "/" + path);
+        if (stream == null) {
+            stream = ClassLoader.getSystemResourceAsStream("assets/" + domain + "/" + path);
+        }
+        return stream;
+    }
+
+    /** One resource proxy for a location: the classpath stream, no metadata. */
+    private static Object openResource(Object location, Class<?> resourceType) {
+        if (location == null || resourceType == null || !resourceType.isInterface()) {
+            return null;
+        }
+        java.io.InputStream probe = openAsset(location);
+        if (probe == null) {
+            return null;
+        }
+        try {
+            probe.close();
+        } catch (Throwable ignored) {
+        }
+        Object resource = newService(resourceType);
+        if (resource != null) {
+            resourceLocations.put(resource, location);
+        }
+        return resource;
+    }
+
+    // ---- textures -----------------------------------------------------------------------
+
+    /** Texture object for a location, created on first use and cached. */
+    private static Object textureObject(Object location, Class<?> type) {
+        if (location == null || type == null || !type.isInterface()) {
+            return null;
+        }
+        Object existing = textureByLocation.get(location);
+        if (existing != null && type.isInstance(existing)) {
+            return existing;
+        }
+        Object proxy = service(type);
+        if (proxy == null) {
+            return null;
+        }
+        textureByLocation.put(location, proxy);
+        locationByTexture.put(proxy, location);
+        return proxy;
+    }
+
+    /** GL texture id of a texture object, 0 when never allocated. */
+    private static int textureGlId(Object texture) {
+        Integer id = textureGlIds.get(texture);
+        return id == null ? 0 : id.intValue();
+    }
+
+    /** GL texture id of a location, 0 when never assigned. */
+    private static int textureGlIdFor(Object location) {
+        Integer id = textureGlIds.get(location);
+        return id == null ? 0 : id.intValue();
+    }
+
+    /** Allocates the backing GL texture named by {@code bridge$allocate}. */
+    private static void allocateTexture(Object texture, Object[] args) {
+        Object location = locationByTexture.get(texture);
+        int width = args != null && args.length > 2 && args[2] instanceof Number
+                ? ((Number) args[2]).intValue() : 1;
+        int height = args != null && args.length > 3 && args[3] instanceof Number
+                ? ((Number) args[3]).intValue() : 1;
+        int id = GL11.glGenTextures();
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, id);
+        GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA, Math.max(1, width),
+                Math.max(1, height), 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE,
+                (ByteBuffer) null);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL11.GL_CLAMP);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL11.GL_CLAMP);
+        textureGlIds.put(texture, Integer.valueOf(id));
+        if (location != null) {
+            textureGlIds.put(location, Integer.valueOf(id));
+            textureDimensions.put(location, new int[]{width, height});
+        }
+        textureAllocations++;
+    }
+
+    /** {@code bridge$upload(int level, int x, int y, int ?, int[] argb)}. */
+    private static void uploadTexture(Object texture, Object[] args) {
+        if (args == null || args.length < 5 || !(args[args.length - 1] instanceof int[])) {
+            return;
+        }
+        int level = number(args[0]);
+        int x = number(args[1]);
+        int y = number(args[2]);
+        int[] pixels = (int[]) args[args.length - 1];
+        Object location = locationByTexture.get(texture);
+        int[] dim = location == null ? null : textureDimensions.get(location);
+        int width = dim != null ? dim[0] : Math.max(1, pixels.length);
+        int height = pixels.length % width == 0 ? pixels.length / width
+                : (dim != null ? dim[1] : 1);
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, textureGlId(texture));
+        GL11.glTexSubImage2D(GL11.GL_TEXTURE_2D, level, x, y, width, height,
+                GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, toRgba(pixels, width, height));
+        textureUploads++;
+    }
+
+    /** {@code bridge$uploadBgra(int x, int y, int w, int h, ByteBuffer, skipPx, skipRows, stride)}. */
+    private static void uploadTextureBgra(Object texture, Object[] args) {
+        if (args == null || args.length < 5 || !(args[4] instanceof ByteBuffer)) {
+            return;
+        }
+        int x = number(args[0]);
+        int y = number(args[1]);
+        int width = number(args[2]);
+        int height = number(args[3]);
+        ByteBuffer data = (ByteBuffer) args[4];
+        int skipPixels = args.length > 5 ? number(args[5]) : 0;
+        int skipRows = args.length > 6 ? number(args[6]) : 0;
+        int strideBytes = args.length > 7 ? number(args[7]) : 0;
+        int id = textureGlId(texture);
+        if (id == 0 || width <= 0 || height <= 0) {
+            return;
+        }
+        int previousRow = GL11.glGetInteger(3314);
+        int previousSkipRows = GL11.glGetInteger(3315);
+        int previousSkipPixels = GL11.glGetInteger(3316);
+        int previousAlign = GL11.glGetInteger(3317);
+        try {
+            GL11.glPixelStorei(3315, skipRows);
+            GL11.glPixelStorei(3316, skipPixels);
+            GL11.glPixelStorei(3314, strideBytes > 0 ? Math.max(1, strideBytes / 4) : width);
+            GL11.glPixelStorei(3317, 4);
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, id);
+            GL11.glTexSubImage2D(GL11.GL_TEXTURE_2D, 0, x, y, width, height,
+                    GL12.GL_BGRA, GL11.GL_UNSIGNED_BYTE, data.duplicate());
+            textureUploads++;
+        } finally {
+            GL11.glPixelStorei(3315, previousSkipRows);
+            GL11.glPixelStorei(3316, previousSkipPixels);
+            GL11.glPixelStorei(3314, previousRow);
+            GL11.glPixelStorei(3317, previousAlign);
+        }
+    }
+
+    /** Nearest vs linear from the first blur boolean. */
+    private static void setTextureFilter(Object texture, Object[] args) {
+        boolean blur = args != null && args.length > 0 && Boolean.TRUE.equals(args[0]);
+        int id = textureGlId(texture);
+        if (id == 0) {
+            return;
+        }
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, id);
+        int filter = blur ? GL11.GL_LINEAR : GL11.GL_NEAREST;
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, filter);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, filter);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL11.GL_CLAMP);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL11.GL_CLAMP);
+    }
+
+    /** Deletes the GL texture behind one texture object. */
+    private static void releaseTextureObject(Object texture) {
+        Object location = locationByTexture.remove(texture);
+        if (location != null) {
+            releaseTextureLocation(location);
+        }
+        Integer id = textureGlIds.remove(texture);
+        if (id != null && id.intValue() > 0) {
+            GL11.glDeleteTextures(id.intValue());
+        }
+    }
+
+    /** Deletes the GL texture behind one location and forgets its object. */
+    private static void releaseTextureLocation(Object location) {
+        Integer id = textureGlIds.remove(location);
+        if (id != null && id.intValue() > 0) {
+            GL11.glDeleteTextures(id.intValue());
+        }
+        Object texture = textureByLocation.remove(location);
+        if (texture != null) {
+            locationByTexture.remove(texture);
+            textureGlIds.remove(texture);
+            textureProviders.remove(texture);
+        }
+        textureDimensions.remove(location);
+    }
+
+    /**
+     * {@code bridge$loadCustomTexture(location, provider)}: create the texture object,
+     * store the provider and run its {@code jhuypmzfluuryg(resourceManager, texture)}
+     * callback, which is where Lunar registers the font page and schedules its raster.
+     */
+    private static Object loadCustomTexture(Object location, Object provider) {
+        if (location == null || provider == null) {
+            return null;
+        }
+        Method factory = null;
+        Class<?>[] parameterTypes = null;
+        Method[] methods = provider.getClass().getMethods();
+        for (int i = 0; i < methods.length; i++) {
+            if ("jhuypmzfluuryg".equals(methods[i].getName())
+                    && methods[i].getParameterCount() == 2) {
+                factory = methods[i];
+                parameterTypes = methods[i].getParameterTypes();
+                break;
+            }
+        }
+        if (factory == null) {
+            return null;
+        }
+        Object texture = textureObject(location, parameterTypes[1]);
+        if (texture == null) {
+            return null;
+        }
+        textureProviders.put(texture, provider);
+        try {
+            factory.invoke(provider, service(parameterTypes[0]), texture);
+        } catch (Throwable t) {
+            logService(parameterTypes[1], "jhuypmzfluuryg", "failed: " + t);
+        }
+        return texture;
+    }
+
+    /** Loads {@code assets/<domain>/<path>} as a GL texture (icons, backgrounds). */
+    private static boolean loadTextureFromAssets(Object location) {
+        if (location == null) {
+            return false;
+        }
+        if (textureGlIdFor(location) != 0) {
+            return true;
+        }
+        try {
+            java.io.InputStream stream = openAsset(location);
+            if (stream == null) {
+                return false;
+            }
+            java.awt.image.BufferedImage image;
+            try {
+                image = javax.imageio.ImageIO.read(stream);
+            } finally {
+                stream.close();
+            }
+            if (image == null) {
+                return false;
+            }
+            int width = image.getWidth();
+            int height = image.getHeight();
+            int id = GL11.glGenTextures();
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, id);
+            GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA, width, height, 0,
+                    GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, (ByteBuffer) null);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
+            int[] pixels = new int[width * height];
+            image.getRGB(0, 0, width, height, pixels, 0, width);
+            // Rows are top-down in the image and bottom-up in GL.
+            ByteBuffer buffer = BufferUtils.createByteBuffer(width * height * 4);
+            for (int row = height - 1; row >= 0; row--) {
+                for (int column = 0; column < width; column++) {
+                    int argb = pixels[row * width + column];
+                    buffer.put((byte) ((argb >> 16) & 0xFF));
+                    buffer.put((byte) ((argb >> 8) & 0xFF));
+                    buffer.put((byte) (argb & 0xFF));
+                    buffer.put((byte) ((argb >> 24) & 0xFF));
+                }
+            }
+            buffer.flip();
+            GL11.glTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, width, height,
+                    GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, buffer);
+            textureGlIds.put(location, Integer.valueOf(id));
+            textureDimensions.put(location, new int[]{width, height});
+            textureUploads++;
+            return true;
+        } catch (Throwable t) {
+            logService(Hooks.class, "loadTexture", "failed: " + t);
+            return false;
+        }
+    }
+
+    /** Copies a decoded ARGB atlas page into the font page's GL texture. */
+    private static void uploadDecodedAtlas(Object decoded, Object texture) {
+        try {
+            if (decoded == null || texture == null) {
+                return;
+            }
+            Class<?> type = decoded.getClass();
+            int width = ((Number) type.getMethod("getWidth").invoke(decoded)).intValue();
+            int height = ((Number) type.getMethod("getHeight").invoke(decoded)).intValue();
+            int[] pixels = (int[]) type.getMethod("yvagdyzxneskyx").invoke(decoded);
+            if (pixels == null || width <= 0 || height <= 0) {
+                return;
+            }
+            Object location = locationByTexture.get(texture);
+            int id = textureGlId(texture);
+            if (id == 0) {
+                id = GL11.glGenTextures();
+                GL11.glBindTexture(GL11.GL_TEXTURE_2D, id);
+                GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
+                GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
+                GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL11.GL_CLAMP);
+                GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL11.GL_CLAMP);
+                textureGlIds.put(texture, Integer.valueOf(id));
+                if (location != null) {
+                    textureGlIds.put(location, Integer.valueOf(id));
+                    textureDimensions.put(location, new int[]{width, height});
+                }
+                textureAllocations++;
+            }
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, id);
+            GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA, width, height, 0,
+                    GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, toRgba(pixels, width, height));
+            textureUploads++;
+            logService(Hooks.class, "uploadDecoded", width + "x" + height + " into " + location);
+        } catch (Throwable t) {
+            logService(Hooks.class, "uploadDecoded", "failed: " + t);
+        }
+    }
+
+    /** ARGB int[] to a ready-to-upload RGBA ByteBuffer. */
+    private static ByteBuffer toRgba(int[] pixels, int width, int height) {
+        ByteBuffer buffer = BufferUtils.createByteBuffer(width * height * 4);
+        for (int i = 0; i < width * height; i++) {
+            int argb = pixels[i];
+            buffer.put((byte) ((argb >> 16) & 0xFF));
+            buffer.put((byte) ((argb >> 8) & 0xFF));
+            buffer.put((byte) (argb & 0xFF));
+            buffer.put((byte) ((argb >> 24) & 0xFF));
+        }
+        buffer.flip();
+        return buffer;
+    }
+
+    /** int argument, 0 when absent. */
+    private static int number(Object value) {
+        return value instanceof Number ? ((Number) value).intValue() : 0;
+    }
+
+    // ---- Lunar Ref bootstrap ------------------------------------------------------------
+    // Ref.<clinit> asks IchorAPI for the Ichor pipeline and throws when the Lunar agent
+    // never installed one (this rig launches the game on a plain classpath). The class
+    // takes a documented test path - IchorAPI is skipped when an org.junit frame is on
+    // the stack (research/119) - so the helper defines one tiny org.junit.Frame class in
+    // its own loader and touches Ref from inside it. Ref then initialises with
+    // IS_TEST=true, which is exactly the state Lunar's own unit tests run in.
+
+    private static final String REF_CLASS = "com.moonsworth.lunar.client.util.Ref";
+    private static boolean junitFrameTried;
+
+    /** Forces {@code Ref} to initialise in its JUnit/test mode once per session. */
+    public static void prepareLunarRef() {
+        if (junitFrameTried) {
+            return;
+        }
+        junitFrameTried = true;
+        try {
+            // Hooks may be defined by the game loader (parent-first) while the helper loader
+            // that owns a public define() lives on Boot; resolve it through Boot's field.
+            ClassLoader loader = helperLoader();
+            if (loader == null) {
+                logService(Hooks.class, "prepareLunarRef", "no helper loader");
+                return;
+            }
+            Class<?> frame = ensureJUnitFrame(loader);
+            if (frame == null) {
+                logService(Hooks.class, "prepareLunarRef", "org.junit.Frame not defined");
+                return;
+            }
+            Method run = frame.getMethod("run", Runnable.class);
+            run.invoke(null, (Runnable) () -> {
+                try {
+                    Class.forName(REF_CLASS, true, loader);
+                } catch (Throwable ignored) {
+                }
+            });
+            logService(Hooks.class, "prepareLunarRef", "Ref initialised in test mode");
+        } catch (Throwable t) {
+            logService(Hooks.class, "prepareLunarRef", "failed: " + t);
+        }
+    }
+
+    /** The Boot$ByteLoader instance (public define), read from Boot's static field. */
+    private static ClassLoader helperLoader() {
+        try {
+            Class<?> boot = Class.forName("ojbs.ingame.Boot", true, Hooks.class.getClassLoader());
+            Field field = boot.getDeclaredField("helperLoader");
+            field.setAccessible(true);
+            Object value = field.get(null);
+            return value instanceof ClassLoader ? (ClassLoader) value : null;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** The org.junit.Frame class, defined into the helper loader on first use. */
+    private static Class<?> ensureJUnitFrame(ClassLoader loader) {
+        try {
+            return Class.forName("org.junit.Frame", true, loader);
+        } catch (Throwable missing) {
+            // not defined yet
+        }
+        try {
+            byte[] bytes = junitFrameBytes();
+            if (bytes == null) {
+                return null;
+            }
+            Method define = loader.getClass().getMethod("define", String.class, byte[].class);
+            define.invoke(loader, "org.junit.Frame", bytes);
+            return Class.forName("org.junit.Frame", true, loader);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /**
+     * Class file for {@code public class org.junit.Frame { public static void run(Runnable r)
+     * { r.run(); } }} - the one frame {@code Ref.isJUnitTest} looks for. Hand-emitted because
+     * the helper ships exactly one class file and cannot add a compiled org.junit source.
+     */
+    private static byte[] junitFrameBytes() {
+        try {
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            java.io.DataOutputStream data = new java.io.DataOutputStream(out);
+            data.writeInt(0xCAFEBABE);
+            data.writeShort(0);                 // minor
+            data.writeShort(52);                // major: Java 8
+            data.writeShort(14);                // constant pool count (13 entries + 1)
+            utf8(data, "org/junit/Frame");       // #1
+            data.writeByte(7);
+            data.writeShort(1);                 // #2 Class #1
+            utf8(data, "java/lang/Object");      // #3
+            data.writeByte(7);
+            data.writeShort(3);                 // #4 Class #3
+            utf8(data, "run");                  // #5
+            utf8(data, "(Ljava/lang/Runnable;)V"); // #6
+            utf8(data, "java/lang/Runnable");    // #7
+            data.writeByte(7);
+            data.writeShort(7);                 // #8 Class #7
+            utf8(data, "Code");                 // #9
+            data.writeByte(12);
+            data.writeShort(5);
+            data.writeShort(6);                 // #10 NameAndType run:(Runnable)V
+            utf8(data, "()V");                  // #11
+            data.writeByte(12);
+            data.writeShort(5);
+            data.writeShort(11);                // #12 NameAndType run:()V
+            data.writeByte(11);                 // InterfaceMethodref
+            data.writeShort(8);
+            data.writeShort(12);                // #13 InterfaceMethodref Runnable.run:()V
+            data.writeShort(0x0021);             // public super
+            data.writeShort(2);                 // this
+            data.writeShort(4);                 // super
+            data.writeShort(0);                 // interfaces
+            data.writeShort(0);                 // fields
+            data.writeShort(1);                 // methods
+            data.writeShort(0x0009);             // public static
+            data.writeShort(5);                 // run
+            data.writeShort(6);                 // descriptor
+            data.writeShort(1);                 // one method attribute: Code
+            data.writeShort(9);                 // "Code"
+            data.writeInt(19);                  // attribute length
+            data.writeShort(1);                 // max_stack
+            data.writeShort(1);                 // max_locals
+            data.writeInt(7);                   // code length
+            data.writeByte(0x2A);                // aload_0
+            data.writeByte(0xB9);                // invokeinterface
+            data.writeShort(13);                // #13
+            data.writeByte(1);                  // argument count
+            data.writeByte(0);                  // reserved: must be zero
+            data.writeByte(0xB1);                // return
+            data.writeShort(0);                 // exception table
+            data.writeShort(0);                 // code attributes
+            data.writeShort(0);                 // class attributes
+            data.flush();
+            return out.toByteArray();
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** One CONSTANT_Utf8 entry. */
+    private static void utf8(java.io.DataOutputStream data, String text) throws java.io.IOException {
+        data.writeByte(1);
+        data.writeUTF(text);
+    }
+
+    // ---- key bindings -------------------------------------------------------------------
+
+    /** Vanilla key binding behind each key binding proxy. */
+    private static final Map<Object, Object> keyBindingOwners = new HashMap<Object, Object>();
+
+    /** The live {@code avb[]} as an array of Lunar key binding proxies. */
+    private static Object keyBindings(Class<?> type) {
+        if (type == null || !type.isArray()) {
+            return null;
+        }
+        Class<?> element = type.getComponentType();
+        Object bindings = namedField(namedField(lastMinecraft, "t"), "aw");
+        if (!(bindings instanceof Object[])) {
+            return java.lang.reflect.Array.newInstance(element, 0);
+        }
+        Object[] source = (Object[]) bindings;
+        Object array = java.lang.reflect.Array.newInstance(element, source.length);
+        for (int i = 0; i < source.length; i++) {
+            Object proxy = newService(element);
+            if (proxy != null && source[i] != null) {
+                keyBindingOwners.put(proxy, source[i]);
+            }
+            java.lang.reflect.Array.set(array, i, proxy);
+        }
+        return array;
+    }
+
+    /** Lunar key enum constant for a LWJGL key code, matched on its {@code vk} field. */
+    private static Object keyEnum(int keyCode) {
+        try {
+            Class<?> type = Class.forName(
+                    "com.moonsworth.lunar.dqzijtbjmcqnnv.sjijmguhcnryvq.qpfgpgrqdtskzu",
+                    false, Hooks.class.getClassLoader());
+            Object[] values = (Object[]) type.getMethod("values").invoke(null);
+            Method getVk = type.getMethod("getVk");
+            for (int i = 0; i < values.length; i++) {
+                if (((Number) getVk.invoke(values[i])).intValue() == keyCode) {
+                    return values[i];
+                }
+            }
+            return type.getField("KEY_NONE").get(null);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** No-arg method by exact name on an object, or null. */
+    private static Object callNoArg(Object owner, String name) {
+        if (owner == null) {
+            return null;
+        }
+        try {
+            Method method = owner.getClass().getMethod(name);
+            return method.invoke(owner);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** Boolean field by name, false when absent. */
+    private static boolean namedBoolean(Object owner, String name) {
+        Object value = namedField(owner, name);
+        return value instanceof Boolean && ((Boolean) value).booleanValue();
     }
 
     // ------------------------------------------------------------------

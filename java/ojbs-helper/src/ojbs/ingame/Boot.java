@@ -191,6 +191,45 @@ public final class Boot {
             "com.moonsworth.lunar.dqzijtbjmcqnnv.kqsgbmqrcnszsl.rkpqyrmmjgnvwb.viyeftxhtqjajc";
     private static final int MAX_LUNAR_MENU_FAILURES = 3;
 
+    // ---- Lunar manager + platform seeding ------------------------------------------------
+    // The manager registry is `rcbefujmxdxvps`: its constructor-time provider load builds
+    // every Lunar manager and installs the platform statics most menu widgets read
+    // (`dcfaadmmtheqoa` throws "Managers map is null" until that has run once). The real
+    // client runs it from `yzupzsqzjhhecr.init()` at startGame, a mixin path this rig does
+    // not apply, so the helper drives the same two calls itself.
+    private static final String LUNAR_MANAGER_REGISTRY =
+            "com.moonsworth.lunar.client.fezrnkshcocqyz.rcbefujmxdxvps";
+    private static final String LUNAR_VERSION_REGISTRY =
+            "com.moonsworth.lunar.dfnxgqdagtcvby.inbrlcbzrsvdpb";
+    private static final String LUNAR_FONT_MANAGER =
+            "com.moonsworth.lunar.client.fezrnkshcocqyz.ptqluowbnpxkso.ouhvuxxouywikl";
+    private static boolean lunarManagersTried;
+    private static boolean lunarManagersLoaded;
+    private static boolean lunarManagersFailureLogged;
+    private static boolean lunarPlatformSeeded;
+    private static boolean lunarPoseStackSet;
+    private static boolean lunarUploaderSet;
+    private static boolean lunarRefPrepared;
+
+    /**
+     * Runs {@code ojbs.Hooks.prepareLunarRef()} once, on the first frame: Lunar's {@code Ref}
+     * utility throws during its static init unless it runs inside an org.junit frame, and
+     * the menu path touches it long before the manager registry is loaded. Preparing it
+     * early keeps the failure from happening somewhere the helper cannot see it.
+     */
+    private static void prepareLunarRefOnce() {
+        if (lunarRefPrepared) {
+            return;
+        }
+        lunarRefPrepared = true;
+        try {
+            Class<?> hooks = Class.forName("ojbs.Hooks", true, helperLoader);
+            hooks.getMethod("prepareLunarRef").invoke(null);
+        } catch (Throwable t) {
+            System.err.println("[ojbs-helper] Boot.prepareLunarRef failed: " + t);
+        }
+    }
+
     // Lunar menu input surface (research/97). Names are per-release like the class names above;
     // each one is resolved once at open and a miss only disables that channel.
     /** Lunar screen wheel event {@code njsmnwasucjiom(int, pos)} (research/97 section 3.7). */
@@ -959,6 +998,7 @@ public final class Boot {
         if (!ready) {
             return;
         }
+        prepareLunarRefOnce();
         try {
             Method method = onFrameMethod;
             if (method != null) {
@@ -1125,6 +1165,118 @@ public final class Boot {
     }
 
     /**
+     * Loads Lunar's manager registry once per session before the mod menu is built.
+     *
+     * <p>{@code rcbefujmxdxvps.bzsncmafntdwmv(loader)} is the exact call the real client makes
+     * from {@code yzupzsqzjhhecr.init()} at startGame: it discovers every
+     * {@code cmbhqgabmlqper} provider, constructs the managers they declare in priority order
+     * and installs the platform statics the menu reads afterwards. In this rig Lunar's own
+     * startup mixin never runs, so the registry stays null and the first font accessor throws
+     * "Managers map is null, cannot get: ...ouhvuxxouywikl". Each manager construction is
+     * already exception-guarded inside Lunar, so a manager with a missing platform service is
+     * skipped and the rest still load.
+     *
+     * <p>Never throws: a failure here leaves the previous fallback (OjbsScreen) in place.
+     */
+    private static void ensureLunarManagers(ClassLoader loader) {
+        if (lunarManagersTried || loader == null) {
+            return;
+        }
+        lunarManagersTried = true;
+        try {
+            seedLunarPlatform(loader);
+            Class<?> registry = Class.forName(LUNAR_MANAGER_REGISTRY, true, loader);
+            Method isLoaded = registry.getMethod("isLoaded");
+            boolean loaded = Boolean.TRUE.equals(isLoaded.invoke(null));
+            if (!loaded) {
+                registry.getMethod("bzsncmafntdwmv", ClassLoader.class).invoke(null, loader);
+                loaded = Boolean.TRUE.equals(isLoaded.invoke(null));
+            }
+            if (!loaded) {
+                logLunarMenuSkip("Lunar manager registry did not load");
+                return;
+            }
+            lunarManagersLoaded = true;
+            boolean fonts = Boolean.TRUE.equals(registry
+                    .getMethod("vovcrqtynmaows", Class.class)
+                    .invoke(null, Class.forName(LUNAR_FONT_MANAGER, false, loader)));
+            System.out.println("[ojbs-helper] Lunar managers loaded: " + managerCount(registry)
+                    + " entries, font manager=" + fonts);
+        } catch (Throwable t) {
+            if (!lunarManagersFailureLogged) {
+                lunarManagersFailureLogged = true;
+                System.err.println("[ojbs-helper] Boot.ensureLunarManagers failed: "
+                        + describeThrowable(t));
+            }
+        }
+    }
+
+    /** Size of the manager map ({@code rcbefujmxdxvps.qxwdgtchwwkcdx}), 0 when unreadable. */
+    private static int managerCount(Class<?> registry) {
+        try {
+            Field field = registry.getDeclaredField("qxwdgtchwwkcdx");
+            field.setAccessible(true);
+            Object map = field.get(null);
+            return map instanceof java.util.Map ? ((java.util.Map<?, ?>) map).size() : 0;
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+
+    /**
+     * Seeds the two platform statics the font atlas path reads directly from
+     * {@code fahpcbegjwhcpj}: the pose stack ({@code fqmoembdbvkmrk}, queried by
+     * {@code pyxwpjcioadmub} before it takes the atlas semaphore) and the atlas uploader
+     * ({@code srvuwbkgrdqkzd}, which copies decoded glyph pages into the GL texture).
+     *
+     * <p>The real {@code weaqwstgosdgnx} constructor installs the legacy implementations;
+     * this rig uses proxies instead (the legacy wrappers name MCP-mapped game classes the
+     * unremapped 1.8.9 runtime does not provide), so the helper seeds the same fields with
+     * {@code ojbs.Hooks.service(type)} proxies. Never throws.
+     */
+    private static void seedLunarPlatform(ClassLoader loader) {
+        if (lunarPlatformSeeded) {
+            return;
+        }
+        lunarPlatformSeeded = true;
+        try {
+            Class<?> holder = Class.forName(LUNAR_PLATFORM_HOLDER, true, loader);
+            Class<?> hooks = Class.forName("ojbs.Hooks", true, helperLoader);
+            Method service = hooks.getMethod("service", Class.class);
+            // Ref.<clinit> needs the Ichor pipeline unless it runs inside an org.junit
+            // frame; the helper defines one and touches Ref from inside it (Hooks).
+            hooks.getMethod("prepareLunarRef").invoke(null);
+
+            Class<?> poseType = Class.forName(
+                    "com.moonsworth.lunar.dqzijtbjmcqnnv.kqsgbmqrcnszsl.tlvrtqfpxbycdb.iruxwvimuputce",
+                    false, loader);
+            if (holder.getMethod("fqmoembdbvkmrk").invoke(null) == null) {
+                Object pose = service.invoke(null, poseType);
+                if (pose != null) {
+                    holder.getMethod("lwarwlzhlhtpfc", poseType).invoke(null, pose);
+                    lunarPoseStackSet = true;
+                }
+            }
+
+            Class<?> uploaderType = Class.forName(
+                    "com.moonsworth.lunar.dqzijtbjmcqnnv.kqsgbmqrcnszsl.tlvrtqfpxbycdb.usxbcbtqlefeok.yhfjgerbrmdhts",
+                    false, loader);
+            if (holder.getMethod("srvuwbkgrdqkzd").invoke(null) == null) {
+                Object uploader = service.invoke(null, uploaderType);
+                if (uploader != null) {
+                    holder.getMethod("fzjbceecjlzmbq", uploaderType).invoke(null, uploader);
+                    lunarUploaderSet = true;
+                }
+            }
+            System.out.println("[ojbs-helper] Lunar platform seeded (pose=" + lunarPoseStackSet
+                    + ", uploader=" + lunarUploaderSet + ")");
+        } catch (Throwable t) {
+            System.err.println("[ojbs-helper] Boot.seedLunarPlatform failed: "
+                    + describeThrowable(t));
+        }
+    }
+
+    /**
      * Builds the bridge proxy: the interface is implemented by a dynamic proxy whose
      * handler forwards to {@code ojbs.Hooks.bridgeDispatch(Object, Method, Object[])}.
      * The handler is a lambda on purpose - Boot is embedded as exactly two class files
@@ -1183,6 +1335,7 @@ public final class Boot {
         try {
             ClassLoader loader = lunarLoader();
             lunarBootstrap(minecraft);
+            ensureLunarManagers(loader);
             Class<?> screenClass = Class.forName(LUNAR_SCREEN, true, loader);
             Class<?> mcBridgeClass = Class.forName(LUNAR_MC_BRIDGE, false, loader);
             if (lunarBridge == null || !mcBridgeClass.isInstance(lunarBridge)) {
