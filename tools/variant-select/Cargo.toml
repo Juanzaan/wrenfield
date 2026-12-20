@@ -1,0 +1,15 @@
+[package]
+name = "variant-select"
+version.workspace = true
+edition.workspace = true
+description = "Natural-selection harness for competing kernel implementations: correctness, latency, allocations, Pareto frontier and stage-combination search"
+
+[lib]
+name = "variant_select"
+path = "src/lib.rs"
+
+[[bin]]
+name = "variant-select"
+path = "src/main.rs"
+
+[dependencies]
