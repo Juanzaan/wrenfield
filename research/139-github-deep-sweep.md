@@ -251,6 +251,9 @@ Short notes from the same 634-repo union, not inspected in depth:
 - `WumpusYSC/wStaffLunarAddon`, `Manafia-Development/Manafia-Factions` (server-side Lunar integration),
   `jinnXD/lunar-client-qt`, `EDestroyer10/ToastHackV5`, `BlackBoneDel/EFFECT-HUD-`,
   `Kingtendo/TagEssentials`, `juhus5526/Lunar-Minecraft-Client`, `darkchef1/NovaClient`.
+- Cosmetic tooling: `Galxxx/IndexGenerator` (generates Lunar `index.txt`), `muskf/lunarmetadata-worker`
+  (Cloudflare Worker editing Lunar's metadata API), `sjsj48/Lunar-Viewer` (3D cosmetic viewer),
+  `MacroCR12/LunarCosmetics-ResourcePack`, `KazaKuuu/LunarCosmetics`.
 - `MinecraftJS`, `Veyra`, `Solar-Tweaks` and `Weave-MC` organizations contain more Weave/loader code
   than one query can surface; a follow-up should list those orgs directly.
 
@@ -274,6 +277,8 @@ not Lunar Ichor), `jdewera/lunar` and `ToxicData/Lunar` (native DLL memory-mappi
   "Lunar Client - A Minecraft ... Free in 2026" descriptions with Apache-2.0 metadata; SEO shells.
 - `featherclient-mc/Feather-Client`, `Harkbreezeio/rpocket-team-Feather-Client`,
   `Aethyratitan/Feather-rpocket-Client` — identical Feather Client ad text with download links.
+- `weirdss3/ShibaGenesisPortedtoCopys`, `gvnrpro/lunar-architect-genesis`, `ani818082-cloud/LunArk-Genesis` —
+  "Genesis" name-drops with no verifiable Lunar content; treat as noise until a tree proves otherwise.
 - `neptunewin/neptuneclient` → `neptune.gen.tr` (external binary site, not followed).
 - `x64x70/fusion` README → UnknownCheats DLL download (not followed).
 - `ClientPlayground/Lunar-Client` and other "Resources Only" dumps with no license.
