@@ -15,6 +15,12 @@ Remember these; they are parity targets, not extras.
 ## Bed Wars / duels / practice
 - Stats, win streaks, timers.
 
+## Coverage map
+research/103-server-gamemodes-coverage.md has the 51-mode matrix (what Lunar shows per mode,
+exact option names, our status, top-25 priority). The generic parser layer is
+crates/ojbs-core/src/serverdata/ (mode detection, tab-list and sidebar parsers, per-mode
+extractors); HCF also has crates/ojbs-core/src/hcf.rs.
+
 ## General rule
 When a server exposes information in the tab list, sidebar, chat or item lore, Lunar parses it
 and re-renders it in the HUD/nametag. We do the same: parse the same text, show the same info,
