@@ -22,7 +22,7 @@
 //! - [`HudConfig`] / [`HudElementConfig`] - per-element Lunar defaults, read
 //!   from `research/data/lunar-hud-defaults.json` ([`HudConfig::from_lunar_defaults_json`]).
 //! - [`render_hud`] / [`render_element`] - layout through
-//!   [`ojbs_core::hud_layout`] and drawing for the supported element subset.
+//!   [`ojbs_core::hud_layout`] and drawing for the supported element set.
 
 use std::collections::BTreeMap;
 use std::io;
@@ -565,6 +565,9 @@ pub struct PotionEffect {
     /// Zero-based like the game's amplifier (0 = level I).
     pub amplifier: u32,
     pub duration_secs: u32,
+    /// Full duration when the effect was applied, for the timer bar. `None`
+    /// draws a full bar (the remaining time is all the state knows).
+    pub total_secs: Option<u32>,
     pub colour: u32,
 }
 
@@ -574,6 +577,7 @@ impl PotionEffect {
             name: name.into(),
             amplifier,
             duration_secs,
+            total_secs: None,
             colour: DEFAULT_TEXT_COLOUR,
         }
     }
@@ -581,6 +585,19 @@ impl PotionEffect {
     pub fn with_colour(mut self, colour: u32) -> Self {
         self.colour = colour;
         self
+    }
+
+    pub fn with_total(mut self, total_secs: u32) -> Self {
+        self.total_secs = Some(total_secs);
+        self
+    }
+
+    /// Remaining fraction in `0..=1` for the timer bar.
+    pub fn progress(&self) -> f32 {
+        match self.total_secs {
+            Some(total) if total > 0 => (self.duration_secs.min(total) as f32) / total as f32,
+            _ => 1.0,
+        }
     }
 
     /// `"Speed II 1:30"`.
@@ -600,6 +617,10 @@ pub struct TeamRow {
     pub name: String,
     pub colour: u32,
     pub ping: Option<i32>,
+    /// Distance to the teammate in blocks, when the server sends it.
+    pub distance: Option<u32>,
+    /// Health in half-hearts, when the server sends it.
+    pub health: Option<u32>,
 }
 
 impl TeamRow {
@@ -608,6 +629,8 @@ impl TeamRow {
             name: name.into(),
             colour,
             ping: None,
+            distance: None,
+            health: None,
         }
     }
 
@@ -616,10 +639,84 @@ impl TeamRow {
         self
     }
 
+    pub fn with_distance(mut self, blocks: u32) -> Self {
+        self.distance = Some(blocks);
+        self
+    }
+
+    pub fn with_health(mut self, health: u32) -> Self {
+        self.health = Some(health);
+        self
+    }
+
     pub fn label(&self) -> String {
-        match self.ping {
+        let mut label = match self.ping {
             Some(ping) => format!("{} {}ms", self.name, ping),
             None => self.name.clone(),
+        };
+        if let Some(distance) = self.distance {
+            label.push_str(&format!(" {distance}m"));
+        }
+        if let Some(health) = self.health {
+            label.push_str(&format!(" {health}hp"));
+        }
+        label
+    }
+}
+
+/// One boss bar: name, progress and fill colour.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BossBar {
+    pub name: String,
+    /// Remaining fraction, clamped to `0..=1` at draw time.
+    pub progress: f32,
+    pub colour: u32,
+}
+
+impl BossBar {
+    pub fn new(name: impl Into<String>, progress: f32, colour: u32) -> Self {
+        BossBar {
+            name: name.into(),
+            progress,
+            colour,
+        }
+    }
+}
+
+/// One waypoint row: name, distance in blocks and its team colour.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Waypoint {
+    pub name: String,
+    pub distance: u32,
+    pub colour: u32,
+}
+
+impl Waypoint {
+    pub fn new(name: impl Into<String>, distance: u32, colour: u32) -> Self {
+        Waypoint {
+            name: name.into(),
+            distance,
+            colour,
+        }
+    }
+
+    pub fn label(&self) -> String {
+        format!("{} {}m", self.name, self.distance)
+    }
+}
+
+/// One keystroke box: a label and whether the key is held.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Keystroke {
+    pub label: String,
+    pub pressed: bool,
+}
+
+impl Keystroke {
+    pub fn new(label: impl Into<String>, pressed: bool) -> Self {
+        Keystroke {
+            label: label.into(),
+            pressed,
         }
     }
 }
@@ -641,6 +738,21 @@ pub struct HudFrameState {
     pub scoreboard_lines: Vec<String>,
     pub team_rows: Vec<TeamRow>,
     pub chat_lines: Vec<String>,
+    pub boss_bar: Option<BossBar>,
+    pub action_bar: String,
+    pub title: String,
+    pub subtitle: String,
+    pub tab_header: String,
+    pub tab_footer: String,
+    pub tab_rows: Vec<TeamRow>,
+    pub waypoints: Vec<Waypoint>,
+    pub keystrokes: Vec<Keystroke>,
+    pub combo: u32,
+    pub reach: f32,
+    pub playtime_secs: u64,
+    pub memory_used_mb: u32,
+    pub day: u32,
+    pub server_address: String,
 }
 
 impl Default for HudFrameState {
@@ -658,6 +770,21 @@ impl Default for HudFrameState {
             scoreboard_lines: Vec::new(),
             team_rows: Vec::new(),
             chat_lines: Vec::new(),
+            boss_bar: None,
+            action_bar: String::new(),
+            title: String::new(),
+            subtitle: String::new(),
+            tab_header: String::new(),
+            tab_footer: String::new(),
+            tab_rows: Vec::new(),
+            waypoints: Vec::new(),
+            keystrokes: Vec::new(),
+            combo: 0,
+            reach: 0.0,
+            playtime_secs: 0,
+            memory_used_mb: 0,
+            day: 0,
+            server_address: String::new(),
         }
     }
 }
@@ -746,10 +873,24 @@ pub enum HudElementKind {
     Scoreboard,
     TeamView,
     Chat,
+    BossBar,
+    ActionBar,
+    Title,
+    Crosshair,
+    TabList,
+    WaypointList,
+    PotionTimers,
+    Keystrokes,
+    Combo,
+    Reach,
+    Playtime,
+    Memory,
+    DayCounter,
+    ServerAddress,
 }
 
 impl HudElementKind {
-    pub const ALL: [HudElementKind; 11] = [
+    pub const ALL: [HudElementKind; 25] = [
         HudElementKind::Watermark,
         HudElementKind::Fps,
         HudElementKind::Cps,
@@ -761,6 +902,20 @@ impl HudElementKind {
         HudElementKind::Scoreboard,
         HudElementKind::TeamView,
         HudElementKind::Chat,
+        HudElementKind::BossBar,
+        HudElementKind::ActionBar,
+        HudElementKind::Title,
+        HudElementKind::Crosshair,
+        HudElementKind::TabList,
+        HudElementKind::WaypointList,
+        HudElementKind::PotionTimers,
+        HudElementKind::Keystrokes,
+        HudElementKind::Combo,
+        HudElementKind::Reach,
+        HudElementKind::Playtime,
+        HudElementKind::Memory,
+        HudElementKind::DayCounter,
+        HudElementKind::ServerAddress,
     ];
 
     /// Our stable id, used when the Lunar table has no row.
@@ -777,15 +932,37 @@ impl HudElementKind {
             HudElementKind::Scoreboard => "SCOREBOARD",
             HudElementKind::TeamView => "TEAM_VIEW",
             HudElementKind::Chat => "CHAT",
+            HudElementKind::BossBar => "BOSSBAR",
+            HudElementKind::ActionBar => "ACTION_BAR",
+            HudElementKind::Title => "TITLES",
+            HudElementKind::Crosshair => "CROSSHAIR",
+            HudElementKind::TabList => "TAB_LIST",
+            HudElementKind::WaypointList => "WAYPOINT_LIST",
+            HudElementKind::PotionTimers => "POTION_TIMERS",
+            HudElementKind::Keystrokes => "KEYSTROKES",
+            HudElementKind::Combo => "COMBO",
+            HudElementKind::Reach => "REACH_DISPLAY",
+            HudElementKind::Playtime => "PLAYTIME",
+            HudElementKind::Memory => "MEMORY",
+            HudElementKind::DayCounter => "DAY_COUNTER",
+            HudElementKind::ServerAddress => "SERVER_ADDRESS",
         }
     }
 
     /// The row in `research/data/lunar-hud-defaults.json`, when the element
     /// has one. Watermark, team view and chat are not HUD-framework elements
-    /// in that table, so they keep documented fallbacks.
+    /// in that table, so they keep documented fallbacks; the same holds for the
+    /// elements Lunar models outside the HUD option table (crosshair, tab
+    /// list, waypoints, potion timers).
     pub const fn lunar_id(self) -> Option<&'static str> {
         match self {
-            HudElementKind::Watermark | HudElementKind::TeamView | HudElementKind::Chat => None,
+            HudElementKind::Watermark
+            | HudElementKind::TeamView
+            | HudElementKind::Chat
+            | HudElementKind::Crosshair
+            | HudElementKind::TabList
+            | HudElementKind::WaypointList
+            | HudElementKind::PotionTimers => None,
             HudElementKind::Fps => Some("FPS"),
             HudElementKind::Cps => Some("CPS"),
             HudElementKind::Coordinates => Some("COORDINATES"),
@@ -794,16 +971,33 @@ impl HudElementKind {
             HudElementKind::PotionEffects => Some("class:Potioneffects4"),
             HudElementKind::ArmourStatus => Some("class:ArmorStatusHud"),
             HudElementKind::Scoreboard => Some("SCOREBOARD"),
+            HudElementKind::BossBar => Some("BOSSBAR"),
+            HudElementKind::ActionBar => Some("ACTION_BAR"),
+            HudElementKind::Title => Some("TITLES"),
+            HudElementKind::Keystrokes => Some("KEYSTROKES"),
+            HudElementKind::Combo => Some("COMBO"),
+            HudElementKind::Reach => Some("REACH_DISPLAY"),
+            HudElementKind::Playtime => Some("PLAYTIME"),
+            HudElementKind::Memory => Some("MEMORY"),
+            HudElementKind::DayCounter => Some("DAY_COUNTER"),
+            HudElementKind::ServerAddress => Some("SERVER_ADDRESS"),
         }
     }
 
     /// Anchor used when the Lunar table has no row: the classic placement of
     /// the element (watermark top-left, team view top-right like the bedwars
-    /// team display, chat bottom-left like vanilla chat).
+    /// team display, chat bottom-left like vanilla chat, the crosshair at the
+    /// screen centre it occupies in vanilla, the tab list across the top like
+    /// vanilla's player list, and the two list-style elements on the left).
     pub const fn fallback_anchor(self) -> HudAnchor {
         match self {
             HudElementKind::TeamView => HudAnchor::TopRight,
             HudElementKind::Chat => HudAnchor::BottomLeft,
+            HudElementKind::Crosshair => HudAnchor::MiddleCenter,
+            HudElementKind::TabList => HudAnchor::TopCenter,
+            HudElementKind::WaypointList | HudElementKind::PotionTimers => {
+                HudAnchor::MiddleLeft
+            }
             _ => HudAnchor::TopLeft,
         }
     }
@@ -829,6 +1023,20 @@ pub struct HudElementConfig {
     pub text_colour: u32,
     pub background_colour: u32,
     pub border_colour: u32,
+    /// Fill colour of a pressed keystroke (`backgroundPressedColor`).
+    pub pressed_colour: u32,
+    /// Keystroke box size in HUD units (`boxSize`).
+    pub box_size: f32,
+    /// Whether numeric elements wrap their value in brackets (`brackets`).
+    pub brackets: bool,
+    /// Crosshair arm length (`crosshair-size`).
+    pub crosshair_size: f32,
+    /// Gap between the crosshair centre and each arm (`crosshair-gap`).
+    pub crosshair_gap: f32,
+    /// Crosshair arm thickness (`crosshair-thickness`).
+    pub crosshair_thickness: f32,
+    /// Whether the crosshair draws its centre dot (`crosshair-dot`).
+    pub crosshair_dot: bool,
 }
 
 impl HudElementConfig {
@@ -852,6 +1060,17 @@ impl HudElementConfig {
             text_colour: DEFAULT_TEXT_COLOUR,
             background_colour: DEFAULT_BACKGROUND_COLOUR,
             border_colour: DEFAULT_BORDER_COLOUR,
+            // `backgroundPressedColor` / `boxSize` / `brackets` defaults are the
+            // values in the Lunar HUD table's option rows (KEYSTROKES, DAY_COUNTER).
+            pressed_colour: 0x6FFF_FFFF,
+            box_size: 18.0,
+            brackets: false,
+            // The crosshair row lives in Lunar's module options, not the HUD
+            // table: these are `module_options`' declared defaults.
+            crosshair_size: 4.0,
+            crosshair_gap: 0.0,
+            crosshair_thickness: 1.0,
+            crosshair_dot: true,
         }
     }
 
@@ -917,6 +1136,37 @@ impl HudElementConfig {
         }
         if let Some(value) = option("borderColor").and_then(Value::as_i64) {
             config.border_colour = value as u32;
+        }
+        if let Some(value) = option("backgroundPressedColor").and_then(Value::as_i64) {
+            config.pressed_colour = value as u32;
+        }
+        if let Some(value) = option("boxSize").and_then(Value::as_f64) {
+            if value.is_finite() && value > 0.0 {
+                config.box_size = value as f32;
+            }
+        }
+        if let Some(value) = option("brackets").and_then(Value::as_bool) {
+            config.brackets = value;
+        }
+        let crosshair = |name: &str| {
+            option(name)
+                .or_else(|| default.get(name))
+                .and_then(Value::as_f64)
+                .filter(|value| value.is_finite())
+        };
+        if let Some(value) = crosshair("crosshair-size") {
+            config.crosshair_size = value.max(0.0) as f32;
+        }
+        if let Some(value) = crosshair("crosshair-gap") {
+            config.crosshair_gap = value.max(0.0) as f32;
+        }
+        if let Some(value) = crosshair("crosshair-thickness") {
+            config.crosshair_thickness = value.max(0.0) as f32;
+        }
+        if let Some(value) = option("crosshair-dot").or_else(|| default.get("crosshair-dot")) {
+            if let Some(dot) = value.as_bool() {
+                config.crosshair_dot = dot;
+            }
         }
         config
     }
@@ -1027,7 +1277,19 @@ impl HudConfig {
     }
 }
 
-/// The text lines one element draws for a frame, empty when the element hides.
+/// Rows any list-style element draws at most: a hostile snapshot cannot make
+/// one element draw unbounded text.
+const MAX_LIST_ROWS: usize = 64;
+
+/// Vanilla boss health bar width in GUI pixels (`GuiIngameForge`).
+pub const BOSS_BAR_WIDTH: f32 = 182.0;
+/// Vanilla boss health bar height in GUI pixels.
+pub const BOSS_BAR_HEIGHT: f32 = 5.0;
+/// Gap between keystroke boxes in HUD units.
+pub const KEYSTROKE_GAP: f32 = 1.0;
+
+/// The text lines one element draws for a frame, empty when the element hides
+/// or when it is a widget with its own painter ([`ElementContent::Widget`]).
 pub fn element_lines(kind: HudElementKind, state: &HudFrameState) -> Vec<HudLine> {
     match kind {
         HudElementKind::Watermark => vec![HudLine::left("Lunar Client")],
@@ -1081,6 +1343,200 @@ pub fn element_lines(kind: HudElementKind, state: &HudFrameState) -> Vec<HudLine
             .iter()
             .map(|line| HudLine::new(line.clone(), DEFAULT_TEXT_COLOUR, TextAlign::Left))
             .collect(),
+        HudElementKind::ActionBar => {
+            if state.action_bar.is_empty() {
+                Vec::new()
+            } else {
+                vec![HudLine::new(
+                    state.action_bar.clone(),
+                    DEFAULT_TEXT_COLOUR,
+                    TextAlign::Center,
+                )]
+            }
+        }
+        HudElementKind::Title => [&state.title, &state.subtitle]
+            .iter()
+            .filter(|text| !text.is_empty())
+            .map(|text| HudLine::new((*text).clone(), DEFAULT_TEXT_COLOUR, TextAlign::Center))
+            .collect(),
+        HudElementKind::WaypointList => state
+            .waypoints
+            .iter()
+            .take(MAX_LIST_ROWS)
+            .map(|waypoint| HudLine::new(waypoint.label(), waypoint.colour, TextAlign::Left))
+            .collect(),
+        HudElementKind::Combo => {
+            if state.combo == 0 {
+                Vec::new()
+            } else {
+                vec![HudLine::left(combo_label(state.combo))]
+            }
+        }
+        HudElementKind::Reach => vec![HudLine::left(reach_label(state.reach))],
+        HudElementKind::Playtime => vec![HudLine::left(playtime_label(state.playtime_secs))],
+        HudElementKind::Memory => vec![HudLine::left(memory_label(state.memory_used_mb))],
+        HudElementKind::DayCounter => vec![HudLine::left(day_label(state.day))],
+        HudElementKind::ServerAddress => {
+            if state.server_address.is_empty() {
+                Vec::new()
+            } else {
+                vec![HudLine::left(state.server_address.clone())]
+            }
+        }
+        // Widgets with their own painter.
+        HudElementKind::BossBar
+        | HudElementKind::Crosshair
+        | HudElementKind::TabList
+        | HudElementKind::PotionTimers
+        | HudElementKind::Keystrokes => Vec::new(),
+    }
+}
+
+/// `"1h 02m"`, `"5m 09s"` or `"42s"`.
+pub fn playtime_label(seconds: u64) -> String {
+    let hours = seconds / 3600;
+    let minutes = seconds % 3600 / 60;
+    let secs = seconds % 60;
+    if hours > 0 {
+        format!("{hours}h {minutes:02}m")
+    } else if minutes > 0 {
+        format!("{minutes}m {secs:02}s")
+    } else {
+        format!("{secs}s")
+    }
+}
+
+/// `"512 MB"`.
+pub fn memory_label(used_mb: u32) -> String {
+    format!("{used_mb} MB")
+}
+
+/// `"Day 42"`.
+pub fn day_label(day: u32) -> String {
+    format!("Day {day}")
+}
+
+/// `"Combo: 3"`.
+pub fn combo_label(combo: u32) -> String {
+    format!("Combo: {combo}")
+}
+
+/// `"3.20 blocks"`.
+pub fn reach_label(reach: f32) -> String {
+    format!("{:.2} blocks", if reach.is_finite() { reach.max(0.0) } else { 0.0 })
+}
+
+/// What one element draws this frame.
+enum ElementContent {
+    /// Text lines, drawn by the shared line painter.
+    Lines(Vec<HudLine>),
+    /// A widget with its own painter and a fixed content size in HUD units.
+    Widget { width: f32, height: f32 },
+}
+
+impl ElementContent {
+    /// Content size in HUD units.
+    fn size(&self, raster: &HudRaster) -> (f32, f32) {
+        match self {
+            ElementContent::Lines(lines) => (
+                lines
+                    .iter()
+                    .map(|line| raster.text_width(&line.text))
+                    .max()
+                    .unwrap_or(0) as f32,
+                lines.len() as f32 * FONT_HEIGHT as f32,
+            ),
+            ElementContent::Widget { width, height } => (*width, *height),
+        }
+    }
+}
+
+/// The content one element has this frame, `None` when it hides.
+fn element_content(
+    raster: &HudRaster,
+    kind: HudElementKind,
+    state: &HudFrameState,
+    config: &HudElementConfig,
+) -> Option<ElementContent> {
+    let mut lines = element_lines(kind, state);
+    if !lines.is_empty() {
+        if config.brackets {
+            for line in &mut lines {
+                line.text = format!("[{}]", line.text);
+            }
+        }
+        return Some(ElementContent::Lines(lines));
+    }
+    match kind {
+        HudElementKind::BossBar => state.boss_bar.as_ref().map(|_| ElementContent::Widget {
+            width: BOSS_BAR_WIDTH,
+            height: FONT_HEIGHT as f32 + BOSS_BAR_HEIGHT + 1.0,
+        }),
+        HudElementKind::Crosshair => {
+            let extent = config.crosshair_size * 2.0
+                + config.crosshair_gap * 2.0
+                + config.crosshair_thickness;
+            Some(ElementContent::Widget {
+                width: extent,
+                height: extent,
+            })
+        }
+        HudElementKind::TabList => {
+            let rows: Vec<&TeamRow> = state.tab_rows.iter().take(MAX_LIST_ROWS).collect();
+            if state.tab_header.is_empty() && state.tab_footer.is_empty() && rows.is_empty() {
+                return None;
+            }
+            let mut width =
+                raster.text_width(&state.tab_header).max(raster.text_width(&state.tab_footer));
+            for row in &rows {
+                let ping = raster.text_width(&ping_label(row.ping));
+                width = width.max(raster.text_width(&row.name) + 4 + ping);
+            }
+            let lines = rows.len() as f32
+                + usize::from(!state.tab_header.is_empty()) as f32
+                + usize::from(!state.tab_footer.is_empty()) as f32;
+            Some(ElementContent::Widget {
+                width: width as f32,
+                height: lines * FONT_HEIGHT as f32,
+            })
+        }
+        HudElementKind::PotionTimers => {
+            let rows = state.potions.len().min(MAX_LIST_ROWS);
+            if rows == 0 {
+                return None;
+            }
+            let width = state
+                .potions
+                .iter()
+                .take(MAX_LIST_ROWS)
+                .map(|effect| raster.text_width(&effect.label()))
+                .max()
+                .unwrap_or(0);
+            Some(ElementContent::Widget {
+                width: width as f32,
+                height: rows as f32 * (FONT_HEIGHT as f32 + 3.0),
+            })
+        }
+        HudElementKind::Keystrokes => {
+            let rows = state.keystrokes.len().min(MAX_LIST_ROWS);
+            if rows == 0 {
+                return None;
+            }
+            let box_size = config.box_size.max(1.0);
+            Some(ElementContent::Widget {
+                width: box_size * 3.0 + KEYSTROKE_GAP * 2.0,
+                height: box_size * 3.0 + KEYSTROKE_GAP * 2.0,
+            })
+        }
+        _ => None,
+    }
+}
+
+/// `"23ms"`, or empty when the row has no ping.
+fn ping_label(ping: Option<i32>) -> String {
+    match ping {
+        Some(ping) => format!("{ping}ms"),
+        None => String::new(),
     }
 }
 
@@ -1094,16 +1550,8 @@ pub fn render_element(
     config: &HudElementConfig,
     layout: &HudLayoutConfig,
 ) -> Option<ElementLayout> {
-    let lines = element_lines(kind, state);
-    if lines.is_empty() {
-        return None;
-    }
-    let width = lines
-        .iter()
-        .map(|line| raster.text_width(&line.text))
-        .max()
-        .unwrap_or(0) as f32;
-    let height = lines.len() as f32 * FONT_HEIGHT as f32;
+    let content = element_content(raster, kind, state, config)?;
+    let (width, height) = content.size(raster);
     let resolved = config.layout(width, height, layout);
     let spec = config.spec(width, height);
 
@@ -1123,6 +1571,19 @@ pub fn render_element(
         }
     }
 
+    match content {
+        ElementContent::Lines(lines) => draw_lines(raster, config, &resolved, &lines),
+        ElementContent::Widget { .. } => draw_widget(raster, kind, state, config, &resolved),
+    }
+    Some(resolved)
+}
+
+fn draw_lines(
+    raster: &mut HudRaster,
+    config: &HudElementConfig,
+    resolved: &ElementLayout,
+    lines: &[HudLine],
+) {
     let chroma = config.chroma.then(|| match config.chroma_mode {
         ChromaMode::Wave => ChromaStyle::wave(
             config.chroma_speed,
@@ -1137,7 +1598,8 @@ pub fn render_element(
     });
 
     for (index, line) in lines.iter().enumerate() {
-        let text_width = raster.text_width(&line.text) as f32 * resolved.scale;
+        let text = &line.text;
+        let text_width = raster.text_width(text) as f32 * resolved.scale;
         let x = text_x(
             line.align,
             resolved.rect.x,
@@ -1151,9 +1613,218 @@ pub fn render_element(
         if let Some(chroma) = chroma {
             style = style.chroma(chroma);
         }
-        raster.draw_text(x, y, &line.text, style, resolved.scale);
+        raster.draw_text(x, y, text, style, resolved.scale);
     }
-    Some(resolved)
+}
+
+/// Paint the widget kinds. Every shape is scaled by the resolved element
+/// scale and measured from the resolved content rect.
+fn draw_widget(
+    raster: &mut HudRaster,
+    kind: HudElementKind,
+    state: &HudFrameState,
+    config: &HudElementConfig,
+    resolved: &ElementLayout,
+) {
+    let rect = resolved.rect;
+    let scale = resolved.scale;
+    match kind {
+        HudElementKind::BossBar => draw_boss_bar(raster, state, config, rect, scale),
+        HudElementKind::Crosshair => draw_crosshair(raster, config, rect, scale),
+        HudElementKind::TabList => draw_tab_list(raster, state, config, rect, scale),
+        HudElementKind::PotionTimers => draw_potion_timers(raster, state, config, rect, scale),
+        HudElementKind::Keystrokes => draw_keystrokes(raster, state, config, rect, scale),
+        _ => {}
+    }
+}
+
+fn draw_boss_bar(
+    raster: &mut HudRaster,
+    state: &HudFrameState,
+    config: &HudElementConfig,
+    rect: Rect,
+    scale: f32,
+) {
+    let Some(boss) = &state.boss_bar else { return };
+    let text_width = raster.text_width(&boss.name) as f32 * scale;
+    let style = TextStyle::new(config.text_colour).shadow(config.text_shadow);
+    raster.draw_text(
+        rect.x + rect.w / 2.0 - text_width / 2.0,
+        rect.y,
+        &boss.name,
+        style,
+        scale,
+    );
+    let bar = Rect::new(
+        rect.x,
+        rect.y + FONT_HEIGHT as f32 * scale,
+        rect.w,
+        BOSS_BAR_HEIGHT * scale,
+    );
+    raster.fill_rect(bar, config.background_colour);
+    let progress = if boss.progress.is_finite() {
+        boss.progress.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    raster.fill_rect(Rect::new(bar.x, bar.y, bar.w * progress, bar.h), boss.colour);
+    if config.border {
+        raster.stroke_rounded_rect(
+            bar,
+            0.0,
+            config.border_thickness * scale,
+            config.border_colour,
+            CornerClip::NONE,
+        );
+    }
+}
+
+fn draw_crosshair(raster: &mut HudRaster, config: &HudElementConfig, rect: Rect, scale: f32) {
+    let colour = config.text_colour;
+    let thickness = (config.crosshair_thickness * scale).max(1.0);
+    let half = thickness / 2.0;
+    let arm = config.crosshair_size * scale;
+    let gap = config.crosshair_gap * scale;
+    let (cx, cy) = rect.center();
+    raster.fill_rect(Rect::new(cx - gap - arm, cy - half, arm, thickness), colour);
+    raster.fill_rect(Rect::new(cx + gap, cy - half, arm, thickness), colour);
+    raster.fill_rect(Rect::new(cx - half, cy - gap - arm, thickness, arm), colour);
+    raster.fill_rect(Rect::new(cx - half, cy + gap, thickness, arm), colour);
+    if config.crosshair_dot {
+        raster.fill_rect(Rect::new(cx - half, cy - half, thickness, thickness), colour);
+    }
+}
+
+fn draw_tab_list(
+    raster: &mut HudRaster,
+    state: &HudFrameState,
+    config: &HudElementConfig,
+    rect: Rect,
+    scale: f32,
+) {
+    let row_height = FONT_HEIGHT as f32 * scale;
+    let mut y = rect.y;
+    let style = |colour: u32| TextStyle::new(colour).shadow(config.text_shadow);
+    if !state.tab_header.is_empty() {
+        let width = raster.text_width(&state.tab_header) as f32 * scale;
+        raster.draw_text(
+            rect.x + rect.w / 2.0 - width / 2.0,
+            y,
+            &state.tab_header,
+            style(config.text_colour),
+            scale,
+        );
+        y += row_height;
+    }
+    for row in state.tab_rows.iter().take(MAX_LIST_ROWS) {
+        raster.draw_text(rect.x, y, &row.name, style(row.colour), scale);
+        let ping = ping_label(row.ping);
+        if !ping.is_empty() {
+            let width = raster.text_width(&ping) as f32 * scale;
+            raster.draw_text(
+                rect.right() - width,
+                y,
+                &ping,
+                style(config.text_colour),
+                scale,
+            );
+        }
+        y += row_height;
+    }
+    if !state.tab_footer.is_empty() {
+        let width = raster.text_width(&state.tab_footer) as f32 * scale;
+        raster.draw_text(
+            rect.x + rect.w / 2.0 - width / 2.0,
+            y,
+            &state.tab_footer,
+            style(config.text_colour),
+            scale,
+        );
+    }
+}
+
+fn draw_potion_timers(
+    raster: &mut HudRaster,
+    state: &HudFrameState,
+    config: &HudElementConfig,
+    rect: Rect,
+    scale: f32,
+) {
+    let row_height = (FONT_HEIGHT as f32 + 3.0) * scale;
+    let bar_height = 2.0 * scale;
+    for (index, effect) in state.potions.iter().take(MAX_LIST_ROWS).enumerate() {
+        let y = rect.y + index as f32 * row_height;
+        let style = TextStyle::new(effect.colour).shadow(config.text_shadow);
+        raster.draw_text(rect.x, y, &effect.label(), style, scale);
+        let bar = Rect::new(
+            rect.x,
+            y + FONT_HEIGHT as f32 * scale,
+            rect.w,
+            bar_height,
+        );
+        raster.fill_rect(bar, config.background_colour);
+        raster.fill_rect(
+            Rect::new(bar.x, bar.y, bar.w * effect.progress().clamp(0.0, 1.0), bar.h),
+            effect.colour,
+        );
+    }
+}
+
+fn draw_keystrokes(
+    raster: &mut HudRaster,
+    state: &HudFrameState,
+    config: &HudElementConfig,
+    rect: Rect,
+    scale: f32,
+) {
+    let box_size = config.box_size.max(1.0) * scale;
+    let gap = KEYSTROKE_GAP * scale;
+    let slots: [(usize, usize, f32); 5] = [
+        (1, 0, box_size), // W
+        (0, 1, box_size), // A
+        (1, 1, box_size), // S
+        (2, 1, box_size), // D
+        (0, 2, box_size * 3.0 + gap * 2.0), // SPACE
+    ];
+    for (index, key) in state
+        .keystrokes
+        .iter()
+        .take(MAX_LIST_ROWS)
+        .enumerate()
+    {
+        // The fifth and later keys stack under the spacebar row.
+        let (col, row, width) = match slots.get(index).copied() {
+            Some(slot) => slot,
+            None => (0, 3 + index - slots.len(), box_size),
+        };
+        let x = rect.x + col as f32 * (box_size + gap);
+        let y = rect.y + row as f32 * (box_size + gap);
+        let fill = if key.pressed {
+            config.pressed_colour
+        } else {
+            config.background_colour
+        };
+        let box_rect = Rect::new(x, y, width, box_size);
+        raster.fill_rect(box_rect, fill);
+        if config.border {
+            raster.stroke_rounded_rect(
+                box_rect,
+                0.0,
+                config.border_thickness * scale,
+                config.border_colour,
+                CornerClip::NONE,
+            );
+        }
+        let label_width = raster.text_width(&key.label) as f32 * scale;
+        let style = TextStyle::new(config.text_colour).shadow(config.text_shadow);
+        raster.draw_text(
+            x + width / 2.0 - label_width / 2.0,
+            y + (box_size - FONT_HEIGHT as f32 * scale) / 2.0,
+            &key.label,
+            style,
+            scale,
+        );
+    }
 }
 
 /// Draw every enabled element in [`HudElementKind::ALL`] order.

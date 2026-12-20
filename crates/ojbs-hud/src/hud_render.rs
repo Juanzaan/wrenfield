@@ -178,6 +178,9 @@ pub fn element_visible(kind: HudElementKind, state: Option<&GameState>) -> bool 
         | HudElementKind::ArmourStatus
         | HudElementKind::Scoreboard
         | HudElementKind::TeamView => in_game,
+        // Elements added with the rasterizer's Lunar element-set extension:
+        // none has a module row yet, so they default to world-driven.
+        _ => in_game,
     }
 }
 
