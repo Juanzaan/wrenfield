@@ -13,10 +13,15 @@ use std::sync::OnceLock;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use ojbs_accounts::account_manager::{
+    AccountManager, AccountManagerPaths, AccountSummary, RefreshDeadline,
+    DEFAULT_REFRESH_MARGIN_SECS,
+};
+use ojbs_accounts::lunar_alt::{self as lunar_alt_store, AltStore};
 use windows::Win32::Foundation::COLORREF;
 
 use super::accounts::{
-    self, AccountRow, ExpiryState, RefreshEvent, RefreshHandle, SignInEvent, SignInHandle,
+    self, ExpiryState, RefreshEvent, RefreshHandle, SignInEvent, SignInHandle,
 };
 use super::config::{
     ConfigPaths, GuiConfig, JvmTuningField, LowLatencyConfig, OptiFineConfig, OptiFineField,
@@ -47,6 +52,12 @@ pub const LOG_CAP: usize = 5000;
 pub const TAIL_LINES: usize = 15;
 /// Accounts drawer width in DIPs (report §4.3).
 pub const DRAWER_W: i32 = 340;
+/// One mouse-wheel notch scrolls the Accounts list by this many pixels.
+pub const ACCOUNTS_SCROLL_STEP: i32 = 100;
+/// Height of one account row slot in the drawer (card plus gap).
+const ACCOUNT_ROW_H: i32 = 100;
+/// Height of a section eyebrow inside the account list.
+const ACCOUNT_SECTION_H: i32 = 26;
 /// Recent refresh status lines kept for the Accounts drawer.
 pub const REFRESH_LINES_CAP: usize = 4;
 /// Recent sign-in status lines kept for the Accounts drawer.
@@ -450,8 +461,14 @@ pub enum Action {
     AccountChip,
     CloseDrawer,
     DrawerDismiss,
-    UseAccount(usize),
+    SwitchAccount(usize),
     RefreshAccount(usize),
+    RemoveAccount(usize),
+    RefreshDueAccounts,
+    ImportLunarAccounts,
+    AddFromAltManager,
+    ExportAccountsJson,
+    ImportAccountsJson,
     AddMicrosoftAccount,
     CancelSignIn,
     ReloadAccounts,
@@ -1141,7 +1158,12 @@ pub struct App {
     pub worker: Option<WorkerHandle>,
     // -- Accounts drawer --
     pub drawer_open: bool,
-    pub accounts: Vec<AccountRow>,
+    /// Merged rows from the AccountManager: one per identity, never token material.
+    pub accounts: Vec<AccountSummary>,
+    /// Typed backend over the ojbs store, Lunar's store and the metadata sidecar.
+    pub account_manager: Option<AccountManager>,
+    /// Next moment a refresh attempt is warranted (shown in the drawer).
+    pub accounts_deadline: Option<RefreshDeadline>,
     pub accounts_error: Option<String>,
     pub accounts_notice: Option<(Tone, String)>,
     pub accounts_restart_note: Option<String>,
@@ -1149,11 +1171,13 @@ pub struct App {
     pub refresh_lines: VecDeque<String>,
     pub refresh: Option<RefreshHandle>,
     pub refreshing: Option<String>,
+    /// `(local_id, display name)` queued by Refresh due; one worker runs at a time.
+    pub refresh_queue: VecDeque<(String, String)>,
     pub sign_in_rows: VecDeque<String>,
     pub sign_in: Option<SignInHandle>,
-    /// First visible account row in the drawer list (clamped against `accounts_scroll_max`).
-    pub accounts_scroll: usize,
-    accounts_scroll_max: usize,
+    /// First visible pixel of the drawer list (clamped against `accounts_scroll_max`).
+    pub accounts_scroll: i32,
+    accounts_scroll_max: i32,
     // -- Profiles tab --
     pub profiles: Vec<ProfileSummary>,
     pub profiles_error: Option<String>,
@@ -1275,6 +1299,8 @@ impl App {
             worker: None,
             drawer_open: false,
             accounts: Vec::new(),
+            account_manager: None,
+            accounts_deadline: None,
             accounts_error: None,
             accounts_notice: None,
             accounts_restart_note: None,
@@ -1282,6 +1308,7 @@ impl App {
             refresh_lines: VecDeque::new(),
             refresh: None,
             refreshing: None,
+            refresh_queue: VecDeque::new(),
             sign_in_rows: VecDeque::new(),
             sign_in: None,
             accounts_scroll: 0,
@@ -1357,21 +1384,111 @@ impl App {
         ojbs_accounts::lunar::accounts_path(&self.paths.lunar_dir)
     }
 
+    /// Files the AccountManager owns: our store beside launcher.json, Lunar's
+    /// store, and the metadata sidecar derived from the store path.
+    pub fn account_manager_paths(&self) -> AccountManagerPaths {
+        AccountManagerPaths::new(
+            self.paths.data_dir.join("accounts.json"),
+            Some(self.accounts_path()),
+        )
+    }
+
+    /// File the drawer's Export JSON writes and Import JSON reads.
+    pub fn accounts_export_path(&self) -> PathBuf {
+        self.paths.data_dir.join("accounts-export.json")
+    }
+
     fn servers_path(&self) -> PathBuf {
         servers::servers_path(&self.paths.data_dir)
     }
 
-    /// Re-read Lunar accounts into safe rows (read-only).
+    /// Re-read both stores into merged, safe drawer rows (never token material).
+    ///
+    /// The manager is reopened on every reload so writes made by the sign-in and
+    /// refresh workers are picked up instead of being shadowed by stale memory.
     pub fn reload_accounts(&mut self) {
-        match accounts::load_rows(&self.accounts_path()) {
-            Ok(rows) => {
-                self.accounts = rows;
+        match AccountManager::open(self.account_manager_paths()) {
+            Ok(manager) => {
+                let now = worker::unix_secs_now();
+                self.accounts = manager.list(now);
+                self.accounts_deadline =
+                    manager.next_refresh_deadline(now, DEFAULT_REFRESH_MARGIN_SECS);
+                self.account_manager = Some(manager);
                 self.accounts_error = None;
             }
-            Err(e) => {
+            Err(error) => {
                 self.accounts.clear();
-                self.accounts_error = Some(format!("No usable Lunar accounts: {e}"));
+                self.accounts_deadline = None;
+                self.account_manager = None;
+                self.accounts_error = Some(format!("No usable account stores: {error}"));
             }
+        }
+    }
+
+    /// Persist every store through the manager (atomic writes, one backup each),
+    /// then reload the rows from disk.
+    fn save_accounts(&mut self) -> Result<(), String> {
+        let Some(manager) = self.account_manager.as_ref() else {
+            return Err(self
+                .accounts_error
+                .clone()
+                .unwrap_or_else(|| "No account store is open.".to_string()));
+        };
+        manager.save().map_err(|e| e.to_string())?;
+        self.reload_accounts();
+        Ok(())
+    }
+
+    /// One drawer notice, mirrored on the status line.
+    fn account_notice(&mut self, tone: Tone, message: String) {
+        self.accounts_notice = Some((tone, message.clone()));
+        self.set_status("Accounts", message, tone);
+    }
+
+    /// Run one manager operation, save on success and report through the
+    /// drawer notice. This is the single dispatch path behind the account
+    /// actions, so every mutation is persisted by [`AccountManager::save`].
+    fn run_account_operation<T>(
+        &mut self,
+        op: impl FnOnce(&mut AccountManager) -> Result<T, String>,
+        report: impl FnOnce(&T) -> (Tone, String),
+    ) {
+        let result = match self.account_manager.as_mut() {
+            Some(manager) => op(manager),
+            None => Err(self
+                .accounts_error
+                .clone()
+                .unwrap_or_else(|| "No account store is open.".to_string())),
+        };
+        match result {
+            Ok(value) => {
+                let (tone, message) = report(&value);
+                match self.save_accounts() {
+                    Ok(()) => self.account_notice(tone, message),
+                    Err(error) => {
+                        self.account_notice(Tone::Error, format!("{message} (not saved: {error})"))
+                    }
+                }
+            }
+            Err(error) => self.account_notice(Tone::Error, error),
+        }
+    }
+
+    /// `Next refresh: …` line: the soonest scheduled deadline, or "due now".
+    pub fn refresh_deadline_text(&self, now: u64) -> String {
+        match &self.accounts_deadline {
+            Some(deadline) if deadline.at <= now => format!(
+                "due now · {} expires {} UTC",
+                deadline.name,
+                accounts::format_utc(deadline.expires_at)
+            ),
+            Some(deadline) => format!(
+                "{} UTC · {} expires {} UTC",
+                accounts::format_utc(deadline.at),
+                deadline.name,
+                accounts::format_utc(deadline.expires_at)
+            ),
+            None => "nothing scheduled".to_string(),
         }
     }
 
@@ -1674,8 +1791,8 @@ impl App {
             let name = self.config.account.offline_name.trim();
             return if name.is_empty() { "Player" } else { name }.to_string();
         }
-        if let Some(active) = self.accounts.iter().find(|a| a.active) {
-            return active.display_name.clone();
+        if let Some(active) = self.accounts.iter().find(|a| a.active || a.lunar_active) {
+            return active.display_name().to_string();
         }
         let query = self.config.account.query.trim();
         if !query.is_empty() {
@@ -1685,7 +1802,7 @@ impl App {
         }
     }
 
-    /// Avatar glyph for the Home account widget, taken from the active Lunar row (or the
+    /// Avatar glyph for the Home account widget, taken from the active merged row (or the
     /// offline name). Lunar's `accounts.json` carries no skin texture, so the glyph plus the
     /// extracted auth icon is the closest local avatar source.
     fn home_avatar_glyph(&self) -> String {
@@ -1702,24 +1819,25 @@ impl App {
         }
         self.accounts
             .iter()
-            .find(|a| a.active)
-            .map(AccountRow::avatar_glyph)
+            .find(|a| a.active || a.lunar_active)
+            .map(account_glyph)
             .unwrap_or_else(|| "?".to_string())
     }
 
-    /// Rank-like tier for the Home account widget. Lunar's `accounts.json` has no rank field;
-    /// the Xbox/account type is the only tier it carries, with explicit offline/guest states.
+    /// Rank-like tier for the Home account widget: the stored rank metadata when present,
+    /// otherwise the source the active row came from, with explicit offline/guest states.
     fn home_account_rank(&self) -> String {
         if self.config.account.mode.trim().eq_ignore_ascii_case("offline") {
             return "OFFLINE".to_string();
         }
-        if let Some(active) = self.accounts.iter().find(|a| a.active) {
-            let ty = active.account_type.trim();
-            return if ty.is_empty() {
-                "LUNAR".to_string()
-            } else {
-                ty.to_uppercase()
-            };
+        if let Some(active) = self.accounts.iter().find(|a| a.active || a.lunar_active) {
+            if let Some(metadata) = &active.metadata {
+                let rank = metadata.rank_display_name().trim();
+                if !rank.is_empty() && !rank.eq_ignore_ascii_case("none") {
+                    return rank.to_uppercase();
+                }
+            }
+            return if active.in_lunar { "LUNAR" } else { "OJBS" }.to_string();
         }
         "GUEST".to_string()
     }
@@ -1822,7 +1940,7 @@ impl App {
                 self.last_line = Some(format!("[{stamp}] {line}"));
             }
             RefreshEvent::Done {
-                local_id: _,
+                local_id,
                 ok,
                 message,
             } => {
@@ -1831,7 +1949,14 @@ impl App {
                 self.accounts_notice = Some((tone, message.clone()));
                 self.reload_accounts();
                 self.drop_refresh();
+                // The worker refreshed Lunar's file; mirror it into our store through
+                // the manager so both sides and the metadata sidecar are saved together.
+                if ok {
+                    self.persist_refreshed_account(&local_id);
+                }
                 self.set_status("Accounts", message, tone);
+                // Refresh due queues several accounts; the worker handles one at a time.
+                self.start_next_refresh();
             }
         }
     }
@@ -2911,8 +3036,8 @@ impl App {
             return false;
         }
         if self.drawer_open {
-            let next = (self.accounts_scroll as i32 - notches)
-                .clamp(0, self.accounts_scroll_max as i32) as usize;
+            let next = (self.accounts_scroll - notches * ACCOUNTS_SCROLL_STEP)
+                .clamp(0, self.accounts_scroll_max.max(0));
             if next == self.accounts_scroll {
                 return false;
             }
@@ -3055,8 +3180,14 @@ impl App {
                 self.hover = None;
                 self.pressed = None;
             }
-            Action::UseAccount(index) => self.do_use_account(index),
+            Action::SwitchAccount(index) => self.do_switch_account(index),
             Action::RefreshAccount(index) => self.do_refresh_account(index),
+            Action::RemoveAccount(index) => self.do_remove_account(index),
+            Action::RefreshDueAccounts => self.do_refresh_due(),
+            Action::ImportLunarAccounts => self.do_import_lunar_accounts(),
+            Action::AddFromAltManager => self.do_add_from_alt_manager(),
+            Action::ExportAccountsJson => self.do_export_accounts_json(),
+            Action::ImportAccountsJson => self.do_import_accounts_json(),
             Action::AddMicrosoftAccount => self.do_add_microsoft_account(),
             Action::CancelSignIn => self.do_cancel_sign_in(),
             Action::ReloadAccounts => {
@@ -3349,77 +3480,347 @@ impl App {
         }
     }
 
-    fn do_use_account(&mut self, index: usize) {
-        let Some(row) = self.accounts.get(index).cloned() else {
+    fn do_switch_account(&mut self, index: usize) {
+        let Some(summary) = self.accounts.get(index).cloned() else {
             return;
         };
-        let accounts_path = self.accounts_path();
-        match accounts::switch_active(&accounts_path, &self.paths.lunar_dir, &row.local_id) {
-            Ok(outcome) => {
-                self.config.account.mode = "lunar".to_string();
-                self.config.account.query.clear();
-                let save = self.persist_config();
-                self.reload_accounts();
-                let tone = if save.is_ok() { Tone::Ok } else { Tone::Warn };
-                let msg = match save {
-                    Ok(()) => format!(
-                        "Active account set to {}{}.",
-                        outcome.display_name,
-                        if outcome.saved { " (Lunar accounts.json updated, backup kept)" } else { "" }
-                    ),
-                    Err(e) => format!(
-                        "Switched Lunar active account to {}, but launcher.json was not saved: {e}",
-                        outcome.display_name
-                    ),
-                };
-                self.accounts_notice = Some((tone, msg.clone()));
-                self.accounts_restart_note = if outcome.running_pids.is_empty() {
-                    None
+        let display_name = summary.display_name().to_string();
+        let key = summary.key.clone();
+        let result = match self.account_manager.as_mut() {
+            Some(manager) => manager.switch(&key).map_err(|e| e.to_string()),
+            None => Err("No account store is open.".to_string()),
+        };
+        let outcome = match result {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                self.account_notice(
+                    Tone::Error,
+                    format!("Could not switch active account: {error}"),
+                );
+                return;
+            }
+        };
+        self.config.account.mode = "lunar".to_string();
+        self.config.account.query.clear();
+        let config_saved = self.persist_config();
+        let accounts_saved = self.save_accounts();
+
+        let mut message = format!("Active account set to {display_name}");
+        if outcome.lunar_local_id.is_some() {
+            message.push_str(" (Lunar accounts.json mirrored)");
+        }
+        message.push('.');
+        let mut tone = if config_saved.is_ok() { Tone::Ok } else { Tone::Warn };
+        if let Err(e) = &accounts_saved {
+            tone = Tone::Error;
+            message.push_str(&format!(" Account store not saved: {e}"));
+        }
+        if let Err(e) = &config_saved {
+            message.push_str(&format!(" launcher.json not saved: {e}"));
+        }
+        let pids = ojbs_accounts::lunar::running_pids(&self.paths.lunar_dir);
+        self.accounts_restart_note = if pids.is_empty() {
+            None
+        } else {
+            let pids: Vec<String> = pids.iter().map(u32::to_string).collect();
+            Some(format!(
+                "Lunar Client is running (pid {}). Restart Lunar for the new active account to take effect.",
+                pids.join(", ")
+            ))
+        };
+        self.account_notice(tone, message);
+    }
+
+    fn do_remove_account(&mut self, index: usize) {
+        let Some(summary) = self.accounts.get(index).cloned() else {
+            return;
+        };
+        let name = summary.display_name().to_string();
+        let key = summary.key.clone();
+        self.run_account_operation(
+            move |manager| manager.remove(&key).map_err(|e| e.to_string()),
+            move |removed| {
+                let mut stores = Vec::new();
+                if removed.store.is_some() {
+                    stores.push("ojbs");
+                }
+                if removed.lunar.is_some() {
+                    stores.push("Lunar");
+                }
+                if removed.metadata_removed {
+                    stores.push("metadata");
+                }
+                let where_text = if stores.is_empty() {
+                    "nowhere".to_string()
                 } else {
-                    let pids: Vec<String> = outcome.running_pids.iter().map(|p| p.to_string()).collect();
-                    Some(format!(
-                        "Lunar Client is running (pid {}). Restart Lunar for the new active account to take effect.",
-                        pids.join(", ")
-                    ))
+                    stores.join(" + ")
                 };
-                self.set_status("Accounts", msg, tone);
+                (Tone::Info, format!("Removed {name} from {where_text}."))
+            },
+        );
+        // A removed account can no longer be the configured query.
+        self.config.account.query.clear();
+    }
+
+    fn do_import_lunar_accounts(&mut self) {
+        let lunar_root = self.paths.lunar_dir.clone();
+        self.run_account_operation(
+            move |manager| manager.import_lunar(&lunar_root).map_err(|e| e.to_string()),
+            |report| {
+                let tone = if report.imported + report.updated == 0 {
+                    Tone::Warn
+                } else {
+                    Tone::Ok
+                };
+                (
+                    tone,
+                    format!(
+                        "Lunar import: {} new, {} updated, {} skipped{}.",
+                        report.imported,
+                        report.updated,
+                        report.skipped,
+                        warning_suffix(&report.warnings)
+                    ),
+                )
+            },
+        );
+    }
+
+    fn do_add_from_alt_manager(&mut self) {
+        let path = lunar_alt_store::altmanager_path(&self.mc_root);
+        let alts = if path.exists() {
+            match AltStore::load(&path) {
+                Ok(alts) => alts,
+                Err(error) => {
+                    self.account_notice(
+                        Tone::Error,
+                        format!("Alt manager {}: {error}", path.display()),
+                    );
+                    return;
+                }
             }
-            Err(e) => {
-                let msg = format!("Could not switch active account: {e}");
-                self.accounts_notice = Some((Tone::Error, msg.clone()));
-                self.set_status("Accounts", msg, Tone::Error);
+        } else {
+            match AltStore::from_json(path.clone(), "[]") {
+                Ok(alts) => alts,
+                Err(error) => {
+                    self.account_notice(
+                        Tone::Error,
+                        format!("Alt manager {}: {error}", path.display()),
+                    );
+                    return;
+                }
             }
+        };
+        let source = path.display().to_string();
+        self.run_account_operation(
+            move |manager| manager.import_altmanager(&alts).map_err(|e| e.to_string()),
+            move |report| {
+                let tone = if report.imported + report.updated == 0 {
+                    Tone::Warn
+                } else {
+                    Tone::Ok
+                };
+                (
+                    tone,
+                    format!(
+                        "Alt manager import from {source}: {} new, {} updated, {} skipped{}.",
+                        report.imported,
+                        report.updated,
+                        report.skipped,
+                        warning_suffix(&report.warnings)
+                    ),
+                )
+            },
+        );
+    }
+
+    fn do_export_accounts_json(&mut self) {
+        let Some(manager) = self.account_manager.as_ref() else {
+            self.account_notice(Tone::Error, "No account store is open.".to_string());
+            return;
+        };
+        let text = match manager.export_json() {
+            Ok(text) => text,
+            Err(error) => {
+                self.account_notice(Tone::Error, format!("Export failed: {error}"));
+                return;
+            }
+        };
+        let path = self.accounts_export_path();
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        match std::fs::write(&path, text) {
+            Ok(()) => self.account_notice(
+                Tone::Ok,
+                format!(
+                    "Exported {} account(s) to {} (contains credentials).",
+                    self.accounts.len(),
+                    path.display()
+                ),
+            ),
+            Err(error) => self.account_notice(
+                Tone::Error,
+                format!("Could not write {}: {error}", path.display()),
+            ),
         }
     }
 
+    fn do_import_accounts_json(&mut self) {
+        let path = self.accounts_export_path();
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(error) => {
+                self.account_notice(
+                    Tone::Error,
+                    format!("Could not read {}: {error}", path.display()),
+                );
+                return;
+            }
+        };
+        self.run_account_operation(
+            move |manager| manager.import_json(&text).map_err(|e| e.to_string()),
+            |report| {
+                (
+                    Tone::Ok,
+                    format!(
+                        "JSON import: {} new, {} updated, {} metadata merged, {} skipped{}.",
+                        report.imported,
+                        report.updated,
+                        report.metadata_merged,
+                        report.skipped,
+                        if report.active_selected { ", active restored" } else { "" }
+                    ),
+                )
+            },
+        );
+    }
+
     fn do_refresh_account(&mut self, index: usize) {
-        let Some(row) = self.accounts.get(index).cloned() else {
+        let Some(summary) = self.accounts.get(index).cloned() else {
             return;
         };
         if self.refreshing.is_some() {
             let msg = "A token refresh is already running — wait for it to finish.".to_string();
-            self.accounts_notice = Some((Tone::Warn, msg.clone()));
-            self.set_status("Accounts", msg, Tone::Warn);
+            self.account_notice(Tone::Warn, msg);
             return;
         }
-        if !row.has_refresh_token {
+        let Some(local_id) = summary.lunar_local_id.clone() else {
+            let msg = format!(
+                "{} has no Lunar entry; the refresh worker only reaches Lunar-backed tokens.",
+                summary.display_name()
+            );
+            self.account_notice(Tone::Warn, msg);
+            return;
+        };
+        if !summary.refreshable {
             let msg = format!(
                 "{} has no refresh token stored; sign in with Lunar Client to renew it.",
-                row.display_name
+                summary.display_name()
             );
-            self.accounts_notice = Some((Tone::Error, msg.clone()));
-            self.set_status("Accounts", msg, Tone::Error);
+            self.account_notice(Tone::Error, msg);
             return;
         }
-        self.refreshing = Some(row.local_id.clone());
+        self.refresh_queue.clear();
+        self.refreshing = Some(local_id.clone());
         self.refresh_lines.clear();
-        let msg = format!("Refreshing token for {}…", row.display_name);
-        self.accounts_notice = Some((Tone::Info, msg.clone()));
-        self.set_status("Accounts", msg, Tone::Info);
+        let msg = format!("Refreshing token for {}…", summary.display_name());
+        self.account_notice(Tone::Info, msg);
         self.pending.push(External::StartRefresh {
             accounts_path: self.accounts_path(),
-            local_id: row.local_id,
+            local_id,
         });
+    }
+
+    fn do_refresh_due(&mut self) {
+        if self.refreshing.is_some() {
+            self.account_notice(
+                Tone::Warn,
+                "A token refresh is already running — wait for it to finish.".to_string(),
+            );
+            return;
+        }
+        let now = worker::unix_secs_now();
+        let due = self
+            .account_manager
+            .as_ref()
+            .map(|manager| manager.refresh_due(now, DEFAULT_REFRESH_MARGIN_SECS))
+            .unwrap_or_default();
+        if due.is_empty() {
+            self.account_notice(
+                Tone::Info,
+                format!("Refresh due: nothing is due (next: {}).", self.refresh_deadline_text(now)),
+            );
+            return;
+        }
+        self.refresh_queue.clear();
+        for candidate in &due {
+            if let Some(local_id) = &candidate.lunar_local_id {
+                self.refresh_queue
+                    .push_back((local_id.clone(), candidate.name.clone()));
+            }
+        }
+        let queued = self.refresh_queue.len();
+        if queued == 0 {
+            self.account_notice(
+                Tone::Warn,
+                format!(
+                    "{} account(s) due, but none has a Lunar-backed token the refresh worker can reach.",
+                    due.len()
+                ),
+            );
+            return;
+        }
+        self.account_notice(
+            Tone::Info,
+            format!("Refresh due: {queued} of {} due account(s) queued.", due.len()),
+        );
+        self.start_next_refresh();
+    }
+
+    /// Start the next queued refresh, if any (called by Refresh due and on Done).
+    fn start_next_refresh(&mut self) {
+        if self.refreshing.is_some() {
+            return;
+        }
+        let Some((local_id, name)) = self.refresh_queue.pop_front() else {
+            return;
+        };
+        self.refreshing = Some(local_id.clone());
+        self.refresh_lines.clear();
+        self.account_notice(Tone::Info, format!("Refreshing token for {name}…"));
+        self.pending.push(External::StartRefresh {
+            accounts_path: self.accounts_path(),
+            local_id,
+        });
+    }
+
+    /// Mirror a just-refreshed Lunar account into the ojbs store and save every
+    /// store through the manager (the worker already wrote Lunar's file).
+    fn persist_refreshed_account(&mut self, local_id: &str) {
+        let Some(manager) = self.account_manager.as_mut() else {
+            return;
+        };
+        let Some(account) = manager.lunar().and_then(|lunar| {
+            lunar
+                .accounts()
+                .into_iter()
+                .find(|account| account.local_id == local_id)
+        }) else {
+            return;
+        };
+        let merged = manager.add_lunar_account(&account);
+        let saved = manager.save();
+        if merged.is_ok() && saved.is_ok() {
+            self.reload_accounts();
+        } else {
+            let error = merged
+                .err()
+                .map(|e| e.to_string())
+                .or_else(|| saved.err().map(|e| e.to_string()))
+                .unwrap_or_default();
+            self.push_refresh_line(format!("accounts: refreshed tokens not mirrored: {error}"));
+        }
     }
 
     fn do_add_microsoft_account(&mut self) {
@@ -7858,31 +8259,57 @@ impl App {
         );
         y += header_h + m.px(4);
 
-        // Source path / import note.
+        // Sources + next refresh deadline.
         r.text(
-            "Read directly from Lunar accounts.json (no copy step):",
+            "Merged from the ojbs store and Lunar accounts.json:",
             Rect::new(x, y, cw, m.px(16)),
             FontRole::Caption,
             theme::TEXT_DIM,
             Align::Left,
         );
         y += m.px(17);
-        let path_text = self.accounts_path().display().to_string();
+        let store_text = format!(
+            "ojbs  {}",
+            self.account_manager_paths().store.display()
+        );
         r.text(
-            &path_text,
-            Rect::new(x, y, cw, m.px(18)),
+            &store_text,
+            Rect::new(x, y, cw, m.px(16)),
             FontRole::Mono,
             theme::TEXT_MUTED,
             Align::Left,
         );
-        y += m.px(18) + m.px(8);
+        y += m.px(17);
+        let lunar_text = format!("lunar {}", self.accounts_path().display());
+        r.text(
+            &lunar_text,
+            Rect::new(x, y, cw, m.px(16)),
+            FontRole::Mono,
+            theme::TEXT_MUTED,
+            Align::Left,
+        );
+        y += m.px(17);
+        let now = worker::unix_secs_now();
+        let deadline = format!("Next refresh: {}", self.refresh_deadline_text(now));
+        r.text(
+            &deadline,
+            Rect::new(x, y, cw, m.px(16)),
+            FontRole::Caption,
+            if self.accounts_deadline.is_some() {
+                theme::ACCENT
+            } else {
+                theme::TEXT_MUTED
+            },
+            Align::Left,
+        );
+        y += m.px(16) + m.px(8);
         r.line(x, y, x + cw, y, theme::BORDER);
         y += m.px(8);
 
         // Bottom-anchored geometry.
-        let footer_h = m.px(100);
+        let footer_h = m.px(122);
         let footer_y = drawer.bottom() - pad - footer_h;
-        let offline_h = m.px(156);
+        let offline_h = m.px(128);
         let offline_y = footer_y - m.px(8) - offline_h;
         if offline_y > y {
             r.line(x, offline_y, x + cw, offline_y, theme::BORDER);
@@ -7912,17 +8339,19 @@ impl App {
             rows_area.w,
             (list_avail - refresh_h - sign_in_h).max(0),
         );
-        let row_h = m.px(86);
-        // One clamp per paint: the wheel can only move within what was last laid out, and a
-        // shorter reloaded list snaps back here.
-        let visible_rows = (rows_view.h / row_h) as usize;
-        let scroll_len = if self.accounts_error.is_some() {
-            0
-        } else {
-            self.accounts.len()
-        };
-        self.accounts_scroll = clamp_scroll(self.accounts_scroll, scroll_len, visible_rows);
-        self.accounts_scroll_max = scroll_len.saturating_sub(visible_rows);
+        // Pixel scroll over a mixed list of section eyebrows and account rows.
+        let items = account_drawer_items(&self.accounts);
+        let content_h: i32 = items
+            .iter()
+            .map(|item| match item {
+                AccountDrawerItem::Section(..) => m.px(ACCOUNT_SECTION_H),
+                AccountDrawerItem::Row(_) => m.px(ACCOUNT_ROW_H),
+            })
+            .sum();
+        let scroll_max = (content_h - rows_view.h).max(0);
+        self.accounts_scroll = self.accounts_scroll.clamp(0, scroll_max);
+        self.accounts_scroll_max = scroll_max;
+        let row_w = rows_area.w - if self.accounts_scroll_max > 0 { m.px(8) } else { 0 };
         if let Some(err) = self.accounts_error.clone() {
             let h = r.text_block(
                 &err,
@@ -7933,7 +8362,7 @@ impl App {
             let next_y = rows_area.y + h + m.px(4);
             if next_y + m.px(16) <= rows_view.bottom() {
                 r.text_block(
-                    "Use offline mode below, or open Lunar Client once to sign in.",
+                    "Use offline mode below, or fix the store JSON and press Reload.",
                     Rect::new(rows_area.x, next_y, rows_area.w, (rows_view.bottom() - next_y).max(0)),
                     FontRole::Caption,
                     theme::TEXT_MUTED,
@@ -7941,120 +8370,48 @@ impl App {
             }
         } else if self.accounts.is_empty() {
             r.text_block(
-                "No accounts in Lunar's accounts.json yet. Sign in with Lunar Client, then press Reload below.",
+                "No accounts yet. Sign in with Lunar Client or Microsoft, then press Reload or Import Lunar.",
                 Rect::new(rows_area.x, rows_area.y, rows_area.w, rows_view.h),
                 FontRole::Caption,
                 theme::TEXT_MUTED,
             );
         } else {
-            let rows: Vec<(usize, AccountRow)> = self.accounts.iter().cloned().enumerate().collect();
-            let now = worker::unix_secs_now();
-            let row_w = rows_area.w - if self.accounts_scroll_max > 0 { m.px(8) } else { 0 };
-            for (pos, (i, row)) in rows
-                .iter()
-                .enumerate()
-                .skip(self.accounts_scroll)
-                .take(visible_rows)
-            {
-                let ly = rows_view.y + (pos - self.accounts_scroll) as i32 * row_h;
-                let card = Rect::new(rows_area.x, ly, row_w, row_h - m.px(8));
-                let radius = m.px(theme::RADIUS_BUTTON);
-                r.round_rect(
-                    card,
-                    radius,
-                    theme::RAISED,
-                    Some(if row.active { theme::ACCENT } else { theme::BORDER }),
-                );
-                let ar = m.px(12);
-                let acx = card.x + m.px(14) + ar;
-                let acy = card.y + m.px(12) + ar;
-                r.fill_circle(acx, acy, ar, if row.active { theme::ACCENT } else { theme::HOVER });
-                r.text(
-                    &row.avatar_glyph(),
-                    Rect::new(acx - ar, acy - ar, ar * 2, ar * 2),
-                    FontRole::CaptionSemibold,
-                    if row.active { theme::BG } else { theme::TEXT },
-                    Align::Center,
-                );
-                let name_x = acx + ar + m.px(10);
-                let use_w = m.px(56);
-                let use_h = m.px(26);
-                let use_rect = Rect::new(card.right() - m.px(10) - use_w, card.y + m.px(9), use_w, use_h);
-                let name_w = (use_rect.x - m.px(8) - name_x).max(0);
-                r.text(
-                    &row.display_name,
-                    Rect::new(name_x, card.y + m.px(8), name_w, m.px(22)),
-                    FontRole::BodySemibold,
-                    theme::TEXT,
-                    Align::Left,
-                );
-                r.text(
-                    &row.type_line(),
-                    Rect::new(name_x, card.y + m.px(29), name_w, m.px(16)),
-                    FontRole::Caption,
-                    if row.active { theme::SUCCESS } else { theme::TEXT_DIM },
-                    Align::Left,
-                );
-                self.button(
-                    r,
-                    use_rect,
-                    "Use",
-                    if row.active { ButtonKind::Secondary } else { ButtonKind::Primary },
-                    FontRole::CaptionSemibold,
-                    Action::UseAccount(*i),
-                );
-                let (exp_text, exp_state) = accounts::expiry_text(row.expiry_unix, now);
-                let exp_color = match exp_state {
-                    ExpiryState::Valid => theme::SUCCESS,
-                    ExpiryState::Expiring => theme::WARNING,
-                    ExpiryState::Expired => theme::DANGER,
-                    ExpiryState::Unknown => theme::TEXT_MUTED,
-                };
-                let refreshing_this = self.refreshing.as_deref() == Some(row.local_id.as_str());
-                let refresh_w = if refreshing_this { m.px(96) } else { m.px(66) };
-                let refresh_h = m.px(22);
-                let refresh_rect = Rect::new(
-                    card.right() - m.px(10) - refresh_w,
-                    card.bottom() - refresh_h - m.px(9),
-                    refresh_w,
-                    refresh_h,
-                );
-                let exp_w = (refresh_rect.x - m.px(8) - name_x).max(0);
-                r.text(
-                    &exp_text,
-                    Rect::new(name_x, card.y + m.px(50), exp_w, m.px(18)),
-                    FontRole::Caption,
-                    exp_color,
-                    Align::Left,
-                );
-                if refreshing_this {
-                    self.paint_disabled_button(r, refresh_rect, "Refreshing…", FontRole::CaptionSemibold);
-                } else if row.has_refresh_token {
-                    self.button(
-                        r,
-                        refresh_rect,
-                        "Refresh",
-                        ButtonKind::Secondary,
-                        FontRole::CaptionSemibold,
-                        Action::RefreshAccount(*i),
-                    );
-                } else {
-                    r.text(
-                        "no refresh token",
-                        Rect::new(refresh_rect.x, refresh_rect.y, refresh_rect.w, refresh_rect.h),
-                        FontRole::Caption,
-                        theme::TEXT_MUTED,
-                        Align::Center,
-                    );
+            let section_h = m.px(ACCOUNT_SECTION_H);
+            let slot_h = m.px(ACCOUNT_ROW_H);
+            let card_h = slot_h - m.px(8);
+            let mut iy = rows_view.y - self.accounts_scroll;
+            for item in &items {
+                match *item {
+                    AccountDrawerItem::Section(section, count) => {
+                        let slot = Rect::new(rows_area.x, iy, row_w, section_h);
+                        if slot.y >= rows_view.y && slot.bottom() <= rows_view.bottom() {
+                            let label = format!("{}  ·  {count}", section.label());
+                            r.text(
+                                &label,
+                                Rect::new(slot.x, slot.y + m.px(4), slot.w, slot.h - m.px(4)),
+                                FontRole::CaptionSemibold,
+                                theme::ACCENT,
+                                Align::Left,
+                            );
+                        }
+                        iy += section_h;
+                    }
+                    AccountDrawerItem::Row(index) => {
+                        let slot = Rect::new(rows_area.x, iy, row_w, slot_h);
+                        if slot.y >= rows_view.y && slot.bottom() <= rows_view.bottom() {
+                            self.paint_account_row(r, slot, index, card_h, now);
+                        }
+                        iy += slot_h;
+                    }
                 }
             }
             if self.accounts_scroll_max > 0 {
                 let bar_w = m.px(3);
                 r.scrollbar(
                     Rect::new(rows_area.right() - bar_w, rows_view.y, bar_w, rows_view.h),
-                    self.accounts_scroll,
-                    visible_rows,
-                    rows.len(),
+                    self.accounts_scroll as usize,
+                    rows_view.h as usize,
+                    content_h as usize,
                 );
             }
         }
@@ -8169,7 +8526,9 @@ impl App {
         }
 
         // ---- footer --------------------------------------------------------
-        let reload_rect = Rect::new(x, footer_y, m.px(92), m.px(28));
+        let btn_h = m.px(28);
+        let gap = m.px(8);
+        let reload_rect = Rect::new(x, footer_y, m.px(92), btn_h);
         self.button(
             r,
             reload_rect,
@@ -8179,10 +8538,10 @@ impl App {
             Action::ReloadAccounts,
         );
         let sign_in_rect = Rect::new(
-            reload_rect.right() + m.px(8),
+            reload_rect.right() + gap,
             footer_y,
-            (cw - reload_rect.w - m.px(8)).max(0),
-            m.px(28),
+            (cw - reload_rect.w - gap).max(0),
+            btn_h,
         );
         if self.sign_in.is_some() {
             self.button(
@@ -8203,37 +8562,204 @@ impl App {
                 Action::AddMicrosoftAccount,
             );
         }
-        let mode_caption = if offline_active {
-            "offline mode — Lunar files untouched"
-        } else {
-            "Lunar-backed accounts"
-        };
-        let caption_y = footer_y + m.px(28) + m.px(6);
-        let mcw = r.text_width(mode_caption, FontRole::Caption);
-        r.text(
-            mode_caption,
-            Rect::new(x + cw - mcw - m.px(2), caption_y, mcw + m.px(4), m.px(16)),
-            FontRole::Caption,
-            theme::TEXT_MUTED,
-            Align::Right,
+
+        let row2 = footer_y + btn_h + m.px(6);
+        let third = (cw - gap * 2).max(0) / 3;
+        let import_lunar = Rect::new(x, row2, third, btn_h);
+        self.button(
+            r,
+            import_lunar,
+            "Import Lunar",
+            ButtonKind::Secondary,
+            FontRole::CaptionSemibold,
+            Action::ImportLunarAccounts,
         );
-        let notes = [
-            "Use: switches Lunar's active account, keeps backup.",
-            "Refresh: rotates tokens on a worker; saves on success.",
-            "Read-only otherwise; no token material is ever shown.",
-        ];
-        let mut ny = caption_y + m.px(16) + m.px(4);
-        for line in notes {
+        let alt = Rect::new(import_lunar.right() + gap, row2, third, btn_h);
+        self.button(
+            r,
+            alt,
+            "Alt manager",
+            ButtonKind::Secondary,
+            FontRole::CaptionSemibold,
+            Action::AddFromAltManager,
+        );
+        let due = Rect::new(alt.right() + gap, row2, (x + cw - alt.right() - gap).max(0), btn_h);
+        self.button(
+            r,
+            due,
+            "Refresh due",
+            ButtonKind::Secondary,
+            FontRole::CaptionSemibold,
+            Action::RefreshDueAccounts,
+        );
+
+        let row3 = row2 + btn_h + m.px(6);
+        let half = (cw - gap).max(0) / 2;
+        let export = Rect::new(x, row3, half, btn_h);
+        self.button(
+            r,
+            export,
+            "Export JSON",
+            ButtonKind::Ghost,
+            FontRole::CaptionSemibold,
+            Action::ExportAccountsJson,
+        );
+        let import = Rect::new(export.right() + gap, row3, (x + cw - export.right() - gap).max(0), btn_h);
+        self.button(
+            r,
+            import,
+            "Import JSON",
+            ButtonKind::Ghost,
+            FontRole::CaptionSemibold,
+            Action::ImportAccountsJson,
+        );
+
+        let caption_y = row3 + btn_h + m.px(5);
+        if caption_y + m.px(14) <= drawer.bottom() - m.px(4) {
+            let caption = format!("export file: {}", self.accounts_export_path().display());
+            let text = r.ellipsize(&caption, cw, FontRole::Caption);
             r.text(
-                line,
-                Rect::new(x, ny, cw, m.px(14)),
+                &text,
+                Rect::new(x, caption_y, cw, m.px(14)),
                 FontRole::Caption,
                 theme::TEXT_MUTED,
                 Align::Left,
             );
-            ny += m.px(14);
         }
         r.pop_clip(saved);
+    }
+
+    /// One merged account card: identity, rank/skin metadata, expiry badge and
+    /// the per-row Switch / Refresh / Remove actions.
+    fn paint_account_row(
+        &mut self,
+        r: &mut Renderer,
+        slot: Rect,
+        index: usize,
+        card_h: i32,
+        now: u64,
+    ) {
+        let Some(summary) = self.accounts.get(index).cloned() else {
+            return;
+        };
+        let m = r.metrics();
+        let card = Rect::new(slot.x, slot.y, slot.w, card_h);
+        let radius = m.px(theme::RADIUS_BUTTON);
+        let active = summary.active || summary.lunar_active;
+        r.round_rect(
+            card,
+            radius,
+            theme::RAISED,
+            Some(if active { theme::ACCENT } else { theme::BORDER }),
+        );
+
+        let ar = m.px(12);
+        let acx = card.x + m.px(14) + ar;
+        let acy = card.y + m.px(12) + ar;
+        r.fill_circle(acx, acy, ar, if active { theme::ACCENT } else { theme::HOVER });
+        r.text(
+            &account_glyph(&summary),
+            Rect::new(acx - ar, acy - ar, ar * 2, ar * 2),
+            FontRole::CaptionSemibold,
+            if active { theme::BG } else { theme::TEXT },
+            Align::Center,
+        );
+
+        let tag = if active { "ACTIVE" } else { "" };
+        let tag_w = if tag.is_empty() {
+            0
+        } else {
+            r.text_width(tag, FontRole::CaptionSemibold) + m.px(4)
+        };
+        let name_x = acx + ar + m.px(10);
+        let name_w = (card.right() - m.px(12) - tag_w - name_x).max(0);
+        r.text(
+            summary.display_name(),
+            Rect::new(name_x, card.y + m.px(7), name_w, m.px(20)),
+            FontRole::BodySemibold,
+            theme::TEXT,
+            Align::Left,
+        );
+        if !tag.is_empty() {
+            r.text(
+                tag,
+                Rect::new(card.right() - m.px(12) - tag_w, card.y + m.px(8), tag_w, m.px(16)),
+                FontRole::CaptionSemibold,
+                theme::SUCCESS,
+                Align::Right,
+            );
+        }
+        r.text(
+            &account_meta_line(&summary),
+            Rect::new(name_x, card.y + m.px(27), (card.right() - m.px(12) - name_x).max(0), m.px(15)),
+            FontRole::Caption,
+            theme::TEXT_DIM,
+            Align::Left,
+        );
+        let (exp_text, exp_state) = accounts::expiry_text(summary.expires_at, now);
+        let exp_color = match exp_state {
+            ExpiryState::Valid => theme::SUCCESS,
+            ExpiryState::Expiring => theme::WARNING,
+            ExpiryState::Expired => theme::DANGER,
+            ExpiryState::Unknown => theme::TEXT_MUTED,
+        };
+        r.text(
+            &exp_text,
+            Rect::new(name_x, card.y + m.px(43), (card.right() - m.px(12) - name_x).max(0), m.px(15)),
+            FontRole::Caption,
+            exp_color,
+            Align::Left,
+        );
+
+        let gap = m.px(6);
+        let btn_h = m.px(22);
+        let btn_w = (card.w - m.px(20) - gap * 2) / 3;
+        let by = card.bottom() - m.px(9) - btn_h;
+        let switch = Rect::new(card.x + m.px(10), by, btn_w, btn_h);
+        if active {
+            self.paint_disabled_button(r, switch, "Active", FontRole::CaptionSemibold);
+        } else {
+            self.button(
+                r,
+                switch,
+                "Switch",
+                ButtonKind::Primary,
+                FontRole::CaptionSemibold,
+                Action::SwitchAccount(index),
+            );
+        }
+        let refresh = Rect::new(switch.right() + gap, by, btn_w, btn_h);
+        if self.refreshing.as_deref() == summary.lunar_local_id.as_deref()
+            && summary.lunar_local_id.is_some()
+        {
+            self.paint_disabled_button(r, refresh, "Refreshing…", FontRole::CaptionSemibold);
+        } else if summary.refreshable {
+            self.button(
+                r,
+                refresh,
+                "Refresh",
+                ButtonKind::Secondary,
+                FontRole::CaptionSemibold,
+                Action::RefreshAccount(index),
+            );
+        } else {
+            r.text(
+                "No token",
+                refresh,
+                FontRole::Caption,
+                theme::TEXT_MUTED,
+                Align::Center,
+            );
+        }
+        let remove = Rect::new(refresh.right() + gap, by, (card.right() - m.px(10) - refresh.right() - gap).max(0), btn_h);
+        self.button(
+            r,
+            remove,
+            "Remove",
+            ButtonKind::Ghost,
+            FontRole::CaptionSemibold,
+            Action::RemoveAccount(index),
+        );
     }
 
     fn paint_settings(&mut self, r: &mut Renderer, l: &Layout) {
@@ -9029,6 +9555,116 @@ pub fn lunar_import_outcome_text(outcome: &LunarImportOutcome) -> String {
     )
 }
 
+/// One source section of the Accounts drawer: accounts in our store first, then
+/// the Lunar-only identities.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccountSection {
+    Ojbs,
+    Lunar,
+}
+
+impl AccountSection {
+    pub fn label(self) -> &'static str {
+        match self {
+            AccountSection::Ojbs => "OJBS ACCOUNTS",
+            AccountSection::Lunar => "LUNAR ACCOUNTS",
+        }
+    }
+}
+
+/// One painted entry of the account list: a section eyebrow or a row index into
+/// the merged [`AccountSummary`] list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccountDrawerItem {
+    Section(AccountSection, usize),
+    Row(usize),
+}
+
+/// Group merged rows into sections: an identity present in both stores appears
+/// once, under the ojbs section (the merged row is the same account).
+pub fn account_sections(accounts: &[AccountSummary]) -> Vec<(AccountSection, Vec<usize>)> {
+    let mut ojbs = Vec::new();
+    let mut lunar = Vec::new();
+    for (index, summary) in accounts.iter().enumerate() {
+        if summary.in_store {
+            ojbs.push(index);
+        } else {
+            lunar.push(index);
+        }
+    }
+    let mut sections = Vec::new();
+    if !ojbs.is_empty() {
+        sections.push((AccountSection::Ojbs, ojbs));
+    }
+    if !lunar.is_empty() {
+        sections.push((AccountSection::Lunar, lunar));
+    }
+    sections
+}
+
+/// Flat paint list for the drawer: each section eyebrow followed by its rows.
+pub fn account_drawer_items(accounts: &[AccountSummary]) -> Vec<AccountDrawerItem> {
+    let mut items = Vec::new();
+    for (section, indices) in account_sections(accounts) {
+        items.push(AccountDrawerItem::Section(section, indices.len()));
+        items.extend(indices.into_iter().map(AccountDrawerItem::Row));
+    }
+    items
+}
+
+/// First non-space character of the shown name, uppercased (avatar glyph).
+pub fn account_glyph(summary: &AccountSummary) -> String {
+    summary
+        .display_name()
+        .chars()
+        .find(|c| !c.is_whitespace())
+        .map(|c| c.to_uppercase().collect::<String>())
+        .unwrap_or_else(|| "?".to_string())
+}
+
+/// Row caption: rank and skin metadata, the identity short id, its stores and
+/// whether a refresh is due. Never includes token material.
+pub fn account_meta_line(summary: &AccountSummary) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(metadata) = &summary.metadata {
+        let rank = metadata.rank_display_name().trim();
+        if !rank.is_empty() && !rank.eq_ignore_ascii_case("none") {
+            parts.push(format!("rank {rank}"));
+        }
+        if let Some(skin) = &metadata.skin {
+            parts.push(format!("{} skin", skin.variant.label().to_ascii_lowercase()));
+        }
+        if metadata.cape.as_ref().is_some_and(|cape| !cape.url.trim().is_empty()) {
+            parts.push("cape".to_string());
+        }
+    }
+    let uuid = summary.uuid.trim();
+    if uuid.is_empty() {
+        if !summary.label.trim().is_empty() {
+            parts.push(summary.label.clone());
+        }
+    } else {
+        parts.push(uuid.chars().take(8).collect());
+    }
+    parts.push(match (summary.in_store, summary.in_lunar) {
+        (true, true) => "ojbs + Lunar".to_string(),
+        (false, true) => "Lunar".to_string(),
+        _ => "ojbs".to_string(),
+    });
+    if summary.needs_refresh {
+        parts.push("refresh due".to_string());
+    }
+    parts.join(" · ")
+}
+
+/// ` (n warning(s): first)` suffix for import reports.
+fn warning_suffix(warnings: &[String]) -> String {
+    match warnings.first() {
+        None => String::new(),
+        Some(first) => format!(" ({} warning(s): {first})", warnings.len()),
+    }
+}
+
 /// First free "New Profile [N]" name in the store (the store still validates the result).
 fn next_profile_name(store: &ProfileStore) -> String {
     for n in 1..=profiles::MAX_PROFILES {
@@ -9323,6 +9959,9 @@ fn home_backdrop() -> Option<&'static RgbaImage> {    let ui = lunar_assets::ui(
 mod tests {
     use super::*;
     use crate::gui::config::{ConfigPaths, GuiConfig};
+    use ojbs_accounts::account_manager::AccountMetadata;
+    use ojbs_accounts::lunar_api::Rank;
+    use ojbs_accounts::skins::SkinVariant;
     use std::path::Path;
     use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -9554,15 +10193,15 @@ mod tests {
         let (_root, _paths, mut app) = fresh_app("scroll");
         assert!(!app.on_mouse_wheel(-120), "drawer closed ignores the wheel");
         app.perform(Action::AccountChip);
-        app.accounts_scroll_max = 3;
+        app.accounts_scroll_max = ACCOUNTS_SCROLL_STEP * 3;
         assert!(app.on_mouse_wheel(-120), "one notch down");
-        assert_eq!(app.accounts_scroll, 1);
+        assert_eq!(app.accounts_scroll, ACCOUNTS_SCROLL_STEP);
         assert!(app.on_mouse_wheel(-240), "two notches down");
-        assert_eq!(app.accounts_scroll, 3);
+        assert_eq!(app.accounts_scroll, ACCOUNTS_SCROLL_STEP * 3);
         assert!(!app.on_mouse_wheel(-120), "clamped at the bottom");
-        assert_eq!(app.accounts_scroll, 3);
+        assert_eq!(app.accounts_scroll, ACCOUNTS_SCROLL_STEP * 3);
         assert!(app.on_mouse_wheel(120), "one notch up");
-        assert_eq!(app.accounts_scroll, 2);
+        assert_eq!(app.accounts_scroll, ACCOUNTS_SCROLL_STEP * 2);
         assert!(!app.on_mouse_wheel(60), "partial deltas are ignored");
         app.perform(Action::CloseDrawer);
         assert_eq!(app.accounts_scroll, 0, "closing resets the offset");
@@ -10737,11 +11376,35 @@ mod tests {
         std::fs::write(&path, serde_json::to_vec_pretty(&root).unwrap()).unwrap();
     }
 
-    fn index_of(app: &App, local_id: &str) -> usize {
+    fn index_of(app: &App, name: &str) -> usize {
         app.accounts
             .iter()
-            .position(|r| r.local_id == local_id)
+            .position(|r| {
+                r.name.eq_ignore_ascii_case(name)
+                    || r.display_name().eq_ignore_ascii_case(name)
+            })
             .expect("account row present")
+    }
+
+    /// One merged row as the drawer would build it, for tests that do not need a store.
+    fn fake_summary(index: usize) -> AccountSummary {
+        AccountSummary {
+            key: format!("{index:032x}"),
+            store_id: Some(format!("store-{index:02}")),
+            lunar_local_id: None,
+            name: format!("Account {index:02}"),
+            uuid: format!("{index:032x}"),
+            label: format!("user{index}"),
+            in_store: true,
+            in_lunar: false,
+            active: index == 0,
+            lunar_active: false,
+            expires_at: None,
+            expired: false,
+            needs_refresh: false,
+            refreshable: true,
+            metadata: None,
+        }
     }
 
     #[test]
@@ -10759,12 +11422,14 @@ mod tests {
         let cfg = GuiConfig::load(&paths.own, &paths.lunar_settings);
         let mut app = App::new(cfg, paths.clone());
 
-        // Read-only startup load: active row first, expiry mapped, no token material.
+        // Startup load: one merged row per Lunar identity, expiry mapped, no token material.
         assert_eq!(app.accounts.len(), 2);
-        assert_eq!(app.accounts[0].local_id, LOCAL_A);
+        assert_eq!(app.accounts[0].key, UUID_A);
         assert_eq!(app.active_account_label(), "Alpha");
-        assert_eq!(app.accounts[1].local_id, LOCAL_B);
-        assert_eq!(app.accounts[1].expiry_unix, Some(946_684_800));
+        assert!(app.accounts[0].lunar_active);
+        assert_eq!(app.accounts[1].key, UUID_B);
+        assert_eq!(app.accounts[1].expires_at, Some(946_684_800));
+        assert!(app.accounts[1].expired);
         let dump = format!("{:?}{:?}", app.accounts, app.accounts_notice);
         assert!(!dump.contains("SECRET"), "drawer rows never hold tokens: {dump}");
 
@@ -10774,12 +11439,12 @@ mod tests {
         assert!(app.on_key_down(0x1B));
         assert!(!app.drawer_open);
 
-        // Use on the non-active account rewrites Lunar with backup + saves our mode.
+        // Switch on another account mirrors it into both stores and saves our mode.
         app.perform(Action::AccountChip);
         let account_file = lunar_accounts_path(&paths);
         let original = std::fs::read(&account_file).unwrap();
-        let idx_b = index_of(&app, LOCAL_B);
-        app.perform(Action::UseAccount(idx_b));
+        let idx_b = index_of(&app, "Beta");
+        app.perform(Action::SwitchAccount(idx_b));
         assert_eq!(app.config.account.mode, "lunar");
         assert_eq!(
             GuiConfig::load(&paths.own, &paths.lunar_settings).account.mode,
@@ -10791,8 +11456,13 @@ mod tests {
         assert_eq!(
             std::fs::read(paths.lunar_dir.join("settings").join("game").join("accounts.json.ojbs.bak")).unwrap(),
             original,
-            "store keeps its .ojbs.bak backup"
+            "Lunar store keeps its backup"
         );
+        // The ojbs store was written by the manager's atomic save too.
+        let store_path = paths.data_dir.join("accounts.json");
+        assert!(store_path.is_file());
+        let store_text = std::fs::read_to_string(&store_path).unwrap();
+        assert!(store_text.contains("Beta"), "{store_text}");
         assert_eq!(app.active_account_label(), "Beta");
         let (tone, notice) = app.accounts_notice.clone().unwrap();
         assert_eq!(tone, Tone::Ok);
@@ -10800,24 +11470,24 @@ mod tests {
         let restart = app.accounts_restart_note.clone().unwrap();
         assert!(restart.contains("4321") && restart.contains("Restart Lunar"), "{restart}");
         assert!(!format!("{notice}{restart}").contains("SECRET"));
-        // Rows reloaded: Beta is now the active row.
-        assert_eq!(app.accounts[0].local_id, LOCAL_B);
+        // Rows reloaded: Beta is now the active ojbs row.
+        assert_eq!(app.accounts[0].name, "Beta");
         assert!(app.accounts[0].active);
 
-        // Offline mode then Use on the active account switches back without rewriting Lunar.
+        // Offline mode then Switch on the active account keeps both stores consistent.
         app.perform(Action::FocusField(Field::OfflineName));
         app.offline_input = "Steve".to_string();
         app.perform(Action::UseOffline);
         assert_eq!(app.config.account.mode, "offline");
         assert_eq!(app.active_account_label(), "Steve");
-        let before = std::fs::read(&account_file).unwrap();
-        let idx_active = index_of(&app, LOCAL_B);
-        app.perform(Action::UseAccount(idx_active));
+        let idx_active = index_of(&app, "Beta");
+        app.perform(Action::SwitchAccount(idx_active));
         assert_eq!(app.config.account.mode, "lunar");
-        assert_eq!(std::fs::read(&account_file).unwrap(), before, "already-active click is a no-op write");
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&account_file).unwrap()).unwrap();
+        assert_eq!(saved["activeAccountLocalId"], LOCAL_B);
         let (_, notice) = app.accounts_notice.clone().unwrap();
         assert!(notice.contains("Active account set to Beta"), "{notice}");
-        assert!(!notice.contains("backup kept"));
 
         // Closing the drawer clears the restart warning and unfocuses the offline field.
         app.perform(Action::FocusField(Field::OfflineName));
@@ -10835,7 +11505,8 @@ mod tests {
         let mut app = App::new(cfg, paths.clone());
         assert!(!paths.lunar_dir.exists(), "no Lunar dir created by startup");
         app.perform(Action::AccountChip);
-        assert!(app.accounts_error.is_some(), "missing Lunar store explained in drawer");
+        assert!(app.accounts_error.is_none(), "a missing store is just empty");
+        assert!(app.accounts.is_empty());
 
         app.perform(Action::FocusField(Field::OfflineName));
         assert_eq!(app.cursor_style(), CursorStyle::Arrow, "no hover yet");
@@ -10894,7 +11565,7 @@ mod tests {
         let mut app = App::new(cfg, paths.clone());
         app.perform(Action::AccountChip);
 
-        let idx_a = index_of(&app, LOCAL_A);
+        let idx_a = index_of(&app, "Alpha");
         app.perform(Action::RefreshAccount(idx_a));
         assert_eq!(app.refreshing.as_deref(), Some(LOCAL_A));
         let ops = app.take_external();
@@ -10908,7 +11579,7 @@ mod tests {
         assert_eq!(app.accounts_notice.as_ref().unwrap().0, Tone::Info);
 
         // A second click while refreshing is refused without queueing another worker.
-        let idx_b = index_of(&app, LOCAL_B);
+        let idx_b = index_of(&app, "Beta");
         app.perform(Action::RefreshAccount(idx_b));
         assert_eq!(app.accounts_notice.as_ref().unwrap().0, Tone::Warn);
         assert!(app.take_external().is_empty());
@@ -10946,11 +11617,16 @@ mod tests {
         assert!(notice.contains("Refreshed token for Alpha"), "{notice}");
         assert_eq!(app.status_title, "Accounts");
         assert_eq!(app.status_tone, Tone::Ok);
-        let alpha = app.accounts.iter().find(|r| r.local_id == LOCAL_A).unwrap();
-        assert_eq!(alpha.expiry_unix, Some(4_102_444_800));
-        assert!(accounts::expiry_text(alpha.expiry_unix, worker::unix_secs_now()).0.contains("valid until"));
+        let alpha = app.accounts.iter().find(|r| r.name == "Alpha").unwrap();
+        assert_eq!(alpha.expires_at, Some(4_102_444_800));
+        assert!(accounts::expiry_text(alpha.expires_at, worker::unix_secs_now()).0.contains("valid until"));
+        // Done mirrors the refreshed Lunar entry into our store through the manager.
+        let store = ojbs_accounts::store::AccountStore::load(&paths.data_dir.join("accounts.json")).unwrap();
+        assert!(store.find("Alpha").is_ok());
 
         // Accounts without a refresh token are refused before any worker starts.
+        let root2 = TempRoot::new("drawer-refresh-no-token");
+        let paths2 = test_paths(&root2.0);
         let doc = serde_json::json!({
             "activeAccountLocalId": LOCAL_A,
             "accounts": {
@@ -10964,14 +11640,17 @@ mod tests {
                 }
             }
         });
-        std::fs::write(&account_path, serde_json::to_vec(&doc).unwrap()).unwrap();
-        app.reload_accounts();
-        assert!(!app.accounts[0].has_refresh_token);
-        app.perform(Action::RefreshAccount(0));
-        assert_eq!(app.refreshing, None);
-        assert!(app.take_external().is_empty());
-        assert_eq!(app.accounts_notice.as_ref().unwrap().0, Tone::Error);
-        assert!(app.accounts_notice.as_ref().unwrap().1.contains("no refresh token"));
+        let path2 = lunar_accounts_path(&paths2);
+        std::fs::create_dir_all(path2.parent().unwrap()).unwrap();
+        std::fs::write(&path2, serde_json::to_vec(&doc).unwrap()).unwrap();
+        let cfg2 = GuiConfig::load(&paths2.own, &paths2.lunar_settings);
+        let mut app2 = App::new(cfg2, paths2);
+        assert!(!app2.accounts[0].refreshable);
+        app2.perform(Action::RefreshAccount(0));
+        assert_eq!(app2.refreshing, None);
+        assert!(app2.take_external().is_empty());
+        assert_eq!(app2.accounts_notice.as_ref().unwrap().0, Tone::Error);
+        assert!(app2.accounts_notice.as_ref().unwrap().1.contains("no refresh token"));
     }
 
     #[test]
@@ -11030,6 +11709,278 @@ mod tests {
         assert!(app.sign_in.is_none());
         assert_eq!(app.accounts_notice.as_ref().unwrap().0, Tone::Error);
         assert_eq!(app.status_title, "Accounts");
+    }
+
+    #[test]
+    fn account_rows_merge_stores_with_metadata_sections_and_refresh_deadline() {
+        let root = TempRoot::new("manager-rows");
+        let paths = test_paths(&root.0);
+        let soon = ojbs_accounts::jwt::format_iso8601(worker::unix_secs_now() + 60);
+        write_accounts_fixture(
+            &paths,
+            Some(LOCAL_A),
+            &soon,
+            "2099-01-01T00:00:00.000Z",
+        );
+        let cfg = GuiConfig::load(&paths.own, &paths.lunar_settings);
+        let mut app = App::new(cfg, paths.clone());
+
+        // One ojbs-only identity with rank + skin metadata, written through the manager.
+        const UUID_C: &str = "c125a7904a344c52be4ef104e3ea6d70";
+        let mut manager = AccountManager::open(app.account_manager_paths()).unwrap();
+        manager.add_profile(
+            &ojbs_accounts::auth::MinecraftProfile {
+                name: "Solo".to_string(),
+                uuid: UUID_C.to_string(),
+                access_token: "opaque-solo".to_string(),
+                refresh_token: "rt-solo".to_string(),
+            },
+            "main",
+        );
+        manager
+            .set_metadata(
+                "Solo",
+                AccountMetadata::default()
+                    .with_rank(Rank {
+                        id: "MVP".into(),
+                        name: "MVP+".into(),
+                        color_hex: "#FFAA00".into(),
+                    })
+                    .with_skin("https://textures.minecraft.net/texture/abc", SkinVariant::Slim),
+            )
+            .unwrap();
+        manager.save().unwrap();
+        drop(manager);
+
+        app.reload_accounts();
+        assert_eq!(app.accounts.len(), 3, "one row per identity, no duplicates");
+        let solo = app.accounts.iter().find(|a| a.name == "Solo").unwrap();
+        assert!(solo.in_store && !solo.in_lunar);
+        assert_eq!(solo.metadata.as_ref().unwrap().rank_display_name(), "MVP+");
+        assert_eq!(
+            solo.metadata.as_ref().unwrap().skin.as_ref().unwrap().variant,
+            SkinVariant::Slim
+        );
+        assert!(account_meta_line(solo).contains("rank MVP+"));
+        assert!(account_meta_line(solo).contains("slim skin"));
+
+        // Ojbs rows first, then the Lunar-only identities.
+        let sections = account_sections(&app.accounts);
+        assert_eq!(sections.len(), 2);
+        assert_eq!(sections[0].0, AccountSection::Ojbs);
+        assert_eq!(sections[0].1.len(), 1);
+        assert_eq!(sections[1].0, AccountSection::Lunar);
+        assert_eq!(sections[1].1.len(), 2);
+        assert_eq!(
+            account_drawer_items(&app.accounts)
+                .iter()
+                .filter(|item| matches!(item, AccountDrawerItem::Section(..)))
+                .count(),
+            2
+        );
+
+        // The near expiry is the next refresh deadline.
+        let deadline = app.accounts_deadline.clone().expect("refreshable expiry scheduled");
+        assert!(deadline.at <= worker::unix_secs_now() + 120);
+        assert!(app.refresh_deadline_text(worker::unix_secs_now()).contains("UTC"));
+
+        // Rows and the deadline stay token-free.
+        let dump = format!("{:?}{:?}", app.accounts, app.accounts_deadline);
+        assert!(
+            !dump.contains("opaque-solo")
+                && !dump.contains("rt-solo")
+                && !dump.contains("SECRET"),
+            "{dump}"
+        );
+    }
+
+    #[test]
+    fn accounts_drawer_registers_switch_remove_refresh_and_bulk_actions() {
+        let root = TempRoot::new("drawer-hits");
+        let paths = test_paths(&root.0);
+        write_accounts_fixture(
+            &paths,
+            Some(LOCAL_A),
+            "2099-01-01T00:00:00.000Z",
+            "2099-01-01T00:00:00.000Z",
+        );
+        let cfg = GuiConfig::load(&paths.own, &paths.lunar_settings);
+        let mut app = App::new(cfg, paths.clone());
+        app.perform(Action::AccountChip);
+        let Ok(mut r) = Renderer::new(1120, 720, 96) else {
+            return;
+        };
+        app.paint(&mut r, 1120, 720);
+
+        fn has(app: &App, f: impl Fn(&Action) -> bool) -> bool {
+            app.hits.iter().any(|hit| f(&hit.action))
+        }
+        // Row 0 is the active account: no Switch hit, the rest still offer their actions.
+        assert!(!has(&app, |a| matches!(a, Action::SwitchAccount(0))));
+        assert!(has(&app, |a| matches!(a, Action::SwitchAccount(1))));
+        assert!(has(&app, |a| matches!(a, Action::RefreshAccount(1))));
+        assert!(has(&app, |a| matches!(a, Action::RemoveAccount(1))));
+        for expected in [
+            Action::RefreshDueAccounts,
+            Action::ImportLunarAccounts,
+            Action::AddFromAltManager,
+            Action::ExportAccountsJson,
+            Action::ImportAccountsJson,
+            Action::ReloadAccounts,
+            Action::AddMicrosoftAccount,
+        ] {
+            assert!(
+                app.hits.iter().any(|hit| hit.action == expected),
+                "missing {expected:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn switch_remove_and_imports_dispatch_through_the_manager_and_save() {
+        let root = TempRoot::new("manager-dispatch");
+        let paths = test_paths(&root.0);
+        write_accounts_fixture(
+            &paths,
+            Some(LOCAL_A),
+            "2099-01-01T00:00:00.000Z",
+            "2099-01-01T00:00:00.000Z",
+        );
+        let cfg = GuiConfig::load(&paths.own, &paths.lunar_settings);
+        let mut app = App::new(cfg, paths.clone());
+        let store_path = paths.data_dir.join("accounts.json");
+
+        // Switch persists both stores through AccountManager::save.
+        let idx = index_of(&app, "Beta");
+        app.perform(Action::SwitchAccount(idx));
+        assert!(store_path.is_file(), "the ojbs store was written");
+        let store = ojbs_accounts::store::AccountStore::load(&store_path).unwrap();
+        assert_eq!(store.active().unwrap().name, "Beta");
+        let lunar = ojbs_accounts::lunar::LunarStore::load(&lunar_accounts_path(&paths)).unwrap();
+        assert_eq!(lunar.active_local_id().as_deref(), Some(LOCAL_B));
+
+        // Remove drops the identity from both stores and saves.
+        let idx = index_of(&app, "Alpha");
+        app.perform(Action::RemoveAccount(idx));
+        assert!(app.accounts.iter().all(|a| a.name != "Alpha"));
+        let lunar = ojbs_accounts::lunar::LunarStore::load(&lunar_accounts_path(&paths)).unwrap();
+        assert!(lunar.accounts().iter().all(|a| a.display_name() != "Alpha"));
+        assert_eq!(app.accounts_notice.as_ref().unwrap().0, Tone::Info);
+
+        // Alt manager import reads <mc root>/lunar/altmanager.json and saves.
+        app.mc_root = root.0.join("mc");
+        let alt_path = lunar_alt_store::altmanager_path(&app.mc_root);
+        std::fs::create_dir_all(alt_path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &alt_path,
+            serde_json::to_vec(&serde_json::json!([
+                {
+                    "username": "AltOne",
+                    "uuid": "d125a7904a344c52be4ef104e3ea6d71",
+                    "accessToken": "alt-token",
+                    "refreshToken": "alt-refresh",
+                    "cracked": false,
+                    "lastUsed": 1
+                }
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+        app.perform(Action::AddFromAltManager);
+        assert!(app.accounts.iter().any(|a| a.name == "AltOne"));
+        let store = ojbs_accounts::store::AccountStore::load(&store_path).unwrap();
+        assert!(store.find("AltOne").is_ok());
+        let notice = app.accounts_notice.clone().unwrap();
+        assert_eq!(notice.0, Tone::Ok);
+        assert!(notice.1.contains("Alt manager import"), "{notice:?}");
+
+        // Import Lunar store: Alpha is back in Lunar's file, so the action merges it again.
+        write_accounts_fixture(
+            &paths,
+            Some(LOCAL_A),
+            "2099-01-01T00:00:00.000Z",
+            "2099-01-01T00:00:00.000Z",
+        );
+        assert!(!app.accounts.iter().any(|a| a.name == "Alpha"));
+        app.perform(Action::ImportLunarAccounts);
+        assert!(app.accounts.iter().any(|a| a.name == "Alpha"));
+        let store = ojbs_accounts::store::AccountStore::load(&store_path).unwrap();
+        assert!(store.find("Alpha").is_ok());
+        assert_eq!(app.accounts_notice.as_ref().unwrap().0, Tone::Ok);
+        assert!(!format!("{:?}", app.accounts_notice).contains("SECRET"));
+    }
+
+    #[test]
+    fn export_and_import_json_round_trip_through_the_drawer() {
+        let root = TempRoot::new("export-roundtrip");
+        let paths = test_paths(&root.0);
+        write_accounts_fixture(
+            &paths,
+            Some(LOCAL_A),
+            "2099-01-01T00:00:00.000Z",
+            "2099-01-01T00:00:00.000Z",
+        );
+        let cfg = GuiConfig::load(&paths.own, &paths.lunar_settings);
+        let mut app = App::new(cfg, paths.clone());
+        // Metadata rides along in the export and comes back on import.
+        let mut manager = AccountManager::open(app.account_manager_paths()).unwrap();
+        manager
+            .set_metadata("Alpha", AccountMetadata::default().with_display_name("Main"))
+            .unwrap();
+        manager.save().unwrap();
+        drop(manager);
+        app.reload_accounts();
+        let rows_before = app.accounts.len();
+
+        app.perform(Action::ExportAccountsJson);
+        let export_path = app.accounts_export_path();
+        assert!(export_path.is_file());
+        let text = std::fs::read_to_string(&export_path).unwrap();
+        assert!(text.contains(SECRET_TOKEN), "the export is a credential");
+        assert_eq!(app.accounts_notice.as_ref().unwrap().0, Tone::Ok);
+
+        // A fresh app over an empty root imports the same file.
+        let root_b = TempRoot::new("export-roundtrip-target");
+        let paths_b = test_paths(&root_b.0);
+        let cfg_b = GuiConfig::load(&paths_b.own, &paths_b.lunar_settings);
+        let mut target = App::new(cfg_b, paths_b.clone());
+        std::fs::create_dir_all(&paths_b.data_dir).unwrap();
+        std::fs::copy(&export_path, target.accounts_export_path()).unwrap();
+        target.perform(Action::ImportAccountsJson);
+        assert_eq!(target.accounts.len(), rows_before);
+        let imported = target.accounts.iter().find(|a| a.name == "Alpha").unwrap();
+        assert_eq!(imported.metadata.as_ref().unwrap().display_name, "Main");
+        assert!(
+            paths_b.data_dir.join("accounts.json").is_file(),
+            "the import was persisted by the manager"
+        );
+        assert_eq!(target.accounts_notice.as_ref().unwrap().0, Tone::Ok);
+    }
+
+    #[test]
+    fn refresh_due_action_queues_the_soonest_lunar_backed_account() {
+        let root = TempRoot::new("refresh-due");
+        let paths = test_paths(&root.0);
+        let soon = ojbs_accounts::jwt::format_iso8601(worker::unix_secs_now() + 60);
+        write_accounts_fixture(&paths, Some(LOCAL_A), &soon, "2099-01-01T00:00:00.000Z");
+        let cfg = GuiConfig::load(&paths.own, &paths.lunar_settings);
+        let mut app = App::new(cfg, paths.clone());
+
+        app.perform(Action::RefreshDueAccounts);
+        assert_eq!(app.refreshing.as_deref(), Some(LOCAL_A));
+        match app.take_external().as_slice() {
+            [External::StartRefresh { local_id, .. }] => assert_eq!(local_id, LOCAL_A),
+            other => panic!("expected StartRefresh, got {other:?}"),
+        }
+
+        // Done finishes the queue; nothing restarts.
+        app.handle_refresh_event(RefreshEvent::Done {
+            local_id: LOCAL_A.to_string(),
+            ok: true,
+            message: "refreshed".to_string(),
+        });
+        assert!(app.refresh_queue.is_empty());
+        assert_eq!(app.refreshing, None);
     }
 
     #[test]
@@ -11529,18 +12480,7 @@ mod tests {
         let (_root, _paths, mut app) = fresh_app("drawer-scroll");
         app.perform(Action::AccountChip);
         // Opening the drawer reloads from the (missing) Lunar store; inject the rows after.
-        app.accounts = (0..12)
-            .map(|i| AccountRow {
-                local_id: format!("local-{i:02}"),
-                display_name: format!("Account {i:02}"),
-                username: format!("user{i}"),
-                profile_name: format!("Account {i:02}"),
-                account_type: "Xbox".to_string(),
-                active: i == 0,
-                expiry_unix: None,
-                has_refresh_token: true,
-            })
-            .collect();
+        app.accounts = (0..12).map(fake_summary).collect();
         app.accounts_error = None;
         let Ok(mut r) = Renderer::new(1120, 720, 96) else {
             return;
@@ -11550,14 +12490,14 @@ mod tests {
         assert_eq!(app.accounts_scroll, 0);
         assert!(app.on_mouse_wheel(-120));
         app.paint(&mut r, 1120, 720);
-        assert_eq!(app.accounts_scroll, 1);
+        assert_eq!(app.accounts_scroll, ACCOUNTS_SCROLL_STEP);
         for _ in 0..40 {
             app.on_mouse_wheel(-120);
         }
         assert_eq!(app.accounts_scroll, app.accounts_scroll_max, "wheel clamps at the end");
         app.paint(&mut r, 1120, 720);
         assert!(app.on_mouse_wheel(120));
-        assert_eq!(app.accounts_scroll, app.accounts_scroll_max - 1);
+        assert_eq!(app.accounts_scroll, app.accounts_scroll_max - ACCOUNTS_SCROLL_STEP);
     }
 
     fn fake_ping(host: &str, port: u16, _timeout: Duration) -> Result<ServerStatus, String> {
@@ -11809,7 +12749,7 @@ mod tests {
 
         // Drawer open with rows, notice, restart warning and offline typing.
         app.perform(Action::AccountChip);
-        app.perform(Action::UseAccount(index_of(&app, LOCAL_B)));
+        app.perform(Action::SwitchAccount(index_of(&app, "Beta")));
         app.accounts_restart_note = Some("Lunar Client is running (pid 4321). Restart Lunar for the new active account to take effect.".into());
         app.perform(Action::FocusField(Field::OfflineName));
         app.on_char('A' as u32);
@@ -12196,17 +13136,17 @@ mod tests {
         assert_eq!(app.home_avatar_glyph(), "S");
 
         app.config.account.mode = "lunar".to_string();
-        app.accounts = vec![AccountRow {
-            local_id: "local-1".to_string(),
-            display_name: "Tester".to_string(),
-            username: "Tester".to_string(),
-            profile_name: "Tester".to_string(),
-            account_type: "Xbox".to_string(),
-            active: true,
-            expiry_unix: None,
-            has_refresh_token: true,
-        }];
-        assert_eq!(app.home_account_rank(), "XBOX");
+        let mut summary = fake_summary(1);
+        summary.name = "Tester".to_string();
+        summary.label = "Tester".to_string();
+        summary.active = true;
+        summary.metadata = Some(AccountMetadata::default().with_rank(Rank {
+            id: "PLUS".to_string(),
+            name: "Plus".to_string(),
+            color_hex: "#55FFFF".to_string(),
+        }));
+        app.accounts = vec![summary];
+        assert_eq!(app.home_account_rank(), "PLUS");
         assert_eq!(app.home_avatar_glyph(), "T");
         assert_eq!(app.active_account_label(), "Tester");
     }
