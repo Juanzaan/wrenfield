@@ -20359,6 +20359,13 @@ public final class OjbsHelper {
 
     // Clipboard bridge, written from the browser threads.
     private static volatile String wuClipboard = "";
+    // Route pushes are queued from the JS bridge callback and evaluated after the next
+    // iteration, so the browser is never re-entered from inside its own callback. The
+    // dedupe window stops the app's setActiveRoute echo from feeding itself.
+    private static String wuPendingRoute;
+    private static boolean wuRoutePending;
+    private static String wuLastRoute = "";
+    private static long wuLastRouteMillis;
 
     /** HUD element measure: the browser quad's GUI-unit size, or an editor placeholder. */
     private static void hudMeasureWebUi(avn fr) {
@@ -20417,6 +20424,7 @@ public final class OjbsHelper {
                 wuFrontTextureId = ((Integer) texture).intValue();
             }
             wuBrowserConsumeMethod.invoke(wuBrowser);
+            webUiFlushRoute();
             webUiApplyFocus(true);
             boolean forward = hudEnabled && hudElementEnabled[WEBUI_ELEMENT] && mc.m == null;
             webUiPollInput(mc, forward);
@@ -21259,13 +21267,33 @@ public final class OjbsHelper {
         }
     }
 
-    /** Pushes a route event the way the host does (window.lunarInternalAccept). */
+    /** Queues a route event the way the host pushes it (window.lunarInternalAccept). */
     private static void webUiPushRoute(String route) {
         if (route == null || route.length() > 256) {
             return;
         }
-        webUiEvalNoResult("window.lunarInternalAccept && window.lunarInternalAccept('route',"
-                + " {route: " + webUiJsonString(route) + ", state: {}});");
+        long now = System.currentTimeMillis();
+        if (route.equals(wuLastRoute) && now - wuLastRouteMillis < 1000L) {
+            return;
+        }
+        wuLastRoute = route;
+        wuLastRouteMillis = now;
+        wuPendingRoute = route;
+        wuRoutePending = true;
+    }
+
+    /** Evaluates the queued route outside the bridge callback. */
+    private static void webUiFlushRoute() {
+        if (!wuRoutePending) {
+            return;
+        }
+        wuRoutePending = false;
+        String route = wuPendingRoute;
+        wuPendingRoute = null;
+        if (route != null) {
+            webUiEvalNoResult("window.lunarInternalAccept && window.lunarInternalAccept('route',"
+                    + " {route: " + webUiJsonString(route) + ", state: {}});");
+        }
     }
 
     /** Minimal JSON string literal, bounded by the caller. */
@@ -21703,4 +21731,6 @@ public final class OjbsHelper {
         }
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0);
     }
+
+    // CHAT_SECTION_ANCHOR
 }
