@@ -41,6 +41,12 @@
 .PARAMETER NoAgent
     Launch Genesis without the ojbs agent (-agentpath omitted).
 
+.PARAMETER KeepAccounts
+    Launch against the real ~/.lunarclient accounts.json instead of swapping the
+    offline entry in. Passes --keep-accounts plus a non-offline sentinel access
+    token: --keep-accounts alone only keeps the swapped entry after exit, while
+    a non-"0" token makes Genesis skip the swap entirely.
+
 .PARAMETER AgentOptions
     Value for --agent-options. Default "hooks=frame|hud".
 
@@ -70,6 +76,7 @@ param(
     [int]$TimeoutSec = 240,
     [switch]$KeepOpen,
     [switch]$NoAgent,
+    [switch]$KeepAccounts,
     [string]$AgentOptions = 'hooks=frame|hud',
     [string]$OutDir = (Join-Path $env:TEMP 'ojbs-genesis-live'),
     [switch]$DryRun,
@@ -770,6 +777,7 @@ if (-not $NoAgent) {
     $GenesisTokens += @('--agent', $AgentDll)
 }
 $GenesisTokens += @('--java', $JavaExe)
+if ($KeepAccounts) { $GenesisTokens += @('--keep-accounts', '--access-token', '1') }
 if ($Server) { $GenesisTokens += @('--server', $Server) }
 $GenesisArgString = (($GenesisTokens | ForEach-Object { Format-Arg $_ }) -join ' ')
 
@@ -787,6 +795,7 @@ Write-Host "java        $JavaExe"
 Write-Host "lunar dir   $LunarDir"
 Write-Host "out dir     $OutDir"
 Write-Host "server      $(if ($Server) { $Server } else { '(none: Lunar main menu)' })"
+Write-Host "accounts    $(if ($KeepAccounts) { 'real store (no offline swap)' } else { 'offline entry swapped in for the run' })"
 Write-Host "timeout     ${TimeoutSec}s"
 Write-Host "keep open   $([bool]$KeepOpen)"
 Write-Host "build       $(if ($LaunchStale -or $AgentStale) { 'stale: cargo build' } else { 'fresh' })"
