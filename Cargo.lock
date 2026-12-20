@@ -356,14 +356,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "native-bench"
-version = "0.1.0"
-dependencies = [
- "flate2",
- "jvmti-bindings",
-]
-
-[[package]]
 name = "ojbs-accounts"
 version = "0.1.0"
 dependencies = [
@@ -800,10 +792,6 @@ dependencies = [
  "js-sys",
  "wasm-bindgen",
 ]
-
-[[package]]
-name = "variant-select"
-version = "0.1.0"
 
 [[package]]
 name = "wasi"
