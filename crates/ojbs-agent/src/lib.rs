@@ -171,6 +171,10 @@ const MAX_UNSUPPORTED_TYPE_NAME: usize = 256;
 /// Consecutive failures after which a render callback disables itself (matches the helper's
 /// `OjbsWorld.MAX_ERRORS`).
 const MAX_CONSECUTIVE_ERRORS: u32 = 5;
+/// Local-reference slots ensured for one breakpoint callback body. Every local the
+/// callback creates is freed when the frame pops, so a forgotten `delete_local_ref` on an
+/// early-return path cannot accumulate; the frame grows beyond this if the VM allows.
+const HOOK_LOCAL_FRAME_CAPACITY: jni::jint = 64;
 
 const DEFAULT_INSPECT: &[&str] = &["net/minecraft/", "com/moonsworth/"];
 
@@ -1390,6 +1394,12 @@ impl OjbsAgent {
             eprintln!("[ojbs-agent] hook {} set_breakpoint failed: {e:?}", kind.label());
             return;
         }
+        // RE-ARM NOTE: the VM clears breakpoints on any RedefineClasses and the
+        // stored jmethodIDs may then name the obsolete method version. If a
+        // retransform= / redefine path is ever added, it must, in the same change:
+        // clear `HookState.breakpoints` (and every cached jmethodID in render.rs),
+        // re-run this arming pass after the redefinition, and re-resolve IDs
+        // instead of reusing them (IsMethodObsolete tells the two apart).
         let armed = self.hooks.lock().map(|mut state| {
             state.breakpoints.insert(mid as usize, kind);
             state.armed += 1;
@@ -4563,7 +4573,10 @@ impl Agent for OjbsAgent {
         };
         let jvmti = context.jvmti();
         let thread = event.thread();
-        match kind {
+        // One frame per callback: these run on long-lived threads (render, Netty,
+        // server) where locals are not freed until the thread detaches, so every
+        // per-packet / per-entity local must die with this invocation.
+        native::with_local_frame(jni, HOOK_LOCAL_FRAME_CAPACITY, || match kind {
             Some(HookKind::Chat) => self.on_chat(jvmti, jni, thread),
             Some(HookKind::PayloadIn) => self.on_payload_in(jvmti, jni, thread),
             Some(HookKind::PayloadOut) => self.on_payload_out(jvmti, jni, thread),
@@ -4571,7 +4584,7 @@ impl Agent for OjbsAgent {
             Some(HookKind::Frame) => self.on_frame(jvmti, jni, thread),
             Some(HookKind::EntityRender) => self.on_entity_render(jvmti, jni, thread),
             None => self.on_packet_in(jvmti, jni, thread),
-        }
+        })
     }
 
     fn class_file_load_hook<'callback>(

@@ -141,11 +141,127 @@ pub unsafe fn with_critical_array<T, R>(
     Some(result)
 }
 
+// =========================================================================
+// Local-reference frames
+// =========================================================================
+
+/// An opened JNI local-reference frame, closed exactly once.
+///
+/// `LocalFrame` is the production implementation; the guard below is generic
+/// so its pop-once contract is testable without a VM.
+pub trait OpenFrame {
+    /// Pop the frame, freeing every local reference created inside it.
+    fn close(self);
+}
+
+impl OpenFrame for LocalFrame<'_> {
+    fn close(self) {
+        LocalFrame::close(self);
+    }
+}
+
+/// RAII guard over an open local-reference frame.
+///
+/// Dropping pops the frame, including on an early return or a panic; [`close`]
+/// pops it early. Every local created while the guard lives is released at
+/// once, so a callback cannot leak one by forgetting a `delete_local_ref`.
+///
+/// [`close`]: LocalFrameGuard::close
+pub struct LocalFrameGuard<F: OpenFrame> {
+    frame: Option<F>,
+}
+
+impl<F: OpenFrame> LocalFrameGuard<F> {
+    pub fn new(frame: F) -> Self {
+        Self { frame: Some(frame) }
+    }
+
+    /// Pop the frame now; the later drop does nothing.
+    pub fn close(mut self) {
+        self.pop();
+    }
+
+    fn pop(&mut self) {
+        if let Some(frame) = self.frame.take() {
+            frame.close();
+        }
+    }
+}
+
+impl<F: OpenFrame> Drop for LocalFrameGuard<F> {
+    fn drop(&mut self) {
+        self.pop();
+    }
+}
+
+/// Run `f` inside a JNI local-reference frame with room for `capacity` refs.
+///
+/// Use at the top of any long-lived entry point that creates locals per item
+/// (per packet, per entity): the frame frees all of them on exit, so the
+/// manual `delete_local_ref` calls inside become belt-and-braces instead of
+/// the only thing standing between the VM and a `JNI local refs ... exceeds
+/// capacity` warning. When the VM refuses the frame (OOM), `f` still runs -
+/// the work matters more than the frame, and the manual deletes still apply.
+pub fn with_local_frame<R>(env: &JniEnv, capacity: jni::jint, f: impl FnOnce() -> R) -> R {
+    match env.push_local_frame(capacity) {
+        Ok(frame) => {
+            let guard = LocalFrameGuard::new(frame);
+            let result = f();
+            drop(guard);
+            result
+        }
+        Err(_) => f(),
+    }
+}
+
+// =========================================================================
+// Pending exceptions
+// =========================================================================
+
+/// The exception operations [`clear_pending_exception`] needs; a fake scripts
+/// them in tests.
+pub trait ExceptionHost {
+    fn exception_check(&self) -> bool;
+    fn exception_clear(&self);
+}
+
+impl ExceptionHost for JniEnv {
+    fn exception_check(&self) -> bool {
+        JniEnv::exception_check(self)
+    }
+
+    fn exception_clear(&self) {
+        JniEnv::exception_clear(self)
+    }
+}
+
+/// Clear a pending Java exception after a JNI call that reported failure.
+///
+/// Returns true when an exception was pending and has been cleared. The first
+/// occurrence for a `logged` flag prints `context`; later ones stay silent so a
+/// hot path cannot flood stderr. Leaving the exception pending would poison the
+/// next JNI call on the thread: only a small set of functions is legal then.
+pub fn clear_pending_exception(
+    host: &impl ExceptionHost,
+    logged: &AtomicBool,
+    context: &str,
+) -> bool {
+    if !host.exception_check() {
+        return false;
+    }
+    host.exception_clear();
+    if !logged.swap(true, Ordering::Relaxed) {
+        eprintln!("[ojbs-agent] {context}; exception cleared");
+    }
+    true
+}
+
 /// Attach the current Rust-owned thread to the VM for the guard's lifetime.
 ///
 /// Only for threads the VM did not attach (workers spawned with
 /// `std::thread`). The game's own threads must never be wrapped in this:
-/// detaching them would break the VM.
+/// detaching them would break the VM. A thread that is already attached is
+/// borrowed, never detached, so wrapping one by mistake cannot corrupt it.
 pub struct AttachedThread {
     vm: *mut jni::JavaVM,
     env: JniEnv,
@@ -154,13 +270,28 @@ pub struct AttachedThread {
 
 impl AttachedThread {
     /// Attach as a daemon thread; `None` when the VM refuses.
+    ///
+    /// Daemon, not plain `AttachCurrentThread`: this thread is ours and may
+    /// outlive the game's shutdown, and a non-daemon attachment would keep
+    /// the VM from exiting. A daemon attachment still detaches on drop.
     pub unsafe fn attach(env: &JniEnv) -> Option<Self> {
         let vm = env.get_java_vm().ok()?;
         if vm.is_null() {
             return None;
         }
         let mut raw_env: *mut c_void = std::ptr::null_mut();
-        let attach = unsafe { (**vm).AttachCurrentThread };
+        let get_env = unsafe { (**vm).GetEnv };
+        // Already attached (by the VM or an earlier guard): borrow the env and
+        // never detach - the thread outlives this guard.
+        if unsafe { get_env(vm, &mut raw_env, jni::JNI_VERSION_1_8) } == jni::JNI_OK {
+            let env = unsafe { JniEnv::from_raw(raw_env as *mut jni::JNIEnv) };
+            return Some(AttachedThread {
+                vm,
+                env,
+                attached_here: false,
+            });
+        }
+        let attach = unsafe { (**vm).AttachCurrentThreadAsDaemon };
         if unsafe { attach(vm, &mut raw_env, std::ptr::null_mut()) } != jni::JNI_OK {
             return None;
         }
@@ -993,7 +1124,8 @@ unsafe extern "system" fn jni_raw_dy(
 /// Install the kernel table on `class`.
 ///
 /// The class must already declare native methods with exactly these names and
-/// descriptors; `RegisterNatives` fails with `NoSuchMethodError` otherwise.
+/// descriptors; `RegisterNatives` fails with `NoSuchMethodError` otherwise, and
+/// that pending exception is cleared before the error code is returned.
 /// Called once per class from the agent after the class is prepared.
 pub unsafe fn register_natives(env: &JniEnv, class: jni::jclass) -> Result<(), jni::jint> {
     if class.is_null() {
@@ -1048,7 +1180,21 @@ pub unsafe fn register_natives(env: &JniEnv, class: jni::jclass) -> Result<(), j
             fnPtr: jni_raw_dy as *const () as *mut c_void,
         },
     ];
-    unsafe { env.register_natives(class, &methods) }
+    let result = unsafe { env.register_natives(class, &methods) };
+    if let Err(code) = result {
+        // RegisterNatives throws NoSuchMethodError when a name/signature does
+        // not match a native declaration. Clear it before returning: a pending
+        // exception poisons the next JNI call on this thread, and the caller
+        // only wants the error code.
+        static REGISTER_ERROR_LOGGED: AtomicBool = AtomicBool::new(false);
+        clear_pending_exception(
+            env,
+            &REGISTER_ERROR_LOGGED,
+            "RegisterNatives failed (native table does not match the Java declarations)",
+        );
+        return Err(code);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1241,5 +1387,109 @@ mod tests {
         let mut ops = FakeOps::working();
         assert!(!session.enable(0, &mut ops));
         assert!(ops.log.is_empty());
+    }
+
+    // ---- Local-reference frame guard -----------------------------------------
+
+    /// Stand-in for an opened JNI frame: no VM, just the close count.
+    struct FakeFrame {
+        closes: std::rc::Rc<std::cell::Cell<u32>>,
+    }
+
+    impl OpenFrame for FakeFrame {
+        fn close(self) {
+            self.closes.set(self.closes.get() + 1);
+        }
+    }
+
+    fn fake_frame() -> (FakeFrame, std::rc::Rc<std::cell::Cell<u32>>) {
+        let closes = std::rc::Rc::new(std::cell::Cell::new(0));
+        (
+            FakeFrame {
+                closes: closes.clone(),
+            },
+            closes,
+        )
+    }
+
+    #[test]
+    fn local_frame_guard_pops_once_on_drop() {
+        let (frame, closes) = fake_frame();
+        let guard = LocalFrameGuard::new(frame);
+        assert_eq!(closes.get(), 0);
+        drop(guard);
+        assert_eq!(closes.get(), 1);
+    }
+
+    #[test]
+    fn local_frame_guard_close_is_idempotent_with_drop() {
+        let (frame, closes) = fake_frame();
+        let guard = LocalFrameGuard::new(frame);
+        guard.close();
+        assert_eq!(closes.get(), 1);
+    }
+
+    #[test]
+    fn local_frame_guard_pops_on_panic() {
+        let (frame, closes) = fake_frame();
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = LocalFrameGuard::new(frame);
+            panic!("callback panicked with the frame open");
+        }));
+        assert!(result.is_err());
+        assert_eq!(closes.get(), 1);
+    }
+
+    // ---- Pending-exception clearing ------------------------------------------
+
+    /// Scriptable exception state: `pending` is what ExceptionCheck answers.
+    struct FakeExceptionHost {
+        pending: std::cell::Cell<bool>,
+        clears: std::cell::Cell<u32>,
+    }
+
+    impl FakeExceptionHost {
+        fn pending() -> Self {
+            Self {
+                pending: std::cell::Cell::new(true),
+                clears: std::cell::Cell::new(0),
+            }
+        }
+    }
+
+    impl ExceptionHost for FakeExceptionHost {
+        fn exception_check(&self) -> bool {
+            self.pending.get()
+        }
+
+        fn exception_clear(&self) {
+            self.pending.set(false);
+            self.clears.set(self.clears.get() + 1);
+        }
+    }
+
+    #[test]
+    fn clear_pending_exception_clears_and_reports_once() {
+        let host = FakeExceptionHost::pending();
+        let logged = AtomicBool::new(false);
+        assert!(clear_pending_exception(&host, &logged, "test failure"));
+        assert!(!host.pending.get());
+        assert_eq!(host.clears.get(), 1);
+        assert!(logged.load(Ordering::Relaxed));
+        // Nothing pending any more: no clear, no second log.
+        assert!(!clear_pending_exception(&host, &logged, "test failure"));
+        assert_eq!(host.clears.get(), 1);
+    }
+
+    #[test]
+    fn clear_pending_exception_logs_the_first_occurrence_only() {
+        let host = FakeExceptionHost::pending();
+        let logged = AtomicBool::new(false);
+        assert!(clear_pending_exception(&host, &logged, "first"));
+        // A second exception still gets cleared; the log line does not repeat.
+        host.pending.set(true);
+        assert!(clear_pending_exception(&host, &logged, "second"));
+        assert_eq!(host.clears.get(), 2);
+        assert!(!host.pending.get());
     }
 }
