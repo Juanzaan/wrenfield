@@ -1,5 +1,5 @@
 //! Generic server-data framework: mode detection plus bounded tab-list, sidebar and
-//! per-mode extractors shared by every gamemode in `docs/SERVER-FEATURES.md`.
+//! per-mode extractors shared by every gamemode in `docs/reference/SERVER-FEATURES.md`.
 //!
 //! Servers expose the same four surfaces in every gamemode - the tab list, the sidebar,
 //! chat and the join address - and only the labels change. This module parses the

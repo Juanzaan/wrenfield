@@ -6,7 +6,7 @@
 
 Lunar One is a private, closed-source rebuild of **Lunar Client for Minecraft 1.8.9**: the same HUD, mod menu, cosmetics, emotes, waypoints, chat and Apollo server features - plus **OneClient's** best ideas and modules neither client has. The core is **Rust** (launcher, JVMTI agent, render pipeline, protocol codecs, config); a thin **Java 8 helper** runs inside the game only where the JVM forces it. Internal crate/executable names remain `ojbs-*`.
 
-It is a fully legitimate client: HUD, performance, cosmetics, QoL and UI only - no combat, movement or inventory cheats, no anti-cheat evasion ([docs/SCOPE.md](docs/SCOPE.md)).
+It is a fully legitimate client: HUD, performance, cosmetics, QoL and UI only - no combat, movement or inventory cheats, no anti-cheat evasion ([docs/policy/SCOPE.md](docs/policy/SCOPE.md)).
 
 ## Where it stands
 
@@ -17,14 +17,14 @@ Honest numbers from the parity audits (`research/81`, `82`, `84`, `85`, `86`). "
 | Modules by name | 99 / 102 in the registry | 102 installed (176 in readable source) | ✅ parity by name |
 | Modules actually drawing | 16 | 102 | 🟡 15.7% - the big gap |
 | Options represented | all 1,553 in the option model | 1,553 | 🟡 bridge wiring in progress |
-| HUD elements with a draw path | 23 + chat | 52 | 🟡 0 fully Lunar-exact |
+| HUD elements with a draw path | 70 ids + chat (55 in the Rust rasterizer) | 52 | 🟡 0 fully Lunar-exact |
 | HUD editor | 10 anchors, multi-select, undo, profiles, snapping | same model | ✅ parity features, defects being burned down |
 | Apollo protocol | all 38 packages, 38 module families decoded | 38 | ✅ breadth, render wiring in progress |
 | Launcher | 71 features audited: 24 parity, 9 better, 14 partial, 15 missing | - | 🟡 ahead in some, behind in MS sign-in |
 | Cosmetics | engine ported (skinning, easings, animation state machine, cloth, emote playback, sprays); Locker UI catalogue-only | full Locker | 🟡 engine ahead, UI behind |
 | Performance | HUD FBO cache, native kernels (3.7x transform, 1.25x mesh, 1.2x hash), OptiFine patches | OptiFine + own patches | 🟡 measured wins, integration in progress |
-| Code | 117,589 Rust lines / 17,079 Java lines | closed | ✅ Rust-first |
-| Tests | 1,337 `#[test]` attributes | closed | ✅ |
+| Code | 156,190 Rust lines / 24,974 Java lines | closed | ✅ Rust-first |
+| Tests | 2,586 `#[test]` attributes | closed | ✅ |
 
 **Net verdict:** substrate ahead of Lunar, player-facing surface behind. The swarm works the gap list top-down.
 
