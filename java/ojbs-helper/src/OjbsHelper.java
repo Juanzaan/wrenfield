@@ -21303,6 +21303,13 @@ public final class OjbsHelper {
             if (jsArgs.length >= 2 && "requestPayload".equals(jsArgs[0])) {
                 String payload = webUiPayload(jsArgs[1]);
                 reply = payload == null ? "null" : payload;
+            } else if (jsArgs.length >= 2 && "serverDiscovery".equals(jsArgs[0])) {
+                reply = webUiServerDiscoveryInvoke(jsArgs[1], jsArgs);
+            } else if (jsArgs.length >= 2 && "serverPing".equals(jsArgs[0])) {
+                if ("ping".equals(jsArgs[1])) {
+                    webUiQueueServerPing(jsArgs.length > 2 ? jsArgs[2] : null);
+                }
+                reply = "null";
             } else if (jsArgs.length >= 2 && "setActiveRoute".equals(jsArgs[0])) {
                 webUiPushRoute(jsArgs[1]);
             } else if (jsArgs.length >= 3 && "setWindowState".equals(jsArgs[0])) {
@@ -21427,10 +21434,12 @@ public final class OjbsHelper {
                     + "\"discord\":{\"isLinked\":false,\"isInCommunity\":false}}";
         }
         if ("conversations".equals(name)) {
-            return "{\"threads\":[],\"service\":\"unknown\"}";
+            return "{\"threads\":[],\"service\":{\"participantLimit\":0,"
+                    + "\"totalConversations\":0,\"maxMessageLength\":0,"
+                    + "\"stickerPacks\":[],\"emojiCategories\":[]}}";
         }
         if ("accounts".equals(name)) {
-            return "{\"accounts\":[],\"selectedAccount\":null}";
+            return webUiAccountsJson();
         }
         if ("mods".equals(name)) {
             return webUiModsJson();
@@ -21454,16 +21463,45 @@ public final class OjbsHelper {
             return "{\"notifications\":[]}";
         }
         if ("hostedWorlds".equals(name)) {
-            return "{\"worlds\":[]}";
+            return "{\"isHostingWorld\":false,\"isInSomeonesHostedWorld\":false,"
+                    + "\"whitelistedUUIDs\":[],\"players\":[],\"title\":\"\","
+                    + "\"description\":\"\"}";
         }
         if ("waypoints".equals(name)) {
-            return "{\"waypoints\":[]}";
+            return "{\"waypoints\":{},\"groups\":[],\"server\":\"\",\"loadedWorld\":\"\","
+                    + "\"knownDimensions\":{},\"activeSortIndex\":0}";
         }
         if ("colors".equals(name)) {
-            return "{}";
+            return "{\"colors\":[]}";
         }
-        if ("cosmeticPreview".equals(name) || "skyblock".equals(name)) {
+        if ("blogPosts".equals(name)) {
+            return "{\"blogPosts\":[]}";
+        }
+        if ("homeNavigation".equals(name)) {
+            return "[]";
+        }
+        if ("homeRadio".equals(name)) {
+            return "{\"currentSong\":\"\",\"musicPlaying\":false,\"volume\":0}";
+        }
+        if ("store".equals(name)) {
+            return "{\"coins\":0}";
+        }
+        if ("outfits".equals(name)) {
+            return "{\"outfits\":[],\"defaultOutfitId\":null}";
+        }
+        if ("lunarPlus".equals(name)) {
+            return "{\"lunarPlus\":{\"isLunarPlus\":false,\"logoColor\":\"#FFF\","
+                    + "\"plusColor\":\"#000000\"}}";
+        }
+        if ("cosmeticPreview".equals(name)) {
             return "null";
+        }
+        if ("skyblock".equals(name)) {
+            return "{\"loaded\":true,\"spiritLeap\":{\"defaultMapView\":\"map\","
+                    + "\"wheelLayout\":\"cardinal\",\"classOrder\":[],\"quickLeapScale\":1,"
+                    + "\"alwaysTint\":false,\"lockClassPositions\":false,\"hoverPop\":true,"
+                    + "\"hideSettings\":false,\"classColors\":{}},\"isOnSkyBlock\":false,"
+                    + "\"locationId\":\"NONE\",\"locations\":[]}";
         }
         return null;
     }
@@ -21869,6 +21907,7 @@ public final class OjbsHelper {
             webUiEvalNoResult("window.lunarInternalAccept && window.lunarInternalAccept("
                     + webUiJsonString("data:" + name) + ", " + payload + ");");
         }
+        webUiFlushRawEvents();
     }
 
     /**
@@ -21894,13 +21933,19 @@ public final class OjbsHelper {
         webUiQueueEvent("settings", webUiSettingsJson());
         webUiQueueEvent("assetsClient", webUiAssetsClientJson());
         webUiQueueEvent("metadata", webUiPayload("metadata"));
-        webUiQueueEvent("accounts", "{\"accounts\":[],\"selectedAccount\":null}");
+        webUiQueueEvent("accounts", webUiAccountsJson());
         webUiQueueEvent("homeButtons", webUiHomeButtonsJson());
         webUiQueueEvent("homeTheme", webUiHomeThemeJson());
+        webUiQueueEvent("homeNavigation", "[]");
+        webUiQueueEvent("homeRadio", "{\"currentSong\":\"\",\"musicPlaying\":false,\"volume\":0}");
         webUiQueueEvent("promotion", "{\"promotions\":[]}");
         webUiQueueSocial();
-        webUiQueueEvent("blogPosts", "{\"posts\":[]}");
+        webUiQueueEvent("blogPosts", "{\"blogPosts\":[]}");
         webUiQueueEvent("alerts", "{\"alerts\":[]}");
+        webUiQueueEvent("store", "{\"coins\":0}");
+        webUiQueueEvent("outfits", "{\"outfits\":[],\"defaultOutfitId\":null}");
+        webUiQueueEvent("lunarPlus", "{\"lunarPlus\":{\"isLunarPlus\":false,"
+                + "\"logoColor\":\"#FFF\",\"plusColor\":\"#000000\"}}");
         wuUiStateDirty = false;
         webUiQueueEvent("uiState", webUiBuildUiState());
     }
@@ -22172,18 +22217,31 @@ public final class OjbsHelper {
         return Double.toString(value);
     }
 
-    /** English strings for the keys the host emits; Pm falls back to the key itself. */
+    /**
+     * English strings for the keys the host emits; Pm falls back to the key itself. The map is
+     * Lunar's own en_US tree (lang/lunar/en_US.json, shipped in lunar-lang.jar), pruned to the
+     * sections the HTML UI reads and bounded to {@link #WU_LANG_MAX_BYTES}. {@code defaultLang}
+     * stays the small built-in map so one reply never carries the tree twice.
+     */
     private static String webUiLanguageJson() {
-        String map = "{\"gui\":{\"components\":{\"singleplayer\":\"Singleplayer\","
+        String map = webUiLanguageMap();
+        if (map == null) {
+            map = webUiLanguageFallback();
+        }
+        return "{\"active\":\"en_US\",\"default\":\"en_US\",\"available\":[\"en_US\"],"
+                + "\"forceUnicode\":false,\"japaneseGlyphVariants\":false,\"lang\":" + map
+                + ",\"defaultLang\":" + webUiLanguageFallback() + "}";
+    }
+
+    /** Hand-written fallback for the handful of keys the host emitted before the lang tree. */
+    private static String webUiLanguageFallback() {
+        return "{\"gui\":{\"components\":{\"singleplayer\":\"Singleplayer\","
                 + "\"multiplayer\":\"Multiplayer\",\"discover\":\"Discover\"}},"
                 + "\"settings\":{\"labels\":{\"store\":\"Store\"}},"
                 + "\"main_menu\":{\"themes\":{\"storeOpenedTitle\":\"Store\","
                 + "\"storeOpenedMessage\":\"Opening the store...\","
                 + "\"storeFailedTitle\":\"Store unavailable\","
                 + "\"storeFailedMessage\":\"Could not open the store\"}}}";
-        return "{\"active\":\"en_US\",\"default\":\"en_US\",\"available\":[\"en_US\"],"
-                + "\"forceUnicode\":false,\"japaneseGlyphVariants\":false,\"lang\":" + map
-                + ",\"defaultLang\":" + map + "}";
     }
 
     /** Mods payload from the pushed mod table, the same rows the menu screen reads. */
@@ -22223,22 +22281,73 @@ public final class OjbsHelper {
 
     private static String webUiSettingsJson() {
         return "{\"general\":[],\"performance\":[],\"controls\":[],\"rewind\":[],"
-                + "\"features\":{},\"settings\":{}}";
+                + "\"features\":" + webUiFeaturesJson() + ",\"settings\":{}}";
     }
 
-    /** assetsclient initial state, matching the bundle's WV1 default shape. */
+    /** assetsclient state: server discovery ready over our bounded server list. */
     private static String webUiAssetsClientJson() {
-        return "{\"state\":\"disconnected\",\"cosmeticState\":\"disconnected\","
-                + "\"serverDiscovery\":{\"state\":\"disconnected\",\"totalServers\":0,"
-                + "\"gameTypes\":[]},\"allowFriendRequests\":true,"
-                + "\"lastSeenVisibility\":\"UNSPECIFIED\","
+        java.util.List<Object> saved = webUiSavedServers();
+        java.util.List<Object> mapped = webUiMappingServers();
+        int total = Math.min(WU_SERVER_MAX, saved.size() + mapped.size());
+        return "{\"state\":\"ready\",\"cosmeticState\":\"disconnected\","
+                + "\"serverDiscovery\":{\"state\":\"ready\",\"totalServers\":" + total
+                + ",\"gameTypes\":" + webUiGameTypesJson(saved, mapped) + "},"
+                + "\"allowFriendRequests\":true,\"lastSeenVisibility\":\"UNSPECIFIED\","
                 + "\"cosmeticOwnershipVisibility\":\"UNSPECIFIED\",\"admin\":false,"
                 + "\"friends\":[],\"friendRequests\":[],\"onlineStatus\":\"OFFLINE\","
                 + "\"discord\":{\"isLinked\":false,\"isInCommunity\":false}}";
     }
 
+    /** The profiles slice: Lunar's profile manager list, loaded so the shell stops waiting. */
     private static String webUiProfilesJson() {
-        return "{\"activeProfile\":\"Default\",\"defaultProfiles\":[],\"profiles\":[]}";
+        if (wuProfilesRead) {
+            return wuProfilesJson;
+        }
+        wuProfilesRead = true;
+        java.util.List<Object> profiles = new java.util.ArrayList<Object>();
+        java.util.List<Object> defaults = new java.util.ArrayList<Object>();
+        String active = "Default";
+        Object root = webUiJsonParse(webUiReadText(
+                webUiLunarFile("settings/game/profile_manager.json"), WU_PROFILES_FILE_MAX));
+        if (root instanceof java.util.List) {
+            java.util.List<?> items = (java.util.List<?>) root;
+            for (int i = 0; i < items.size() && profiles.size() < WU_PROFILE_MAX; i++) {
+                if (!(items.get(i) instanceof java.util.Map)) {
+                    continue;
+                }
+                java.util.Map<?, ?> item = (java.util.Map<?, ?>) items.get(i);
+                String name = webUiMapString(item, "name", WU_TEXT_MAX);
+                if (name == null) {
+                    continue;
+                }
+                java.util.LinkedHashMap<String, Object> profile =
+                        new java.util.LinkedHashMap<String, Object>();
+                String display = webUiMapString(item, "displayName", WU_TEXT_MAX);
+                profile.put("name", name);
+                profile.put("displayName", display == null ? name : display);
+                profile.put("default", Boolean.valueOf(Boolean.TRUE.equals(item.get("default"))));
+                profile.put("active", Boolean.valueOf(Boolean.TRUE.equals(item.get("active"))));
+                profile.put("iconName", webUiMapString(item, "iconName", WU_TEXT_MAX));
+                profile.put("server", webUiMapString(item, "server", WU_TEXT_MAX));
+                profiles.add(profile);
+                if (Boolean.TRUE.equals(item.get("default")) && defaults.size() < WU_PROFILE_MAX) {
+                    defaults.add(profile);
+                }
+                if (Boolean.TRUE.equals(item.get("active"))) {
+                    active = name;
+                }
+            }
+        }
+        StringBuilder out = new StringBuilder(1024);
+        out.append("{\"loaded\":true,\"activeProfile\":")
+                .append(webUiJsonString(active))
+                .append(",\"defaultProfiles\":");
+        webUiJsonAppend(defaults, out);
+        out.append(",\"profiles\":");
+        webUiJsonAppend(profiles, out);
+        out.append('}');
+        wuProfilesJson = out.toString();
+        return wuProfilesJson;
     }
 
     /** Home menu buttons; ids double as language keys. */
@@ -22256,6 +22365,1618 @@ public final class OjbsHelper {
         return "{\"themes\":[{\"id\":\"default\",\"name\":\"Default\",\"splash\":\"\","
                 + "\"isSelected\":true,\"additions\":[]}],\"theme\":\"default\","
                 + "\"additions\":[],\"year\":" + year + ",\"balloonHighscore\":0}";
+    }
+
+    // ---- Web UI host data: JSON, language tree, accounts, servers, features ----------------
+    // Everything below feeds the payload providers above. Reads are bounded, fail-soft and
+    // cached; a missing file or resource leaves the provider on its honest empty shape.
+
+    /** Bound on nesting the Web UI JSON reader accepts from disk or resources. */
+    private static final int WU_JSON_DEPTH_MAX = 32;
+    private static final int WU_LANG_FILE_MAX = 2 * 1024 * 1024;
+    private static final int WU_LANG_MAX_BYTES = 160 * 1024;
+    private static final int WU_ACCOUNTS_FILE_MAX = 1024 * 1024;
+    private static final int WU_PROFILES_FILE_MAX = 256 * 1024;
+    private static final int WU_MODS_FILE_MAX = 256 * 1024;
+    private static final int WU_SERVERS_FILE_MAX = 64 * 1024;
+    private static final int WU_MAPPINGS_FILE_MAX = 16 * 1024 * 1024;
+    private static final int WU_SERVER_MAX = 48;
+    private static final int WU_SERVER_LIST_MAX = 8;
+    private static final int WU_GAMETYPE_MAX = 8;
+    private static final int WU_ACCOUNT_MAX = 8;
+    private static final int WU_PROFILE_MAX = 16;
+    private static final int WU_FEATURE_MAX = 48;
+    private static final int WU_FEATURE_OPTION_MAX = 32;
+    private static final int WU_TEXT_MAX = 256;
+    private static final int WU_PING_TIMEOUT_MILLIS = 4000;
+    private static final int WU_PING_RESPONSE_MAX = 64 * 1024;
+    private static final int WU_PING_INFLIGHT_MAX = 8;
+
+    private static boolean wuLangRead;
+    private static String wuLangMapJson;
+    private static boolean wuAccountsRead;
+    private static String wuAccountsJson;
+    private static boolean wuProfilesRead;
+    private static String wuProfilesJson;
+    private static boolean wuSavedServersRead;
+    private static java.util.List<Object> wuSavedServers;
+    private static boolean wuMappedServersRead;
+    private static java.util.List<Object> wuMappedServers;
+    private static boolean wuDiscoveryRead;
+    private static String wuDiscoveryJson;
+    private static boolean wuFeaturesRead;
+    private static String wuFeaturesJson;
+    private static final java.util.HashSet<String> wuPingsInFlight =
+            new java.util.HashSet<String>();
+
+    /** Tolerant JSON reader: object -> LinkedHashMap, array -> ArrayList, else primitives. */
+    private static Object webUiJsonParse(String text) {
+        if (text == null) {
+            return null;
+        }
+        try {
+            int[] pos = new int[]{0};
+            Object value = webUiJsonValue(text, pos, 0);
+            webUiJsonSkip(text, pos);
+            return value;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static void webUiJsonSkip(String text, int[] pos) {
+        while (pos[0] < text.length() && Character.isWhitespace(text.charAt(pos[0]))) {
+            pos[0]++;
+        }
+    }
+
+    private static Object webUiJsonValue(String text, int[] pos, int depth) {
+        if (depth > WU_JSON_DEPTH_MAX) {
+            throw new IllegalArgumentException("json nesting exceeds " + WU_JSON_DEPTH_MAX);
+        }
+        webUiJsonSkip(text, pos);
+        if (pos[0] >= text.length()) {
+            throw new IllegalArgumentException("json ended early");
+        }
+        char c = text.charAt(pos[0]);
+        if (c == '{') {
+            pos[0]++;
+            java.util.LinkedHashMap<String, Object> map =
+                    new java.util.LinkedHashMap<String, Object>();
+            webUiJsonSkip(text, pos);
+            if (pos[0] < text.length() && text.charAt(pos[0]) == '}') {
+                pos[0]++;
+                return map;
+            }
+            while (true) {
+                webUiJsonSkip(text, pos);
+                if (pos[0] >= text.length() || text.charAt(pos[0]) != '"') {
+                    throw new IllegalArgumentException("json object key expected");
+                }
+                String key = webUiJsonString(text, pos);
+                webUiJsonSkip(text, pos);
+                if (pos[0] >= text.length() || text.charAt(pos[0]) != ':') {
+                    throw new IllegalArgumentException("json object colon expected");
+                }
+                pos[0]++;
+                map.put(key, webUiJsonValue(text, pos, depth + 1));
+                webUiJsonSkip(text, pos);
+                if (pos[0] >= text.length()) {
+                    throw new IllegalArgumentException("json object ended early");
+                }
+                char d = text.charAt(pos[0]++);
+                if (d == '}') {
+                    return map;
+                }
+                if (d != ',') {
+                    throw new IllegalArgumentException("json object separator expected");
+                }
+            }
+        }
+        if (c == '[') {
+            pos[0]++;
+            java.util.ArrayList<Object> list = new java.util.ArrayList<Object>();
+            webUiJsonSkip(text, pos);
+            if (pos[0] < text.length() && text.charAt(pos[0]) == ']') {
+                pos[0]++;
+                return list;
+            }
+            while (true) {
+                list.add(webUiJsonValue(text, pos, depth + 1));
+                webUiJsonSkip(text, pos);
+                if (pos[0] >= text.length()) {
+                    throw new IllegalArgumentException("json array ended early");
+                }
+                char d = text.charAt(pos[0]++);
+                if (d == ']') {
+                    return list;
+                }
+                if (d != ',') {
+                    throw new IllegalArgumentException("json array separator expected");
+                }
+            }
+        }
+        if (c == '"') {
+            return webUiJsonString(text, pos);
+        }
+        if (text.startsWith("true", pos[0])) {
+            pos[0] += 4;
+            return Boolean.TRUE;
+        }
+        if (text.startsWith("false", pos[0])) {
+            pos[0] += 5;
+            return Boolean.FALSE;
+        }
+        if (text.startsWith("null", pos[0])) {
+            pos[0] += 4;
+            return null;
+        }
+        int start = pos[0];
+        while (pos[0] < text.length()) {
+            char n = text.charAt(pos[0]);
+            if ((n >= '0' && n <= '9') || n == '-' || n == '+' || n == '.' || n == 'e'
+                    || n == 'E') {
+                pos[0]++;
+            } else {
+                break;
+            }
+        }
+        if (start == pos[0]) {
+            throw new IllegalArgumentException("json value expected");
+        }
+        String number = text.substring(start, pos[0]);
+        if (number.indexOf('.') >= 0 || number.indexOf('e') >= 0 || number.indexOf('E') >= 0) {
+            return Double.valueOf(number);
+        }
+        try {
+            return Long.valueOf(number);
+        } catch (NumberFormatException ignored) {
+            return Double.valueOf(number);
+        }
+    }
+
+    /** Parses and discards one JSON value; used to project huge documents field by field. */
+    private static void webUiJsonSkipValue(String text, int[] pos, int depth) {
+        if (depth > WU_JSON_DEPTH_MAX) {
+            throw new IllegalArgumentException("json nesting exceeds " + WU_JSON_DEPTH_MAX);
+        }
+        webUiJsonSkip(text, pos);
+        if (pos[0] >= text.length()) {
+            throw new IllegalArgumentException("json ended early");
+        }
+        char c = text.charAt(pos[0]);
+        if (c == '{') {
+            pos[0]++;
+            webUiJsonSkip(text, pos);
+            if (pos[0] < text.length() && text.charAt(pos[0]) == '}') {
+                pos[0]++;
+                return;
+            }
+            while (true) {
+                webUiJsonSkip(text, pos);
+                webUiJsonString(text, pos);
+                webUiJsonSkip(text, pos);
+                if (pos[0] >= text.length() || text.charAt(pos[0]) != ':') {
+                    throw new IllegalArgumentException("json object colon expected");
+                }
+                pos[0]++;
+                webUiJsonSkipValue(text, pos, depth + 1);
+                webUiJsonSkip(text, pos);
+                char d = text.charAt(pos[0]++);
+                if (d == '}') {
+                    return;
+                }
+                if (d != ',') {
+                    throw new IllegalArgumentException("json object separator expected");
+                }
+            }
+        }
+        if (c == '[') {
+            pos[0]++;
+            webUiJsonSkip(text, pos);
+            if (pos[0] < text.length() && text.charAt(pos[0]) == ']') {
+                pos[0]++;
+                return;
+            }
+            while (true) {
+                webUiJsonSkipValue(text, pos, depth + 1);
+                webUiJsonSkip(text, pos);
+                char d = text.charAt(pos[0]++);
+                if (d == ']') {
+                    return;
+                }
+                if (d != ',') {
+                    throw new IllegalArgumentException("json array separator expected");
+                }
+            }
+        }
+        if (c == '"') {
+            webUiJsonString(text, pos);
+            return;
+        }
+        int start = pos[0];
+        while (pos[0] < text.length() && ",}] \t\r\n".indexOf(text.charAt(pos[0])) < 0) {
+            pos[0]++;
+        }
+        if (start == pos[0]) {
+            throw new IllegalArgumentException("json value expected");
+        }
+    }
+
+    private static String webUiJsonString(String text, int[] pos) {
+        pos[0]++;
+        StringBuilder out = new StringBuilder();
+        while (pos[0] < text.length()) {
+            char c = text.charAt(pos[0]++);
+            if (c == '"') {
+                return out.toString();
+            }
+            if (c != '\\') {
+                out.append(c);
+                continue;
+            }
+            if (pos[0] >= text.length()) {
+                break;
+            }
+            char esc = text.charAt(pos[0]++);
+            switch (esc) {
+                case '"': out.append('"'); break;
+                case '\\': out.append('\\'); break;
+                case '/': out.append('/'); break;
+                case 'b': out.append('\b'); break;
+                case 'f': out.append('\f'); break;
+                case 'n': out.append('\n'); break;
+                case 'r': out.append('\r'); break;
+                case 't': out.append('\t'); break;
+                case 'u':
+                    if (pos[0] + 4 > text.length()) {
+                        throw new IllegalArgumentException("json unicode escape truncated");
+                    }
+                    out.append((char) Integer.parseInt(text.substring(pos[0], pos[0] + 4), 16));
+                    pos[0] += 4;
+                    break;
+                default:
+                    throw new IllegalArgumentException("json bad escape");
+            }
+        }
+        throw new IllegalArgumentException("json string unterminated");
+    }
+
+    /** Serializes a parsed tree (or any Map/List/primitive) back to compact JSON. */
+    private static String webUiJsonText(Object value) {
+        StringBuilder out = new StringBuilder();
+        webUiJsonAppend(value, out);
+        return out.toString();
+    }
+
+    private static void webUiJsonAppend(Object value, StringBuilder out) {
+        if (value == null) {
+            out.append("null");
+            return;
+        }
+        if (value instanceof String) {
+            out.append(webUiJsonString((String) value));
+            return;
+        }
+        if (value instanceof Boolean) {
+            out.append(((Boolean) value).booleanValue() ? "true" : "false");
+            return;
+        }
+        if (value instanceof Double || value instanceof Float) {
+            double d = ((Number) value).doubleValue();
+            out.append(Double.isNaN(d) || Double.isInfinite(d) ? "0" : webUiNumber(d));
+            return;
+        }
+        if (value instanceof Number) {
+            out.append(value.toString());
+            return;
+        }
+        if (value instanceof java.util.Map) {
+            out.append('{');
+            boolean first = true;
+            for (java.util.Map.Entry<?, ?> entry : ((java.util.Map<?, ?>) value).entrySet()) {
+                if (!first) {
+                    out.append(',');
+                }
+                first = false;
+                out.append(webUiJsonString(String.valueOf(entry.getKey()))).append(':');
+                webUiJsonAppend(entry.getValue(), out);
+            }
+            out.append('}');
+            return;
+        }
+        if (value instanceof java.util.List) {
+            out.append('[');
+            java.util.List<?> list = (java.util.List<?>) value;
+            for (int i = 0; i < list.size(); i++) {
+                if (i > 0) {
+                    out.append(',');
+                }
+                webUiJsonAppend(list.get(i), out);
+            }
+            out.append(']');
+            return;
+        }
+        out.append(webUiJsonString(String.valueOf(value)));
+    }
+
+    private static java.util.Map<?, ?> webUiMap(Object value) {
+        return value instanceof java.util.Map ? (java.util.Map<?, ?>) value : null;
+    }
+
+    private static java.util.List<?> webUiList(Object value) {
+        return value instanceof java.util.List ? (java.util.List<?>) value : null;
+    }
+
+    private static String webUiMapString(java.util.Map<?, ?> map, String key, int maxLength) {
+        if (map == null) {
+            return null;
+        }
+        Object value = map.get(key);
+        if (value == null) {
+            return null;
+        }
+        String text = String.valueOf(value).trim();
+        if (text.length() == 0) {
+            return null;
+        }
+        return truncate(text, maxLength);
+    }
+
+    private static Object webUiJsonPath(Object root, String path) {
+        Object node = root;
+        String[] parts = path.split("\\.");
+        for (int i = 0; i < parts.length; i++) {
+            if (!(node instanceof java.util.Map)) {
+                return null;
+            }
+            node = ((java.util.Map<?, ?>) node).get(parts[i]);
+            if (node == null) {
+                return null;
+            }
+        }
+        return node;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void webUiJsonPutPath(java.util.Map<String, Object> into, String path,
+            Object value) {
+        String[] parts = path.split("\\.");
+        java.util.Map<String, Object> node = into;
+        for (int i = 0; i < parts.length - 1; i++) {
+            Object child = node.get(parts[i]);
+            if (!(child instanceof java.util.Map)) {
+                child = new java.util.LinkedHashMap<String, Object>();
+                node.put(parts[i], child);
+            }
+            node = (java.util.Map<String, Object>) child;
+        }
+        node.put(parts[parts.length - 1], value);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void webUiJsonMerge(java.util.Map<String, Object> into,
+            java.util.Map<?, ?> from) {
+        for (java.util.Map.Entry<?, ?> entry : from.entrySet()) {
+            String key = String.valueOf(entry.getKey());
+            Object old = into.get(key);
+            Object value = entry.getValue();
+            if (old instanceof java.util.Map && value instanceof java.util.Map) {
+                webUiJsonMerge((java.util.Map<String, Object>) old,
+                        (java.util.Map<?, ?>) value);
+            } else {
+                into.put(key, value);
+            }
+        }
+    }
+
+    private static File webUiLunarFile(String relative) {
+        return new File(new File(System.getProperty("user.home", "."), ".lunarclient"),
+                relative.replace('/', File.separatorChar));
+    }
+
+    private static File webUiLauncherFile(String name) {
+        String appData = System.getenv("APPDATA");
+        File base = appData == null || appData.trim().length() == 0
+                ? new File(System.getProperty("user.home", "."), "AppData/Roaming/ojbs")
+                : new File(appData, "ojbs");
+        return new File(base, name);
+    }
+
+    private static String webUiReadText(File file, int maxBytes) {
+        byte[] data = webUiReadFile(file, maxBytes);
+        return data == null ? null : new String(data,
+                java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    private static byte[] webUiReadFile(File file, int maxBytes) {
+        if (file == null || !file.isFile()) {
+            return null;
+        }
+        java.io.FileInputStream in = null;
+        try {
+            long length = file.length();
+            if (length <= 0L || length > maxBytes) {
+                return null;
+            }
+            in = new java.io.FileInputStream(file);
+            byte[] data = new byte[(int) length];
+            int off = 0;
+            while (off < data.length) {
+                int n = in.read(data, off, data.length - off);
+                if (n < 0) {
+                    break;
+                }
+                off += n;
+            }
+            return off == data.length ? data : null;
+        } catch (Throwable t) {
+            return null;
+        } finally {
+            if (in != null) {
+                try {
+                    in.close();
+                } catch (Throwable ignored) {
+                    // read-only, nothing to recover
+                }
+            }
+        }
+    }
+
+    private static byte[] webUiReadResource(String path, int maxBytes) {
+        java.io.InputStream in = null;
+        try {
+            in = OjbsHelper.class.getResourceAsStream(path);
+            if (in == null && OjbsHelper.class.getClassLoader() != null) {
+                in = OjbsHelper.class.getClassLoader().getResourceAsStream(
+                        path.startsWith("/") ? path.substring(1) : path);
+            }
+            if (in == null) {
+                return null;
+            }
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] buffer = new byte[8192];
+            int total = 0;
+            while (total < maxBytes) {
+                int n = in.read(buffer, 0, Math.min(buffer.length, maxBytes - total));
+                if (n < 0) {
+                    break;
+                }
+                out.write(buffer, 0, n);
+                total += n;
+            }
+            return total == 0 ? null : out.toByteArray();
+        } catch (Throwable t) {
+            return null;
+        } finally {
+            if (in != null) {
+                try {
+                    in.close();
+                } catch (Throwable ignored) {
+                    // resource stream, nothing to recover
+                }
+            }
+        }
+    }
+
+    /** Sections of Lunar's en_US tree kept for the HTML UI, highest value first. */
+    private static final String[] WU_LANG_PATHS = {
+        "gui", "main_menu", "settings.labels", "settings.buttons", "user", "messages",
+        "time", "date", "shared_info", "polling_rate", "lunar", "live_experience",
+        "language", "rewind", "safety", "features", "popups",
+    };
+
+    /**
+     * Lunar's en_US language tree pruned to {@link #WU_LANG_PATHS} and capped at
+     * {@link #WU_LANG_MAX_BYTES}. Served from lunar-lang.jar ({@code /lang/lunar/en_US.json})
+     * on the game classpath; null when the resource is missing or unparsable.
+     */
+    private static String webUiLanguageMap() {
+        if (wuLangRead) {
+            return wuLangMapJson;
+        }
+        wuLangRead = true;
+        try {
+            byte[] data = webUiReadResource("/lang/lunar/en_US.json", WU_LANG_FILE_MAX);
+            Object root = data == null ? null
+                    : webUiJsonParse(new String(data,
+                            java.nio.charset.StandardCharsets.UTF_8));
+            if (!(root instanceof java.util.Map)) {
+                return null;
+            }
+            java.util.LinkedHashMap<String, Object> kept =
+                    new java.util.LinkedHashMap<String, Object>();
+            int total = 0;
+            for (int i = 0; i < WU_LANG_PATHS.length; i++) {
+                Object sub = webUiJsonPath(root, WU_LANG_PATHS[i]);
+                if (sub == null) {
+                    continue;
+                }
+                java.util.LinkedHashMap<String, Object> one =
+                        new java.util.LinkedHashMap<String, Object>();
+                webUiJsonPutPath(one, WU_LANG_PATHS[i], sub);
+                String section = webUiJsonText(one);
+                if (total + section.length() > WU_LANG_MAX_BYTES) {
+                    continue;
+                }
+                webUiJsonMerge(kept, one);
+                total += section.length();
+            }
+            if (!kept.isEmpty()) {
+                wuLangMapJson = webUiJsonText(kept);
+            }
+        } catch (Throwable ignored) {
+            // fall back to the hand-written map
+        }
+        return wuLangMapJson;
+    }
+
+    /**
+     * The accounts payload: Lunar's account store (settings/game/accounts.json) projected to
+     * the fields the UI reads. Never includes tokens; a missing store yields the empty shape.
+     */
+    private static String webUiAccountsJson() {
+        if (wuAccountsRead) {
+            return wuAccountsJson;
+        }
+        wuAccountsRead = true;
+        java.util.List<Object> accounts = new java.util.ArrayList<Object>();
+        Object selected = null;
+        Object root = webUiJsonParse(webUiReadText(
+                webUiLunarFile("settings/game/accounts.json"), WU_ACCOUNTS_FILE_MAX));
+        java.util.Map<?, ?> doc = webUiMap(root);
+        String activeId = webUiMapString(doc, "activeAccountLocalId", WU_TEXT_MAX);
+        java.util.Map<?, ?> byId = doc == null ? null : webUiMap(doc.get("accounts"));
+        if (byId != null) {
+            for (Object key : byId.keySet()) {
+                if (accounts.size() >= WU_ACCOUNT_MAX) {
+                    break;
+                }
+                java.util.Map<?, ?> account = webUiMap(byId.get(key));
+                if (account == null) {
+                    continue;
+                }
+                String localId = webUiMapString(account, "localId", WU_TEXT_MAX);
+                if (localId == null) {
+                    localId = truncate(String.valueOf(key), WU_TEXT_MAX);
+                }
+                java.util.Map<?, ?> minecraft = webUiMap(account.get("minecraftProfile"));
+                String username = webUiMapString(account, "username", WU_TEXT_MAX);
+                if (username == null) {
+                    username = webUiMapString(minecraft, "name", WU_TEXT_MAX);
+                }
+                String uuid = webUiDashedUuid(webUiMapString(minecraft, "id", WU_TEXT_MAX));
+                if (username == null || uuid == null) {
+                    continue;
+                }
+                java.util.LinkedHashMap<String, Object> entry =
+                        new java.util.LinkedHashMap<String, Object>();
+                entry.put("uuid", uuid);
+                entry.put("username", username);
+                entry.put("localId", localId);
+                entry.put("type", webUiMapString(account, "type", WU_TEXT_MAX));
+                entry.put("loading", Boolean.FALSE);
+                entry.put("invalid", Boolean.FALSE);
+                accounts.add(entry);
+                if (activeId != null && activeId.equals(localId)) {
+                    selected = entry;
+                }
+            }
+        }
+        if (selected == null && !accounts.isEmpty()) {
+            selected = accounts.get(0);
+        }
+        StringBuilder out = new StringBuilder(512);
+        out.append("{\"accounts\":");
+        webUiJsonAppend(accounts, out);
+        out.append(",\"selectedAccount\":");
+        webUiJsonAppend(selected, out);
+        out.append(",\"loggingIn\":false,\"addingAccount\":false}");
+        wuAccountsJson = out.toString();
+        return wuAccountsJson;
+    }
+
+    /** 32 hex digits (or an already dashed id) to the dashed UUID the UI renders. */
+    private static String webUiDashedUuid(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        String hex = raw.trim().replace("-", "");
+        if (hex.length() != 32) {
+            return truncate(raw.trim(), WU_TEXT_MAX);
+        }
+        for (int i = 0; i < hex.length(); i++) {
+            if (Character.digit(hex.charAt(i), 16) < 0) {
+                return truncate(raw.trim(), WU_TEXT_MAX);
+            }
+        }
+        return hex.substring(0, 8) + "-" + hex.substring(8, 12) + "-" + hex.substring(12, 16)
+                + "-" + hex.substring(16, 20) + "-" + hex.substring(20);
+    }
+
+    // ---- Web UI server discovery and feature map ------------------------------------------
+
+    /** Top-level mappings fields kept per server; everything else is parsed and dropped. */
+    private static final String[] WU_MAPPING_KEYS = {
+        "id", "name", "primaryAddress", "primaryColor", "addresses", "regions", "gameTypes",
+        "images", "inactive",
+    };
+
+    /** Saved servers from the launcher's servers.json, as bounded discovery entries. */
+    private static java.util.List<Object> webUiSavedServers() {
+        if (wuSavedServersRead) {
+            return wuSavedServers;
+        }
+        wuSavedServersRead = true;
+        java.util.List<Object> entries = new java.util.ArrayList<Object>();
+        Object root = webUiJsonParse(webUiReadText(
+                webUiLauncherFile("servers.json"), WU_SERVERS_FILE_MAX));
+        java.util.List<?> items = webUiList(root);
+        if (items != null) {
+            for (int i = 0; i < items.size() && entries.size() < WU_SERVER_MAX; i++) {
+                java.util.Map<?, ?> item = webUiMap(items.get(i));
+                if (item == null) {
+                    continue;
+                }
+                String address = webUiMapString(item, "address", WU_TEXT_MAX);
+                if (address == null) {
+                    continue;
+                }
+                String name = webUiMapString(item, "name", WU_TEXT_MAX);
+                java.util.LinkedHashMap<String, Object> entry =
+                        webUiServerEntry(name == null ? address : name, address);
+                Object port = item.get("port");
+                if (port instanceof Number) {
+                    int p = ((Number) port).intValue();
+                    if (p > 0 && p <= 65535) {
+                        entry.put("port", Integer.valueOf(p));
+                    }
+                }
+                String note = webUiMapString(item, "note", WU_TEXT_MAX);
+                if (note != null) {
+                    entry.put("note", note);
+                }
+                entries.add(entry);
+            }
+        }
+        wuSavedServers = entries;
+        return wuSavedServers;
+    }
+
+    private static java.util.LinkedHashMap<String, Object> webUiServerEntry(String name,
+            String address) {
+        java.util.LinkedHashMap<String, Object> entry =
+                new java.util.LinkedHashMap<String, Object>();
+        entry.put("id", address);
+        entry.put("name", name);
+        entry.put("address", address);
+        java.util.List<Object> addresses = new java.util.ArrayList<Object>(1);
+        addresses.add(address);
+        entry.put("addresses", addresses);
+        entry.put("regions", new java.util.ArrayList<Object>());
+        entry.put("gameTypes", new java.util.ArrayList<Object>());
+        entry.put("logo", "");
+        entry.put("background", "");
+        return entry;
+    }
+
+    /** Lunar mappings snapshot: -Dojbs.webui.mappings, else %APPDATA%\ojbs\server-mappings.json. */
+    private static File webUiMappingsFile() {
+        String override = System.getProperty("ojbs.webui.mappings", "");
+        if (override != null && override.trim().length() > 0) {
+            return new File(override.trim());
+        }
+        return webUiLauncherFile("server-mappings.json");
+    }
+
+    /**
+     * Projected read of Lunar's server mappings (servers.json). Each array entry is parsed
+     * field by field and only {@link #WU_MAPPING_KEYS} are materialised, so a multi-megabyte
+     * document never becomes a full object tree. Bounded to {@link #WU_SERVER_MAX}.
+     */
+    private static java.util.List<Object> webUiMappingServers() {
+        if (wuMappedServersRead) {
+            return wuMappedServers;
+        }
+        wuMappedServersRead = true;
+        java.util.List<Object> entries = new java.util.ArrayList<Object>();
+        String text = webUiReadText(webUiMappingsFile(), WU_MAPPINGS_FILE_MAX);
+        if (text != null) {
+            try {
+                int[] pos = new int[]{0};
+                webUiJsonSkip(text, pos);
+                if (pos[0] < text.length() && text.charAt(pos[0]) == '[') {
+                    pos[0]++;
+                    while (entries.size() < WU_SERVER_MAX) {
+                        webUiJsonSkip(text, pos);
+                        if (pos[0] >= text.length()) {
+                            break;
+                        }
+                        char c = text.charAt(pos[0]);
+                        if (c == ']') {
+                            break;
+                        }
+                        if (c == ',') {
+                            pos[0]++;
+                            continue;
+                        }
+                        if (c != '{') {
+                            webUiJsonSkipValue(text, pos, 0);
+                            continue;
+                        }
+                        java.util.LinkedHashMap<String, Object> kept =
+                                new java.util.LinkedHashMap<String, Object>();
+                        webUiMappingFields(text, pos, kept);
+                        java.util.LinkedHashMap<String, Object> entry =
+                                webUiMappingEntry(kept);
+                        if (entry != null) {
+                            entries.add(entry);
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
+                // a malformed snapshot keeps whatever was read before the error
+            }
+        }
+        wuMappedServers = entries;
+        return wuMappedServers;
+    }
+
+    private static void webUiMappingFields(String text, int[] pos,
+            java.util.Map<String, Object> out) {
+        pos[0]++; // {
+        webUiJsonSkip(text, pos);
+        if (pos[0] < text.length() && text.charAt(pos[0]) == '}') {
+            pos[0]++;
+            return;
+        }
+        while (true) {
+            webUiJsonSkip(text, pos);
+            String key = webUiJsonString(text, pos);
+            webUiJsonSkip(text, pos);
+            if (pos[0] >= text.length() || text.charAt(pos[0]) != ':') {
+                throw new IllegalArgumentException("json object colon expected");
+            }
+            pos[0]++;
+            boolean keep = false;
+            for (int i = 0; i < WU_MAPPING_KEYS.length; i++) {
+                if (WU_MAPPING_KEYS[i].equals(key)) {
+                    keep = true;
+                    break;
+                }
+            }
+            if (keep) {
+                out.put(key, webUiJsonValue(text, pos, 1));
+            } else {
+                webUiJsonSkipValue(text, pos, 1);
+            }
+            webUiJsonSkip(text, pos);
+            char d = text.charAt(pos[0]++);
+            if (d == '}') {
+                return;
+            }
+            if (d != ',') {
+                throw new IllegalArgumentException("json object separator expected");
+            }
+        }
+    }
+
+    private static java.util.LinkedHashMap<String, Object> webUiMappingEntry(
+            java.util.Map<String, Object> kept) {
+        if (Boolean.TRUE.equals(kept.get("inactive"))) {
+            return null;
+        }
+        java.util.List<?> rawAddresses = webUiList(kept.get("addresses"));
+        String address = webUiMapString(kept, "primaryAddress", WU_TEXT_MAX);
+        if (address == null && rawAddresses != null && !rawAddresses.isEmpty()) {
+            address = truncate(String.valueOf(rawAddresses.get(0)).trim(), WU_TEXT_MAX);
+        }
+        if (address == null) {
+            return null;
+        }
+        String name = webUiMapString(kept, "name", WU_TEXT_MAX);
+        java.util.LinkedHashMap<String, Object> entry =
+                webUiServerEntry(name == null ? address : name, address);
+        String id = webUiMapString(kept, "id", WU_TEXT_MAX);
+        if (id != null) {
+            entry.put("id", id);
+        }
+        String color = webUiMapString(kept, "primaryColor", WU_TEXT_MAX);
+        if (color != null) {
+            entry.put("primaryColor", color);
+        }
+        java.util.List<Object> addresses = new java.util.ArrayList<Object>();
+        if (rawAddresses != null) {
+            for (int i = 0; i < rawAddresses.size() && addresses.size() < WU_SERVER_LIST_MAX;
+                    i++) {
+                String value = truncate(String.valueOf(rawAddresses.get(i)).trim(), WU_TEXT_MAX);
+                if (value.length() > 0) {
+                    addresses.add(value);
+                }
+            }
+        }
+        if (addresses.isEmpty()) {
+            addresses.add(address);
+        }
+        entry.put("addresses", addresses);
+        entry.put("regions", webUiStringList(kept.get("regions"), WU_SERVER_LIST_MAX));
+        entry.put("gameTypes", webUiStringList(kept.get("gameTypes"), WU_GAMETYPE_MAX));
+        java.util.Map<?, ?> images = webUiMap(kept.get("images"));
+        if (images != null) {
+            String logo = webUiMapString(images, "logo-64", WU_TEXT_MAX);
+            if (logo == null) {
+                logo = webUiMapString(images, "logo", WU_TEXT_MAX);
+            }
+            if (logo != null) {
+                entry.put("logo", logo);
+            }
+            String background = webUiMapString(images, "background-480", WU_TEXT_MAX);
+            if (background == null) {
+                background = webUiMapString(images, "background", WU_TEXT_MAX);
+            }
+            if (background != null) {
+                entry.put("background", background);
+            }
+        }
+        return entry;
+    }
+
+    /** Bounded string copy of a parsed JSON array (or a lone string). */
+    private static java.util.List<Object> webUiStringList(Object value, int max) {
+        java.util.List<Object> out = new java.util.ArrayList<Object>();
+        java.util.List<?> list = webUiList(value);
+        if (list != null) {
+            for (int i = 0; i < list.size() && out.size() < max; i++) {
+                String text = truncate(String.valueOf(list.get(i)).trim(), WU_TEXT_MAX);
+                if (text.length() > 0) {
+                    out.add(text);
+                }
+            }
+        } else if (value instanceof String) {
+            String text = truncate(((String) value).trim(), WU_TEXT_MAX);
+            if (text.length() > 0) {
+                out.add(text);
+            }
+        }
+        return out;
+    }
+
+    /** Game type badges for assetsClient.serverDiscovery: unique names, icon 0. */
+    private static String webUiGameTypesJson(java.util.List<Object> saved,
+            java.util.List<Object> mapped) {
+        java.util.LinkedHashSet<String> names = new java.util.LinkedHashSet<String>();
+        java.util.List<Object>[] groups = new java.util.List[]{saved, mapped};
+        for (int g = 0; g < groups.length; g++) {
+            java.util.List<Object> group = groups[g];
+            for (int i = 0; i < group.size() && names.size() < WU_GAMETYPE_MAX; i++) {
+                java.util.Map<?, ?> entry = webUiMap(group.get(i));
+                if (entry == null) {
+                    continue;
+                }
+                java.util.List<?> types = webUiList(entry.get("gameTypes"));
+                if (types == null) {
+                    continue;
+                }
+                for (int t = 0; t < types.size() && names.size() < WU_GAMETYPE_MAX; t++) {
+                    names.add(String.valueOf(types.get(t)));
+                }
+            }
+        }
+        StringBuilder out = new StringBuilder("[");
+        int i = 0;
+        for (String name : names) {
+            if (i++ > 0) {
+                out.append(',');
+            }
+            out.append("{\"name\":").append(webUiJsonString(name))
+                    .append(",\"icon\":0}");
+        }
+        return out.append(']').toString();
+    }
+
+    private static java.util.Map<?, ?> webUiFindMapping(java.util.List<Object> mapped,
+            java.util.Map<?, ?> entry) {
+        String address = webUiMapString(entry, "address", WU_TEXT_MAX);
+        if (address == null) {
+            return null;
+        }
+        for (int i = 0; i < mapped.size(); i++) {
+            java.util.Map<?, ?> candidate = webUiMap(mapped.get(i));
+            if (candidate == null) {
+                continue;
+            }
+            java.util.List<?> addresses = webUiList(candidate.get("addresses"));
+            if (addresses != null) {
+                for (int a = 0; a < addresses.size(); a++) {
+                    if (address.equalsIgnoreCase(String.valueOf(addresses.get(a)))) {
+                        return candidate;
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * discoverServers reply: Lunar ServerSection objects built from the saved servers and,
+     * when a mappings snapshot is available, Lunar's mapping entries (enriched into the
+     * saved ones by address). Bounded by {@link #WU_SERVER_MAX}.
+     */
+    private static String webUiDiscoverySectionsJson() {
+        if (wuDiscoveryRead) {
+            return wuDiscoveryJson;
+        }
+        wuDiscoveryRead = true;
+        java.util.List<Object> saved = webUiSavedServers();
+        java.util.List<Object> mapped = webUiMappingServers();
+        java.util.List<Object> your = new java.util.ArrayList<Object>();
+        for (int i = 0; i < saved.size(); i++) {
+            java.util.Map<?, ?> source = webUiMap(saved.get(i));
+            java.util.LinkedHashMap<String, Object> entry =
+                    new java.util.LinkedHashMap<String, Object>();
+            if (source != null) {
+                for (java.util.Map.Entry<?, ?> field : source.entrySet()) {
+                    entry.put(String.valueOf(field.getKey()), field.getValue());
+                }
+            }
+            java.util.Map<?, ?> match = webUiFindMapping(mapped, source);
+            if (match != null) {
+                for (String field : new String[]{"id", "regions", "gameTypes", "logo",
+                        "background", "primaryColor"}) {
+                    Object value = match.get(field);
+                    if (value != null && (!(value instanceof String)
+                            || ((String) value).length() > 0)) {
+                        entry.put(field, value);
+                    }
+                }
+            }
+            your.add(entry);
+        }
+        java.util.List<Object> featured = new java.util.ArrayList<Object>();
+        for (int i = 0; i < mapped.size() && your.size() + featured.size() < WU_SERVER_MAX;
+                i++) {
+            java.util.Map<?, ?> candidate = webUiMap(mapped.get(i));
+            boolean known = false;
+            for (int y = 0; y < your.size() && !known; y++) {
+                known = webUiFindMapping(java.util.Collections.singletonList(candidate),
+                        webUiMap(your.get(y))) != null;
+            }
+            if (!known) {
+                featured.add(candidate);
+            }
+        }
+        StringBuilder out = new StringBuilder(4096);
+        out.append('[');
+        if (!your.isEmpty()) {
+            out.append(webUiServerSection("yourServers", "Your Servers", your));
+        }
+        if (!featured.isEmpty()) {
+            if (!your.isEmpty()) {
+                out.append(',');
+            }
+            out.append(webUiServerSection("featured", "Featured", featured));
+        }
+        out.append(']');
+        wuDiscoveryJson = out.toString();
+        return wuDiscoveryJson;
+    }
+
+    private static String webUiServerSection(String id, String name,
+            java.util.List<Object> entries) {
+        StringBuilder out = new StringBuilder(2048);
+        out.append("{\"id\":").append(webUiJsonString(id))
+                .append(",\"name\":").append(webUiJsonString(name))
+                .append(",\"icon\":0,\"showNotInterested\":false,\"cardSize\":\"md\",\"cards\":[");
+        for (int i = 0; i < entries.size(); i++) {
+            if (i > 0) {
+                out.append(',');
+            }
+            webUiAppendServerCard(out, webUiMap(entries.get(i)));
+        }
+        out.append("],\"description\":\"\"}");
+        return out.toString();
+    }
+
+    private static void webUiAppendServerCard(StringBuilder out, java.util.Map<?, ?> entry) {
+        if (entry == null) {
+            out.append("null");
+            return;
+        }
+        String address = webUiMapString(entry, "address", WU_TEXT_MAX);
+        String name = webUiMapString(entry, "name", WU_TEXT_MAX);
+        String id = webUiMapString(entry, "id", WU_TEXT_MAX);
+        if (id == null) {
+            id = address;
+        }
+        out.append("{\"recommendationId\":")
+                .append(webUiJsonString("ojbs:" + address))
+                .append(",\"serverMappingsId\":").append(webUiJsonString(id))
+                .append(",\"name\":").append(webUiJsonString(name))
+                .append(",\"logoUrl\":").append(webUiJsonString(webUiEmptyIfNull(
+                        entry.get("logo"))))
+                .append(",\"backgroundUrl\":").append(webUiJsonString(webUiEmptyIfNull(
+                        entry.get("background"))));
+        String color = webUiMapString(entry, "primaryColor", WU_TEXT_MAX);
+        if (color != null) {
+            out.append(",\"primaryColor\":").append(webUiJsonString(color));
+        }
+        out.append(",\"primaryAddress\":").append(webUiJsonString(address))
+                .append(",\"badge\":\"BADGE_UNSPECIFIED\",\"lastJoined\":null")
+                .append(",\"gameTypes\":");
+        webUiAppendGameTypeObjects(out, entry.get("gameTypes"));
+        out.append(",\"announcement\":null,\"regionCodes\":");
+        webUiAppendStringArray(out, entry.get("regions"));
+        out.append('}');
+    }
+
+    private static void webUiAppendGameTypeObjects(StringBuilder out, Object value) {
+        out.append('[');
+        java.util.List<?> types = webUiList(value);
+        if (types != null) {
+            for (int i = 0; i < types.size() && i < WU_GAMETYPE_MAX; i++) {
+                if (i > 0) {
+                    out.append(',');
+                }
+                out.append("{\"name\":")
+                        .append(webUiJsonString(truncate(String.valueOf(types.get(i)),
+                                WU_TEXT_MAX)))
+                        .append(",\"icon\":0}");
+            }
+        }
+        out.append(']');
+    }
+
+    private static void webUiAppendStringArray(StringBuilder out, Object value) {
+        out.append('[');
+        java.util.List<?> list = webUiList(value);
+        if (list != null) {
+            for (int i = 0; i < list.size() && i < WU_SERVER_LIST_MAX; i++) {
+                if (i > 0) {
+                    out.append(',');
+                }
+                out.append(webUiJsonString(truncate(String.valueOf(list.get(i)),
+                        WU_TEXT_MAX)));
+            }
+        }
+        out.append(']');
+    }
+
+    private static String webUiEmptyIfNull(Object value) {
+        return value instanceof String ? (String) value : "";
+    }
+
+    /** searchServers reply: the flat card list filtered by name or address. */
+    private static String webUiServerSearchJson(String query) {
+        String needle = query == null ? "" : query.trim().toLowerCase(java.util.Locale.ROOT);
+        java.util.List<Object> all = new java.util.ArrayList<Object>();
+        all.addAll(webUiSavedServers());
+        all.addAll(webUiMappingServers());
+        StringBuilder out = new StringBuilder(2048);
+        out.append('[');
+        int count = 0;
+        for (int i = 0; i < all.size() && count < WU_SERVER_MAX; i++) {
+            java.util.Map<?, ?> entry = webUiMap(all.get(i));
+            String name = webUiMapString(entry, "name", WU_TEXT_MAX);
+            String address = webUiMapString(entry, "address", WU_TEXT_MAX);
+            if (needle.length() > 0
+                    && (name == null || !name.toLowerCase(java.util.Locale.ROOT).contains(needle))
+                    && (address == null
+                            || !address.toLowerCase(java.util.Locale.ROOT).contains(needle))) {
+                continue;
+            }
+            if (count > 0) {
+                out.append(',');
+            }
+            count++;
+            webUiAppendServerCard(out, entry);
+        }
+        out.append(']');
+        return out.toString();
+    }
+
+    /** Bridge methods of the serverDiscovery provider. */
+    private static String webUiServerDiscoveryInvoke(String method, String[] args) {
+        if (method == null) {
+            return "null";
+        }
+        if ("discoverServers".equals(method)) {
+            return webUiDiscoverySectionsJson();
+        }
+        if ("searchServers".equals(method)) {
+            return webUiServerSearchJson(args.length > 2 ? args[2] : "");
+        }
+        if ("loadAutocompleteSuggestions".equals(method)) {
+            return "[]";
+        }
+        if ("loadServerModal".equals(method)) {
+            return "{}";
+        }
+        return "null";
+    }
+
+    /**
+     * settings.features: feature id -> Lunar option nodes. Values come from the active
+     * profile's mods.json (settings/game/&lt;profile&gt;/mods.json) and from the pushed option
+     * specs; the feature/option pairs the HTML UI reads but those files may omit are added
+     * explicitly. Unknown values are never invented - a node only exists when a value does.
+     */
+    private static String webUiFeaturesJson() {
+        if (wuFeaturesRead) {
+            return wuFeaturesJson;
+        }
+        wuFeaturesRead = true;
+        java.util.LinkedHashMap<String, java.util.List<Object>> features =
+                new java.util.LinkedHashMap<String, java.util.List<Object>>();
+        Object root = webUiJsonParse(webUiReadText(webUiLunarModsFile(), WU_MODS_FILE_MAX));
+        java.util.Map<?, ?> doc = webUiMap(root);
+        if (doc != null) {
+            for (Object key : doc.keySet()) {
+                if (features.size() >= WU_FEATURE_MAX) {
+                    break;
+                }
+                String id = webUiFeatureId(String.valueOf(key));
+                if (id == null) {
+                    continue;
+                }
+                java.util.List<Object> options = new java.util.ArrayList<Object>();
+                webUiFeatureOptions(doc.get(key), options, 0);
+                features.put(id, options);
+            }
+        }
+        String[] table = modTable;
+        for (int r = 0; r < table.length; r++) {
+            String row = table[r];
+            if (row == null) {
+                continue;
+            }
+            String[] fields = row.split("\\|", -1);
+            String id = fields.length > 0 ? fields[0].trim() : "";
+            if (id.length() == 0) {
+                continue;
+            }
+            String[] specs;
+            synchronized (MENU_LOCK) {
+                int slot = indexOfModLocked(id);
+                specs = slot < 0 ? null : optionSpecs[slot];
+            }
+            if (specs == null) {
+                continue;
+            }
+            for (int i = 0; i < specs.length; i++) {
+                String spec = specs[i];
+                if (spec == null) {
+                    continue;
+                }
+                String[] parts = spec.split("\\|", -1);
+                if (parts.length < 2) {
+                    continue;
+                }
+                String key = parts[0].trim();
+                String type = parts[1].trim();
+                String value = parts.length > 2 ? parts[2].trim() : "";
+                if (key.length() > 0) {
+                    webUiAddFeatureOption(features, id, key, webUiSpecValue(type, value));
+                }
+            }
+        }
+        // Pairs the UI reads through settings.features that mods.json may not carry.
+        webUiAddFeatureOption(features, "WAYPOINTS", "waypointBeams", Boolean.TRUE);
+        webUiAddFeatureOption(features, "WAYPOINTS", "highlightWaypointBlock", Boolean.TRUE);
+        webUiAddFeatureOption(features, "WAYPOINTS", "waypointShowDistance", Boolean.FALSE);
+        webUiAddFeatureOption(features, "WAYPOINTS", "confirmDelete", Boolean.TRUE);
+
+        StringBuilder out = new StringBuilder(4096);
+        out.append('{');
+        boolean first = true;
+        for (java.util.Map.Entry<String, java.util.List<Object>> entry : features.entrySet()) {
+            if (!first) {
+                out.append(',');
+            }
+            first = false;
+            out.append(webUiJsonString(entry.getKey())).append(':');
+            webUiJsonAppend(entry.getValue(), out);
+        }
+        out.append('}');
+        wuFeaturesJson = out.toString();
+        return wuFeaturesJson;
+    }
+
+    /**
+     * Active profile's mods.json: the profile marked active in profile_manager.json, else
+     * "Default". A name with path separators is refused and falls back.
+     */
+    private static File webUiLunarModsFile() {
+        String profile = "Default";
+        Object root = webUiJsonParse(webUiReadText(
+                webUiLunarFile("settings/game/profile_manager.json"), WU_PROFILES_FILE_MAX));
+        java.util.List<?> profiles = webUiList(root);
+        if (profiles != null) {
+            for (int i = 0; i < profiles.size(); i++) {
+                java.util.Map<?, ?> profileMap = webUiMap(profiles.get(i));
+                if (profileMap != null && Boolean.TRUE.equals(profileMap.get("active"))) {
+                    String name = webUiMapString(profileMap, "name", WU_TEXT_MAX);
+                    if (name != null && name.indexOf('/') < 0 && name.indexOf('\\') < 0
+                            && name.indexOf("..") < 0) {
+                        profile = name;
+                    }
+                    break;
+                }
+            }
+        }
+        return webUiLunarFile("settings/game/" + profile + "/mods.json");
+    }
+
+    private static void webUiFeatureOptions(Object node, java.util.List<Object> out, int depth) {
+        if (out.size() >= WU_FEATURE_OPTION_MAX || depth > 4) {
+            return;
+        }
+        java.util.Map<?, ?> map = webUiMap(node);
+        if (map == null) {
+            return;
+        }
+        for (java.util.Map.Entry<?, ?> entry : map.entrySet()) {
+            if (out.size() >= WU_FEATURE_OPTION_MAX) {
+                return;
+            }
+            String key = String.valueOf(entry.getKey());
+            Object value = entry.getValue();
+            if ("options".equals(key)) {
+                java.util.Map<?, ?> options = webUiMap(value);
+                if (options != null) {
+                    for (java.util.Map.Entry<?, ?> option : options.entrySet()) {
+                        Object scalar = webUiScalar(option.getValue());
+                        if (scalar == null) {
+                            java.util.Map<?, ?> nested = webUiMap(option.getValue());
+                            scalar = nested == null ? null : webUiScalar(nested.get("value"));
+                        }
+                        webUiAddOptionNode(out, String.valueOf(option.getKey()), scalar);
+                    }
+                }
+                continue;
+            }
+            if (value instanceof java.util.Map) {
+                java.util.Map<?, ?> child = (java.util.Map<?, ?>) value;
+                if (child.containsKey("options")) {
+                    webUiFeatureOptions(child, out, depth + 1);
+                } else if (child.containsKey("value")) {
+                    webUiAddOptionNode(out, key, webUiScalar(child.get("value")));
+                } else {
+                    webUiFeatureOptions(child, out, depth + 1);
+                }
+                continue;
+            }
+            if (value instanceof java.util.List) {
+                continue;
+            }
+            if ("enabled".equals(key) || webUiScalar(value) != null) {
+                webUiAddOptionNode(out, key, webUiScalar(value));
+            }
+        }
+    }
+
+    private static void webUiAddFeatureOption(
+            java.util.Map<String, java.util.List<Object>> features, String featureId,
+            String optionId, Object value) {
+        Object scalar = webUiScalar(value);
+        String feature = webUiFeatureId(featureId);
+        if (scalar == null || feature == null) {
+            return;
+        }
+        java.util.List<Object> list = features.get(feature);
+        if (list == null) {
+            if (features.size() >= WU_FEATURE_MAX) {
+                return;
+            }
+            list = new java.util.ArrayList<Object>();
+            features.put(feature, list);
+        }
+        webUiAddOptionNode(list, optionId, scalar);
+    }
+
+    private static void webUiAddOptionNode(java.util.List<Object> out, String id, Object value) {
+        Object scalar = webUiScalar(value);
+        String option = webUiFeatureId(id);
+        if (scalar == null || option == null || out.size() >= WU_FEATURE_OPTION_MAX) {
+            return;
+        }
+        for (int i = 0; i < out.size(); i++) {
+            java.util.Map<?, ?> node = webUiMap(out.get(i));
+            if (node != null && option.equals(node.get("id"))) {
+                return;
+            }
+        }
+        java.util.LinkedHashMap<String, Object> node =
+                new java.util.LinkedHashMap<String, Object>();
+        node.put("id", option);
+        node.put("name", truncate(option, MAX_MENU_NAME_LENGTH));
+        node.put("value", scalar);
+        node.put("default", scalar);
+        node.put("isDefault", Boolean.TRUE);
+        node.put("children", new java.util.ArrayList<Object>());
+        out.add(node);
+    }
+
+    /** A feature/option id: trimmed, capped and free of control characters. */
+    private static String webUiFeatureId(String value) {
+        if (value == null) {
+            return null;
+        }
+        String text = truncate(value.trim(), MAX_MENU_ID_LENGTH);
+        if (text.length() == 0) {
+            return null;
+        }
+        for (int i = 0; i < text.length(); i++) {
+            if (text.charAt(i) < ' ') {
+                return null;
+            }
+        }
+        return text;
+    }
+
+    private static Object webUiScalar(Object value) {
+        if (value instanceof String || value instanceof Boolean || value instanceof Number) {
+            return value;
+        }
+        return null;
+    }
+
+    /** Typed value of a pushed option spec field. */
+    private static Object webUiSpecValue(String type, String value) {
+        String t = type == null ? "" : type.toLowerCase(java.util.Locale.ROOT);
+        if ("boolean".equals(t)) {
+            return Boolean.valueOf("true".equalsIgnoreCase(value));
+        }
+        if ("int".equals(t) || "integer".equals(t) || "long".equals(t) || "short".equals(t)
+                || "byte".equals(t) || "float".equals(t) || "number".equals(t)
+                || "double".equals(t)) {
+            try {
+                double parsed = Double.parseDouble(value);
+                if (!Double.isNaN(parsed) && !Double.isInfinite(parsed)) {
+                    return Double.valueOf(parsed);
+                }
+            } catch (NumberFormatException ignored) {
+                // not numeric after all: keep it a string
+            }
+        }
+        return value == null ? "" : value;
+    }
+
+    // ---- Web UI server ping ----------------------------------------------------------------
+
+    /** Raw (non data:) events, e.g. serverPing:result, queued from ping worker threads. */
+    private static final String[] wuRawEventNames = new String[WU_EVENT_MAX];
+    private static final String[] wuRawEventPayloads = new String[WU_EVENT_MAX];
+    private static int wuRawEventCount;
+
+    /** Starts one bounded status ping for the address; repeats and overflow are dropped. */
+    private static void webUiQueueServerPing(String address) {
+        if (address == null) {
+            return;
+        }
+        final String target = truncate(address.trim(), WU_TEXT_MAX);
+        if (target.length() == 0) {
+            return;
+        }
+        synchronized (WU_LOCK) {
+            if (wuPingsInFlight.size() >= WU_PING_INFLIGHT_MAX
+                    || wuPingsInFlight.contains(target)) {
+                return;
+            }
+            wuPingsInFlight.add(target);
+        }
+        try {
+            java.util.concurrent.CompletableFuture.runAsync(() -> webUiPingServer(target));
+        } catch (Throwable t) {
+            synchronized (WU_LOCK) {
+                wuPingsInFlight.remove(target);
+            }
+        }
+    }
+
+    /**
+     * 1.8.9 server list ping (protocol 47) with a hard timeout, bounded response and one
+     * queued {@code serverPing:result}. Runs off the engine thread; never throws.
+     */
+    private static void webUiPingServer(String address) {
+        java.net.Socket socket = null;
+        String status = "error";
+        int playersOnline = -1;
+        int playersMax = -1;
+        long ping = -1L;
+        String error = "Unable to ping server.";
+        try {
+            String host = address;
+            int port = 25565;
+            int colon = address.lastIndexOf(':');
+            if (colon > 0 && colon < address.length() - 1) {
+                String portText = address.substring(colon + 1);
+                boolean digits = portText.length() > 0;
+                for (int i = 0; i < portText.length(); i++) {
+                    digits = digits && Character.isDigit(portText.charAt(i));
+                }
+                if (digits) {
+                    host = address.substring(0, colon);
+                    port = Integer.parseInt(portText);
+                }
+            }
+            if (host.length() > 0 && host.charAt(0) == '[' && host.endsWith("]")) {
+                host = host.substring(1, host.length() - 1);
+            }
+            long start = System.currentTimeMillis();
+            socket = new java.net.Socket();
+            socket.connect(new java.net.InetSocketAddress(host, port), WU_PING_TIMEOUT_MILLIS);
+            socket.setSoTimeout(WU_PING_TIMEOUT_MILLIS);
+            java.io.OutputStream out = socket.getOutputStream();
+            java.io.ByteArrayOutputStream handshake = new java.io.ByteArrayOutputStream();
+            webUiWriteVarInt(handshake, 0);
+            webUiWriteVarInt(handshake, 47);
+            webUiWriteString(handshake, host);
+            handshake.write((port >> 8) & 0xFF);
+            handshake.write(port & 0xFF);
+            webUiWriteVarInt(handshake, 1);
+            byte[] handshakeBytes = handshake.toByteArray();
+            webUiWriteVarInt(out, handshakeBytes.length);
+            out.write(handshakeBytes);
+            out.write(new byte[]{1, 0});
+            out.flush();
+            java.io.InputStream in = socket.getInputStream();
+            int length = webUiReadVarInt(in);
+            if (length <= 0 || length > WU_PING_RESPONSE_MAX) {
+                throw new java.io.IOException("bad status length " + length);
+            }
+            byte[] data = new byte[length];
+            int off = 0;
+            while (off < data.length) {
+                int n = in.read(data, off, data.length - off);
+                if (n < 0) {
+                    break;
+                }
+                off += n;
+            }
+            if (off != data.length) {
+                throw new java.io.IOException("status truncated");
+            }
+            int[] pos = new int[]{0};
+            int packetId = webUiReadVarInt(data, pos);
+            int stringLength = webUiReadVarInt(data, pos);
+            if (packetId != 0 || stringLength < 0 || stringLength > data.length - pos[0]) {
+                throw new java.io.IOException("bad status packet");
+            }
+            String json = new String(data, pos[0], stringLength,
+                    java.nio.charset.StandardCharsets.UTF_8);
+            java.util.Map<?, ?> root = webUiMap(webUiJsonParse(json));
+            java.util.Map<?, ?> players = root == null ? null : webUiMap(root.get("players"));
+            if (players != null) {
+                Object online = players.get("online");
+                Object max = players.get("max");
+                playersOnline = online instanceof Number ? ((Number) online).intValue() : -1;
+                playersMax = max instanceof Number ? ((Number) max).intValue() : -1;
+            }
+            ping = System.currentTimeMillis() - start;
+            status = "success";
+            error = null;
+        } catch (Throwable t) {
+            error = t.getMessage() == null ? error
+                    : truncate(t.getMessage(), WU_TEXT_MAX);
+        } finally {
+            if (socket != null) {
+                try {
+                    socket.close();
+                } catch (Throwable ignored) {
+                    // best effort
+                }
+            }
+            synchronized (WU_LOCK) {
+                wuPingsInFlight.remove(address);
+            }
+            StringBuilder payload = new StringBuilder(160);
+            payload.append("{\"address\":").append(webUiJsonString(address))
+                    .append(",\"status\":").append(webUiJsonString(status))
+                    .append(",\"ping\":").append(ping)
+                    .append(",\"playersOnline\":").append(playersOnline)
+                    .append(",\"playersMax\":").append(playersMax);
+            if (error != null) {
+                payload.append(",\"error\":").append(webUiJsonString(error));
+            }
+            payload.append('}');
+            webUiQueueRawEvent("serverPing:result", payload.toString());
+        }
+    }
+
+    private static void webUiQueueRawEvent(String name, String payload) {
+        if (name == null || payload == null) {
+            return;
+        }
+        synchronized (WU_LOCK) {
+            for (int i = 0; i < wuRawEventCount; i++) {
+                if (name.equals(wuRawEventNames[i])) {
+                    wuRawEventPayloads[i] = payload;
+                    return;
+                }
+            }
+            if (wuRawEventCount >= WU_EVENT_MAX) {
+                return;
+            }
+            wuRawEventNames[wuRawEventCount] = name;
+            wuRawEventPayloads[wuRawEventCount] = payload;
+            wuRawEventCount++;
+        }
+    }
+
+    private static void webUiFlushRawEvents() {
+        while (true) {
+            String name;
+            String payload;
+            synchronized (WU_LOCK) {
+                if (wuRawEventCount <= 0) {
+                    return;
+                }
+                name = wuRawEventNames[0];
+                payload = wuRawEventPayloads[0];
+                for (int i = 0; i < wuRawEventCount - 1; i++) {
+                    wuRawEventNames[i] = wuRawEventNames[i + 1];
+                    wuRawEventPayloads[i] = wuRawEventPayloads[i + 1];
+                }
+                wuRawEventCount--;
+                wuRawEventNames[wuRawEventCount] = null;
+                wuRawEventPayloads[wuRawEventCount] = null;
+            }
+            webUiEvalNoResult("window.lunarInternalAccept && window.lunarInternalAccept("
+                    + webUiJsonString(name) + ", " + payload + ");");
+        }
+    }
+
+    private static void webUiWriteVarInt(java.io.OutputStream out, int value) throws java.io.IOException {
+        while (true) {
+            int bits = value & 0x7F;
+            value >>>= 7;
+            if (value == 0) {
+                out.write(bits);
+                return;
+            }
+            out.write(bits | 0x80);
+        }
+    }
+
+    private static void webUiWriteString(java.io.OutputStream out, String text)
+            throws java.io.IOException {
+        byte[] bytes = text.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        webUiWriteVarInt(out, bytes.length);
+        out.write(bytes);
+    }
+
+    private static int webUiReadVarInt(java.io.InputStream in) throws java.io.IOException {
+        int value = 0;
+        int shift = 0;
+        while (shift < 35) {
+            int b = in.read();
+            if (b < 0) {
+                throw new java.io.IOException("varint truncated");
+            }
+            value |= (b & 0x7F) << shift;
+            if ((b & 0x80) == 0) {
+                return value;
+            }
+            shift += 7;
+        }
+        throw new java.io.IOException("varint too long");
+    }
+
+    private static int webUiReadVarInt(byte[] data, int[] pos) throws java.io.IOException {
+        int value = 0;
+        int shift = 0;
+        while (shift < 35) {
+            if (pos[0] >= data.length) {
+                throw new java.io.IOException("varint truncated");
+            }
+            int b = data[pos[0]++] & 0xFF;
+            value |= (b & 0x7F) << shift;
+            if ((b & 0x80) == 0) {
+                return value;
+            }
+            shift += 7;
+        }
+        throw new java.io.IOException("varint too long");
     }
 
     // CHAT_SECTION_ANCHOR
