@@ -9,12 +9,16 @@
 //! - [`auth`] — Microsoft refresh-token, SISU cookie, Xbox Live, XSTS and
 //!   Minecraft services flows (implements the protocol; talks only to official hosts)
 //! - [`store`] — the ojbs account store (`%APPDATA%\ojbs\accounts.json`)
+//! - [`account_manager`] — the typed manager over both stores: merged listing,
+//!   switch/remove, refresh scheduling, alt-manager import, per-account metadata
+//!   and bounded JSON export/import with atomic, backed-up saves
 //! - [`lunar`] — reader/writer for Lunar Client's `settings/game/accounts.json`
 //! - [`token`] — bounded, validated token bundles ([`token::TokenSet`])
 //! - [`redact`] — secret redaction for logs and `Debug` output
 
 mod limits;
 
+pub mod account_manager;
 pub mod auth;
 pub mod cookie;
 pub mod jwt;
