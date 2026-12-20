@@ -721,6 +721,281 @@ impl Keystroke {
     }
 }
 
+/// One nametag roster entry: a player's name, distance and optional health.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Nametag {
+    pub name: String,
+    /// Distance to the player in blocks.
+    pub distance: u32,
+    /// Health in half-hearts, when the server sends it.
+    pub health: Option<u32>,
+    pub colour: u32,
+}
+
+impl Nametag {
+    pub fn new(name: impl Into<String>, distance: u32, colour: u32) -> Self {
+        Nametag {
+            name: name.into(),
+            distance,
+            health: None,
+            colour,
+        }
+    }
+
+    pub fn with_health(mut self, health: u32) -> Self {
+        self.health = Some(health);
+        self
+    }
+
+    /// `"Steve 12m"` or `"Steve 12m 18hp"`.
+    pub fn label(&self) -> String {
+        match self.health {
+            Some(health) => format!("{} {}m {}hp", self.name, self.distance, health),
+            None => format!("{} {}m", self.name, self.distance),
+        }
+    }
+}
+
+/// One world marker: a name, its compass bearing and distance.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Marker {
+    pub name: String,
+    /// Compass bearing in degrees, `0 = north`, clockwise.
+    pub bearing: f32,
+    pub distance: u32,
+    pub colour: u32,
+}
+
+impl Marker {
+    pub fn new(name: impl Into<String>, bearing: f32, distance: u32, colour: u32) -> Self {
+        Marker {
+            name: name.into(),
+            bearing,
+            distance,
+            colour,
+        }
+    }
+
+    /// `"NE Spawn 42m"`.
+    pub fn label(&self) -> String {
+        format!(
+            "{} {} {}m",
+            bearing_label(self.bearing),
+            self.name,
+            self.distance
+        )
+    }
+}
+
+/// One dot on the locator bar: a name, its bearing relative to the player's
+/// view (`0 = ahead`, `+90 = right`) and its dot colour.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Locator {
+    pub name: String,
+    pub bearing: f32,
+    pub colour: u32,
+}
+
+impl Locator {
+    pub fn new(name: impl Into<String>, bearing: f32, colour: u32) -> Self {
+        Locator {
+            name: name.into(),
+            bearing,
+            colour,
+        }
+    }
+}
+
+/// Jump timing readout: the measured jump delay and the ideal window centre.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct JumpTiming {
+    pub actual_ms: u32,
+    pub ideal_ms: u32,
+}
+
+impl JumpTiming {
+    pub fn new(actual_ms: u32, ideal_ms: u32) -> Self {
+        JumpTiming { actual_ms, ideal_ms }
+    }
+}
+
+/// One audio-subtitle row: the sound's caption and its compass bearing.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Subtitle {
+    pub text: String,
+    /// Compass bearing in degrees, `0 = north`, clockwise.
+    pub bearing: f32,
+}
+
+impl Subtitle {
+    pub fn new(text: impl Into<String>, bearing: f32) -> Self {
+        Subtitle {
+            text: text.into(),
+            bearing,
+        }
+    }
+
+    /// `"N Creeper hisses"`.
+    pub fn label(&self) -> String {
+        format!("{} {}", bearing_label(self.bearing), self.text)
+    }
+}
+
+/// One inventory cell: what is in it, how many, and whether it is highlighted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemSlot {
+    pub name: String,
+    pub count: u32,
+    pub highlighted: bool,
+}
+
+impl ItemSlot {
+    pub fn new(name: impl Into<String>, count: u32) -> Self {
+        ItemSlot {
+            name: name.into(),
+            count,
+            highlighted: false,
+        }
+    }
+
+    pub fn highlighted(mut self) -> Self {
+        self.highlighted = true;
+        self
+    }
+}
+
+/// One entity dot on the minimap, in blocks relative to the player.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MapMarker {
+    pub x: f32,
+    pub z: f32,
+    pub colour: u32,
+}
+
+impl MapMarker {
+    pub fn new(x: f32, z: f32, colour: u32) -> Self {
+        MapMarker { x, z, colour }
+    }
+}
+
+/// What the crosshair is on, for the WAILA panel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WailaInfo {
+    pub block: String,
+    pub coords: (i32, i32, i32),
+    pub tool: String,
+    /// Ticks to break with the held tool, `0` when unknown.
+    pub break_ticks: u32,
+    /// Block light level, `0..=15`.
+    pub light: u8,
+}
+
+impl WailaInfo {
+    pub fn new(block: impl Into<String>, coords: (i32, i32, i32)) -> Self {
+        WailaInfo {
+            block: block.into(),
+            coords,
+            tool: String::new(),
+            break_ticks: 0,
+            light: 0,
+        }
+    }
+
+    pub fn with_tool(mut self, tool: impl Into<String>) -> Self {
+        self.tool = tool.into();
+        self
+    }
+
+    pub fn with_break_ticks(mut self, ticks: u32) -> Self {
+        self.break_ticks = ticks;
+        self
+    }
+
+    pub fn with_light(mut self, light: u8) -> Self {
+        self.light = light.min(15);
+        self
+    }
+}
+
+/// The PvP info panel's numbers: health, melee and projectile damage.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct PvpStats {
+    pub health: f32,
+    pub max_health: f32,
+    pub melee: f32,
+    pub projectile: f32,
+}
+
+impl PvpStats {
+    pub fn new(health: f32, max_health: f32, melee: f32, projectile: f32) -> Self {
+        PvpStats {
+            health,
+            max_health,
+            melee,
+            projectile,
+        }
+    }
+}
+
+/// One combat cooldown: name, remaining time and full duration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cooldown {
+    pub name: String,
+    pub remaining_ms: u32,
+    pub total_ms: u32,
+    pub colour: u32,
+}
+
+impl Cooldown {
+    pub fn new(name: impl Into<String>, remaining_ms: u32, total_ms: u32) -> Self {
+        Cooldown {
+            name: name.into(),
+            remaining_ms,
+            total_ms,
+            colour: DEFAULT_TEXT_COLOUR,
+        }
+    }
+
+    pub fn with_colour(mut self, colour: u32) -> Self {
+        self.colour = colour;
+        self
+    }
+
+    /// Remaining fraction in `0..=1`.
+    pub fn progress(&self) -> f32 {
+        if self.total_ms == 0 {
+            return 1.0;
+        }
+        (self.remaining_ms.min(self.total_ms) as f32) / self.total_ms as f32
+    }
+
+    /// `"1.5s"`.
+    pub fn remaining_label(&self) -> String {
+        format!("{:.1}s", self.remaining_ms as f32 / 1000.0)
+    }
+}
+
+/// A tooltip preview: title line plus lore lines.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TooltipPreview {
+    pub title: String,
+    pub lines: Vec<String>,
+}
+
+impl TooltipPreview {
+    pub fn new(title: impl Into<String>) -> Self {
+        TooltipPreview {
+            title: title.into(),
+            lines: Vec::new(),
+        }
+    }
+
+    pub fn with_lines(mut self, lines: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        self.lines = lines.into_iter().map(Into::into).collect();
+        self
+    }
+}
+
 /// The game data one HUD frame renders from. Defaults are an empty world.
 #[derive(Debug, Clone, PartialEq)]
 pub struct HudFrameState {
@@ -753,6 +1028,50 @@ pub struct HudFrameState {
     pub memory_used_mb: u32,
     pub day: u32,
     pub server_address: String,
+    /// Seconds since midnight for the clock element.
+    pub clock_secs: u32,
+    /// Remaining hurt-camera ticks.
+    pub hurt_ticks: u32,
+    /// Hurt-camera shake intensity, `0..=1`.
+    pub hurt_intensity: f32,
+    /// Dropped items the item-physics mod is animating.
+    pub dropped_items: u32,
+    /// Rain strength, `0..=1`.
+    pub weather_rain: f32,
+    /// Thunder strength, `0..=1`.
+    pub weather_thunder: f32,
+    pub nametags: Vec<Nametag>,
+    pub markers: Vec<Marker>,
+    pub locators: Vec<Locator>,
+    /// Rows of the Hypixel Bedwars family (team display, timers, upgrades).
+    pub bedwars_rows: Vec<String>,
+    /// Rows of the SkyBlock family (angle, speed, skill trackers, ...).
+    pub skyblock_rows: Vec<String>,
+    /// Knockback distance per hit, oldest first.
+    pub knockback_samples: Vec<f32>,
+    pub jump_timing: Option<JumpTiming>,
+    pub totems: u32,
+    pub sticky_notes: Vec<String>,
+    pub subtitles: Vec<Subtitle>,
+    pub replay_recording: bool,
+    pub replay_secs: u64,
+    /// Items shown by the inventory elements.
+    pub inventory_items: Vec<ItemSlot>,
+    pub minimap_entities: Vec<MapMarker>,
+    pub biome: String,
+    pub waila: Option<WailaInfo>,
+    pub pvp: PvpStats,
+    pub stopwatch_ms: u64,
+    pub stopwatch_running: bool,
+    pub fov: f32,
+    pub cooldowns: Vec<Cooldown>,
+    /// Tracked item counts, `(name, count)`.
+    pub item_counts: Vec<(String, u32)>,
+    pub saturation: f32,
+    /// Player velocity in blocks per second.
+    pub velocity: (f64, f64, f64),
+    pub tooltip: Option<TooltipPreview>,
+    pub cosmetics_debug: Vec<String>,
 }
 
 impl Default for HudFrameState {
@@ -785,6 +1104,38 @@ impl Default for HudFrameState {
             memory_used_mb: 0,
             day: 0,
             server_address: String::new(),
+            clock_secs: 0,
+            hurt_ticks: 0,
+            hurt_intensity: 0.0,
+            dropped_items: 0,
+            weather_rain: 0.0,
+            weather_thunder: 0.0,
+            nametags: Vec::new(),
+            markers: Vec::new(),
+            locators: Vec::new(),
+            bedwars_rows: Vec::new(),
+            skyblock_rows: Vec::new(),
+            knockback_samples: Vec::new(),
+            jump_timing: None,
+            totems: 0,
+            sticky_notes: Vec::new(),
+            subtitles: Vec::new(),
+            replay_recording: false,
+            replay_secs: 0,
+            inventory_items: Vec::new(),
+            minimap_entities: Vec::new(),
+            biome: String::new(),
+            waila: None,
+            pvp: PvpStats::default(),
+            stopwatch_ms: 0,
+            stopwatch_running: false,
+            fov: 0.0,
+            cooldowns: Vec::new(),
+            item_counts: Vec::new(),
+            saturation: 0.0,
+            velocity: (0.0, 0.0, 0.0),
+            tooltip: None,
+            cosmetics_debug: Vec::new(),
         }
     }
 }
@@ -802,6 +1153,28 @@ pub fn cardinal_direction(yaw: f32) -> &'static str {
         6 => "E",
         7 => "SE",
         _ => "S",
+    }
+}
+
+/// Compass name for a bearing in degrees, `0 = north`, clockwise. Unlike
+/// [`cardinal_direction`], which reads Minecraft's yaw (`0 = south`), this is
+/// the natural marker/subtitle reading of a compass.
+pub fn bearing_label(bearing: f32) -> &'static str {
+    let bearing = if bearing.is_finite() {
+        bearing.rem_euclid(360.0)
+    } else {
+        0.0
+    };
+    match (((bearing + 22.5) / 45.0).floor() as i32) % 8 {
+        0 => "N",
+        1 => "NE",
+        2 => "E",
+        3 => "SE",
+        4 => "S",
+        5 => "SW",
+        6 => "W",
+        7 => "NW",
+        _ => "N",
     }
 }
 
@@ -887,10 +1260,40 @@ pub enum HudElementKind {
     Memory,
     DayCounter,
     ServerAddress,
+    Clock,
+    HurtCam,
+    ItemPhysics,
+    Cooldowns,
+    WeatherChanger,
+    ItemCounter,
+    Saturation,
+    PotionCounter,
+    Momentum,
+    Fov,
+    InventoryMod,
+    Nametag,
+    TooltipPreview,
+    PvpInfo,
+    Stopwatch,
+    Markers,
+    LocatorBar,
+    Minimap,
+    Waila,
+    AudioSubtitles,
+    KnockbackGroundGraph,
+    KnockbackJumpTiming,
+    CosmeticsDebug,
+    Bedwars,
+    Skyblock,
+    ReplayIndicator,
+    Totem,
+    StickyNotes,
+    HotbarCustomizer,
+    InventoryHud,
 }
 
 impl HudElementKind {
-    pub const ALL: [HudElementKind; 25] = [
+    pub const ALL: [HudElementKind; 55] = [
         HudElementKind::Watermark,
         HudElementKind::Fps,
         HudElementKind::Cps,
@@ -916,6 +1319,36 @@ impl HudElementKind {
         HudElementKind::Memory,
         HudElementKind::DayCounter,
         HudElementKind::ServerAddress,
+        HudElementKind::Clock,
+        HudElementKind::HurtCam,
+        HudElementKind::ItemPhysics,
+        HudElementKind::Cooldowns,
+        HudElementKind::WeatherChanger,
+        HudElementKind::ItemCounter,
+        HudElementKind::Saturation,
+        HudElementKind::PotionCounter,
+        HudElementKind::Momentum,
+        HudElementKind::Fov,
+        HudElementKind::InventoryMod,
+        HudElementKind::Nametag,
+        HudElementKind::TooltipPreview,
+        HudElementKind::PvpInfo,
+        HudElementKind::Stopwatch,
+        HudElementKind::Markers,
+        HudElementKind::LocatorBar,
+        HudElementKind::Minimap,
+        HudElementKind::Waila,
+        HudElementKind::AudioSubtitles,
+        HudElementKind::KnockbackGroundGraph,
+        HudElementKind::KnockbackJumpTiming,
+        HudElementKind::CosmeticsDebug,
+        HudElementKind::Bedwars,
+        HudElementKind::Skyblock,
+        HudElementKind::ReplayIndicator,
+        HudElementKind::Totem,
+        HudElementKind::StickyNotes,
+        HudElementKind::HotbarCustomizer,
+        HudElementKind::InventoryHud,
     ];
 
     /// Our stable id, used when the Lunar table has no row.
@@ -946,14 +1379,47 @@ impl HudElementKind {
             HudElementKind::Memory => "MEMORY",
             HudElementKind::DayCounter => "DAY_COUNTER",
             HudElementKind::ServerAddress => "SERVER_ADDRESS",
+            HudElementKind::Clock => "CLOCK",
+            HudElementKind::HurtCam => "HURT_CAM",
+            HudElementKind::ItemPhysics => "ITEM_PHYSICS",
+            HudElementKind::Cooldowns => "COOLDOWNS",
+            HudElementKind::WeatherChanger => "WEATHER_CHANGER",
+            HudElementKind::ItemCounter => "ITEM_COUNTER",
+            HudElementKind::Saturation => "SATURATION",
+            HudElementKind::PotionCounter => "POTION_COUNTER",
+            HudElementKind::Momentum => "MOMENTUM",
+            HudElementKind::Fov => "FOV",
+            HudElementKind::InventoryMod => "INVENTORY_MOD",
+            HudElementKind::Nametag => "NAMETAG",
+            HudElementKind::TooltipPreview => "TOOLTIP_PREVIEW",
+            HudElementKind::PvpInfo => "PVP_INFO",
+            HudElementKind::Stopwatch => "STOPWATCH",
+            HudElementKind::Markers => "MARKERS",
+            HudElementKind::LocatorBar => "LOCATOR_BAR",
+            HudElementKind::Minimap => "MINIMAP",
+            HudElementKind::Waila => "WAILA",
+            HudElementKind::AudioSubtitles => "AUDIO_SUBTITLES",
+            HudElementKind::KnockbackGroundGraph => "KNOCKBACK_GROUND_GRAPH",
+            HudElementKind::KnockbackJumpTiming => "KNOCKBACK_JUMP_TIMING",
+            HudElementKind::CosmeticsDebug => "COSMETICS_DEBUG_WAILA",
+            HudElementKind::Bedwars => "HYPIXEL_BEDWARS",
+            HudElementKind::Skyblock => "SKYBLOCK",
+            HudElementKind::ReplayIndicator => "REPLAYMOD_RECORDING_INDICATOR_CHILD",
+            HudElementKind::Totem => "TOTEM_ANIMATION_OVERLAY_CHILD",
+            HudElementKind::StickyNotes => "STICKY_NOTES",
+            HudElementKind::HotbarCustomizer => "HOTBAR_CUSTOMIZER",
+            HudElementKind::InventoryHud => "INVENTORY_HUD",
         }
     }
 
     /// The row in `research/data/lunar-hud-defaults.json`, when the element
     /// has one. Watermark, team view and chat are not HUD-framework elements
-    /// in that table, so they keep documented fallbacks; the same holds for the
-    /// elements Lunar models outside the HUD option table (crosshair, tab
-    /// list, waypoints, potion timers).
+    /// in that table, and Lunar models several others outside the HUD option
+    /// table (crosshair, tab list, waypoints, potion timers, hurt cam, item
+    /// physics, weather changer, nametags, markers, locator bar, FOV,
+    /// inventory mod, stopwatch, tooltip preview, knockback jump timing,
+    /// cosmetics debug, the SkyBlock family, sticky notes and the hotbar
+    /// customizer), so those keep documented fallbacks.
     pub const fn lunar_id(self) -> Option<&'static str> {
         match self {
             HudElementKind::Watermark
@@ -962,7 +1428,22 @@ impl HudElementKind {
             | HudElementKind::Crosshair
             | HudElementKind::TabList
             | HudElementKind::WaypointList
-            | HudElementKind::PotionTimers => None,
+            | HudElementKind::PotionTimers
+            | HudElementKind::HurtCam
+            | HudElementKind::ItemPhysics
+            | HudElementKind::WeatherChanger
+            | HudElementKind::Fov
+            | HudElementKind::InventoryMod
+            | HudElementKind::Nametag
+            | HudElementKind::TooltipPreview
+            | HudElementKind::Stopwatch
+            | HudElementKind::Markers
+            | HudElementKind::LocatorBar
+            | HudElementKind::KnockbackJumpTiming
+            | HudElementKind::CosmeticsDebug
+            | HudElementKind::Skyblock
+            | HudElementKind::StickyNotes
+            | HudElementKind::HotbarCustomizer => None,
             HudElementKind::Fps => Some("FPS"),
             HudElementKind::Cps => Some("CPS"),
             HudElementKind::Coordinates => Some("COORDINATES"),
@@ -981,23 +1462,52 @@ impl HudElementKind {
             HudElementKind::Memory => Some("MEMORY"),
             HudElementKind::DayCounter => Some("DAY_COUNTER"),
             HudElementKind::ServerAddress => Some("SERVER_ADDRESS"),
+            HudElementKind::Clock => Some("CLOCK"),
+            HudElementKind::Cooldowns => Some("COOLDOWNS"),
+            HudElementKind::ItemCounter => Some("ITEM_COUNTER"),
+            HudElementKind::Saturation => Some("SATURATION_HUD_CHILD"),
+            HudElementKind::PotionCounter => Some("POTION_COUNTER"),
+            HudElementKind::Momentum => Some("MOMENTUM"),
+            HudElementKind::PvpInfo => Some("class:PvpInfoStatHud"),
+            HudElementKind::Minimap => Some("MINIMAP"),
+            HudElementKind::Waila => Some("WAILA"),
+            HudElementKind::AudioSubtitles => Some("AUDIO_SUBTITLES"),
+            HudElementKind::KnockbackGroundGraph => Some("KNOCKBACK_GROUND_GRAPH"),
+            // The Bedwars and SkyBlock families have one row each here: the
+            // team display is the Bedwars family's default-anchored member,
+            // and the SkyBlock family spans dozens of rows with no single
+            // anchor, so it keeps the framework fallback.
+            HudElementKind::Bedwars => Some("HYPIXEL_BEDWARS_TEAM_DISPLAY_CHILD"),
+            HudElementKind::ReplayIndicator => {
+                Some("REPLAYMOD_RECORDING_INDICATOR_CHILD")
+            }
+            HudElementKind::Totem => Some("TOTEM_ANIMATION_OVERLAY_CHILD"),
+            HudElementKind::InventoryHud => Some("INVENTORY_HUD"),
         }
     }
 
     /// Anchor used when the Lunar table has no row: the classic placement of
-    /// the element (watermark top-left, team view top-right like the bedwars
-    /// team display, chat bottom-left like vanilla chat, the crosshair at the
-    /// screen centre it occupies in vanilla, the tab list across the top like
-    /// vanilla's player list, and the two list-style elements on the left).
+    /// the element (watermark top-left, team view and the nametag roster
+    /// top-right, chat bottom-left, the crosshair, tooltip preview and jump
+    /// timing at the screen centre they occupy in vanilla, the tab list across
+    /// the top, the two list-style elements and markers on the left, the
+    /// locator bar and hotbar customizer on the bottom-centre hotbar arms, and
+    /// the inventory mod bottom-right).
     pub const fn fallback_anchor(self) -> HudAnchor {
         match self {
-            HudElementKind::TeamView => HudAnchor::TopRight,
+            HudElementKind::TeamView | HudElementKind::Nametag => HudAnchor::TopRight,
             HudElementKind::Chat => HudAnchor::BottomLeft,
-            HudElementKind::Crosshair => HudAnchor::MiddleCenter,
+            HudElementKind::Crosshair
+            | HudElementKind::TooltipPreview
+            | HudElementKind::KnockbackJumpTiming => HudAnchor::MiddleCenter,
             HudElementKind::TabList => HudAnchor::TopCenter,
-            HudElementKind::WaypointList | HudElementKind::PotionTimers => {
-                HudAnchor::MiddleLeft
+            HudElementKind::WaypointList
+            | HudElementKind::PotionTimers
+            | HudElementKind::Markers => HudAnchor::MiddleLeft,
+            HudElementKind::LocatorBar | HudElementKind::HotbarCustomizer => {
+                HudAnchor::BottomCenterRight
             }
+            HudElementKind::InventoryMod => HudAnchor::BottomRight,
             _ => HudAnchor::TopLeft,
         }
     }
@@ -1037,6 +1547,48 @@ pub struct HudElementConfig {
     pub crosshair_thickness: f32,
     /// Whether the crosshair draws its centre dot (`crosshair-dot`).
     pub crosshair_dot: bool,
+    /// 24-hour clock (`militaryTime`).
+    pub military_time: bool,
+    /// AM/PM suffix on a 12-hour clock (`showAmPm`).
+    pub show_ampm: bool,
+    /// Hurt-camera shake multiplier (`hurtShakingIntensity`).
+    pub hurt_shaking: f32,
+    /// Dropped-item spin speed (`rotationSpeed`).
+    pub rotation_speed: f32,
+    /// Rain strength the weather changer applies (`rainStrength`).
+    pub rain_strength: f32,
+    /// Rain tint (`rainColor`).
+    pub rain_colour: u32,
+    /// Whether ping draws its five-bar icon (`iconMode`).
+    pub ping_icon_mode: bool,
+    /// Filled ping-bar colour (`pingIconColor`).
+    pub ping_icon_colour: u32,
+    /// Empty ping-bar colour (`pingIconBackgroundColor`).
+    pub ping_icon_background_colour: u32,
+    /// Bracket colour around the ping number (`bracketColor`).
+    pub ping_bracket_colour: u32,
+    /// Knockback graph plot width in HUD units (`graphWidth`).
+    pub graph_width: f32,
+    /// Knockback graph plot height (`graphHeight`).
+    pub graph_height: f32,
+    /// Knockback graph line colour (`graphColor`).
+    pub graph_colour: u32,
+    /// Knockback graph hit-marker colour (`graphHitColor`).
+    pub graph_hit_colour: u32,
+    /// Knockback graph background (`graphBackgroundColor`).
+    pub graph_background_colour: u32,
+    /// Knockback graph border (`graphBorderColor`).
+    pub graph_border_colour: u32,
+    /// Saturation bar colour (`saturationColor`).
+    pub saturation_colour: u32,
+    /// Invert the saturation fill (`useInverseColor`).
+    pub saturation_inverse: bool,
+    /// Minimap width in chunks (`mapWidth`).
+    pub map_width: f32,
+    /// Minimap height in chunks (`mapHeight`).
+    pub map_height: f32,
+    /// Minimap zoom, `1.0..=2.0` (`mapZoom`).
+    pub map_zoom: f32,
 }
 
 impl HudElementConfig {
@@ -1048,7 +1600,12 @@ impl HudElementConfig {
             enabled: false,
             anchor: kind.fallback_anchor(),
             dx: 0.0,
-            dy: 0.0,
+            // KNOCKBACK_JUMP_TIMING sits 22 px above the crosshair (research/56 §2).
+            dy: if kind == HudElementKind::KnockbackJumpTiming {
+                -22.0
+            } else {
+                0.0
+            },
             scale: 1.0,
             background: true,
             border: false,
@@ -1071,6 +1628,33 @@ impl HudElementConfig {
             crosshair_gap: 0.0,
             crosshair_thickness: 1.0,
             crosshair_dot: true,
+            // CLOCK's declared defaults (research/data/lunar-hud-defaults.json).
+            military_time: false,
+            show_ampm: true,
+            // Module options that live outside the HUD table.
+            hurt_shaking: 1.0,
+            rotation_speed: 0.5,
+            rain_strength: 1.0,
+            rain_colour: DEFAULT_TEXT_COLOUR,
+            // PING_HUD option defaults.
+            ping_icon_mode: false,
+            ping_icon_colour: 0xFF00_FF1B,
+            ping_icon_background_colour: 0xFF60_6060,
+            ping_bracket_colour: DEFAULT_TEXT_COLOUR,
+            // KNOCKBACK_GROUND_GRAPH option defaults.
+            graph_width: 80.0,
+            graph_height: 40.0,
+            graph_colour: 0xFF55_FF55,
+            graph_hit_colour: 0xFFFF_5555,
+            graph_background_colour: 0x4500_0000,
+            graph_border_colour: 0x50FF_FFFF,
+            // SATURATION_HUD_CHILD option defaults.
+            saturation_colour: 0xFFFF_C600,
+            saturation_inverse: false,
+            // MINIMAP option defaults.
+            map_width: 8.0,
+            map_height: 8.0,
+            map_zoom: 1.0,
         }
     }
 
@@ -1103,8 +1687,12 @@ impl HudElementConfig {
         {
             config.anchor = anchor;
         }
-        config.dx = number("dx").map(|value| value as f32).unwrap_or(0.0);
-        config.dy = number("dy").map(|value| value as f32).unwrap_or(0.0);
+        if let Some(value) = number("dx") {
+            config.dx = value as f32;
+        }
+        if let Some(value) = number("dy") {
+            config.dy = value as f32;
+        }
         config.scale = number("scale").map(|value| value as f32).unwrap_or(1.0);
         if let Some(background) = boolean("background") {
             config.background = background;
@@ -1167,6 +1755,71 @@ impl HudElementConfig {
             if let Some(dot) = value.as_bool() {
                 config.crosshair_dot = dot;
             }
+        }
+        let option_number = |name: &str| {
+            option(name)
+                .and_then(Value::as_f64)
+                .filter(|value| value.is_finite())
+        };
+        let option_colour = |name: &str, fallback: u32| {
+            option(name)
+                .and_then(Value::as_i64)
+                .map(|value| value as u32)
+                .unwrap_or(fallback)
+        };
+        if let Some(value) = option("militaryTime").and_then(Value::as_bool) {
+            config.military_time = value;
+        }
+        if let Some(value) = option("showAmPm").and_then(Value::as_bool) {
+            config.show_ampm = value;
+        }
+        if let Some(value) = option("hurtShakingIntensity").and_then(Value::as_f64) {
+            if value.is_finite() {
+                config.hurt_shaking = value.max(0.0) as f32;
+            }
+        }
+        if let Some(value) = option("rotationSpeed").and_then(Value::as_f64) {
+            if value.is_finite() {
+                config.rotation_speed = value.max(0.0) as f32;
+            }
+        }
+        if let Some(value) = option("rainStrength").and_then(Value::as_f64) {
+            if value.is_finite() {
+                config.rain_strength = value.clamp(0.0, 1.0) as f32;
+            }
+        }
+        config.rain_colour = option_colour("rainColor", config.rain_colour);
+        if let Some(value) = option("iconMode").and_then(Value::as_bool) {
+            config.ping_icon_mode = value;
+        }
+        config.ping_icon_colour = option_colour("pingIconColor", config.ping_icon_colour);
+        config.ping_icon_background_colour =
+            option_colour("pingIconBackgroundColor", config.ping_icon_background_colour);
+        config.ping_bracket_colour = option_colour("bracketColor", config.ping_bracket_colour);
+        if let Some(value) = option_number("graphWidth") {
+            config.graph_width = (value as f32).clamp(40.0, 200.0);
+        }
+        if let Some(value) = option_number("graphHeight") {
+            config.graph_height = (value as f32).clamp(20.0, 120.0);
+        }
+        config.graph_colour = option_colour("graphColor", config.graph_colour);
+        config.graph_hit_colour = option_colour("graphHitColor", config.graph_hit_colour);
+        config.graph_background_colour =
+            option_colour("graphBackgroundColor", config.graph_background_colour);
+        config.graph_border_colour =
+            option_colour("graphBorderColor", config.graph_border_colour);
+        config.saturation_colour = option_colour("saturationColor", config.saturation_colour);
+        if let Some(value) = option("useInverseColor").and_then(Value::as_bool) {
+            config.saturation_inverse = value;
+        }
+        if let Some(value) = option_number("mapWidth") {
+            config.map_width = (value as f32).clamp(1.0, 32.0);
+        }
+        if let Some(value) = option_number("mapHeight") {
+            config.map_height = (value as f32).clamp(1.0, 32.0);
+        }
+        if let Some(value) = option_number("mapZoom") {
+            config.map_zoom = (value as f32).clamp(1.0, 2.0);
         }
         config
     }
@@ -1290,7 +1943,11 @@ pub const KEYSTROKE_GAP: f32 = 1.0;
 
 /// The text lines one element draws for a frame, empty when the element hides
 /// or when it is a widget with its own painter ([`ElementContent::Widget`]).
-pub fn element_lines(kind: HudElementKind, state: &HudFrameState) -> Vec<HudLine> {
+pub fn element_lines(
+    kind: HudElementKind,
+    state: &HudFrameState,
+    config: &HudElementConfig,
+) -> Vec<HudLine> {
     match kind {
         HudElementKind::Watermark => vec![HudLine::left("Lunar Client")],
         HudElementKind::Fps => vec![HudLine::left(format!("{} FPS", state.fps))],
@@ -1383,12 +2040,97 @@ pub fn element_lines(kind: HudElementKind, state: &HudFrameState) -> Vec<HudLine
                 vec![HudLine::left(state.server_address.clone())]
             }
         }
+        HudElementKind::Clock => vec![HudLine::left(clock_label(
+            state.clock_secs,
+            config.military_time,
+            config.show_ampm,
+        ))],
+        HudElementKind::HurtCam => vec![HudLine::left(hurt_cam_label(
+            state.hurt_ticks,
+            state.hurt_intensity * config.hurt_shaking,
+        ))],
+        HudElementKind::ItemPhysics => vec![HudLine::left(item_physics_label(
+            state.dropped_items,
+            config.rotation_speed,
+        ))],
+        HudElementKind::PotionCounter => {
+            vec![HudLine::left(potion_counter_label(state.potions.len()))]
+        }
+        HudElementKind::Momentum => vec![HudLine::left(momentum_label(state.velocity))],
+        HudElementKind::Fov => vec![HudLine::left(fov_label(state.fov))],
+        HudElementKind::Stopwatch => vec![HudLine::left(stopwatch_label(
+            state.stopwatch_ms,
+            state.stopwatch_running,
+        ))],
+        HudElementKind::ItemCounter => state
+            .item_counts
+            .iter()
+            .take(MAX_LIST_ROWS)
+            .map(|(name, count)| HudLine::left(format!("{name} {count}")))
+            .collect(),
+        HudElementKind::Nametag => state
+            .nametags
+            .iter()
+            .take(MAX_LIST_ROWS)
+            .map(|tag| HudLine::new(tag.label(), tag.colour, TextAlign::Left))
+            .collect(),
+        HudElementKind::Markers => state
+            .markers
+            .iter()
+            .take(MAX_LIST_ROWS)
+            .map(|marker| HudLine::new(marker.label(), marker.colour, TextAlign::Left))
+            .collect(),
+        HudElementKind::Bedwars => state
+            .bedwars_rows
+            .iter()
+            .take(MAX_LIST_ROWS)
+            .map(|line| HudLine::left(line.clone()))
+            .collect(),
+        HudElementKind::Skyblock => state
+            .skyblock_rows
+            .iter()
+            .take(MAX_LIST_ROWS)
+            .map(|line| HudLine::left(line.clone()))
+            .collect(),
+        HudElementKind::StickyNotes => state
+            .sticky_notes
+            .iter()
+            .take(MAX_LIST_ROWS)
+            .map(|line| HudLine::left(line.clone()))
+            .collect(),
+        HudElementKind::AudioSubtitles => state
+            .subtitles
+            .iter()
+            .take(MAX_LIST_ROWS)
+            .map(|subtitle| HudLine::left(subtitle.label()))
+            .collect(),
+        HudElementKind::CosmeticsDebug => state
+            .cosmetics_debug
+            .iter()
+            .take(MAX_LIST_ROWS)
+            .map(|line| HudLine::left(line.clone()))
+            .collect(),
+        HudElementKind::Totem => vec![HudLine::left(totem_label(state.totems))],
+        HudElementKind::Waila => waila_lines(state.waila.as_ref()),
+        HudElementKind::PvpInfo => pvp_lines(&state.pvp),
         // Widgets with their own painter.
         HudElementKind::BossBar
         | HudElementKind::Crosshair
         | HudElementKind::TabList
         | HudElementKind::PotionTimers
-        | HudElementKind::Keystrokes => Vec::new(),
+        | HudElementKind::Keystrokes
+        | HudElementKind::Cooldowns
+        | HudElementKind::WeatherChanger
+        | HudElementKind::Saturation
+        | HudElementKind::InventoryMod
+        | HudElementKind::TooltipPreview
+        | HudElementKind::LocatorBar
+        | HudElementKind::Minimap
+        | HudElementKind::KnockbackGroundGraph
+        | HudElementKind::KnockbackJumpTiming
+        | HudElementKind::ReplayIndicator
+        | HudElementKind::HotbarCustomizer
+        | HudElementKind::InventoryHud => Vec::new(),
     }
 }
 
@@ -1426,6 +2168,117 @@ pub fn reach_label(reach: f32) -> String {
     format!("{:.2} blocks", if reach.is_finite() { reach.max(0.0) } else { 0.0 })
 }
 
+/// `"14:05"` (military) or `"2:05 PM"` from seconds since midnight.
+pub fn clock_label(seconds: u32, military: bool, ampm: bool) -> String {
+    let seconds = seconds % 86_400;
+    let hours = seconds / 3600;
+    let minutes = seconds % 3600 / 60;
+    if military {
+        return format!("{hours:02}:{minutes:02}");
+    }
+    let twelve = if hours % 12 == 0 { 12 } else { hours % 12 };
+    let suffix = if !ampm {
+        ""
+    } else if hours < 12 {
+        " AM"
+    } else {
+        " PM"
+    };
+    format!("{twelve}:{minutes:02}{suffix}")
+}
+
+/// `"Hurt 6t 1.00x"`.
+pub fn hurt_cam_label(ticks: u32, intensity: f32) -> String {
+    let intensity = if intensity.is_finite() {
+        intensity.max(0.0)
+    } else {
+        0.0
+    };
+    format!("Hurt {ticks}t {intensity:.2}x")
+}
+
+/// `"Items 3 Spin 0.50"`.
+pub fn item_physics_label(items: u32, rotation_speed: f32) -> String {
+    let speed = if rotation_speed.is_finite() {
+        rotation_speed.max(0.0)
+    } else {
+        0.0
+    };
+    format!("Items {items} Spin {speed:.2}")
+}
+
+/// `"3 Potions"`; the element's `brackets` option adds the brackets.
+pub fn potion_counter_label(count: usize) -> String {
+    format!("{count} Potions")
+}
+
+/// `"Speed 0.24 b/s"` from a blocks-per-second velocity.
+pub fn momentum_label(velocity: (f64, f64, f64)) -> String {
+    let x = if velocity.0.is_finite() { velocity.0 } else { 0.0 };
+    let z = if velocity.2.is_finite() { velocity.2 } else { 0.0 };
+    format!("Speed {:.2} b/s", (x * x + z * z).sqrt())
+}
+
+/// `"FOV: 70"`.
+pub fn fov_label(fov: f32) -> String {
+    let fov = if fov.is_finite() { fov.max(0.0) } else { 0.0 };
+    format!("FOV: {fov:.0}")
+}
+
+/// `"01:23.456"`, with `" (paused)"` when the stopwatch is not running.
+pub fn stopwatch_label(ms: u64, running: bool) -> String {
+    let minutes = ms / 60_000;
+    let seconds = ms % 60_000 / 1000;
+    let millis = ms % 1000;
+    let mut label = format!("{minutes:02}:{seconds:02}.{millis:03}");
+    if !running {
+        label.push_str(" (paused)");
+    }
+    label
+}
+
+/// `"Totem x2"`.
+pub fn totem_label(count: u32) -> String {
+    format!("Totem x{count}")
+}
+
+/// The WAILA rows for an inspected block, empty when nothing is targeted.
+pub fn waila_lines(info: Option<&WailaInfo>) -> Vec<HudLine> {
+    let Some(info) = info else {
+        return Vec::new();
+    };
+    let mut lines = vec![HudLine::left(info.block.clone())];
+    lines.push(HudLine::left(format!(
+        "{}, {}, {}",
+        info.coords.0, info.coords.1, info.coords.2
+    )));
+    if !info.tool.is_empty() {
+        let mut text = info.tool.clone();
+        if info.break_ticks > 0 {
+            text.push_str(&format!(" ({:.1}s)", info.break_ticks as f32 / 20.0));
+        }
+        lines.push(HudLine::left(text));
+    }
+    if info.light > 0 {
+        lines.push(HudLine::left(format!("Light {}", info.light)));
+    }
+    lines
+}
+
+/// The PvP info rows: health, melee and projectile.
+pub fn pvp_lines(stats: &PvpStats) -> Vec<HudLine> {
+    let value = |value: f32| if value.is_finite() { value.max(0.0) } else { 0.0 };
+    vec![
+        HudLine::left(format!(
+            "Health {:.1}/{:.1}",
+            value(stats.health),
+            value(stats.max_health)
+        )),
+        HudLine::left(format!("Melee {:.1}", value(stats.melee))),
+        HudLine::left(format!("Projectile {:.1}", value(stats.projectile))),
+    ]
+}
+
 /// What one element draws this frame.
 enum ElementContent {
     /// Text lines, drawn by the shared line painter.
@@ -1458,7 +2311,10 @@ fn element_content(
     state: &HudFrameState,
     config: &HudElementConfig,
 ) -> Option<ElementContent> {
-    let mut lines = element_lines(kind, state);
+    if kind == HudElementKind::Ping {
+        return Some(ping_content(raster, state, config));
+    }
+    let mut lines = element_lines(kind, state, config);
     if !lines.is_empty() {
         if config.brackets {
             for line in &mut lines {
@@ -1528,7 +2384,162 @@ fn element_content(
                 height: box_size * 3.0 + KEYSTROKE_GAP * 2.0,
             })
         }
+        HudElementKind::Cooldowns => {
+            let rows = state.cooldowns.len().min(MAX_LIST_ROWS);
+            if rows == 0 {
+                return None;
+            }
+            let width = state
+                .cooldowns
+                .iter()
+                .take(MAX_LIST_ROWS)
+                .map(|cooldown| {
+                    COOLDOWN_ICON + 4.0 + raster.text_width(&cooldown_text(cooldown)) as f32
+                })
+                .fold(0.0, f32::max);
+            Some(ElementContent::Widget {
+                width,
+                height: rows as f32 * COOLDOWN_ROW_HEIGHT,
+            })
+        }
+        HudElementKind::WeatherChanger => Some(ElementContent::Widget {
+            width: WEATHER_WIDTH,
+            height: WEATHER_HEIGHT,
+        }),
+        HudElementKind::Saturation => Some(ElementContent::Widget {
+            width: 80.0,
+            height: FONT_HEIGHT as f32 + 5.0,
+        }),
+        HudElementKind::InventoryMod => {
+            if state.inventory_items.is_empty() {
+                return None;
+            }
+            Some(ElementContent::Widget {
+                width: slot_row_width(5),
+                height: SLOT_SIZE,
+            })
+        }
+        HudElementKind::TooltipPreview => {
+            let tooltip = state.tooltip.as_ref()?;
+            let mut width = raster.text_width(&tooltip.title);
+            for line in tooltip.lines.iter().take(MAX_LIST_ROWS) {
+                width = width.max(raster.text_width(line));
+            }
+            Some(ElementContent::Widget {
+                width: width as f32 + 8.0,
+                height: (tooltip.lines.len().min(MAX_LIST_ROWS) as f32 + 1.0) * FONT_HEIGHT as f32
+                    + 8.0,
+            })
+        }
+        HudElementKind::LocatorBar => {
+            if state.locators.is_empty() {
+                return None;
+            }
+            Some(ElementContent::Widget {
+                width: 140.0,
+                height: 10.0,
+            })
+        }
+        HudElementKind::Minimap => {
+            let (width, height) = minimap_size(config);
+            Some(ElementContent::Widget { width, height })
+        }
+        HudElementKind::KnockbackGroundGraph => {
+            if state.knockback_samples.is_empty() {
+                return None;
+            }
+            Some(ElementContent::Widget {
+                width: config.graph_width.clamp(40.0, 200.0) + 2.0,
+                height: config.graph_height.clamp(20.0, 120.0) + 2.0,
+            })
+        }
+        HudElementKind::KnockbackJumpTiming => state.jump_timing.map(|timing| {
+            ElementContent::Widget {
+                width: raster
+                    .text_width(&jump_timing_title(timing))
+                    .max(100) as f32,
+                height: FONT_HEIGHT as f32 + 10.0,
+            }
+        }),
+        HudElementKind::ReplayIndicator => {
+            if !state.replay_recording {
+                return None;
+            }
+            Some(ElementContent::Widget {
+                width: 13.0 + raster.text_width(&replay_label(state)) as f32,
+                height: FONT_HEIGHT as f32,
+            })
+        }
+        HudElementKind::HotbarCustomizer => {
+            if state.inventory_items.is_empty() {
+                return None;
+            }
+            Some(ElementContent::Widget {
+                width: slot_row_width(9),
+                height: SLOT_SIZE,
+            })
+        }
+        HudElementKind::InventoryHud => {
+            if state.inventory_items.is_empty() {
+                return None;
+            }
+            Some(ElementContent::Widget {
+                width: slot_row_width(9),
+                height: 3.0 * SLOT_SIZE + 2.0 * SLOT_GAP,
+            })
+        }
         _ => None,
+    }
+}
+
+/// Ping icon: five bars, 2 px wide on a 4 px pitch, 14 px tall at scale 1
+/// (`research/56` §3.9).
+const PING_BARS: usize = 5;
+const PING_BAR_WIDTH: f32 = 2.0;
+const PING_BAR_PITCH: f32 = 4.0;
+const PING_BARS_HEIGHT: f32 = 14.0;
+const PING_BARS_WIDTH: f32 = PING_BAR_PITCH * (PING_BARS as f32 - 1.0) + PING_BAR_WIDTH;
+const PING_BARS_GAP: f32 = 2.0;
+
+/// Filled ping bars for a latency: `0` with no connection, otherwise Lunar's
+/// 150/300/600/1000 ms tiers (`<150 -> 5, <300 -> 4, <600 -> 3, <1000 -> 2,
+/// else 1`).
+pub fn ping_tier(ping: i32) -> u8 {
+    if ping < 0 {
+        0
+    } else if ping < 150 {
+        5
+    } else if ping < 300 {
+        4
+    } else if ping < 600 {
+        3
+    } else if ping < 1000 {
+        2
+    } else {
+        1
+    }
+}
+
+/// `"[23ms]"`, or `"23ms"` without brackets.
+pub fn ping_text(ping: i32, brackets: bool) -> String {
+    if brackets {
+        format!("[{ping}ms]")
+    } else {
+        format!("{ping}ms")
+    }
+}
+
+/// Ping content: the text, plus the five-bar icon in `iconMode`.
+fn ping_content(raster: &HudRaster, state: &HudFrameState, config: &HudElementConfig) -> ElementContent {
+    let text = ping_text(state.ping, config.brackets);
+    let icon = if config.ping_icon_mode {
+        PING_BARS_WIDTH + PING_BARS_GAP
+    } else {
+        0.0
+    };
+    ElementContent::Widget {
+        width: icon + raster.text_width(&text) as f32,
+        height: if config.ping_icon_mode { 20.0 } else { 10.0 },
     }
 }
 
@@ -1630,10 +2641,25 @@ fn draw_widget(
     let scale = resolved.scale;
     match kind {
         HudElementKind::BossBar => draw_boss_bar(raster, state, config, rect, scale),
+        HudElementKind::Ping => draw_ping(raster, state, config, rect, scale),
         HudElementKind::Crosshair => draw_crosshair(raster, config, rect, scale),
         HudElementKind::TabList => draw_tab_list(raster, state, config, rect, scale),
         HudElementKind::PotionTimers => draw_potion_timers(raster, state, config, rect, scale),
         HudElementKind::Keystrokes => draw_keystrokes(raster, state, config, rect, scale),
+        HudElementKind::Cooldowns => draw_cooldowns(raster, state, config, rect, scale),
+        HudElementKind::WeatherChanger => draw_weather(raster, state, config, rect, scale),
+        HudElementKind::Saturation => draw_saturation(raster, state, config, rect, scale),
+        HudElementKind::InventoryMod => draw_item_row(raster, state, config, rect, scale, 5),
+        HudElementKind::TooltipPreview => draw_tooltip(raster, state, config, rect, scale),
+        HudElementKind::LocatorBar => draw_locator_bar(raster, state, config, rect, scale),
+        HudElementKind::Minimap => draw_minimap(raster, state, config, rect, scale),
+        HudElementKind::KnockbackGroundGraph => {
+            draw_knockback_graph(raster, state, config, rect, scale)
+        }
+        HudElementKind::KnockbackJumpTiming => draw_jump_timing(raster, state, config, rect, scale),
+        HudElementKind::ReplayIndicator => draw_replay_indicator(raster, state, config, rect, scale),
+        HudElementKind::HotbarCustomizer => draw_hotbar(raster, state, config, rect, scale),
+        HudElementKind::InventoryHud => draw_inventory_hud(raster, state, config, rect, scale),
         _ => {}
     }
 }
@@ -1825,6 +2851,663 @@ fn draw_keystrokes(
             scale,
         );
     }
+}
+
+/// Inventory cell side in HUD units.
+pub const SLOT_SIZE: f32 = 18.0;
+/// Gap between inventory cells in HUD units.
+pub const SLOT_GAP: f32 = 1.0;
+
+/// Width of `count` inventory cells in a row.
+pub fn slot_row_width(count: usize) -> f32 {
+    count as f32 * SLOT_SIZE + count.saturating_sub(1) as f32 * SLOT_GAP
+}
+
+const COOLDOWN_ICON: f32 = 16.0;
+const COOLDOWN_ROW_HEIGHT: f32 = 20.0;
+const WEATHER_WIDTH: f32 = 90.0;
+const WEATHER_HEIGHT: f32 = 28.0;
+
+/// Fill a disc by scanline: each row is one horizontal span.
+fn fill_circle(raster: &mut HudRaster, cx: f32, cy: f32, radius: f32, argb: u32) {
+    if radius <= 0.0 || !cx.is_finite() || !cy.is_finite() {
+        return;
+    }
+    let top = (cy - radius).ceil() as i32;
+    let bottom = (cy + radius).floor() as i32;
+    for y in top..=bottom {
+        let dy = y as f32 + 0.5 - cy;
+        let half = (radius * radius - dy * dy).max(0.0).sqrt();
+        if half > 0.0 {
+            raster.fill_rect(Rect::new(cx - half, y as f32, half * 2.0, 1.0), argb);
+        }
+    }
+}
+
+/// Fill a ring sector starting at 12 o'clock and sweeping clockwise by
+/// `sweep` of a full turn.
+fn fill_ring_sweep(
+    raster: &mut HudRaster,
+    cx: f32,
+    cy: f32,
+    radius: f32,
+    thickness: f32,
+    sweep: f32,
+    argb: u32,
+) {
+    let sweep = sweep.clamp(0.0, 1.0) * 360.0;
+    if sweep <= 0.0 || radius <= 0.0 {
+        return;
+    }
+    let inner = (radius - thickness).max(0.0);
+    let left = (cx - radius).ceil() as i32;
+    let right = (cx + radius).floor() as i32;
+    let top = (cy - radius).ceil() as i32;
+    let bottom = (cy + radius).floor() as i32;
+    for y in top..=bottom {
+        for x in left..=right {
+            let dx = x as f32 + 0.5 - cx;
+            let dy = y as f32 + 0.5 - cy;
+            let distance = (dx * dx + dy * dy).sqrt();
+            if distance > radius || distance < inner {
+                continue;
+            }
+            let mut angle = dx.atan2(-dy).to_degrees();
+            if angle < 0.0 {
+                angle += 360.0;
+            }
+            if angle <= sweep {
+                raster.fill_rect(Rect::new(x as f32, y as f32, 1.0, 1.0), argb);
+            }
+        }
+    }
+}
+
+/// A 1 px line by DDA; used by the knockback graph.
+fn draw_line(raster: &mut HudRaster, x0: f32, y0: f32, x1: f32, y1: f32, argb: u32) {
+    let dx = x1 - x0;
+    let dy = y1 - y0;
+    let steps = dx.abs().max(dy.abs()).ceil().max(1.0) as usize;
+    for step in 0..=steps {
+        let t = step as f32 / steps as f32;
+        raster.fill_rect(
+            Rect::new((x0 + dx * t).floor(), (y0 + dy * t).floor(), 1.0, 1.0),
+            argb,
+        );
+    }
+}
+
+/// Invert the RGB channels, keep alpha.
+fn invert_rgb(argb: u32) -> u32 {
+    (argb & 0xFF00_0000) | (!argb & 0x00FF_FFFF)
+}
+
+/// A finite fraction in `0..=1`; corrupt numbers read as zero.
+fn unit(value: f32) -> f32 {
+    if value.is_finite() {
+        value.clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
+fn draw_ping(
+    raster: &mut HudRaster,
+    state: &HudFrameState,
+    config: &HudElementConfig,
+    rect: Rect,
+    scale: f32,
+) {
+    let text = ping_text(state.ping, config.brackets);
+    let text_width = raster.text_width(&text) as f32 * scale;
+    let icon_width = if config.ping_icon_mode {
+        (PING_BARS_WIDTH + PING_BARS_GAP) * scale
+    } else {
+        0.0
+    };
+    let x = rect.x + ((rect.w - icon_width - text_width) / 2.0).max(0.0);
+    if config.ping_icon_mode {
+        let tier = ping_tier(state.ping) as usize;
+        let bottom = rect.y + rect.h / 2.0 + PING_BARS_HEIGHT * scale / 2.0;
+        for bar in 0..PING_BARS {
+            let height = (2.0 + bar as f32 * 3.0) * scale;
+            let colour = if bar < tier {
+                config.ping_icon_colour
+            } else {
+                config.ping_icon_background_colour
+            };
+            raster.fill_rect(
+                Rect::new(
+                    x + bar as f32 * PING_BAR_PITCH * scale,
+                    bottom - height,
+                    PING_BAR_WIDTH * scale,
+                    height,
+                ),
+                colour,
+            );
+        }
+    }
+    let y = rect.y + (rect.h - FONT_HEIGHT as f32 * scale) / 2.0;
+    let shadow = config.text_shadow;
+    let mut pen = x + icon_width;
+    if config.brackets {
+        let body = format!("{}ms", state.ping);
+        for (part, colour) in [
+            ("[", config.ping_bracket_colour),
+            (body.as_str(), config.text_colour),
+            ("]", config.ping_bracket_colour),
+        ] {
+            raster.draw_text(
+                pen,
+                y,
+                part,
+                TextStyle::new(colour).shadow(shadow),
+                scale,
+            );
+            pen += raster.text_width(part) as f32 * scale;
+        }
+    } else {
+        raster.draw_text(
+            pen,
+            y,
+            &text,
+            TextStyle::new(config.text_colour).shadow(shadow),
+            scale,
+        );
+    }
+}
+
+/// `"Speed 1.5s"`.
+fn cooldown_text(cooldown: &Cooldown) -> String {
+    format!("{} {}", cooldown.name, cooldown.remaining_label())
+}
+
+fn draw_cooldowns(
+    raster: &mut HudRaster,
+    state: &HudFrameState,
+    config: &HudElementConfig,
+    rect: Rect,
+    scale: f32,
+) {
+    let style = TextStyle::new(config.text_colour).shadow(config.text_shadow);
+    for (index, cooldown) in state.cooldowns.iter().take(MAX_LIST_ROWS).enumerate() {
+        let y = rect.y + index as f32 * COOLDOWN_ROW_HEIGHT * scale;
+        let centre = (rect.x + COOLDOWN_ICON / 2.0 * scale, y + COOLDOWN_ICON / 2.0 * scale);
+        fill_circle(raster, centre.0, centre.1, 7.0 * scale, config.background_colour);
+        fill_ring_sweep(
+            raster,
+            centre.0,
+            centre.1,
+            7.0 * scale,
+            2.0 * scale,
+            cooldown.progress(),
+            cooldown.colour,
+        );
+        raster.draw_text(
+            rect.x + (COOLDOWN_ICON + 4.0) * scale,
+            y + (COOLDOWN_ICON - FONT_HEIGHT as f32) / 2.0 * scale,
+            &cooldown_text(cooldown),
+            style,
+            scale,
+        );
+    }
+}
+
+fn draw_weather(
+    raster: &mut HudRaster,
+    state: &HudFrameState,
+    config: &HudElementConfig,
+    rect: Rect,
+    scale: f32,
+) {
+    let rain = unit(state.weather_rain) * unit(config.rain_strength);
+    let thunder = unit(state.weather_thunder);
+    let style = TextStyle::new(config.text_colour).shadow(config.text_shadow);
+    let label_height = FONT_HEIGHT as f32 * scale;
+    let bar_height = 4.0 * scale;
+    for (index, (label, value, colour)) in [
+        ("Rain", rain, config.rain_colour),
+        ("Thunder", thunder, config.text_colour),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let y = rect.y + index as f32 * (label_height + bar_height + 2.0 * scale);
+        raster.draw_text(rect.x, y, label, style, scale);
+        let bar = Rect::new(rect.x, y + label_height, rect.w, bar_height);
+        raster.fill_rect(bar, config.background_colour);
+        raster.fill_rect(
+            Rect::new(bar.x, bar.y, bar.w * value.clamp(0.0, 1.0), bar.h),
+            colour,
+        );
+    }
+}
+
+fn draw_saturation(
+    raster: &mut HudRaster,
+    state: &HudFrameState,
+    config: &HudElementConfig,
+    rect: Rect,
+    scale: f32,
+) {
+    // Vanilla saturation tops out at 20.
+    let saturation = if state.saturation.is_finite() {
+        state.saturation.max(0.0)
+    } else {
+        0.0
+    };
+    let fraction = (saturation / 20.0).min(1.0);
+    let style = TextStyle::new(config.text_colour).shadow(config.text_shadow);
+    raster.draw_text(
+        rect.x,
+        rect.y,
+        &format!("Saturation {saturation:.1}"),
+        style,
+        scale,
+    );
+    let bar = Rect::new(
+        rect.x,
+        rect.y + FONT_HEIGHT as f32 * scale,
+        rect.w,
+        5.0 * scale,
+    );
+    raster.fill_rect(bar, config.background_colour);
+    let colour = if config.saturation_inverse {
+        invert_rgb(config.saturation_colour)
+    } else {
+        config.saturation_colour
+    };
+    let filled = if config.saturation_inverse {
+        bar.w * (1.0 - fraction)
+    } else {
+        bar.w * fraction
+    };
+    raster.fill_rect(Rect::new(bar.x, bar.y, filled, bar.h), colour);
+}
+
+/// One inventory cell: panel fill, 1 px frame, the item's initial and its count.
+fn draw_item_slot(
+    raster: &mut HudRaster,
+    slot: &ItemSlot,
+    panel: u32,
+    rect: Rect,
+    scale: f32,
+) {
+    // The highlight tint is the preview's marker for the `highlighted` flag.
+    let fill = if slot.highlighted { 0x8000_FF00 } else { panel };
+    raster.fill_rounded_rect(rect, 3.0 * scale, fill, CornerClip::NONE);
+    raster.stroke_rounded_rect(
+        rect,
+        3.0 * scale,
+        (1.0 * scale).max(1.0),
+        0x9F00_0000,
+        CornerClip::NONE,
+    );
+    let style = TextStyle::new(DEFAULT_TEXT_COLOUR).shadow(false);
+    let initial = slot
+        .name
+        .chars()
+        .next()
+        .map(String::from)
+        .unwrap_or_default();
+    let initial_width = raster.text_width(&initial) as f32 * scale;
+    raster.draw_text(
+        rect.x + (rect.w - initial_width) / 2.0,
+        rect.y + (rect.h - FONT_HEIGHT as f32 * scale) / 2.0,
+        &initial,
+        style,
+        scale,
+    );
+    if slot.count > 1 {
+        let count = slot.count.to_string();
+        let count_width = raster.text_width(&count) as f32 * scale;
+        raster.draw_text(
+            rect.right() - count_width - scale,
+            rect.bottom() - FONT_HEIGHT as f32 * scale,
+            &count,
+            style,
+            scale,
+        );
+    }
+}
+
+fn draw_item_row(
+    raster: &mut HudRaster,
+    state: &HudFrameState,
+    config: &HudElementConfig,
+    rect: Rect,
+    scale: f32,
+    slots: usize,
+) {
+    for index in 0..slots.min(state.inventory_items.len()) {
+        let x = rect.x + index as f32 * (SLOT_SIZE + SLOT_GAP) * scale;
+        draw_item_slot(
+            raster,
+            &state.inventory_items[index],
+            config.background_colour,
+            Rect::new(x, rect.y, SLOT_SIZE * scale, SLOT_SIZE * scale),
+            scale,
+        );
+    }
+}
+
+fn draw_hotbar(
+    raster: &mut HudRaster,
+    state: &HudFrameState,
+    config: &HudElementConfig,
+    rect: Rect,
+    scale: f32,
+) {
+    for index in 0..9 {
+        let x = rect.x + index as f32 * (SLOT_SIZE + SLOT_GAP) * scale;
+        let slot_rect = Rect::new(x, rect.y, SLOT_SIZE * scale, SLOT_SIZE * scale);
+        match state.inventory_items.get(index) {
+            Some(slot) => draw_item_slot(raster, slot, config.background_colour, slot_rect, scale),
+            None => raster.fill_rect(slot_rect, config.background_colour),
+        }
+    }
+}
+
+fn draw_inventory_hud(
+    raster: &mut HudRaster,
+    state: &HudFrameState,
+    config: &HudElementConfig,
+    rect: Rect,
+    scale: f32,
+) {
+    for row in 0..3 {
+        for column in 0..9 {
+            let index = row * 9 + column;
+            let x = rect.x + column as f32 * (SLOT_SIZE + SLOT_GAP) * scale;
+            let y = rect.y + row as f32 * (SLOT_SIZE + SLOT_GAP) * scale;
+            let slot_rect = Rect::new(x, y, SLOT_SIZE * scale, SLOT_SIZE * scale);
+            match state.inventory_items.get(index) {
+                Some(slot) => {
+                    draw_item_slot(raster, slot, config.background_colour, slot_rect, scale)
+                }
+                None => raster.fill_rect(slot_rect, config.background_colour),
+            }
+        }
+    }
+}
+
+fn draw_tooltip(
+    raster: &mut HudRaster,
+    state: &HudFrameState,
+    config: &HudElementConfig,
+    rect: Rect,
+    scale: f32,
+) {
+    let Some(tooltip) = &state.tooltip else { return };
+    raster.fill_rounded_rect(rect, 2.0 * scale, config.background_colour, CornerClip::NONE);
+    raster.stroke_rounded_rect(
+        rect,
+        2.0 * scale,
+        (1.0 * scale).max(1.0),
+        config.border_colour,
+        CornerClip::NONE,
+    );
+    let pad = 4.0 * scale;
+    let style = TextStyle::new(config.text_colour).shadow(config.text_shadow);
+    raster.draw_text(rect.x + pad, rect.y + pad, &tooltip.title, style, scale);
+    for (index, line) in tooltip.lines.iter().take(MAX_LIST_ROWS).enumerate() {
+        raster.draw_text(
+            rect.x + pad,
+            rect.y + pad + (index as f32 + 1.0) * FONT_HEIGHT as f32 * scale,
+            line,
+            style,
+            scale,
+        );
+    }
+}
+
+fn draw_locator_bar(
+    raster: &mut HudRaster,
+    state: &HudFrameState,
+    config: &HudElementConfig,
+    rect: Rect,
+    scale: f32,
+) {
+    let bar = Rect::new(
+        rect.x,
+        rect.y + (rect.h - 6.0 * scale) / 2.0,
+        rect.w,
+        6.0 * scale,
+    );
+    raster.fill_rounded_rect(bar, 3.0 * scale, config.background_colour, CornerClip::NONE);
+    raster.stroke_rounded_rect(
+        bar,
+        3.0 * scale,
+        (1.0 * scale).max(1.0),
+        config.border_colour,
+        CornerClip::NONE,
+    );
+    // The centre tick is straight ahead.
+    raster.fill_rect(
+        Rect::new(rect.x + rect.w / 2.0 - 0.5 * scale, bar.y - scale, scale, bar.h + 2.0 * scale),
+        config.text_colour,
+    );
+    let half = (rect.w / 2.0 - 4.0 * scale).max(0.0);
+    for locator in state.locators.iter().take(MAX_LIST_ROWS) {
+        let bearing = if locator.bearing.is_finite() {
+            locator.bearing
+        } else {
+            0.0
+        };
+        let x = rect.x + rect.w / 2.0 + (bearing / 90.0).clamp(-1.0, 1.0) * half;
+        fill_circle(raster, x, bar.y + bar.h / 2.0, 2.0 * scale, locator.colour);
+    }
+}
+
+/// Minimap side in HUD units: 8 px per chunk at zoom 1, clamped to a
+/// reasonable panel size.
+fn minimap_size(config: &HudElementConfig) -> (f32, f32) {
+    let zoom = config.map_zoom.clamp(1.0, 2.0);
+    (
+        (config.map_width * 8.0 * zoom).clamp(32.0, 256.0),
+        (config.map_height * 8.0 * zoom).clamp(32.0, 256.0),
+    )
+}
+
+fn draw_minimap(
+    raster: &mut HudRaster,
+    state: &HudFrameState,
+    config: &HudElementConfig,
+    rect: Rect,
+    scale: f32,
+) {
+    // Lunar's minimap body is not in the available jar slice: this is a
+    // software map surface with the documented markers/compass/coords, not a
+    // claim about Lunar's exact terrain palette.
+    raster.fill_rect(rect, 0xFF10_1810);
+    let zoom = config.map_zoom.clamp(1.0, 2.0);
+    let step = (8.0 * zoom * scale).max(4.0);
+    let grid = 0x30FF_FFFF;
+    let mut x = rect.x + step;
+    while x < rect.right() - 1.0 {
+        raster.fill_rect(Rect::new(x, rect.y, 1.0, rect.h), grid);
+        x += step;
+    }
+    let mut y = rect.y + step;
+    while y < rect.bottom() - 1.0 {
+        raster.fill_rect(Rect::new(rect.x, y, rect.w, 1.0), grid);
+        y += step;
+    }
+    let span_x = (config.map_width * 8.0).max(1.0);
+    let span_z = (config.map_height * 8.0).max(1.0);
+    for marker in state.minimap_entities.iter().take(MAX_LIST_ROWS) {
+        if !marker.x.is_finite() || !marker.z.is_finite() {
+            continue;
+        }
+        let px = rect.x + rect.w / 2.0 + (marker.x / span_x).clamp(-1.0, 1.0) * rect.w / 2.0;
+        let py = rect.y + rect.h / 2.0 + (marker.z / span_z).clamp(-1.0, 1.0) * rect.h / 2.0;
+        fill_circle(raster, px, py, 1.5 * scale, marker.colour);
+    }
+    // Player marker at the centre.
+    let (cx, cy) = rect.center();
+    raster.fill_rect(Rect::new(cx - scale, cy - 3.0 * scale, 2.0 * scale, 6.0 * scale), 0xFFFF_FFFF);
+    raster.fill_rect(Rect::new(cx - 3.0 * scale, cy - scale, 6.0 * scale, 2.0 * scale), 0xFFFF_FFFF);
+    let style = TextStyle::new(0xFFFF_FFFF).shadow(true);
+    let letter = |raster: &HudRaster, text: &str| raster.text_width(text) as f32 * scale;
+    if rect.w >= 24.0 && rect.h >= 24.0 {
+        let line = FONT_HEIGHT as f32 * scale;
+        raster.draw_text(
+            cx - letter(raster, "N") / 2.0,
+            rect.y + scale,
+            "N",
+            style,
+            scale,
+        );
+        raster.draw_text(
+            rect.right() - letter(raster, "E") - scale,
+            cy - line / 2.0,
+            "E",
+            style,
+            scale,
+        );
+        raster.draw_text(
+            rect.x + scale,
+            cy - line / 2.0,
+            "W",
+            style,
+            scale,
+        );
+        // South is implied: the coordinate readout owns the bottom edge.
+        let coords = format!(
+            "{} {} {}",
+            state.coords.0.floor() as i64,
+            state.coords.1.floor() as i64,
+            state.coords.2.floor() as i64
+        );
+        let coords_width = letter(raster, &coords);
+        if coords_width + 4.0 * scale <= rect.w {
+            raster.draw_text(
+                rect.x + (rect.w - coords_width) / 2.0,
+                rect.bottom() - line - scale,
+                &coords,
+                style,
+                scale,
+            );
+        }
+    }
+}
+
+fn draw_knockback_graph(
+    raster: &mut HudRaster,
+    state: &HudFrameState,
+    config: &HudElementConfig,
+    rect: Rect,
+    scale: f32,
+) {
+    let plot = Rect::new(
+        rect.x + 1.0,
+        rect.y + 1.0,
+        (rect.w - 2.0).max(0.0),
+        (rect.h - 2.0).max(0.0),
+    );
+    raster.fill_rect(plot, config.graph_background_colour);
+    raster.stroke_rounded_rect(rect, 0.0, 1.0, config.graph_border_colour, CornerClip::NONE);
+    if plot.w < 2.0 || plot.h < 2.0 {
+        return;
+    }
+    raster.fill_rect(
+        Rect::new(plot.x, plot.y + plot.h / 2.0, plot.w, 1.0),
+        config.graph_border_colour,
+    );
+    let samples: Vec<f32> = state
+        .knockback_samples
+        .iter()
+        .take(MAX_LIST_ROWS)
+        .map(|sample| if sample.is_finite() { sample.max(0.0) } else { 0.0 })
+        .collect();
+    if samples.is_empty() {
+        return;
+    }
+    let maximum = samples.iter().copied().fold(0.0f32, f32::max).max(0.001);
+    let point = |index: usize| -> (f32, f32) {
+        let x = if samples.len() > 1 {
+            plot.x + index as f32 / (samples.len() - 1) as f32 * plot.w
+        } else {
+            plot.x + plot.w / 2.0
+        };
+        let y = plot.bottom() - 1.0 - samples[index] / maximum * (plot.h - 2.0);
+        (x, y)
+    };
+    for index in 1..samples.len() {
+        let (x0, y0) = point(index - 1);
+        let (x1, y1) = point(index);
+        draw_line(raster, x0, y0, x1, y1, config.graph_colour);
+    }
+    let hit = samples
+        .iter()
+        .enumerate()
+        .max_by(|left, right| left.1.total_cmp(right.1))
+        .map(|(index, _)| index)
+        .unwrap_or(0);
+    let (hit_x, hit_y) = point(hit);
+    fill_circle(raster, hit_x, hit_y, 2.0 * scale, config.graph_hit_colour);
+}
+
+/// `"Jump 120ms (ideal 90ms)"`.
+fn jump_timing_title(timing: JumpTiming) -> String {
+    format!("Jump {}ms (ideal {}ms)", timing.actual_ms, timing.ideal_ms)
+}
+
+fn draw_jump_timing(
+    raster: &mut HudRaster,
+    state: &HudFrameState,
+    config: &HudElementConfig,
+    rect: Rect,
+    scale: f32,
+) {
+    let Some(timing) = state.jump_timing else { return };
+    let style = TextStyle::new(config.text_colour).shadow(config.text_shadow);
+    raster.draw_text(rect.x, rect.y, &jump_timing_title(timing), style, scale);
+    let bar = Rect::new(
+        rect.x,
+        rect.y + FONT_HEIGHT as f32 * scale + 2.0 * scale,
+        rect.w,
+        6.0 * scale,
+    );
+    raster.fill_rect(bar, config.background_colour);
+    let span = (timing.ideal_ms.max(timing.actual_ms) as f32 * 1.5).max(50.0);
+    let zone_x = bar.w * (timing.ideal_ms as f32 * 0.9 / span).clamp(0.0, 1.0);
+    let zone_w = bar.w * (timing.ideal_ms as f32 * 0.2 / span).clamp(0.0, 1.0);
+    raster.fill_rect(Rect::new(bar.x + zone_x, bar.y, zone_w, bar.h), 0x8000_FF00);
+    let marker_x = bar.w * (timing.actual_ms as f32 / span).clamp(0.0, 1.0);
+    raster.fill_rect(
+        Rect::new(bar.x + marker_x - scale, bar.y - scale, 2.0 * scale, bar.h + 2.0 * scale),
+        config.text_colour,
+    );
+}
+
+/// `"REC 01:23"`.
+fn replay_label(state: &HudFrameState) -> String {
+    format!(
+        "REC {}",
+        clock(state.replay_secs.min(u32::MAX as u64) as u32)
+    )
+}
+
+fn draw_replay_indicator(
+    raster: &mut HudRaster,
+    state: &HudFrameState,
+    config: &HudElementConfig,
+    rect: Rect,
+    scale: f32,
+) {
+    if !state.replay_recording {
+        return;
+    }
+    fill_circle(raster, rect.x + 2.5 * scale, rect.y + rect.h / 2.0, 2.5 * scale, 0xFFFF_0000);
+    let style = TextStyle::new(config.text_colour).shadow(config.text_shadow);
+    raster.draw_text(
+        rect.x + 8.0 * scale,
+        rect.y + (rect.h - FONT_HEIGHT as f32 * scale) / 2.0,
+        &replay_label(state),
+        style,
+        scale,
+    );
 }
 
 /// Draw every enabled element in [`HudElementKind::ALL`] order.

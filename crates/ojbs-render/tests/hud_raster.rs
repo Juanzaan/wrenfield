@@ -7,10 +7,13 @@ use std::path::Path;
 use ojbs_core::hud_layout::{CornerClip, HudAnchor, HudLayoutConfig, Rect};
 use ojbs_render::font::{FontRenderer, TextStyle};
 use ojbs_render::hud_raster::{
-    blend, cardinal_direction, clock, combo_label, day_label, fnv1a64, memory_label,
-    playtime_label, reach_label, render_element, render_hud, roman, ArmourSlot, BossBar,
-    HudConfig, HudElementConfig, HudElementKind, HudFrameState, HudRaster, Keystroke,
-    PotionEffect, TeamRow, Waypoint, BOSS_BAR_HEIGHT, BOSS_BAR_WIDTH, FNV_OFFSET_BASIS,
+    bearing_label, blend, cardinal_direction, clock, clock_label, combo_label, day_label, fov_label,
+    fnv1a64, hurt_cam_label, item_physics_label, memory_label, momentum_label, playtime_label,
+    potion_counter_label, pvp_lines, reach_label, render_element, render_hud, roman, stopwatch_label,
+    totem_label, waila_lines, ArmourSlot, BossBar, Cooldown, HudConfig, HudElementConfig,
+    HudElementKind, HudFrameState, HudRaster, ItemSlot, JumpTiming, Keystroke, Locator, MapMarker,
+    Marker, Nametag, PotionEffect, PvpStats, Subtitle, TeamRow, TooltipPreview, WailaInfo, Waypoint,
+    BOSS_BAR_HEIGHT, BOSS_BAR_WIDTH, FNV_OFFSET_BASIS, SLOT_SIZE,
 };
 use ojbs_render::RgbaImage;
 
@@ -287,6 +290,28 @@ fn config_reads_lunar_defaults_json() {
     let ping = config.element(HudElementKind::Ping).expect("PING_HUD row");
     assert!(ping.background);
     assert_eq!(ping.background_colour, 0x6F00_0000);
+    assert!(ping.brackets, "PING_HUD ships with brackets");
+    assert_eq!(ping.ping_icon_colour, 0xFF00_FF1B);
+
+    let clock = config.element(HudElementKind::Clock).expect("CLOCK row");
+    assert_eq!(clock.anchor, HudAnchor::TopRight);
+    assert!(!clock.military_time);
+    assert!(clock.show_ampm);
+
+    let cooldowns = config.element(HudElementKind::Cooldowns).expect("COOLDOWNS row");
+    assert_eq!(cooldowns.anchor, HudAnchor::BottomCenterLeft);
+    assert!(cooldowns.enabled);
+
+    let minimap = config.element(HudElementKind::Minimap).expect("MINIMAP row");
+    assert_eq!(minimap.anchor, HudAnchor::TopRight);
+    assert_eq!((minimap.map_width, minimap.map_height), (8.0, 8.0));
+    assert!(minimap.border);
+
+    let graph = config
+        .element(HudElementKind::KnockbackGroundGraph)
+        .expect("KNOCKBACK_GROUND_GRAPH row");
+    assert_eq!((graph.dx, graph.dy), (70.0, 70.0));
+    assert_eq!((graph.graph_width, graph.graph_height), (80.0, 40.0));
 
     assert!(HudConfig::from_lunar_defaults_json("not json").is_err());
 }
@@ -357,8 +382,9 @@ fn empty_state_hides_dynamic_elements() {
 
 // ---- the extended Lunar element set ----------------------------------------------------
 
-/// The elements added with the Lunar element-set extension.
-const NEW_ELEMENTS: [HudElementKind; 14] = [
+/// The elements added with the Lunar element-set extension: the first
+/// fourteen filled out the framework set, the rest complete Lunar's inventory.
+const NEW_ELEMENTS: [HudElementKind; 44] = [
     HudElementKind::BossBar,
     HudElementKind::ActionBar,
     HudElementKind::Title,
@@ -373,6 +399,36 @@ const NEW_ELEMENTS: [HudElementKind; 14] = [
     HudElementKind::Memory,
     HudElementKind::DayCounter,
     HudElementKind::ServerAddress,
+    HudElementKind::Clock,
+    HudElementKind::HurtCam,
+    HudElementKind::ItemPhysics,
+    HudElementKind::Cooldowns,
+    HudElementKind::WeatherChanger,
+    HudElementKind::ItemCounter,
+    HudElementKind::Saturation,
+    HudElementKind::PotionCounter,
+    HudElementKind::Momentum,
+    HudElementKind::Fov,
+    HudElementKind::InventoryMod,
+    HudElementKind::Nametag,
+    HudElementKind::TooltipPreview,
+    HudElementKind::PvpInfo,
+    HudElementKind::Stopwatch,
+    HudElementKind::Markers,
+    HudElementKind::LocatorBar,
+    HudElementKind::Minimap,
+    HudElementKind::Waila,
+    HudElementKind::AudioSubtitles,
+    HudElementKind::KnockbackGroundGraph,
+    HudElementKind::KnockbackJumpTiming,
+    HudElementKind::CosmeticsDebug,
+    HudElementKind::Bedwars,
+    HudElementKind::Skyblock,
+    HudElementKind::ReplayIndicator,
+    HudElementKind::Totem,
+    HudElementKind::StickyNotes,
+    HudElementKind::HotbarCustomizer,
+    HudElementKind::InventoryHud,
 ];
 
 /// One frame of every kind of data the extended elements read.
@@ -431,6 +487,73 @@ fn populated_state() -> HudFrameState {
         memory_used_mb: 512,
         day: 42,
         server_address: "play.example.net".to_string(),
+        clock_secs: 14 * 3600 + 5 * 60 + 9,
+        hurt_ticks: 6,
+        hurt_intensity: 0.8,
+        dropped_items: 3,
+        weather_rain: 0.75,
+        weather_thunder: 0.25,
+        nametags: vec![
+            Nametag::new("Steve", 12, 0xFFFF_FFFF).with_health(18),
+            Nametag::new("Alex", 34, 0xFF55_FF55),
+        ],
+        markers: vec![
+            Marker::new("Spawn", 45.0, 42, 0xFF55_FFFF),
+            Marker::new("Dungeon", 210.0, 130, 0xFFFF_55FF),
+        ],
+        locators: vec![
+            Locator::new("Steve", -60.0, 0xFF55_55FF),
+            Locator::new("Alex", 30.0, 0xFF55_FF55),
+        ],
+        bedwars_rows: vec!["Red 120 HP".to_string(), "Blue 80 HP".to_string()],
+        skyblock_rows: vec!["Speed 240".to_string(), "Angle 12.5".to_string()],
+        knockback_samples: vec![0.4, 0.9, 0.6, 1.2, 0.8],
+        jump_timing: Some(JumpTiming::new(120, 90)),
+        totems: 2,
+        sticky_notes: vec!["buy arrows".to_string(), "queue 5".to_string()],
+        subtitles: vec![
+            Subtitle::new("Creeper hisses", 180.0),
+            Subtitle::new("Door creaks", 90.0),
+        ],
+        replay_recording: true,
+        replay_secs: 83,
+        inventory_items: (0..36)
+            .map(|index| {
+                let slot = ItemSlot::new(format!("Item{}", index + 1), (index % 8 + 1) as u32);
+                if index % 9 == 0 {
+                    slot.highlighted()
+                } else {
+                    slot
+                }
+            })
+            .collect(),
+        minimap_entities: vec![
+            MapMarker::new(12.0, -8.0, 0xFFFF_0000),
+            MapMarker::new(-20.0, 16.0, 0xFF00_FF00),
+        ],
+        biome: "plains".to_string(),
+        waila: Some(
+            WailaInfo::new("Diamond Ore", (10, 64, -3))
+                .with_tool("Iron Pickaxe")
+                .with_break_ticks(15)
+                .with_light(12),
+        ),
+        pvp: PvpStats::new(16.5, 20.0, 7.0, 1.5),
+        stopwatch_ms: 83_456,
+        stopwatch_running: true,
+        fov: 70.0,
+        cooldowns: vec![
+            Cooldown::new("Ender Pearl", 800, 1000).with_colour(0xFF00_FFFF),
+            Cooldown::new("Golden Apple", 2500, 3000),
+        ],
+        item_counts: vec![("Diamond".to_string(), 64), ("Arrow".to_string(), 128)],
+        saturation: 12.5,
+        velocity: (2.4, 0.0, 1.8),
+        tooltip: Some(
+            TooltipPreview::new("Diamond Sword")
+                .with_lines(["Sharpness V", "Durability 1561 / 1561"]),
+        ),
+        cosmetics_debug: vec!["Cape: none".to_string(), "Wings: none".to_string()],
     }
 }
 
@@ -601,6 +724,24 @@ fn empty_state_hides_new_dynamic_elements() {
         HudElementKind::Keystrokes,
         HudElementKind::Combo,
         HudElementKind::ServerAddress,
+        HudElementKind::Nametag,
+        HudElementKind::Markers,
+        HudElementKind::LocatorBar,
+        HudElementKind::Bedwars,
+        HudElementKind::Skyblock,
+        HudElementKind::KnockbackGroundGraph,
+        HudElementKind::KnockbackJumpTiming,
+        HudElementKind::StickyNotes,
+        HudElementKind::AudioSubtitles,
+        HudElementKind::Waila,
+        HudElementKind::TooltipPreview,
+        HudElementKind::Cooldowns,
+        HudElementKind::ItemCounter,
+        HudElementKind::InventoryMod,
+        HudElementKind::HotbarCustomizer,
+        HudElementKind::InventoryHud,
+        HudElementKind::ReplayIndicator,
+        HudElementKind::CosmeticsDebug,
     ] {
         let mut r = raster(854, 480);
         let mut config = element_defaults(kind);
@@ -618,6 +759,18 @@ fn empty_state_hides_new_dynamic_elements() {
         HudElementKind::Playtime,
         HudElementKind::Memory,
         HudElementKind::DayCounter,
+        HudElementKind::Clock,
+        HudElementKind::HurtCam,
+        HudElementKind::ItemPhysics,
+        HudElementKind::WeatherChanger,
+        HudElementKind::Saturation,
+        HudElementKind::PotionCounter,
+        HudElementKind::Momentum,
+        HudElementKind::Fov,
+        HudElementKind::Stopwatch,
+        HudElementKind::Totem,
+        HudElementKind::PvpInfo,
+        HudElementKind::Minimap,
     ] {
         let mut r = raster(854, 480);
         let mut config = element_defaults(kind);
@@ -790,6 +943,110 @@ fn element_labels_format_like_the_game() {
     );
 }
 
+#[test]
+fn extended_element_labels_format_like_the_game() {
+    assert_eq!(clock_label(14 * 3600 + 5 * 60 + 9, false, true), "2:05 PM");
+    assert_eq!(clock_label(14 * 3600 + 5 * 60, true, false), "14:05");
+    assert_eq!(clock_label(0, false, true), "12:00 AM");
+    assert_eq!(clock_label(12 * 3600, false, true), "12:00 PM");
+    assert_eq!(clock_label(86_400 + 60, true, false), "00:01");
+    assert_eq!(hurt_cam_label(6, 0.8), "Hurt 6t 0.80x");
+    assert_eq!(item_physics_label(3, 0.5), "Items 3 Spin 0.50");
+    assert_eq!(potion_counter_label(3), "3 Potions");
+    assert_eq!(momentum_label((3.0, 0.0, 4.0)), "Speed 5.00 b/s");
+    assert_eq!(momentum_label((f64::NAN, 0.0, 4.0)), "Speed 4.00 b/s");
+    assert_eq!(fov_label(70.0), "FOV: 70");
+    assert_eq!(stopwatch_label(83_456, true), "01:23.456");
+    assert_eq!(stopwatch_label(83_456, false), "01:23.456 (paused)");
+    assert_eq!(totem_label(2), "Totem x2");
+    assert_eq!(bearing_label(0.0), "N");
+    assert_eq!(bearing_label(90.0), "E");
+    assert_eq!(bearing_label(225.0), "SW");
+    assert_eq!(Marker::new("Spawn", 45.0, 42, 0xFF).label(), "NE Spawn 42m");
+    assert_eq!(
+        Subtitle::new("Creeper hisses", 180.0).label(),
+        "S Creeper hisses"
+    );
+    assert_eq!(Cooldown::new("Pearl", 500, 1000).progress(), 0.5);
+    assert_eq!(Cooldown::new("Pearl", 500, 1000).remaining_label(), "0.5s");
+    assert_eq!(Cooldown::new("Pearl", 500, 0).progress(), 1.0);
+}
+
+#[test]
+fn waila_and_pvp_rows_are_bounded_to_their_fields() {
+    let info = WailaInfo::new("Stone", (0, 1, 2))
+        .with_tool("Pickaxe")
+        .with_break_ticks(10)
+        .with_light(7);
+    let lines = waila_lines(Some(&info));
+    assert_eq!(lines.len(), 4);
+    assert_eq!(lines[0].text, "Stone");
+    assert_eq!(lines[1].text, "0, 1, 2");
+    assert_eq!(lines[2].text, "Pickaxe (0.5s)");
+    assert_eq!(lines[3].text, "Light 7");
+    assert!(waila_lines(None).is_empty());
+
+    let pvp = pvp_lines(&PvpStats::new(16.5, 20.0, 7.0, 1.5));
+    assert_eq!(pvp[0].text, "Health 16.5/20.0");
+    assert_eq!(pvp[1].text, "Melee 7.0");
+    assert_eq!(pvp[2].text, "Projectile 1.5");
+}
+
+#[test]
+fn ping_icon_mode_draws_bars_and_bracket_colour() {
+    let state = HudFrameState {
+        ping: 320,
+        ..HudFrameState::default()
+    };
+    let mut text_config = element(HudElementKind::Ping);
+    text_config.enabled = true;
+    text_config.background = false;
+    text_config.border = false;
+    text_config.brackets = true;
+    text_config.ping_bracket_colour = 0xFFFF_0000;
+    let (text_only, text_layout) =
+        render_one(HudElementKind::Ping, &state, &text_config, (854, 480));
+
+    let mut icon_config = text_config.clone();
+    icon_config.ping_icon_mode = true;
+    let (with_icon, icon_layout) =
+        render_one(HudElementKind::Ping, &state, &icon_config, (854, 480));
+
+    assert!(icon_layout.width > text_layout.width, "the icon adds width");
+    assert!(
+        with_icon.filled_pixels() > text_only.filled_pixels(),
+        "the icon adds ink"
+    );
+    // 320 ms is in the <600 tier: three of the five bars fill.
+    assert_eq!(ojbs_render::hud_raster::ping_tier(320), 3);
+    let red = text_only
+        .image()
+        .pixels
+        .chunks_exact(4)
+        .filter(|pixel| pixel[3] > 0 && pixel[0] > 0 && pixel[1] == 0 && pixel[2] == 0)
+        .count();
+    assert!(red > 0, "bracket colour drew no pixels");
+}
+
+#[test]
+fn inventory_elements_use_the_slot_grid() {
+    let state = populated_state();
+    let mut config = element(HudElementKind::HotbarCustomizer);
+    config.enabled = true;
+    config.background = false;
+    config.border = false;
+    let (_, resolved) = render_one(HudElementKind::HotbarCustomizer, &state, &config, (854, 480));
+    assert_eq!(resolved.height, SLOT_SIZE);
+    assert_eq!(resolved.width, 9.0 * SLOT_SIZE + 8.0);
+
+    let mut config = element(HudElementKind::InventoryHud);
+    config.enabled = true;
+    config.background = false;
+    config.border = false;
+    let (_, resolved) = render_one(HudElementKind::InventoryHud, &state, &config, (854, 480));
+    assert_eq!(resolved.height, 3.0 * SLOT_SIZE + 2.0);
+}
+
 
 
 // ---- blits and dumps -------------------------------------------------------------------
@@ -887,8 +1144,17 @@ fn golden_full_hud_frame() {
     // from 11 to 25 kinds (boss bar, action bar, title, crosshair, tab list,
     // waypoints, potion timers, keystrokes, combo, reach, playtime, memory, day
     // counter, server address) and the golden state now feeds all of them.
+    //
+    // 2026-12-20: updated from 0x25c65bb192dcc1a0 because the element set grew
+    // from 25 to 55 kinds (the rest of Lunar's inventory: clock, hurt cam, item
+    // physics, cooldowns, weather, item counter, saturation, potion counter,
+    // momentum, FOV, inventory mod/HUD, nametags, tooltip, PvP info, stopwatch,
+    // markers, locator bar, minimap, WAILA, subtitles, knockback graph/timing,
+    // cosmetics debug, Bedwars/SkyBlock rows, replay indicator, totem, sticky
+    // notes, hotbar customizer) and Ping now draws Lunar's split bracket and
+    // optional five-bar icon.
     let hash = r.pixel_hash();
-    assert_eq!(hash, 0x25c6_5bb1_92dc_c1a0, "golden changed: new hash {hash:#018x}");
+    assert_eq!(hash, 0x9b17_fbda_75d2_3f32, "golden changed: new hash {hash:#018x}");
 }
 
 // ---- per-element golden hashes ---------------------------------------------------------
@@ -899,13 +1165,15 @@ fn golden_full_hud_frame() {
 ///
 /// Regenerate only for a deliberate drawing change: run the test, take the new
 /// value from the failure message, and record why in the commit.
-const ELEMENT_GOLDEN: [(HudElementKind, u64); 25] = [
+const ELEMENT_GOLDEN: [(HudElementKind, u64); 55] = [
     (HudElementKind::Watermark, 0x0271_6e88_baba_4dc3),
     (HudElementKind::Fps, 0x651c_8f38_0ebb_ce45),
     (HudElementKind::Cps, 0xade3_7a2b_af9f_97fd),
     (HudElementKind::Coordinates, 0xdf18_c2ae_5d56_f3ca),
     (HudElementKind::Direction, 0xad8f_412a_2eac_f285),
-    (HudElementKind::Ping, 0xfd0e_ae00_b57b_b2f0),
+    // 2026-12-20: Ping is a widget now, drawing the bracket/number split and the
+    // optional five-bar icon instead of one pre-bracketed text line.
+    (HudElementKind::Ping, 0x27ed_0b73_9433_7aed),
     (HudElementKind::PotionEffects, 0x7b65_fa23_da6c_6bbc),
     (HudElementKind::ArmourStatus, 0x899b_2ed0_ac2a_8eb7),
     (HudElementKind::Scoreboard, 0xdb14_0ea8_ea3e_b007),
@@ -925,6 +1193,36 @@ const ELEMENT_GOLDEN: [(HudElementKind, u64); 25] = [
     (HudElementKind::Memory, 0xd0ed_c4fa_d784_93fe),
     (HudElementKind::DayCounter, 0x8c6a_f525_24cf_f8e0),
     (HudElementKind::ServerAddress, 0x2370_a841_35c7_0af1),
+    (HudElementKind::Clock, 0x736b_ebef_4dc7_3e2e),
+    (HudElementKind::HurtCam, 0xae0c_b0db_32b4_b9b4),
+    (HudElementKind::ItemPhysics, 0x542c_002a_b556_808e),
+    (HudElementKind::Cooldowns, 0x0714_9bb1_92e2_7aea),
+    (HudElementKind::WeatherChanger, 0x14ec_e4d4_1736_e7c9),
+    (HudElementKind::ItemCounter, 0x9167_2b51_bbfd_ed2d),
+    (HudElementKind::Saturation, 0x6222_31ee_693d_9462),
+    (HudElementKind::PotionCounter, 0x0853_67e8_6806_0060),
+    (HudElementKind::Momentum, 0x8bfb_003f_656f_7299),
+    (HudElementKind::Fov, 0xa99f_248d_2116_f9e0),
+    (HudElementKind::InventoryMod, 0x6dfe_844c_2686_dd16),
+    (HudElementKind::Nametag, 0x5dd6_60a2_60a1_0d02),
+    (HudElementKind::TooltipPreview, 0x7c17_8bc3_92cf_b9dc),
+    (HudElementKind::PvpInfo, 0x38c6_4feb_b151_99c6),
+    (HudElementKind::Stopwatch, 0xb29c_f945_98a1_ce19),
+    (HudElementKind::Markers, 0xb6c3_19e9_0895_4181),
+    (HudElementKind::LocatorBar, 0x7c5d_0f02_db7a_fd4d),
+    (HudElementKind::Minimap, 0xfcf2_c3a8_1bb4_177e),
+    (HudElementKind::Waila, 0xbf96_cfb1_c5b7_a263),
+    (HudElementKind::AudioSubtitles, 0xe782_ef50_079d_3490),
+    (HudElementKind::KnockbackGroundGraph, 0xb4fa_f6e3_33a4_732c),
+    (HudElementKind::KnockbackJumpTiming, 0x6ed3_20b3_96d6_22e6),
+    (HudElementKind::CosmeticsDebug, 0x2621_32e7_9126_a5b8),
+    (HudElementKind::Bedwars, 0x9301_afdd_28f9_770c),
+    (HudElementKind::Skyblock, 0xcb5e_6159_ebfe_1122),
+    (HudElementKind::ReplayIndicator, 0xf442_94fc_36c8_8fc1),
+    (HudElementKind::Totem, 0xf9db_0a1c_fd55_733c),
+    (HudElementKind::StickyNotes, 0x8461_9867_4ab4_7233),
+    (HudElementKind::HotbarCustomizer, 0x7989_3564_c22c_0b4e),
+    (HudElementKind::InventoryHud, 0xb11c_1c33_9f07_0936),
 ];
 
 #[test]
