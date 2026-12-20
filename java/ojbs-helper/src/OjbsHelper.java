@@ -415,7 +415,7 @@ public final class OjbsHelper {
     //  45  COSMETICS_DEBUG_WAILA              -> cosmetics-debug-waila / 55    DRAW
     //  46  HYPIXEL_BEDWARS_*                  -> hypixel-bedwars / 56          PARTIAL (one family element)
     //  47  SKYBLOCK_*                         -> skyblock / 57                 PARTIAL (one family element)
-    //  48  REPLAYMOD_RECORDING_INDICATOR_CHILD -> replay-indicator / 69        EXACT label/layout; INERT icon texture
+    //  48  REPLAYMOD_RECORDING_INDICATOR_CHILD -> replay-indicator / 69        EXACT label/layout + icon sheet
     //  49  TOTEM_ANIMATION_OVERLAY_CHILD      -> totem-animation / 58          DRAW
     //  50  STICKY_NOTES                       -> sticky-notes / 59             DRAW
     //  51  HOTBAR_CUSTOMIZER                  -> hotbar-customizer / 60        DRAW
@@ -490,7 +490,7 @@ public final class OjbsHelper {
     //   hotbar-customizer(60) HotbarCustomizer                  case 60           INERT - draw body not in tree
     //   inventory-hud (61) InventoryHud                         case 61           INERT - draw body not in tree
     //   audio-subtitles(68)AudioSubtitles#pgxxlgxqmdyigq        case 68           EXACT rows; INERT direction arrows
-    //   replay-indicator(69)ReplayModRecordingIndicator          case 69           EXACT state/label layout; INERT icon texture
+    //   replay-indicator(69)ReplayModRecordingIndicator          case 69           EXACT state/label layout + icon
     //   scoreboard-compact(65) alias of scoreboard             case 65           OURS alias
     //   potion-timers (62), arrow-counter (63), xp_bar (21), food_bar (22),
     //   watermark (0), staff_list (19), and OneClient additions 23..33              OURS
@@ -662,6 +662,9 @@ public final class OjbsHelper {
     private static final String HUD_TEX_MARKER_INFO = "markers/info.png";
     private static final String HUD_TEX_MARKER_INTEREST = "markers/interest.png";
     private static final String HUD_TEX_TAB_HEAD = "icons/assets/man-user-16x16.png";
+    // ReplayMod recording indicator: Lunar's 512x512 sheet in a 256x256 logical space,
+    // record dot at (58,20,16,16) - the same UV kylmssshnybner$qztavwrzuawjci passes.
+    private static final String HUD_TEX_REPLAY_ICON = "replaymod/gui_replaymod_lunar.png";
     private static final String[] hudTexPath = new String[HUD_TEX_CACHE];
     private static final int[] hudTexGlId = new int[HUD_TEX_CACHE];
     private static final int[] hudTexWidth = new int[HUD_TEX_CACHE];
@@ -1044,6 +1047,9 @@ public final class OjbsHelper {
     private static final String[] hudTabNames = new String[80];
     private static final int[] hudTabPings = new int[80];
     private static final int[] hudTabColors = new int[80];
+    // Per-row skin location from NetworkPlayerInfo#getLocationSkin (bdc#g). The game's
+    // TextureManager owns the per-uuid download/upload; binding the same jy is a map hit.
+    private static final jy[] hudTabSkins = new jy[80];
     private static int hudTabCount;
     private static String hudTabHeader;
     private static String hudTabFooter;
@@ -8987,6 +8993,7 @@ public final class OjbsHelper {
                     aul team = info.i();
                     hudTabColors[hudTabCount] = team == null || team.i() == null
                             ? -1 : team.i().f;
+                    hudTabSkins[hudTabCount] = hudTabSkin(info);
                     hudTabCount++;
                 }
             }
@@ -9026,6 +9033,19 @@ public final class OjbsHelper {
                 + (hudTabHeader != null ? 10 : 0) + (hudTabFooter != null ? 10 : 0);
         if (hudTabCount == 0 && hudTabHeader == null && hudTabFooter == null) {
             hudElementVisible = false;
+        }
+    }
+
+    /**
+     * Skin location for one tab row (NetworkPlayerInfo#getLocationSkin, bdc#g). The lookup
+     * kicks off the session-service fetch on first call per uuid and is a cached field read
+     * afterwards; the TextureManager uploads the image once per location. Null on failure.
+     */
+    private static jy hudTabSkin(bdc info) {
+        try {
+            return info == null ? null : info.g();
+        } catch (Throwable t) {
+            return null;
         }
     }
 
@@ -9590,6 +9610,28 @@ public final class OjbsHelper {
     }
 
     /**
+     * Binds an already-resolved game texture location (a player's skin from the skin
+     * manager). The TextureManager uploads each location once; repeated binds are cache
+     * hits. False when the manager or location is unreachable.
+     */
+    private static boolean hudBindGameTexture(jy location) {
+        ave mc = ave.A();
+        if (mc == null || location == null) {
+            return false;
+        }
+        try {
+            bmj manager = mc.P();
+            if (manager == null) {
+                return false;
+            }
+            manager.a(location);
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /**
      * One textured quad in GUI pixels. UVs are texture pixels normalised by 256, the
      * same space Lunar's draw helper uses (research/129). Leaves GL_TEXTURE_2D off so
      * the bitmap-font path that follows sees the state it expects.
@@ -9641,6 +9683,17 @@ public final class OjbsHelper {
      */
     private static boolean hudDrawSheet(String path, float x, float y, float w, float h,
             float u, float v, float uw, float vh, int argb) {
+        return hudDrawSheet(path, x, y, w, h, u, v, uw, vh, 0.0f, 0.0f, argb);
+    }
+
+    /**
+     * As {@link #hudDrawSheet(String, float, float, float, float, float, float, float, float, int)}
+     * with the sheet's logical UV space when it differs from the file's pixel size (Lunar's
+     * 2x-upscaled sheets: icons.png is 512 px but 256 logical, gui_replaymod_lunar.png the
+     * same). A zero dimension falls back to the decoded image size.
+     */
+    private static boolean hudDrawSheet(String path, float x, float y, float w, float h,
+            float u, float v, float uw, float vh, float texW, float texH, int argb) {
         int slot = hudTexSlot(path);
         if (slot < 0) {
             return false;
@@ -9652,7 +9705,8 @@ public final class OjbsHelper {
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, hudTexGlId[slot]);
         try {
             hudTexQuad(x, y, w, h, u, v, uw, vh,
-                    hudTexWidth[slot], hudTexHeight[slot], argb);
+                    texW > 0.0f ? texW : hudTexWidth[slot],
+                    texH > 0.0f ? texH : hudTexHeight[slot], argb);
         } finally {
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, prev);
         }
@@ -9914,13 +9968,27 @@ public final class OjbsHelper {
     }
 
     /**
-     * 8x8 player-head placeholder for one tab row. Real heads need each player's skin
-     * texture (dynamic); the placeholder is Lunar's man-user glyph from the icon set -
-     * the HUD atlas (icons/icons.png) carries no head sprite. Flat face square when the
-     * glyph is unavailable.
+     * 8x8 head for one tab row. A real skin from the skin manager is drawn as the vanilla
+     * face (8,8) plus hat overlay (40,8) of the 64x64 skin; a row without a resolvable skin
+     * keeps Lunar's man-user glyph - the HUD atlas (icons/icons.png) carries no head
+     * sprite. Flat face square when the glyph is unavailable too.
      */
-    private static void hudDrawTabHead(float x, float y) {
+    private static void hudDrawTabHead(int index, float x, float y) {
         hudRoundedRect(x, y, 8.0f, 8.0f, 0.0f, 0xFF2B2B2B);
+        jy skin = index >= 0 && index < hudTabSkins.length ? hudTabSkins[index] : null;
+        if (skin != null) {
+            hudFlushSolid();
+            int prev = hudTextureBinding();
+            if (hudBindGameTexture(skin)) {
+                try {
+                    hudTexQuad(x, y, 8.0f, 8.0f, 8.0f, 8.0f, 8.0f, 8.0f, 64.0f, 64.0f, -1);
+                    hudTexQuad(x, y, 8.0f, 8.0f, 40.0f, 8.0f, 8.0f, 8.0f, 64.0f, 64.0f, -1);
+                } finally {
+                    GL11.glBindTexture(GL11.GL_TEXTURE_2D, prev);
+                }
+                return;
+            }
+        }
         if (!hudDrawSheet(HUD_TEX_TAB_HEAD, x, y, 8.0f, 8.0f, 0.0f, 0.0f, 16.0f, 16.0f, -1)) {
             hudRoundedRect(x + 1.0f, y + 1.0f, 6.0f, 6.0f, 0.0f, 0xFF808080);
         }
@@ -9945,7 +10013,7 @@ public final class OjbsHelper {
             }
             float px = x + column * hudTabColW + 2.0f;
             float py = cy + row * 9.0f;
-            hudDrawTabHead(px, py);
+            hudDrawTabHead(index, px, py);
             hudDrawText(fr, hudTabNames[index], px + 10.0f, py, hudTabColors[index],
                     hudElementShadow[44], false, 40, HUD_CHROMA_WAVE, w, h);
             String ping = hudTabPings[index] < 0 ? "--ms" : hudTabPings[index] + "ms";
@@ -10020,6 +10088,9 @@ public final class OjbsHelper {
     // (uazgdvufdxggbv = 6 * scale). The height maths is vriijitchdzyyq / parlupvabfuohw /
     // yufsophncuncpm: headH = max(4.5, 6*scale/2 + 0.5) when heads are on, the bar band is
     // ceil(headH - 2.5 + 6) and the name band ceil(headH + 1 + 5 - 2.5).
+    // The dot and bar sprites are modern-vanilla textures (locator_bar_dot/default_0.png,
+    // locator_bar_background.png) that Lunar's 1.8.9 assets do not ship; the dot stays
+    // geometry, matching kkfnkxzuhpfbyx's rounded-rect fallback.
     private static final float HUD_LOCATOR_WIDTH = 182.0f;
     private static final float HUD_LOCATOR_BAR_HEIGHT = 5.0f;
     private static final float HUD_LOCATOR_DOT = 9.0f;
@@ -10372,7 +10443,7 @@ public final class OjbsHelper {
     // 16x16 icon at the element origin, then the label uppercased at x + 20, vertically
     // centred on the icon (y + 8 - fontHeight / 2). The element is 24 + text width wide and
     // fontHeight + 6 tall. "replaymod.gui.recording" is the label while recording,
-    // "replaymod.gui.paused" while paused; the icon is replaymod's own texture.
+    // "replaymod.gui.paused" while paused; the icon is Lunar's ReplayMod sheet.
     private static void hudMeasureReplayIndicator(avn fr) {
         String text = hudReplayLabel();
         if (text == null || text.isEmpty()) {
@@ -10400,8 +10471,12 @@ public final class OjbsHelper {
         if (text == null || text.isEmpty()) {
             return;
         }
-        // Icon: replaymod's indicator texture in the real client; procedural red disc here.
-        hudRoundedRect(x, y, 16.0f, 16.0f, 8.0f, 0xFFFF5555);
+        // Icon: Lunar's ReplayMod sheet, record dot at (58,20,16,16) in its 256x256 logical
+        // space (the file itself is 512x512). Procedural red disc when the sheet is missing.
+        if (!hudDrawSheet(HUD_TEX_REPLAY_ICON, x, y, 16.0f, 16.0f,
+                58.0f, 20.0f, 16.0f, 16.0f, 256.0f, 256.0f, -1)) {
+            hudRoundedRect(x, y, 16.0f, 16.0f, 8.0f, 0xFFFF5555);
+        }
         hudDrawText(fr, text.toUpperCase(), x + 20.0f, y + 8.0f - fr.a / 2.0f, -1,
                 hudOptBool(69, OPT_SHOW_NAME, false), false, 40, HUD_CHROMA_WAVE, w, h);
     }

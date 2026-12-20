@@ -21,6 +21,8 @@ hud/ is the loader root. Paths below hud/ mirror the source resource paths exact
   hud/icons/assets/man-user-16x16.png       lunar:icons/assets/man-user-16x16.png  16x16
   hud/misc/potions_inventory_legacy.png     lunar:misc/potions_inventory_legacy.png 256x256
   hud/markers/{normal,danger,info,interest}.png  lunar:markers/*.png             64x64
+  hud/replaymod/gui_replaymod_lunar.png     lunar:replaymod/gui_replaymod_lunar.png 512x512
+                                           (256x256 logical UV space - 2x upscale)
 
 Loader
 ------
@@ -47,9 +49,10 @@ path                                      bytes   sha256
   markers/danger.png                        928   1B7CAC751DEDE5E12E5A827639988A54468D89A7EA5270A9FBF35720CAFE2F02
   markers/info.png                         1456   3F6CF02938E55F28415F0271029C4A7AB5BECF8D7AF701DB35CACB27D374E3B9
   markers/interest.png                     1523   ED8FA5CBA4AC35F94D66237F1965609B8823C39B8D0BAAD3444F09FD5D1F1F5F
+  replaymod/gui_replaymod_lunar.png       22112   9AE64CF86B121B99E1BBFB902330F8339DA4229D65E0EAE224AD8644A3801692
 
-The same Lunar bytes still exist one level up (icons/, misc/, markers/) for the menu
-reference tree; hud/ is the copy the in-game HUD loader reads.
+The same Lunar bytes still exist one level up (icons/, misc/, markers/, replaymod/)
+for the menu reference tree; hud/ is the copy the in-game HUD loader reads.
 
 Used by (research/129 §A-E; bound = real texture drawn, fallback = procedural shape)
 -----------------------------------------------------------------------------------
@@ -63,8 +66,11 @@ Used by (research/129 §A-E; bound = real texture drawn, fallback = procedural s
                        LEGACY  icons/compass.png: tape v=0/12, colour overlay v=24/36,
                               u = yaw*256/360 folded at 128   -> BOUND (hudDrawSheet)
                        fallback: yaw number only
-  TAB (44)             head placeholder icons/assets/man-user-16x16.png, 8x8 per row
-                       -> BOUND. Real heads need each player's skin texture (dynamic).
+  TAB (44)             head: each player's skin location (NetworkPlayerInfo#getLocationSkin,
+                       bdc#g) bound through the game TextureManager - face (8,8,8,8) plus
+                       hat overlay (40,8,8,8) in 64x64 skin space. The manager downloads
+                       and uploads once per uuid; later frames are cache hits.
+                       No skin: placeholder icons/assets/man-user-16x16.png, 8x8 per row.
                        INERT: icons/icons.png has NO head sprite - it is a redrawn
                        vanilla HUD icon sheet (y 0..93) plus decorative strips
                        (y 177..233), checked pixel-wise. Fallback: flat face square.
@@ -72,13 +78,25 @@ Used by (research/129 §A-E; bound = real texture drawn, fallback = procedural s
                        (mounts), markers/danger.png (other entities); the local
                        player is markers/interest.png    -> BOUND (hudDrawSheet)
                        fallback: rounded colour dot; the map itself stays procedural
+  REPLAY_INDICATOR (69) replaymod/gui_replaymod_lunar.png record dot at
+                       (58,20,16,16) in the sheet's 256x256 logical space (the file
+                       is a 512x512 2x upscale; verified pixel-wise: the 32x32 red
+                       disc sits at pixel 116,40)   -> BOUND (hudDrawSheet)
+                       fallback: procedural red disc
+  LOCATOR_BAR (50)     dot and bar background are modern-vanilla sprites:
+                       textures/gui/sprites/hud/locator_bar_dot/default_0.png and
+                       locator_bar_background.png, referenced by kkfnkxzuhpfbyx.
+                       NO such file ships in Lunar's 1.8.9 assets (lunar.jar or the
+                       install tree) -> INERT. Bar is drawn at Lunar's exact 182x5
+                       geometry with 9 px marker dots and the 2 px centre dot.
   ARMORSTATUS (8)      vanilla icons.png armour sprite u=16 (empty) / 34 (full), v=9,
                        9x9 per worn piece, plus a durability bar -> BOUND (TextureManager)
                        fallback: name text only
   CROSSHAIR (37)       vanilla icons.png (0,0,16,16) when style is VANILLA (default);
                        style CUSTOM keeps the procedural bars/dot -> BOUND/FALLBACK by option
-  BOSSBAR (34)         vanilla icons.png bar background (0,74,182,5) drawn twice and
-                       progress (0,79,183,5)            -> BOUND (TextureManager)
+  BOSSBAR (34)         vanilla icons.png bar background (0,74,182,5), progress
+                       (0,79,183,5)                    -> BOUND (TextureManager)
+                       Lunar draws the background twice; one pass is visually identical.
   KEYS (3)             icons/sprinting.png, icons/sneaking.png are not wired here: our
                        keystrokes element draws text boxes, not the sprint/sneak icons.
 
