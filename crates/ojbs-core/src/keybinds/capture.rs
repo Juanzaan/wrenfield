@@ -90,6 +90,26 @@ pub fn capture_key(key: &str, held: KeyModifiers) -> Option<KeyCombo> {
     })
 }
 
+/// A multi-key chord captured from several keys held at once (`K`+`L`), with the
+/// modifiers held at commit. Keys canonicalise through the 1.8.9 table, duplicates
+/// collapse, and `KEY_NONE` contributes nothing.
+pub fn capture_chord<I, S>(keys: I, held: KeyModifiers) -> Option<KeyCombo>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let mut combo = KeyCombo::none();
+    for key in keys {
+        let key = canonical_key_name(key.as_ref())?;
+        combo.push_key(&key);
+    }
+    if combo.is_unbound() {
+        return Some(KeyCombo::none());
+    }
+    combo.modifiers = held;
+    Some(combo)
+}
+
 /// Lunar's hold split: a press held longer than the threshold is a long hold.
 /// `<= threshold` is short, matching `now - lastPress <= holdThreshold`.
 pub fn is_long_hold(pressed_at_ms: u64, now_ms: u64) -> bool {
@@ -157,6 +177,26 @@ mod tests {
         );
         assert_eq!(capture_key("KEY_", KeyModifiers::NONE), None);
         assert_eq!(capture_key("KEY_NONE", modifiers(true, false, false)), Some(KeyCombo::none()));
+    }
+
+    #[test]
+    fn chords_capture_every_held_key() {
+        let held = modifiers(false, true, false);
+        let chord = capture_chord(["k", "l"], held).unwrap();
+        assert_eq!(chord.key, "KEY_K+KEY_L");
+        assert_eq!(chord.modifiers, held);
+        // Duplicates collapse and the table canonicalises aliases.
+        assert_eq!(
+            capture_chord(["KEY_K", "k", "MOUSE_LEFT"], KeyModifiers::NONE)
+                .unwrap()
+                .key,
+            "KEY_K+KEY_MOUSE1"
+        );
+        assert_eq!(capture_chord(["NOTAKEY"], KeyModifiers::NONE), None);
+        assert_eq!(
+            capture_chord(["KEY_NONE"], modifiers(true, true, true)),
+            Some(KeyCombo::none())
+        );
     }
 
     #[test]

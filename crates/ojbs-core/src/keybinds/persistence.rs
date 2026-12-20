@@ -15,7 +15,9 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use super::combo::{combo_from_json, combo_to_json, KeyCombo, KeybindKind};
+use super::combo::{
+    alternatives_from_json, alternatives_to_json, KeyCombo, KeybindAlternatives, KeybindKind,
+};
 
 /// A JSON object of keybind values, order-independent and lossless for unknown
 /// fields.
@@ -123,8 +125,16 @@ impl KeybindsDocument {
         self.entries.get(id)
     }
 
+    /// The first alternative as a combo, for the legacy single-value callers.
+    /// [`KeybindsDocument::get_alternatives`] is the lossless read.
     pub fn get(&self, id: &str) -> Option<KeyCombo> {
-        self.entries.get(id).and_then(combo_from_json)
+        self.get_alternatives(id)
+            .and_then(|alternatives| alternatives.primary().cloned())
+    }
+
+    /// The full bind at `id`: one or more alternative chords.
+    pub fn get_alternatives(&self, id: &str) -> Option<KeybindAlternatives> {
+        self.entries.get(id).and_then(alternatives_from_json)
     }
 
     pub fn set_raw(&mut self, id: impl Into<String>, value: Value) -> Option<Value> {
@@ -136,19 +146,21 @@ impl KeybindsDocument {
     }
 
     /// Writes a bind only when it differs from the default; a default value removes
-    /// the entry instead. Returns whether something was written.
-    pub fn set(
-        &mut self,
-        id: &str,
-        combo: &KeyCombo,
-        kind: KeybindKind,
-        default: &KeyCombo,
-    ) -> bool {
-        if combo == default {
+    /// the entry instead. Accepts a `KeyCombo` or a `KeybindAlternatives` for both
+    /// the value and the default. Returns whether something was written.
+    pub fn set<V, D>(&mut self, id: &str, value: V, kind: KeybindKind, default: D) -> bool
+    where
+        V: Into<KeybindAlternatives>,
+        D: Into<KeybindAlternatives>,
+    {
+        let value = value.into();
+        let default = default.into();
+        if value == default {
             self.entries.remove(id);
             false
         } else {
-            self.entries.insert(id.to_owned(), combo_to_json(combo, kind));
+            self.entries
+                .insert(id.to_owned(), alternatives_to_json(&value, kind));
             true
         }
     }
@@ -249,6 +261,66 @@ mod tests {
         assert!(document.set("modMenu", &y, KeybindKind::Simple, &KeyCombo::none()));
         assert_eq!(document.get_raw("modMenu"), Some(&json!("KEY_Y")));
         assert_eq!(document.get("modMenu"), Some(y));
+    }
+
+    #[test]
+    fn multi_key_chords_persist_as_chord_text() {
+        let mut document = KeybindsDocument::new();
+        let chord = parse("ctrl+k+l");
+        assert!(document.set("bind", &chord, KeybindKind::Modifier, &KeyCombo::none()));
+        assert_eq!(
+            document.get_raw("bind"),
+            Some(&json!({"value": "KEY_K+KEY_L", "control": true}))
+        );
+        let back = document.get("bind").unwrap();
+        assert_eq!(back.key_list(), ["KEY_K", "KEY_L"]);
+        assert!(back.modifiers.control);
+    }
+
+    #[test]
+    fn alternatives_persist_both_forms() {
+        let mut document = KeybindsDocument::new();
+        let alternatives = super::super::combo::parse_alternatives("a, ctrl+b").unwrap();
+        assert!(document.set(
+            "bind",
+            &alternatives,
+            KeybindKind::Modifier,
+            &KeybindAlternatives::default()
+        ));
+        assert_eq!(document.get_raw("bind"), Some(&json!("KEY_A, CTRL+KEY_B")));
+        assert_eq!(document.get_alternatives("bind"), Some(alternatives.clone()));
+        // The legacy single-value read sees the primary chord.
+        assert_eq!(document.get("bind").unwrap().key, "KEY_A");
+        // Writing the default back removes the entry.
+        assert!(!document.set(
+            "bind",
+            &alternatives,
+            KeybindKind::Modifier,
+            &alternatives
+        ));
+        assert!(document.get_raw("bind").is_none());
+    }
+
+    #[test]
+    fn legacy_single_key_json_loads_unchanged() {
+        let document = KeybindsDocument::from_str(
+            r#"{
+                "modMenu": "KEY_Y",
+                "zoomToggleKeybind": {"value": "KEY_Z", "shift": true},
+                "friendMenuKey": "SHIFT+TAB"
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(document.get("modMenu").unwrap().key, "KEY_Y");
+        let zoom = document.get("zoomToggleKeybind").unwrap();
+        assert_eq!(zoom.key, "KEY_Z");
+        assert!(zoom.modifiers.shift);
+        let friend = document.get("friendMenuKey").unwrap();
+        assert_eq!(friend.key, "KEY_TAB");
+        assert!(friend.modifiers.shift);
+        // Re-saving keeps the same shapes.
+        let reparsed = KeybindsDocument::from_str(&document.to_json_string()).unwrap();
+        assert_eq!(reparsed, document);
     }
 
     #[test]

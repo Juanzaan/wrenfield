@@ -1,9 +1,11 @@
 //! The clash engine.
 //!
 //! Mirrors `ThreadModuleDump63` in Lunar: every keybind owner (Lunar option or
-//! vanilla `KeyBinding`) is filed under a [`ClashKey`] - `(key, shift, alt,
-//! control)` - and receives the whole set of owners that share it. A set of one is
-//! unique; anything larger turns the chip red and raises the badges.
+//! vanilla `KeyBinding`) is filed under a [`ClashKey`] - the sorted full set of
+//! value keys plus `(shift, alt, control)` - and receives the whole set of owners
+//! that share it. A set of one is unique; anything larger turns the chip red and
+//! raises the badges. A bind with alternatives files under every chord it holds,
+//! so any one shared chord clashes.
 //!
 //! Skips follow the client: `KEY_NONE` never clashes, hidden options and disabled
 //! features are dropped, options can opt out per option, and whole categories can
@@ -16,7 +18,8 @@ use std::fmt;
 
 use serde_json::{Map, Value};
 
-use super::combo::{key_is_none, KeyCombo, KeyModifiers};
+use super::combo::{key_is_none, KeyCombo, KeyModifiers, KEY_SEPARATOR};
+use super::keycode::KEY_NONE;
 use super::registration::KeybindRegistry;
 
 /// Where a clashing bind came from (`KeyBindingOrigin`).
@@ -42,10 +45,12 @@ impl fmt::Display for KeybindOrigin {
     }
 }
 
-/// The clash key: the key name plus the three modifier flags. Two binds clash only
-/// when all four match.
+/// The clash key: the sorted full set of value keys plus the three modifier
+/// flags. Two binds clash only when the whole set and every flag match, so
+/// `K+L` clashes with `L+K` and with nothing less than both keys.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ClashKey {
+    /// Sorted, deduped value keys joined with `+` (`"KEY_K+KEY_L"`).
     pub key: String,
     pub shift: bool,
     pub alt: bool,
@@ -55,7 +60,7 @@ pub struct ClashKey {
 impl ClashKey {
     pub fn new(key: impl Into<String>, modifiers: KeyModifiers) -> Self {
         ClashKey {
-            key: key.into(),
+            key: normalize_clash_keys(&key.into()),
             shift: modifiers.shift,
             alt: modifiers.alt,
             control: modifiers.control,
@@ -79,9 +84,38 @@ impl ClashKey {
         }
     }
 
-    pub fn is_unbound(&self) -> bool {
-        self.key == super::keycode::KEY_NONE
+    /// The sorted value keys, `KEY_NONE` alone for an unbound key.
+    pub fn keys(&self) -> impl Iterator<Item = &str> {
+        self.key
+            .split(KEY_SEPARATOR)
+            .map(str::trim)
+            .filter(|key| !key.is_empty())
     }
+
+    pub fn key_count(&self) -> usize {
+        self.keys().count()
+    }
+
+    pub fn is_unbound(&self) -> bool {
+        self.keys().all(|key| key == KEY_NONE)
+    }
+}
+
+/// Sorts and dedupes the value keys of one chord. `KEY_NONE` is dropped beside a
+/// real key: a modifier without a key cannot fire. Key order does not matter in
+/// a chord, so this is the canonical text of the tuple's key half.
+fn normalize_clash_keys(text: &str) -> String {
+    let mut keys: Vec<&str> = text
+        .split(KEY_SEPARATOR)
+        .map(str::trim)
+        .filter(|key| !key.is_empty())
+        .collect();
+    keys.sort_unstable();
+    keys.dedup();
+    if keys.len() > 1 {
+        keys.retain(|key| *key != KEY_NONE);
+    }
+    keys.join("+")
 }
 
 impl fmt::Display for ClashKey {
@@ -255,6 +289,18 @@ fn clash_set_for(
         .unwrap_or_default()
 }
 
+/// The union of the owners sharing any alternative chord of a bind.
+fn clash_set_for_alternatives(
+    map: &BTreeMap<ClashKey, BTreeSet<ClashEntry>>,
+    alternatives: &super::combo::KeybindAlternatives,
+) -> BTreeSet<ClashEntry> {
+    let mut set = BTreeSet::new();
+    for chord in alternatives.chords() {
+        set.extend(clash_set_for(map, chord));
+    }
+    set
+}
+
 /// Recomputes every clash set and badge for `registry` and `vanilla`.
 pub fn compute_clashes(
     registry: &KeybindRegistry,
@@ -267,8 +313,10 @@ pub fn compute_clashes(
         if !option_participates(option, disabled_categories) {
             continue;
         }
-        if let Some(key) = ClashKey::from_bound_combo(&option.value) {
-            map.entry(key).or_default().insert(ClashEntry::lunar(option));
+        for chord in option.value.chords() {
+            if let Some(key) = ClashKey::from_bound_combo(chord) {
+                map.entry(key).or_default().insert(ClashEntry::lunar(option));
+            }
         }
     }
     for binding in vanilla {
@@ -283,7 +331,7 @@ pub fn compute_clashes(
     // empty set, which clears their badges exactly like method19's else branch.
     for option in registry.iter() {
         let set = if option_participates(option, disabled_categories) {
-            clash_set_for(&map, &option.value)
+            clash_set_for_alternatives(&map, &option.value)
         } else {
             BTreeSet::new()
         };
@@ -477,6 +525,59 @@ mod tests {
         assert_eq!(report.badges_for("alt_y"), ClashBadges::default());
         assert_eq!(report.badges_for("plain_y"), ClashBadges::default());
         assert_eq!(report.badges_for("shift_alt_y"), ClashBadges::default());
+    }
+
+    #[test]
+    fn chord_key_order_is_one_clash_key() {
+        let kl = parse_combo("k+l").unwrap();
+        let lk = parse_combo("l+k").unwrap();
+        assert_eq!(ClashKey::from_combo(&kl), ClashKey::from_combo(&lk));
+        assert_eq!(ClashKey::from_combo(&kl).to_string(), "KEY_K+KEY_L");
+        assert_ne!(
+            ClashKey::from_combo(&kl),
+            ClashKey::from_combo(&parse_combo("k").unwrap()),
+            "the full set must match"
+        );
+        assert_ne!(
+            ClashKey::from_combo(&kl),
+            ClashKey::from_combo(&parse_combo("shift+k+l").unwrap()),
+            "modifiers are part of the tuple"
+        );
+
+        let registry = registry(&[option("kl", "k+l"), option("lk", "l+k"), option("k", "k")]);
+        let report = compute_clashes(&registry, &[], &categories());
+        assert_eq!(report.conflicts_for("kl").len(), 1);
+        assert_eq!(report.conflicts_for("kl")[0].id, "lk");
+        assert!(report.conflicts_for("k").is_empty());
+    }
+
+    #[test]
+    fn every_alternative_chord_participates_in_clashes() {
+        let mut multi = option("multi", "k");
+        multi.set_value(super::super::combo::KeybindAlternatives::parse("k, l").unwrap());
+        let registry_a = registry(&[multi, option("b", "l"), option("c", "k"), option("d", "m")]);
+        let report = compute_clashes(&registry_a, &[], &categories());
+
+        let conflicts: Vec<&str> = report
+            .conflicts_for("multi")
+            .iter()
+            .map(|entry| entry.id.as_str())
+            .collect();
+        assert_eq!(conflicts, ["b", "c"]);
+        assert_eq!(report.conflicts_for("b")[0].id, "multi");
+        assert_eq!(report.conflicts_for("c")[0].id, "multi");
+        assert!(report.conflicts_for("d").is_empty());
+        assert_eq!(
+            report.badges_for("multi"),
+            ClashBadges { advanced: true, duplicate_key: true }
+        );
+
+        // No shared chord, no clash.
+        let mut other = option("other", "m");
+        other.set_value(super::super::combo::KeybindAlternatives::parse("n, o").unwrap());
+        let registry2 = registry(&[other, option("plain", "m")]);
+        let report = compute_clashes(&registry2, &[], &categories());
+        assert!(report.conflicts_for("other").is_empty());
     }
 
     #[test]

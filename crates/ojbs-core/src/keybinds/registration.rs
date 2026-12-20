@@ -12,7 +12,7 @@ use std::collections::{BTreeSet, HashMap};
 use crate::hud_model::HudElement;
 use crate::modules::ModuleDef;
 
-use super::combo::{KeyCombo, KeybindKind};
+use super::combo::{KeyCombo, KeybindAlternatives, KeybindKind};
 
 /// Default keybind category (`SimpleKeybindOption.category`).
 pub const DEFAULT_CATEGORY: &str = "Lunar Client";
@@ -56,8 +56,8 @@ pub struct KeybindOption {
     /// Module or HUD element id this bind belongs to.
     pub owner: String,
     pub kind: KeybindKind,
-    pub default: KeyCombo,
-    pub value: KeyCombo,
+    pub default: KeybindAlternatives,
+    pub value: KeybindAlternatives,
     pub hidden: bool,
     /// The owning feature is disabled.
     pub disabled: bool,
@@ -80,8 +80,9 @@ impl KeybindOption {
         id: impl Into<String>,
         label: impl Into<String>,
         owner: impl Into<String>,
-        default: KeyCombo,
+        default: impl Into<KeybindAlternatives>,
     ) -> Self {
+        let default = default.into();
         KeybindOption {
             id: id.into(),
             label: label.into(),
@@ -117,19 +118,25 @@ impl KeybindOption {
     }
 
     /// Sets the default and starts the value at it.
-    pub fn with_default(mut self, combo: KeyCombo) -> Self {
+    pub fn with_default(mut self, combo: impl Into<KeybindAlternatives>) -> Self {
+        let combo = combo.into();
         self.value = combo.clone();
         self.default = combo;
         self
     }
 
-    pub fn with_value(mut self, combo: KeyCombo) -> Self {
-        self.value = combo;
+    pub fn with_value(mut self, combo: impl Into<KeybindAlternatives>) -> Self {
+        self.value = combo.into();
         self
     }
 
-    pub fn set_value(&mut self, combo: KeyCombo) {
-        self.value = combo;
+    pub fn set_value(&mut self, combo: impl Into<KeybindAlternatives>) {
+        self.value = combo.into();
+    }
+
+    /// The first alternative, for the legacy single-value callers.
+    pub fn primary(&self) -> Option<&KeyCombo> {
+        self.value.primary()
     }
 
     pub fn reset(&mut self) {
@@ -142,7 +149,7 @@ impl KeybindOption {
 
     /// True when a key is assigned (`KEY_NONE` means unbound even with modifiers).
     pub fn is_bound(&self) -> bool {
-        !super::combo::key_is_none(&self.value)
+        self.value.is_bound()
     }
 }
 
@@ -152,7 +159,7 @@ pub struct RegistrationPolicy {
     /// Register the automatic toggle bind. `false` is the per-owner opt-out.
     pub auto_toggle: bool,
     pub category: Option<String>,
-    pub default: Option<KeyCombo>,
+    pub default: Option<KeybindAlternatives>,
     pub kind: KeybindKind,
     pub hidden: bool,
     pub opt_out_of_clashes: bool,
@@ -211,7 +218,7 @@ impl KeybindRegistry {
         if def.id.is_empty() || !policy.auto_toggle {
             return false;
         }
-        let default = policy.default.clone().unwrap_or_else(KeyCombo::none);
+        let default = policy.default.clone().unwrap_or_default();
         let mut option = KeybindOption::toggle(def.id, def.name)
             .with_kind(policy.kind)
             .with_default(default)
@@ -238,7 +245,7 @@ impl KeybindRegistry {
         if element.id.is_empty() || !policy.auto_toggle {
             return false;
         }
-        let default = policy.default.clone().unwrap_or_else(KeyCombo::none);
+        let default = policy.default.clone().unwrap_or_default();
         let mut option = KeybindOption::toggle(&element.id, &humanize_id(&element.id))
             .with_kind(policy.kind)
             .with_default(default)
@@ -424,8 +431,8 @@ mod tests {
             let option = registry.get(id).unwrap_or_else(|| panic!("missing {id}"));
             assert_eq!(option.category, DEFAULT_CATEGORY);
             assert_eq!(option.kind, KeybindKind::Modifier);
-            assert_eq!(option.default, KeyCombo::none());
-            assert_eq!(option.value, KeyCombo::none());
+            assert_eq!(option.default, KeybindAlternatives::default());
+            assert_eq!(option.value, KeybindAlternatives::default());
             assert!(option.participates_in_clashes);
         }
         assert_eq!(registry.get("zoomToggleKeybind").unwrap().label, "Toggle Zoom");
@@ -472,10 +479,13 @@ mod tests {
         let mut registry = KeybindRegistry::new();
         let policy = RegistrationPolicy {
             category: Some("My Mod".to_owned()),
-            default: Some(KeyCombo {
-                key: "KEY_Z".to_owned(),
-                ..KeyCombo::none()
-            }),
+            default: Some(
+                KeyCombo {
+                    key: "KEY_Z".to_owned(),
+                    ..KeyCombo::none()
+                }
+                .into(),
+            ),
             hidden: true,
             opt_out_of_clashes: true,
             ..RegistrationPolicy::default()
@@ -483,8 +493,8 @@ mod tests {
         assert!(registry.register_module_with(&module("zoom", "Zoom"), &policy));
         let option = registry.get("zoomToggleKeybind").unwrap();
         assert_eq!(option.category, "My Mod");
-        assert_eq!(option.default.key, "KEY_Z");
-        assert_eq!(option.value.key, "KEY_Z");
+        assert_eq!(option.primary().unwrap().key, "KEY_Z");
+        assert_eq!(option.value.primary().unwrap().key, "KEY_Z");
         assert!(option.hidden);
         assert!(option.opt_out_of_clashes);
     }

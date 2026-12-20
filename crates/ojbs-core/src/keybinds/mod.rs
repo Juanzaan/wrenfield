@@ -5,15 +5,18 @@
 //! - [`keycode`] is the Minecraft 1.8.9 key-name table. A name is canonical only when
 //!   the game has that key, so corrupt input fails closed instead of inventing a bind.
 //! - [`combo`] is the value model: [`KeyCombo`] (reused from
-//!   [`crate::options::keybind`]) parsed from and written to both Lunar shapes - the
-//!   bare `"KEY_Y"` string and the `{value, shift, control, alt}` object - plus the V0
-//!   flat form (`"toggleChat"` with `toggleChatShift/Control/Alt` siblings).
+//!   [`crate::options::keybind`]) - one or more value keys plus modifiers - parsed
+//!   from and written to both Lunar shapes - the bare `"KEY_Y"` string and the
+//!   `{value, shift, control, alt}` object - plus [`KeybindAlternatives`] for
+//!   comma-separated alternative chords and the V0 flat form (`"toggleChat"` with
+//!   `toggleChatShift/Control/Alt` siblings).
 //! - [`registration`] is the option table. Every module and HUD element gets a
 //!   `<modId>ToggleKeybind` automatically, with a category, a default and per-option
 //!   opt-outs.
-//! - [`conflict`] is the clash engine. It keys clashes on `(key, shift, alt, control)`,
-//!   records LUNAR and MINECRAFT origins, skips hidden/disabled/opted-out options and
-//!   defers badge flushes behind a depth counter.
+//! - [`conflict`] is the clash engine. It keys clashes on the sorted full key set
+//!   plus `(shift, alt, control)`, records LUNAR and MINECRAFT origins, skips
+//!   hidden/disabled/opted-out options and defers badge flushes behind a depth
+//!   counter. Every alternative chord of a bind participates.
 //! - [`persistence`] is the JSON document: non-default values only, deep merge,
 //!   unknown fields preserved, atomic save.
 //! - [`capture`] is the capture state machine as pure helpers: Esc clears, mouse
@@ -31,12 +34,15 @@ mod persistence;
 mod registration;
 
 pub use capture::{
-    apply_capture, capture_escape, capture_key, capture_mouse_button, is_long_hold, CaptureAction,
-    CaptureEvent, HOLD_THRESHOLD_MS,
+    apply_capture, capture_chord, capture_escape, capture_key, capture_mouse_button, is_long_hold,
+    CaptureAction, CaptureEvent, HOLD_THRESHOLD_MS,
 };
 pub use combo::{
-    combo_from_json, combo_from_legacy_flat, combo_to_json, combo_to_legacy_flat, display_combo,
-    key_display_name, key_is_none, parse_combo, KeyCombo, KeyModifiers, KeybindKind,
+    alternatives_from_json, alternatives_from_legacy_flat, alternatives_to_json,
+    alternatives_to_legacy_flat, combo_from_json, combo_from_legacy_flat, combo_to_json,
+    combo_to_legacy_flat, display_alternatives, display_combo, key_display_name, key_is_none,
+    parse_alternatives, parse_combo, KeyCombo, KeyModifiers, KeybindAlternatives, KeybindKind,
+    ALTERNATIVE_SEPARATOR, KEY_SEPARATOR, MAX_ALTERNATIVES, MAX_CHORD_KEYS,
 };
 pub use conflict::{
     clashes_to_json, compute_clashes, option_participates, ClashBadges, ClashEntry, ClashKey,
