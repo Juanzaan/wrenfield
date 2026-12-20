@@ -33,6 +33,7 @@ use crate::capture::{
 };
 use crate::crypto::{encrypt_handshake_response, random_shared_secret, Cfb8, CryptoError};
 use crate::frame::{read_frame, Frame, FrameCodec, FrameError};
+use crate::metrics::{LatencyKind, PacketMetrics};
 use crate::packet::{Direction, NextState, Packet, PacketError, State};
 use crate::play::{ClientboundPacket, PlayError, ServerboundPacket};
 use crate::status::{parse_status, StatusError, StatusInfo, DEFAULT_PORT};
@@ -439,6 +440,9 @@ pub struct TcpClient {
     login: Option<LoginInfo>,
     joined: Option<Joined>,
     tap: Option<CaptureTap>,
+    /// Per-packet counters and RTT windows. `Some` by default; `None` costs one
+    /// branch per packet and records nothing.
+    metrics: Option<PacketMetrics>,
     closed: bool,
 }
 
@@ -487,6 +491,7 @@ impl TcpClient {
             login: None,
             joined: None,
             tap: None,
+            metrics: Some(PacketMetrics::default()),
             closed: false,
         })
     }
@@ -579,6 +584,40 @@ impl TcpClient {
         Ok(())
     }
 
+    /// Install or remove the packet metrics. They are on by default with a
+    /// [`PacketMetrics::default`] window; `None` disables collection entirely.
+    pub fn set_packet_metrics(&mut self, metrics: Option<PacketMetrics>) {
+        self.metrics = metrics;
+    }
+
+    /// Turn collection on (with `metrics`) or off.
+    pub fn set_metrics_enabled(&mut self, enabled: bool) {
+        if enabled {
+            if self.metrics.is_none() {
+                self.metrics = Some(PacketMetrics::default());
+            }
+        } else {
+            self.metrics = None;
+        }
+    }
+
+    /// Borrow the collected metrics, or `None` when disabled.
+    pub fn packet_metrics(&self) -> Option<&PacketMetrics> {
+        self.metrics.as_ref()
+    }
+
+    /// Drop every counter and latency sample, keeping collection enabled.
+    pub fn reset_packet_metrics(&mut self) {
+        if let Some(metrics) = &mut self.metrics {
+            metrics.clear();
+        }
+    }
+
+    /// The metrics as their JSON export, or `None` when disabled.
+    pub fn packet_metrics_json(&self) -> Option<serde_json::Value> {
+        self.metrics.as_ref().map(PacketMetrics::to_json)
+    }
+
     /// Change the read timeout (and the stored default) in one step.
     pub fn set_read_timeout(&mut self, timeout: Duration) -> Result<(), ClientError> {
         let timeout = clamp_timeout(timeout);
@@ -620,20 +659,33 @@ impl TcpClient {
 
         let payload = nonce();
         let started = Instant::now();
+        if let Some(metrics) = &mut self.metrics {
+            metrics.start_rtt(LatencyKind::Ping, payload);
+        }
         self.send_packet(&Packet::Ping { payload })?;
         let frame = self.read_frame_blocking()?;
         match Packet::decode(State::Status, Direction::Clientbound, frame.id, &frame.payload)? {
-            Packet::Pong { payload: received } if received == payload => {}
+            Packet::Pong { payload: received } if received == payload => {
+                if let Some(metrics) = &mut self.metrics {
+                    metrics.finish_rtt(LatencyKind::Ping, payload);
+                }
+            }
             Packet::Pong { payload: received } => {
+                if let Some(metrics) = &mut self.metrics {
+                    metrics.cancel_rtt(LatencyKind::Ping, payload);
+                }
                 return Err(ClientError::Status(StatusError::PongMismatch {
                     sent: payload,
                     received,
-                }))
+                }));
             }
             other => {
+                if let Some(metrics) = &mut self.metrics {
+                    metrics.cancel_rtt(LatencyKind::Ping, payload);
+                }
                 return Err(ClientError::UnexpectedStatusPacket {
                     got: format!("{other:?}"),
-                })
+                });
             }
         }
         info.latency_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
@@ -840,6 +892,14 @@ impl TcpClient {
         if let Some(tap) = &mut self.tap {
             tap.record(Direction::Serverbound, state, id, payload)?;
         }
+        if let Some(metrics) = &mut self.metrics {
+            metrics.record(
+                Direction::Serverbound,
+                state,
+                id,
+                varint_len(id).saturating_add(payload.len()),
+            );
+        }
         Ok(())
     }
 
@@ -865,6 +925,14 @@ impl TcpClient {
                 let state = self.state;
                 if let Some(tap) = &mut self.tap {
                     tap.record(Direction::Clientbound, state, frame.id, &frame.payload)?;
+                }
+                if let Some(metrics) = &mut self.metrics {
+                    metrics.record(
+                        Direction::Clientbound,
+                        state,
+                        frame.id,
+                        varint_len(frame.id).saturating_add(frame.payload.len()),
+                    );
                 }
                 Ok(FrameRead::Frame(frame))
             }
@@ -909,7 +977,13 @@ impl TcpClient {
         match &packet {
             ClientboundPacket::KeepAlive { id } => {
                 let id = *id;
+                if let Some(metrics) = &mut self.metrics {
+                    metrics.start_rtt(LatencyKind::KeepAlive, i64::from(id));
+                }
                 self.send_play(&ServerboundPacket::KeepAlive { id })?;
+                if let Some(metrics) = &mut self.metrics {
+                    metrics.finish_rtt(LatencyKind::KeepAlive, i64::from(id));
+                }
                 self.events.push(ClientEvent::KeepAlive { id });
             }
             ClientboundPacket::JoinGame(join) => {

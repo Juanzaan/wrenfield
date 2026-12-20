@@ -22,6 +22,8 @@
 //! - [`client`]: a blocking 1.8.9 client connection (handshake, status ping,
 //!   encrypted offline login, play loop with compression, keep-alive auto-reply,
 //!   a bounded event queue and a packet dispatch callback).
+//! - [`metrics`]: per-packet counters and rolling round-trip latency windows
+//!   for a client connection, with a JSON export.
 //! - [`world`]: bounded client-side world tracker over the typed clientbound
 //!   play stream (player, entities, sparse chunks, scoreboard/teams).
 //! - [`crypto`]: AES-128, AES-128/CFB8, SHA-1, the Minecraft joinServer hash
@@ -44,6 +46,7 @@ pub mod crypto;
 pub mod frame;
 pub mod import;
 pub mod inspect;
+pub mod metrics;
 pub mod mock;
 pub mod packet;
 pub mod play;
@@ -72,6 +75,10 @@ pub use crypto::{
 pub use client::{
     join_world, login_offline, ping_server, CaptureTap, ClientError, ClientEvent, EventQueue,
     EventStream, Joined, LoginInfo, TapOptions, TcpClient, DEFAULT_EVENT_CAPACITY, DEFAULT_TIMEOUT,
+};
+pub use metrics::{
+    LatencyKind, LatencyStats, LatencyWindow, PacketCounters, PacketKey, PacketMetrics,
+    DEFAULT_METRICS_WINDOW, MAX_METRIC_KEYS, MAX_PENDING_RTTS,
 };
 pub use mock::{
     serve as serve_mock, spawn as spawn_mock, ApolloFixture, MockConfig, MockHandle, MockStats,
