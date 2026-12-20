@@ -33,5 +33,5 @@ Lunar HUD and everything, JUST LIKE THE ORIGINAL LUNAR CLIENT".
 ## Latest evidence (2026-12-20)
 - Lunar's real HUD element bodies draw in-game (10 elements from Lunar's own registry; live rig 11/11, renderer=true), and Lunar's real mod menu opens through the adapter.
 - Lunar's own HTML UI (WebOSR) renders /home /navigator /server_discovery /hud /locker /store_preview /rewind inside our client with zero console errors; the Locker lists 5,866 cosmetics.
-- Rust HUD layer: exact 10-anchor layout, colour system, 1.8.9 bitmap font renderer, software rasterizer (25 elements, per-element golden hashes).
+- Rust HUD layer: exact 10-anchor layout, colour system, 1.8.9 bitmap font renderer, software rasterizer (55 elements, per-element golden hashes).
 - Still open: per-element pixel attribution of the Lunar path, the remaining Lunar elements, and porting each verified element to Rust.
