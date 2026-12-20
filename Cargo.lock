@@ -453,6 +453,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ojbs-modules"
+version = "0.1.0"
+dependencies = [
+ "ojbs-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "ojbs-proto"
 version = "0.1.0"
 dependencies = [
@@ -791,6 +800,10 @@ dependencies = [
  "js-sys",
  "wasm-bindgen",
 ]
+
+[[package]]
+name = "variant-select"
+version = "0.1.0"
 
 [[package]]
 name = "wasi"

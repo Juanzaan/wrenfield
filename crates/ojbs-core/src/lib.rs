@@ -10,6 +10,7 @@ pub mod chat_patterns;
 pub mod colour;
 pub mod config;
 pub mod cosmetics;
+pub mod event_bus;
 pub mod game_state;
 pub mod hcf;
 pub mod hud_layout;

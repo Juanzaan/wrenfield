@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/ojbs-core",
+    "crates/ojbs-modules",
     "crates/ojbs-hud",
     "crates/ojbs-accounts",
     "crates/ojbs-decomp",
@@ -13,6 +14,7 @@ members = [
     "crates/ojbs-replay",
     "crates/ojbs-apollo-mock",
     "tools/native-bench",
+    "tools/variant-select",
 ]
 exclude = [
     "vendor/image-webp",
