@@ -16,8 +16,9 @@ Lunar-derived: keep it in `%TEMP%`, never the repo.
 | Obfuscated decompile | `%TEMP%\lunar-full-src` | 12,238 `.java` + `_javap` fallbacks; package dirs preserved, class names per-build random |
 | Named v1 | `%TEMP%\lunar-full-src-named` | `srcmap` with 610 class rows: 1,451 files renamed, 0 collisions |
 | Named v2 | `%TEMP%\lunar-full-src-named-v2` | 2.23.41 names transferred from 2.22.35 `.kin`: 1,415 files renamed, 31,431 identifiers, 0 collisions |
-| Named v3 | `%TEMP%\lunar-full-src-named-v3` | v2 plus 312 member rows (`combined-v2.tsrg`): 33,854 identifiers |
+| Named v3 | `%TEMP%\lunar-full-src-named-v3` | installed evidence + `.kin` + SLAP bridge rows (`merged-v3.tsrg`): 1,475 files renamed, 34,283 identifiers, 0 collisions. The older member-transfer output is `...-named-v3-members-backup` |
 | Search index | `%TEMP%\lunar-index-v2.bin` | 12,238 classes, 13,365,643 B, built over v2 |
+| Search index v3 | `%TEMP%\lunar-index-v3.bin` | 12,238 classes, 13,380,313 B, built over v3 |
 | Mapping input | `%TEMP%\swarm\transfer\lunar-2.23.41.kin` | 806 class entries (523 full renames + 283 package-context) |
 
 `lunar-full-src` includes `com/moonsworth` (Lunar, 5,393 files),
@@ -47,6 +48,7 @@ Commands (full usage in `crates/ojbs-decomp/src/main.rs`):
 | `mappings <mappings.kin> [--format tsrg\|tiny\|tiny1\|srg] [--out FILE]` | render a mapping set |
 | `remap <jar\|dir> <mappings.kin> --out <path> [--format ...]` | rename a jar or tree |
 | `srcmap <src-dir> <mappings> --out <dir> [--report report.json] [--dry-run]` | apply class mappings to source (dry-run first, always) |
+| `slap <SLAP-dir> [--installed FILE] [--current FILE] [--bridge-only] [--out FILE] [--report FILE]` | merge SLAP bridge mappings with documented precedence |
 | `export <jar> [--entry NAME] [--format ...]` | mappings implied by a jar |
 | `index [<src-dir>] [--out FILE] [--rebuild]` | build the search index |
 | `search --index FILE [--class REGEX] [--string S]... [--member NAME] [--ref CLASS] [--limit N] [--json]` | fast corpus query |
@@ -82,8 +84,13 @@ only when all rows agree, drop targets claimed by more than one obf class.
   source: `Oval/OptiFine-1.8.9-M5-SRC` (inside the ZIP); LWJGL3 port:
   `yapeteam/minecraft-1.8.9-lwjgl3`.
 - `Solar-MC/SLAP` carries 396 bridge `.mapping` files (2021, no licence) in
-  `CLASS <obf> <readable>` + indented `METHOD`/`FIELD`/`ARG` syntax - a second
-  independent Lunar name table to cross-check, never copied data (`research/139`).
+  `CLASS <obf> <readable>` + indented `METHOD`/`FIELD`/`ARG` syntax. Its left
+  column is SLAP-local `class_N`/`field_N`/`method_N` numbering, so class rows do
+  not key to our corpus; only the shared `bridge$` member vocabulary crosses.
+  Merge with `--bridge-only` under precedence **installed evidence > current map >
+  SLAP vintage** (`research/145`): +7 member names / +285 occurrences. Never apply
+  its other 1,528 member names (`values -> validNames` would rename every enum
+  `values`). Read-only reference; facts only leave it.
 
 ## Claims ledger workflow
 
