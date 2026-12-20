@@ -1135,7 +1135,7 @@ fn player_world_and_handshake_round_trip() {
     );
 
     let minimal = PlayerHandshake::for_1_8_9(LunarClientVersion::new("2.5.1"), 1);
-    assert_eq!(minimal.minecraft_version.as_ref().unwrap().r#enum, "v1_8_9");
+    assert_eq!(minimal.minecraft_version.as_ref().unwrap().r#enum, "v1_8");
     assert_eq!(
         minimal
             .lunar_client_version
@@ -1147,8 +1147,8 @@ fn player_world_and_handshake_round_trip() {
     let handshake_body = encode_player_handshake(&minimal);
     assert_eq!(
         handshake_body,
-        from_hex("0a080a0676315f385f3912071a05322e352e312001"),
-        "field 1 MinecraftVersion enum=v1_8_9, field 2 LunarClientVersion semver, field 4 checkout=OVERLAY"
+        from_hex("0a060a0476315f3812071a05322e352e312001"),
+        "field 1 MinecraftVersion enum=v1_8, field 2 LunarClientVersion semver, field 4 checkout=OVERLAY"
     );
     assert_eq!(decode_player_handshake(&handshake_body).unwrap(), minimal);
     assert_eq!(
@@ -1157,7 +1157,7 @@ fn player_world_and_handshake_round_trip() {
     );
     let message = ApolloAnyMessage::PlayerHandshake(minimal);
     assert_any_round_trip(message.clone());
-    assert!(message.summary().contains("mc=v1_8_9"));
+    assert!(message.summary().contains("mc=v1_8"));
     assert!(message.summary().contains("semver=2.5.1"));
     assert_eq!(
         ApolloAnyMessage::PlayerHandshake(PlayerHandshake::for_1_8_9(

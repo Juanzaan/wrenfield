@@ -7,7 +7,7 @@
 //! embedded_checkout_support` (enum), 5 `map<string, google.protobuf.Value> mod_status`
 //! (deprecated).
 //!
-//! 1.8.9 clients send `minecraft_version.enum = "v1_8_9"`; see [`PlayerHandshake::for_1_8_9`]
+//! 1.8.9 clients send `minecraft_version.enum = "v1_8"` (Moonlight `ApolloHandler.java:79`, and Lunar's own log prints `v1_8 (parsed from 1.8.9)`; no `v1_8_9` literal exists in `lunar.jar`); see [`PlayerHandshake::for_1_8_9`]
 //! and [`encode_player_handshake_1_8_9`].
 
 use std::collections::BTreeMap;
@@ -23,7 +23,9 @@ pub const UPDATE_PLAYER_WORLD_TYPE: &str =
 pub const PLAYER_HANDSHAKE_TYPE: &str = "lunarclient.apollo.player.v1.PlayerHandshakeMessage";
 
 /// `MinecraftVersion.enum` value for Minecraft 1.8.9.
-pub const MINECRAFT_VERSION_1_8_9: &str = "v1_8_9";
+pub const MINECRAFT_VERSION_1_8_9: &str = "v1_8";
+/// Alias with the honest name for the wire value.
+pub const MINECRAFT_VERSION_1_8: &str = MINECRAFT_VERSION_1_8_9;
 
 /// `lunarclient.apollo.common.v1.MinecraftVersion`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
