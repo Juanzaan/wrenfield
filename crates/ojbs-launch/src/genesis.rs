@@ -18,13 +18,36 @@
 //! The Lunar installation is never modified permanently: for offline auth the
 //! `accounts.json` entry is swapped with a backup + pending marker and restored
 //! byte-for-byte when the process exits (see [`AccountsSwap`]).
+//!
+//! Real launches also host GameIPC ([`IpcServe`], on by default): the game
+//! treats the launcher as "open" only while its `ws://127.0.0.1:<ipcPort>`
+//! connection is READY, so the serve mode binds the port handed to Genesis,
+//! accepts the game's `lc-handshake` upgrade and answers its RPCs - including
+//! `AuthService.RefreshAccount`, which rotates the stored token through
+//! `accounts.json`.
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 
+use crate::game_ipc::messages::{
+    AddAccountError, AddAccountResponse, CheckPayNowCapabilitiesResponse,
+    CheckPendingPromotionResponse, CheckTebexCapabilitiesResponse, FetchPlaylistsResponse,
+    FetchStateResponse, LaunchGameResponse, OpenUrlRequest, OpenUrlResponse,
+    ReceiveMessageResponse, RefreshAccountError, RefreshAccountRequest, RefreshAccountResponse,
+    UpdateFocusResponse, UpdateLocationResponse,
+};
+use crate::game_ipc::server::Outbound;
+use crate::game_ipc::websocket::{
+    GameIpcWebSocketHandler, GameWebSocketServer, WebSocketConfig,
+};
+use crate::game_ipc::wire::GameIpcMessage;
+use crate::game_ipc::{Error as GameIpcError, DEFAULT_PORT as DEFAULT_IPC_PORT, PORT_RANGE as IPC_PORT_RANGE};
 use crate::launch::Account;
 use crate::{Error, Result};
 
@@ -89,6 +112,15 @@ pub const ACCOUNTS_SWAP_MARKER: &str = "accounts.json.swap.pending";
 pub const OFFLINE_ACCESS_TOKEN: &str = "0";
 /// Expiry written into the offline entry.
 pub const OFFLINE_EXPIRES_AT: &str = "1970-01-01T00:00:00Z";
+
+/// File under `~/.lunarclient` holding the launcher's installation id. The real
+/// launcher passes its contents to Genesis as `--installationId` and the game
+/// echoes it in the GameIPC handshake.
+pub const INSTALLATION_ID_FILE: &str = "launcher-cache/installation-id";
+
+/// Read deadline on one game IPC frame. Short so the serve loop can notice the
+/// game exiting; a timeout is idle time, not a disconnect.
+pub const IPC_READ_TIMEOUT: Duration = Duration::from_millis(500);
 
 // ---------------------------------------------------------------------------
 // Install discovery
@@ -662,6 +694,9 @@ pub struct GenesisRequest {
     pub fullscreen: bool,
     pub xuid: String,
     pub installation_id: String,
+    /// `--launchId`: per-launch identity the game echoes in the GameIPC
+    /// handshake. Empty omits the argument.
+    pub launch_id: String,
     pub ipc_port: u16,
     /// Lunar sub-version: `1.8` for 1.8.9.
     pub subversion: String,
@@ -687,6 +722,7 @@ impl GenesisRequest {
             fullscreen: false,
             xuid: NOT_SPECIFIED.to_string(),
             installation_id: NOT_SPECIFIED.to_string(),
+            launch_id: String::new(),
             ipc_port: 0,
             subversion: GENESIS_SUBVERSION.to_string(),
         }
@@ -787,6 +823,9 @@ fn genesis_arguments(req: &GenesisRequest, install: &GenesisInstall, assets_dir:
     push(&mut args, "--userType", &req.account.user_type);
     push(&mut args, "--versionType", "release");
     push(&mut args, "--installationId", &req.installation_id);
+    if !req.launch_id.is_empty() {
+        push(&mut args, "--launchId", &req.launch_id);
+    }
     push(&mut args, "--width", &req.width.to_string());
     push(&mut args, "--height", &req.height.to_string());
     push(&mut args, "--ipcPort", &req.ipc_port.to_string());
@@ -932,14 +971,518 @@ pub fn spawn(plan: &GenesisPlan) -> Result<TrackedChild> {
 }
 
 // ---------------------------------------------------------------------------
+// GameIPC serve mode
+// ---------------------------------------------------------------------------
+//
+// The game's check for "is the launcher open" is not a file or a process scan:
+// `lirmqdabnqhqnc` (the GameIPC WebSocket client) is READY only once its
+// `ws://127.0.0.1:<ipcPort>` connection is open, and `dvrteddoskzfmj` reports
+// `launcher_not_open` when that client is null or not READY. The port comes
+// from `--ipcPort` (Genesis argument, default 28190) and the handshake identity
+// from `--installationId` / `--launchId`. So impersonating Lunar's launcher
+// means: host the socket on that port, accept the `lc-handshake` upgrade, and
+// answer the RPCs the game sends (auth refresh being the one the login needs).
+
+/// Performs the Microsoft -> Xbox -> Minecraft token refresh for a Lunar
+/// refresh token. Injected so tests never touch the network.
+pub type RefreshProfile =
+    dyn Fn(&str) -> std::result::Result<ojbs_accounts::auth::MinecraftProfile, String>
+        + Send
+        + Sync;
+
+/// Installation id the real launcher keeps in
+/// `~/.lunarclient/launcher-cache/installation-id`.
+pub fn read_installation_id(lunar_dir: &Path) -> Option<String> {
+    let path = lunar_dir.join("launcher-cache").join("installation-id");
+    let text = std::fs::read_to_string(path).ok()?;
+    let id = text.trim();
+    if id.is_empty() {
+        None
+    } else {
+        Some(id.to_string())
+    }
+}
+
+/// A per-launch id in the shape the real launcher uses (a UUID string),
+/// deterministic for a given clock and pid.
+pub fn new_launch_id(now: SystemTime, pid: u32) -> String {
+    let nanos = now
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos() as u64)
+        .unwrap_or(0);
+    let mut state = nanos ^ (u64::from(pid) << 32) ^ 0x9E37_79B9_7F4A_7C15;
+    let mut next = || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    // Version 4 / RFC 4122 variant, like the UUIDs the real launcher logs.
+    let high = (next() & !0x0000_f000) | 0x0000_4000;
+    let low = (next() & !0xc000_0000_0000_0000) | 0x8000_0000_0000_0000;
+    format!(
+        "{:08x}-{:04x}-{:04x}-{:04x}-{:012x}",
+        high >> 32,
+        (high >> 16) & 0xffff,
+        high & 0xffff,
+        low >> 48,
+        low & 0xffff_ffff_ffff
+    )
+}
+
+/// Everything one GameIPC server needs.
+#[derive(Clone)]
+pub struct IpcServeConfig {
+    /// Port to try first; `None` walks [`IPC_PORT_RANGE`], `Some(0)` is
+    /// ephemeral. A busy preferred port falls back to the range.
+    pub preferred_port: Option<u16>,
+    /// Identity the game should present; accepted regardless, logged only.
+    pub installation_id: String,
+    /// Per-launch id passed to Genesis as `--launchId`.
+    pub launch_id: String,
+    /// Lunar's `accounts.json` (the store the game re-reads after a refresh).
+    pub accounts_path: PathBuf,
+    /// Token refresh used for `AuthService.RefreshAccount`.
+    pub refresh: Arc<RefreshProfile>,
+}
+
+impl Default for IpcServeConfig {
+    fn default() -> Self {
+        Self {
+            preferred_port: None,
+            installation_id: String::new(),
+            launch_id: String::new(),
+            accounts_path: PathBuf::new(),
+            refresh: Arc::new(|refresh_token| {
+                ojbs_accounts::auth::profile_from_refresh_token(refresh_token)
+                    .map_err(|error| error.to_string())
+            }),
+        }
+    }
+}
+
+impl IpcServeConfig {
+    pub fn new(accounts_path: impl Into<PathBuf>) -> Self {
+        Self {
+            accounts_path: accounts_path.into(),
+            ..Self::default()
+        }
+    }
+}
+
+/// Values shared by every connection of one server.
+#[derive(Clone)]
+struct IpcServeContext {
+    accounts_path: PathBuf,
+    installation_id: String,
+    launch_id: String,
+    port: u16,
+}
+
+type StreamRegistry = Arc<Mutex<Vec<(u64, std::net::TcpStream)>>>;
+
+/// A running GameIPC launcher-side server. Dropping it stops the accept thread
+/// and closes every game connection.
+pub struct IpcServe {
+    port: u16,
+    installation_id: String,
+    launch_id: String,
+    stop: Arc<AtomicBool>,
+    registry: StreamRegistry,
+    accept: Option<std::thread::JoinHandle<()>>,
+    logs: mpsc::Receiver<String>,
+}
+
+impl IpcServe {
+    /// Bind (preferred port, then the range) and start accepting.
+    pub fn start(config: IpcServeConfig) -> std::result::Result<Self, GameIpcError> {
+        let server = GameWebSocketServer::bind_preferred(
+            config.preferred_port,
+            IPC_PORT_RANGE,
+            WebSocketConfig {
+                read_timeout: IPC_READ_TIMEOUT,
+                ..WebSocketConfig::default()
+            },
+        )?;
+        let port = server.local_addr()?.port();
+        let (log, logs) = mpsc::channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let registry: StreamRegistry = Arc::new(Mutex::new(Vec::new()));
+        let context = IpcServeContext {
+            accounts_path: config.accounts_path,
+            installation_id: config.installation_id.clone(),
+            launch_id: config.launch_id.clone(),
+            port,
+        };
+        let accept = {
+            let stop = Arc::clone(&stop);
+            let registry = Arc::clone(&registry);
+            let refresh = Arc::clone(&config.refresh);
+            std::thread::Builder::new()
+                .name("gameipc-serve".to_string())
+                .spawn(move || accept_loop(server, context, refresh, log, stop, registry))
+                .map_err(GameIpcError::Io)?
+        };
+        Ok(Self {
+            port,
+            installation_id: config.installation_id,
+            launch_id: config.launch_id,
+            stop,
+            registry,
+            accept: Some(accept),
+            logs,
+        })
+    }
+
+    /// Port the socket is bound to (the value handed to Genesis).
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+
+    pub fn installation_id(&self) -> &str {
+        &self.installation_id
+    }
+
+    pub fn launch_id(&self) -> &str {
+        &self.launch_id
+    }
+
+    /// Log lines produced since the last drain.
+    pub fn drain_logs(&self) -> Vec<String> {
+        self.logs.try_iter().collect()
+    }
+
+    /// Stop accepting, close every connection and join the accept thread.
+    pub fn stop(&mut self) {
+        if self.accept.is_none() {
+            return;
+        }
+        self.stop.store(true, Ordering::SeqCst);
+        for (_, stream) in self.registry.lock().unwrap().drain(..) {
+            let _ = stream.shutdown(std::net::Shutdown::Both);
+        }
+        if let Some(accept) = self.accept.take() {
+            let _ = accept.join();
+        }
+    }
+}
+
+impl Drop for IpcServe {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+fn accept_loop(
+    server: GameWebSocketServer,
+    context: IpcServeContext,
+    refresh: Arc<RefreshProfile>,
+    log: mpsc::Sender<String>,
+    stop: Arc<AtomicBool>,
+    registry: StreamRegistry,
+) {
+    let _ = server.set_nonblocking(true);
+    let _ = log.send(format!(
+        "gameipc     listening on ws://127.0.0.1:{} (launchId={} installationId={})",
+        context.port, context.launch_id, context.installation_id
+    ));
+    let mut next_id = 0u64;
+    while !stop.load(Ordering::SeqCst) {
+        match server.accept_stream() {
+            Ok(stream) => {
+                let id = next_id;
+                next_id += 1;
+                if let Ok(clone) = stream.try_clone() {
+                    registry.lock().unwrap().push((id, clone));
+                }
+                let mut connection = match server.upgrade(stream) {
+                    Ok(connection) => connection,
+                    Err(error) => {
+                        registry.lock().unwrap().retain(|(entry, _)| *entry != id);
+                        let _ = log.send(format!("gameipc     upgrade failed: {error}"));
+                        continue;
+                    }
+                };
+                let _ = connection.set_read_timeout(IPC_READ_TIMEOUT);
+                let identity = connection.handshake().clone();
+                let _ = log.send(format!(
+                    "gameipc     game connected (launchId={} installationId={} pid={})",
+                    identity.launch_id, identity.installation_id, identity.process_id
+                ));
+                // Lunar's launcher closes 4401 on an installation-id mismatch.
+                // We accept any id (Genesis may not forward ours) but say so.
+                if !context.installation_id.is_empty()
+                    && identity.installation_id != context.installation_id
+                {
+                    let _ = log.send(format!(
+                        "gameipc     note: game installationId {} differs from ours {}",
+                        identity.installation_id, context.installation_id
+                    ));
+                }
+                let context = context.clone();
+                let refresh = Arc::clone(&refresh);
+                let log = log.clone();
+                let stop = Arc::clone(&stop);
+                let registry = Arc::clone(&registry);
+                std::thread::spawn(move || {
+                    let mut handler = LauncherIpcHandler {
+                        context,
+                        refresh,
+                        log: log.clone(),
+                    };
+                    let result = connection.serve(&mut handler, &stop);
+                    if let Err(error) = &result {
+                        let _ = log.send(format!("gameipc     connection ended: {error}"));
+                    }
+                    registry.lock().unwrap().retain(|(entry, _)| *entry != id);
+                });
+            }
+            Err(GameIpcError::Io(error))
+                if error.kind() == std::io::ErrorKind::WouldBlock =>
+            {
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            Err(GameIpcError::Timeout) => continue,
+            Err(error) => {
+                let _ = log.send(format!("gameipc     accept: {error}"));
+                std::thread::sleep(Duration::from_millis(25));
+            }
+        }
+    }
+    let _ = log.send("gameipc     stopped".to_string());
+}
+
+/// The launcher half of GameIPC: answers the game's RPCs.
+struct LauncherIpcHandler {
+    context: IpcServeContext,
+    refresh: Arc<RefreshProfile>,
+    log: mpsc::Sender<String>,
+}
+
+impl LauncherIpcHandler {
+    fn log(&self, line: String) {
+        let _ = self.log.send(format!("gameipc     {line}"));
+    }
+
+    fn dispatch(&self, request: &crate::game_ipc::messages::LauncherboundIpcMessage) -> Vec<u8> {
+        let service = request.service.rsplit('.').next().unwrap_or(&request.service);
+        let method = if request.method.is_empty() {
+            request.full_method.rsplit('/').next().unwrap_or("")
+        } else {
+            request.method.as_str()
+        };
+        match (service, method) {
+            ("AuthService", "RefreshAccount") => self.refresh_account(&request.input),
+            ("AuthService", "AddAccount") => self.add_account(),
+            ("PromotionService", "CheckPendingPromotion") => {
+                CheckPendingPromotionResponse::default().encode()
+            }
+            ("TebexService", "CheckTebexCapabilities") => {
+                CheckTebexCapabilitiesResponse::default().encode()
+            }
+            ("PayNowService", "CheckPayNowCapabilities") => {
+                CheckPayNowCapabilitiesResponse::default().encode()
+            }
+            ("LocationService", "UpdateFocus") => UpdateFocusResponse::default().encode(),
+            ("LocationService", "UpdateLocation") => UpdateLocationResponse::default().encode(),
+            ("ChatService", "ReceiveMessage") => ReceiveMessageResponse::default().encode(),
+            ("BrowserService", "OpenUrl") => {
+                let url = OpenUrlRequest::decode(&request.input)
+                    .map(|open| redacted_url(&open.url))
+                    .unwrap_or_default();
+                self.log(format!("browser request for {url}"));
+                OpenUrlResponse::default().encode()
+            }
+            ("LaunchService", "LaunchGame") => {
+                self.log("launch requested from the game".to_string());
+                LaunchGameResponse::default().encode()
+            }
+            ("StyngrRadioService", "FetchState") => FetchStateResponse::default().encode(),
+            ("StyngrRadioService", "FetchPlaylists") => {
+                FetchPlaylistsResponse::default().encode()
+            }
+            // Every other Styngr reply is an empty message.
+            ("StyngrRadioService", _) => Vec::new(),
+            _ => {
+                self.log(format!("unknown request {service}/{method}"));
+                Vec::new()
+            }
+        }
+    }
+
+    /// `AuthService.RefreshAccount`: rotate the stored token and write it back
+    /// so the game re-reads a fresh `accounts.json`. Tokens never reach a log.
+    fn refresh_account(&self, input: &[u8]) -> Vec<u8> {
+        let request = RefreshAccountRequest::decode(input).unwrap_or_default();
+        let fail = |error: RefreshAccountError, detail: String| {
+            self.log(format!("auth refresh failed: {detail}"));
+            RefreshAccountResponse {
+                success: false,
+                error: error.as_i32(),
+            }
+            .encode()
+        };
+        let mut store = match ojbs_accounts::lunar::LunarStore::load(&self.context.accounts_path) {
+            Ok(store) => store,
+            Err(error) => {
+                return fail(
+                    RefreshAccountError::Unspecified,
+                    format!("accounts.json unreadable: {error}"),
+                )
+            }
+        };
+        if store.accounts().is_empty() {
+            return fail(
+                RefreshAccountError::AccountsFileEmpty,
+                "accounts.json has no accounts".to_string(),
+            );
+        }
+        let account = match &request.uuid {
+            Some(uuid) => {
+                let query = format!("{:016x}{:016x}", uuid.high64, uuid.low64);
+                match store.resolve(&query) {
+                    Ok(account) => account,
+                    Err(_) => {
+                        return fail(
+                            RefreshAccountError::Unspecified,
+                            "the requested account is not in accounts.json".to_string(),
+                        )
+                    }
+                }
+            }
+            None => {
+                let active = store
+                    .active_local_id()
+                    .and_then(|id| store.resolve(&id).ok());
+                match active {
+                    Some(account) => account,
+                    None => {
+                        return fail(
+                            RefreshAccountError::Unspecified,
+                            "no active account".to_string(),
+                        )
+                    }
+                }
+            }
+        };
+        if account.refresh_token.trim().is_empty() {
+            return fail(
+                RefreshAccountError::MissingRefreshToken,
+                format!("{} has no refresh token", account.display_name()),
+            );
+        }
+        match (self.refresh)(&account.refresh_token) {
+            Ok(profile) => match crate::refresh::apply_profile(&mut store, &account, &profile) {
+                Ok(updated) => match store.save() {
+                    Ok(()) => {
+                        self.log(format!("auth refreshed for {}", updated.display_name()));
+                        RefreshAccountResponse {
+                            success: true,
+                            error: 0,
+                        }
+                        .encode()
+                    }
+                    Err(error) => fail(
+                        RefreshAccountError::Unspecified,
+                        format!("saving accounts.json failed: {error}"),
+                    ),
+                },
+                Err(error) => fail(RefreshAccountError::Unspecified, error),
+            },
+            Err(error) => fail(
+                RefreshAccountError::Unspecified,
+                format!("refresh for {} failed: {error}", account.display_name()),
+            ),
+        }
+    }
+
+    /// `AuthService.AddAccount`: there is no interactive Microsoft popup in
+    /// serve mode, so this only succeeds when an account is already usable.
+    fn add_account(&self) -> Vec<u8> {
+        let response = match ojbs_accounts::lunar::LunarStore::load(&self.context.accounts_path) {
+            Ok(store) if store.active_local_id().is_some() => AddAccountResponse {
+                success: true,
+                error: 0,
+            },
+            Ok(store) if store.accounts().len() == 1 => {
+                let mut store = store;
+                let local_id = store.accounts()[0].local_id.clone();
+                match store
+                    .set_active_local_id(&local_id)
+                    .and_then(|()| store.save())
+                {
+                    Ok(()) => AddAccountResponse {
+                        success: true,
+                        error: 0,
+                    },
+                    Err(error) => {
+                        self.log(format!("activating the only account failed: {error}"));
+                        AddAccountResponse {
+                            success: false,
+                            error: AddAccountError::Unspecified.as_i32(),
+                        }
+                    }
+                }
+            }
+            Ok(_) => {
+                self.log("add account: no active account and no Microsoft popup".to_string());
+                AddAccountResponse {
+                    success: false,
+                    error: AddAccountError::Unspecified.as_i32(),
+                }
+            }
+            Err(error) => {
+                self.log(format!("accounts.json unreadable: {error}"));
+                AddAccountResponse {
+                    success: false,
+                    error: AddAccountError::Unspecified.as_i32(),
+                }
+            }
+        };
+        response.encode()
+    }
+}
+
+impl GameIpcWebSocketHandler for LauncherIpcHandler {
+    fn on_request(
+        &mut self,
+        request: &crate::game_ipc::messages::LauncherboundIpcMessage,
+    ) -> Vec<Outbound> {
+        vec![Outbound::Response {
+            request_id: request.request_id.clone(),
+            output: self.dispatch(request),
+        }]
+    }
+
+    fn on_disconnected(&mut self) {
+        self.log("game disconnected".to_string());
+    }
+}
+
+/// Host part of a URL only: query strings can carry tokens.
+fn redacted_url(url: &str) -> String {
+    match url.split_once("://") {
+        Some((scheme, rest)) => {
+            let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+            format!("{scheme}://{host}")
+        }
+        None => url.split(['?', '#']).next().unwrap_or("").to_string(),
+    }
+}
+
+// ---------------------------------------------------------------------------
 // CLI
 // ---------------------------------------------------------------------------
 
 /// `ojbs-launch genesis` flags. `main.rs` parses its own global flags; this is
 /// the sub-command's own set.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GenesisCli {
     pub dry_run: bool,
+    /// Host GameIPC for the game (default). `--no-serve-ipc` turns it off.
+    pub serve_ipc: bool,
+    /// Preferred GameIPC port; `None` walks the 28190-28219 range.
+    pub ipc_port: Option<u16>,
     pub agent: Option<PathBuf>,
     pub agent_options: Option<String>,
     pub java: Option<PathBuf>,
@@ -957,6 +1500,31 @@ pub struct GenesisCli {
     pub extra_jvm_args: Vec<String>,
 }
 
+impl Default for GenesisCli {
+    fn default() -> Self {
+        Self {
+            dry_run: false,
+            serve_ipc: true,
+            ipc_port: None,
+            agent: None,
+            agent_options: None,
+            java: None,
+            server: None,
+            keep_accounts: false,
+            username: None,
+            uuid: None,
+            access_token: None,
+            game_dir: None,
+            lunar_dir: None,
+            xmx: None,
+            width: None,
+            height: None,
+            fullscreen: false,
+            extra_jvm_args: Vec::new(),
+        }
+    }
+}
+
 impl GenesisCli {
     /// Parse the tokens after `genesis`.
     pub fn parse(args: impl IntoIterator<Item = String>) -> std::result::Result<Self, String> {
@@ -969,6 +1537,15 @@ impl GenesisCli {
             };
             match flag.as_str() {
                 "--dry-run" => cli.dry_run = true,
+                "--serve-ipc" => cli.serve_ipc = true,
+                "--no-serve-ipc" => cli.serve_ipc = false,
+                "--ipc-port" => {
+                    cli.ipc_port = Some(
+                        value("--ipc-port")?
+                            .parse::<u16>()
+                            .map_err(|_| "--ipc-port needs an integer 0-65535".to_string())?,
+                    )
+                }
                 "--agent" => cli.agent = Some(PathBuf::from(value("--agent")?)),
                 "--agent-options" => cli.agent_options = Some(value("--agent-options")?),
                 "--java" => cli.java = Some(PathBuf::from(value("--java")?)),
@@ -1035,11 +1612,15 @@ impl GenesisCli {
         if let Some(xmx) = &self.xmx {
             request.xmx = xmx.clone();
         }
+        if let Some(port) = self.ipc_port {
+            request.ipc_port = port;
+        }
         request
     }
 
     pub fn usage() -> &'static str {
-        "ojbs-launch genesis [--dry-run] [--agent <dll>] [--agent-options <opts>]\n\
+        "ojbs-launch genesis [--dry-run] [--serve-ipc|--no-serve-ipc] [--ipc-port <port>]\n\
+         \x20                   [--agent <dll>] [--agent-options <opts>]\n\
          \x20                   [--java <path>] [--server <host>] [--keep-accounts]\n\
          \x20                   [--username <name>] [--uuid <32hex>] [--access-token <tok>]\n\
          \x20                   [--game-dir <dir>] [--lunar-dir <dir>] [--xmx <size>]\n\
@@ -1068,7 +1649,42 @@ pub fn execute(
 ) -> std::result::Result<GenesisRun, String> {
     let lunar_dir = cli.lunar_dir.clone().unwrap_or_else(|| default_lunar_dir.to_path_buf());
     let game_dir = cli.game_dir.clone().unwrap_or_else(|| default_game_dir.to_path_buf());
-    let request = cli.to_request(&lunar_dir, &game_dir);
+    let mut request = cli.to_request(&lunar_dir, &game_dir);
+
+    // Identity the game will echo in its GameIPC handshake. The real launcher
+    // passes the id from its cache; `not specified` is what it sends when it
+    // has none.
+    if request.installation_id == NOT_SPECIFIED || request.installation_id.trim().is_empty() {
+        if let Some(id) = read_installation_id(&lunar_dir) {
+            request.installation_id = id;
+        }
+    }
+
+    // Host GameIPC before the game starts so the port handed to Genesis is the
+    // one actually bound. The game reports "launcher not open" until this
+    // WebSocket is READY.
+    let mut serve = None;
+    if cli.serve_ipc && !cli.dry_run {
+        request.launch_id = new_launch_id(SystemTime::now(), std::process::id());
+        let config = IpcServeConfig {
+            preferred_port: cli.ipc_port,
+            installation_id: request.installation_id.clone(),
+            launch_id: request.launch_id.clone(),
+            accounts_path: ojbs_accounts::lunar::accounts_path(&lunar_dir),
+            ..IpcServeConfig::default()
+        };
+        let started = IpcServe::start(config).map_err(|error| format!("gameipc serve: {error}"))?;
+        request.ipc_port = started.port();
+        log(&format!(
+            "gameipc     serving on ws://127.0.0.1:{}",
+            started.port()
+        ));
+        serve = Some(started);
+    } else if cli.serve_ipc {
+        // Dry run: nothing is bound, show the port the real run would prefer.
+        request.ipc_port = cli.ipc_port.unwrap_or(DEFAULT_IPC_PORT);
+    }
+
     let plan = build_plan(&request).map_err(|error| error.to_string())?;
 
     if cli.dry_run {
@@ -1111,7 +1727,25 @@ pub fn execute(
     };
     let pid = child.pid();
     log(&format!("started     pid {pid}"));
-    let status = child.wait().map_err(|error| format!("wait: {error}"))?;
+    let status = match serve.as_ref() {
+        // Poll so IPC log lines stream while the game runs.
+        Some(serve) => loop {
+            for line in serve.drain_logs() {
+                log(&line);
+            }
+            if !child.is_running().map_err(|error| format!("wait: {error}"))? {
+                break child.wait().map_err(|error| format!("wait: {error}"))?;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        },
+        None => child.wait().map_err(|error| format!("wait: {error}"))?,
+    };
+    if let Some(mut serve) = serve.take() {
+        serve.stop();
+        for line in serve.drain_logs() {
+            log(&line);
+        }
+    }
     if let Some(swap) = swap.as_mut() {
         swap.restore().map_err(|error| error.to_string())?;
     }
@@ -1231,6 +1865,7 @@ mod tests {
         request.width = 1280;
         request.height = 720;
         request.server = Some("mc.example.net".to_string());
+        request.launch_id = "launch-123".to_string();
         request
     }
 
@@ -1319,6 +1954,8 @@ mod tests {
             "release".into(),
             "--installationId".into(),
             NOT_SPECIFIED.into(),
+            "--launchId".into(),
+            "launch-123".into(),
             "--width".into(),
             "1280".into(),
             "--height".into(),
@@ -1753,6 +2390,9 @@ mod tests {
         let cli = GenesisCli::parse(
             [
                 "--dry-run",
+                "--no-serve-ipc",
+                "--ipc-port",
+                "28191",
                 "--agent",
                 "C:/agent.dll",
                 "--agent-options",
@@ -1787,6 +2427,8 @@ mod tests {
         )
         .unwrap();
         assert!(cli.dry_run);
+        assert!(!cli.serve_ipc);
+        assert_eq!(cli.ipc_port, Some(28191));
         assert_eq!(cli.agent, Some(PathBuf::from("C:/agent.dll")));
         assert_eq!(cli.agent_options.as_deref(), Some("verbose=1"));
         assert_eq!(cli.java, Some(PathBuf::from("C:/jre/bin/java.exe")));
@@ -1827,6 +2469,7 @@ mod tests {
         assert_eq!(request.installation_id, NOT_SPECIFIED);
         assert_eq!(request.ipc_port, 0);
         assert_eq!(request.subversion, "1.8");
+        assert!(cli.serve_ipc, "IPC serve mode is on by default");
     }
 
     #[test]
@@ -1863,6 +2506,7 @@ mod tests {
         write(&bogus_java, b"not a program");
         let cli = GenesisCli {
             java: Some(bogus_java),
+            serve_ipc: false,
             ..Default::default()
         };
         let mut lines = Vec::new();
@@ -1872,5 +2516,298 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), original);
         assert!(!path.with_file_name(ACCOUNTS_SWAP_MARKER).exists());
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    // -- GameIPC serve mode ---------------------------------------------------
+
+    use crate::game_ipc::common::Uuid;
+    use crate::game_ipc::messages::{
+        GameboundIpcMessage, Handshake, IpcRpcResponse, LauncherboundIpcMessage,
+    };
+    use crate::game_ipc::services::{RpcCall, Service};
+    use crate::game_ipc::websocket::{
+        base64_encode, WebSocketStream, WsMessage,
+    };
+
+    /// A synthetic Lunar accounts file. The tokens are made-up strings, never
+    /// real credentials, so nothing here can leak a real secret.
+    fn synthetic_accounts(path: &Path, with_refresh: bool) {
+        let root = json!({
+            "activeAccountLocalId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "accounts": {
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": {
+                    "accessToken": "synthetic-access",
+                    "accessTokenExpiresAt": "2000-01-01T00:00:00.000Z",
+                    "localId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "minecraftProfile": {
+                        "id": "0123456789abcdef0123456789abcdef",
+                        "name": "TestPlayer"
+                    },
+                    "refreshToken": if with_refresh { "M.C_synthetic_refresh" } else { "" },
+                    "type": "Xbox",
+                    "username": "TestPlayer"
+                }
+            }
+        });
+        write(path, root.to_string().as_bytes());
+    }
+
+    fn synthetic_profile() -> ojbs_accounts::auth::MinecraftProfile {
+        ojbs_accounts::auth::MinecraftProfile {
+            name: "TestPlayer".to_string(),
+            uuid: "0123456789abcdef0123456789abcdef".to_string(),
+            access_token: "fresh-synthetic".to_string(),
+            refresh_token: "M.C_rotated_synthetic".to_string(),
+        }
+    }
+
+    fn test_handler(
+        accounts_path: &Path,
+        refresh: Arc<RefreshProfile>,
+    ) -> (LauncherIpcHandler, mpsc::Receiver<String>) {
+        let (log, logs) = mpsc::channel();
+        (
+            LauncherIpcHandler {
+                context: IpcServeContext {
+                    accounts_path: accounts_path.to_path_buf(),
+                    installation_id: "install-xyz".to_string(),
+                    launch_id: "launch-abc".to_string(),
+                    port: 0,
+                },
+                refresh,
+                log,
+            },
+            logs,
+        )
+    }
+
+    fn refresh_request() -> LauncherboundIpcMessage {
+        let request = RefreshAccountRequest {
+            uuid: Some(Uuid {
+                high64: 0x0123_4567_89ab_cdef,
+                low64: 0x0123_4567_89ab_cdef,
+            }),
+        };
+        RpcCall::new(Service::Auth, "RefreshAccount", &request).to_message(b"req-1")
+    }
+
+    #[test]
+    fn installation_id_is_read_from_the_launcher_cache() {
+        let dir = temp_dir("installation-id");
+        assert_eq!(read_installation_id(&dir), None);
+        write(&dir.join("launcher-cache/installation-id"), b"  670d0523-f185-43d4-9f77-ef16b06e46ae \n");
+        assert_eq!(
+            read_installation_id(&dir).as_deref(),
+            Some("670d0523-f185-43d4-9f77-ef16b06e46ae")
+        );
+        write(&dir.join("launcher-cache/installation-id"), b"   \n");
+        assert_eq!(read_installation_id(&dir), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn launch_id_is_stable_per_input_and_looks_like_an_id() {
+        let now = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        let a = new_launch_id(now, 1234);
+        assert_eq!(a, new_launch_id(now, 1234));
+        assert_ne!(a, new_launch_id(now, 4321));
+        assert_ne!(a, new_launch_id(now + Duration::from_secs(1), 1234));
+        assert_eq!(a.len(), 36);
+        assert_eq!(a.matches('-').count(), 4);
+        assert!(a.chars().all(|c| c.is_ascii_hexdigit() || c == '-'));
+    }
+
+    #[test]
+    fn ipc_port_discovery_walks_the_range_when_the_first_is_busy() {
+        let occupied = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let busy = occupied.local_addr().unwrap().port();
+        let range = busy..=busy.saturating_add(20);
+        let server = GameWebSocketServer::bind_preferred(
+            Some(busy),
+            range.clone(),
+            WebSocketConfig::default(),
+        )
+        .unwrap();
+        let chosen = server.local_addr().unwrap().port();
+        assert_ne!(chosen, busy);
+        assert!(range.contains(&chosen));
+    }
+
+    #[test]
+    fn auth_refresh_rotates_the_synthetic_accounts_file() {
+        let dir = temp_dir("serve-auth");
+        let accounts = dir.join("accounts.json");
+        synthetic_accounts(&accounts, true);
+        let (handler, _logs) = test_handler(&accounts, Arc::new(|_| Ok(synthetic_profile())));
+
+        let output = handler.dispatch(&refresh_request());
+        let response = RefreshAccountResponse::decode(&output).unwrap();
+        assert!(response.success);
+        assert_eq!(response.error, 0);
+
+        // The game re-reads accounts.json: the rotated values must be on disk.
+        let store = ojbs_accounts::lunar::LunarStore::load(&accounts).unwrap();
+        let saved = store
+            .resolve("0123456789abcdef0123456789abcdef")
+            .unwrap();
+        assert_eq!(saved.access_token, "fresh-synthetic");
+        assert_eq!(saved.refresh_token, "M.C_rotated_synthetic");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn auth_refresh_reports_the_documented_errors() {
+        let dir = temp_dir("serve-auth-errors");
+        let accounts = dir.join("accounts.json");
+
+        synthetic_accounts(&accounts, false);
+        let (handler, _logs) = test_handler(&accounts, Arc::new(|_| Ok(synthetic_profile())));
+        let response = RefreshAccountResponse::decode(&handler.dispatch(&refresh_request())).unwrap();
+        assert!(!response.success);
+        assert_eq!(response.error, RefreshAccountError::MissingRefreshToken.as_i32());
+
+        write(&accounts, br#"{"accounts":{}}"#);
+        let (handler, _logs) = test_handler(&accounts, Arc::new(|_| Ok(synthetic_profile())));
+        let response = RefreshAccountResponse::decode(&handler.dispatch(&refresh_request())).unwrap();
+        assert!(!response.success);
+        assert_eq!(response.error, RefreshAccountError::AccountsFileEmpty.as_i32());
+
+        // A failing refresh is reported, not panicked on.
+        synthetic_accounts(&accounts, true);
+        let (handler, _logs) =
+            test_handler(&accounts, Arc::new(|_| Err("synthetic failure".to_string())));
+        let response = RefreshAccountResponse::decode(&handler.dispatch(&refresh_request())).unwrap();
+        assert!(!response.success);
+        assert_eq!(response.error, RefreshAccountError::Unspecified.as_i32());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unknown_service_gets_an_empty_reply() {
+        let dir = temp_dir("serve-unknown");
+        let accounts = dir.join("accounts.json");
+        synthetic_accounts(&accounts, true);
+        let (handler, logs) = test_handler(&accounts, Arc::new(|_| Ok(synthetic_profile())));
+        let request = LauncherboundIpcMessage {
+            request_id: b"req-9".to_vec(),
+            service: "lunarclient.gameipc.mystery.v1.MysteryService".to_string(),
+            method: "Boom".to_string(),
+            input: Vec::new(),
+            full_method: "lunarclient.gameipc.mystery.v1.MysteryService/Boom".to_string(),
+            input_name: "BoomRequest".to_string(),
+            input_full_name: "lunarclient.gameipc.mystery.v1.BoomRequest".to_string(),
+        };
+        assert!(handler.dispatch(&request).is_empty());
+        assert!(logs
+            .try_recv()
+            .unwrap()
+            .contains("unknown request MysteryService/Boom"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn serve_mode_accepts_a_mock_game_and_answers_the_startup_rpcs() {
+        let dir = temp_dir("serve-loop");
+        let accounts = dir.join("accounts.json");
+        synthetic_accounts(&accounts, true);
+        let config = IpcServeConfig {
+            preferred_port: Some(0),
+            installation_id: "install-xyz".to_string(),
+            launch_id: "launch-abc".to_string(),
+            accounts_path: accounts.clone(),
+            refresh: Arc::new(|_| Ok(synthetic_profile())),
+        };
+        let mut serve = IpcServe::start(config).unwrap();
+        let addr = std::net::SocketAddr::from(([127, 0, 0, 1], serve.port()));
+
+        let identity = Handshake {
+            launch_id: "launch-abc".to_string(),
+            process_id: "77".to_string(),
+            installation_id: "install-xyz".to_string(),
+        };
+        let header = base64_encode(&identity.encode());
+        let (mut game, _) = WebSocketStream::connect(
+            addr,
+            WebSocketConfig {
+                read_timeout: Duration::from_secs(5),
+                ..WebSocketConfig::default()
+            },
+            Some(&header),
+        )
+        .unwrap();
+
+        // The four RPCs the game sends as soon as its socket opens.
+        let startup = [
+            RpcCall::new(
+                Service::Location,
+                "UpdateFocus",
+                &crate::game_ipc::messages::UpdateFocusRequest { focused: true },
+            ),
+            RpcCall::new(
+                Service::Tebex,
+                "CheckTebexCapabilities",
+                &crate::game_ipc::messages::CheckTebexCapabilitiesRequest {},
+            ),
+            RpcCall::new(
+                Service::PayNow,
+                "CheckPayNowCapabilities",
+                &crate::game_ipc::messages::CheckPayNowCapabilitiesRequest {},
+            ),
+            RpcCall::new(
+                Service::Promotion,
+                "CheckPendingPromotion",
+                &crate::game_ipc::messages::CheckPendingPromotionRequest {},
+            ),
+        ];
+        for (index, call) in startup.iter().enumerate() {
+            let request_id = format!("startup-{index}");
+            game.send_binary(&call.to_message(request_id.as_bytes()).encode())
+                .unwrap();
+            let reply = loop {
+                match game.recv().unwrap() {
+                    WsMessage::Binary(bytes) => {
+                        break GameboundIpcMessage::decode(&bytes).unwrap();
+                    }
+                    _ => continue,
+                }
+            };
+            let GameboundIpcMessage::RpcResponse(IpcRpcResponse {
+                request_id: got,
+                output,
+            }) = reply
+            else {
+                panic!("expected an RPC response")
+            };
+            assert_eq!(got, request_id.as_bytes());
+            // Each reply merges into the expected response type.
+            match index {
+                0 => assert_eq!(
+                    crate::game_ipc::messages::UpdateFocusResponse::decode(&output).unwrap(),
+                    Default::default()
+                ),
+                1 => assert_eq!(
+                    crate::game_ipc::messages::CheckTebexCapabilitiesResponse::decode(&output)
+                        .unwrap(),
+                    Default::default()
+                ),
+                2 => assert_eq!(
+                    crate::game_ipc::messages::CheckPayNowCapabilitiesResponse::decode(&output)
+                        .unwrap(),
+                    Default::default()
+                ),
+                _ => assert_eq!(
+                    crate::game_ipc::messages::CheckPendingPromotionResponse::decode(&output)
+                        .unwrap(),
+                    Default::default()
+                ),
+            }
+        }
+
+        let _ = game.send_close(1000, "");
+        serve.stop();
+        let logs = serve.drain_logs();
+        assert!(logs.iter().any(|line| line.contains("game connected")));
+        assert!(logs.iter().any(|line| line.contains("listening on ws://127.0.0.1")));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

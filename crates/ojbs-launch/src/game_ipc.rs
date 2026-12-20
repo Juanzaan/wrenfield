@@ -22,7 +22,11 @@
 //! - [`server`] - [`GameIpcServer`], the hosting side: accept, handshake,
 //!   dispatch requests, send pushes.
 //! - [`transport`] - length-prefixed framing over a `TcpStream` with bounded
-//!   frames and read/write timeouts.
+//!   frames and read/write timeouts (the in-process transport for tests and
+//!   our own launcher clients).
+//! - [`websocket`] - the transport the real game speaks: an RFC 6455 server
+//!   that reads the `lc-handshake` header, exchanges binary protobuf frames and
+//!   serves the game's RPCs.
 //!
 //! # What the harvested schemas define, and what they do not
 //!
@@ -58,6 +62,7 @@ pub mod messages;
 pub mod server;
 pub mod services;
 pub mod transport;
+pub mod websocket;
 pub mod wire;
 
 #[cfg(test)]
@@ -74,6 +79,10 @@ pub use messages::{
 pub use server::{GameIpcConnection, GameIpcHandler, GameIpcServer, Outbound, ServerConfig};
 pub use services::{RpcCall, Service};
 pub use transport::{TcpTransport, TransportConfig};
+pub use websocket::{
+    GameIpcWebSocketHandler, GameWebSocketConnection, GameWebSocketServer, WebSocketConfig,
+    WebSocketHandshake, WebSocketStream, WsMessage,
+};
 pub use wire::{GameIpcMessage, WireError};
 
 /// Default GameIPC port (`--ipcPort` in Lunar's launch arguments).
@@ -123,6 +132,10 @@ pub enum Error {
     UnexpectedHandshake { service: String, method: String },
     /// A server was asked to listen on a non-loopback address.
     NonLoopback(SocketAddr),
+    /// The WebSocket HTTP upgrade request was malformed or refused.
+    Http(String),
+    /// A WebSocket frame violated RFC 6455.
+    WebSocket(String),
 }
 
 impl fmt::Display for Error {
@@ -151,6 +164,8 @@ impl fmt::Display for Error {
             Error::NonLoopback(addr) => {
                 write!(f, "gameipc is unauthenticated and binds loopback only, not {addr}")
             }
+            Error::Http(detail) => write!(f, "gameipc websocket upgrade: {detail}"),
+            Error::WebSocket(detail) => write!(f, "gameipc websocket frame: {detail}"),
         }
     }
 }
