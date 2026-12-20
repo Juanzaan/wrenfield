@@ -86,7 +86,7 @@ Class aliases used below (short name -> corpus location):
 | `com.lunarclient.common` | 100 | Shared protobuf/common types | subtree [LOCAL] |
 | `com.lunarclient.generated` | 304 | Generated JSON/protobuf response models | subtree [LOCAL] |
 | `com.lunarclient.dfu` | 164 | DataFixerUpper: codecs, serialization (`JsonOps`, `Codec`) | `AbstractOption` imports `Codec` [LOCAL] |
-| Third-party shaded | ~5k | okhttp/okio, jgrapht, javassist, molang, mxgraph, javazoom, imageio-webp, caffeine, universalchardet, ... | dirs [LOCAL] |
+| Third-party shaded | ~4k | okhttp/okio, jgrapht, javassist, molang, mxgraph, javazoom, imageio-webp, caffeine, universalchardet, ... | dirs [LOCAL] |
 
 The split that matters: `com.moonsworth` is the game client (5,393 files), `com.lunarclient` is
 the network/plugin surface (2,855 files). The bridge is a separate compiled layer under
@@ -110,8 +110,8 @@ class evidence named in the last column.
 | `bhpewoijxhvutg` | 176 | **UI toolkit** (Lcui): widget base, 31 option widgets, animations, notifications, screens' shared parts | `acxpejxooarfcg` [LOCAL] |
 | `config` | 102 | Options (`option` 82 files here) and profiles (`profile` 19) | `AbstractOption` [LOCAL] |
 | `ruwjotouvkybqe` | 72 | Config migration (`xbfzsefmomgacn` 62 files) | dir [LOCAL] |
-| `muklklrfetawuw` | 56 | Render/asset helpers (font, texture) | sample decls [LOCAL] |
-| `lqsdfpiyuvohnv` | 46 | Settings model shared by options: pages, themes, keys | imported by `AbstractOption` [LOCAL] |
+| `muklklrfetawuw` | 56 | Shared render/asset helpers | package shape only [INFERRED] |
+| `lqsdfpiyuvohnv` | 46 | Settings model shared by options: pages, themes, keys | imported by `AbstractOption` [LOCAL]; role [INFERRED] |
 | `oungdxbpofqhbs` | 42 | Bedrock/Gecko model runtime (`BedrockEmitter`, animation channels) | `akuzxuigbpbyqs extends BedrockEmitter` [LOCAL] |
 | `ydptiubsdwnvdh` | 32 | Websocket client wrapper (`bwpwajiczcwmzt extends WebSocketClient`) | [LOCAL] |
 | `qbfqnlouylhzcp` | 26 | **Trait registry library** (keys, containers, registerer, frozen registry) | §2.1 [LOCAL] |
@@ -119,14 +119,14 @@ class evidence named in the last column.
 | `muykmylajrcgzz` | 25 | Option/settings widgets & bindings (`ModSettings`, `SettingsNode`, option widget builders) | [LOCAL] |
 | `framework` | 25 | Mod metadata, feature details, children, toggle keybind, `Framework` | [LOCAL] |
 | `tvfzfpbdyrmwxi` | 23 | Replay/rewind manager and recording (`ailitlljkntvfu`) | imported by `Ref` [LOCAL] |
-| `piqhypuuolvwsw` | 23 | Render/UI primitives (interfaces, geometry) | sample decls [LOCAL] |
-| `ssmpdelqclmntm` | 22 | Small framework API types | sample decls [LOCAL] |
-| `driver` | 19 | GUI bridge/mixin helpers for the 1.8 driver (`core/gui/mixin` 16 files: `SpraysBridge`, `CosmeticsBridge`, ...) | file list [LOCAL] |
+| `piqhypuuolvwsw` | 23 | Render/UI primitives (interfaces, geometry) | package shape only [INFERRED] |
+| `ssmpdelqclmntm` | 22 | Small framework API types | package shape only [INFERRED] |
+| `driver` | 19 | Web-UI JS bridges for the OSR menu (`core/gui/mixin` 16 files: `SpraysBridge` with `@CallbackJS("spray")`, `CosmeticsBridge`, ...) | `SpraysBridge` source [LOCAL] |
 | `knhbakrabtjpmx` | 18 | Worker threads/listeners (`Thread` subclasses that are event listeners) | `xqhkwjmycvozvs extends Thread implements fbnjfuvqcvozev` [LOCAL] |
-| `davigbfagmmsdp` | 14 | Emote/animation data | sample decls [LOCAL] |
+| `davigbfagmmsdp` | 14 | Emote/animation data | package shape only [INFERRED] |
 | `xaoehfjlvlvess` | 13 | Error reporting (`eemegfeowuikqk`) | used by event bus [LOCAL] |
 | `crwuxefghvvjuy` | 11 | Translucent/sum types shared by options (`sumuegengdknbr`, `vggzhqcnimnagm`) | imports [LOCAL] |
-| `mntarioyvlzkxy` | 10 | Coordinates + manager-like shared state (`Coordinates4`) | [LOCAL] |
+| `mntarioyvlzkxy` | 10 | Coordinates + manager-like shared state (`Coordinates4` is present) | class [LOCAL]; role [INFERRED] |
 | `dogbhumbirxbig` | 10 | ServiceLoader + Mixin config plugins + installed-mod discovery | `tarlorrxqmglui` [LOCAL, MAP loader] |
 | `chat` | 8 | Chat model and conversation UI | dir [LOCAL] |
 | `kflpdlsnedgziu` | 7 | Keybind managers (`vgtmeapnznebcn`, `vcgpckbrrqrisb`) | imports [LOCAL] |
@@ -267,7 +267,9 @@ new Module()                          load_state = CONSTRUCTOR
 ```
 
 The enum is `yjqwljqczuyphb { CONSTRUCTOR, INITIALIZED, OPTIONS_INITIALIZED, CHILDREN_INITIALIZED,
-LOADING_CONFIG, LOADED_CONFIG, COMPLETE }` [LOCAL].
+LOADING_CONFIG, LOADED_CONFIG, COMPLETE }` [LOCAL]. The state names and the method order are
+local; which method performs each transition is read from `mgqoxmzdjoptoj` [LOCAL], with the
+config transitions [INFERRED from the enum and `load`].
 
 Effective-enabled resolution (`biyhegalkxkgxk`) walks, in order: parent feature trait
 (`mqyuxtzsmhizhp`), mod support (`npwutgyxzuumlv` - server/platform availability), a restriction
@@ -366,8 +368,8 @@ SettingsPage (enum, 29 pages, each with a display name + icon)
 - `ModSettings` holds a list of options plus parent/children options and visibility suppliers;
   it is a `SettingsNode`. [LOCAL]
 - Options are observable: `OptionUpdateListeners<T>` has `forEach`, `add`, `remove`, runnable
-  add/remove; `AbstractOption.update(value)` notifies, writes a `ClientOptionUpdateEvent` on the
-  bus, and asks the settings UI to refresh. [LOCAL]
+  add/remove; `AbstractOption.update(value)` notifies, posts the option-update event
+  (`xyizhcbbpyxcdt`) on the bus, and asks the settings UI to refresh. [LOCAL]
 - Options are JSON-configurable through `JsonConfigurable`: `load(JsonObject)` and
   `djjzrttvgwvcss(JsonObject)` (save), with `priority()` for ordering. [LOCAL]
 
@@ -391,13 +393,12 @@ client/ (4,293)              bridge$* calls: 1,714 bridge imports, 4,926 dqzijt 
   GUI), `ghqtkprcdbowtf` 83 (resources, fonts, models), `tvqqutzvidhlqq` 57 (entities),
   `lvaxzbzhavlfaj` 50, `wlglfpwnovgxok` 46, `zsedfkyflbbjtg` 40, `etvgfrwkhqrlth` 30
   (render maths), `ipdxrqqfrjdoyq` 25 (items), `ykqptalcavcebx` 25 (world), ... [LOCAL, MAP loader]
-- Mixins: the `driver/core/gui/mixin` package holds 16 GUI mixin helpers (`SpraysBridge`,
-  `CosmeticsBridge`, `EmotesBridge`, `BlogPostsBridge`, `nameplate/FriendApiLegacy`,
-  `GuiExtension2/4`). [LOCAL]
 - The transformation pipeline is Ichor, not Forge/Mixin: units registered in
   `gqwdqjhazvgdtj` (mapping remap, Gson patch, `Math.random` rewrite, LWJGL remap, post-mixin
   metadata repair), mixin config plugins in `dogbhumbirxbig` (`IMixinConfigPlugin`,
-  `IExtension`), and `tarlorrxqmglui` caching mixin lists per `(Class, ClassLoader)`. [LOCAL, MAP loader §A]
+  `IExtension`), and `tarlorrxqmglui` caching mixin lists per `(Class, ClassLoader)`. No
+  `@Mixin`-annotated class was found under `com/moonsworth` in this corpus; the mixin sources are
+  located at runtime by the Ichor loader. [LOCAL grep; MAP loader §A]
 
 ### 2.7 Singleton access
 
@@ -1306,7 +1307,7 @@ patterns in this doc are the "why" a skill can cite instead of re-deriving it.
 8. **Symmetric JSON load/save on every model.** `JsonConfigurable` is the whole persistence
    story, and profiles are just four JSON files. Rust: serde round-trip as the test.
 9. **Builders and factories for the combinatorial types.** `OptionFactory` + fluent builders keep
-   33 option classes usable. Rust: `Option::new(..).with_range(..)`.
+   the option family usable. Rust: `Option::new(..).with_range(..)`.
 10. **Keep the plugin API separate from the client feature API.** Apollo has its own modules,
     options, bus and protobuf; it does not contaminate the client framework. Rust: separate
     `apollo` namespace with its own option model if needed.
@@ -1314,8 +1315,9 @@ patterns in this doc are the "why" a skill can cite instead of re-deriving it.
 ### 6.2 Five to avoid
 
 1. **Static service-locator god classes.** `Ref`, `LunarClient` (`fahpcbegjwhcpj`), `Client`
-   (`nmdiuynbtceezw`), `ManagerRegistry` and `EventBus` are five global entry points, each with
-   dozens of members; `Ref.mc()` can throw from anywhere. Rust: pass `&Services`/`&mut ModuleCtx`.
+   (`nmdiuynbtceezw`), `ManagerRegistry` and `EventBus` are five of the six global entry points,
+   each with dozens of members; `Ref.mc()` can throw from anywhere. Rust: pass
+   `&Services`/`&mut ModuleCtx`.
 2. **Mega-packages and package cycles.** `szqtukmelnhzeu` is 1,524 files; `nfqkzzifmvsonp` 1,462;
    `config` imports UI, `util` imports managers, managers import modules. Rust: split crates by
    layer, keep dependencies downward.
@@ -1341,17 +1343,22 @@ and the reflection with explicit registration. [INFERRED]
 ### 7.1 Commands that produced the numbers
 
 ```powershell
+$root  = "$env:TEMP\lunar-full-src-named-v2"
+$files = (Get-ChildItem $root -Recurse -File -Filter *.java).FullName
+
 # corpus counts per family
-Get-ChildItem $env:TEMP\lunar-full-src-named-v2 -Recurse -File -Filter *.java |
-  Group-Object { ($_.FullName -replace '.*lunar-full-src-named-v2\\','' -split '\\')[0..3] -join '\' }
+$files |
+  ForEach-Object { ($_ -replace '.*lunar-full-src-named-v2\\','' -split '\\')[0..3] -join '\' } |
+  Group-Object | Sort-Object Count -Descending
 
 # module subclasses
-Select-String -Path (Get-ChildItem $root -Recurse -File -Filter *.java).FullName -Pattern 'extends rryjgwqvmdohei' -AllMatches
+Select-String -Path $files -Pattern 'extends rryjgwqvmdohei' -AllMatches | Measure-Object
 
 # dependency direction (import occurrences per family)
 Select-String -Path $files -Pattern '^import com\.moonsworth\.lunar\.client\.([a-z]+)' -AllMatches
 
 # bridge floor
+$bridgeFiles = (Get-ChildItem "$root\com\moonsworth\lunar\bridge" -Recurse -File -Filter *.java).FullName
 Select-String -Path $bridgeFiles -Pattern '^import com\.moonsworth\.lunar\.client\.'
 ```
 
