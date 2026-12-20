@@ -149,6 +149,9 @@ impl ServiceEndpoints {
         Self {
             environment,
             api: format!("https://api.{domain}"),
+            // Cross-checked against the third-party Lunar backend's upstream config
+            // (lunar-api `application.yaml:42-45`): authenticator host without a path,
+            // RPC at websocket.<domain>/game; `/game` is appended by the URL helpers.
             asset_server: format!("wss://websocket.{domain}"),
             authenticator: format!("wss://authenticator.{domain}"),
             third_party_cache: format!("https://thirdpartycache.{domain}"),

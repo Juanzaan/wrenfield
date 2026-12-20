@@ -29,35 +29,55 @@ pub const JSON_CHANNEL: &str = "apollo:json";
 /// Legacy pre-Apollo Lunar channel; still part of the client's REGISTER list and a
 /// handshake trigger when a server names it in its own REGISTER.
 pub const LEGACY_CHANNEL: &str = "lunarclient:pm";
-/// Unrelated Badlion timers channel; part of Lunar's known client channel set but not
+/// Badlion timers channel; part of Lunar's known client channel set but not
 /// an Apollo channel (no handshake trigger).
 pub const BADLION_TIMERS_CHANNEL: &str = "badlion:timers";
+/// Apollo's server-transfer channel; registered by the client but not a handshake trigger.
+pub const TRANSFER_CHANNEL: &str = "transfer:channel";
 /// Vanilla plugin channel used for the channel-list exchange itself.
 pub const REGISTER_CHANNEL: &str = "REGISTER";
 
 /// Channels announced in our injected `REGISTER` packet, in order.
-pub const REGISTER_CHANNELS: [&str; 3] = [CHANNEL, JSON_CHANNEL, LEGACY_CHANNEL];
-
-/// Full channel set Lunar's client knows about (used for the `REGISTER` intersection reply).
-pub const KNOWN_CHANNELS: [&str; 4] = [
+///
+/// The five-channel list is what a working 1.8.9 Apollo client registers
+/// (Moonlight `apollo/ApolloHandler.java:62-63`).
+pub const REGISTER_CHANNELS: [&str; 5] = [
     CHANNEL,
     JSON_CHANNEL,
     LEGACY_CHANNEL,
     BADLION_TIMERS_CHANNEL,
+    TRANSFER_CHANNEL,
 ];
+
+/// Full channel set Lunar's client knows about (used for the `REGISTER` intersection reply).
+pub const KNOWN_CHANNELS: [&str; 5] = [
+    CHANNEL,
+    JSON_CHANNEL,
+    LEGACY_CHANNEL,
+    BADLION_TIMERS_CHANNEL,
+    TRANSFER_CHANNEL,
+];
+
+/// Channels whose presence in a server `REGISTER` triggers the handshake. `badlion:timers`
+/// and `transfer:channel` are registered but are not Apollo channels.
+pub const HANDSHAKE_TRIGGER_CHANNELS: [&str; 3] = [CHANNEL, JSON_CHANNEL, LEGACY_CHANNEL];
 
 /// `REGISTER` payload: NUL-separated channel list, no trailing NUL (vanilla 1.8.9 protocol;
 /// Lunar's `PluginMessageHandler` splits the incoming list on `\u0000`).
-pub const REGISTER_PAYLOAD: &str = "lunar:apollo\0apollo:json\0lunarclient:pm";
+pub const REGISTER_PAYLOAD: &str =
+    "lunar:apollo\0apollo:json\0lunarclient:pm\0badlion:timers\0transfer:channel";
 
 /// Fully-qualified protobuf message name packed into the handshake `Any`.
 pub const PLAYER_HANDSHAKE_TYPE: &str =
     "lunarclient.apollo.player.v1.PlayerHandshakeMessage";
-/// `MinecraftVersion.enum` for 1.8.9.
-/// Left as the schema's documented 1.8.9 example: the exact runtime id Lunar uses
-/// (`Bridge.getMinecraftVersion().getId()`) is not readable in the available
-/// Reversal tree or `research/53` (D6).
-pub const MINECRAFT_VERSION: &str = "v1_8_9";
+/// `MinecraftVersion.enum` for 1.8.9, as the client sends it: `v1_8`.
+///
+/// Independent evidence: Lunar parses `1.8.9` to the id `v1_8` (research/41 §2 log
+/// line "Launching Minecraft 1.8.9 v1_8 (parsed from 1.8.9)"), a working 1.8.9 Apollo
+/// client sends `v1_8` (Moonlight `apollo/ApolloHandler.java:79`), and a scan of the
+/// installed `lunar.jar` classes finds no `v1_8_9` literal. The `v1_8_9` in the proto
+/// comment (`version.proto:8`) is an example, not the runtime id.
+pub const MINECRAFT_VERSION: &str = "v1_8";
 /// `LunarClientVersion` identity fields.
 /// Left as the project's own identity: the production Lunar values come from
 /// `LunarBuildData` + `Client.method19()` and are build/environment specific,
@@ -71,7 +91,7 @@ pub const MAX_JSON_BYTES: usize = apollo::MAX_MESSAGE_BYTES;
 /// Upper bound for reading an inbound server `REGISTER` channel list.
 pub const MAX_REGISTER_BYTES: usize = 4 * 1024;
 
-/// The `REGISTER` payload bytes: `lunar:apollo\0apollo:json\0lunarclient:pm`.
+/// The `REGISTER` payload bytes: five NUL-separated channels (see [`REGISTER_PAYLOAD`]).
 pub fn register_payload() -> Vec<u8> {
     REGISTER_PAYLOAD.as_bytes().to_vec()
 }
@@ -116,9 +136,12 @@ pub fn lunar_client_version_message(branch: &str, commit: &str, semver: &str) ->
     out
 }
 
-/// Embedded checkout support value sent in `PlayerHandshakeMessage` field 4. `0`
-/// (`UNSPECIFIED`) omits the field, matching Lunar's "only when not UNSPECIFIED" rule.
-pub const EMBEDDED_CHECKOUT_SUPPORT: i32 = 0;
+/// Embedded checkout support sent in `PlayerHandshakeMessage` field 4.
+///
+/// `2` is `EMBEDDED_CHECKOUT_SUPPORT_WINDOW` (`handshake.proto:40-48`); a working 1.8.9
+/// client sets it explicitly (Moonlight `apollo/ApolloHandler.java:85-86`). `0`
+/// (`UNSPECIFIED`) omits the field, matching proto3 default omission.
+pub const EMBEDDED_CHECKOUT_SUPPORT: i32 = 2;
 
 /// `PlayerHandshakeMessage` body bytes (without the `Any` envelope).
 pub fn player_handshake_value() -> Vec<u8> {
@@ -137,6 +160,32 @@ pub fn player_handshake_value_with_checkout(embedded_checkout_support: i32) -> V
         write_varint(&mut out, (4u64 << 3) | 0);
         write_varint(&mut out, embedded_checkout_support as u64);
     }
+    out
+}
+
+/// One `map<string, google.protobuf.Value>` entry: `key = 1`, `value = 2`.
+fn mod_status_entry(key: &str, value: &apollo::Value) -> Vec<u8> {
+    let mut entry = Vec::new();
+    write_string(&mut entry, 1, key);
+    write_len_delimited(&mut entry, 2, &apollo::encode_value(value));
+    entry
+}
+
+/// Append `mod_status` (field 5) entries to a handshake body. The map values are
+/// `google.protobuf.Value`, the same type the configurable-settings properties use;
+/// keys are Lunar's dotted mod option keys (see research/142).
+fn write_mod_status(out: &mut Vec<u8>, mod_status: &BTreeMap<String, apollo::Value>) {
+    for (key, value) in mod_status {
+        write_len_delimited(out, 5, &mod_status_entry(key, value));
+    }
+}
+
+/// `PlayerHandshakeMessage` body with checkout support and a `mod_status` map (field 5).
+pub fn player_handshake_value_with_mod_status(
+    mod_status: &BTreeMap<String, apollo::Value>,
+) -> Vec<u8> {
+    let mut out = player_handshake_value();
+    write_mod_status(&mut out, mod_status);
     out
 }
 
@@ -167,6 +216,16 @@ pub fn player_handshake_any_with_checkout(embedded_checkout_support: i32) -> Vec
     any_envelope(
         PLAYER_HANDSHAKE_TYPE,
         &player_handshake_value_with_checkout(embedded_checkout_support),
+    )
+}
+
+/// Complete handshake payload carrying a `mod_status` map (field 5).
+pub fn player_handshake_any_with_mod_status(
+    mod_status: &BTreeMap<String, apollo::Value>,
+) -> Vec<u8> {
+    any_envelope(
+        PLAYER_HANDSHAKE_TYPE,
+        &player_handshake_value_with_mod_status(mod_status),
     )
 }
 
@@ -1100,10 +1159,11 @@ pub fn parse_register_channels(bytes: &[u8]) -> Vec<String> {
 
 /// True when a server `REGISTER` channel list names any Apollo/Lunar channel
 /// (`lunar:apollo`, `apollo:json`, `lunarclient:pm`) — the same trigger Lunar's
-/// `PluginMessageHandler` uses to send its `PlayerHandshakeMessage`.
+/// `PluginMessageHandler` uses to send its `PlayerHandshakeMessage`. Registered
+/// non-Apollo channels (`badlion:timers`, `transfer:channel`) do not trigger it.
 pub fn register_mentions_apollo(bytes: &[u8]) -> bool {
     bytes.split(|&b| b == 0).any(|part| {
-        REGISTER_CHANNELS
+        HANDSHAKE_TRIGGER_CHANNELS
             .iter()
             .any(|channel| part == channel.as_bytes())
     })
@@ -1189,21 +1249,30 @@ mod tests {
     }
 
     #[test]
-    fn register_payload_is_nul_separated_three_channels() {
+    fn register_payload_is_nul_separated_five_channels() {
         let payload = register_payload();
         assert_eq!(
             payload,
-            b"lunar:apollo\0apollo:json\0lunarclient:pm".to_vec()
+            b"lunar:apollo\0apollo:json\0lunarclient:pm\0badlion:timers\0transfer:channel".to_vec()
         );
-        assert_eq!(payload.len(), 39);
+        assert_eq!(payload.len(), 71);
         assert_eq!(
-            from_hex("6c756e61723a61706f6c6c6f0061706f6c6c6f3a6a736f6e006c756e6172636c69656e743a706d"),
+            from_hex("6c756e61723a61706f6c6c6f0061706f6c6c6f3a6a736f6e006c756e6172636c69656e743a706d006261646c696f6e3a74696d657273007472616e736665723a6368616e6e656c"),
             payload
         );
         assert_ne!(payload.last(), Some(&0), "no trailing NUL");
         assert_eq!(REGISTER_CHANNELS.join("\0"), REGISTER_PAYLOAD);
         let channels = parse_register_channels(&payload);
-        assert_eq!(channels, vec!["lunar:apollo", "apollo:json", "lunarclient:pm"]);
+        assert_eq!(
+            channels,
+            vec![
+                "lunar:apollo",
+                "apollo:json",
+                "lunarclient:pm",
+                "badlion:timers",
+                "transfer:channel"
+            ]
+        );
         assert!(register_mentions_apollo(&payload));
     }
 
@@ -1227,6 +1296,8 @@ mod tests {
         assert!(!register_mentions_apollo(b"xlunar:apollo"));
         assert!(!register_mentions_apollo(b"lunar:apollo,apollo:json"));
         assert!(!register_mentions_apollo(b""));
+        // Registered but non-Apollo channels do not trigger the handshake.
+        assert!(!register_mentions_apollo(b"badlion:timers\0transfer:channel"));
     }
 
     #[test]
@@ -1248,19 +1319,20 @@ mod tests {
 
     #[test]
     fn player_handshake_value_matches_proto_schema() {
-        // field 1 (message, 8 bytes): MinecraftVersion { enum: "v1_8_9" }
+        // field 1 (message, 6 bytes): MinecraftVersion { enum: "v1_8" }
         // field 2 (message, 19 bytes): LunarClientVersion { git_branch: "ojbs",
         //                                                 git_commit: "dev", semver: "v0.1.0" }
+        // field 4 (varint, 2 bytes): embedded_checkout_support = WINDOW (2)
         let expected = from_hex(
-            "0a080a0676315f385f3912130a046f6a627312036465761a0676302e312e30",
+            "0a060a0476315f3812130a046f6a627312036465761a0676302e312e302002",
         );
         assert_eq!(player_handshake_value(), expected);
         assert_eq!(player_handshake_value().len(), 31);
         // tag = (field << 3) | 2
         assert_eq!(expected[0], 0x0a);
-        assert_eq!(expected[1], 8);
-        assert_eq!(expected[10], 0x12);
-        assert_eq!(expected[11], 19);
+        assert_eq!(expected[1], 6);
+        assert_eq!(expected[8], 0x12);
+        assert_eq!(expected[9], 19);
     }
 
     #[test]
@@ -1269,7 +1341,7 @@ mod tests {
         //                          PlayerHandshakeMessage" (71 bytes),
         //       2 value    = PlayerHandshakeMessage (31 bytes) }
         let expected = from_hex(
-            "0a47747970652e676f6f676c65617069732e636f6d2f6c756e6172636c69656e742e61706f6c6c6f2e706c617965722e76312e506c6179657248616e647368616b654d657373616765121f0a080a0676315f385f3912130a046f6a627312036465761a0676302e312e30",
+            "0a47747970652e676f6f676c65617069732e636f6d2f6c756e6172636c69656e742e61706f6c6c6f2e706c617965722e76312e506c6179657248616e647368616b654d657373616765121f0a060a0476315f3812130a046f6a627312036465761a0676302e312e302002",
         );
         let payload = player_handshake_any();
         assert_eq!(payload, expected);
@@ -1836,10 +1908,14 @@ mod changed_behaviour_tests {
     use serde_json::json;
 
     #[test]
-    fn known_channels_include_badlion_timers() {
+    fn register_and_known_channels_are_the_five_channel_set() {
         assert!(KNOWN_CHANNELS.contains(&BADLION_TIMERS_CHANNEL));
-        assert_eq!(KNOWN_CHANNELS.len(), 4);
-        assert!(!REGISTER_CHANNELS.contains(&BADLION_TIMERS_CHANNEL));
+        assert!(KNOWN_CHANNELS.contains(&TRANSFER_CHANNEL));
+        assert_eq!(KNOWN_CHANNELS, REGISTER_CHANNELS);
+        assert_eq!(REGISTER_CHANNELS.len(), 5);
+        // Registered but not Apollo: no handshake trigger.
+        assert!(!HANDSHAKE_TRIGGER_CHANNELS.contains(&BADLION_TIMERS_CHANNEL));
+        assert!(!HANDSHAKE_TRIGGER_CHANNELS.contains(&TRANSFER_CHANNEL));
     }
 
     #[test]
@@ -1857,14 +1933,43 @@ mod changed_behaviour_tests {
 
     #[test]
     fn player_handshake_field4_checkout_support() {
-        let without = player_handshake_value();
+        // The default handshake advertises WINDOW (2), like a real 1.8.9 client.
+        let default = player_handshake_value();
+        assert_eq!(EMBEDDED_CHECKOUT_SUPPORT, 2);
+        assert!(default.ends_with(&[0x20, 0x02]));
+        // UNSPECIFIED (0) omits field 4 entirely.
+        let without = player_handshake_value_with_checkout(0);
         assert!(!without.windows(2).any(|w| w == [0x20, 0x02]));
-        let with = player_handshake_value_with_checkout(2);
-        assert!(with.ends_with(&[0x20, 0x02]));
-        assert_eq!(with.len(), without.len() + 2);
+        assert_eq!(without.len(), default.len() - 2);
+        // OVERLAY (1) is the other defined value.
+        assert!(player_handshake_value_with_checkout(1).ends_with(&[0x20, 0x01]));
         // Golden: full Any with field 4 = WINDOW (2).
         let any = player_handshake_any_with_checkout(2);
         assert!(any.ends_with(&[0x20, 0x02]));
+    }
+
+    #[test]
+    fn mod_status_is_field5_map_and_round_trips() {
+        let mod_status = BTreeMap::from([
+            ("cooldowns.enabled".to_string(), apollo::Value::Bool(true)),
+            ("chat.chat-height".to_string(), apollo::Value::Number(0.5)),
+            (
+                "hitbox.player-line-color".to_string(),
+                apollo::Value::String("ff000000".to_string()),
+            ),
+        ]);
+        let base = player_handshake_value();
+        let value = player_handshake_value_with_mod_status(&mod_status);
+        assert_eq!(&value[..base.len()], &base[..]);
+        // field 5, wire type 2 => tag 0x2a.
+        assert_eq!(value[base.len()], 0x2a);
+        let decoded = apollo::decode_player_handshake(&value).expect("handshake decodes");
+        assert_eq!(decoded.mod_status, mod_status);
+        assert_eq!(decoded.embedded_checkout_support, EMBEDDED_CHECKOUT_SUPPORT);
+        assert_eq!(decoded.minecraft_version.unwrap().r#enum, MINECRAFT_VERSION);
+        // The Any wrapper carries the same body.
+        let any = player_handshake_any_with_mod_status(&mod_status);
+        assert_eq!(any, any_envelope(PLAYER_HANDSHAKE_TYPE, &value));
     }
 
     #[test]
