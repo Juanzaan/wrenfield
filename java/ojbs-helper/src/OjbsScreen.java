@@ -16,7 +16,7 @@ import ojbs.ingame.Boot;
  * Layout follows Lunar's mod menu (research/52 section 3): a centred 492x303 panel (falling
  * back to the full screen below 320x180), a 32 px header with the moon glyph, the LUNAR
  * CLIENT wordmark and Lunar's root tab strip (outlined 11 px boxes for MODS / SETTINGS /
- * WAYPOINTS, every other page under the overflow box) plus a 16x16 close at (w-24, 8), a
+ * WAYPOINTS, every other page under the overflow box) plus a 16x16 close at (w-28, 8), a
  * 105 px profile rail on the left of the Lunar root pages (full-width neutral rows, three
  * stacked footer buttons), and the content region at (x+110, y+42, w-115, h-48). The mods
  * page is a 3-column 115x120 card grid (115x22 compact) with one row of five colour-coded
@@ -99,13 +99,16 @@ public class OjbsScreen extends axu {
     //   ModMenuWidget:                 fill #401E1E1E  outline #601E1E1E  header #36000000
     // Composited for the flat 1.8.9 renderer (no menu-blur shader), then lifted where the
     // source alpha is too low to read as a 1 px line at GUI scale 1.
-    private static final int SHADOW = 0x70000000;
-    private static final int BACKDROP = 0xC0101014;
-    // Panel glass lifted from Lunar's 0x601E1E1E / 0x401E1E1E so it reads on a 1.8.9 frame
-    // with no menu-blur shader; the border keeps Lunar's 0xB21A1818 hue at full alpha.
-    private static final int PANEL_BG = 0xE01E1E1E;
-    private static final int PANEL_HEADER = 0xE0262626;
-    private static final int PANEL_BORDER = 0xFF1A1818;
+    private static final int SHADOW = 0x30000000;
+    // 128 gallery 02-mod-menu.png: the world and HUD stay at full brightness around the
+    // panel - Lunar does not dim the backdrop for the root menu.
+    private static final int BACKDROP = 0x40101014;
+    // Panel glass: Lunar's 0x601E1E1E / 0x401E1E1E doubled so it still reads on a 1.8.9
+    // frame with no menu-blur shader, and the 1 px light hairline measured on the panel edge
+    // in 02-mod-menu.png (125 section 1).
+    private static final int PANEL_BG = 0x901E1E1E;
+    private static final int PANEL_HEADER = 0xE8333538;
+    private static final int PANEL_BORDER = 0x40FFFFFF;
     private static final int PANEL_EDGE = 0x20FFFFFF;
     private static final int PANEL_DIVIDER = 0xFF2A2828;
     // Lunar shell palette, exact ARGB from ModMenuWidget (research/87 section 5.3):
@@ -132,6 +135,10 @@ public class OjbsScreen extends axu {
     private static final int ROW_HOVER = 0x1FFFFFFF;
     private static final int ROW_SELECTED = 0x2E4F94FC;
     private static final int FIELD_BG = 0x99000000;
+    // Search field, measured in 128 gallery 02-toolbar.png: lighter fill and a 1 px
+    // #4A4C50 border (125 section 4).
+    private static final int SEARCH_FILL = 0xB033353A;
+    private static final int SEARCH_BORDER = 0xFF4A4C50;
     private static final int TAB_BG = 0x0FFFFFFF;
     private static final int TAB_BG_SELECTED = 0x26FFFFFF;
     // Category chips: exact Lunar fills (research/52 section 3.3).
@@ -155,8 +162,9 @@ public class OjbsScreen extends axu {
     private static final int SLIDER_HANDLE = 0xFF4F94FC;
     private static final int SLIDER_NOTCH_RGB = 0x00383840;
     private static final int SCROLL_TRACK = 0x203D3D3D;
-    private static final int SCROLL_THUMB = 0x20E2E2E2;
-    private static final int SCROLL_THUMB_HOVER = 0x60E2E2E2;
+    // 128 gallery 02-mod-menu.png: the thin thumb is clearly visible against the panel.
+    private static final int SCROLL_THUMB = 0x44E2E2E2;
+    private static final int SCROLL_THUMB_HOVER = 0x70E2E2E2;
     private static final int KEYBIND_CHIP_FILL = 0x40252525;
     private static final int KEYBIND_CHIP_BORDER = 0x20FFFFFF;
     private static final int KEYBIND_CHIP_BORDER_ON = 0x45FFFFFF;
@@ -222,12 +230,16 @@ public class OjbsScreen extends axu {
     /** Reference panel; the screen falls back to the full screen below 320x180. */
     private static final int PANEL_W_REF = 492;
     private static final int PANEL_H_REF = 303;
-    /** Tab strip: 16 high, width font(text)+16, 8 px gaps, centred. */
-    private static final int TAB_GAP = 8;
+    /** Tab strip: 11 high, width font(text)+16, centred.
+     *  Tab box gap; 128 gallery 02-header.png measures ~12 GUI units between boxes. */
+    private static final int TAB_GAP = 12;
+    /** Chip gap; 02-toolbar.png measures ~4.5 GUI units between chips. */
+    private static final int CHIP_GAP = 5;
     private static final int TAB_PAD_X = 16;
-    /** Close button 16x16 at (w-24, 8). */
+    /** Close button 16x16, right edge ~12 GUI units inside the panel, top 8. */
     private static final int CLOSE_SIZE = 16;
-    private static final int CLOSE_RIGHT = 24;
+    /** Measured in 02-close.png: the box's right edge sits ~12 GUI units inside the panel. */
+    private static final int CLOSE_RIGHT = 28;
     private static final int CLOSE_TOP = 8;
     /** Content region passed to the active tab: (x+110, y+42.5, w-115, h-48). */
     private static final int CONTENT_X_OFF = 110;
@@ -2108,7 +2120,7 @@ public class OjbsScreen extends axu {
         // Drop shadow, then the 1 px outline, then the glass fill inset by one.
         for (int i = 3; i >= 1; i--) {
             roundRect(panelX - i, panelY - i + 1, panelW + i * 2, panelH + i * 2,
-                    RADIUS_PANEL + i, i == 1 ? SHADOW : (i == 2 ? 0x38000000 : 0x24000000));
+                    RADIUS_PANEL + i, i == 1 ? SHADOW : (i == 2 ? 0x18000000 : 0x0C000000));
         }
         roundRect(panelX, panelY, panelW, panelH, RADIUS_PANEL, PANEL_BORDER);
         roundRect(panelX + 1, panelY + 1, panelW - 2, panelH - 2, RADIUS_PANEL - 1, PANEL_BG);
@@ -2130,22 +2142,48 @@ public class OjbsScreen extends axu {
             this.q.a(mark, panelX + 20, tabY + (tabH - this.q.a) / 2 + 1, WHITE);
         }
         drawTabs();
-        // Close: 16x16 at (w-24, 8), Lunar's exit icon.
-        roundRect(closeX, closeY, closeW, closeH, RADIUS_CHIP, hoverClose ? TAB_BG_SELECTED : TAB_BG);
-        drawCross(closeX + (closeW - 6) / 2, closeY + (closeH - 6) / 2, 6,
-                hoverClose ? WHITE : TEXT_DIM);
+        // Close: 16x16 at the header's right, Lunar's exit icon.
+        drawCloseBox(closeX, closeY, closeW, hoverClose);
     }
 
-    /** Crescent moon: disc rows, with the upper-right edge bitten away. */
+    /**
+     * Lunar's close control (128 gallery 02-close.png): a 1 px outlined rounded box with a
+     * faint fill and an 8 px X - not a solid chip.
+     */
+    private void drawCloseBox(int x, int y, int size, boolean hover) {
+        roundRect(x, y, size, size, RADIUS_CHIP, hover ? 0x2EFFFFFF : 0x14FFFFFF);
+        roundedOutline(x, y, size, size, RADIUS_CHIP, hover ? 0x80FFFFFF : 0x45FFFFFF);
+        int cross = Math.max(4, size / 2);
+        drawCross(x + (size - cross) / 2, y + (size - cross) / 2, cross,
+                hover ? WHITE : 0xFFB8B8B8);
+    }
+
+    /**
+     * Lunar's mark (128 gallery 02-header.png, official-pvp-mods-modmenu.png): a peaked
+     * hexagon outline around the crescent, with a small star in the open corner.
+     */
     private void drawMoonGlyph(int x, int y, int size, int argb) {
-        int r = Math.max(1, size / 2);
-        for (int dy = 0; dy < size; dy++) {
+        int s = Math.max(7, size);
+        int roof = Math.max(2, s / 3);
+        for (int dy = 0; dy < s; dy++) {
+            int inset = dy < roof ? roof - dy : 0;
+            fill(x + inset, y + dy, 1, 1, argb);
+            fill(x + s - 1 - inset, y + dy, 1, 1, argb);
+        }
+        fill(x + 1, y + s - 1, s - 2, 1, argb);
+        // Crescent: disc rows, with the upper-right edge bitten away.
+        int inner = s - 4;
+        int r = Math.max(1, inner / 2);
+        for (int dy = 0; dy < inner; dy++) {
             int d = Math.abs(dy - r);
             int inset = (d * d + d) / (2 * r);
-            int w = size - inset * 2;
+            int w = inner - inset * 2;
             int cut = dy <= r ? r - dy + 1 : 0;
-            fill(x + inset, y + dy, Math.max(1, w - cut), 1, argb);
+            fill(x + 2 + inset, y + 2 + dy, Math.max(1, w - cut), 1, argb);
         }
+        fill(x + s - 3, y + 2, 1, 1, argb);
+        fill(x + s - 4, y + 3, 3, 1, argb);
+        fill(x + s - 3, y + 4, 1, 1, argb);
     }
 
     private void drawTabs() {
@@ -2232,9 +2270,9 @@ public class OjbsScreen extends axu {
             }
             return;
         }
-        // Lunar's left rail is its own rounded card column; content sits on the panel.
-        roundRect(railX + 1, railY + 2, railW - 2, Math.max(0, railH - 4), RADIUS_CARD, ROW_BG);
-        fill(railX + railW, railY + 2, 1, Math.max(0, railH - 4), PANEL_DIVIDER);
+        // 128 gallery 04-cosmetics-lunarplus.png (Locker): the rail is not a card - its rows
+        // sit on the panel, separated from the content by one vertical hairline.
+        fill(railX + railW, railY, 1, Math.max(0, railH), LUNAR_HAIRLINE);
         switch (selectedTab) {
             case TAB_HUD:
                 drawRailMods();
@@ -2464,9 +2502,10 @@ public class OjbsScreen extends axu {
     private void drawProfileRail() {
         int panelBottom = panelY + panelH;
         int railWClamped = Math.min(RAIL_W, panelW);
-        roundRect(profileListX, profileListY, profileListW, profileListH, RADIUS_RAIL, 0x50000000);
-        roundRect(profileListX + 1, profileListY + 1, profileListW - 2, profileListH - 2,
-                RADIUS_RAIL - 1, 0x1EFFFFFF);
+        // 128 gallery 02-rail.png: no card behind the rows - full-bleed bands with a hairline
+        // under each, and one vertical hairline on the rail's right edge down the body.
+        fill(profileListX + profileListW, bodyY, 1,
+                Math.max(0, panelY + panelH - bodyY), LUNAR_HAIRLINE);
         for (int i = 0; i < profileCount; i++) {
             int ry = profileListY + 1 + i * PROFILE_PITCH;
             if (ry + PROFILE_ROW_H > profileListY + profileListH) {
@@ -2476,10 +2515,10 @@ public class OjbsScreen extends axu {
             boolean hover = i == hoverProfile;
             // 125: full-bleed band, neutral selected fill (Lunar #4F5154), hairline under it.
             if (selected || hover) {
-                fill(profileListX + 1, ry, profileListW - 2, PROFILE_ROW_H,
+                fill(profileListX, ry, profileListW, PROFILE_ROW_H,
                         selected ? 0x5C4F5154 : ROW_HOVER);
             }
-            fill(profileListX + 2, ry + PROFILE_ROW_H, profileListW - 4, 1, LUNAR_HAIRLINE);
+            fill(profileListX, ry + PROFILE_ROW_H, profileListW, 1, LUNAR_HAIRLINE);
             drawProfileGlyph(i, profileListX + 3, ry + 3, selected ? WHITE : TEXT_DIM);
             int pencilX = profileListX + PROFILE_PENCIL_X;
             int labelX = profileListX + 13;
@@ -2691,9 +2730,9 @@ public class OjbsScreen extends axu {
         int fh = this.q.a;
         boolean searchFocus = focusArea == AREA_SEARCH;
         if (searchY + searchH <= railY + railH) {
-            roundRect(searchX, searchY, searchW, searchH, RADIUS_CHIP, FIELD_BG);
+            roundRect(searchX, searchY, searchW, searchH, RADIUS_CHIP, SEARCH_FILL);
             roundedOutline(searchX, searchY, searchW, searchH, RADIUS_CHIP,
-                    searchFocus ? ACCENT : PANEL_BORDER);
+                    searchFocus ? ACCENT : SEARCH_BORDER);
             drawMagnifier(searchX + 4, searchY + (searchH - 7) / 2,
                     searchFocus ? ACCENT_LIGHT : TEXT_DIM);
             String shown;
@@ -2872,8 +2911,10 @@ public class OjbsScreen extends axu {
             boolean on = isChipOn(i);
             boolean hover = i == hoverChip;
             int base = chipColor(i) & 0x00FFFFFF;
+            // 128 gallery 02-toolbar.png: every chip keeps its category colour readable -
+            // selection adds the outline instead of dimming the rest to a third.
             roundRect(chipX[i], chipY[i], chipW[i], CHIP_H, RADIUS_CHIP,
-                    base | (on ? 0xC8000000 : (hover ? 0x78000000 : 0x54000000)));
+                    base | (on ? 0xC8000000 : (hover ? 0xA8000000 : 0x90000000)));
             if (on) {
                 roundedOutline(chipX[i], chipY[i], chipW[i], CHIP_H, RADIUS_CHIP, 0x40FFFFFF);
             }
@@ -2890,9 +2931,9 @@ public class OjbsScreen extends axu {
 
         if (searchW > 8) {
             // Lunar's search sits right-aligned in the same row with a lighter fill/border.
-            roundRect(searchX, searchY, searchW, searchH, RADIUS_CHIP, 0xB033353A);
+            roundRect(searchX, searchY, searchW, searchH, RADIUS_CHIP, SEARCH_FILL);
             roundedOutline(searchX, searchY, searchW, searchH, RADIUS_CHIP,
-                    focusArea == AREA_SEARCH ? ACCENT : 0xFF4A4C50);
+                    focusArea == AREA_SEARCH ? ACCENT : SEARCH_BORDER);
             drawMagnifier(searchX + 4, searchY + (searchH - 7) / 2,
                     focusArea == AREA_SEARCH ? ACCENT_LIGHT : TEXT_DIM);
             String shown = searchQuery.length() == 0
@@ -3449,9 +3490,9 @@ public class OjbsScreen extends axu {
         if (optSearchW <= 8) {
             return;
         }
-        roundRect(optSearchX, optSearchY, optSearchW, optSearchH, RADIUS_CHIP, FIELD_BG);
+        roundRect(optSearchX, optSearchY, optSearchW, optSearchH, RADIUS_CHIP, SEARCH_FILL);
         roundedOutline(optSearchX, optSearchY, optSearchW, optSearchH, RADIUS_CHIP,
-                optionSearchFocused ? ACCENT : PANEL_BORDER);
+                optionSearchFocused ? ACCENT : SEARCH_BORDER);
         drawMagnifier(optSearchX + 4, optSearchY + (optSearchH - 7) / 2,
                 optionSearchFocused ? ACCENT_LIGHT : TEXT_DISABLED);
         String shown;
@@ -4765,9 +4806,9 @@ public class OjbsScreen extends axu {
             this.q.a(label, cosModeX[i] + (cosModeW[i] - this.q.a(label)) / 2, cosModeY + 3,
                     on ? WHITE : TEXT_DIM);
         }
-        roundRect(cosSearchX, cosSearchY, cosSearchW, cosSearchH, RADIUS_CHIP, FIELD_BG);
+        roundRect(cosSearchX, cosSearchY, cosSearchW, cosSearchH, RADIUS_CHIP, SEARCH_FILL);
         roundedOutline(cosSearchX, cosSearchY, cosSearchW, cosSearchH, RADIUS_CHIP,
-                focusArea == AREA_SEARCH ? ACCENT : PANEL_BORDER);
+                focusArea == AREA_SEARCH ? ACCENT : SEARCH_BORDER);
         drawMagnifier(cosSearchX + 4, cosSearchY + (cosSearchH - 7) / 2,
                 focusArea == AREA_SEARCH ? ACCENT_LIGHT : TEXT_DIM);
         String shown = cosQuery.length() == 0
@@ -7435,8 +7476,7 @@ public class OjbsScreen extends axu {
         int cx = x + w - 24;
         int cy = y + SETTINGS_TAB_TOP;
         boolean hover = inRect(lastMouseX, lastMouseY, cx, cy, CLOSE_SIZE, CLOSE_SIZE);
-        roundRect(cx, cy, CLOSE_SIZE, CLOSE_SIZE, RADIUS_CHIP, hover ? TAB_BG_SELECTED : TAB_BG);
-        drawCross(cx + 5, cy + 5, 6, hover ? WHITE : TEXT_DIM);
+        drawCloseBox(cx, cy, CLOSE_SIZE, hover);
     }
 
     private void drawSettingsPage(int x, int y, int w) {
@@ -12987,7 +13027,7 @@ public class OjbsScreen extends axu {
             chipW[i] = this.q.a(SETTINGS_CATS[i]) + TAB_PAD_X;
             total += chipW[i];
         }
-        total += Math.max(0, chipActiveCount - 1) * TAB_GAP;
+        total += Math.max(0, chipActiveCount - 1) * CHIP_GAP;
         int available = Math.max(40, w - 32);   // leave the close slot at w-24 free
         if (total > available && total > 0) {
             for (int i = 0; i < chipActiveCount; i++) {
@@ -12997,14 +13037,14 @@ public class OjbsScreen extends axu {
             for (int i = 0; i < chipActiveCount; i++) {
                 total += chipW[i];
             }
-            total += Math.max(0, chipActiveCount - 1) * TAB_GAP;
+            total += Math.max(0, chipActiveCount - 1) * CHIP_GAP;
         }
         int cx = x + Math.max(0, (w - total) / 2);
         int cy = y + SETTINGS_TAB_TOP;
         for (int i = 0; i < chipActiveCount; i++) {
             chipX[i] = cx;
             chipY[i] = cy;
-            cx += chipW[i] + TAB_GAP;
+            cx += chipW[i] + CHIP_GAP;
         }
         int pageTop = y + SETTINGS_HEADER_H + 4;
         // Page header: title left, option search right (100x14 like the detail pane).
@@ -13152,10 +13192,13 @@ public class OjbsScreen extends axu {
     /** Card grid viewport: 3 columns (125), the card narrowed before a column is dropped. */
     private void layoutCards() {
         cardCols = CARD_COLS;
-        int usable = Math.max(1, cardAreaW - (cardCols - 1) * CARD_GAP);
+        // 125 section 5: keep the 4 px scrollbar gutter clear so cards never run under the
+        // thumb when the grid is tight.
+        int gridW = Math.max(1, cardAreaW - 4);
+        int usable = Math.max(1, gridW - (cardCols - 1) * CARD_GAP);
         cardW = Math.max(56, Math.min(CARD_W, usable / cardCols));
-        if (cardW * cardCols + (cardCols - 1) * CARD_GAP > cardAreaW) {
-            cardCols = Math.max(1, (cardAreaW + CARD_GAP) / (cardW + CARD_GAP));
+        if (cardW * cardCols + (cardCols - 1) * CARD_GAP > gridW) {
+            cardCols = Math.max(1, (gridW + CARD_GAP) / (cardW + CARD_GAP));
         }
         int cardH = cardCompact ? CARD_H_COMPACT : CARD_H;
         cardVisibleRows = Math.max(0, (cardAreaH + CARD_GAP) / (cardH + CARD_GAP));
