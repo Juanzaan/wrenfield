@@ -34,13 +34,17 @@ import ojbs.ingame.Boot;
  * 18 px footer with key hints. Every metric is an integer in GUI-scaled units.
  *
  * Editor parity (research/52 section 3-4, research/58 section 3, research/12):
- * colour options open a bounded HSV picker (114x60 SV square, hue/alpha columns, hex field,
- * default + recent swatches); sliders snap to their ends, round to a declared step and draw
- * notches; option rows are searchable with the per-mod query; the HUD tab has a layout
- * editor with a layout editor using Lunar's 10 anchors (5 px centre / 2 px edge, element and
- * screen snapping), Ctrl multi-select, grouped undo/redo (50 steps), RMB reset-to-closest-anchor,
- * per-element reset/hide, a 5x5 scale handle, a numeric inspector, eight local profiles and an
- * edit-ring import/export. Every widget is plain avp quads: no textures, no GL state, no new
+ * colour options open the full 338 px HSV picker inline (112 px chroma panel with the
+ * chroma/speed/type children, 114x60 SV square, hue/alpha columns, header hex, default +
+ * recent + saved swatches); enum rows cycle with arrows or open a searchable popup with
+ * checkmarked rows and a scrollbar; keybind capture builds a modifier chord and marks
+ * clashes with red text plus a tooltip; sliders snap to their ends, round to a declared
+ * step and draw notches; option rows are searchable with the per-mod query; the HUD tab
+ * has a layout editor using Lunar's 10 anchors (5 px centre / 2 px edge, element and
+ * screen snapping), Ctrl multi-select, grouped undo/redo (50 steps), RMB
+ * reset-to-closest-anchor, per-element reset/hide, a 5x5 scale handle, a numeric inspector,
+ * eight local profiles and an edit-ring import/export.
+ * Every widget is plain avp quads: no textures, no GL state, no new
  * classes.
  *
  * Visual language mirrors Lunar Client's mod menu (rounded glass panel, header strip of
@@ -284,6 +288,8 @@ public class OjbsScreen extends axu {
     private static final int PICKER_COL_W = 9;
     /** Left chroma panel width (x..x+112). */
     private static final int PICKER_PANEL_W = 112;
+    /** Full grid width: 2 saved swatch columns end at x+336, so the row is at least 338. */
+    private static final int PICKER_MIN_W = 338;
     /** Block size of the SV square. No dynamic texture path exists here, so the gradient
      *  is dithered in 3 px cells (38x20 quads) instead of per-pixel uploads. */
     private static final int PICKER_CELL = 3;
@@ -637,6 +643,8 @@ public class OjbsScreen extends axu {
     private static final int KEYBIND_RESET_SIZE = 8;
     /** Bounded keybind text length (Lunar's ids are far shorter). */
     private static final int MAX_BIND_LENGTH = 32;
+    /** One chord holds at most this many value keys (a multi-key chord like CTRL+K+L). */
+    private static final int MAX_CHORD_KEYS = 3;
 
     // ---- CHAT settings page (research/65 section 1.7, research/95 section 5) -------------
     // The page is this screen's own option table over the helper's chat getters/setters.
@@ -829,6 +837,12 @@ public class OjbsScreen extends axu {
     private static final int LIST_SEARCH_H = 13;
     private static final int LIST_BAR_W = 4;
     private static final int LIST_THUMB_MIN = 16;
+    /** Enum popup: 13 px search field, 12 px rows, 8 visible rows, 4 px scrollbar. */
+    private static final int DD_SEARCH_H = 13;
+    private static final int DD_ROW_H = 12;
+    private static final int DD_MAX_ROWS = 8;
+    private static final int DD_MIN_W = 120;
+    private static final int DD_PAD = 2;
     /** SoundOption volume default (wire.rs DEFAULT_SOUND_VOLUME, 0..100). */
     private static final int SOUND_VOLUME_DEFAULT = 25;
     /** Multi-number row: N 16x12 fields, 4 px apart. */
@@ -1286,6 +1300,8 @@ public class OjbsScreen extends axu {
     private final boolean[] chromaOn = new boolean[OjbsHelper.MAX_OPTION_SPECS];
     private final int[] chromaType = new int[OjbsHelper.MAX_OPTION_SPECS];
     private final int[] chromaSpeed = new int[OjbsHelper.MAX_OPTION_SPECS];
+    /** Option key the chroma triple belongs to; a table reload of the same row keeps it. */
+    private final String[] chromaKey = new String[OjbsHelper.MAX_OPTION_SPECS];
     /**
      * Option tree derived from dotted keys: the wire keeps a child under its parent as a
      * key prefix ({@code hud.x} under {@code hud}), so parent and depth come from the key.
@@ -1359,6 +1375,11 @@ public class OjbsScreen extends axu {
     private int pickerChromaTypeX;
     private int pickerChromaTypeY;
     private int pickerChromaTypeW;
+    /** Cached SV cell colours for the hue they were generated at (no texture path here). */
+    private final int[] pickerSvCells = new int[
+            ((PICKER_SV_W + PICKER_CELL - 1) / PICKER_CELL)
+            * ((PICKER_SV_H + PICKER_CELL - 1) / PICKER_CELL)];
+    private int pickerSvHue = -1;
 
     // ---- option search -------------------------------------------------------------------
     private String optionQuery = "";
@@ -1851,6 +1872,13 @@ public class OjbsScreen extends axu {
     private int dropdownH;
     private int dropdownHover = -1;
     private int dropdownScroll;
+    /** Search query of the enum popup and the row geometry resolved at draw time. */
+    private String dropdownQuery = "";
+    private int dropdownSearchY;
+    private int dropdownRowTop;
+    private int dropdownRows;
+    private final String[] dropdownChoices = new String[LIST_CHOICE_CAP];
+    private int dropdownChoiceCount;
     private int textOption = -1;
     private String textOptionBuffer = "";
     /** Caret, selection anchor and first visible char of the active text field. */
@@ -1867,6 +1895,10 @@ public class OjbsScreen extends axu {
     private String multiFieldBuffer = "";
     private final String[] multiScratch = new String[MULTI_FIELD_MAX];
     private int captureOption = -1;
+    /** Chord being captured: accumulated modifier flags and value keys (press order). */
+    private int captureMods;
+    private final int[] captureKeyCodes = new int[MAX_CHORD_KEYS];
+    private int captureKeyCount;
     private int resetBtnX;
     private int resetBtnY;
     private int keyIconX;
@@ -2899,6 +2931,12 @@ public class OjbsScreen extends axu {
 
         String name = fit(modNames[index], right - nameX);
         this.q.a(name, nameX, textY, modEnabled[index] ? TEXT : TEXT_DISABLED);
+        if (modClash[index] && modClashWith[index] != null
+                && modClashWith[index].length() > 0 && rowKeyW[index] > 0
+                && inRect(lastMouseX, lastMouseY,
+                rowKeyX[index], y + (h - 12) / 2, rowKeyW[index], 12)) {
+            drawKeybindTooltip("Used by " + modClashWith[index], lastMouseX, lastMouseY);
+        }
     }
 
     /** Row chrome: hover fill, selected fill and the 2 px accent bar at the left edge. */
@@ -3412,8 +3450,10 @@ public class OjbsScreen extends axu {
                 DETAIL_ICON, DETAIL_ICON)) {
             drawTooltip("reset position", lastMouseX, lastMouseY);
         } else if (inRect(lastMouseX, lastMouseY, keyIconX, keyIconY, DETAIL_ICON, DETAIL_ICON)) {
-            drawTooltip(capturingKey ? "press a key" : "change keybind (RMB reset)",
-                    lastMouseX, lastMouseY);
+            String hint = capturingKey ? "press a key"
+                    : (conflictName.length() > 0 ? "clashes with " + conflictName
+                            : "change keybind (RMB reset)");
+            drawTooltip(hint, lastMouseX, lastMouseY);
         }
     }
 
@@ -3943,17 +3983,30 @@ public class OjbsScreen extends axu {
         roundRect(cx, cy, optWidgetW[i], KEYBIND_CHIP_H, RADIUS_CHIP, KEYBIND_CHIP_FILL);
         roundedOutline(cx, cy, optWidgetW[i], KEYBIND_CHIP_H, RADIUS_CHIP,
                 active ? KEYBIND_CHIP_BORDER_ON : KEYBIND_CHIP_BORDER);
-        String kb = active ? "?" : (optValue[i] == null || optValue[i].length() == 0
-                ? "NONE" : bindDisplay(optValue[i]));
+        String kb;
+        if (active) {
+            String partial = capturePreview();
+            kb = partial.length() == 0 ? "?" : partial + "_";
+        } else {
+            kb = optValue[i] == null || optValue[i].length() == 0
+                    ? "NONE" : bindDisplay(optValue[i]);
+        }
         int textW = Math.min(this.q.a(kb), optWidgetW[i] - 4);
         this.q.a(fit(kb, optWidgetW[i] - 4), cx + (optWidgetW[i] - textW) / 2, cy + 2,
                 optInert[i] ? TEXT_DISABLED : (clash ? LUNAR_KEY_CLASH : LUNAR_KEY_TEXT));
         if (!optInert[i] && optValue[i] != null && !optValue[i].equals(optDefault[i])) {
             drawSmallReset(x + w - 9, cy + 2, KEYBIND_RESET_SIZE, TEXT_DIM);
         }
-        if (clash && hoverOption == i && inRect(lastMouseX, lastMouseY, cx, cy,
+        if (clash && optClashWith[i] != null && optClashWith[i].length() > 0
+                && hoverOption == i && inRect(lastMouseX, lastMouseY, cx, cy,
                 optWidgetW[i], KEYBIND_CHIP_H)) {
             drawKeybindTooltip("Used by " + optClashWith[i], lastMouseX, lastMouseY);
+        } else if (!active && hoverOption == i && optValue[i] != null
+                && inRect(lastMouseX, lastMouseY, cx, cy, optWidgetW[i], KEYBIND_CHIP_H)) {
+            String full = bindDisplay(optValue[i]);
+            if (this.q.a(full) > optWidgetW[i] - 4) {
+                drawKeybindTooltip(full, lastMouseX, lastMouseY);
+            }
         }
     }
 
@@ -3964,8 +4017,8 @@ public class OjbsScreen extends axu {
         }
         String shown = fit(text, Math.max(20, panelW - 20));
         int tw = this.q.a(shown);
-        int bx = Math.min(mouseX + 4, panelX + panelW - tw - 12);
-        int by = Math.min(mouseY + 8, panelY + panelH - 16);
+        int bx = Math.min(mouseX + 12, panelX + panelW - tw - 12);
+        int by = Math.min(mouseY + 9, panelY + panelH - 16);
         roundRect(bx, by, tw + 10, 14, 4, LUNAR_TOOLTIP_FILL);
         this.q.a(shown, bx + 5, by + 4, WHITE);
     }
@@ -4064,17 +4117,23 @@ public class OjbsScreen extends axu {
         roundRect(chipX, fy, optWidgetW[i], 12, RADIUS_CHIP, KEYBIND_CHIP_FILL);
         roundedOutline(chipX, fy, optWidgetW[i], 12, RADIUS_CHIP,
                 active ? KEYBIND_CHIP_BORDER_ON : KEYBIND_CHIP_BORDER);
-        String key = active ? "?" : autoTextKey(i);
+        String key = active ? (capturePreview().length() == 0 ? "?"
+                : capturePreview() + "_") : autoTextKey(i);
         if (key.length() == 0) {
             key = "NONE";
         }
         int keyW = Math.min(this.q.a(key), optWidgetW[i] - 4);
         this.q.a(fit(key, optWidgetW[i] - 4), chipX + (optWidgetW[i] - keyW) / 2, fy + 2,
-                LUNAR_KEY_TEXT);
+                optClash[i] ? LUNAR_KEY_CLASH : LUNAR_KEY_TEXT);
         drawDenyIcon(x + w - 15, fy + 3, TEXT_DIM);
         drawLockIcon(x + w - 8, fy + 3, TEXT_DIM);
         this.q.a(fit(optLabel[i], Math.max(1, cmdX - (x + DETAIL_INDENT) - 4)),
                 x + DETAIL_INDENT, y + 3, optInert[i] ? TEXT_DISABLED : LUNAR_OPTION_LABEL);
+        if (optClash[i] && optClashWith[i] != null && optClashWith[i].length() > 0
+                && hoverOption == i && inRect(lastMouseX, lastMouseY, chipX, fy,
+                optWidgetW[i], 12)) {
+            drawKeybindTooltip("Used by " + optClashWith[i], lastMouseX, lastMouseY);
+        }
     }
 
     private String autoTextKey(int i) {
@@ -4410,48 +4469,129 @@ public class OjbsScreen extends axu {
         return out;
     }
 
+    /**
+     * Places the enum popup under its row (above when the pane runs out): a 13 px search
+     * field over up to {@link #DD_MAX_ROWS} 12 px rows, never narrower than
+     * {@link #DD_MIN_W} and always inside the content region.
+     */
     private void positionDropdown(int i) {
         if (i < 0 || i >= optCount || optRowY[i] < 0) {
             dropdownOption = -1;
             return;
         }
-        String[] choices = optChoices(i);
-        dropdownX = optWidgetX[i];
-        dropdownW = Math.max(optWidgetW[i], 40);
-        dropdownH = Math.min(choices.length, 6) * 11 + 2;
-        dropdownY = optRowY[i] + OPTION_ROW_H;
-        if (dropdownY + dropdownH > contentY + contentH) {
-            dropdownY = Math.max(contentY, optRowY[i] - dropdownH);
+        dropdownFiltered();
+        dropdownRows = Math.max(1, Math.min(dropdownChoiceCount, DD_MAX_ROWS));
+        dropdownW = Math.max(DD_MIN_W, Math.min(optCellW[i], PICKER_MIN_W));
+        dropdownW = Math.min(dropdownW, Math.max(40, contentW - 8));
+        dropdownH = DD_SEARCH_H + dropdownRows * DD_ROW_H + DD_PAD;
+        dropdownX = optWidgetX[i] + optWidgetW[i] - dropdownW;
+        if (dropdownX < contentX) {
+            dropdownX = contentX;
         }
         if (dropdownX + dropdownW > contentX + contentW - 6) {
             dropdownX = contentX + contentW - 6 - dropdownW;
         }
+        dropdownY = optRowY[i] + Math.max(OPTION_ROW_H, optRowH[i]);
+        if (dropdownY + dropdownH > contentY + contentH) {
+            dropdownY = optRowY[i] - dropdownH;
+        }
+        if (dropdownY < contentY) {
+            dropdownY = contentY;
+        }
+        dropdownSearchY = dropdownY + 1;
+        dropdownRowTop = dropdownY + DD_SEARCH_H + DD_PAD;
+        clampDropdownScroll();
     }
 
+    /** Fills the popup scratch with the choices matching its query; returns the count. */
+    private int dropdownFiltered() {
+        if (dropdownOption < 0 || dropdownOption >= optCount) {
+            dropdownChoiceCount = 0;
+            return 0;
+        }
+        String[] all = optChoices(dropdownOption);
+        String query = dropdownQuery.toLowerCase(java.util.Locale.ROOT);
+        int n = 0;
+        for (int k = 0; k < all.length && n < dropdownChoices.length; k++) {
+            if (query.length() == 0
+                    || all[k].toLowerCase(java.util.Locale.ROOT).indexOf(query) >= 0) {
+                dropdownChoices[n++] = all[k];
+            }
+        }
+        dropdownChoiceCount = n;
+        return n;
+    }
+
+    private void clampDropdownScroll() {
+        dropdownScroll = clampInt(dropdownScroll, 0,
+                Math.max(0, dropdownChoiceCount - dropdownRows));
+        if (dropdownChoiceCount == 0) {
+            dropdownHover = -1;
+        } else {
+            dropdownHover = clampInt(dropdownHover, 0, dropdownChoiceCount - 1);
+        }
+    }
+
+    /** Moves the popup selection by delta rows, keeping it inside the visible window. */
+    private void dropdownMove(int delta) {
+        dropdownFiltered();
+        if (dropdownChoiceCount == 0) {
+            dropdownHover = -1;
+            return;
+        }
+        int at = dropdownHover < 0 ? 0 : dropdownHover;
+        at = clampInt(at + delta, 0, dropdownChoiceCount - 1);
+        dropdownHover = at;
+        if (at < dropdownScroll) {
+            dropdownScroll = at;
+        } else if (at >= dropdownScroll + dropdownRows) {
+            dropdownScroll = at - dropdownRows + 1;
+        }
+        clampDropdownScroll();
+    }
+
+    /** The real enum popup: search field, 12 px rows, checkmark on the value, 4 px scroll. */
     private void drawDropdown() {
         if (dropdownOption < 0 || dropdownOption >= optCount) {
             return;
         }
-        String[] choices = optChoices(dropdownOption);
-        if (choices.length == 0) {
-            dropdownOption = -1;
-            return;
-        }
+        dropdownFiltered();
         roundRect(dropdownX, dropdownY, dropdownW, dropdownH, RADIUS_CHIP, 0xF01A1818);
         roundedOutline(dropdownX, dropdownY, dropdownW, dropdownH, RADIUS_CHIP, 0x60FFFFFF);
-        int shown = Math.min(choices.length, 6);
-        for (int k = 0; k < shown; k++) {
-            int choice = dropdownScroll + k;
-            if (choice >= choices.length) {
+        int sx = dropdownX + 3;
+        int sy = dropdownSearchY;
+        int sw = Math.max(10, dropdownW - 8);
+        int sh = DD_SEARCH_H - 2;
+        roundRect(sx, sy, sw, sh, 3, 0x60000000);
+        roundedOutline(sx, sy, sw, sh, 3, 0x30FFFFFF);
+        drawMagnifier(sx + 3, sy + 2, TEXT_DISABLED);
+        String query = dropdownQuery.length() == 0
+                ? "search" : dropdownQuery + ((tick / 6) % 2 == 0 ? "_" : "");
+        this.q.a(fit(query, sw - 14), sx + 11, sy + 2,
+                dropdownQuery.length() == 0 ? FIELD_PLACEHOLDER : FIELD_TEXT);
+        String selected = optValue[dropdownOption];
+        int mouseRow = inRect(lastMouseX, lastMouseY, dropdownX, dropdownRowTop, dropdownW,
+                dropdownRows * DD_ROW_H)
+                ? (lastMouseY - dropdownRowTop) / DD_ROW_H : -1;
+        for (int k = 0; k < dropdownRows; k++) {
+            int index = dropdownScroll + k;
+            if (index >= dropdownChoiceCount) {
                 break;
             }
-            int iy = dropdownY + 1 + k * 11;
-            if (k == dropdownHover) {
-                fill(dropdownX + 1, iy, dropdownW - 2, 11, ROW_HOVER);
+            int ry = dropdownRowTop + k * DD_ROW_H;
+            if (index == dropdownHover || k == mouseRow) {
+                fill(dropdownX + 1, ry, dropdownW - 2, DD_ROW_H, ROW_HOVER);
             }
-            this.q.a(fit(choices[choice], dropdownW - 8), dropdownX + 4, iy + 1,
-                    choices[choice].equals(optValue[dropdownOption]) ? ACCENT_LIGHT : TEXT_DIM);
+            boolean chosen = dropdownChoices[index].equals(selected);
+            if (chosen) {
+                drawAcceptIcon(dropdownX + 4, ry + 3, OK);
+            }
+            this.q.a(fit(dropdownChoices[index], dropdownW - 24), dropdownX + 14, ry + 2,
+                    chosen ? TEXT : TEXT_DIM);
         }
+        drawLunarScrollbar(dropdownX + dropdownW - 6, dropdownRowTop, LIST_BAR_W,
+                dropdownRows * DD_ROW_H, dropdownChoiceCount * DD_ROW_H,
+                dropdownRows * DD_ROW_H, dropdownScroll * DD_ROW_H);
     }
 
     /**
@@ -4547,6 +4687,36 @@ public class OjbsScreen extends axu {
         return hsvToArgb(pickerHue, pickerSat, pickerBri, pickerAlpha);
     }
 
+    /**
+     * Wire text for a colour row: plain {@code #AARRGGBB} while the three chroma children
+     * sit at their defaults, otherwise the object form the Rust colour parser reads
+     * ({@code {value, chroma, chromaSpeed, chromaType}}). The display always recovers the
+     * ARGB through {@link #parseColor}.
+     */
+    private String colorWireValue(int i, int argb) {
+        if (!chromaOn[i] && chromaSpeed[i] == CHROMA_SPEED_DEFAULT
+                && chromaType[i] == CHROMA_WAVE) {
+            return formatColorHex(argb);
+        }
+        return colorObjectText(argb, chromaOn[i], chromaSpeed[i], chromaType[i]);
+    }
+
+    private static String colorObjectText(int argb, boolean chroma, int speed, int type) {
+        return "{\"value\":" + argb
+                + ",\"chroma\":" + (chroma ? "true" : "false")
+                + ",\"chromaSpeed\":" + clampInt(speed, CHROMA_SPEED_MIN, CHROMA_SPEED_MAX)
+                + ",\"chromaType\":\"" + (type == CHROMA_SHIFT ? "shift" : "wave") + "\"}";
+    }
+
+    /** Persists the chroma children of one row through the normal edit ring. */
+    private void pushChromaEdit(int i) {
+        if (i < 0 || i >= optCount) {
+            return;
+        }
+        int argb = parseColor(optValue[i], 0xFFFFFFFF);
+        setOptionValue(i, colorWireValue(i, argb));
+    }
+
     private void openColorPicker(int index) {
         pickerOption = index;
         pickerDrag = 0;
@@ -4623,15 +4793,32 @@ public class OjbsScreen extends axu {
                 pickerChromaTypeY + 2, 0xAFC1C0BE);
 
         // SV square: dithered in 3 px cells because the helper has no texture upload path.
+        // The cell colours depend only on the hue, so they are regenerated when it changes
+        // (Lunar's dynamic_hue_image_<optionId> equivalent).
         int svHue = chromaOn[i]
                 ? chromaHue(chromaSpeed[i], chromaType[i], pickerSvX) : pickerHue;
+        int svCols = (PICKER_SV_W + PICKER_CELL - 1) / PICKER_CELL;
+        int svRows = (PICKER_SV_H + PICKER_CELL - 1) / PICKER_CELL;
+        if (svHue != pickerSvHue) {
+            pickerSvHue = svHue;
+            for (int row = 0; row < svRows; row++) {
+                int vy = row * PICKER_CELL;
+                int v = 255 - vy * 255 / (PICKER_SV_H - 1);
+                for (int col = 0; col < svCols; col++) {
+                    int ux = col * PICKER_CELL;
+                    int s = ux * 255 / (PICKER_SV_W - 1);
+                    pickerSvCells[row * svCols + col] = hsvToArgb(svHue, s, v, 255);
+                }
+            }
+        }
         for (int vy = 0; vy < PICKER_SV_H; vy += PICKER_CELL) {
-            int v = 255 - vy * 255 / (PICKER_SV_H - 1);
+            int row = vy / PICKER_CELL;
             int cellH = Math.min(PICKER_CELL, PICKER_SV_H - vy);
             for (int ux = 0; ux < PICKER_SV_W; ux += PICKER_CELL) {
-                int s = ux * 255 / (PICKER_SV_W - 1);
+                int col = ux / PICKER_CELL;
                 int cellW = Math.min(PICKER_CELL, PICKER_SV_W - ux);
-                fill(pickerSvX + ux, pickerSvY + vy, cellW, cellH, hsvToArgb(svHue, s, v, 255));
+                fill(pickerSvX + ux, pickerSvY + vy, cellW, cellH,
+                        pickerSvCells[row * svCols + col]);
             }
         }
         roundedOutline(pickerSvX - 1, pickerSvY - 1, PICKER_SV_W + 2, PICKER_SV_H + 2, 1, 0x40FFFFFF);
@@ -4704,6 +4891,11 @@ public class OjbsScreen extends axu {
         if (optRowY[i] < 0 || mouseY < optRowY[i] + OPTION_ROW_H) {
             return false;
         }
+        if (!inRect(mouseX, mouseY, pickerX, pickerY + OPTION_ROW_H, pickerW,
+                PICKER_EXPANDED_H - OPTION_ROW_H)) {
+            // Outside the expanded body: let the row below take the click.
+            return false;
+        }
         if (inRect(mouseX, mouseY, pickerSvX, pickerSvY, PICKER_SV_W, PICKER_SV_H)) {
             pickerDrag = 1;
             pickerDragAt(mouseX, mouseY);
@@ -4721,6 +4913,7 @@ public class OjbsScreen extends axu {
         }
         if (inRect(mouseX, mouseY, pickerChromaBoxX, pickerChromaBoxY, 110, 12)) {
             chromaOn[i] = !chromaOn[i];
+            pushChromaEdit(i);
             return true;
         }
         if (inRect(mouseX, mouseY, pickerChromaSliderX, pickerChromaSliderY,
@@ -4731,7 +4924,10 @@ public class OjbsScreen extends axu {
         }
         if (inRect(mouseX, mouseY, pickerChromaTypeX, pickerChromaTypeY,
                 pickerChromaTypeW, 12)) {
-            chromaType[i] = (chromaType[i] + 1) % CHROMA_TYPE_LABELS.length;
+            boolean back = mouseX < pickerChromaTypeX + 13;
+            chromaType[i] = (chromaType[i] + (back ? CHROMA_TYPE_LABELS.length - 1 : 1))
+                    % CHROMA_TYPE_LABELS.length;
+            pushChromaEdit(i);
             return true;
         }
         int swatch = pickerSwatchAt(mouseX, mouseY);
@@ -4822,7 +5018,7 @@ public class OjbsScreen extends axu {
         if (pickerOption < 0 || pickerOption >= optCount) {
             return;
         }
-        setOptionValue(pickerOption, formatColorHex(pickerArgb()));
+        setOptionValue(pickerOption, colorWireValue(pickerOption, pickerArgb()));
     }
 
     private void commitPicker() {
@@ -4831,11 +5027,12 @@ public class OjbsScreen extends axu {
         }
         int argb = pickerArgb();
         pushRecentColor(argb);
-        setOptionValue(pickerOption, formatColorHex(argb));
+        setOptionValue(pickerOption, colorWireValue(pickerOption, argb));
         pickerHex = hexValue(argb);
         pickerDrag = 0;
     }
 
+    /** Saved (favourite) colours, most recent first, cap 12. */
     private void pushSavedColor(int argb) {
         int at = -1;
         for (int i = 0; i < pickerSavedCount; i++) {
@@ -4854,6 +5051,28 @@ public class OjbsScreen extends axu {
         pickerSaved[0] = argb;
         if (at < 0 && pickerSavedCount < PICKER_SAVED_CAP) {
             pickerSavedCount++;
+        }
+    }
+
+    /** The header star: saves the colour, or unsaves it when it is already a favourite. */
+    private void toggleSavedColor(int argb) {
+        int at = -1;
+        for (int i = 0; i < pickerSavedCount; i++) {
+            if (pickerSaved[i] == argb) {
+                at = i;
+                break;
+            }
+        }
+        if (at < 0) {
+            pushSavedColor(argb);
+            return;
+        }
+        for (int i = at; i < pickerSavedCount - 1; i++) {
+            pickerSaved[i] = pickerSaved[i + 1];
+        }
+        pickerSavedCount--;
+        if (pickerSavedCount < PICKER_SAVED_CAP) {
+            pickerSaved[pickerSavedCount] = 0;
         }
     }
 
@@ -7936,7 +8155,7 @@ public class OjbsScreen extends axu {
         drawSettingsPage(x, y + SETTINGS_HEADER_H + 4, w);
         drawDropdown();
         if (hoverOption >= 0 && hoverOption < optCount && optClash[hoverOption]
-                && optType[hoverOption] != TYPE_KEYBIND
+                && !isBindOption(hoverOption)
                 && optClashWith[hoverOption] != null && optClashWith[hoverOption].length() > 0) {
             drawTooltip("clashes with " + optClashWith[hoverOption], lastMouseX, lastMouseY);
         }
@@ -8520,9 +8739,13 @@ public class OjbsScreen extends axu {
             if (!modEnabled[i]) {
                 continue;
             }
-            String bind = bindStrip(modKeybinds[i]);
-            if (bindFlags(bind) == 0 && key.equals(bindKey(bind))) {
-                out = appendName(out, modNames[i]);
+            String bind = modKeybinds[i];
+            String[] keys = bindVanillaKeys(bind);
+            for (int k = 0; k < keys.length; k++) {
+                if (key.equals(keys[k])) {
+                    out = appendName(out, modNames[i]);
+                    break;
+                }
             }
         }
         for (int v = 0; v < vanillaBindCount; v++) {
@@ -8576,12 +8799,6 @@ public class OjbsScreen extends axu {
         return text != null && text.trim().startsWith("?");
     }
 
-    private static boolean isModifierToken(String token) {
-        String t = token == null ? "" : token.trim().toUpperCase(java.util.Locale.ROOT);
-        return "SHIFT".equals(t) || "CTRL".equals(t) || "CONTROL".equals(t)
-                || "ALT".equals(t) || "OPTION".equals(t);
-    }
-
     /** Canonical base key: upper case, no {@code KEY_} prefix, Lunar mouse names folded. */
     private static String canonicalKeyName(String token) {
         String t = token == null ? "" : token.trim().toUpperCase(java.util.Locale.ROOT);
@@ -8612,88 +8829,310 @@ public class OjbsScreen extends axu {
         return t;
     }
 
-    private static int bindFlags(String text) {
-        String clean = bindStrip(text);
-        int flags = 0;
-        int start = 0;
-        int length = clean.length();
-        for (int i = 0; i <= length; i++) {
-            if (i < length && clean.charAt(i) != '+') {
-                continue;
-            }
-            String token = clean.substring(start, i).trim().toUpperCase(java.util.Locale.ROOT);
-            if ("SHIFT".equals(token)) {
-                flags |= BIND_SHIFT;
-            } else if ("ALT".equals(token) || "OPTION".equals(token)) {
-                flags |= BIND_ALT;
-            } else if ("CTRL".equals(token) || "CONTROL".equals(token)) {
-                flags |= BIND_CTRL;
-            }
-            start = i + 1;
+    /**
+     * The chord model. A bind is one or more comma-separated chords; a chord is a set of
+     * modifier flags ({@link #BIND_CTRL}, {@link #BIND_ALT}, {@link #BIND_SHIFT}) plus one
+     * or more value keys pressed together. Canonical text is {@code CTRL+ALT+SHIFT+KEY+K2},
+     * alternatives joined with {@code ", "}. The model is stateless text so it round-trips
+     * through the helper's String option values and the Rust KeyCombo codec unchanged.
+     */
+    private static int bindModifierFlag(String token) {
+        String t = token == null ? "" : token.trim().toUpperCase(java.util.Locale.ROOT);
+        if ("SHIFT".equals(t)) {
+            return BIND_SHIFT;
         }
-        return flags;
+        if ("ALT".equals(t) || "OPTION".equals(t)) {
+            return BIND_ALT;
+        }
+        if ("CTRL".equals(t) || "CONTROL".equals(t)) {
+            return BIND_CTRL;
+        }
+        return 0;
     }
 
-    /** The value key of a bind, or "" when unbound. */
-    private static String bindKey(String text) {
+    /** Comma-separated chords of a bind, markers stripped, empty parts dropped (cap 8). */
+    private static String[] bindChords(String text) {
         String clean = bindStrip(text);
-        String key = "";
-        int start = 0;
-        int length = clean.length();
-        for (int i = 0; i <= length; i++) {
-            if (i < length && clean.charAt(i) != '+') {
-                continue;
-            }
-            String token = clean.substring(start, i).trim();
-            if (token.length() > 0 && !isModifierToken(token)) {
-                key = canonicalKeyName(token);
-            }
-            start = i + 1;
+        if (clean.length() == 0) {
+            return new String[0];
         }
-        return key;
+        String[] parts = clean.split(",", -1);
+        String[] out = new String[Math.min(parts.length, 8)];
+        int n = 0;
+        for (int k = 0; k < parts.length && n < out.length; k++) {
+            String chord = parts[k].trim();
+            if (chord.length() > 0) {
+                out[n++] = chord;
+            }
+        }
+        if (n == out.length) {
+            return out;
+        }
+        String[] trimmed = new String[n];
+        System.arraycopy(out, 0, trimmed, 0, n);
+        return trimmed;
     }
 
-    /** Lunar display order: CTRL, ALT, SHIFT, key (research/87 section 3.1). */
-    private static String bindDisplay(String text) {
-        String key = bindKey(text);
-        if (key.length() == 0) {
-            return "NONE";
+    private static boolean keyIsCtrl(String key) {
+        return "LCTRL".equals(key) || "RCTRL".equals(key) || "CONTROL".equals(key);
+    }
+
+    private static boolean keyIsAlt(String key) {
+        return "LALT".equals(key) || "RALT".equals(key) || "MENU".equals(key);
+    }
+
+    private static boolean keyIsShift(String key) {
+        return "LSHIFT".equals(key) || "RSHIFT".equals(key);
+    }
+
+    /** Canonical chord text: modifiers CTRL, ALT, SHIFT, then the value keys in order. */
+    private static String bindChordText(int flags, String[] keys, int count) {
+        int mods = flags;
+        boolean anyKey = false;
+        for (int k = 0; k < count; k++) {
+            if (keys[k] == null || keys[k].length() == 0) {
+                continue;
+            }
+            anyKey = true;
+            // A modifier pressed as the value key is not repeated as its own prefix.
+            if (keyIsCtrl(keys[k])) {
+                mods &= ~BIND_CTRL;
+            } else if (keyIsAlt(keys[k])) {
+                mods &= ~BIND_ALT;
+            } else if (keyIsShift(keys[k])) {
+                mods &= ~BIND_SHIFT;
+            }
         }
-        int flags = bindFlags(text);
+        if (!anyKey) {
+            return "";
+        }
         StringBuilder out = new StringBuilder(20);
-        if ((flags & BIND_CTRL) != 0) {
+        if ((mods & BIND_CTRL) != 0) {
             out.append("CTRL+");
         }
-        if ((flags & BIND_ALT) != 0) {
+        if ((mods & BIND_ALT) != 0) {
             out.append("ALT+");
         }
-        if ((flags & BIND_SHIFT) != 0) {
+        if ((mods & BIND_SHIFT) != 0) {
             out.append("SHIFT+");
         }
-        out.append(key);
-        return out.length() > MAX_BIND_LENGTH
-                ? out.substring(0, MAX_BIND_LENGTH) : out.toString();
+        boolean first = true;
+        for (int k = 0; k < count; k++) {
+            if (keys[k] == null || keys[k].length() == 0) {
+                continue;
+            }
+            if (!first) {
+                out.append('+');
+            }
+            out.append(keys[k]);
+            first = false;
+        }
+        return out.toString();
     }
 
-    /** Stored form: empty for unbound, otherwise the modifier-aware display text. */
+    /** Canonical form of one chord; "" when it holds no value key. */
+    private static String bindChord(String text) {
+        if (text == null) {
+            return "";
+        }
+        String[] parts = text.split("\\+", -1);
+        int flags = 0;
+        String[] keys = new String[MAX_CHORD_KEYS];
+        int n = 0;
+        for (int k = 0; k < parts.length; k++) {
+            String token = parts[k].trim();
+            if (token.length() == 0) {
+                continue;
+            }
+            int flag = bindModifierFlag(token);
+            if (flag != 0) {
+                flags |= flag;
+                continue;
+            }
+            String key = canonicalKeyName(token);
+            if (key.length() == 0 || n >= MAX_CHORD_KEYS) {
+                continue;
+            }
+            boolean dup = false;
+            for (int j = 0; j < n; j++) {
+                if (key.equals(keys[j])) {
+                    dup = true;
+                    break;
+                }
+            }
+            if (!dup) {
+                keys[n++] = key;
+            }
+        }
+        return bindChordText(flags, keys, n);
+    }
+
+    /** Canonical whole bind: chords normalized and joined; "" when nothing is bound. */
+    private static String bindNormalize(String text) {
+        String[] chords = bindChords(text);
+        StringBuilder out = new StringBuilder(24);
+        for (int k = 0; k < chords.length; k++) {
+            String chord = bindChord(chords[k]);
+            if (chord.length() == 0) {
+                continue;
+            }
+            if (out.length() > 0) {
+                out.append(", ");
+            }
+            out.append(chord);
+        }
+        return out.toString();
+    }
+
+    /** Lunar display order: CTRL, ALT, SHIFT, key; alternatives joined with ", ". */
+    private static String bindDisplay(String text) {
+        String canonical = bindNormalize(text);
+        if (canonical.length() == 0) {
+            return "NONE";
+        }
+        return canonical.length() > MAX_BIND_LENGTH
+                ? canonical.substring(0, MAX_BIND_LENGTH) : canonical;
+    }
+
+    /** Stored form: empty for unbound, otherwise the canonical display text. */
     private static String bindStore(String text) {
-        return bindKey(text).length() == 0 ? "" : bindDisplay(text);
+        return bindNormalize(text);
     }
 
-    /** Clash key tuple {@code (key, shift, alt, control)}; "" when unbound or opted out. */
+    /** Sorted value keys of one chord with its modifier bits, the clash tuple. */
+    private static String bindChordClashKey(String chord) {
+        String[] parts = chord.split("\\+", -1);
+        int flags = 0;
+        String[] keys = new String[MAX_CHORD_KEYS];
+        int n = 0;
+        for (int k = 0; k < parts.length; k++) {
+            String token = parts[k].trim();
+            if (token.length() == 0) {
+                continue;
+            }
+            int flag = bindModifierFlag(token);
+            if (flag != 0) {
+                flags |= flag;
+                continue;
+            }
+            String key = canonicalKeyName(token);
+            if (key.length() > 0 && n < MAX_CHORD_KEYS) {
+                keys[n++] = key;
+            }
+        }
+        if (n == 0) {
+            return "";
+        }
+        // Key order does not matter in a chord: K+L is L+K.
+        for (int a = 1; a < n; a++) {
+            String key = keys[a];
+            int b = a - 1;
+            while (b >= 0 && keys[b].compareTo(key) > 0) {
+                keys[b + 1] = keys[b];
+                b--;
+            }
+            keys[b + 1] = key;
+        }
+        StringBuilder out = new StringBuilder(16);
+        for (int k = 0; k < n; k++) {
+            if (k > 0) {
+                out.append('+');
+            }
+            out.append(keys[k]);
+        }
+        return out.append('|')
+                .append((flags & BIND_SHIFT) != 0 ? '1' : '0')
+                .append((flags & BIND_ALT) != 0 ? '1' : '0')
+                .append((flags & BIND_CTRL) != 0 ? '1' : '0')
+                .toString();
+    }
+
+    /** Every clash tuple of a bind, alternatives included, or an empty string. */
     private static String bindClashKey(String text) {
         if (bindOptOut(text) || bindHidden(text)) {
             return "";
         }
-        String key = bindKey(text);
-        if (key.length() == 0) {
+        String[] chords = bindChords(text);
+        String[] tuples = new String[chords.length];
+        int n = 0;
+        for (int k = 0; k < chords.length; k++) {
+            String tuple = bindChordClashKey(chords[k]);
+            if (tuple.length() > 0) {
+                tuples[n++] = tuple;
+            }
+        }
+        if (n == 0) {
             return "";
         }
-        int flags = bindFlags(text);
-        return key + '|'
-                + ((flags & BIND_SHIFT) != 0 ? '1' : '0')
-                + ((flags & BIND_ALT) != 0 ? '1' : '0')
-                + ((flags & BIND_CTRL) != 0 ? '1' : '0');
+        // Sort so a reordered alternative list still compares equal.
+        for (int a = 1; a < n; a++) {
+            String tuple = tuples[a];
+            int b = a - 1;
+            while (b >= 0 && tuples[b].compareTo(tuple) > 0) {
+                tuples[b + 1] = tuples[b];
+                b--;
+            }
+            tuples[b + 1] = tuple;
+        }
+        StringBuilder out = new StringBuilder(32);
+        for (int k = 0; k < n; k++) {
+            if (k > 0) {
+                out.append(';');
+            }
+            out.append(tuples[k]);
+        }
+        return out.toString();
+    }
+
+    /** True when any chord of {@code a} equals any chord of {@code b}. */
+    private static boolean bindClashes(String a, String b) {
+        String ta = bindClashKey(a);
+        String tb = bindClashKey(b);
+        if (ta.length() == 0 || tb.length() == 0) {
+            return false;
+        }
+        String[] ca = ta.split(";");
+        String[] cb = tb.split(";");
+        for (int i = 0; i < ca.length; i++) {
+            for (int j = 0; j < cb.length; j++) {
+                if (ca[i].equals(cb[j])) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** Unmodified single keys of a bind, for the vanilla KeyBinding clash pass. */
+    private static String[] bindVanillaKeys(String text) {
+        String[] chords = bindChords(text);
+        String[] out = new String[chords.length];
+        int n = 0;
+        for (int k = 0; k < chords.length; k++) {
+            String[] parts = chords[k].split("\\+", -1);
+            int mods = 0;
+            String key = "";
+            int keys = 0;
+            for (int p = 0; p < parts.length; p++) {
+                String token = parts[p].trim();
+                if (token.length() == 0) {
+                    continue;
+                }
+                int flag = bindModifierFlag(token);
+                if (flag != 0) {
+                    mods |= flag;
+                } else {
+                    key = canonicalKeyName(token);
+                    keys++;
+                }
+            }
+            if (mods == 0 && keys == 1 && key.length() > 0) {
+                out[n++] = key;
+            }
+        }
+        String[] trimmed = new String[n];
+        System.arraycopy(out, 0, trimmed, 0, n);
+        return trimmed;
     }
 
     private static String appendName(String existing, String name) {
@@ -8724,12 +9163,12 @@ public class OjbsScreen extends axu {
             if (!modEnabled[i]) {
                 continue;
             }
-            String tuple = bindClashKey(modKeybinds[i]);
-            if (tuple.length() == 0) {
+            String bind = modKeybinds[i];
+            if (bindClashKey(bind).length() == 0) {
                 continue;
             }
             for (int j = 0; j < i; j++) {
-                if (!modEnabled[j] || !tuple.equals(bindClashKey(modKeybinds[j]))) {
+                if (!modEnabled[j] || !bindClashes(bind, modKeybinds[j])) {
                     continue;
                 }
                 modClash[i] = true;
@@ -8737,11 +9176,11 @@ public class OjbsScreen extends axu {
                 modClashWith[i] = appendName(modClashWith[i], modNames[j]);
                 modClashWith[j] = appendName(modClashWith[j], modNames[i]);
             }
-            // Vanilla has no modifier model: only an unmodified bind can collide with it.
-            if (bindFlags(modKeybinds[i]) == 0) {
-                String key = bindKey(modKeybinds[i]);
+            // Vanilla has no modifier model: only an unmodified single-key chord collides.
+            String[] vanillaKeys = bindVanillaKeys(bind);
+            for (int k = 0; k < vanillaKeys.length; k++) {
                 for (int v = 0; v < vanillaBindCount; v++) {
-                    if (key.equals(vanillaKeyName(v))) {
+                    if (vanillaKeys[k].equals(vanillaKeyName(v))) {
                         modClash[i] = true;
                         modClashWith[i] = appendName(modClashWith[i],
                                 shortVanillaName(vanillaKeyNames[v]));
@@ -8752,33 +9191,45 @@ public class OjbsScreen extends axu {
         }
     }
 
-    /** Clash pass for the option rows of the active settings page. */
-    private void computeSettingsClashes() {
+    /**
+     * Clash pass for the option rows of the active page. Runs on every tab (mod detail,
+     * HUD, settings, waypoints, staff), comparing option binds with each other, with the
+     * mod keybinds and with the vanilla KeyBinding table. Assignment is never blocked;
+     * the chip turns red and the tooltip names the other owner.
+     */
+    private void computeOptionClashes() {
         for (int i = 0; i < OjbsHelper.MAX_OPTION_SPECS; i++) {
             optClash[i] = false;
             optClashWith[i] = "";
         }
-        if (selectedTab != TAB_SETTINGS) {
+        int bindRows = 0;
+        for (int i = 0; i < optCount; i++) {
+            if (!optInert[i] && isBindOption(i)) {
+                bindRows++;
+            }
+        }
+        if (bindRows == 0) {
             return;
         }
+        probeVanillaBinds();
         for (int i = 0; i < optCount; i++) {
-            if (optInert[i] || optType[i] != TYPE_KEYBIND) {
+            if (optInert[i] || !isBindOption(i)) {
                 continue;
             }
-            String tuple = bindClashKey(optValue[i]);
-            if (tuple.length() == 0) {
+            String bind = optionBindText(i);
+            if (bindClashKey(bind).length() == 0) {
                 continue;
             }
             for (int m = 0; m < modCount; m++) {
-                if (!modEnabled[m] || !tuple.equals(bindClashKey(modKeybinds[m]))) {
+                if (!modEnabled[m] || !bindClashes(bind, modKeybinds[m])) {
                     continue;
                 }
                 optClash[i] = true;
                 optClashWith[i] = appendName(optClashWith[i], modNames[m]);
             }
             for (int k = 0; k < i; k++) {
-                if (optInert[k] || optType[k] != TYPE_KEYBIND
-                        || !tuple.equals(bindClashKey(optValue[k]))) {
+                if (optInert[k] || !isBindOption(k)
+                        || !bindClashes(bind, optionBindText(k))) {
                     continue;
                 }
                 optClash[i] = true;
@@ -8786,7 +9237,31 @@ public class OjbsScreen extends axu {
                 optClashWith[i] = appendName(optClashWith[i], optLabel[k]);
                 optClashWith[k] = appendName(optClashWith[k], optLabel[i]);
             }
+            String[] vanillaKeys = bindVanillaKeys(bind);
+            for (int v = 0; v < vanillaBindCount; v++) {
+                for (int k = 0; k < vanillaKeys.length; k++) {
+                    if (vanillaKeys[k].equals(vanillaKeyName(v))) {
+                        optClash[i] = true;
+                        optClashWith[i] = appendName(optClashWith[i],
+                                shortVanillaName(vanillaKeyNames[v]));
+                        break;
+                    }
+                }
+            }
         }
+    }
+
+    /** True for the rows that carry a key chord: keybind and auto-text hotkey. */
+    private boolean isBindOption(int i) {
+        return optType[i] == TYPE_KEYBIND || optType[i] == TYPE_AUTOTEXT;
+    }
+
+    /** The chord half of a bind option (auto-text keeps its command after a ';'). */
+    private String optionBindText(int i) {
+        if (optType[i] == TYPE_AUTOTEXT) {
+            return autoTextKey(i);
+        }
+        return optValue[i] == null ? "" : optValue[i];
     }
 
     /** Reset slot of a keybind row: 8x8 at the cell's right edge (Lunar x+w-9). */
@@ -8818,12 +9293,20 @@ public class OjbsScreen extends axu {
      */
     private void updateHoldState() {
         long now = System.currentTimeMillis();
-        if (capturingKey && capturePendingKey >= 0) {
-            if (!Keyboard.isKeyDown(capturePendingKey)) {
-                capturePendingKey = -1;
-            } else if (now - capturePendingSince >= HOLD_THRESHOLD_MS) {
-                // Held past Lunar's threshold: it is the bind, not a chord prefix.
-                assignCaptured(keyName(capturePendingKey));
+        if (capturingKey) {
+            if (capturePendingKey >= 0) {
+                if (!Keyboard.isKeyDown(capturePendingKey)) {
+                    capturePendingKey = -1;
+                } else if (now - capturePendingSince >= HOLD_THRESHOLD_MS) {
+                    // Held past Lunar's threshold: the modifier is the bind, not a prefix.
+                    assignCaptured(captureChordTextOf(capturePendingKey));
+                    return;
+                }
+            }
+            // A chord commits when its last key comes up; keys held together stay a chord.
+            if (captureKeyCount > 0 && !captureAnyKeyDown()) {
+                commitCaptureChord();
+                return;
             }
         }
         if (resetHoldOption >= 0) {
@@ -8964,7 +9447,7 @@ public class OjbsScreen extends axu {
         optFilterDirty = true;
         pickerOption = -1;
         pickerDrag = 0;
-        computeSettingsClashes();
+        computeOptionClashes();
     }
 
     // ---- CHAT page: option table over the helper's chat API ------------------------------
@@ -13939,6 +14422,16 @@ public class OjbsScreen extends axu {
         optCellX[i] = x + indent;
         optCellW[i] = w - indent;
         layoutOptionWidget(i, x + indent, y, w - indent);
+        if (i == pickerOption) {
+            // The full picker grid is 338 wide (two saved-swatch columns end at +336).
+            // Widen its cell up to the content edge so the swatches never clip.
+            int limit = Math.max(0, contentX + contentW - optCellX[i]);
+            int minW = Math.min(PICKER_MIN_W, limit);
+            if (optCellW[i] < minW) {
+                optCellW[i] = minW;
+                layoutOptionWidget(i, optCellX[i], y, minW);
+            }
+        }
     }
 
     /**
@@ -14633,6 +15126,7 @@ public class OjbsScreen extends axu {
         optFilterDirty = true;
         pickerOption = -1;
         pickerDrag = 0;
+        computeOptionClashes();
     }
 
     /** One option spec row: {@code key|type|value|default|min|max|label}. */
@@ -14705,6 +15199,17 @@ public class OjbsScreen extends axu {
         optMax[i] = field(f, 5, "1");
         optLabel[i] = field(f, 6, optKey[i]);
         optVolume[i] = SOUND_VOLUME_DEFAULT;
+        // Colour children: a table reload of the same key keeps the session edit, a new
+        // key starts from the defaults, and a pushed {value, chroma, speed, type} row
+        // overrides both (decode runs after this reset).
+        String chromaOwner = loadedOptionModId + "/" + optKey[i];
+        boolean keepChroma = chromaOwner.equals(chromaKey[i]);
+        chromaKey[i] = chromaOwner;
+        if (!keepChroma) {
+            chromaOn[i] = false;
+            chromaType[i] = CHROMA_WAVE;
+            chromaSpeed[i] = CHROMA_SPEED_DEFAULT;
+        }
         // The bridge folds every non-numeric wire type onto boolean (OjbsHelper
         // hudWireScreenType), so the real widget is recovered from the value: tagged JSON
         // payloads from wire.rs are exact, then keybind/text by shape.
@@ -14733,9 +15238,6 @@ public class OjbsScreen extends axu {
         optListPx[i] = 0;
         optListWheel[i] = 0;
         optSearchText[i] = "";
-        chromaOn[i] = false;
-        chromaType[i] = CHROMA_WAVE;
-        chromaSpeed[i] = CHROMA_SPEED_DEFAULT;
         optAnimFrom[i] = "true".equals(optValue[i]) ? 1.0f : 0.0f;
         optAnimStart[i] = 0L;
     }
@@ -14897,7 +15399,8 @@ public class OjbsScreen extends axu {
                 optDefault[i] = optValue[i];
             }
             if (items.length > 1) {
-                chromaOn[i] = parseDouble(items[1], 0) != 0;
+                chromaOn[i] = "true".equalsIgnoreCase(items[1])
+                        || parseDouble(items[1], 0) != 0;
             }
             if (items.length > 2) {
                 chromaSpeed[i] = clampInt((int) parseDouble(items[2], CHROMA_SPEED_DEFAULT),
@@ -15282,7 +15785,7 @@ public class OjbsScreen extends axu {
         computeModClashes();
         conflictName = selectedMod >= 0 && selectedMod < modCount
                 ? modClashWith[selectedMod] : "";
-        computeSettingsClashes();
+        computeOptionClashes();
         viewDirty = true;
     }
 
@@ -15410,6 +15913,11 @@ public class OjbsScreen extends axu {
             }
             return;
         }
+        if (button != 0 && (optType[index] == TYPE_ENUM || optType[index] == TYPE_DROPDOWN)) {
+            // Right click opens the searchable popup instead of resetting the value.
+            openDropdown(index);
+            return;
+        }
         if (button != 0) {
             resetOption(index);
             return;
@@ -15438,6 +15946,9 @@ public class OjbsScreen extends axu {
                 cycleEnum(index, -1);
             } else if (inRect(mouseX, mouseY, x + w - 30, y, 13, OPTION_ROW_H)) {
                 cycleEnum(index, 1);
+            } else if (inRect(mouseX, mouseY, x + w - 102, y, 72, OPTION_ROW_H)) {
+                // The value text opens the searchable enum popup (the alternative to arrows).
+                openDropdown(index);
             } else {
                 cycleEnum(index, 1);
             }
@@ -15449,7 +15960,7 @@ public class OjbsScreen extends axu {
                     resetOption(index);
                 }
             } else if (mouseX >= hx - 20) {
-                pushSavedColor(parseColor(optValue[index], 0xFFFFFFFF));
+                toggleSavedColor(parseColor(optValue[index], 0xFFFFFFFF));
             } else if (mouseX >= hx - 68) {
                 if (pickerOption != index) {
                     openColorPicker(index);
@@ -15473,9 +15984,7 @@ public class OjbsScreen extends axu {
                 lastMouseX = mouseX;
                 lastMouseY = mouseY;
             } else if (inRect(mouseX, mouseY, optWidgetX[index], y + 1, optWidgetW[index], 12)) {
-                capturingKey = true;
-                captureOption = index;
-                capturePendingKey = -1;
+                armCapture(index);
             }
         } else if (optType[index] == TYPE_TEXT) {
             if (inRect(mouseX, mouseY, optWidgetX[index], y + 1, optWidgetW[index], 12)) {
@@ -15505,9 +16014,7 @@ public class OjbsScreen extends axu {
             int cmdW = Math.min(140, Math.max(20, chipX - (x + DETAIL_INDENT) - 4));
             int cmdX = chipX - 4 - cmdW;
             if (inRect(mouseX, mouseY, chipX, y + 1, optWidgetW[index], 12)) {
-                capturingKey = true;
-                captureOption = index;
-                capturePendingKey = -1;
+                armCapture(index);
             } else if (inRect(mouseX, mouseY, cmdX, y + 1, cmdW, 12)) {
                 beginTextEdit(index, 1);
             } else if (inRect(mouseX, mouseY, x + w - 15, y + 1, 12, 12)) {
@@ -15664,11 +16171,6 @@ public class OjbsScreen extends axu {
         setOptionValue(index, out.toString());
     }
 
-    private void pushSavedColorIfColor(int index) {
-        if (optType[index] == TYPE_COLOR) {
-            pushSavedColor(parseColor(optValue[index], 0xFFFFFFFF));
-        }
-    }
     private void beginTextEdit(int index) {
         beginTextEdit(index, 0);
     }
@@ -15818,23 +16320,31 @@ public class OjbsScreen extends axu {
             optAnimStart[index] = System.currentTimeMillis();
         }
         optValue[index] = stored;
+        boolean bindChanged = isBindOption(index);
         if (selectedTab == TAB_SETTINGS) {
             if (settingsChip == SETTINGS_CHAT) {
                 applyChatOption(index, optKey[index], stored);
-                computeSettingsClashes();
+                if (bindChanged) {
+                    computeOptionClashes();
+                }
                 return;
             }
             // Same edit ring as mod options; the page source is the mod id Rust knows.
             if (settingsPagePushed && settingsSourceModId.length() > 0) {
                 OjbsHelper.addModEdit(settingsSourceModId, optKey[index], stored);
             }
-            computeSettingsClashes();
+            if (bindChanged) {
+                computeOptionClashes();
+            }
             return;
         }
         if (selectedMod >= 0 && selectedMod < modCount) {
             modTouched[selectedMod] = ++touchClock;
             OjbsHelper.addModEdit(modIds[selectedMod], optKey[index], stored);
             hudApplyRingToHelper();
+        }
+        if (bindChanged) {
+            computeOptionClashes();
         }
     }
 
@@ -15847,6 +16357,7 @@ public class OjbsScreen extends axu {
         modTouched[selectedMod] = ++touchClock;
         OjbsHelper.addModEdit(modIds[selectedMod], "keybind", value);
         computeModClashes();
+        computeOptionClashes();
         conflictName = modClashWith[selectedMod];
     }
 
@@ -15857,40 +16368,99 @@ public class OjbsScreen extends axu {
                 || keyCode == KEY_LALT || keyCode == KEY_RALT;
     }
 
-    /**
-     * "CTRL+ALT+SHIFT+A" style name for a captured key, modifiers included. The order is
-     * Lunar's display order (CTRL, ALT, SHIFT, key) and a modifier pressed as the value is
-     * not repeated as its own prefix (research/87 section 3.1).
-     */
-    private String captureKeyName(int keyCode) {
-        String base = keyName(keyCode);
-        boolean shift = Keyboard.isKeyDown(KEY_LSHIFT) || Keyboard.isKeyDown(KEY_RSHIFT);
-        boolean ctrl = Keyboard.isKeyDown(KEY_LCTRL) || Keyboard.isKeyDown(KEY_RCTRL);
-        boolean alt = Keyboard.isKeyDown(KEY_LALT) || Keyboard.isKeyDown(KEY_RALT);
+    /** Chord bit of one modifier key, or 0. */
+    private static int captureModifierFlag(int keyCode) {
         if (keyCode == KEY_LSHIFT || keyCode == KEY_RSHIFT) {
-            shift = false;
-        } else if (keyCode == KEY_LCTRL || keyCode == KEY_RCTRL) {
-            ctrl = false;
-        } else if (keyCode == KEY_LALT || keyCode == KEY_RALT) {
-            alt = false;
+            return BIND_SHIFT;
         }
-        StringBuilder out = new StringBuilder(20);
-        if (ctrl) {
-            out.append("CTRL+");
+        if (keyCode == KEY_LCTRL || keyCode == KEY_RCTRL) {
+            return BIND_CTRL;
         }
-        if (alt) {
-            out.append("ALT+");
+        if (keyCode == KEY_LALT || keyCode == KEY_RALT) {
+            return BIND_ALT;
         }
-        if (shift) {
-            out.append("SHIFT+");
+        return 0;
+    }
+
+    /** Arms capture on an option (-1 for the mod keybind) with a clean chord buffer. */
+    private void armCapture(int option) {
+        capturingKey = true;
+        captureOption = option;
+        capturePendingKey = -1;
+        captureMods = 0;
+        captureKeyCount = 0;
+    }
+
+    /** Adds one value key to the chord being captured; duplicates and overflow ignored. */
+    private void captureChordKey(int keyCode) {
+        for (int k = 0; k < captureKeyCount; k++) {
+            if (captureKeyCodes[k] == keyCode) {
+                return;
+            }
         }
-        out.append(base);
-        return out.toString();
+        if (captureKeyCount >= MAX_CHORD_KEYS) {
+            return;
+        }
+        captureKeyCodes[captureKeyCount++] = keyCode;
+        capturePendingKey = -1;
+    }
+
+    /** True while any buffered chord key is still physically down. */
+    private boolean captureAnyKeyDown() {
+        for (int k = 0; k < captureKeyCount; k++) {
+            if (Keyboard.isKeyDown(captureKeyCodes[k])) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Modifiers physically down right now, merged into the capture chord at commit. */
+    private static int liveModifierFlags() {
+        int flags = 0;
+        if (Keyboard.isKeyDown(KEY_LCTRL) || Keyboard.isKeyDown(KEY_RCTRL)) {
+            flags |= BIND_CTRL;
+        }
+        if (Keyboard.isKeyDown(KEY_LALT) || Keyboard.isKeyDown(KEY_RALT)) {
+            flags |= BIND_ALT;
+        }
+        if (Keyboard.isKeyDown(KEY_LSHIFT) || Keyboard.isKeyDown(KEY_RSHIFT)) {
+            flags |= BIND_SHIFT;
+        }
+        return flags;
+    }
+
+    /** Chord text of the keys and modifiers captured so far (empty before any key). */
+    private String capturePreview() {
+        if (captureKeyCount == 0) {
+            return "";
+        }
+        String[] keys = new String[captureKeyCount];
+        for (int k = 0; k < captureKeyCount; k++) {
+            keys[k] = keyName(captureKeyCodes[k]);
+        }
+        return bindChordText(captureMods | liveModifierFlags(), keys, captureKeyCount);
+    }
+
+    /** Commits the buffered chord: accumulated modifiers plus every captured value key. */
+    private void commitCaptureChord() {
+        if (captureKeyCount == 0) {
+            return;
+        }
+        assignCaptured(capturePreview());
+    }
+
+    /** Chord text for one lone key (the 200 ms modifier hold), with its own flag dropped. */
+    private String captureChordTextOf(int keyCode) {
+        String[] keys = {keyName(keyCode)};
+        return bindChordText(captureMods | liveModifierFlags(), keys, 1);
     }
 
     /** Routes a captured key to the armed option, or to the mod keybind when none is armed. */
     private void assignCaptured(String name) {
         capturePendingKey = -1;
+        captureMods = 0;
+        captureKeyCount = 0;
         if (captureOption >= 0 && captureOption < optCount) {
             if (optType[captureOption] == TYPE_AUTOTEXT) {
                 setOptionValue(captureOption,
@@ -16228,7 +16798,13 @@ public class OjbsScreen extends axu {
     }
 
     private void openDropdown(int i) {
+        if (i < 0 || i >= optCount) {
+            return;
+        }
         dropdownOption = i;
+        dropdownQuery = "";
+        pickerOption = -1;
+        pickerDrag = 0;
         String[] choices = optChoices(i);
         int at = 0;
         for (int k = 0; k < choices.length; k++) {
@@ -16238,37 +16814,87 @@ public class OjbsScreen extends axu {
             }
         }
         dropdownHover = at;
-        dropdownScroll = clampInt(at - 2, 0, Math.max(0, choices.length - 6));
+        dropdownScroll = clampInt(at - 2, 0, Math.max(0, choices.length - DD_MAX_ROWS));
         positionDropdown(i);
+        dropdownMove(0);
     }
 
-    private void dropdownKey(int keyCode) {
-        String[] choices = optChoices(dropdownOption);
-        int n = choices.length;
-        if (n == 0) {
-            dropdownOption = -1;
+    /** Keys of the enum popup; typing filters, arrows walk, Enter picks, Esc closes. */
+    private void dropdownKey(char typedChar, int keyCode) {
+        if (dropdownOption < 0) {
             return;
         }
+        dropdownFiltered();
         if (keyCode == KEY_ESCAPE) {
             dropdownOption = -1;
-            return;
-        }
-        if (keyCode == KEY_UP) {
-            dropdownHover = clampInt(dropdownHover - 1, 0, n - 1);
+        } else if (keyCode == KEY_UP) {
+            dropdownMove(-1);
         } else if (keyCode == KEY_DOWN) {
-            dropdownHover = clampInt(dropdownHover + 1, 0, n - 1);
-        } else if (keyCode == KEY_ENTER || keyCode == KEY_SPACE) {
-            setOptionValue(dropdownOption, choices[dropdownHover]);
+            dropdownMove(1);
+        } else if (keyCode == KEY_PAGE_UP) {
+            dropdownMove(-Math.max(1, dropdownRows));
+        } else if (keyCode == KEY_PAGE_DOWN) {
+            dropdownMove(Math.max(1, dropdownRows));
+        } else if (keyCode == KEY_HOME) {
+            dropdownHover = dropdownChoiceCount == 0 ? -1 : 0;
+            dropdownScroll = 0;
+        } else if (keyCode == KEY_END) {
+            dropdownHover = dropdownChoiceCount == 0 ? -1 : dropdownChoiceCount - 1;
+            dropdownScroll = Math.max(0, dropdownChoiceCount - dropdownRows);
+        } else if (keyCode == KEY_ENTER) {
+            if (dropdownHover >= 0 && dropdownHover < dropdownChoiceCount) {
+                setOptionValue(dropdownOption, dropdownChoices[dropdownHover]);
+            }
             dropdownOption = -1;
-            return;
-        } else {
-            return;
+        } else if (keyCode == KEY_BACK) {
+            if (dropdownQuery.length() > 0) {
+                dropdownQuery = dropdownQuery.substring(0, dropdownQuery.length() - 1);
+            }
+            dropdownFiltered();
+            dropdownScroll = 0;
+            dropdownHover = dropdownChoiceCount == 0 ? -1 : 0;
+        } else if (typedChar >= 32 && typedChar != 127 && dropdownQuery.length() < MAX_SEARCH) {
+            dropdownQuery += typedChar;
+            dropdownFiltered();
+            dropdownScroll = 0;
+            dropdownHover = dropdownChoiceCount == 0 ? -1 : 0;
         }
-        if (dropdownHover < dropdownScroll) {
-            dropdownScroll = dropdownHover;
-        } else if (dropdownHover >= dropdownScroll + 6) {
-            dropdownScroll = dropdownHover - 5;
+        if (dropdownOption >= 0) {
+            positionDropdown(dropdownOption);
         }
+    }
+
+    /** One click of the enum popup: a row picks, the search field keeps it open. */
+    private boolean dropdownClick(int mouseX, int mouseY) {
+        if (dropdownOption < 0) {
+            return false;
+        }
+        if (!inRect(mouseX, mouseY, dropdownX, dropdownY, dropdownW, dropdownH)) {
+            dropdownOption = -1;
+            return false;
+        }
+        dropdownFiltered();
+        int barX = dropdownX + dropdownW - 6;
+        int barH = dropdownRows * DD_ROW_H;
+        if (dropdownChoiceCount > dropdownRows
+                && inRect(mouseX, mouseY, barX, dropdownRowTop, LIST_BAR_W, barH)) {
+            // Dragging the enum scrollbar: map the click to a content offset.
+            int content = dropdownChoiceCount * DD_ROW_H;
+            int thumbH = Math.max(Math.min(barH * barH / content, barH), Math.min(LIST_THUMB_MIN,
+                    barH / 2));
+            int max = dropdownChoiceCount - dropdownRows;
+            int u = (mouseY - dropdownRowTop - thumbH / 2) * max
+                    / Math.max(1, barH - thumbH);
+            dropdownScroll = clampInt(u, 0, max);
+            return true;
+        }
+        int row = (mouseY - dropdownRowTop) / DD_ROW_H;
+        int choice = dropdownScroll + row;
+        if (row >= 0 && row < dropdownRows && choice >= 0 && choice < dropdownChoiceCount) {
+            setOptionValue(dropdownOption, dropdownChoices[choice]);
+            dropdownOption = -1;
+        }
+        return true;
     }
 
     private void profileRenameKey(char typedChar, int keyCode) {
@@ -16373,9 +16999,7 @@ public class OjbsScreen extends axu {
                 multiFieldBuffer = vals[0];
             }
         } else if (optType[i] == TYPE_AUTOTEXT) {
-            capturingKey = true;
-            captureOption = i;
-            capturePendingKey = -1;
+            armCapture(i);
         }
     }
 
@@ -16417,7 +17041,7 @@ public class OjbsScreen extends axu {
                 beginTextEdit(i);
             }
         } else if (optType[i] == TYPE_ENUM || optType[i] == TYPE_DROPDOWN) {
-            cycleEnum(i, 1);
+            openDropdown(i);
         } else if (optType[i] == TYPE_COLOR) {
             if (pickerOption == i) {
                 pickerOption = -1;
@@ -16426,9 +17050,7 @@ public class OjbsScreen extends axu {
                 openColorPicker(i);
             }
         } else if (optType[i] == TYPE_KEYBIND) {
-            capturingKey = true;
-            captureOption = i;
-            capturePendingKey = -1;
+            armCapture(i);
         } else if (optType[i] == TYPE_TEXT) {
             beginTextEdit(i);
         } else if (optType[i] == TYPE_TRI_STATE) {
@@ -16442,9 +17064,7 @@ public class OjbsScreen extends axu {
                 multiFieldBuffer = vals[0];
             }
         } else if (optType[i] == TYPE_AUTOTEXT) {
-            capturingKey = true;
-            captureOption = i;
-            capturePendingKey = -1;
+            armCapture(i);
         } else if (isCollectionType(i)) {
             optExpand[i] = !optExpand[i];
             optListScroll[i] = 0;
@@ -18431,15 +19051,26 @@ public class OjbsScreen extends axu {
         layoutEmotes();
 
         if (capturingKey) {
-            if (keyCode == KEY_ESCAPE || keyCode == KEY_DELETE || keyCode == KEY_BACK) {
+            if (keyCode == KEY_ESCAPE) {
                 // Esc clears to KEY_NONE (a reset to default is a separate action).
                 assignCaptured("");
+            } else if (keyCode == KEY_DELETE) {
+                captureMods = 0;
+                captureKeyCount = 0;
+                capturePendingKey = -1;
+            } else if (keyCode == KEY_BACK) {
+                if (captureKeyCount > 0) {
+                    captureKeyCount--;
+                }
+            } else if (keyCode == KEY_ENTER) {
+                commitCaptureChord();
             } else if (isCaptureModifier(keyCode)) {
-                // A modifier alone is a chord prefix until it is held 200 ms.
+                // Modifiers accumulate into the chord; a lone one commits after 200 ms.
+                captureMods |= captureModifierFlag(keyCode);
                 capturePendingKey = keyCode;
                 capturePendingSince = System.currentTimeMillis();
             } else if (keyCode != 0) {
-                assignCaptured(captureKeyName(keyCode));
+                captureChordKey(keyCode);
             }
             return;
         }
@@ -18457,7 +19088,7 @@ public class OjbsScreen extends axu {
             return;
         }
         if (dropdownOption >= 0) {
-            dropdownKey(keyCode);
+            dropdownKey(typedChar, keyCode);
             return;
         }
         if (profileEditing) {
@@ -19056,7 +19687,8 @@ public class OjbsScreen extends axu {
                 assignCaptured("");
             } else {
                 // KEY_MOUSE(n+1) travels as the "MOUSE<n+1>" suffix the Rust importer keeps.
-                assignCaptured("MOUSE" + (mouseButton + 1));
+                String[] keys = {"MOUSE" + (mouseButton + 1)};
+                assignCaptured(bindChordText(captureMods, keys, 1));
             }
             return;
         }
@@ -19173,9 +19805,7 @@ public class OjbsScreen extends axu {
                     assignKeybind("");
                     toast("Keybind reset");
                 } else {
-                    capturingKey = true;
-                    captureOption = -1;
-                    capturePendingKey = -1;
+                    armCapture(-1);
                     focusArea = AREA_DETAIL;
                 }
                 return;
@@ -19282,18 +19912,8 @@ public class OjbsScreen extends axu {
         if (textOption >= 0) {
             commitTextEdit(true);
         }
-        if (dropdownOption >= 0) {
-            if (inRect(mouseX, mouseY, dropdownX, dropdownY, dropdownW, dropdownH)) {
-                int row = (mouseY - dropdownY - 1) / 11;
-                String[] choices = optChoices(dropdownOption);
-                int choice = dropdownScroll + row;
-                if (choice >= 0 && choice < choices.length) {
-                    setOptionValue(dropdownOption, choices[choice]);
-                    dropdownOption = -1;
-                }
-                return;
-            }
-            dropdownOption = -1;
+        if (dropdownClick(mouseX, mouseY)) {
+            return;
         }
         if (inRect(mouseX, mouseY, contentX, contentY + 3, 25, 18)) {
             if (canClose) {
@@ -19324,9 +19944,7 @@ public class OjbsScreen extends axu {
                 assignKeybind("");
                 toast("Keybind reset");
             } else {
-                capturingKey = true;
-                captureOption = -1;
-                capturePendingKey = -1;
+                armCapture(-1);
                 focusArea = AREA_DETAIL;
             }
             return;
@@ -19394,18 +20012,8 @@ public class OjbsScreen extends axu {
             focusArea = AREA_DETAIL;
             return;
         }
-        if (dropdownOption >= 0) {
-            if (inRect(mouseX, mouseY, dropdownX, dropdownY, dropdownW, dropdownH)) {
-                int row = (mouseY - dropdownY - 1) / 11;
-                String[] choices = optChoices(dropdownOption);
-                int choice = dropdownScroll + row;
-                if (choice >= 0 && choice < choices.length) {
-                    setOptionValue(dropdownOption, choices[choice]);
-                    dropdownOption = -1;
-                }
-                return;
-            }
-            dropdownOption = -1;
+        if (dropdownClick(mouseX, mouseY)) {
+            return;
         }
         if (pickerOption >= 0 && pickerClick(mouseX, mouseY)) {
             return;
@@ -19558,6 +20166,11 @@ public class OjbsScreen extends axu {
             }
             if (pickerDrag >= 1 && pickerDrag <= 3) {
                 commitPicker();
+            } else if (pickerDrag == 4) {
+                if (pickerOption >= 0) {
+                    pushChromaEdit(pickerOption);
+                }
+                pickerDrag = 0;
             } else {
                 pickerDrag = 0;
             }
@@ -19653,6 +20266,12 @@ public class OjbsScreen extends axu {
 
             int mouseX = Mouse.getEventX() * this.l / Math.max(1, this.j.d);
             int mouseY = this.m - Mouse.getEventY() * this.m / Math.max(1, this.j.e) - 1;
+            if (dropdownOption >= 0) {
+                // The enum popup is modal over the option list: the wheel walks its rows.
+                dropdownMove(wheel > 0 ? -1 : 1);
+                consecutiveErrors = 0;
+                return;
+            }
             // An open list widget takes the wheel first: 5 px quantiser over its own offset.
             for (int i = 0; i < optCount; i++) {
                 if (optRowY[i] < 0 || !optExpand[i] || !isCollectionType(i)) {
@@ -19681,16 +20300,7 @@ public class OjbsScreen extends axu {
             }
             int step = wheel > 0 ? -3 : 3;
             if (selectedTab == TAB_MODS) {
-                if (dropdownOption >= 0) {
-                    String[] choices = optChoices(dropdownOption);
-                    dropdownHover = clampInt(dropdownHover + (wheel > 0 ? -1 : 1),
-                            0, Math.max(0, choices.length - 1));
-                    if (dropdownHover < dropdownScroll) {
-                        dropdownScroll = dropdownHover;
-                    } else if (dropdownHover >= dropdownScroll + 6) {
-                        dropdownScroll = dropdownHover - 5;
-                    }
-                } else if (detailOpen && inRect(mouseX, mouseY, contentX, optionTop, contentW,
+                if (detailOpen && inRect(mouseX, mouseY, contentX, optionTop, contentW,
                         optionBottom - optionTop)) {
                     optScroll = clampInt(optScroll + (wheel > 0 ? -1 : 1), 0,
                             Math.max(0, optMaxScroll));
@@ -19729,15 +20339,6 @@ public class OjbsScreen extends axu {
                                 Math.max(0, chatTabListBottom - chatTabListTop))) {
                     chatTabScroll = clampInt(chatTabScroll + (wheel > 0 ? -1 : 1), 0,
                             Math.max(0, OjbsHelper.getChatTabCount() - 1));
-                } else if (dropdownOption >= 0) {
-                    String[] choices = optChoices(dropdownOption);
-                    dropdownHover = clampInt(dropdownHover + (wheel > 0 ? -1 : 1),
-                            0, Math.max(0, choices.length - 1));
-                    if (dropdownHover < dropdownScroll) {
-                        dropdownScroll = dropdownHover;
-                    } else if (dropdownHover >= dropdownScroll + 6) {
-                        dropdownScroll = dropdownHover - 5;
-                    }
                 } else if (inRect(mouseX, mouseY, contentX, settingsOptionsTop, contentW,
                         Math.max(0, settingsOptionsBottom - settingsOptionsTop))) {
                     optScroll = clampInt(optScroll + (wheel > 0 ? -1 : 1), 0,
