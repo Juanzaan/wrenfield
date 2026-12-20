@@ -814,6 +814,14 @@ public class OjbsScreen extends axu {
     private static final int TYPE_SCROLL_LIST = 13;
     /** Auto-text hotkey: key chip, command field, deny and lock icons. */
     private static final int TYPE_AUTOTEXT = 14;
+    /** Sound picker: 14 px row, current id, cycles the helper catalog when reachable. */
+    private static final int TYPE_SOUND = 15;
+    /** SetOption: member rows in the MultiSelectWidget shape (search + removable). */
+    private static final int TYPE_SET = 16;
+    /** MapOption: key/value rows in the ScrollListWidget shape (no search). */
+    private static final int TYPE_MAP = 17;
+    /** Deepest dotted-key nesting the tree draws; each level indents 15 px. */
+    private static final int MAX_OPTION_DEPTH = 8;
     /** Collection/list widget metrics (CrosshairEditorWidget, MultiSelectWidget, ScrollList). */
     private static final int LIST_CHOICE_CAP = 64;
     private static final int LIST_MAX_H = 140;
@@ -821,6 +829,8 @@ public class OjbsScreen extends axu {
     private static final int LIST_SEARCH_H = 13;
     private static final int LIST_BAR_W = 4;
     private static final int LIST_THUMB_MIN = 16;
+    /** SoundOption volume default (wire.rs DEFAULT_SOUND_VOLUME, 0..100). */
+    private static final int SOUND_VOLUME_DEFAULT = 25;
     /** Multi-number row: N 16x12 fields, 4 px apart. */
     private static final int MULTI_FIELD_MAX = 8;
     private static final int MULTI_FIELD_W = 16;
@@ -1276,6 +1286,21 @@ public class OjbsScreen extends axu {
     private final boolean[] chromaOn = new boolean[OjbsHelper.MAX_OPTION_SPECS];
     private final int[] chromaType = new int[OjbsHelper.MAX_OPTION_SPECS];
     private final int[] chromaSpeed = new int[OjbsHelper.MAX_OPTION_SPECS];
+    /**
+     * Option tree derived from dotted keys: the wire keeps a child under its parent as a
+     * key prefix ({@code hud.x} under {@code hud}), so parent and depth come from the key.
+     */
+    private final int[] optParent = new int[OjbsHelper.MAX_OPTION_SPECS];
+    private final int[] optDepth = new int[OjbsHelper.MAX_OPTION_SPECS];
+    private final int[] optChildCount = new int[OjbsHelper.MAX_OPTION_SPECS];
+    /** Expandable toggle state, collapsed by default, and its 90-degree chevron. */
+    private final boolean[] optTreeOpen = new boolean[OjbsHelper.MAX_OPTION_SPECS];
+    private final long[] chevronStart = new long[OjbsHelper.MAX_OPTION_SPECS];
+    private final float[] chevronFrom = new float[OjbsHelper.MAX_OPTION_SPECS];
+    /** Sound picker: per-row volume (from the wire {@code volume} flag) and the catalog. */
+    private final int[] optVolume = new int[OjbsHelper.MAX_OPTION_SPECS];
+    private String[] soundCatalog;
+    private boolean soundCatalogProbed;
     private int hoverOption = -1;
     /** Last hovered row and when the hover moved, for the 100 ms tri-state hover lerp. */
     private int lastHoverOption = -1;
@@ -3579,11 +3604,19 @@ public class OjbsScreen extends axu {
             }
         }
         int midY = y + (OPTION_ROW_H - this.q.a) / 2;
+        if (optDepth[i] > 0) {
+            // Indent guide: one faint hairline per ancestor level, left of the cell.
+            for (int level = optDepth[i]; level > 0; level--) {
+                fill(x - DETAIL_INDENT / 2 - 1 - (level - 1) * DETAIL_INDENT, y, 1,
+                        OPTION_ROW_H, 0x18FFFFFF);
+            }
+        }
         int labelX = x + DETAIL_INDENT;
         int labelRight = optWidgetX[i] - 4;
         boolean selfLabel = optType[i] == TYPE_BOOLEAN || optType[i] == TYPE_TRI_STATE
                 || optType[i] == TYPE_INT || optType[i] == TYPE_FLOAT
-                || optType[i] == TYPE_AUTOTEXT || isCollectionType(i);
+                || optType[i] == TYPE_AUTOTEXT || optType[i] == TYPE_SOUND
+                || isCollectionType(i);
         if (!selfLabel) {
             this.q.a(fit(optLabel[i], Math.max(1, labelRight - labelX)), labelX, midY,
                     inert ? TEXT_DISABLED : LUNAR_OPTION_LABEL);
@@ -3594,8 +3627,13 @@ public class OjbsScreen extends axu {
 
         if (optType[i] == TYPE_BOOLEAN) {
             drawOptionToggle(i, optWidgetX[i], y + 2, i == hoverOption);
-            this.q.a(fit(optLabel[i], Math.max(1, x + w - 4 - (optWidgetX[i] + 36))),
+            int chevronRoom = isExpandableToggle(i) ? 14 : 0;
+            this.q.a(fit(optLabel[i],
+                            Math.max(1, x + w - 4 - chevronRoom - (optWidgetX[i] + 36))),
                     optWidgetX[i] + 36, y + 3, inert ? TEXT_DISABLED : LUNAR_OPTION_LABEL);
+            if (isExpandableToggle(i)) {
+                drawTreeChevron(i, x + w - 11, y + 7);
+            }
         } else if (optType[i] == TYPE_TRI_STATE) {
             drawTriGroup(i, x, y);
         } else if (optType[i] == TYPE_ENUM || optType[i] == TYPE_DROPDOWN) {
@@ -3615,14 +3653,14 @@ public class OjbsScreen extends axu {
             drawMultiNumber(i, y);
         } else if (optType[i] == TYPE_AUTOTEXT) {
             drawAutoText(i, x, y, w);
-        } else if (optType[i] == TYPE_MULTI_SELECT || optType[i] == TYPE_LIST
-                || optType[i] == TYPE_SCROLL_LIST) {
+        } else if (optType[i] == TYPE_SOUND) {
+            drawSoundRow(i, x, y, w, inert);
+        } else if (isCollectionType(i)) {
             drawCollection(i, x, y, w);
         } else {
             drawNumberRow(i, x, y, w);
         }
-        if (inert && optType[i] != TYPE_MULTI_SELECT && optType[i] != TYPE_LIST
-                && optType[i] != TYPE_SCROLL_LIST) {
+        if (inert && !isCollectionType(i)) {
             roundedOutline(optWidgetX[i], y + 4, optWidgetW[i], headH - 8, RADIUS_CHIP,
                     0x20FFFFFF);
         }
@@ -3732,6 +3770,133 @@ public class OjbsScreen extends axu {
         }
         fill(cx + 1, cy - r - 1, 2, 1, argb);
         fill(cx + 2, cy - r, 1, 1, argb);
+    }
+
+    /** 8x8 chevron turning from right (0) to down (90 degrees) over 200 ms. */
+    private void drawTreeChevron(int i, int px, int py) {
+        float turn = chevronPosition(i) * (float) (Math.PI / 2.0);
+        float cos = (float) Math.cos(turn);
+        float sin = (float) Math.sin(turn);
+        drawRotatedArm(px, py, -2, -3, 2, 0, cos, sin);
+        drawRotatedArm(px, py, 2, 0, -2, 3, cos, sin);
+    }
+
+    private void drawRotatedArm(int px, int py, int x0, int y0, int x1, int y1,
+            float cos, float sin) {
+        int steps = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)) * 2;
+        for (int k = 0; k <= steps; k++) {
+            float u = steps == 0 ? 0.0f : k / (float) steps;
+            float x = x0 + (x1 - x0) * u;
+            float y = y0 + (y1 - y0) * u;
+            fill(px + Math.round(x * cos - y * sin), py + Math.round(x * sin + y * cos),
+                    1, 1, TEXT_DIM);
+        }
+    }
+
+    /**
+     * SoundListOptionWidget header (research/108 section 11): 14 px row, current id, reset
+     * when non-default. With a reachable catalog the value cycles; without one it is the
+     * shared 90x12 text editor, so a sound id is never guessed.
+     */
+    private void drawSoundRow(int i, int x, int y, int w, boolean inert) {
+        String[] ids = soundCatalog();
+        boolean editing = textOption == i;
+        int vx = optWidgetX[i];
+        int vw = optWidgetW[i];
+        String shown = optValue[i] == null ? "" : optValue[i];
+        if (ids.length > 0) {
+            String name = shown.length() == 0 ? "none" : shown;
+            if (optVolume[i] != SOUND_VOLUME_DEFAULT) {
+                name = name + " \u00b7 " + optVolume[i] + "%";
+            }
+            this.q.a(fit(name, vw), vx, y + 3, inert ? TEXT_DISABLED : OPTION_VALUE_DIM);
+        } else {
+            roundRect(vx, y + 1, vw, 12, RADIUS_CHIP, FIELD_BG);
+            roundedOutline(vx, y + 1, vw, 12, RADIUS_CHIP, editing ? ACCENT : PANEL_BORDER);
+            String text = editing ? textOptionBuffer : shown;
+            if (text.length() == 0 && !editing) {
+                this.q.a("sound id", vx + 3, y + 3, FIELD_PLACEHOLDER);
+            } else {
+                this.q.a(fit(text + (editing && (tick / 6) % 2 == 0 ? "_" : ""), vw - 6),
+                        vx + 3, y + 3, FIELD_TEXT);
+            }
+        }
+        if (!inert && shown.length() > 0 && !shown.equals(optDefault[i])) {
+            drawSmallReset(x + w - 19, y + 4, 6, TEXT_DIM);
+        }
+        drawChevronDown(x + w - 9, y + 4, TEXT_DIM);
+        this.q.a(fit(optLabel[i], Math.max(1, vx - 8 - (x + DETAIL_INDENT))),
+                x + DETAIL_INDENT, y + 3, inert ? TEXT_DISABLED : LUNAR_OPTION_LABEL);
+    }
+
+    /**
+     * The helper's registered sound ids, probed once by reflection. OjbsHelper does not
+     * publish a catalog today (the ids live in ojbs-core), so this stays empty and the
+     * row falls back to the text editor instead of inventing a list.
+     */
+    private String[] soundCatalog() {
+        if (soundCatalogProbed) {
+            return soundCatalog;
+        }
+        soundCatalogProbed = true;
+        String[] found = new String[0];
+        String[] names = {"getSoundCatalog", "getSoundIds", "getRegisteredSounds", "getSounds"};
+        for (int n = 0; n < names.length && found.length == 0; n++) {
+            try {
+                java.lang.reflect.Method m = OjbsHelper.class.getMethod(names[n]);
+                found = toSoundIds(m.invoke(null));
+            } catch (Throwable ignored) {
+                // no such getter: try the next name
+            }
+        }
+        soundCatalog = found;
+        return soundCatalog;
+    }
+
+    /** Bounded id list from whatever a catalog getter returns; 256 ids at most. */
+    private static String[] toSoundIds(Object source) {
+        java.util.ArrayList<String> ids = new java.util.ArrayList<String>();
+        if (source instanceof String[]) {
+            String[] rows = (String[]) source;
+            for (int k = 0; k < rows.length && ids.size() < 256; k++) {
+                if (rows[k] != null && rows[k].trim().length() > 0) {
+                    ids.add(rows[k].trim());
+                }
+            }
+        } else if (source instanceof String) {
+            String[] rows = ((String) source).split("[,;\\s]+");
+            for (int k = 0; k < rows.length && ids.size() < 256; k++) {
+                if (rows[k].trim().length() > 0) {
+                    ids.add(rows[k].trim());
+                }
+            }
+        } else if (source instanceof Iterable) {
+            for (Object item : (Iterable<?>) source) {
+                if (item != null && ids.size() < 256) {
+                    ids.add(String.valueOf(item));
+                }
+            }
+        }
+        return ids.toArray(new String[0]);
+    }
+
+    /** Next/previous registered sound, previewed; a no-op without a catalog. */
+    private void cycleSound(int i, int direction) {
+        String[] ids = soundCatalog();
+        if (ids.length == 0) {
+            return;
+        }
+        int at = -1;
+        for (int k = 0; k < ids.length; k++) {
+            if (ids[k].equalsIgnoreCase(optValue[i])) {
+                at = k;
+                break;
+            }
+        }
+        at = at < 0 ? (direction > 0 ? 0 : ids.length - 1)
+                : ((at + direction) % ids.length + ids.length) % ids.length;
+        setOptionValue(i, ids[at]);
+        OjbsHelper.playSound(ids[at], 1.0f, 1.0f);
     }
 
     private void drawNumberRow(int i, int x, int y, int w) {
@@ -3950,7 +4115,7 @@ public class OjbsScreen extends axu {
         }
         int top;
         int bottom = y + h - 2;
-        if (optType[i] != TYPE_SCROLL_LIST) {
+        if (!isScrollStyleCollection(i)) {
             roundRect(x, y + 2, Math.max(10, w - 8), LIST_SEARCH_H, RADIUS_CHIP, FIELD_BG);
             roundedOutline(x, y + 2, Math.max(10, w - 8), LIST_SEARCH_H, RADIUS_CHIP, PANEL_BORDER);
             drawMagnifier(x + 4, y + 5, TEXT_DIM);
@@ -3965,8 +4130,8 @@ public class OjbsScreen extends axu {
                 drawSmallReset(x + w - 8, y + 3, 6, TEXT_DIM);
             }
         }
-        int barX = optType[i] == TYPE_SCROLL_LIST ? x + w - 14 : x + w - 4;
-        int barH = Math.max(0, bottom - top - (optType[i] == TYPE_SCROLL_LIST ? 2 : 4));
+        int barX = isScrollStyleCollection(i) ? x + w - 14 : x + w - 4;
+        int barH = Math.max(0, bottom - top - (isScrollStyleCollection(i) ? 2 : 4));
         int rows = Math.max(1, (bottom - top) / LIST_ROW_H);
         int count = collectListRows(i);
         int maxScroll = Math.max(0, count - rows);
@@ -3990,6 +4155,9 @@ public class OjbsScreen extends axu {
             if (optType[i] == TYPE_SCROLL_LIST) {
                 drawUpDownArrows(x + 2, ry, index > 0, index < count - 1);
                 this.q.a(fit(listRowIds[index], Math.max(1, w - 30)), x + 14, ry + 2, TEXT);
+            } else if (optType[i] == TYPE_MAP) {
+                // MapOption rows are key = value; there is no add/remove choice list.
+                this.q.a(fit(listRowIds[index], Math.max(1, w - 16)), x + 6, ry + 2, TEXT_DIM);
             } else {
                 if (selected) {
                     drawAcceptIcon(x + 4, ry + 4, OK);
@@ -4008,16 +4176,37 @@ public class OjbsScreen extends axu {
         if (optType[i] == TYPE_MULTI_SELECT) {
             return csvCount(optValue[i]) + " selected";
         }
+        if (optType[i] == TYPE_SET) {
+            return csvCount(optValue[i]) + " values";
+        }
+        if (optType[i] == TYPE_MAP) {
+            return mapEntryCount(optValue[i]) + " entries";
+        }
         return csvCount(optValue[i]) + " items";
     }
 
-    /** Fills the row scratch for one list option; returns the row count. */
+    /** True for the no-search collection shape (ScrollListWidget): map and scroll list. */
+    private boolean isScrollStyleCollection(int i) {
+        return optType[i] == TYPE_SCROLL_LIST || optType[i] == TYPE_MAP;
+    }
+
+    /**
+     * Fills the row scratch for one list option; returns the row count.
+     * multiSelect/itemSelect: choices from the default column, selected from the value.
+     * set: current members, all selected (a click removes, search+Enter adds).
+     * map: {@code key = value} pairs read from the tagged payload.
+     * list/scrollList: the value rows.
+     */
     private int collectListRows(int i) {
         int n = 0;
         String query = (optSearchText[i] == null ? "" : optSearchText[i])
                 .toLowerCase(java.util.Locale.ROOT);
-        if (optType[i] == TYPE_MULTI_SELECT) {
-            String[] choices = optDefault[i] == null ? new String[0] : optDefault[i].split(",");
+        if (optType[i] == TYPE_MAP) {
+            return collectMapRows(i, query);
+        }
+        if (optType[i] == TYPE_MULTI_SELECT || optType[i] == TYPE_SET) {
+            String source = optType[i] == TYPE_SET ? optValue[i] : optDefault[i];
+            String[] choices = source == null ? new String[0] : source.split(",");
             for (int k = 0; k < choices.length && n < LIST_CHOICE_CAP; k++) {
                 String id = choices[k].trim();
                 if (id.length() == 0) {
@@ -4062,6 +4251,78 @@ public class OjbsScreen extends axu {
             }
         }
         return n;
+    }
+
+    /** Reads the {@code {"map":[[k,v],...]}} payload into the row scratch. */
+    private int collectMapRows(int i, String query) {
+        String s = optValue[i];
+        if (s == null || s.length() == 0) {
+            return 0;
+        }
+        int at = s.indexOf('[');
+        if (at < 0) {
+            return 0;
+        }
+        int n = 0;
+        int[] next = new int[1];
+        at++;
+        while (at < s.length() && n < LIST_CHOICE_CAP) {
+            while (at < s.length()
+                    && (Character.isWhitespace(s.charAt(at)) || s.charAt(at) == ',')) {
+                at++;
+            }
+            if (at >= s.length() || s.charAt(at) == ']') {
+                break;
+            }
+            if (s.charAt(at) != '[') {
+                at++;
+                continue;
+            }
+            at++;
+            String key = jsonReadValue(s, at, next, 0);
+            at = next[0];
+            while (at < s.length()
+                    && (Character.isWhitespace(s.charAt(at)) || s.charAt(at) == ',')) {
+                at++;
+            }
+            String value = jsonReadValue(s, at, next, 0);
+            at = next[0];
+            while (at < s.length() && s.charAt(at) != ']') {
+                at++;
+            }
+            if (at < s.length()) {
+                at++;
+            }
+            String row = key + " = " + value;
+            if (query.length() == 0
+                    || row.toLowerCase(java.util.Locale.ROOT).indexOf(query) >= 0) {
+                listRowIds[n] = row;
+                listRowSel[n] = false;
+                n++;
+            }
+        }
+        return n;
+    }
+
+    /** Entry count of a map payload without materialising it. */
+    private static int mapEntryCount(String s) {
+        if (s == null) {
+            return 0;
+        }
+        int count = 0;
+        int depth = 0;
+        for (int k = 0; k < s.length(); k++) {
+            char c = s.charAt(k);
+            if (c == '[') {
+                depth++;
+                if (depth == 2) {
+                    count++;
+                }
+            } else if (c == ']') {
+                depth--;
+            }
+        }
+        return count;
     }
 
     private static boolean csvContains(String csv, String id) {
@@ -8695,6 +8956,7 @@ public class OjbsScreen extends axu {
             optClash[i] = false;
             optClashWith[i] = "";
         }
+        buildOptionTree();
         optCursor = 0;
         optScroll = 0;
         optionQuery = "";
@@ -8806,6 +9068,15 @@ public class OjbsScreen extends axu {
         }
         if ("autotext".equals(type) || "autotext-hotkey".equals(type)) {
             return TYPE_AUTOTEXT;
+        }
+        if ("sound".equals(type)) {
+            return TYPE_SOUND;
+        }
+        if ("set".equals(type)) {
+            return TYPE_SET;
+        }
+        if ("map".equals(type)) {
+            return TYPE_MAP;
         }
         return TYPE_BOOLEAN;
     }
@@ -13617,16 +13888,20 @@ public class OjbsScreen extends axu {
         if (optType[i] == TYPE_COLOR) {
             return pickerOption == i ? PICKER_EXPANDED_H : PICKER_COLLAPSED_H;
         }
-        if (optType[i] == TYPE_MULTI_SELECT || optType[i] == TYPE_LIST
-                || optType[i] == TYPE_SCROLL_LIST) {
+        if (isCollectionType(i)) {
             return optExpand[i] ? collectionHeight(i) : OPTION_ROW_H;
+        }
+        if (isExpandableToggle(i) && optTreeOpen[i]) {
+            // ExpandableListOptionWidget: child height + 7. The children are their own
+            // rows here, so the 7 is the pad under the header.
+            return OPTION_ROW_H + EXPAND_CHILD_PAD;
         }
         return OPTION_ROW_H;
     }
 
     private int collectionHeight(int i) {
         int rows = Math.min(10, Math.max(1, collectionRowCount(i)));
-        if (optType[i] == TYPE_SCROLL_LIST) {
+        if (isScrollStyleCollection(i)) {
             return Math.min(LIST_MAX_H, rows * LIST_ROW_H + 2);
         }
         return Math.min(LIST_MAX_H, 17 + rows * LIST_ROW_H + 2);
@@ -13635,6 +13910,9 @@ public class OjbsScreen extends axu {
     private int collectionRowCount(int i) {
         if (optType[i] == TYPE_MULTI_SELECT) {
             return csvCount(optDefault[i]);
+        }
+        if (optType[i] == TYPE_MAP) {
+            return mapEntryCount(optValue[i]);
         }
         return csvCount(optValue[i]);
     }
@@ -13654,14 +13932,27 @@ public class OjbsScreen extends axu {
     }
 
     private void placeOption(int i, int x, int y, int w) {
+        // Dotted-key nesting indents the whole cell (15 px per level); the row keeps its
+        // pack slot, the widget just lives inside the narrower cell.
+        int indent = Math.min(optDepth[i] * DETAIL_INDENT, Math.max(0, w / 2));
         optRowY[i] = y;
-        optCellX[i] = x;
-        optCellW[i] = w;
-        layoutOptionWidget(i, x, y, w);
+        optCellX[i] = x + indent;
+        optCellW[i] = w - indent;
+        layoutOptionWidget(i, x + indent, y, w - indent);
     }
 
-    /** Half-width options pair into two columns (toggles and the tri-state group). */
+    /**
+     * Half-width options pair into two columns. Lunar derives it from the display flag:
+     * toggles (collapsed) and the tri-state group are half, an expanded toggle is full,
+     * and every other widget - enum, keybind, collection, sound - is full width.
+     */
     private boolean isHalfOption(int i) {
+        if (isExpandableToggle(i) && optTreeOpen[i]) {
+            return false;
+        }
+        if (optType[i] == TYPE_SOUND) {
+            return false;
+        }
         return optType[i] == TYPE_BOOLEAN || optType[i] == TYPE_TRI_STATE;
     }
 
@@ -13674,7 +13965,11 @@ public class OjbsScreen extends axu {
         optFilterCount = 0;
         if (optionQuery.length() == 0) {
             for (int i = 0; i < optCount && optFilterCount < optFilter.length; i++) {
-                optFilter[optFilterCount++] = i;
+                // A collapsed expandable toggle hides its descendants; a search query
+                // ignores the tree so a match under a closed parent is still reachable.
+                if (treeRowVisible(i)) {
+                    optFilter[optFilterCount++] = i;
+                }
             }
             return;
         }
@@ -13838,8 +14133,13 @@ public class OjbsScreen extends axu {
             optWidgetW[i] = Math.min(KEYBIND_CHIP_W, Math.max(20, w / 4));
             optWidgetX[i] = Math.max(x + 40, x + w - 90);
             optTrackW[i] = 0;
-        } else if (optType[i] == TYPE_MULTI_SELECT || optType[i] == TYPE_LIST
-                || optType[i] == TYPE_SCROLL_LIST) {
+        } else if (optType[i] == TYPE_SOUND) {
+            // SoundListOptionWidget header: value field, 6x6 reset at x+w-19, chevron -9.
+            int fieldW = Math.min(90, Math.max(24, w - 62));
+            optWidgetW[i] = fieldW;
+            optWidgetX[i] = Math.max(x + 40, x + w - 22 - fieldW);
+            optTrackW[i] = 0;
+        } else if (isCollectionType(i)) {
             // The whole cell is the widget: search row plus the list viewport below it.
             optWidgetX[i] = x;
             optWidgetW[i] = w;
@@ -14321,9 +14621,11 @@ public class OjbsScreen extends axu {
         for (int i = 0; i < optCount; i++) {
             parseOptionSpec(i, specs[i]);
             optInert[i] = false;
+            optHeader[i] = false;
             optClash[i] = false;
             optClashWith[i] = "";
         }
+        buildOptionTree();
         optCursor = 0;
         optScroll = 0;
         optionQuery = "";
@@ -14382,6 +14684,12 @@ public class OjbsScreen extends axu {
         } else if ("autotext".equals(type) || "autotext-hotkey".equals(type)
                 || "autotexthotkey".equals(type)) {
             optType[i] = TYPE_AUTOTEXT;
+        } else if ("sound".equals(type)) {
+            optType[i] = TYPE_SOUND;
+        } else if ("set".equals(type)) {
+            optType[i] = TYPE_SET;
+        } else if ("map".equals(type)) {
+            optType[i] = TYPE_MAP;
         } else if ("text".equals(type) || "string".equals(type)) {
             optType[i] = TYPE_TEXT;
         } else if ("keybind".equals(type)) {
@@ -14396,6 +14704,11 @@ public class OjbsScreen extends axu {
         optMin[i] = field(f, 4, "0");
         optMax[i] = field(f, 5, "1");
         optLabel[i] = field(f, 6, optKey[i]);
+        optVolume[i] = SOUND_VOLUME_DEFAULT;
+        // The bridge folds every non-numeric wire type onto boolean (OjbsHelper
+        // hudWireScreenType), so the real widget is recovered from the value: tagged JSON
+        // payloads from wire.rs are exact, then keybind/text by shape.
+        decodeTaggedPayload(i);
         normalizeOption(i);
         if (optType[i] == TYPE_BOOLEAN) {
             String v = optValue[i];
@@ -14403,6 +14716,11 @@ public class OjbsScreen extends axu {
                 // A string/keybind spec coerced by the fixed bridge: recover the widget
                 // from the value's shape instead of dropping it to a toggle.
                 optType[i] = isKnownKeyName(v) ? TYPE_KEYBIND : TYPE_TEXT;
+                if (optType[i] == TYPE_TEXT && looksLikeSoundOption(i)) {
+                    // Sound ids are text too; the key names the family when the
+                    // bridge dropped the "sound" token.
+                    optType[i] = TYPE_SOUND;
+                }
             }
         }
         if (optType[i] == TYPE_KEYBIND) {
@@ -14512,6 +14830,425 @@ public class OjbsScreen extends axu {
                 optValue[i] = bindStore(v) + ";";
             }
         }
+    }
+
+    // ---- pushed value payloads and the dotted option tree -------------------------------
+    // The 9-field wire form (crates/ojbs-core/src/options/wire.rs) carries collection
+    // values as tagged JSON. OjbsHelper folds every non-numeric type onto boolean, so the
+    // widget is recovered from the payload here; the reader is bounded by the line cap and
+    // a hard nesting limit of 8.
+
+    /** Decodes one tagged payload and switches the row to the widget it names. */
+    private void decodeTaggedPayload(int i) {
+        String raw = optValue[i];
+        if (raw == null) {
+            return;
+        }
+        String s = raw.trim();
+        if (s.length() == 0 || (s.charAt(0) != '{' && s.charAt(0) != '[')) {
+            return;
+        }
+        if (s.charAt(0) == '[') {
+            optType[i] = TYPE_LIST;
+            optValue[i] = joinCsv(jsonArrayText(s, LIST_CHOICE_CAP));
+            optDefault[i] = optValue[i];
+            return;
+        }
+        String label = jsonObjectKey(s);
+        if ("mn".equals(label)) {
+            optType[i] = TYPE_MULTI_NUMBER;
+            optValue[i] = joinCsv(jsonArrayText(s, MULTI_FIELD_MAX));
+            optDefault[i] = optValue[i];
+        } else if ("set".equals(label)) {
+            optType[i] = TYPE_SET;
+            optValue[i] = joinCsv(jsonArrayText(s, LIST_CHOICE_CAP));
+        } else if ("map".equals(label)) {
+            // Entries are read from the JSON text when the widget opens; the raw payload
+            // is kept so a round trip never has to invent a map encoding.
+            optType[i] = TYPE_MAP;
+        } else if ("ms".equals(label) || "is".equals(label)) {
+            optType[i] = TYPE_MULTI_SELECT;
+            optValue[i] = joinCsv(jsonArrayText(s, LIST_CHOICE_CAP));
+            optDefault[i] = optValue[i];
+        } else if ("snd".equals(label)) {
+            String[] items = jsonArrayText(s, 2);
+            optType[i] = TYPE_SOUND;
+            optValue[i] = items.length > 0 ? items[0] : "";
+            optDefault[i] = optValue[i];
+            if (items.length > 1) {
+                optVolume[i] = clampInt((int) parseDouble(items[1], SOUND_VOLUME_DEFAULT),
+                        0, 100);
+            }
+        } else if ("tri".equals(label)) {
+            optType[i] = TYPE_TRI_STATE;
+            optValue[i] = jsonValueAfterTag(s);
+        } else if ("ath".equals(label)) {
+            String v = jsonValueAfterTag(s);
+            optType[i] = TYPE_AUTOTEXT;
+            optValue[i] = v.indexOf(';') >= 0 ? v : bindStore(v) + ";";
+        } else if ("dd".equals(label) || "nd".equals(label) || "ddl".equals(label)) {
+            optType[i] = TYPE_DROPDOWN;
+            optValue[i] = jsonValueAfterTag(s);
+        } else if ("c".equals(label)) {
+            String[] items = jsonArrayText(s, 4);
+            optType[i] = TYPE_COLOR;
+            if (items.length > 0) {
+                optValue[i] = formatColorHex((int) parseDouble(items[0], -1));
+                optDefault[i] = optValue[i];
+            }
+            if (items.length > 1) {
+                chromaOn[i] = parseDouble(items[1], 0) != 0;
+            }
+            if (items.length > 2) {
+                chromaSpeed[i] = clampInt((int) parseDouble(items[2], CHROMA_SPEED_DEFAULT),
+                        CHROMA_SPEED_MIN, CHROMA_SPEED_MAX);
+            }
+            if (items.length > 3) {
+                chromaType[i] = "shift".equalsIgnoreCase(items[3]) ? CHROMA_SHIFT : CHROMA_WAVE;
+            }
+        } else if ("k".equals(label) || "mk".equals(label)) {
+            String[] items = jsonArrayText(s, 2);
+            String key = items.length > 0 ? items[0] : "";
+            String mods = items.length > 1 ? items[1] : "";
+            optType[i] = TYPE_KEYBIND;
+            optValue[i] = bindStore(modifierPrefix(mods) + key);
+            optDefault[i] = optValue[i];
+        } else if ("e".equals(label)) {
+            String[] items = jsonArrayText(s, 2);
+            optType[i] = TYPE_ENUM;
+            optValue[i] = items.length > 0 ? items[0] : "";
+            optDefault[i] = items.length > 1 ? items[1] : optValue[i];
+        }
+    }
+
+    /** The value of a one-field object, as display text. */
+    private static String jsonValueAfterTag(String s) {
+        int colon = s.indexOf(':');
+        int[] next = new int[1];
+        return jsonReadValue(s, colon < 0 ? s.length() : colon + 1, next, 0);
+    }
+
+    private static String jsonObjectKey(String s) {
+        if (s == null || s.length() < 3 || s.charAt(0) != '{') {
+            return "";
+        }
+        int at = 1;
+        while (at < s.length() && Character.isWhitespace(s.charAt(at))) {
+            at++;
+        }
+        if (at >= s.length() || s.charAt(at) != '"') {
+            return "";
+        }
+        StringBuilder out = new StringBuilder();
+        jsonReadString(s, at, out);
+        return out.toString();
+    }
+
+    private static String[] jsonArrayText(String s, int cap) {
+        String[] out = new String[Math.max(1, Math.min(cap, 64))];
+        int open = s.indexOf('[');
+        if (open < 0) {
+            return new String[0];
+        }
+        int[] next = new int[1];
+        int count = jsonReadArray(s, open, out, out.length, next, 0);
+        String[] trimmed = new String[count];
+        System.arraycopy(out, 0, trimmed, 0, count);
+        return trimmed;
+    }
+
+    /**
+     * Reads a JSON array into display texts. Bounded by {@code cap} items and
+     * {@code depth <= 8}; a malformed tail just ends the read.
+     */
+    private static int jsonReadArray(String s, int at, String[] out, int cap, int[] next,
+            int depth) {
+        int n = s.length();
+        while (at < n && Character.isWhitespace(s.charAt(at))) {
+            at++;
+        }
+        if (at >= n || s.charAt(at) != '[' || depth > 8) {
+            next[0] = at;
+            return 0;
+        }
+        at++;
+        int count = 0;
+        while (at < n) {
+            while (at < n && Character.isWhitespace(s.charAt(at))) {
+                at++;
+            }
+            if (at < n && s.charAt(at) == ']') {
+                at++;
+                break;
+            }
+            String item = jsonReadValue(s, at, next, depth + 1);
+            at = next[0];
+            if (count < cap) {
+                out[count++] = item;
+            }
+            while (at < n && (Character.isWhitespace(s.charAt(at)) || s.charAt(at) == ',')) {
+                at++;
+            }
+        }
+        next[0] = at;
+        return count;
+    }
+
+    /** Reads one JSON value as display text; {@code next[0]} is the index after it. */
+    private static String jsonReadValue(String s, int at, int[] next, int depth) {
+        int n = s.length();
+        while (at < n && Character.isWhitespace(s.charAt(at))) {
+            at++;
+        }
+        if (at >= n || depth > 8) {
+            next[0] = n;
+            return "";
+        }
+        char c = s.charAt(at);
+        if (c == '"') {
+            StringBuilder out = new StringBuilder();
+            at = jsonReadString(s, at, out);
+            next[0] = at;
+            return out.toString();
+        }
+        if (c == '[') {
+            String[] items = new String[16];
+            int count = jsonReadArray(s, at, items, items.length, next, depth);
+            return joinCsv(items, count);
+        }
+        if (c == '{') {
+            at++;
+            while (at < n && Character.isWhitespace(s.charAt(at))) {
+                at++;
+            }
+            String key = "";
+            if (at < n && s.charAt(at) == '"') {
+                StringBuilder k = new StringBuilder();
+                at = jsonReadString(s, at, k);
+                key = k.toString();
+            }
+            while (at < n && s.charAt(at) != ':') {
+                at++;
+            }
+            if (at < n) {
+                at++;
+            }
+            String inner;
+            if ("e".equals(key) || "k".equals(key) || "mk".equals(key) || "snd".equals(key)) {
+                // These wrappers repeat the display value as their first array item.
+                String[] items = new String[8];
+                int count = jsonReadArray(s, at, items, items.length, next, depth + 1);
+                at = next[0];
+                inner = count > 0 ? items[0] : "";
+            } else {
+                inner = jsonReadValue(s, at, next, depth + 1);
+                at = next[0];
+            }
+            while (at < n && s.charAt(at) != '}') {
+                at++;
+            }
+            next[0] = at < n ? at + 1 : n;
+            return inner;
+        }
+        int start = at;
+        while (at < n && ",]}: \t\r\n".indexOf(s.charAt(at)) < 0) {
+            at++;
+        }
+        next[0] = at;
+        String literal = s.substring(start, at).trim();
+        return "null".equals(literal) ? "" : literal;
+    }
+
+    /** Reads a JSON string body starting at the opening quote; returns the index after it. */
+    private static int jsonReadString(String s, int at, StringBuilder out) {
+        int n = s.length();
+        if (at >= n || s.charAt(at) != '"') {
+            return at;
+        }
+        at++;
+        while (at < n) {
+            char c = s.charAt(at++);
+            if (c == '"') {
+                break;
+            }
+            if (c == '\\' && at < n) {
+                char e = s.charAt(at++);
+                switch (e) {
+                    case 'n': out.append('\n'); break;
+                    case 't': out.append('\t'); break;
+                    case 'r': out.append('\r'); break;
+                    case 'b': out.append('\b'); break;
+                    case 'f': out.append('\f'); break;
+                    case 'u':
+                        if (at + 4 <= n) {
+                            try {
+                                out.append((char) Integer.parseInt(s.substring(at, at + 4), 16));
+                            } catch (NumberFormatException ignored) {
+                                // keep the raw text out of the display
+                            }
+                            at += 4;
+                        }
+                        break;
+                    default: out.append(e); break;
+                }
+            } else {
+                out.append(c);
+            }
+        }
+        return at;
+    }
+
+    private static String joinCsv(String[] items) {
+        return joinCsv(items, items == null ? 0 : items.length);
+    }
+
+    private static String joinCsv(String[] items, int count) {
+        StringBuilder out = new StringBuilder();
+        int n = Math.min(count, items == null ? 0 : items.length);
+        for (int k = 0; k < n; k++) {
+            if (items[k] == null || items[k].length() == 0) {
+                continue;
+            }
+            if (out.length() > 0) {
+                out.append(',');
+            }
+            out.append(items[k]);
+        }
+        return out.toString();
+    }
+
+    /** "shift+control" -> "CTRL+SHIFT+" in display order; bindDisplay reorders anyway. */
+    private static String modifierPrefix(String mods) {
+        if (mods == null) {
+            return "";
+        }
+        String out = "";
+        String[] parts = mods.split("\\+");
+        for (int k = 0; k < parts.length; k++) {
+            String t = parts[k].trim().toLowerCase(java.util.Locale.ROOT);
+            if ("shift".equals(t)) {
+                out += "SHIFT+";
+            } else if ("control".equals(t) || "ctrl".equals(t)) {
+                out += "CTRL+";
+            } else if ("alt".equals(t)) {
+                out += "ALT+";
+            }
+        }
+        return out;
+    }
+
+    /** A coerced row whose key names a sound family and whose value is an id, not a key. */
+    private boolean looksLikeSoundOption(int i) {
+        String key = optKey[i] == null ? "" : optKey[i].toLowerCase(java.util.Locale.ROOT);
+        int dot = key.lastIndexOf('.');
+        String leaf = dot >= 0 ? key.substring(dot + 1) : key;
+        return leaf.equals("sound") || leaf.endsWith("sound") || leaf.endsWith("sounds");
+    }
+
+    /**
+     * Builds the parent/depth/child table from dotted keys. A key is a child of the
+     * nearest earlier option whose key is its longest dotted prefix; without one the
+     * dotted depth still indents. Collapsed toggles hide their descendants.
+     */
+    private void buildOptionTree() {
+        for (int i = 0; i < optCount; i++) {
+            optParent[i] = -1;
+            optDepth[i] = 0;
+            optChildCount[i] = 0;
+            optTreeOpen[i] = false;
+            chevronStart[i] = 0L;
+            chevronFrom[i] = 0.0f;
+        }
+        for (int i = 0; i < optCount; i++) {
+            if (optHeader[i] || optKey[i] == null || optKey[i].length() == 0) {
+                continue;
+            }
+            int cut = optKey[i].lastIndexOf('.');
+            int depth = 0;
+            int parent = -1;
+            if (cut > 0) {
+                String prefix = optKey[i].substring(0, cut);
+                while (prefix.length() > 0 && parent < 0) {
+                    parent = findOptionKey(prefix, i);
+                    int up = prefix.lastIndexOf('.');
+                    prefix = up > 0 ? prefix.substring(0, up) : "";
+                }
+                if (parent >= 0) {
+                    depth = optDepth[parent] + 1;
+                } else {
+                    depth = dotCount(optKey[i]);
+                }
+            }
+            optDepth[i] = Math.min(depth, MAX_OPTION_DEPTH);
+            optParent[i] = parent;
+            if (parent >= 0) {
+                optChildCount[parent]++;
+            }
+        }
+    }
+
+    /** Nearest earlier non-header option with this exact key, or -1. */
+    private int findOptionKey(String key, int before) {
+        for (int k = Math.min(before, optCount) - 1; k >= 0; k--) {
+            if (!optHeader[k] && key.equals(optKey[k])) {
+                return k;
+            }
+        }
+        return -1;
+    }
+
+    private static int dotCount(String text) {
+        int n = 0;
+        for (int k = 0; text != null && k < text.length(); k++) {
+            if (text.charAt(k) == '.') {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    /** True unless a collapsed expandable toggle above this row hides it. */
+    private boolean treeRowVisible(int i) {
+        int p = optParent[i];
+        int guard = 0;
+        while (p >= 0 && guard++ <= MAX_OPTION_DEPTH) {
+            if (optType[p] == TYPE_BOOLEAN && optChildCount[p] > 0 && !optTreeOpen[p]) {
+                return false;
+            }
+            p = optParent[p];
+        }
+        return true;
+    }
+
+    private boolean isExpandableToggle(int i) {
+        return optType[i] == TYPE_BOOLEAN && optChildCount[i] > 0;
+    }
+
+    /** Opens or closes one toggle's children and starts the 200 ms chevron turn. */
+    private void setTreeOpen(int i, boolean open) {
+        if (!isExpandableToggle(i) || optTreeOpen[i] == open) {
+            return;
+        }
+        chevronFrom[i] = chevronPosition(i);
+        chevronStart[i] = System.currentTimeMillis();
+        optTreeOpen[i] = open;
+        optFilterDirty = true;
+    }
+
+    /** Chevron angle 0..1, eased out over {@code CHEVRON_ANIM_MS}. */
+    private float chevronPosition(int i) {
+        float target = optTreeOpen[i] ? 1.0f : 0.0f;
+        long start = chevronStart[i];
+        if (start <= 0L) {
+            return target;
+        }
+        long elapsed = System.currentTimeMillis() - start;
+        if (elapsed >= CHEVRON_ANIM_MS) {
+            return target;
+        }
+        float u = Math.max(0.0f, elapsed / (float) CHEVRON_ANIM_MS);
+        float eased = 1.0f - (1.0f - u) * (1.0f - u) * (1.0f - u);
+        return chevronFrom[i] + (target - chevronFrom[i]) * eased;
     }
 
     // ======================================================================================
@@ -14678,8 +15415,14 @@ public class OjbsScreen extends axu {
             return;
         }
         if (optType[index] == TYPE_BOOLEAN) {
-            // The whole 14-high row is the hit box (HoverInfoOptionWidget).
-            setOptionValue(index, "true".equals(optValue[index]) ? "false" : "true");
+            if (isExpandableToggle(index) && mouseX >= optWidgetX[index] + 32) {
+                // ExpandableListOptionWidget: x+32 split, toggle track on the left,
+                // children on the right.
+                setTreeOpen(index, !optTreeOpen[index]);
+            } else {
+                // The whole row left of the split is the hit box (HoverInfoOptionWidget).
+                setOptionValue(index, "true".equals(optValue[index]) ? "false" : "true");
+            }
         } else if (optType[index] == TYPE_TRI_STATE) {
             int tx = x + DETAIL_INDENT;
             if (mouseX >= tx && mouseX < tx + TRI_W) {
@@ -14772,25 +15515,36 @@ public class OjbsScreen extends axu {
             } else if (inRect(mouseX, mouseY, x + w - 10, y + 1, 10, 12)) {
                 toast("Hotkey is locked");
             }
+        } else if (optType[index] == TYPE_SOUND) {
+            boolean nonDefault = optValue[index] != null
+                    && !optValue[index].equals(optDefault[index]);
+            if (nonDefault && inRect(mouseX, mouseY, x + w - 22, y + 3, 10, 10)) {
+                resetOption(index);
+            } else if (soundCatalog().length > 0) {
+                boolean back = button == 1 || (button == 0 && Keyboard.isKeyDown(KEY_LSHIFT));
+                cycleSound(index, back ? -1 : 1);
+            } else if (inRect(mouseX, mouseY, optWidgetX[index], y + 1, optWidgetW[index], 12)) {
+                beginTextEdit(index);
+            }
         } else if (isCollectionType(index)) {
             if (!optExpand[index]) {
                 optExpand[index] = true;
                 optListScroll[index] = 0;
                 optListPx[index] = 0;
                 optListWheel[index] = 0;
-            } else if (optType[index] != TYPE_SCROLL_LIST && mouseY < y + 17
+            } else if (!isScrollStyleCollection(index) && mouseY < y + 17
                     && mouseX >= x + w - 16) {
                 optExpand[index] = false;
-            } else if (optType[index] == TYPE_SCROLL_LIST
+            } else if (isScrollStyleCollection(index)
                     && inRect(mouseX, mouseY, x + w - 9, y + 2, 7, 10)) {
                 if (optValue[index] != null && !optValue[index].equals(optDefault[index])) {
                     resetOption(index);
                 }
-            } else if (mouseY < y + 17 && optType[index] != TYPE_SCROLL_LIST) {
+            } else if (mouseY < y + 17 && !isScrollStyleCollection(index)) {
                 // Search field: focus stays on the row; typing routes to the query.
                 optCursor = index;
             } else {
-                int top = optType[index] == TYPE_SCROLL_LIST ? y + 2 : y + 17;
+                int top = isScrollStyleCollection(index) ? y + 2 : y + 17;
                 int r = (mouseY - top) / LIST_ROW_H;
                 int count = collectListRows(index);
                 int rowIdx = optListScroll[index] + r;
@@ -14802,7 +15556,8 @@ public class OjbsScreen extends axu {
                         } else if (!up && rowIdx < count - 1) {
                             moveListRow(index, rowIdx, rowIdx + 1);
                         }
-                    } else {
+                    } else if (optType[index] != TYPE_MAP) {
+                        // multiSelect/list/set rows toggle (a set row removes its member).
                         toggleCsvValue(index, listRowIds[rowIdx]);
                     }
                 }
@@ -14830,15 +15585,15 @@ public class OjbsScreen extends axu {
 
     private boolean isCollectionType(int index) {
         return optType[index] == TYPE_MULTI_SELECT || optType[index] == TYPE_LIST
-                || optType[index] == TYPE_SCROLL_LIST;
+                || optType[index] == TYPE_SCROLL_LIST || optType[index] == TYPE_SET
+                || optType[index] == TYPE_MAP;
     }
 
     /** Body clicks of an open collection widget: rows toggle values, scroll list reorders. */
     private void collectionClick(int index, int mouseX, int mouseY, int button) {
         int x = optCellX[index];
         int y = optRowY[index];
-        int w = optCellW[index];
-        int top = optType[index] == TYPE_SCROLL_LIST ? y + 2 : y + 17;
+        int top = isScrollStyleCollection(index) ? y + 2 : y + 17;
         int r = (mouseY - top) / LIST_ROW_H;
         int count = collectListRows(index);
         int rows = Math.max(1, (y + optRowH[index] - 2 - top) / LIST_ROW_H);
@@ -14856,7 +15611,7 @@ public class OjbsScreen extends axu {
             } else if (!up && rowIdx < count - 1) {
                 moveListRow(index, rowIdx, rowIdx + 1);
             }
-        } else {
+        } else if (optType[index] != TYPE_MAP) {
             toggleCsvValue(index, listRowIds[rowIdx]);
         }
     }
@@ -15456,7 +16211,8 @@ public class OjbsScreen extends axu {
                 toggleCsvValue(i, query);
             } else if (count == 1) {
                 toggleCsvValue(i, listRowIds[0]);
-            } else if (optType[i] == TYPE_LIST && query.length() > 0) {
+            } else if ((optType[i] == TYPE_LIST || optType[i] == TYPE_SET)
+                    && query.length() > 0) {
                 String base = optValue[i] == null ? "" : optValue[i];
                 setOptionValue(i, base.length() == 0 ? query : base + "," + query);
                 optSearchText[i] = "";
@@ -15584,7 +16340,19 @@ public class OjbsScreen extends axu {
             return;
         }
         if (optType[i] == TYPE_BOOLEAN) {
-            setOptionValue(i, "true".equals(optValue[i]) ? "false" : "true");
+            if (isExpandableToggle(i) && direction > 0 && !optTreeOpen[i]) {
+                setTreeOpen(i, true);
+            } else if (isExpandableToggle(i) && direction < 0 && optTreeOpen[i]) {
+                setTreeOpen(i, false);
+            } else {
+                setOptionValue(i, "true".equals(optValue[i]) ? "false" : "true");
+            }
+        } else if (optType[i] == TYPE_SOUND) {
+            if (soundCatalog().length > 0) {
+                cycleSound(i, direction);
+            } else {
+                beginTextEdit(i);
+            }
         } else if (optType[i] == TYPE_ENUM || optType[i] == TYPE_DROPDOWN) {
             cycleEnum(i, direction);
         } else if (optType[i] == TYPE_COLOR) {
@@ -15594,8 +16362,7 @@ public class OjbsScreen extends axu {
         } else if (optType[i] == TYPE_TRI_STATE) {
             int seg = (triSegment(i) + direction + 3) % 3;
             setOptionValue(i, seg == 0 ? "false" : (seg == 1 ? "default" : "true"));
-        } else if (optType[i] == TYPE_MULTI_SELECT || optType[i] == TYPE_LIST
-                || optType[i] == TYPE_SCROLL_LIST) {
+        } else if (isCollectionType(i)) {
             optExpand[i] = !optExpand[i];
             optListScroll[i] = 0;
         } else if (optType[i] == TYPE_MULTI_NUMBER) {
@@ -15643,6 +16410,12 @@ public class OjbsScreen extends axu {
         }
         if (optType[i] == TYPE_BOOLEAN) {
             setOptionValue(i, "true".equals(optValue[i]) ? "false" : "true");
+        } else if (optType[i] == TYPE_SOUND) {
+            if (soundCatalog().length > 0) {
+                cycleSound(i, 1);
+            } else {
+                beginTextEdit(i);
+            }
         } else if (optType[i] == TYPE_ENUM || optType[i] == TYPE_DROPDOWN) {
             cycleEnum(i, 1);
         } else if (optType[i] == TYPE_COLOR) {
@@ -18885,7 +19658,7 @@ public class OjbsScreen extends axu {
                 if (optRowY[i] < 0 || !optExpand[i] || !isCollectionType(i)) {
                     continue;
                 }
-                int top = optType[i] == TYPE_SCROLL_LIST ? optRowY[i] + 2 : optRowY[i] + 17;
+                int top = isScrollStyleCollection(i) ? optRowY[i] + 2 : optRowY[i] + 17;
                 if (!inRect(mouseX, mouseY, optCellX[i], top, optCellW[i],
                         Math.max(1, optRowH[i] - (top - optRowY[i]) - 2))) {
                     continue;
