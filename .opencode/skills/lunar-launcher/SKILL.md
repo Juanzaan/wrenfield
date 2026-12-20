@@ -35,6 +35,13 @@ Two launchers: Lunar's Electron app (the reference) and ours, a native Win32 + G
 - The bundle was read statically; nothing was executed. Quote pixel values only where the
   bundle states them, otherwise mark `[INFERRED]`.
 - Full screen-by-screen RE: `research/124-lunar-launcher-ui-re.md`.
+- Installed versions (Dec 2026): launcher `3.8.9.21618` (build `21618`, commit
+  `40815c1c...`, branch `master`, channel `latest-ow`); game `2.23.41-2651` installed
+  while `2.23.42-2651` is published. The launcher line is current (`research/144`).
+- Recent launcher features worth parity: 3.8.7 Profile Sharing, 3.8.8 favourite
+  profiles / pinned versions / `--world`, 3.8.9 shared-mod storage and Draftout wiki.
+- The launcher's HTTP/websocket/auth surface is `lunar-network`; this skill owns the
+  UI structure and feature matrix.
 
 ## Ours
 

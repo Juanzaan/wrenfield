@@ -89,6 +89,23 @@ Bedwars practice; "UHC" is a game, an overlay and a tier mode. Do not invent a m
 mode that only has a mapping category. Internal names have up to four spellings
 (`research/104`): lang id, Apollo module id, class/package, game-data key.
 
+## Server-specific HUD requirements (`docs/SERVER-FEATURES.md`)
+
+These are parity targets, not extras: when a server exposes data in the tab
+list, sidebar, chat or item lore, Lunar parses it and re-renders it.
+
+- HCF/factions (AstralMC, Hydra, Velt): nametags show faction name and DTR;
+  faction HUD shows own faction, DTR, lives, balance, focus, rally; team
+  markers, KOTH timers, Citadel/Hell events, conquest. Max DTR scales with
+  online members, with freeze/regenerate states and raidable-state colours.
+  Sources: tab list, sidebar, chat (`/f show`), Apollo team data.
+- SkyBlock (Hypixel): sidebar parser, dungeon timers, item lore, NEU/SBA-style
+  overlays. 2.23.41 carries `SKYBLOCK_CHAT_WAYPOINTS`, `SKYBLOCK_DIANA_MOB_HUD`
+  and `PROFIT_TRACKER` (`research/144`).
+- Bed Wars / duels / practice: stats, win streaks, timers.
+- Never invent data the server does not send. Coverage map: `research/103`;
+  parser: `crates/ojbs-core/src/serverdata/`; HCF helpers: `crates/ojbs-core/src/hcf.rs`.
+
 ## Chat patterns and waypoint data (`research/auto-intel-20261219-2213-cosmetics-emotes-waypoints-chat`)
 
 Lunar's shipped pattern files live under `%USERPROFILE%\.lunarclient\offline\multiver\`:

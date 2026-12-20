@@ -16,6 +16,7 @@ Apollo is Lunar's server -> client plugin-message protocol. One binary channel c
 | `lunar:apollo` | binary `google.protobuf.Any` |
 | `apollo:json` | JSON object with `@type` and optional `request_id` |
 | `lunarclient:pm` | legacy pre-Apollo Lunar channel; registered but not decoded |
+| `badlion:timers`, `transfer:channel` | registered in `REGISTER`, carry no Apollo payload |
 | `REGISTER` | vanilla channel-list exchange, NUL-separated names |
 
 `Any` is field 1 `type_url` (string) + field 2 `value` (bytes). The type URL is
@@ -60,8 +61,16 @@ dropped just because it has no typed view.
 
 - `LunarClient/Apollo` is MIT, release **v1.3.0** (2026-10-14), 1,328 tree entries, 5 platform
   modules (bukkit, bungee, folia, minestom, velocity), 99 mod docs and 35 module docs.
-- Maven at `repo.lunarclient.dev`: `apollo-api` 1.3.0, `apollo-common` 1.3.0,
-  `apollo-protos` 0.2.10, `apollo-minestom` 1.3.0. Platform plugins are jars, not Maven artifacts.
+- Maven: `repo.lunarclient.dev`, `repo.lunarclient.com` and the Google Artifact Registry
+  origin `us-central1-maven.pkg.dev/mw-lunarclient-maven-repo/public` serve byte-identical
+  metadata (`research/140`). Live: `apollo-api`, `apollo-common`, `apollo-minestom`,
+  `apollo-extra-adventure4` at 1.3.0, `apollo-protos` 0.2.10 (2026-12-16),
+  `bukkitapi-nethandler` 1.0, `org.cadixdev:mercury` 0.1.2+lunar. Documented but 404:
+  `BukkitImpl`, `bukkitapi`, `org.spongepowered:mixin`, `particleman`, `geckolib3:core`;
+  platform plugins are GitHub-release jars, not Maven artifacts.
+- Maven Central has nothing from Moonsworth or Lunar; every JitPack Apollo build is
+  `Error`. Modrinth Maven `maven.modrinth:ol8HLQDL` mirrors Apollo when GitHub is
+  rate-limited.
 - Only `HeightLimitModule`, `InventoryModule` and `PacketEnrichmentModule` register disabled by
   default; every other module is `ENABLE_OPTION_ON`.
 - Plugin authors listen for `ApolloRegisterPlayerEvent` / `ApolloPlayerHandshakeEvent`; never
@@ -71,21 +80,45 @@ dropped just because it has no typed view.
 - `CrystallicDev/Artemis` is the only public full client-side 1.8.9 Apollo implementation; its
   handled `type.googleapis.com/...` strings are a render checklist for us.
 
+## Independent implementations (`research/141`, `142`)
+
+- `afterlike/Moonlight` (Codeberg, GPL-3.0): a Forge 1.8.9 client-side Apollo implementation -
+  handshake, five-channel `REGISTER`, `mod_status` from real Lunar option keys, and the Lunar
+  websocket login/heartbeat. Take facts and shapes, never code.
+- `earthsworth/lunar-api` (Codeberg, AGPL-3.0): a third-party Lunar backend useful as a local
+  test oracle. It documents the four upstream `serviceOverride*` hooks
+  (`Authenticator`, `AssetServer`, `Api`, `Styngr`); our six are a superset.
+- Websocket timing is **unresolved**: Moonlight reads 60 s heartbeat and 2 s -> 30 s backoff;
+  our `reconnect.rs` uses 30 s and 15 s -> 120 s (from `research/66`). A live measurement
+  decides it - do not silently change either side.
+
 ## Handshake (REGISTER intersection)
 
 1. On join, on the outbound `MC|Brand` packet (once per join), the agent injects
-   `REGISTER` with `lunar:apollo\0apollo:json\0lunarclient:pm` (NUL-separated, no trailing
-   NUL). A server `REGISTER` naming any Apollo/Lunar channel triggers the same path once
-   per join. `register=off` disables it; the latch resets each join.
+   `REGISTER` with `lunar:apollo\0apollo:json\0lunarclient:pm\0badlion:timers\0transfer:channel`
+   (NUL-separated, no trailing NUL; 71-byte payload). Only the first three trigger the
+   handshake (`HANDSHAKE_TRIGGER_CHANNELS`); the last two are registered but do not. A
+   server `REGISTER` naming a trigger channel runs the same path once per join.
+   `register=off` disables it; the latch resets each join.
 2. `REGISTER` is an intersection exchange: each side names the channels it supports and
    only the overlap is used. The agent's reply intersection considers `KNOWN_CHANNELS`
-   (the three above plus `badlion:timers`).
+   (the same five).
 3. The agent then sends `Any.pack(PlayerHandshakeMessage)` on `lunar:apollo`, byte-identical
    to Lunar's protobuf output:
    - type `lunarclient.apollo.player.v1.PlayerHandshakeMessage`
-   - field 1 `MinecraftVersion { string enum = 1; }` (`v1_8_9`)
+   - field 1 `MinecraftVersion { string enum = 1; }` = **`v1_8`**, not `v1_8_9`
+     (Moonlight `ApolloHandler.java:79`, a Genesis log `v1_8 (parsed from 1.8)`, and zero
+     `v1_8_9` literals in the installed `lunar.jar`; `research/142`). `ojbs-core`'s
+     `apollo/player.rs` still carries its own `v1_8_9` constant in a crate that ticket did
+     not own.
    - field 2 `LunarClientVersion { git_branch = 1; git_commit = 2; semver = 3; }`
-   - field 4 `EmbeddedCheckoutSupport` varint, omitted when `0` (UNSPECIFIED)
+   - field 4 `EmbeddedCheckoutSupport` varint = **`2`** (`WINDOW`), not `0`
+     (`handshake.proto:40-48`, `ApolloHandler.java:85-86`).
+   - field 5 `mod_status map<string, Value>`: encoded by
+     `player_handshake_value_with_mod_status` / `player_handshake_any_with_mod_status`
+     (`write_mod_status`). Keys are Lunar's dotted option keys (`cooldowns.enabled`,
+     `hitbox.player-line-color`, `chat.chat-height`, ...); the full grouped list is
+     `research/142` §2(c). Values are booleans, numbers, or hex colour strings.
 
 Lunar's own flow (`research/118` §5.3-5.5, from prior Lunar jar reads in `research/37`):
 
@@ -100,7 +133,7 @@ Lunar's own flow (`research/118` §5.3-5.5, from prior Lunar jar reads in `resea
 - The handshake is gated once per join generation (`PlayerHandshakeMessage` only
   after the server named one of the Apollo/legacy channels, never twice in one
   join).
-- Our `MC|Brand` path sends a fixed 39-byte `REGISTER` list instead of waiting for
+- Our `MC|Brand` path sends a fixed 71-byte `REGISTER` list instead of waiting for
   the server; `research/37` recommends making it server-list-driven like Lunar's.
   The server-`REGISTER` reply path already intersects.
 

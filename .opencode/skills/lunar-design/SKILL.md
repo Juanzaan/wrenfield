@@ -180,6 +180,14 @@ Keep the ladder 3/4/5/6/8/12; an outer radius is 0.75-1 px larger than its inner
 | Scrollbar | 4 wide at `x+w-6`; track `0x203D3D3D`, thumb `0x20E2E2E2` (hover `0x60`); thumb `max(min(h*h/content, h), min(16, h/2))`; wheel rounds in steps of 5 |
 | Icon button | glyph box 8/14/16/17/18/20/24; white mask tinted at draw time; hit box icon + 2 px; hover +1 tint step, press +2 or accent |
 
+### Control surface (`research/139`)
+
+Lunar's mod menu and HUD editor expose: button, range, slider, checkbox, toggle, date,
+password, radio, text, text area, players, colour picker, dropdown, keybind, multi-number,
+modifiable list, packs, inventory slots, category and crosshair editors, plus HUD editor
+integration (`adoringlol/Lunar-tiles-lib`; the widget-to-option mapping is `research/108`).
+That repo is third-party and unlicensed - read it as a reference, never copy it.
+
 ### Corrections from `research/108` (read before re-deriving a widget)
 
 - 42 `OptionFactory` methods are not 42 widgets: they collapse into 21 wired widget classes plus

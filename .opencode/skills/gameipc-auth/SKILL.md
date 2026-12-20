@@ -19,6 +19,9 @@ Genesis starts.
   launcher walks the range; the chosen port is passed as Genesis `--ipcPort`.
 - Loopback only. There is no authentication beyond the handshake identifiers,
   so never bind a real interface and never expose it.
+- Lunar's own sockets split by namespace: `/game` for the game and
+  `/launcher-v3` for the launcher, with matching authenticator initiators
+  `GAME_WEBSOCKET` vs `LAUNCHER_WEBSOCKET`. Details: `lunar-network`.
 - The HTTP upgrade carries the **`lc-handshake`** header: base64 of
   `lunarclient.gameipc.handshake.v1.Handshake{1 launch_id, 2 process_id,
   3 installation_id}`. Identity comes from `--launchId` and `--installationId`.

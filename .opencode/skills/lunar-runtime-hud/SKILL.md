@@ -34,6 +34,11 @@ Code: `java/ojbs-helper/src/ojbs/ingame/Boot.java`, section
 
 Ours-only elements default OFF; the out-of-box HUD is exactly Lunar's.
 
+Latest evidence (2026-12-20): 10 real Lunar element bodies draw in-game from Lunar's own
+registry, the real mod menu opens, WebOSR routes render with zero console errors, and the
+Rust rasterizer covers 25 elements with per-element golden hashes. Still open: per-element
+pixel attribution, the remaining Lunar elements, and the Rust port.
+
 ## Where our HUD stands (`research/82`, `84`)
 
 The helper carries 23 HUD elements plus a separate chat overlay; 19 map to a Lunar element and

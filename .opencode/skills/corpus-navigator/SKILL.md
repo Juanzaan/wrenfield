@@ -66,6 +66,25 @@ Merge policy: normalise the obf side to a full corpus path (exact, then unique
 suffix), strip `main/java`/`reference/java` from the named side, keep a class
 only when all rows agree, drop targets claimed by more than one obf class.
 
+## Mapping source scope (check before remapping)
+
+- The platform sets under `lunar-platform-mappings-v1_8.jar` are **Minecraft-side**
+  (`research/146`): `lunar_named_b5_1.8.9` (2,517 classes / 8,737 fields / 15,072 methods)
+  is obf -> MCP names; the four `v1_8_inflight_{vanilla,optifine,forge,optiforge}` sets are
+  named -> named 1.8 loader-variant migrations. All five overlap `lunar-full-src` and
+  `lunar-re` by **0 class keys**, both directions. Applying one renames 0 classes.
+- `lunar_named_b5` shares all 2,517 obf keys with `forge/mcp_searge_1.8.9` (same counts) -
+  pick one target naming. `lunar2searge_1.8.9` / `searge2lunar_1.8.9` (2,046 classes)
+  chain via the searge side. For the Lunar corpus the transfer set stays
+  `%TEMP%\swarm\transfer\lunar-2.23.41.kin`.
+- MCP 1.8.9 SRG/CSRG mirrors: `mcp.zeith.org/mcp/1.8.9`, `mcpbot.unascribed.com`,
+  `mcp.golde.org` (`research/141`). Vanilla source: `Marcelektro/MCP-919`; OptiFine
+  source: `Oval/OptiFine-1.8.9-M5-SRC` (inside the ZIP); LWJGL3 port:
+  `yapeteam/minecraft-1.8.9-lwjgl3`.
+- `Solar-MC/SLAP` carries 396 bridge `.mapping` files (2021, no licence) in
+  `CLASS <obf> <readable>` + indented `METHOD`/`FIELD`/`ARG` syntax - a second
+  independent Lunar name table to cross-check, never copied data (`research/139`).
+
 ## Claims ledger workflow
 
 A claim that ships (doc, constant, code assertion) goes in a JSON ledger and is
@@ -92,4 +111,8 @@ doc; a FAIL means the claim is wrong, not the tool.
 - The Reversal tree is 2.22.35: algorithms transfer, exact names do not.
 - Name collisions are real: `ModManager` and `KeyBindManager` return 0 hits
   because the transfer did not pair their obfuscated owners.
+- Member transfer is unique-fingerprint only: 312 rows from 12,055 class pairs
+  (49 fields, 263 methods), constructors dominate. TSRG flattens inner-class
+  nesting, so one class declaration can be renamed while its file stays put
+  (1,414 path renames vs 1,415 with the `.kin`). The `.kin` path is canonical.
 - Quote the build stamp with any count; class counts move per release.

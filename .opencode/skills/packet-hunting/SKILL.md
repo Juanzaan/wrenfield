@@ -87,6 +87,15 @@ cargo run -p ojbs-replay -- from-capture <capture> <out.rewind|out.mcpr> [--serv
 - Login success UUID: online from the session server, offline from the MD5 of
   `OfflinePlayer:<name>` (version 3 UUID). 1.8.9 expects the dashed lowercase form.
 
+### Legacy Lunar plugin-channel ids (pre-Apollo)
+
+Corroborated by the 2021 `lunar.js` protodef gist (`research/138`) and
+`Solar-Tweaks/minecraft-protocol-lunarclient` (`research/139`): voice 0-2 and 16-19,
+cooldown 3, hologram 4-6, nametag override/update 7-8, notification 9, server rule 10,
+server update 11, staff mods 12, teammates 13, title 14, update world 15, world border
+20-22 and 29-30, waypoint add/remove 23-24, ghost 25, emote broadcast 26, boss bar 28,
+mod settings 31. Apollo replaces this channel; the ids remain useful for old captures.
+
 ## Where to hook
 
 | Point | What you see | Use for |

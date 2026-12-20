@@ -19,6 +19,27 @@ Sibling skills (each has its own folder and scripts):
 | `java-string-deobf` | Encrypted strings, control-flow obfuscation, transformer runs (Recaf, java-deobfuscator, Threadtear) |
 | `minecraft-189-re` | 1.8.9-specific facts: obfuscated field map, MCP mappings, OptiFine, render classes |
 
+## Public Lunar material (leads, not oracles)
+
+- Practitioner writeups: `julie.moe/posts/2024-08-20-lunar-compat` (Lunar is
+  ProGuard-obfuscated only, Minecraft classes are already Mojang-named, names
+  re-randomise per build, versioned members like `renderNameTag$v1_20_5`);
+  `jsthope.xyz/posts/xray/writeup` (1.8.9 `Block` is MCP-named and carries
+  `handler$zgg000$lunar$xray...` mixin methods; JVMTI redefine/DefineClass recipe);
+  `bikini.github.io/blog/2026-05-02-lunar-client` (launcher asar, GameIPC, WebOSR).
+- `Solar-MC/SLAP`: 396 bridge `.mapping` files, a second Lunar name table (2021).
+- `adoringlol/Lunar-tiles-lib`: mod-menu control types and HUD-editor integration.
+- `ZOONGG/Sorel` (MIT): launcher profile DB, Weave/agent management, cosmetics ASM.
+- `curxxed-mc/lunar-agent`: runtime remapper/mixin patcher; its `combined.csv` is
+  plain MCP 1.8.9, not Lunar names.
+- `Nilsen84/lcqt2` (ARR - ideas only): confirms the game classloader is a
+  `URLClassLoader` subtype and the cosmetics RPC proxy shape.
+- Codeberg `afterlike/Moonlight`, `earthsworth/lunar-api` (test oracle),
+  `earthsworth/celestial`; GitLab `weave-mc/weave`.
+- Registry map of where artifacts really live: `lunar-network` and `research/140`.
+
+Treat every one as a lead: re-derive from the installed jar before shipping a claim.
+
 ## Inputs on this machine
 
 `%USERPROFILE%\.lunarclient\offline\multiver\` holds the whole Lunar runtime, read-only:

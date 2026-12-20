@@ -55,6 +55,37 @@ launcher profile (`%APPDATA%\.minecraft` fallback), JRE ranked 17 > 21 > 25 >
 - Working directory is `offline\multiver`; `--workingDirectory .` and
   `--classpathDir <multiver>` follow.
 
+## Genesis internals (`research/143`)
+
+- Genesis is the **JVM main class**; the game is a reflective `main.invoke` in the same
+  JVM. There is no second process - a hosted path owns the Genesis process.
+- Stage order: `PRE_INIT, PRE_FORGE_PATCH, PRE_OPTIFINE_PATCH, FORGE_PATCH,
+  OPTIFINE_PATCH, POST_FORGE_PATCH, POST_OPTIFINE_PATCH, INIT, INITIAL_REMAP, POST_REMAP,
+  OMNIMIXIN_PROCESSING, EXTERNAL_REMAP, ACCESS_WIDEN, PRE_META_MIXIN, META_MIXIN,
+  POST_META_MIXIN, PRE_MIXIN, MIXIN, POST_MIXIN, FINAL`. Only `META_MIXIN` and `MIXIN`
+  have a Mixin runtime; the rest are ASM stages. Within a stage, registration order.
+- `--ichorClassPath` does **not** load classes - it only feeds the bake-cache hash and
+  logging. Loading is `-cp` alone. `--classpathDir` is the root every descriptor file key
+  resolves against, so the platform mappings jar must be on `-cp` for `v1_8`.
+- `--dumpClasses` needs `./dump-whitelist.txt`; `--partialJar` adds an `EXTERNAL_REMAP`
+  source filtered to `net.minecraft.*` / `com.mojang.*`.
+- Bake cache is content-addressed: `<classpathDir>/cache/<configHash>/<fileHash>/bake.zip`.
+  Live example: config hash `72c13d03`, file hash `ff9abe7b`, 21,787 baked classes in
+  ~1.1 s warm. Persist or pre-seed it.
+- `versions.conf` (HOCON, inside the Genesis jar) is the platform handle: launch class
+  `net.minecraft.client.main.Main`; `v1_8` inherits `legacy` with `exact-version: 1.8.9`,
+  `asset-index: 1.8`, `optifine: HD_U_M6_pre2`, plus the module matrix.
+- Exit codes: `58` when the cause chain mentions `lcqt`, else `1`. Sentry is skipped for
+  `ichor.filteredGenesisSentries` (default `.*lcqt.*`).
+- Useful `-Dichor.*`: `logsFile` (default `logs/ichor-boot.log`), `prelaunchLibDir`,
+  `launch.libraries` (`k=v,...`), `fabricLoaderVersion`, `failOnMixinError` (true),
+  `prebakeClasses` (true), `markClasses`, `debugPipelineTimings`, `debug.bakerhash`.
+- Genesis has no `-agentpath` handling and Ichor rejects Mixin agent classes. The JVM
+  processes `-agentpath` before `Genesis.main`; `-XX:+DisableAttachMechanism` rules out
+  dynamic attach.
+- `--gameDir <x>` also rewrites `--assetsDir <x>/assets`; launcher argv overrides Genesis
+  defaults; the trailing "Completely ignored arguments" line is expected.
+
 ## Account store rules
 
 The store is `%USERPROFILE%\.lunarclient\settings\game\accounts.json`.
