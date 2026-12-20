@@ -1380,20 +1380,43 @@ public final class Hooks {
         if (method == null) {
             return null;
         }
-        String name = method.getName();
-        Class<?> returnType = method.getReturnType();
-        Object value = bridgeValue(minecraft, name, args);
-        // Interface-valued accessors (texture manager, resource manager, settings, ...)
-        // get the shared service proxy instead of null; world/player/screen getters keep
-        // null as meaningful.
-        if (value == null && returnType.isInterface()
-                && !returnType.getName().startsWith("java.")
-                && !name.startsWith("bridge$getCurrentScreen")
-                && !"bridge$getWorld".equals(name) && !"bridge$getPlayer".equals(name)) {
-            value = service(returnType);
+        try {
+            String name = method.getName();
+            Class<?> returnType = method.getReturnType();
+            Object value = bridgeValue(minecraft, name, args);
+            // Interface-valued accessors (texture manager, resource manager, settings, ...)
+            // get the shared service proxy instead of null; world/player/screen getters keep
+            // null as meaningful.
+            if (value == null && returnType.isInterface()
+                    && !returnType.getName().startsWith("java.")
+                    && !name.startsWith("bridge$getCurrentScreen")
+                    && !"bridge$getWorld".equals(name) && !"bridge$getPlayer".equals(name)) {
+                value = service(returnType);
+            }
+            logBridgeCall(name, value);
+            return bridgeCoerce(returnType, value);
+        } catch (Throwable t) {
+            return dispatchFailure("bridge", method, t);
         }
-        logBridgeCall(name, value);
-        return bridgeCoerce(returnType, value);
+    }
+
+    /**
+     * Answer for a dispatch that threw: one bounded log line, then the method's typed zero so
+     * the Lunar caller never sees an exception (or an unboxing null) from our proxy.
+     */
+    private static Object dispatchFailure(String kind, Method method, Throwable t) {
+        try {
+            String name = method == null ? "?" : method.getName();
+            System.err.println("[ojbs-hooks] " + kind + " dispatch " + name + " failed: "
+                    + t.getClass().getName()
+                    + (t.getMessage() == null ? "" : ": " + t.getMessage()));
+        } catch (Throwable ignored) {
+        }
+        try {
+            return bridgeCoerce(method == null ? Object.class : method.getReturnType(), null);
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 
     /**
@@ -1472,30 +1495,39 @@ public final class Hooks {
         if (method == null) {
             return null;
         }
-        String name = method.getName();
-        Class<?> returnType = method.getReturnType();
-        Object value = null;
+        Class<?> returnType;
         try {
-            if ("frkilymuphofvf".equals(name)) {
-                value = readField(minecraft, screenField(minecraft));
-            } else if ("nkudldddcacxfm".equals(name)) {
-                value = location(String.valueOf(args == null || args.length < 1 ? "minecraft" : args[0]),
-                        String.valueOf(args == null || args.length < 2 ? "" : args[1]));
-            } else if ("getMinecraftVersion".equals(name)) {
-                value = lunarMinecraftVersion(returnType);
+            returnType = method.getReturnType();
+        } catch (Throwable t) {
+            return dispatchFailure("handle", method, t);
+        }
+        try {
+            String name = method.getName();
+            Object value = null;
+            try {
+                if ("frkilymuphofvf".equals(name)) {
+                    value = readField(minecraft, screenField(minecraft));
+                } else if ("nkudldddcacxfm".equals(name)) {
+                    value = location(String.valueOf(args == null || args.length < 1 ? "minecraft" : args[0]),
+                            String.valueOf(args == null || args.length < 2 ? "" : args[1]));
+                } else if ("getMinecraftVersion".equals(name)) {
+                    value = lunarMinecraftVersion(returnType);
+                }
+            } catch (Throwable ignored) {
             }
-        } catch (Throwable ignored) {
+            // Interface-valued accessors (renderer, pose stack, colour manager, ...) get the
+            // shared service proxy instead of null; screen getters keep null as meaningful.
+            if (value == null && returnType.isInterface()
+                    && !returnType.getName().startsWith("java.")
+                    && !"frkilymuphofvf".equals(name)
+                    && !"afasfiixlowaxu".equals(name)) {
+                value = service(returnType);
+            }
+            logHandleCall(name, value);
+            return bridgeCoerce(returnType, value);
+        } catch (Throwable t) {
+            return dispatchFailure("handle", method, t);
         }
-        // Interface-valued accessors (renderer, pose stack, colour manager, ...) get the
-        // shared service proxy instead of null; screen getters keep null as meaningful.
-        if (value == null && returnType.isInterface()
-                && !returnType.getName().startsWith("java.")
-                && !"frkilymuphofvf".equals(name)
-                && !"afasfiixlowaxu".equals(name)) {
-            value = service(returnType);
-        }
-        logHandleCall(name, value);
-        return bridgeCoerce(returnType, value);
     }
 
     /**
@@ -1684,6 +1716,8 @@ public final class Hooks {
 
     /** Reused proxy per Lunar interface, so identity checks (==) in Lunar keep working. */
     private static final Map<Class<?>, Object> serviceProxies = new HashMap<Class<?>, Object>();
+    /** LWJGL window handle for WebOSR's SystemConfig, cached after the first read. */
+    private static long gameWindowHandle;
     /** Texture object per resource location (the font atlas keeps one per font page). */
     private static final Map<Object, Object> textureByLocation = new HashMap<Object, Object>();
     /** Resource location per texture object, for the atlas upload callback. */
@@ -1919,7 +1953,46 @@ public final class Hooks {
                 || "jxplrjxciicnfo".equals(name) || "bridge$isIdentity".equals(name)) {
             return Boolean.FALSE;
         }
+        // ---- game window (uohwjjaugtumyr): WebOSR needs the real HWND ----
+        if ("bridge$getWindowHandle".equals(name)) {
+            return Long.valueOf(gameWindowHandle());
+        }
+        if ("bridge$getDisplayHandle".equals(name)) {
+            return Long.valueOf(0L);
+        }
         return NO_VALUE;
+    }
+
+    /**
+     * The LWJGL window handle, read once from the display's peer info (the same HWND
+     * Minecraft created); 0 when the internals cannot be reached.
+     */
+    private static long gameWindowHandle() {
+        if (gameWindowHandle != 0L) {
+            return gameWindowHandle;
+        }
+        try {
+            Object drawable = org.lwjgl.opengl.Display.getDrawable();
+            Class<?> type = drawable.getClass();
+            while (type != null) {
+                try {
+                    Field field = type.getDeclaredField("peer_info");
+                    field.setAccessible(true);
+                    Object peer = field.get(drawable);
+                    if (peer == null) {
+                        return 0L;
+                    }
+                    Method hwnd = peer.getClass().getMethod("getHwnd");
+                    hwnd.setAccessible(true);
+                    gameWindowHandle = ((Number) hwnd.invoke(peer)).longValue();
+                    return gameWindowHandle;
+                } catch (NoSuchFieldException next) {
+                    type = type.getSuperclass();
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return 0L;
     }
 
     /** Return-type zero for a service method that has no real source. */

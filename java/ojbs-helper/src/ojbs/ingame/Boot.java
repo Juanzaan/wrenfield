@@ -56,6 +56,25 @@ public final class Boot {
         public Class<?> define(String name, byte[] bytes) {
             return defineClass(name, bytes, 0, bytes.length);
         }
+
+        /**
+         * Parent-first like the JVM default, except for classes this loader has already
+         * defined: {@link #define} registers them here, and the parent may carry an older
+         * copy of the same name (the Lunar adapter shadowed for the unremapped game).
+         */
+        @Override
+        protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+            synchronized (getClassLoadingLock(name)) {
+                Class<?> loaded = findLoadedClass(name);
+                if (loaded == null) {
+                    loaded = super.loadClass(name, false);
+                }
+                if (resolve) {
+                    resolveClass(loaded);
+                }
+                return loaded;
+            }
+        }
     }
 
 
@@ -103,6 +122,10 @@ public final class Boot {
     private static final java.util.Set<String> lunarMenuSkipReasons =
             new java.util.HashSet<String>();
     private static boolean lunarWrapFailureLogged;
+    /** Per-feature circuit breakers: one throw disables that feature, not the frame loop. */
+    private static boolean lunarHotkeyDisabled;
+    private static boolean lunarInputDisabled;
+    private static boolean lunarMenuStateDisabled;
 
     // ---- Lunar menu input state (research/97) -------------------------------------------
     // The adapter is a real GuiScreen, so vanilla feeds it whenever it is the current screen.
@@ -187,6 +210,14 @@ public final class Boot {
      */
     private static final String LUNAR_SCREEN_ADAPTER =
             "com.moonsworth.lunar.legacy.wrapper.ylnphcspucmvrc.fupypbydmmcbic.yymypbqnkqzdbp";
+    /**
+     * Class root of the remapped adapter: the same adapter class with its MCP game names
+     * rewritten to the unremapped 1.8.9 runtime names. Overridable with
+     * {@code -Dojbs.lunar.adapter.dir=...}; a missing directory is simply not listed.
+     */
+    private static final String LUNAR_ADAPTER_DIR_PROPERTY = "ojbs.lunar.adapter.dir";
+    private static final String LUNAR_ADAPTER_DIR_DEFAULT =
+            "swarm" + File.separator + "adapter";
     private static final String LUNAR_VIEW =
             "com.moonsworth.lunar.dqzijtbjmcqnnv.kqsgbmqrcnszsl.rkpqyrmmjgnvwb.viyeftxhtqjajc";
     private static final int MAX_LUNAR_MENU_FAILURES = 3;
@@ -199,6 +230,10 @@ public final class Boot {
     // not apply, so the helper drives the same two calls itself.
     private static final String LUNAR_MANAGER_REGISTRY =
             "com.moonsworth.lunar.client.fezrnkshcocqyz.rcbefujmxdxvps";
+    private static final String LUNAR_OSR_MANAGER =
+            "com.moonsworth.lunar.client.ui.osr.zdthopanofqskc";
+    private static final String LUNAR_OSR_DEFAULTS =
+            "com.moonsworth.lunar.client.ui.osr.cssgtaryujgmwm";
     private static final String LUNAR_VERSION_REGISTRY =
             "com.moonsworth.lunar.dfnxgqdagtcvby.inbrlcbzrsvdpb";
     private static final String LUNAR_FONT_MANAGER =
@@ -209,6 +244,8 @@ public final class Boot {
     private static boolean lunarPlatformSeeded;
     private static boolean lunarPoseStackSet;
     private static boolean lunarUploaderSet;
+    private static boolean lunarPackRegistrySet;
+    private static boolean lunarWebOsrSeeded;
     private static boolean lunarRefPrepared;
 
     /**
@@ -1008,12 +1045,38 @@ public final class Boot {
             System.err.println("[ojbs-helper] Boot.onFrame failed: " + t);
         }
         // Runs after the helper: the RSHIFT edge that opens the Lunar menu is handled inside it,
-        // so the first poll of a session already sees the new screen.
-        lunarMenuHotkey(minecraft);
-        lunarInputTick(minecraft);
-        logMenuState(minecraft);
+        // so the first poll of a session already sees the new screen. Every Lunar entry point is
+        // isolated: one throwing feature is disabled, the game loop and the other features stay.
+        try {
+            if (!lunarHotkeyDisabled) {
+                lunarMenuHotkey(minecraft);
+            }
+        } catch (Throwable t) {
+            lunarHotkeyDisabled = true;
+            logCrashSignature("lunarMenuHotkey", t);
+        }
+        try {
+            if (!lunarInputDisabled) {
+                lunarInputTick(minecraft);
+            }
+        } catch (Throwable t) {
+            lunarInputDisabled = true;
+            logCrashSignature("lunarInputTick", t);
+        }
+        try {
+            if (!lunarMenuStateDisabled) {
+                logMenuState(minecraft);
+            }
+        } catch (Throwable t) {
+            lunarMenuStateDisabled = true;
+            logCrashSignature("logMenuState", t);
+        }
         // Lunar's real HUD draws on top of our 2D pass (research/116).
-        lunarHudFrame(minecraft);
+        try {
+            lunarHudFrame(minecraft);
+        } catch (Throwable t) {
+            logCrashSignature("lunarHudFrame", t);
+        }
     }
 
     /**
@@ -1176,11 +1239,13 @@ public final class Boot {
      * already exception-guarded inside Lunar, so a manager with a missing platform service is
      * skipped and the rest still load.
      *
-     * <p>Never throws: a failure here leaves the previous fallback (OjbsScreen) in place.
+     * <p>Returns false when the registry did not load or the WebOSR manager is missing: the
+     * Lunar menu cannot render then, and the caller keeps the ojbs screen instead. Never
+     * throws.
      */
-    private static void ensureLunarManagers(ClassLoader loader) {
+    private static boolean ensureLunarManagers(ClassLoader loader) {
         if (lunarManagersTried || loader == null) {
-            return;
+            return lunarManagersLoaded;
         }
         lunarManagersTried = true;
         try {
@@ -1194,7 +1259,7 @@ public final class Boot {
             }
             if (!loaded) {
                 logLunarMenuSkip("Lunar manager registry did not load");
-                return;
+                return false;
             }
             lunarManagersLoaded = true;
             boolean fonts = Boolean.TRUE.equals(registry
@@ -1202,12 +1267,25 @@ public final class Boot {
                     .invoke(null, Class.forName(LUNAR_FONT_MANAGER, false, loader)));
             System.out.println("[ojbs-helper] Lunar managers loaded: " + managerCount(registry)
                     + " entries, font manager=" + fonts);
+            try {
+                Class<?> osr = Class.forName(LUNAR_OSR_MANAGER, false, loader);
+                if (!Boolean.TRUE.equals(registry.getMethod("vovcrqtynmaows", Class.class)
+                        .invoke(null, osr))) {
+                    logLunarMenuSkip("Lunar WebOSR manager did not load");
+                    return false;
+                }
+            } catch (Throwable noOsrClass) {
+                // older Lunar without the OSR manager: the legacy menu path still works
+            }
+            return true;
         } catch (Throwable t) {
             if (!lunarManagersFailureLogged) {
                 lunarManagersFailureLogged = true;
                 System.err.println("[ojbs-helper] Boot.ensureLunarManagers failed: "
                         + describeThrowable(t));
             }
+            logCrashSignature("ensureLunarManagers", t);
+            return false;
         }
     }
 
@@ -1268,12 +1346,157 @@ public final class Boot {
                     lunarUploaderSet = true;
                 }
             }
+
+            // The resource-pack registry: qintandzcxfdxy's constructor iterates the list
+            // krenkvgklldbhw() returns, so a null there is an NPE during manager load.
+            Class<?> registryType = Class.forName(
+                    "com.moonsworth.lunar.dqzijtbjmcqnnv.vqydovpdbkovoo.qpiryevfhkdobn.fwrsebydziifgf",
+                    false, loader);
+            if (holder.getMethod("krenkvgklldbhw").invoke(null) == null) {
+                Object registry = service.invoke(null, registryType);
+                if (registry != null) {
+                    holder.getMethod("helxoxcnwrsyyu", registryType).invoke(null, registry);
+                    lunarPackRegistrySet = true;
+                }
+            }
             System.out.println("[ojbs-helper] Lunar platform seeded (pose=" + lunarPoseStackSet
-                    + ", uploader=" + lunarUploaderSet + ")");
+                    + ", uploader=" + lunarUploaderSet + ", packs=" + lunarPackRegistrySet + ")");
+            seedWebOsr(loader);
         } catch (Throwable t) {
             System.err.println("[ojbs-helper] Boot.seedLunarPlatform failed: "
                     + describeThrowable(t));
+            logCrashSignature("seedLunarPlatform", t);
         }
+    }
+
+    /**
+     * Seeds the WebOSR directories Lunar's HTML mod menu reads ({@code cssgtaryujgmwm}).
+     * Lunar's own defaults registrar only runs on NeoForge/Fabric, so on the 1.8.9 legacy
+     * platform nothing sets them and the OSR manager dies with "Did not find Ultralight
+     * Resource Directory". The native DLLs are also staged into the game's existing
+     * {@code java.library.path} entry, because that path is cached by the JVM at startup and
+     * cannot be extended at runtime. Never throws.
+     */
+    private static void seedWebOsr(ClassLoader loader) {
+        if (lunarWebOsrSeeded) {
+            return;
+        }
+        lunarWebOsrSeeded = true;
+        try {
+            File home = new File(System.getProperty("user.home", "."), ".lunarclient");
+            File natives = findLunarNativesDir(new File(home,
+                    "offline" + File.separator + "multiver" + File.separator + "natives"));
+            File ui = newestChild(new File(home, "ui"));
+            File textures = new File(home, "textures");
+            File jit = new File(home, "jit");
+            Class<?> defaults = Class.forName(LUNAR_OSR_DEFAULTS, true, loader);
+            if (natives != null) {
+                defaults.getMethod("ocnwaaadvygsec", File.class).invoke(null, natives);
+                System.setProperty("lunar.webosr.nativeDir", natives.getAbsolutePath());
+                stageWebOsrNatives(natives);
+            }
+            if (ui != null) {
+                defaults.getMethod("kvrbqyztnjyucv", File.class).invoke(null, ui);
+                System.setProperty("lunar.webosr.uiDir", ui.getAbsolutePath());
+                System.setProperty("lunar.webosr.bundlePath", ui.getAbsolutePath());
+            }
+            defaults.getMethod("fgsxpaykivmglq", File.class).invoke(null, textures);
+            defaults.getMethod("mrjvqorpmefanb", File.class).invoke(null, jit);
+            System.setProperty("lunar.webosr.texturesDir", textures.getAbsolutePath());
+            System.setProperty("lunar.webosr.jitDir", jit.getAbsolutePath());
+            // The OpenGL renderer probe reads GPU strings off the pose-stack service, which a
+            // proxy cannot answer; CUSTOM is WebOSR's own path and Lunar supplies the driver.
+            if (System.getProperty("lunar.webosr.renderer") == null) {
+                System.setProperty("lunar.webosr.renderer", "CUSTOM");
+            }
+            System.out.println("[ojbs-helper] WebOSR seeded (natives=" + natives + ", ui=" + ui + ")");
+        } catch (Throwable t) {
+            System.err.println("[ojbs-helper] Boot.seedWebOsr failed: " + describeThrowable(t));
+            logCrashSignature("seedWebOsr", t);
+        }
+    }
+
+    /** The multiver natives dir carrying the WebOSR binding and Ultralight resources. */
+    private static File findLunarNativesDir(File root) {
+        File[] children = root.listFiles();
+        File best = null;
+        for (int i = 0; children != null && i < children.length; i++) {
+            File child = children[i];
+            if (!child.isDirectory() || !new File(child, "WebOSR-Binding.dll").isFile()
+                    || !new File(new File(child, "resources"), "icudt67l.dat").isFile()) {
+                continue;
+            }
+            if (best == null || child.lastModified() > best.lastModified()) {
+                best = child;
+            }
+        }
+        return best;
+    }
+
+    /** Newest subdirectory of {@code root} (the current Lunar UI bundle), or null. */
+    private static File newestChild(File root) {
+        File[] children = root.listFiles();
+        File best = null;
+        for (int i = 0; children != null && i < children.length; i++) {
+            File child = children[i];
+            if (!child.isDirectory()) {
+                continue;
+            }
+            if (best == null || child.lastModified() > best.lastModified()) {
+                best = child;
+            }
+        }
+        return best;
+    }
+
+    /** Copies the WebOSR DLLs next to the game natives already on {@code java.library.path}. */
+    private static void stageWebOsrNatives(File source) {
+        String[] path = System.getProperty("java.library.path", "")
+                .split(java.util.regex.Pattern.quote(File.pathSeparator));
+        File target = null;
+        for (int i = 0; i < path.length; i++) {
+            File dir = new File(path[i]);
+            if (dir.isDirectory() && dir.canWrite()) {
+                target = dir;
+                break;
+            }
+        }
+        if (target == null) {
+            return;
+        }
+        File[] files = source.listFiles();
+        int copied = 0;
+        for (int i = 0; files != null && i < files.length; i++) {
+            File file = files[i];
+            if (!file.isFile() || !isWebOsrNative(file.getName())) {
+                continue;
+            }
+            File dest = new File(target, file.getName());
+            if (dest.isFile() && dest.length() == file.length()) {
+                continue;
+            }
+            try {
+                java.nio.file.Files.copy(file.toPath(), dest.toPath(),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                copied++;
+            } catch (Throwable t) {
+                System.err.println("[ojbs-helper] native copy failed: " + file.getName()
+                        + ": " + t);
+            }
+        }
+        System.out.println("[ojbs-helper] WebOSR natives staged: " + copied + " file(s) in "
+                + target);
+    }
+
+    /** True for the Ultralight binding and the MSVC runtime it links, nothing else. */
+    private static boolean isWebOsrNative(String name) {
+        String lower = name.toLowerCase(java.util.Locale.ROOT);
+        return lower.equals("webosr-binding.dll")
+                || lower.equals("ultralight.dll")
+                || lower.equals("ultralightcore.dll")
+                || lower.equals("webcore.dll")
+                || lower.startsWith("msvcp140")
+                || lower.startsWith("vcruntime140");
     }
 
     /**
@@ -1305,10 +1528,39 @@ public final class Boot {
             try {
                 return dispatch.invoke(null, client, method, args);
             } catch (Throwable ignored) {
-                return null;
+                return proxyDefault(method == null ? Object.class : method.getReturnType());
             }
         };
         return Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type}, handler);
+    }
+
+    /** Typed zero for a proxy method that could not be dispatched (never an unboxing null). */
+    private static Object proxyDefault(Class<?> type) {
+        if (type == boolean.class) {
+            return Boolean.FALSE;
+        }
+        if (type == int.class) {
+            return Integer.valueOf(0);
+        }
+        if (type == long.class) {
+            return Long.valueOf(0L);
+        }
+        if (type == float.class) {
+            return Float.valueOf(0.0f);
+        }
+        if (type == double.class) {
+            return Double.valueOf(0.0d);
+        }
+        if (type == short.class) {
+            return Short.valueOf((short) 0);
+        }
+        if (type == byte.class) {
+            return Byte.valueOf((byte) 0);
+        }
+        if (type == char.class) {
+            return Character.valueOf('\0');
+        }
+        return null;
     }
 
     /**
@@ -1335,7 +1587,9 @@ public final class Boot {
         try {
             ClassLoader loader = lunarLoader();
             lunarBootstrap(minecraft);
-            ensureLunarManagers(loader);
+            if (!ensureLunarManagers(loader)) {
+                return false;
+            }
             Class<?> screenClass = Class.forName(LUNAR_SCREEN, true, loader);
             Class<?> mcBridgeClass = Class.forName(LUNAR_MC_BRIDGE, false, loader);
             if (lunarBridge == null || !mcBridgeClass.isInstance(lunarBridge)) {
@@ -1386,6 +1640,7 @@ public final class Boot {
             return true;
         } catch (Throwable t) {
             logLunarMenuFailure("open", t);
+            logCrashSignature("openLunarMenu", t);
             return false;
         }
     }
@@ -1429,6 +1684,7 @@ public final class Boot {
                 System.err.println("[ojbs-helper] Boot.wrapLunarScreen failed, using the raw"
                         + " screen: " + describeThrowable(t));
             }
+            logCrashSignature("wrapLunarScreen", t);
             return screen;
         }
     }
@@ -2088,16 +2344,55 @@ public final class Boot {
         }
         URL[] urls = lunarJarUrls();
         ClassLoader parent = Boot.class.getClassLoader();
-        lunarLoader = new URLClassLoader(urls, parent);
+        lunarLoader = new URLClassLoader(urls, adapterParent(parent));
         return lunarLoader;
+    }
+
+    /**
+     * Parent for the Lunar URL loader. The remapped adapter is defined (not linked) here
+     * first when it is on disk, so this chain answers that one name before the original
+     * MCP-named adapter on the game classpath; every other name still delegates normally.
+     */
+    private static ClassLoader adapterParent(ClassLoader parent) {
+        File file = new File(lunarAdapterDir(),
+                LUNAR_SCREEN_ADAPTER.replace('.', File.separatorChar) + ".class");
+        if (!file.isFile()) {
+            return parent;
+        }
+        try {
+            byte[] bytes = java.nio.file.Files.readAllBytes(file.toPath());
+            ByteLoader loader = new ByteLoader(parent);
+            loader.define(LUNAR_SCREEN_ADAPTER, bytes);
+            return loader;
+        } catch (Throwable t) {
+            if (!lunarWrapFailureLogged) {
+                lunarWrapFailureLogged = true;
+                System.err.println("[ojbs-helper] Boot remapped adapter not loaded, using the"
+                        + " original one: " + t);
+            }
+            logCrashSignature("adapterParent", t);
+            return parent;
+        }
+    }
+
+    /** Directory holding the remapped adapter tree, first on the Lunar loader's URL list. */
+    private static File lunarAdapterDir() {
+        String configured = System.getProperty(LUNAR_ADAPTER_DIR_PROPERTY);
+        if (configured != null && configured.length() > 0) {
+            return new File(configured);
+        }
+        return new File(System.getProperty("java.io.tmpdir", "."), LUNAR_ADAPTER_DIR_DEFAULT);
     }
 
     /** File URLs for the Lunar jars on {@code java.class.path} (empty when none are listed). */
     private static URL[] lunarJarUrls() throws Exception {
+        java.util.List<URL> urls = new java.util.ArrayList<URL>();
+        File adapterRoot = lunarAdapterDir();
+        if (adapterRoot.isDirectory()) {
+            urls.add(adapterRoot.toURI().toURL());
+        }
         String classpath = System.getProperty("java.class.path", "");
         String[] entries = classpath.split(java.util.regex.Pattern.quote(File.pathSeparator));
-        URL[] urls = new URL[entries.length];
-        int count = 0;
         for (int i = 0; i < entries.length; i++) {
             String entry = entries[i];
             if (entry.length() == 0 || !isLunarJar(entry)) {
@@ -2105,12 +2400,10 @@ public final class Boot {
             }
             File file = new File(entry);
             if (file.isFile()) {
-                urls[count++] = file.toURI().toURL();
+                urls.add(file.toURI().toURL());
             }
         }
-        URL[] trimmed = new URL[count];
-        System.arraycopy(urls, 0, trimmed, 0, count);
-        return trimmed;
+        return urls.toArray(new URL[urls.size()]);
     }
 
     /** True for the Lunar multiver jars the launcher appends (lunar, genesis, common, legacy...). */
@@ -2205,6 +2498,88 @@ public final class Boot {
             }
             out.append(']');
         }
+    }
+
+    // ---- crash classifier (research/111) -------------------------------------------------
+    // Log-only: one line per distinct signature, no behaviour change. The families are the
+    // crash book's: linkage-shape (OptiFine/Forge method mismatch), missing-class (jar not
+    // present), static-init (platform service null during <clinit>), native-link (DLL),
+    // memory, gl, cast and plain npe.
+
+    private static final java.util.Set<String> crashSignatures =
+            new java.util.HashSet<String>();
+    private static final int MAX_CRASH_SIGNATURES = 32;
+
+    /** Logs class, message, top frame and the crash-book family once per distinct signature. */
+    private static void logCrashSignature(String site, Throwable t) {
+        if (t == null) {
+            return;
+        }
+        String signature = site + ": " + crashSignature(t);
+        synchronized (crashSignatures) {
+            if (crashSignatures.size() >= MAX_CRASH_SIGNATURES
+                    || !crashSignatures.add(signature)) {
+                return;
+            }
+        }
+        System.err.println("[ojbs-helper] crash " + signature);
+    }
+
+    /** One-line signature of the deepest cause: class, bounded message, top frame, family. */
+    private static String crashSignature(Throwable t) {
+        Throwable root = t;
+        for (int depth = 0; depth < 4 && root.getCause() != null
+                && root.getCause() != root; depth++) {
+            root = root.getCause();
+        }
+        String message = root.getMessage();
+        if (message == null) {
+            message = "";
+        }
+        message = message.replace('\n', ' ').replace('\r', ' ');
+        if (message.length() > 160) {
+            message = message.substring(0, 160);
+        }
+        StackTraceElement[] frames = root.getStackTrace();
+        String top = frames.length > 0 ? frames[0].toString() : "no frames";
+        return root.getClass().getName() + ": " + message + " at " + top
+                + " [" + crashFamily(root) + "]";
+    }
+
+    /** Crash-book family for a Throwable (research/111 section 3). */
+    private static String crashFamily(Throwable t) {
+        String message = t.getMessage() == null
+                ? "" : t.getMessage().toLowerCase(java.util.Locale.ROOT);
+        if (t instanceof OutOfMemoryError) {
+            return "memory";
+        }
+        if (t instanceof UnsatisfiedLinkError) {
+            return "native-link";
+        }
+        if (t instanceof ExceptionInInitializerError) {
+            return "static-init";
+        }
+        if (t instanceof NoClassDefFoundError || t instanceof ClassNotFoundException) {
+            return "missing-class";
+        }
+        if (t instanceof NoSuchMethodError || t instanceof AbstractMethodError) {
+            return "linkage-shape";
+        }
+        if (t instanceof LinkageError) {
+            return "linkage";
+        }
+        if (t instanceof ClassCastException) {
+            return "cast";
+        }
+        if (message.contains("opengl") || message.contains("gl_invalid")
+                || message.contains("1281") || message.contains("1282")
+                || message.contains("1285")) {
+            return "gl";
+        }
+        if (t instanceof NullPointerException) {
+            return "npe";
+        }
+        return "other";
     }
 
     // ---- Lunar HUD (research/116) --------------------------------------------------------
@@ -2360,11 +2735,13 @@ public final class Boot {
      * would dispatch to. Never throws into the game.
      */
     private static void lunarHudFrame(Object minecraft) {
-        if (minecraft == null || !lunarHudEnabled()
-                || lunarHudFailures >= MAX_LUNAR_HUD_FAILURES) {
+        if (minecraft == null || lunarHudFailures >= MAX_LUNAR_HUD_FAILURES) {
             return;
         }
         try {
+            if (!lunarHudEnabled()) {
+                return;
+            }
             if (readObject(currentScreenField(minecraft), minecraft) != null) {
                 return;
             }
@@ -2402,6 +2779,7 @@ public final class Boot {
                         + " ojbs HUD after " + MAX_LUNAR_HUD_FAILURES + " errors: "
                         + describeThrowable(t));
             }
+            logCrashSignature("lunarHudFrame", t);
             if (lunarHudFailures >= MAX_LUNAR_HUD_FAILURES && !lunarHudDisabledLogged) {
                 lunarHudDisabledLogged = true;
                 System.err.println("[ojbs-helper] Lunar HUD disabled after "
