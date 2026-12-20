@@ -319,6 +319,9 @@ pub enum TransformError {
     CallbackMismatch { rule: String, reason: String },
     /// A member the rule wanted to add already exists.
     MemberExists { rule: String, member: String },
+    /// The opcode has no modelled operand-stack effect (reserved opcodes, or a
+    /// subroutine form the depth analysis refuses to model).
+    UnsupportedOpcode { opcode: u8, mnemonic: String },
 }
 
 impl TransformError {
@@ -342,6 +345,7 @@ impl TransformError {
             TransformError::PointNotMatched { .. } => "point-not-matched",
             TransformError::CallbackMismatch { .. } => "callback-mismatch",
             TransformError::MemberExists { .. } => "member-exists",
+            TransformError::UnsupportedOpcode { .. } => "unsupported-opcode",
         }
     }
 }
@@ -398,6 +402,9 @@ impl fmt::Display for TransformError {
             }
             TransformError::MemberExists { rule, member } => {
                 write!(f, "rule {rule}: member {member} already exists")
+            }
+            TransformError::UnsupportedOpcode { opcode, mnemonic } => {
+                write!(f, "opcode {opcode:#04x} ({mnemonic}) is not supported")
             }
         }
     }
@@ -4087,6 +4094,73 @@ struct StackEffect {
     push: u16,
 }
 
+/// Why an instruction has no operand-stack effect.
+///
+/// The two cases are deliberately distinct: a reserved opcode is a fact about the
+/// JVM's opcode space, while an operand that does not resolve is a fact about the
+/// class (or about code that was spliced in with a wrong pool index). Collapsing
+/// both into "unknown" is what made a bad constant-pool index look like a missing
+/// getstatic entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum EffectError {
+    /// The opcode has no modelled effect: reserved/undefined opcodes.
+    UnsupportedOpcode { opcode: u8, mnemonic: String },
+    /// The opcode's effect depends on an operand that did not resolve to the entry
+    /// the opcode needs.
+    UnresolvedOperand {
+        opcode: u8,
+        mnemonic: String,
+        reason: String,
+    },
+}
+
+impl EffectError {
+    fn unsupported(insn: &Insn) -> Self {
+        EffectError::UnsupportedOpcode {
+            opcode: insn.opcode,
+            mnemonic: insn.mnemonic.to_string(),
+        }
+    }
+
+    fn operand(insn: &Insn, reason: impl fmt::Display) -> Self {
+        EffectError::UnresolvedOperand {
+            opcode: insn.opcode,
+            mnemonic: insn.mnemonic.to_string(),
+            reason: reason.to_string(),
+        }
+    }
+
+    fn into_transform_error(self) -> TransformError {
+        match self {
+            EffectError::UnsupportedOpcode { opcode, mnemonic } => {
+                TransformError::UnsupportedOpcode { opcode, mnemonic }
+            }
+            EffectError::UnresolvedOperand {
+                opcode,
+                mnemonic,
+                reason,
+            } => TransformError::PatchRejected {
+                reason: format!("{mnemonic} (opcode {opcode:#04x}): {reason}"),
+            },
+        }
+    }
+}
+
+impl fmt::Display for EffectError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            EffectError::UnsupportedOpcode { opcode, mnemonic } => {
+                write!(f, "opcode {opcode:#04x} ({mnemonic}) is not supported")
+            }
+            EffectError::UnresolvedOperand {
+                opcode,
+                mnemonic,
+                reason,
+            } => write!(f, "{mnemonic} (opcode {opcode:#04x}): {reason}"),
+        }
+    }
+}
+
 fn operand_index(insn: &Insn) -> Option<u16> {
     match insn.operand {
         Operand::U2(index) => Some(index),
@@ -4158,14 +4232,43 @@ fn ldc_slots(pool: &ConstantPool, index: u16) -> Option<u16> {
     }
 }
 
-/// Operand-stack effect of every defined opcode, or `None` when the instruction
-/// cannot be interpreted (unknown opcode, unusable constant-pool operand).
+/// Operand-stack effect of every defined opcode.
 ///
 /// This is the fixed table the depth analysis and the replacement check share:
 /// `J`/`D` values count as two slots, invoke effects come from the callee descriptor,
-/// field effects from the field descriptor.
-fn stack_effect(insn: &Insn, pool: &ConstantPool) -> Option<StackEffect> {
-    let fixed = |pop: u16, push: u16| Some(StackEffect { pop, push });
+/// field effects from the field descriptor. An opcode with no modelled effect and an
+/// operand that does not resolve are distinct typed errors ([`EffectError`]), so a
+/// bad constant-pool index is never reported as a missing opcode.
+fn stack_effect(insn: &Insn, pool: &ConstantPool) -> Result<StackEffect, EffectError> {
+    let fixed = |pop: u16, push: u16| Ok(StackEffect { pop, push });
+    let field_effect_slots = || -> Result<u16, EffectError> {
+        let index = operand_index(insn)
+            .ok_or_else(|| EffectError::operand(insn, "has no constant-pool operand"))?;
+        match pool.member_ref(index) {
+            Some((_, _, descriptor, "field")) => field_slots(descriptor).ok_or_else(|| {
+                EffectError::operand(insn, format!("field descriptor {descriptor:?} is not a type"))
+            }),
+            Some((_, _, _, kind)) => Err(EffectError::operand(
+                insn,
+                format!("operand #{index} is a {kind} reference, not a field"),
+            )),
+            None => Err(EffectError::operand(
+                insn,
+                format!("operand #{index} is not a member reference"),
+            )),
+        }
+    };
+    let invoke_effect_slots = || -> Result<(u16, u16), EffectError> {
+        let descriptor = invoke_descriptor(insn, pool)
+            .ok_or_else(|| EffectError::operand(insn, "operand is not a resolvable method reference"))?;
+        let args = method_param_slots(descriptor).ok_or_else(|| {
+            EffectError::operand(insn, format!("{descriptor:?} is not a method descriptor"))
+        })?;
+        let ret = method_return_slots(descriptor).ok_or_else(|| {
+            EffectError::operand(insn, format!("{descriptor:?} has no valid return type"))
+        })?;
+        Ok((args, ret))
+    };
     match insn.opcode {
         0x00 => fixed(0, 0),                             // nop
         0x01..=0x08 => fixed(0, 1),                      // aconst_null, iconst_*
@@ -4174,11 +4277,30 @@ fn stack_effect(insn: &Insn, pool: &ConstantPool) -> Option<StackEffect> {
         0x0E..=0x0F => fixed(0, 2),                      // dconst_*
         0x10 | 0x11 => fixed(0, 1),                      // bipush, sipush
         0x12 | 0x13 => {
-            let index = operand_index(insn)?;
-            let push = ldc_slots(pool, index)?;
+            let index = operand_index(insn)
+                .ok_or_else(|| EffectError::operand(insn, "has no constant-pool operand"))?;
+            let push = ldc_slots(pool, index)
+                .ok_or_else(|| EffectError::operand(insn, format!("constant #{index} is not loadable")))?;
+            // ldc/ldc_w load one-slot constants; J/D are only reachable through ldc2_w.
+            if push != 1 {
+                return Err(EffectError::operand(
+                    insn,
+                    format!("constant #{index} is two slots, use ldc2_w"),
+                ));
+            }
             fixed(0, push)
         }
-        0x14 => fixed(0, 2),                             // ldc2_w
+        0x14 => {
+            let index = operand_index(insn)
+                .ok_or_else(|| EffectError::operand(insn, "has no constant-pool operand"))?;
+            match pool.get(index) {
+                Some(CpEntry::Long(_) | CpEntry::Double(_)) => fixed(0, 2),
+                _ => Err(EffectError::operand(
+                    insn,
+                    format!("constant #{index} is not a long/double"),
+                )),
+            }
+        }
         0x15 | 0x17 | 0x19 => fixed(0, 1),               // iload, fload, aload
         0x16 | 0x18 => fixed(0, 2),                      // lload, dload
         0x1A..=0x1D | 0x22..=0x25 | 0x2A..=0x2D => fixed(0, 1), // *load_n
@@ -4191,15 +4313,15 @@ fn stack_effect(insn: &Insn, pool: &ConstantPool) -> Option<StackEffect> {
         0x3F..=0x42 | 0x47..=0x4A => fixed(2, 0),        // *store_n (2 slots)
         0x4F | 0x51 | 0x53..=0x56 => fixed(3, 0),        // iastore, fastore, aastore, bastore, castore, sastore
         0x50 | 0x52 => fixed(4, 0),                      // lastore, dastore
-        0x57 => fixed(1, 0),                             // pop
-        0x58 => fixed(2, 0),                             // pop2
+        0x57 => fixed(1, 0),                             // pop (one category-1 value)
+        0x58 => fixed(2, 0),                             // pop2 (one category-2 or two category-1)
         0x59 => fixed(1, 2),                             // dup
         0x5A => fixed(2, 3),                             // dup_x1
-        0x5B => fixed(3, 4),                             // dup_x2
-        0x5C => fixed(2, 4),                             // dup2
-        0x5D => fixed(3, 5),                             // dup2_x1
-        0x5E => fixed(4, 6),                             // dup2_x2
-        0x5F => fixed(2, 2),                             // swap
+        0x5B => fixed(3, 4),                             // dup_x2 (both forms are 3 in, 4 out)
+        0x5C => fixed(2, 4),                             // dup2 (two category-1 or one category-2)
+        0x5D => fixed(3, 5),                             // dup2_x1 (both forms are 3 in, 5 out)
+        0x5E => fixed(4, 6),                             // dup2_x2 (all four forms are 4 in, 6 out)
+        0x5F => fixed(2, 2),                             // swap (two category-1)
         0x60 | 0x62 | 0x64 | 0x66 | 0x68 | 0x6A | 0x6C | 0x6E | 0x70 | 0x72 => fixed(2, 1),
         0x61 | 0x63 | 0x65 | 0x67 | 0x69 | 0x6B | 0x6D | 0x6F | 0x71 | 0x73 => fixed(4, 2),
         0x74 | 0x76 => fixed(1, 1),                      // ineg, fneg
@@ -4207,7 +4329,7 @@ fn stack_effect(insn: &Insn, pool: &ConstantPool) -> Option<StackEffect> {
         0x78 | 0x7A | 0x7C | 0x7E | 0x80 | 0x82 => fixed(2, 1), // ishl, ishr, iushr, iand, ior, ixor
         0x79 | 0x7B | 0x7D => fixed(3, 2),               // lshl, lshr, lushr (long shifted by int)
         0x7F | 0x81 | 0x83 => fixed(4, 2),               // land, lor, lxor (two longs)
-        0x84 => fixed(0, 0),                             // iinc
+        0x84 => fixed(0, 0),                             // iinc (local only)
         0x85 | 0x87 | 0x8C | 0x8D => fixed(1, 2),        // i2l, i2d, f2l, f2d
         0x86 | 0x8B | 0x91..=0x93 => fixed(1, 1),        // i2f, f2i, i2b/c/s
         0x88 | 0x89 | 0x8E | 0x90 => fixed(2, 1),        // l2i, l2f, d2i, d2f
@@ -4217,32 +4339,21 @@ fn stack_effect(insn: &Insn, pool: &ConstantPool) -> Option<StackEffect> {
         0x99..=0x9E => fixed(1, 0),                      // if*
         0x9F..=0xA6 => fixed(2, 0),                      // if_icmp*, if_acmp*
         0xA7 => fixed(0, 0),                             // goto
-        0xA8 => fixed(0, 1),                             // jsr
-        0xA9 => fixed(0, 0),                             // ret
-        0xAA | 0xAB => fixed(1, 0),                      // tableswitch, lookupswitch
+        0xA8 => fixed(0, 1),                             // jsr (the analysis rejects subroutines)
+        0xA9 => fixed(0, 0),                             // ret (the analysis rejects subroutines)
+        0xAA | 0xAB => fixed(1, 0),                      // tableswitch, lookupswitch (padding is the decoder's)
         0xAC | 0xAE | 0xB0 => fixed(1, 0),               // ireturn, freturn, areturn
         0xAD | 0xAF => fixed(2, 0),                      // lreturn, dreturn
         0xB1 => fixed(0, 0),                             // return
-        0xB2 => {
-            let slots = field_descriptor(insn, pool).and_then(field_slots)?;
-            fixed(0, slots)                             // getstatic
-        }
-        0xB3 => {
-            let slots = field_descriptor(insn, pool).and_then(field_slots)?;
-            fixed(slots, 0)                             // putstatic
-        }
-        0xB4 => {
-            let slots = field_descriptor(insn, pool).and_then(field_slots)?;
-            fixed(1, slots)                             // getfield
-        }
+        0xB2 => fixed(0, field_effect_slots()?),         // getstatic
+        0xB3 => fixed(field_effect_slots()?, 0),         // putstatic
+        0xB4 => fixed(1, field_effect_slots()?),         // getfield
         0xB5 => {
-            let slots = field_descriptor(insn, pool).and_then(field_slots)?;
-            fixed(slots + 1, 0)                         // putfield
+            let slots = field_effect_slots()?;
+            fixed(slots + 1, 0)                          // putfield (value + objectref)
         }
         0xB6..=0xBA => {
-            let descriptor = invoke_descriptor(insn, pool)?;
-            let args = method_param_slots(descriptor)?;
-            let ret = method_return_slots(descriptor)?;
+            let (args, ret) = invoke_effect_slots()?;
             let receiver = if matches!(insn.opcode, 0xB8 | 0xBA) { 0 } else { 1 };
             fixed(args + receiver, ret)
         }
@@ -4259,18 +4370,33 @@ fn stack_effect(insn: &Insn, pool: &ConstantPool) -> Option<StackEffect> {
                 "istore" | "fstore" | "astore" => fixed(1, 0),
                 "lstore" | "dstore" => fixed(2, 0),
                 "iinc" | "ret" => fixed(0, 0),
-                _ => None,
+                other => Err(EffectError::operand(insn, format!("wide {other} is not a wide form"))),
             },
-            _ => None,
+            _ => Err(EffectError::operand(insn, "expected a wide operand")),
         },
         0xC5 => match insn.operand {
-            Operand::MultiArray { dimensions, .. } => fixed(dimensions as u16, 1),
-            _ => None,
+            Operand::MultiArray { index, dimensions } => {
+                if dimensions == 0 {
+                    return Err(EffectError::operand(insn, "zero dimensions"));
+                }
+                let name = pool.class_name(index).ok_or_else(|| {
+                    EffectError::operand(insn, format!("operand #{index} is not a Class entry"))
+                })?;
+                let available = name.chars().take_while(|c| *c == '[').count();
+                if dimensions as usize > available {
+                    return Err(EffectError::operand(
+                        insn,
+                        format!("{name} has {available} dimension(s), {dimensions} requested"),
+                    ));
+                }
+                fixed(dimensions as u16, 1)
+            }
+            _ => Err(EffectError::operand(insn, "expected a multianewarray operand")),
         },
         0xC6 | 0xC7 => fixed(1, 0),                      // ifnull, ifnonnull
         0xC8 => fixed(0, 0),                             // goto_w
-        0xC9 => fixed(0, 1),                             // jsr_w
-        _ => None,
+        0xC9 => fixed(0, 1),                             // jsr_w (the analysis rejects subroutines)
+        _ => Err(EffectError::unsupported(insn)),        // 0xCA..=0xFF: reserved/undefined
     }
 }
 
@@ -4490,14 +4616,15 @@ fn analyze_counted(
         by_offset.insert(insn.offset, index);
     }
     for insn in &insns {
-        if insn.opcode == 0xA8
-            || insn.opcode == 0xA9
-            || insn.opcode == 0xC9
-            || matches!(insn.operand, Operand::Wide { opcode: "ret", .. })
-        {
-            return Err(rejected(
-                "jsr/ret subroutines are not analyzed; the method is left unchanged",
-            ));
+        let named = match insn.operand {
+            Operand::Wide { opcode: "ret", .. } => Some((insn.opcode, "wide ret".to_string())),
+            _ if matches!(insn.opcode, 0xA8 | 0xA9 | 0xC9) => {
+                Some((insn.opcode, insn.mnemonic.to_string()))
+            }
+            _ => None,
+        };
+        if let Some((opcode, mnemonic)) = named {
+            return Err(TransformError::UnsupportedOpcode { opcode, mnemonic });
         }
     }
 
@@ -4539,11 +4666,11 @@ fn analyze_counted(
         };
         let insn = &insns[index];
         let current = depth[offset as usize].unwrap_or(0);
-        let effect = stack_effect(insn, pool).ok_or_else(|| {
-            rejected(format!(
-                "unknown stack effect for opcode {:#04x} at offset {offset}",
-                insn.opcode
-            ))
+        let effect = stack_effect(insn, pool).map_err(|error| match error {
+            EffectError::UnresolvedOperand {
+                mnemonic, reason, ..
+            } => rejected(format!("at offset {offset}: {mnemonic}: {reason}")),
+            other => other.into_transform_error(),
         })?;
         if current < effect.pop as u32 {
             return Err(rejected(format!(
@@ -4587,7 +4714,7 @@ fn analyze_counted(
         if depth[insn.offset as usize].is_some() {
             continue;
         }
-        if let Some(effect) = stack_effect(insn, pool) {
+        if let Ok(effect) = stack_effect(insn, pool) {
             max_stack = max_stack
                 .max(effect.pop as u32)
                 .saturating_add((effect.push as u32).saturating_sub(effect.pop as u32));
@@ -4745,10 +4872,8 @@ impl MethodPatcher {
                 "control-flow instructions are never replaced",
             ));
         }
-        let old_effect = stack_effect(old, pool)
-            .ok_or_else(|| rejected(format!("unknown stack effect for {}", old.mnemonic)))?;
-        let new_effect = stack_effect(new, pool)
-            .ok_or_else(|| rejected(format!("unknown stack effect for {}", new.mnemonic)))?;
+        let old_effect = stack_effect(old, pool).map_err(EffectError::into_transform_error)?;
+        let new_effect = stack_effect(new, pool).map_err(EffectError::into_transform_error)?;
         if old_effect != new_effect {
             return Err(rejected(format!(
                 "stack effect differs: {} pops {} pushes {}, {} pops {} pushes {}",
@@ -5366,8 +5491,7 @@ impl MethodPatcher {
                 insn.mnemonic
             )));
         }
-        let old_effect = stack_effect(insn, pool)
-            .ok_or_else(|| rejected(format!("unknown stack effect for {}", insn.mnemonic)))?;
+        let old_effect = stack_effect(insn, pool).map_err(EffectError::into_transform_error)?;
         let new_effect = StackEffect {
             pop: method_param_slots(&to.descriptor).ok_or_else(|| {
                 rejected(format!("invalid callback descriptor {:?}", to.descriptor))
@@ -5795,9 +5919,7 @@ fn check_inserted(
                 insn.mnemonic
             )));
         }
-        let effect = stack_effect(insn, pool).ok_or_else(|| {
-            rejected(format!("unknown stack effect for {}", insn.mnemonic))
-        })?;
+        let effect = stack_effect(insn, pool).map_err(EffectError::into_transform_error)?;
         if height < effect.pop {
             return Err(rejected(format!(
                 "inserted code ({}) consumes the stack below its insertion point",
@@ -7039,6 +7161,22 @@ mod tests {
         fixture("ojbs/ingame/Boot.class")
     }
 
+    /// Constant-pool index of a `Fieldref`, resolved from the class itself:
+    /// pool indices move whenever the Java fixture is recompiled, so a test that
+    /// hardcodes one starts testing a different entry.
+    fn field_ref_index(bytes: &[u8], owner: &str, name: &str, descriptor: &str) -> u16 {
+        let class = ClassFile::parse(bytes).expect("parse class");
+        (1..pool_count(bytes))
+            .find(|&index| {
+                matches!(
+                    class.pool.member_ref(index),
+                    Some((class_name, field, desc, "field"))
+                        if class_name == owner && field == name && desc == descriptor
+                )
+            })
+            .unwrap_or_else(|| panic!("no field ref {owner}.{name}:{descriptor}"))
+    }
+
     fn method_ref(class: &str, name: &str, descriptor: &str) -> MethodRef {
         MethodRef::new(class, name, descriptor).expect("method ref")
     }
@@ -7196,6 +7334,280 @@ mod tests {
         }
         for opcode in [0x78u8, 0x7A, 0x7C, 0x7E, 0x80, 0x82] {
             assert_eq!(effect(opcode), (2, 1), "int bitwise opcode {opcode:#04x}");
+        }
+    }
+
+    fn insn(opcode: u8, operand: Operand) -> Insn {
+        Insn {
+            offset: 0,
+            opcode,
+            mnemonic: bytecode::mnemonic(opcode),
+            operand,
+        }
+    }
+
+    /// Field instructions take their slot counts from the field descriptor,
+    /// not from the opcode: a `J`/`D` field is two slots, everything else one.
+    #[test]
+    fn field_ops_take_slots_from_the_field_descriptor() {
+        let mut writer = TestClass::new("ojbs/test/Fields");
+        let int_field = writer.field_ref("ojbs/test/Owner", "small", "I");
+        let long_field = writer.field_ref("ojbs/test/Owner", "wide", "J");
+        let object_field = writer.field_ref("ojbs/test/Owner", "ref", "[Ljava/lang/String;");
+        let bytes = writer.encode();
+        let class = ClassFile::parse(&bytes).expect("parse class");
+        let effect = |opcode: u8, index: u16| {
+            let effect =
+                stack_effect(&insn(opcode, Operand::U2(index)), &class.pool).expect("known effect");
+            (effect.pop, effect.push)
+        };
+        assert_eq!(effect(0xB2, int_field), (0, 1), "getstatic I");
+        assert_eq!(effect(0xB2, long_field), (0, 2), "getstatic J");
+        assert_eq!(effect(0xB2, object_field), (0, 1), "getstatic [Ljava/lang/String;");
+        assert_eq!(effect(0xB3, int_field), (1, 0), "putstatic I");
+        assert_eq!(effect(0xB3, long_field), (2, 0), "putstatic J");
+        assert_eq!(effect(0xB4, int_field), (1, 1), "getfield I");
+        assert_eq!(effect(0xB4, long_field), (1, 2), "getfield J");
+        assert_eq!(effect(0xB5, int_field), (2, 0), "putfield I (value + objectref)");
+        assert_eq!(effect(0xB5, long_field), (3, 0), "putfield J (value + objectref)");
+    }
+
+    /// An operand that does not resolve is a typed error naming the opcode and the
+    /// operand - never a guessed effect and never a bare "unknown".
+    #[test]
+    fn unresolvable_operand_is_a_typed_error() {
+        let bytes = boot_class();
+        let class = ClassFile::parse(&bytes).expect("parse class");
+        let string_index = (1..pool_count(&bytes))
+            .find(|&index| class.pool.string_value(index).is_some())
+            .expect("a String entry");
+        match stack_effect(&insn(0xB2, Operand::U2(string_index)), &class.pool) {
+            Err(EffectError::UnresolvedOperand {
+                opcode,
+                mnemonic,
+                reason,
+            }) => {
+                assert_eq!(opcode, 0xB2);
+                assert_eq!(mnemonic, "getstatic");
+                assert!(reason.contains(&format!("#{string_index}")), "{reason}");
+            }
+            other => panic!("expected a named operand error, got {other:?}"),
+        }
+        match stack_effect(&insn(0xB2, Operand::U2(u16::MAX)), &class.pool) {
+            Err(EffectError::UnresolvedOperand { reason, .. }) => {
+                assert!(reason.contains("not a member reference"), "{reason}");
+            }
+            other => panic!("expected a named operand error, got {other:?}"),
+        }
+        // The reserved opcode space is a named unsupported error.
+        assert_eq!(
+            stack_effect(&insn(0xCA, Operand::None), &class.pool),
+            Err(EffectError::UnsupportedOpcode {
+                opcode: 0xCA,
+                mnemonic: bytecode::mnemonic(0xCA).to_string(),
+            })
+        );
+    }
+
+    /// `ldc`/`ldc_w` load one-slot constants only and `ldc2_w` only two-slot ones;
+    /// a mismatched constant is a malformed instruction, not a silent guess.
+    #[test]
+    fn ldc_checks_the_constant_width() {
+        let mut writer = TestClass::new("ojbs/test/Constants");
+        let int = writer.push({
+            let mut entry = vec![3u8];
+            entry.extend_from_slice(&7i32.to_be_bytes());
+            entry
+        });
+        let long = writer.push_wide({
+            let mut entry = vec![5u8];
+            entry.extend_from_slice(&7i64.to_be_bytes());
+            entry
+        });
+        let bytes = writer.encode();
+        let class = ClassFile::parse(&bytes).expect("parse class");
+        let effect = |opcode: u8, index: u16| {
+            stack_effect(&insn(opcode, Operand::U2(index)), &class.pool).map(|e| (e.pop, e.push))
+        };
+        assert_eq!(effect(0x12, int), Ok((0, 1)), "ldc int");
+        assert_eq!(effect(0x14, long), Ok((0, 2)), "ldc2_w long");
+        assert!(matches!(
+            effect(0x12, long),
+            Err(EffectError::UnresolvedOperand { .. })
+        ));
+        assert!(matches!(
+            effect(0x14, int),
+            Err(EffectError::UnresolvedOperand { .. })
+        ));
+    }
+
+    /// The dup family in slots. A category-2 value is exactly two slots, so the
+    /// effect of every form is form-independent:
+    /// `dup2` duplicates two slots (two category-1 values or one category-2),
+    /// `dup2_x1` moves three (form 1: three cat-1; form 2: cat-2 under cat-1),
+    /// `dup2_x2` moves four (all four cat-1/cat-2 arrangements), `dup_x2` has the
+    /// two forms cat-1 trio and cat-2 under cat-1 - all three in, four out.
+    #[test]
+    fn dup_family_counts_category_two_values_as_two_slots() {
+        let class = ClassFile::parse(&fixture("OjbsHelper.class")).expect("parse class");
+        let effect = |opcode: u8| {
+            let effect = stack_effect(&insn(opcode, Operand::None), &class.pool).expect("known");
+            (effect.pop, effect.push)
+        };
+        assert_eq!(effect(0x57), (1, 0), "pop");
+        assert_eq!(effect(0x58), (2, 0), "pop2 (one cat-2 or two cat-1)");
+        assert_eq!(effect(0x59), (1, 2), "dup");
+        assert_eq!(effect(0x5A), (2, 3), "dup_x1");
+        assert_eq!(effect(0x5B), (3, 4), "dup_x2 (both forms)");
+        assert_eq!(effect(0x5C), (2, 4), "dup2 (two cat-1 or one cat-2)");
+        assert_eq!(effect(0x5D), (3, 5), "dup2_x1 (both forms)");
+        assert_eq!(effect(0x5E), (4, 6), "dup2_x2 (all four forms)");
+        assert_eq!(effect(0x5F), (2, 2), "swap");
+
+        // End to end: a long (two slots) survives dup2 and two pop2s.
+        let inserted = [0x09u8, 0x5C, 0x58, 0x58]; // lconst_0; dup2; pop2; pop2
+        check_inserted(&inserted, &class.pool, &[], 0, false).expect("balanced dup of a long");
+    }
+
+    /// One pool entry for every operand-taking opcode, so the exhaustive walk can
+    /// hand each opcode a real operand.
+    struct OpcodePool {
+        bytes: Vec<u8>,
+        int: u16,
+        long: u16,
+        class: u16,
+        multi: u16,
+        field: u16,
+        method: u16,
+        interface: u16,
+        dynamic: u16,
+    }
+
+    fn opcode_pool() -> OpcodePool {
+        let mut writer = TestClass::new("ojbs/test/OpcodePool");
+        let int = writer.push({
+            let mut entry = vec![3u8];
+            entry.extend_from_slice(&1i32.to_be_bytes());
+            entry
+        });
+        let long = writer.push_wide({
+            let mut entry = vec![5u8];
+            entry.extend_from_slice(&1i64.to_be_bytes());
+            entry
+        });
+        let class = writer.class("ojbs/test/Target");
+        let multi = writer.class("[[I");
+        let field = writer.field_ref("ojbs/test/Owner", "wide", "J");
+        let method = writer.method_ref("ojbs/test/Owner", "call", "(JI)D");
+        let interface = writer.interface_ref("ojbs/test/Ifc", "run", "(I)V");
+        let dynamic = writer.invoke_dynamic("boot", "(J)Ljava/lang/Object;");
+        OpcodePool {
+            bytes: writer.encode(),
+            int,
+            long,
+            class,
+            multi,
+            field,
+            method,
+            interface,
+            dynamic,
+        }
+    }
+
+    fn opcode_insn(opcode: u8, pool: &OpcodePool) -> Insn {
+        let operand = match opcode {
+            0x12 | 0x13 => Operand::U2(pool.int),
+            0x14 => Operand::U2(pool.long),
+            0x15..=0x19 | 0x36..=0x3A | 0xA9 | 0xBC => Operand::U1(0),
+            0x84 => Operand::Iinc(0, 1),
+            0x99..=0xA8 | 0xC6 | 0xC7 => Operand::S2(0),
+            0xAA => Operand::TableSwitch {
+                default: 0,
+                low: 0,
+                high: 1,
+                targets: vec![0, 0],
+            },
+            0xAB => Operand::LookupSwitch {
+                default: 0,
+                pairs: vec![(0, 0)],
+            },
+            0xB2..=0xB5 => Operand::U2(pool.field),
+            0xB6..=0xB8 => Operand::U2(pool.method),
+            0xB9 => Operand::InvokeInterface {
+                index: pool.interface,
+                count: 2,
+            },
+            0xBA => Operand::InvokeDynamic {
+                index: pool.dynamic,
+            },
+            0xBB | 0xBD | 0xC0 | 0xC1 => Operand::U2(pool.class),
+            0xC4 => Operand::Wide {
+                opcode: "iload",
+                index: 300,
+                constant: None,
+            },
+            0xC5 => Operand::MultiArray {
+                index: pool.multi,
+                dimensions: 2,
+            },
+            0xC8 | 0xC9 => Operand::S4(0),
+            _ => Operand::None,
+        };
+        insn(opcode, operand)
+    }
+
+    /// Exhaustive table check: every defined opcode (0x00..=0xC9) has an effect with
+    /// a real operand, and every opcode in the reserved space is a named
+    /// `UnsupportedOpcode` error - no opcode returns a bare "unknown".
+    #[test]
+    fn every_opcode_has_an_effect_or_a_named_unsupported_error() {
+        let pool = opcode_pool();
+        let class = ClassFile::parse(&pool.bytes).expect("parse pool class");
+        let mut supported = 0usize;
+        for opcode in 0..=0xC9u8 {
+            match stack_effect(&opcode_insn(opcode, &pool), &class.pool) {
+                Ok(effect) => {
+                    assert!(effect.pop <= 4, "{opcode:#04x} pops {}", effect.pop);
+                    assert!(effect.push <= 6, "{opcode:#04x} pushes {}", effect.push);
+                    supported += 1;
+                }
+                Err(EffectError::UnresolvedOperand { mnemonic, reason, .. }) => {
+                    panic!("opcode {opcode:#04x} ({mnemonic}) has no resolvable operand: {reason}")
+                }
+                Err(EffectError::UnsupportedOpcode { mnemonic, .. }) => {
+                    panic!("defined opcode {opcode:#04x} ({mnemonic}) reported unsupported")
+                }
+            }
+        }
+        assert_eq!(supported, bytecode::OPCODE_COUNT);
+
+        for opcode in 0xCA..=0xFFu8 {
+            assert!(
+                matches!(
+                    stack_effect(&opcode_insn(opcode, &pool), &class.pool),
+                    Err(EffectError::UnsupportedOpcode { .. })
+                ),
+                "reserved opcode {opcode:#04x}"
+            );
+        }
+
+        // Every `wide` form the decoder can produce is modelled.
+        for form in [
+            "iload", "lload", "fload", "dload", "aload", "istore", "lstore", "fstore", "dstore",
+            "astore", "iinc", "ret",
+        ] {
+            let wide = insn(
+                0xC4,
+                Operand::Wide {
+                    opcode: form,
+                    index: 300,
+                    constant: Some(1),
+                },
+            );
+            assert!(
+                stack_effect(&wide, &class.pool).is_ok(),
+                "wide {form} has no effect"
+            );
         }
     }
 
@@ -7395,7 +7807,8 @@ mod tests {
             .clone();
         let old_pairs = branch_pairs(&bytes, "onFrame", ON_FRAME);
         let old_len = code.code.len();
-        let inserted = [0xB2u8, 0x00, 0x07, 0x57]; // getstatic ready:Z; pop
+        let ready = field_ref_index(&bytes, BOOT, "ready", "Z").to_be_bytes();
+        let inserted = [0xB2u8, ready[0], ready[1], 0x57]; // getstatic ready:Z; pop
         let out = insert_before_frame(&bytes, &method, at as u32, &inserted).expect("insert");
         let (_, _, new_code) = code_of(&out, "onFrame", ON_FRAME);
         assert_eq!(new_code.code.len(), old_len + inserted.len());
@@ -7651,7 +8064,8 @@ mod tests {
         let at = stack_map_of(&bytes, "onFrame", ON_FRAME).frames[0].offset;
         // 128 balanced bytes per edit: 31 edits fit under both caps, the 32nd
         // crosses MAX_INSERT_BYTES (31 * 128 + 129 = 4097).
-        let chunk: Vec<u8> = std::iter::repeat([0xB2u8, 0x00, 0x07, 0x57])
+        let ready = field_ref_index(&bytes, BOOT, "ready", "Z").to_be_bytes();
+        let chunk: Vec<u8> = std::iter::repeat([0xB2u8, ready[0], ready[1], 0x57])
             .take(32)
             .flatten()
             .collect();
@@ -8879,6 +9293,14 @@ mod tests {
             self.entries.len() as u16
         }
 
+        /// Adds a `Long`/`Double` entry. Those occupy two constant-pool slots (the
+        /// second is unusable), so an empty placeholder keeps later indices right.
+        fn push_wide(&mut self, entry: Vec<u8>) -> u16 {
+            let index = self.push(entry);
+            self.entries.push(Vec::new());
+            index
+        }
+
         fn utf8(&mut self, value: &str) -> u16 {
             let encoded = encode_modified_utf8(value);
             let mut entry = vec![CP_UTF8];
@@ -8904,6 +9326,49 @@ mod tests {
             let nat = self.push(nat);
             let mut reference = vec![10u8];
             reference.extend_from_slice(&owner.to_be_bytes());
+            reference.extend_from_slice(&nat.to_be_bytes());
+            self.push(reference)
+        }
+
+        fn field_ref(&mut self, owner: &str, name: &str, descriptor: &str) -> u16 {
+            let owner = self.class(owner);
+            let name = self.utf8(name);
+            let descriptor = self.utf8(descriptor);
+            let mut nat = vec![12u8];
+            nat.extend_from_slice(&name.to_be_bytes());
+            nat.extend_from_slice(&descriptor.to_be_bytes());
+            let nat = self.push(nat);
+            let mut reference = vec![9u8];
+            reference.extend_from_slice(&owner.to_be_bytes());
+            reference.extend_from_slice(&nat.to_be_bytes());
+            self.push(reference)
+        }
+
+        fn interface_ref(&mut self, owner: &str, name: &str, descriptor: &str) -> u16 {
+            let owner = self.class(owner);
+            let name = self.utf8(name);
+            let descriptor = self.utf8(descriptor);
+            let mut nat = vec![12u8];
+            nat.extend_from_slice(&name.to_be_bytes());
+            nat.extend_from_slice(&descriptor.to_be_bytes());
+            let nat = self.push(nat);
+            let mut reference = vec![11u8];
+            reference.extend_from_slice(&owner.to_be_bytes());
+            reference.extend_from_slice(&nat.to_be_bytes());
+            self.push(reference)
+        }
+
+        /// `InvokeDynamic` with bootstrap method index 0 (this writer emits no
+        /// `BootstrapMethods` attribute; only the name-and-type is ever read).
+        fn invoke_dynamic(&mut self, name: &str, descriptor: &str) -> u16 {
+            let name = self.utf8(name);
+            let descriptor = self.utf8(descriptor);
+            let mut nat = vec![12u8];
+            nat.extend_from_slice(&name.to_be_bytes());
+            nat.extend_from_slice(&descriptor.to_be_bytes());
+            let nat = self.push(nat);
+            let mut reference = vec![18u8];
+            reference.extend_from_slice(&0u16.to_be_bytes());
             reference.extend_from_slice(&nat.to_be_bytes());
             self.push(reference)
         }
