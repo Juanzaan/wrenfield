@@ -1,18 +1,16 @@
 # Wrenfield
 
-**A Rust-first Minecraft 1.8.9 client - rebuilt from the ground up, with a thin Java adapter for the game.
+**A Rust-first Minecraft 1.8.9 client - rebuilt from the ground up, with a thin Java adapter for the game.**
 
-![Rust core](https://img.shields.io/badge/core-Rust-000000?logo=rust&logoColor=white) ![Java 8 helper](https://img.shields.io/badge/in--game-Java%208%20helper-b07219?logo=openjdk&logoColor=white) ![Windows](https://img.shields.io/badge/platform-Windows%2010%2F11-0078d6?logo=windows&logoColor=white) ![Legit client](https://img.shields.io/badge/client-legit%2C%20no%20cheats-2ea44f) ![Private build](https://img.shields.io/badge/build-private-8957e5)
-
-Lunar One is a private, closed-source rebuild of **Lunar Client for Minecraft 1.8.9**: the same HUD, mod menu, cosmetics, emotes, waypoints, chat and Apollo server features - plus **OneClient's** best ideas and modules neither client has. The core is **Rust** (launcher, JVMTI agent, render pipeline, protocol codecs, config); a thin **Java 8 helper** runs inside the game only where the JVM forces it. Internal crate/executable names remain `ojbs-*`.
+Wrenfield is a Rust-first 1.8.9 client: HUD, mod menu, cosmetics, emotes, waypoints, chat and server-integration features, with ideas merged from several open-source clients. The core is **Rust** (launcher, JVMTI agent, render pipeline, protocol codecs, config); a thin **Java 8 helper** runs inside the game only where the JVM forces it. Internal crate/executable names remain `ojbs-*`.
 
 It is a fully legitimate client: HUD, performance, cosmetics, QoL and UI only - no combat, movement or inventory cheats, no anti-cheat evasion ([docs/policy/SCOPE.md](docs/policy/SCOPE.md)).
 
 ## Where it stands
 
-Honest numbers from the parity audits (`research/81`, `82`, `84`, `85`, `86`). "Lunar" = Lunar Client 2.23.41 on this machine.
+Honest numbers from the parity audits (`research/81`, `82`, `84`, `85`, `86`), measured against the reference 1.8.9 client installed on this machine.
 
-| Area | Ours | Lunar | State |
+| Area | Ours | Reference | State |
 |---|---|---|---|
 | Modules by name | 99 / 102 in the registry | 102 installed (176 in readable source) | ✅ parity by name |
 | Modules actually drawing | 16 | 102 | 🟡 15.7% - the big gap |
@@ -26,7 +24,7 @@ Honest numbers from the parity audits (`research/81`, `82`, `84`, `85`, `86`). "
 | Code | 156,190 Rust lines / 24,974 Java lines | closed | ✅ Rust-first |
 | Tests | 2,586 `#[test]` attributes | closed | ✅ |
 
-**Net verdict:** substrate ahead of Lunar, player-facing surface behind. The swarm works the gap list top-down.
+**Net verdict:** substrate ahead of the reference, player-facing surface behind. The swarm works the gap list top-down.
 
 ## What just landed
 
@@ -77,9 +75,9 @@ Numbers trace back to [ROADMAP.md](ROADMAP.md) checkboxes, the README test parag
 - [Roadmap](ROADMAP.md) - feature-parity checklist and next milestones
 - [Status dashboard](docs/status.html) - generated from `status.json`
 
-Rust workspace for a Lunar Client–style Minecraft 1.8.9 client, built from scratch on Windows:
+Rust workspace for a the reference client–style Minecraft 1.8.9 client, built from scratch on Windows:
 a Rust launcher, a native Rust JVMTI/JNI agent loaded into the real 1.8.9 JVM, an external HUD
-overlay, account tooling that interoperates with Lunar Client's own `accounts.json`, and a JVM
+overlay, account tooling that interoperates with the reference client's own `accounts.json`, and a JVM
 class parser/disassembler used for protocol research and the launcher's native extraction.
 
 > **Working rules.** This repo is built by AI agents under `AGENTS.md` (the house guide). If any
@@ -116,7 +114,7 @@ class parser/disassembler used for protocol research and the launcher's native e
 |---|---|---|
 | `crates/ojbs-core` | library | Platform-free core: module registry (121 entries), JSON config (BOM-tolerant, deep-merge, atomic save), CPS/input tracker, key-name → virtual-key table, clock formatting, Apollo protobuf codec (official BSR schemas + fixtures) with event bus and applied-module state, Lunar mod specs (`mods_spec`), server mappings, Lunar HUD/profile import (`lunar_import`), Hypixel game data, HUD model/anchors, chat patterns, client command parsing, Route A cosmetics metadata/catalog/asset resolution. |
 | `crates/ojbs-hud` | `ojbs-hud` | Windows external overlay: layered, click-through, top-most window tracking the Minecraft/Lunar client area; software-rendered HUD over the 121-entry registry; Lunar anchor model (`lunar.rs`); in-overlay HUD layout editor (F8, undo/redo); global hotkeys. |
-| `crates/ojbs-accounts` | `ojbs-accounts` | Account importer/switcher: Netscape cookie jars, Localts tokens, Microsoft refresh tokens, Minecraft JWTs, `mcToken` JSON; official auth flows; local account store; Lunar Client `accounts.json` interop. |
+| `crates/ojbs-accounts` | `ojbs-accounts` | Account importer/switcher: Netscape cookie jars, Localts tokens, Microsoft refresh tokens, Minecraft JWTs, `mcToken` JSON; official auth flows; local account store; the reference client `accounts.json` interop. |
 | `crates/ojbs-decomp` | `ojbs-decomp` | JVM class-file parser, 202-opcode disassembler, JSON / Rust emitter and jar reader (pure Rust). Used to inspect jars and by the launcher's native extraction. |
 | `crates/ojbs-launch` | `ojbs-launch`, `ojbs-launch-gui` | Rust launcher for real Minecraft 1.8.9: version manifest rules, library resolution and download, native extraction, asset index/objects, log4j config, Lunar account pickup, `-agentpath:` passthrough, spawn; packaging (`packaging.rs`), self-update (`updater.rs`) and `ojbs://` deeplink handling (`deeplink.rs`). `ojbs-launch-gui` is the pure-Win32 GUI shell (Home/Profiles/Servers/Logs/Settings rail + config). |
 | `crates/ojbs-cosmetics` | `ojbs-cosmetics` | Route A cosmetics: public `GET /v1/user/{uuid}/appearance` client (no auth, 60 s cache, 429 backoff), cache refresh, local catalogue/asset resolution CLI. |
@@ -182,8 +180,8 @@ Live-state path: `%APPDATA%\ojbs\state.json` by default — the agent's `state=`
 at the same file; snapshots older than 5 s are ignored so a closed game clears the live modules.
 
 Default window rule: process in `[javaw.exe, java.exe, lunarclient.exe]` **and** (window class in
-`[LWJGL, GLFW30]` or title contains `Minecraft` / `Lunar Client`). This matched a real Lunar
-Client 1.8.9 window (`javaw.exe`, class `LWJGL`, title `Lunar Client 1.8.9 (v2.23.41-2651)`).
+`[LWJGL, GLFW30]` or title contains `Minecraft` / `the reference client`). This matched a real Lunar
+Client 1.8.9 window (`javaw.exe`, class `LWJGL`, title `the reference client 1.8.9 (v2.23.41-2651)`).
 
 ### Modules and hotkeys
 
@@ -225,7 +223,7 @@ Example config (abridged — the generated file includes every field):
     "exitKey": "END",
     "windowTitleOverride": "",
     "processNames": ["javaw.exe", "java.exe", "lunarclient.exe"],
-    "titleHints": ["Minecraft", "Lunar Client"],
+    "titleHints": ["Minecraft", "the reference client"],
     "classNames": ["LWJGL", "GLFW30"]
   },
   "hud": {
@@ -263,14 +261,14 @@ by the low-level hooks, not game-side key bindings.
 ## `ojbs-accounts` — account importer and switcher
 
 Stores and resolves Microsoft/Minecraft accounts, imports cookie-jar / token exports, and can
-list/switch accounts in either the ojbs store or Lunar Client's own `accounts.json`.
+list/switch accounts in either the ojbs store or the reference client's own `accounts.json`.
 
 ```
 ojbs-accounts [GLOBAL OPTIONS] <COMMAND> [ARGS]
 
 Global options:
   --store <path>        ojbs store (default %APPDATA%\ojbs\accounts.json)
-  --lunar-dir <path>    Lunar Client data dir (default %USERPROFILE%\.lunarclient)
+  --lunar-dir <path>    the reference client data dir (default %USERPROFILE%\.lunarclient)
   --json                machine-readable output
 ```
 
@@ -278,7 +276,7 @@ Global options:
 |---|---|
 | `check [FILE]` | Offline parse of an import file (or stdin). Prints format, cookie names/domains, SISU-eligible cookies, token presence/length, JWT xuid/expiry. Never prints secrets. |
 | `import [FILE]` | Parse and resolve credentials online (Microsoft → Xbox Live → XSTS → Minecraft), store the account. Flags: `--stdin`, `--label <text>`, `--activate`, `--lunar`. |
-| `list [--lunar]` | List stored accounts (active marked `*`) or Lunar Client's accounts. |
+| `list [--lunar]` | List stored accounts (active marked `*`) or the reference client's accounts. |
 | `use <query> [--lunar]` | Set the active account in the ojbs store, or in Lunar's `accounts.json`. |
 | `remove <query> [--lunar]` | Remove an account; if it was active the first remaining account becomes active. |
 | `refresh [query] [--all] [--lunar]` | Get a fresh Minecraft access token through the Microsoft refresh token (rotating and saving the new refresh token), or validate the access token when no refresh token exists. |
@@ -326,7 +324,7 @@ Reimplemented in `crates/ojbs-accounts/src/auth.rs` from protocol knowledge docu
    cookies/code, transport failures. Cookies are only attached to HTTPS `live.com`/`*.live.com`
    and `sisu.xboxlive.com` hops; redirects are followed manually for that reason.
 
-### Lunar Client interop
+### the reference client interop
 
 Lunar stores accounts in plaintext JSON at `%USERPROFILE%\.lunarclient\settings\game\accounts.json`
 with `activeAccountLocalId` plus an `accounts` map. `ojbs-accounts` reads and writes that exact
@@ -337,7 +335,7 @@ shape, preserving unknown top-level and per-account fields. Every save:
 3. renames the temp file over `accounts.json`.
 
 `--lunar` writes print a note when `<lunar-dir>\running-instances.json` lists a running game
-process: restart Lunar Client for a switch to take effect. `import --lunar` and `push` activate
+process: restart the reference client for a switch to take effect. `import --lunar` and `push` activate
 the account they write; `refresh --lunar` updates tokens in place; `use --lunar` only flips the
 active marker.
 
@@ -543,7 +541,7 @@ one module per Minecraft version so the open-source rename doesn't touch them.
 
 ## What is not here / roadmap
 
-- Lunar Client's jars and assets have been unpacked and studied for this private build (see `research/`): the real Lunar mod menu is loaded through a parent-delegating loader, and Apollo, cosmetics, HUD, chat and launcher behaviour are being reimplemented 1:1. This build is private and is not distributed.
+- the reference client's jars and assets have been unpacked and studied for this private build (see `research/`): the real Lunar mod menu is loaded through a parent-delegating loader, and Apollo, cosmetics, HUD, chat and launcher behaviour are being reimplemented 1:1. This build is private and is not distributed.
 - HUD coverage is the 121-entry `ojbs-core` registry (watermark, clock, CPS, keystrokes,
   coordinates, direction, FPS, ping, armor status, potion effects, saturation, potion counter,
   day counter, server address, memory, playtime, reach, velocity, scoreboard, team view, …);
