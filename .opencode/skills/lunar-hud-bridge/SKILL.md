@@ -83,6 +83,20 @@ construction uses `(renderer)` when resolved, else the legacy `(poviz)`
 constructor. The event is `poviz` (live partial tick), `ctx`, mouse in GUI units
 (`x = Mouse.getX()*w/displayW`, `y = h - Mouse.getY()*h/displayH - 1`).
 
+## HUD overlay CLI (`ojbs-hud`)
+
+`crates/ojbs-hud` is the external Rust overlay (hotkeys F6/F7/F8/END, layout editor):
+
+| Flag | Use |
+|---|---|
+| `--check` | scan visible windows, print the match and module states, exit - the first tool when the overlay attaches to the wrong window |
+| `--import-lunar [root]` | import the HUD layout from a Lunar install (default `%USERPROFILE%\.lunarclient`) and exit; `--dry-run` prints the changes and writes nothing |
+| `--list-registry` | every registry module: id, name, category, implemented, enabled |
+| `--window-title <text>` | attach to any visible window whose title contains the text, overriding the process/class/title rule |
+| `--config <path>` / `--state <path>` | config (default `%APPDATA%\ojbs\config.json`) / agent state (`state.json`) |
+
+Run `--import-lunar --dry-run` first: the dry run prints the changes, the real import rewrites the config at `--config`.
+
 ## How to verify
 
 - Offscreen is not proof; a live run is. Use `tools\genesis-live.ps1` (real

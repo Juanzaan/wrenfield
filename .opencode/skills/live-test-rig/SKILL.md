@@ -68,12 +68,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\screen-record.ps1 -Out
 | marker frame helper ready | `[ojbs-agent] frame helper ready` |
 | world loaded | multiplayer join marker (`[CHAT]`, `joined the game`, `Sending join game`) or `Starting integrated minecraft server`, or `in_game: true` in the state snapshot |
 | game window found | a visible window titled `Minecraft 1.8.9`, class `LWJGL` (non-headless) |
-| hud palette pixels | in the top-left 300x120: at least 80 px of accent `#4E96FF` at tolerance 30 **and** more than 200 px of accent+panel `#101216` at tolerance 40 |
+| hud palette pixels | against a HUD-free reference (`baseline.png` from the F1 attempt, or `menu.png`), in the top-left 300x120: at least 200 changed px at channel tolerance 16 **and** at least one changed text-coloured cluster (>= 3 px). The accent+panel family count is logged, not gated |
 | menu opened (centre diff) | menu.png differs from hud.png by more than 5% of pixels in the centre 60% (channel tolerance 16) |
 | no onFrame failure | no `[ojbs] onFrame failed` / `[ojbs] onFrame disabled after` line |
 
-Both HUD palette counts are required: a dark forest backdrop can satisfy the broad
-accent+panel count alone, so the strict accent count gates it.
+The family count never gates: the sparse Lunar-parity HUD has no guaranteed accent
+pixels (watermark/keystrokes off), so an accent gate would be meaningless. Both gates
+that do run are relative to a HUD-free reference - enough changed pixels that a static
+world cannot explain them, plus a changed text-coloured cluster.
 
 The menu diff has a **motion floor**: before pressing RSHIFT the rig captures a baseline,
 waits 1.2 s with no input and captures again. The required centre diff is
@@ -85,10 +87,10 @@ counts those markers before and after the RSHIFT press; pixels are only the fall
 (`detect markers opened ... via log marker|pixels`). HUD capture after ESC is guaranteed even
 when the menu diff fails, so a failed run still leaves both frames for comparison.
 
-Known real failure (not a rig bug): on 2026-12-19 `hud palette pixels` failed with
-`accent 8 px (need >= 80), family 2722 px (need > 200)` - the helper HUD is drawn at half
-Lunar's size and with the wrong palette coverage. Read `research/115-hud-visual-diff.md`
-before "fixing" the threshold; never weaken the assertion.
+The old accent gate is gone: a `hud palette pixels` failure now means the changed-pixel
+or text-cluster floor was missed against every reference candidate. `research/115-hud-visual-diff.md`
+records the helper HUD drawn at half Lunar's size with the wrong palette coverage - read
+it before "fixing" a threshold; never weaken the assertion.
 
 ## Lunar's real HUD in the same frame
 

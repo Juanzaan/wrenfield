@@ -7,7 +7,7 @@ description: Run Lunar Client's real HUD classes inside our 1.8.9 client on Java
 
 Our HUD is a port; Lunar's is the reference. `research/116` proved Lunar's own HUD
 element render path runs offscreen through the menu bridge (`research/96`), and
-`docs/HUD-1TO1-PLAN.md` makes running the real HUD Phase 1. `Boot.lunarHudFrame` is
+`docs/plan/HUD-1TO1-PLAN.md` makes running the real HUD Phase 1. `Boot.lunarHudFrame` is
 the in-game integration: Lunar's element objects are built over the live platform
 and Lunar's own registry handler draws them after our 2D HUD pass. The seeding
 ladder behind that path is in the `lunar-hud-bridge` skill.
@@ -18,7 +18,7 @@ Code: `java/ojbs-helper/src/ojbs/ingame/Boot.java`, section
 `lunarKeystrokesGuard`). Built by `java\ojbs-helper\build.ps1`
 (`javac --release 8`, every class asserted major 52).
 
-## The 1:1 plan (`docs/HUD-1TO1-PLAN.md`)
+## The 1:1 plan (`docs/plan/HUD-1TO1-PLAN.md`)
 
 1. **Get the real HUD running** (this path): drive Lunar's own renderer offscreen with the
    menu bridge (`research/116`), integrate it in-game on Java 17 through Boot's
@@ -36,7 +36,8 @@ Ours-only elements default OFF; the out-of-box HUD is exactly Lunar's.
 
 Latest evidence (2026-12-20): 10 real Lunar element bodies draw in-game from Lunar's own
 registry, the real mod menu opens, WebOSR routes render with zero console errors, and the
-Rust rasterizer covers 25 elements with per-element golden hashes. Still open: per-element
+Rust rasterizer covers 55 elements with per-element golden hashes
+(`ELEMENT_GOLDEN` in `crates/ojbs-render/tests/hud_raster.rs`). Still open: per-element
 pixel attribution, the remaining Lunar elements, and the Rust port.
 
 ## Where our HUD stands (`research/82`, `84`; `java/ojbs-helper/src/OjbsHelper.java:360-434`)

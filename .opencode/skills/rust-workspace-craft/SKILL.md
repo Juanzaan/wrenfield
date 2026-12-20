@@ -132,7 +132,7 @@ helper sources, rebuild the classes in the same change or src/out drift silently
 
 ## Port architecture and dependency decisions
 
-`docs/PORT-STRATEGY.md` is the authority: Track A (1:1 on 1.8.9 through the JVM/agent
+`docs/plan/PORT-STRATEGY.md` is the authority: Track A (1:1 on 1.8.9 through the JVM/agent
 boundary) is the product path; Track B (native Rust game client) is R&D only, because a wgpu
 renderer cannot reproduce Lunar's Java/OpenGL 2.1 + OptiFine pixels and loses the Java mod
 ecosystem. `research/122-rust-port-architecture.md` has the crate ownership table.

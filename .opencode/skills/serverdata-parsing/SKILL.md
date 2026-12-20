@@ -89,7 +89,7 @@ Bedwars practice; "UHC" is a game, an overlay and a tier mode. Do not invent a m
 mode that only has a mapping category. Internal names have up to four spellings
 (`research/104`): lang id, Apollo module id, class/package, game-data key.
 
-## Server-specific HUD requirements (`docs/SERVER-FEATURES.md`)
+## Server-specific HUD requirements (`docs/reference/SERVER-FEATURES.md`)
 
 These are parity targets, not extras: when a server exposes data in the tab
 list, sidebar, chat or item lore, Lunar parses it and re-renders it.

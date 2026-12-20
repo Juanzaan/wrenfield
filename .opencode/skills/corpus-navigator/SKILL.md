@@ -27,9 +27,10 @@ is absent - Minecraft itself is not in `lunar.jar`.
 
 ## Build and invoke
 
-`crates/ojbs-decomp` is the tool. The **release binary is stale** (no
-`srcmap`): build and use the debug one, and rebuild after pulling - the debug
-binary lags new commands too (`cargo build -p ojbs-decomp --offline`).
+`crates/ojbs-decomp` is the tool. There is **no release binary on this machine**
+(`target\release\ojbs-decomp.exe` is absent): build and use the debug one, and
+rebuild after pulling - the debug binary lags new commands
+(`cargo build -p ojbs-decomp --offline`).
 
 ```powershell
 cargo build -p ojbs-decomp --offline
@@ -111,6 +112,10 @@ Kinds: `class`, `method`, `field`, `string`, `constant`, `extends`, `implements`
 Optional per-claim `jar` overrides the artifact. `verify` prints PASS/FAIL/
 UNKNOWN per id and exits non-zero on any FAIL. Run it before shipping a claims
 doc; a FAIL means the claim is wrong, not the tool.
+
+`verify` loads `.class` files only: point it at a jar or the extracted class
+tree (`%TEMP%\lunar-re`), never a decompiled `.java` corpus - source-tree claims
+can only come back UNKNOWN (`research/147`).
 
 ## Rules
 

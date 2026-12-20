@@ -166,7 +166,7 @@ uploads can be partial.
   verification of routes is still open (`research/132` §4.4, `research/134` §8).
   As of 2026-12-20 `/home`, `/navigator`, `/server_discovery`, `/hud`, `/locker`,
   `/store_preview` and `/rewind` render in-game with zero console errors
-  (`docs/HUD-1TO1-PLAN.md`); the Locker lists 5,866 cosmetics.
+  (`docs/plan/HUD-1TO1-PLAN.md`); the Locker lists 5,866 cosmetics.
 - Keep every webosr type reflective in the helper so it still compiles against 1.8.9.
 
 ## Our integration

@@ -17,7 +17,7 @@ Backing dossiers: `research/112` (primary), plus `13`, `52`, `56`, `65`, `78`, `
 The real Lunar HUD can now render in-game on Java 17 (`lunar-runtime-hud`,
 `research/116`, `Boot.lunarHudFrame`). It is the reference: when judging HUD pixels,
 compare against it or against a Lunar screenshot, never against our own port. Our
-Java/Rust HUD is the fallback until that path is verified live. `docs/HUD-1TO1-PLAN.md`
+Java/Rust HUD is the fallback until that path is verified live. `docs/plan/HUD-1TO1-PLAN.md`
 is the acceptance plan.
 
 Reference assets (read-only, private use - never redistribute):

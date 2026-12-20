@@ -64,11 +64,16 @@ Everything extracted or downloaded goes to `%TEMP%`, never the repo.
 
 ### Installed class tree (the truth for names)
 
-`%TEMP%\lunar-re` is the extracted installed `lunar.jar`. The 2026-12-19 install is build
+`%TEMP%\lunar-re` is the extracted installed `lunar.jar`. It is regenerable scratch, not an
+archive: if it is missing, run the extract script (section 1). The 2026-12-19 install is build
 `2.23.41-2651` (gitHash `76adddb`, from `lunarBuildData.txt`) with 19,465 classes; an earlier
 read of the same line had 19,499. Class counts move per Lunar release - quote the build stamp,
-never a remembered count. The Reversal tree below is older (2.22.35-2637): algorithms and
-constants transfer, exact names do not. When a name disagrees, the installed jar wins.
+never a remembered count. `lunarBuildData.txt` is launcher-written and can be absent; the jar
+itself (70,770,282 B, sha256 `E855043D...A103E6A`) identifies the build (`research/148`).
+Before a Lunar update replaces the jar, preserve the old one and diff instead of
+regenerating the corpus in place - `research/148` is the acquisition and diff plan.
+The Reversal tree below is older (2.22.35-2637): algorithms and constants transfer,
+exact names do not. When a name disagrees, the installed jar wins.
 
 ### Full-corpus decompile (`research/123`)
 
@@ -167,7 +172,7 @@ means rebuild (`cargo build -p ojbs-decomp --offline`), not that the command doe
 | `types <descriptor>` | descriptor to Rust field/method types and the Java form |
 | `graph --dir DIR [--focus CLASS] [--hops N] [--dot\|--svg]` / `graph --dir DIR [--query KIND] [--name NAME] [--max N] [--json]` | class dependency graph |
 | `search <jar\|dir> [--string S]... [--class REGEX] [--member NAME] [--descriptor SUBSTR] [--method-body REGEX] [--limit N] [--json]` | find classes by string, class/member name, descriptor or method-body regex |
-| `verify <jar\|dir> claims.json [--json] [--limit N]` | check a claims ledger (class/method/field/string/constant/extends/implements); non-zero exit on FAIL |
+| `verify <jar\|dir> claims.json [--json] [--limit N]` | check a claims ledger (class/method/field/string/constant/extends/implements); non-zero exit on FAIL. Loads `.class` files only, so point it at the jar or `%TEMP%\lunar-re`, never a decompiled `.java` tree (`research/147`) |
 | `index [<src-dir>] [--out FILE] [--rebuild]` | build a searchable corpus index; `search --index FILE` queries it |
 | `mappings <mappings.kin> [--format tsrg\|tiny\|tiny1\|srg] [--out FILE]` | render a `.kin` mapping set |
 | `remap <jar\|dir> <mappings.kin> --out <path> [--format tsrg\|tiny\|srg]` | remap a jar or tree |
@@ -189,7 +194,9 @@ Recent per-surface reads: `95-98` (chat geometry, menu render bridge, menu input
 internals, including Lunar's REGISTER/Apollo flow), `122-136` (Rust port architecture, corpus
 manifest, launcher UI, menu visual diff, corpus naming, module behaviour inventory, UI
 reference gallery, HUD icon atlas, cross-build name transfer, WebOSR UI, WebOSR spike, WebOSR
-payload providers, code architecture patterns, Rust-JVM interop).
+payload providers, code architecture patterns, Rust-JVM interop), `145` (SLAP merge),
+`146` (platform `.kin` sets are Minecraft-side), `147` (profile sharing and skins),
+`148` (2.23.42 acquisition and diff strategy).
 
 ## 1. Extract
 

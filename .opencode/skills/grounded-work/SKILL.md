@@ -134,6 +134,10 @@ ojbs-decomp verify <jar|dir> claims.json [--json] [--limit N]
 Locate the evidence first with
 `ojbs-decomp search <jar|dir> --string S --class REGEX --member NAME --descriptor SUBSTR --method-body REGEX`.
 
+`verify` loads `.class` files only - give it a jar or the extracted class tree
+(`%TEMP%\lunar-re`), never a decompiled `.java` corpus; a source tree yields
+UNKNOWN, not evidence (`research/147`).
+
 - Exit code non-zero if any claim is `FAIL` — do not ship.
 - `UNKNOWN` means the check could not be performed (malformed class, missing
   value, best-effort unavailable). Resolve it or record it as `INERT`; do not

@@ -295,6 +295,8 @@ ref, wrong-thread env, critical-section violation, unwind across FFI); `V [jvm.d
 | `crates/ojbs-agent/src/apollo_client.rs` | REGISTER / handshake / JSON channel |
 | `crates/ojbs-agent/src/apollo_modules.rs` | decoded Apollo module state |
 | `crates/ojbs-agent/src/render_scene.rs` | cosmetics textures and posed models |
+| `crates/ojbs-agent/src/appearance_display.rs` | pure formatting of Route A appearance data for the helper HUD (ASCII separators - the 1.8.9 font has no em dash) |
+| `crates/ojbs-agent/src/dryrun.rs` | offline mixin dry-run harness: arms a rule file against a jar or class dir, one status per rule line, never writes back |
 | `crates/ojbs-agent/src/native.rs` | native kernels |
 | `crates/ojbs-agent/src/replay_recording.rs` | `.mcpr` / `.rewind` writer |
 

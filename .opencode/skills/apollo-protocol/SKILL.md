@@ -109,8 +109,9 @@ dropped just because it has no typed view.
    - field 1 `MinecraftVersion { string enum = 1; }` = **`v1_8`**, not `v1_8_9`
      (Moonlight `ApolloHandler.java:79`, a Genesis log `v1_8 (parsed from 1.8)`, and zero
      `v1_8_9` literals in the installed `lunar.jar`; `research/142`). `ojbs-core`'s
-     `apollo/player.rs` still carries its own `v1_8_9` constant in a crate that ticket did
-     not own.
+     `apollo/player.rs` now carries the honest value -
+     `MINECRAFT_VERSION_1_8_9 = "v1_8"` plus a `MINECRAFT_VERSION_1_8` alias - though the
+     constructor is still named `MinecraftVersion::v1_8_9()`.
    - field 2 `LunarClientVersion { git_branch = 1; git_commit = 2; semver = 3; }`
    - field 4 `EmbeddedCheckoutSupport` varint = **`2`** (`WINDOW`), not `0`
      (`handshake.proto:40-48`, `ApolloHandler.java:85-86`).
