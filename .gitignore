@@ -2,3 +2,4 @@
 *.ojbs.tmp
 /logs/
 java/ojbs-helper/logs/
+java/ojbs-helper/harness/out/
