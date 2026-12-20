@@ -6,8 +6,9 @@ description: Build and test the ojbs Rust workspace without stepping on other ag
 # Rust workspace craft
 
 Repo root `C:\Users\jpzan\Downloads\ojbs-lunarclient making`. One Cargo workspace:
-`crates/ojbs-{core,hud,accounts,decomp,launch,agent,cosmetics,render,proto,replay,apollo-mock}`
-plus `tools/native-bench`, edition 2021, resolver 2. Three vendored crates under `vendor/`
+`crates/ojbs-{core,hud,accounts,decomp,launch,agent,cosmetics,render,proto,replay,apollo-mock}`,
+edition 2021, resolver 2. The experimental `native-bench` and `variant-select` crates left
+the workspace in `6972e63`; they live in `%TEMP%\ojbs-experiments`. Three vendored crates under `vendor/`
 (`image-webp`, `byteorder-lite`, `quick-error`) are workspace-excluded path dependencies.
 `target/` at the root is shared by every agent.
 
@@ -119,7 +120,8 @@ helper sources, rebuild the classes in the same change or src/out drift silently
 - Offline: profiling crates are not in the local cache. Add the dev-dependency, run one online
   `cargo fetch`, commit `Cargo.lock`, then `--offline` works.
 - Measure with medians and ranges - this machine swings up to 3x run to run.
-  `tools/native-bench` already does warmups plus a median of 9.
+  `native-bench` (now `%TEMP%\ojbs-experiments\native-bench`, outside the workspace) already
+  does warmups plus a median of 9.
 - JNI crossing is 24-32 ns per empty native call. Batch per section/frame, pass direct
   `ByteBuffer`s or critical arrays, return primitives, and never unwind across JNI. Measured
   native wins: transform 3.70x, mesh 1.25x, hash 1.20x; light (0.72x) and deflate (0.82x) lose -

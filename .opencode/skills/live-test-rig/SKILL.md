@@ -41,9 +41,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\screen-record.ps1 -Out
 | `-DryRun` | off | print the plan and resolved launch command; build nothing, launch nothing |
 | `-KeepOpen` | off | leave the game running (skip the `finally` cleanup) |
 | `-NoRefresh` | off | pass `--no-refresh`; use when the stored refresh token is expired but the access token is valid |
-| `-Java <java.exe>` | `%APPDATA%\.minecraft\runtime\jre-legacy\bin\java.exe` | JVM to launch with; pass Zulu 17 for the real Lunar menu/HUD path |
+| `-Java <java.exe>` | empty | JVM to launch with; empty lets `ojbs-launch` resolve Java 8 (bundled or Mojang `jre-legacy`). Pass Zulu 17 for the real Lunar menu/HUD path |
 | `-LunarMenu` | off | pass `--lunar-menu`; with Java 17+ it produces Lunar menu / real-HUD evidence |
 | `-SelfTestKillGuard` | off | run the pid-reuse guard self-test and exit |
+| `-SelfTestInput` | off | run the key-injection self-test and exit |
+| `-SelfTestHudAssert` | off | run the HUD assertion against a blank frame (must fail) and the real `hud.png` vs every HUD-free reference in `-OutDir` (one must pass), then exit; launches nothing |
 
 ## What a run does
 

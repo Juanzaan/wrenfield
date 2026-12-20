@@ -112,6 +112,10 @@ target\debug\ojbs-decomp.exe srcmap "$env:TEMP\lunar-full-src" `
 - Always dry-run a new mapping. The vanilla `.kin` renamed 0 classes but rewrote 15,923
   identifier occurrences (`min -> field_178387_b`, ...) because the corpus has no Minecraft
   classes. Zero class overlap is the signal to stop, not a reason to force it.
+- `roles` reads the area maps under `research/lunar-map` (override `--maps`, add `--asar`
+  for launcher class maps) and prints one JSON row per mapped class with area, role,
+  confidence and evidence; duplicate claims merge and `--corpus <named tree>` lists the
+  classes no map has named. Use it to choose a target area before grepping.
 
 The second pass applies the transferred map plus member rows: `%TEMP%\lunar-full-src-named-v2`
 (1,415 renamed files, 312 member rows, 0 collisions) and `-named-v3` after
@@ -123,7 +127,7 @@ target\debug\ojbs-decomp.exe search --index "$env:TEMP\lunar-index-v2.bin" --cla
 ```
 
 The index is 12,238 classes / 13,365,643 bytes for v2; `search --index` also takes
-`--string`, `--member`, `--ref`, `--limit` and `--json`. Navigate the whole corpus with the
+`--class`, `--string`, `--member`, `--ref`, `--limit` and `--json`. Navigate the whole corpus with the
 `corpus-navigator` skill.
 
 ### Readable Lunar source tree
@@ -151,23 +155,28 @@ messages, 1,764 fields, 151 enums, 41 services, 153 RPCs) is in
 ### Our own class tooling (`ojbs-decomp`)
 
 Pure Rust; parses class files without a JVM. Run it as
-`cargo run -p ojbs-decomp -- <command>`:
+`cargo run -p ojbs-decomp -- <command>`. The checked-in
+`target\debug\ojbs-decomp.exe` can lag the source: a command missing from its usage text
+means rebuild (`cargo build -p ojbs-decomp --offline`), not that the command does not exist.
 
 | Command | Use |
 |---|---|
 | `list <jar> [--filter S]` / `stat <jar>` / `verify <jar>` | inventory, package counts, parse check |
 | `dump <jar> <class> [--no-insns]` | disassemble one class |
 | `json <jar> [--insns] -o FILE` / `gen <jar> --out DIR` | structured export |
-| `graph --dir DIR [--focus CLASS] [--hops N] [--dot\|--svg]` | class dependency graph |
+| `types <descriptor>` | descriptor to Rust field/method types and the Java form |
+| `graph --dir DIR [--focus CLASS] [--hops N] [--dot\|--svg]` / `graph --dir DIR [--query KIND] [--name NAME] [--max N] [--json]` | class dependency graph |
 | `search <jar\|dir> [--string S]... [--class REGEX] [--member NAME] [--descriptor SUBSTR] [--method-body REGEX] [--limit N] [--json]` | find classes by string, class/member name, descriptor or method-body regex |
 | `verify <jar\|dir> claims.json [--json] [--limit N]` | check a claims ledger (class/method/field/string/constant/extends/implements); non-zero exit on FAIL |
 | `index [<src-dir>] [--out FILE] [--rebuild]` | build a searchable corpus index; `search --index FILE` queries it |
-| `mappings <mappings.kin> [--format tsrg\|tiny\|tiny1\|srg]` | render a `.kin` mapping set |
+| `mappings <mappings.kin> [--format tsrg\|tiny\|tiny1\|srg] [--out FILE]` | render a `.kin` mapping set |
 | `remap <jar\|dir> <mappings.kin> --out <path> [--format tsrg\|tiny\|srg]` | remap a jar or tree |
 | `srcmap <src-dir> <mappings> --out DIR [--report FILE] [--dry-run]` | apply class mappings to a decompiled source tree |
-| `export <jar> [--format ...]` | mappings implied by a jar |
-| `diff <a.jar\|dir> <b.jar\|dir> [--methods]` | jar/tree diff |
-| `decompile <class\|jar\|dir> --out DIR [--vineflower JAR] [--java PATH]` | drive Vineflower |
+| `slap <SLAP-root> --out <mappings.tsrg> [--installed FILE]... [--current FILE]... [--report FILE] [--bridge-only]` | merge SLAP bridge mappings, precedence installed > current > SLAP (`research/145`) |
+| `roles [--maps FILE\|DIR]... [--corpus DIR] [--asar PATH]... [--min-confidence high\|medium\|low] [-o FILE]` | one JSON of every mapped Lunar class: area, role, confidence, evidence; duplicates merged, `--corpus` adds the unmapped list; defaults to `research/lunar-map` |
+| `export <jar> [--entry NAME] [--format ...] [--out FILE]` | mappings implied by a jar |
+| `diff <a.jar\|dir> <b.jar\|dir> [--methods] [--only added\|removed\|changed] [--filter S] [--json]` | jar/tree diff |
+| `decompile <class\|jar\|dir> --out DIR [--vineflower JAR] [--java PATH] [--keep-names] [--no-comments] [--max-classes N]` | drive Vineflower |
 
 ### Dossier index
 

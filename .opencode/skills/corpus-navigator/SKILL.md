@@ -28,7 +28,8 @@ is absent - Minecraft itself is not in `lunar.jar`.
 ## Build and invoke
 
 `crates/ojbs-decomp` is the tool. The **release binary is stale** (no
-`srcmap`): build and use the debug one.
+`srcmap`): build and use the debug one, and rebuild after pulling - the debug
+binary lags new commands too (`cargo build -p ojbs-decomp --offline`).
 
 ```powershell
 cargo build -p ojbs-decomp --offline
@@ -49,6 +50,7 @@ Commands (full usage in `crates/ojbs-decomp/src/main.rs`):
 | `remap <jar\|dir> <mappings.kin> --out <path> [--format ...]` | rename a jar or tree |
 | `srcmap <src-dir> <mappings> --out <dir> [--report report.json] [--dry-run]` | apply class mappings to source (dry-run first, always) |
 | `slap <SLAP-dir> [--installed FILE] [--current FILE] [--bridge-only] [--out FILE] [--report FILE]` | merge SLAP bridge mappings with documented precedence |
+| `roles [--maps FILE\|DIR]... [--corpus DIR] [--asar PATH]... [--min-confidence high\|medium\|low] [-o FILE]` | mapped-class area/role/confidence table from `research/lunar-map` |
 | `export <jar> [--entry NAME] [--format ...]` | mappings implied by a jar |
 | `index [<src-dir>] [--out FILE] [--rebuild]` | build the search index |
 | `search --index FILE [--class REGEX] [--string S]... [--member NAME] [--ref CLASS] [--limit N] [--json]` | fast corpus query |
