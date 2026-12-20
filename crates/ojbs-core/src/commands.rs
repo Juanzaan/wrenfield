@@ -22,6 +22,11 @@ use std::sync::OnceLock;
 
 use crate::modules;
 
+/// Port of Lunar's own client-command framework (slash commands, legacy roots and the
+/// SkyBlock bang pack). Kept beside the `ojbs` registry above; the two use different
+/// prefixes and parsing rules.
+pub mod lunar;
+
 /// Most arguments a single command may carry (the command name is not counted).
 pub const MAX_ARGS: usize = 8;
 /// Longest accepted argument, in characters.
