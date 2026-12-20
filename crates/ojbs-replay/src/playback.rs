@@ -449,6 +449,16 @@ impl PlaybackState {
         self.cursor
     }
 
+    /// Place the delivery cursor at `cursor`, clamped to the timeline.
+    ///
+    /// `step` moves the cursor past each record it hands to the sink, so a
+    /// consumer that stopped mid-step (a held feed) uses this to put the
+    /// cursor back on the first record it did not deliver.
+    pub fn set_cursor(&mut self, cursor: usize) -> usize {
+        self.cursor = cursor.min(self.events.len());
+        self.cursor
+    }
+
     /// Milliseconds left on the timeline.
     pub fn remaining_ms(&self) -> i64 {
         (self.duration_ms - self.position_ms).max(0)

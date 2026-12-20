@@ -26,7 +26,8 @@
 //! | [`writer`] | emit either container from a `ReplayDocument` |
 //! | [`convert`] | `.mcpr` <-> `.rewind` through MC packets |
 //! | [`capture`] | `OJBSPCAP` capture -> `.rewind` / `.mcpr` |
-//! | [`cli`] | `info`, `convert`, `dump`, `play`, `from-capture` |
+//! | [`feed`] | the player sink: paced replay into a live target |
+//! | [`cli`] | `info`, `convert`, `dump`, `play`, `feed`, `from-capture` |
 //!
 //! Every length from the file is checked against [`limits::Limits`] before it
 //! is used, and a malformed record ends its iterator instead of resyncing on
@@ -44,6 +45,7 @@ pub mod container;
 pub mod convert;
 pub mod error;
 pub mod event;
+pub mod feed;
 pub mod limits;
 pub mod loader;
 pub mod metadata;
@@ -60,6 +62,11 @@ pub use container::{Container, ContainerKind};
 pub use convert::{convert, ConversionReport};
 pub use error::{ReplayError, Result};
 pub use event::{EventBody, EventCodec};
+pub use feed::{
+    feed_playback, feed_replay, CallbackTarget, Delivery, DirectionFilter, FeedConfig, FeedReport,
+    HeldPacket, Pacer, RealPacer, RecordedPacket, RecordingPacer, RecordingTarget, ReplayTarget,
+    TcpClientTarget, DEFAULT_FEED_SPEED,
+};
 pub use limits::Limits;
 pub use loader::RawNetworkPacket;
 pub use metadata::{

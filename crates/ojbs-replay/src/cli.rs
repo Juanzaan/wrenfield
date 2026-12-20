@@ -1,4 +1,5 @@
-//! Command line surface: `info`, `convert`, `dump`, `play`, `from-capture`.
+//! Command line surface: `info`, `convert`, `dump`, `play`, `feed`,
+//! `from-capture`.
 //!
 //! Everything goes through [`execute`], which returns both the human text and
 //! the JSON value instead of printing. `main` picks one and prints it, and
@@ -11,6 +12,9 @@ use serde_json::{json, Value};
 use crate::capture::{self, CaptureConfig, CaptureReport};
 use crate::convert;
 use crate::error::{ReplayError, Result};
+use crate::feed::{
+    self, DirectionFilter, FeedConfig, FeedReport, RealPacer, ReplayTarget, TcpClientTarget,
+};
 use crate::playback::{self, PlaybackEvent, PlaybackState};
 use crate::reader::{Replay, ReplayInfo};
 
@@ -46,6 +50,7 @@ USAGE:
     ojbs-replay dump <file> [--packets] [--snapshots] [--limit N] [--all] [--json]
     ojbs-replay play <file> --dry-run [--speed N] [--from MS] [--to MS]
                         [--limit N] [--all] [--json]
+    ojbs-replay feed <file> [--speed N] [--to <addr>] [--direction D] [--json]
     ojbs-replay from-capture <capture> <out.rewind|out.mcpr>
                         [--server <name>] [--user <name>] [--json]
 
@@ -57,6 +62,9 @@ COMMANDS:
     play      walk the timeline in timestamp order without a game; prints the
               ordered events, the snapshot a seek would restore and the tick
               interpolation, bounded by --limit
+    feed      replay the Minecraft packets into a target, paced in real time
+              (scaled by --speed); without --to it prints the paced stream,
+              with --to it logs in to that server and injects the packets
     from-capture
               convert an OJBSPCAP packet capture into a replay; the extension of
               <out> picks the container (.rewind or .mcpr)
@@ -68,7 +76,12 @@ OPTIONS:
     --dry-run    play without a game attached: print the timeline
     --speed N    playback rate, 0.25 to 4.0 (default 1.0)
     --from MS    start of the playback window, inclusive
-    --to MS      end of the playback window, inclusive
+    --to MS      end of the playback window, inclusive (for play);
+                 target server address, host:port (for feed)
+    --direction D
+                 packets a feed delivers: all, serverbound (c2s) or
+                 clientbound (s2c); defaults to serverbound with --to, all
+                 without it
     --server S   server name for the replay metadata
     --user S     player name for the replay metadata
     -h, --help   this text
@@ -109,9 +122,10 @@ pub fn execute(args: &[String]) -> Result<CommandOutput> {
         "convert" => cmd_convert(&parsed),
         "dump" => cmd_dump(&parsed),
         "play" => cmd_play(&parsed),
+        "feed" => cmd_feed(&parsed),
         "from-capture" => cmd_from_capture(&parsed),
         other => Err(ReplayError::Format(format!(
-            "unknown command {other:?}; expected info, convert, dump, play or from-capture"
+            "unknown command {other:?}; expected info, convert, dump, play, feed or from-capture"
         ))),
     }
 }
@@ -126,7 +140,9 @@ struct Parsed {
     dry_run: bool,
     speed: Option<f64>,
     from: Option<i64>,
-    to: Option<i64>,
+    /// `--to`: millis for `play`, a server address for `feed`.
+    to: Option<String>,
+    direction: Option<String>,
     server: Option<String>,
     user: Option<String>,
 }
@@ -143,6 +159,7 @@ fn parse(args: &[String]) -> Result<Parsed> {
         speed: None,
         from: None,
         to: None,
+        direction: None,
         server: None,
         user: None,
     };
@@ -188,12 +205,24 @@ fn parse(args: &[String]) -> Result<Parsed> {
             "--to" => {
                 index += 1;
                 let value = args.get(index).ok_or_else(|| {
-                    ReplayError::Format("--to needs milliseconds".into())
+                    ReplayError::Format(
+                        "--to needs milliseconds (play) or host:port (feed)".into(),
+                    )
                 })?;
-                parsed.to = Some(parse_millis("--to", value)?);
+                parsed.to = Some(value.clone());
             }
             other if other.starts_with("--to=") => {
-                parsed.to = Some(parse_millis("--to", &other["--to=".len()..])?);
+                parsed.to = Some(other["--to=".len()..].to_owned());
+            }
+            "--direction" | "-d" => {
+                index += 1;
+                let value = args
+                    .get(index)
+                    .ok_or_else(|| ReplayError::Format("--direction needs a value".into()))?;
+                parsed.direction = Some(value.clone());
+            }
+            other if other.starts_with("--direction=") => {
+                parsed.direction = Some(other["--direction=".len()..].to_owned());
             }
             "--server" => {
                 index += 1;
@@ -427,7 +456,10 @@ fn cmd_play(parsed: &Parsed) -> Result<CommandOutput> {
 
     let duration = state.duration_ms();
     let from = parsed.from.unwrap_or(0);
-    let to = parsed.to.unwrap_or(duration);
+    let to = match &parsed.to {
+        Some(value) => parse_millis("--to", value)?,
+        None => duration,
+    };
     if from < 0 || to < 0 || to < from {
         return Err(ReplayError::Format(format!(
             "--from {from} / --to {to} is not a playback window"
@@ -555,6 +587,179 @@ fn cmd_play(parsed: &Parsed) -> Result<CommandOutput> {
         "events": rows_json,
     });
 
+    Ok(CommandOutput {
+        text,
+        json,
+        json_selected: parsed.json,
+    })
+}
+
+/// A target that formats each packet as one stream line and, unless quiet,
+/// prints it as it arrives so `feed` is visible while it is paced.
+struct TextTarget {
+    lines: Vec<String>,
+    echo: bool,
+}
+
+impl TextTarget {
+    fn new(echo: bool) -> Self {
+        Self {
+            lines: Vec::new(),
+            echo,
+        }
+    }
+}
+
+impl ReplayTarget for TextTarget {
+    fn on_packet(
+        &mut self,
+        direction: ojbs_proto::Direction,
+        state: ojbs_proto::State,
+        id: i32,
+        body: &[u8],
+    ) -> Result<crate::feed::Delivery> {
+        let line = format!(
+            "{:<11}  {:<9}  0x{id:02X}  {:>5} bytes  {}",
+            format!("{direction:?}").to_ascii_lowercase(),
+            format!("{state:?}").to_ascii_lowercase(),
+            body.len(),
+            hex_preview(body, 16)
+        );
+        if self.echo {
+            println!("{line}");
+        }
+        self.lines.push(line);
+        Ok(crate::feed::Delivery::Sent)
+    }
+}
+
+fn hex_preview(bytes: &[u8], cap: usize) -> String {
+    let shown = bytes.len().min(cap);
+    let mut out = String::with_capacity(shown * 3 + 3);
+    for byte in &bytes[..shown] {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(&format!("{byte:02x}"));
+    }
+    if shown < bytes.len() {
+        out.push_str(" ..");
+    }
+    out
+}
+
+fn cmd_feed(parsed: &Parsed) -> Result<CommandOutput> {
+    let path = positional_path(parsed, 0, "<file>")?;
+    let replay = Replay::open(path)?;
+
+    let target_addr = parsed.to.clone();
+    let directions = match (&parsed.direction, &target_addr) {
+        (Some(value), _) => DirectionFilter::parse(value)?,
+        // Injecting into a server means only what a client may send.
+        (None, Some(_)) => DirectionFilter::SERVERBOUND,
+        (None, None) => DirectionFilter::ALL,
+    };
+    let speed = parsed.speed.unwrap_or(feed::DEFAULT_FEED_SPEED);
+    let config = FeedConfig::new(speed).directions(directions);
+
+    let mut pacer = RealPacer::new();
+    let mut lines = Vec::new();
+    let report: FeedReport = match &target_addr {
+        Some(addr) => {
+            let (mut client, _joined) = ojbs_proto::login_offline(addr, "ojbs-replay")
+                .map_err(|err| ReplayError::Format(format!("feed: connect {addr}: {err}")))?;
+            let result = {
+                let mut target = TcpClientTarget::new(&mut client);
+                feed::feed_replay(&replay, &mut target, &mut pacer, &config)
+            };
+            // Drain the join leftovers before closing: a socket dropped with
+            // unread data can reset the connection and lose the injected tail.
+            let _ = client.set_read_timeout(std::time::Duration::from_millis(100));
+            for _ in 0..256 {
+                match client.next_event() {
+                    Ok(ojbs_proto::ClientEvent::Timeout) | Err(_) => break,
+                    Ok(_) => continue,
+                }
+            }
+            client.disconnect();
+            result?
+        }
+        None => {
+            let mut target = TextTarget::new(!parsed.json);
+            let report = feed::feed_replay(&replay, &mut target, &mut pacer, &config)?;
+            lines = target.lines;
+            report
+        }
+    };
+
+    let mut text = String::new();
+    writeln!(text, "path:      {path}").unwrap();
+    writeln!(text, "format:    {}", replay.format.as_str()).unwrap();
+    writeln!(
+        text,
+        "target:    {}",
+        target_addr.as_deref().unwrap_or("stdout")
+    )
+    .unwrap();
+    writeln!(
+        text,
+        "pacing:    {} at {speed}x ({})",
+        if config.pace { "real-time" } else { "unthrottled" },
+        directions.as_str()
+    )
+    .unwrap();
+    writeln!(
+        text,
+        "packets:   {} sent, {} dropped, {} Lunar skipped, {} undecodable",
+        report.delivered, report.dropped, report.lunar_skipped, report.undecodable
+    )
+    .unwrap();
+    writeln!(
+        text,
+        "clock:     {} ms wall, playhead at {} ms",
+        report.wall_ms, report.media_ms
+    )
+    .unwrap();
+    match &report.held {
+        Some(held) => writeln!(
+            text,
+            "held:      record #{} at {} ms (0x{:02X}, {} bytes)",
+            held.index, held.time_ms, held.id, held.body_len
+        )
+        .unwrap(),
+        None => writeln!(text, "held:      none (complete)").unwrap(),
+    }
+    for line in &lines {
+        writeln!(text, "{line}").unwrap();
+    }
+
+    let held_json = report.held.as_ref().map(|held| {
+        json!({
+            "index": held.index,
+            "timeMs": held.time_ms,
+            "direction": format!("{:?}", held.direction).to_ascii_lowercase(),
+            "state": format!("{:?}", held.state).to_ascii_lowercase(),
+            "id": held.id,
+            "bytes": held.body_len,
+        })
+    });
+    let json = json!({
+        "path": path,
+        "format": replay.format.as_str(),
+        "target": target_addr,
+        "speed": speed,
+        "direction": directions.as_str(),
+        "pacing": config.pace,
+        "packets": report.packets,
+        "delivered": report.delivered,
+        "dropped": report.dropped,
+        "lunarSkipped": report.lunar_skipped,
+        "undecodable": report.undecodable,
+        "held": held_json,
+        "mediaMs": report.media_ms,
+        "wallMs": report.wall_ms,
+        "lines": lines,
+    });
     Ok(CommandOutput {
         text,
         json,
@@ -762,6 +967,25 @@ mod tests {
         assert!(execute(&["convert".into(), "a.mcpr".into()]).is_err());
         assert!(execute(&["dump".into()]).is_err());
         assert!(execute(&["play".into()]).is_err());
+        assert!(execute(&["feed".into()]).is_err());
+    }
+
+    #[test]
+    fn feed_flags_parse() {
+        let parsed = parse(&[
+            "feed".into(),
+            "x.rewind".into(),
+            "--speed".into(),
+            "2".into(),
+            "--to".into(),
+            "127.0.0.1:25599".into(),
+            "--direction".into(),
+            "s2c".into(),
+        ])
+        .unwrap();
+        assert_eq!(parsed.speed, Some(2.0));
+        assert_eq!(parsed.to.as_deref(), Some("127.0.0.1:25599"));
+        assert_eq!(parsed.direction.as_deref(), Some("s2c"));
     }
 
     #[test]
@@ -780,7 +1004,7 @@ mod tests {
         assert!(parsed.dry_run);
         assert_eq!(parsed.speed, Some(2.0));
         assert_eq!(parsed.from, Some(100));
-        assert_eq!(parsed.to, Some(900));
+        assert_eq!(parsed.to.as_deref(), Some("900"));
 
         assert!(matches!(
             parse(&["play".into(), "x".into(), "--speed".into(), "0.1".into()]),
@@ -798,10 +1022,11 @@ mod tests {
             parse(&["play".into(), "x".into(), "--from".into()]),
             Err(ReplayError::Format(_))
         ));
-        assert!(matches!(
-            parse(&["play".into(), "x".into(), "--to".into(), "soon".into()]),
-            Err(ReplayError::Format(_))
-        ));
+        // --to is a raw value at parse time: millis for play, an address for
+        // feed. play rejects a non-numeric window end once the file is open.
+        let parsed = parse(&["play".into(), "x".into(), "--to".into(), "soon".into()]).unwrap();
+        assert_eq!(parsed.to.as_deref(), Some("soon"));
+        assert!(matches!(parse_millis("--to", "soon"), Err(ReplayError::Format(_))));
 
         // Without --dry-run there is no game to drive.
         assert!(matches!(
