@@ -543,6 +543,16 @@ impl Mappings {
         self.methods.get(owner)
     }
 
+    /// Every owner that has field rows (owners are not always class rows).
+    pub fn field_owners(&self) -> impl Iterator<Item = &String> {
+        self.fields.keys()
+    }
+
+    /// Every owner that has method rows.
+    pub fn method_owners(&self) -> impl Iterator<Item = &String> {
+        self.methods.keys()
+    }
+
     fn known_owner(&self, owner: &str) -> bool {
         self.fields.contains_key(owner) || self.methods.contains_key(owner)
     }

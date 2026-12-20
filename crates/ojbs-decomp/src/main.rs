@@ -13,6 +13,8 @@
 //! ojbs-decomp mappings <mappings.kin> [--format tsrg|tiny|tiny1|srg] [--out FILE]
 //! ojbs-decomp remap  <input.jar|dir> <mappings.kin> --out <path> [--format tsrg|tiny|srg]
 //! ojbs-decomp srcmap <src-dir> <mappings.kin> --out <dir> [--report report.json] [--dry-run]
+//! ojbs-decomp slap   <slap-root> --out <mappings.tsrg> [--installed FILE]... [--current FILE]...
+//!                                               [--report FILE] [--bridge-only]
 //! ojbs-decomp export <jar> [--entry NAME] [--format tsrg|tiny|srg] [--out FILE]
 //! ojbs-decomp diff   <a.jar|dir> <b.jar|dir> [--json] [--only added|removed|changed]
 //!                                              [--filter S] [--methods]
@@ -102,6 +104,7 @@ fn run(raw: Vec<String>) -> Result<(), String> {
         Some("diff") => return ojbs_decomp::jardiff::run_cli(&raw[1..]),
         Some("remap") => return remap_command(&raw[1..]),
         Some("srcmap") => return ojbs_decomp::srcmap::run_cli(&raw[1..]),
+        Some("slap") => return ojbs_decomp::slap::run_cli(&raw[1..]),
         Some("mappings") => return mappings_command(&raw[1..]),
         Some("export") => return export_command(&raw[1..]),
         Some("decompile") => return ojbs_decomp::vineflower::run_cli(&raw[1..]),
@@ -154,6 +157,8 @@ fn usage() -> String {
   ojbs-decomp mappings <mappings.kin> [--format tsrg|tiny|tiny1|srg] [--out FILE]
   ojbs-decomp remap  <input.jar|dir> <mappings.kin> --out <path> [--format tsrg|tiny|srg]
   ojbs-decomp srcmap <src-dir> <mappings.kin> --out <dir> [--report report.json] [--dry-run]
+  ojbs-decomp slap   <slap-root> --out <mappings.tsrg> [--installed FILE]... [--current FILE]...
+                                [--report FILE] [--bridge-only]
   ojbs-decomp export <jar> [--entry NAME] [--format tsrg|tiny|srg] [--out FILE]
   ojbs-decomp diff   <a.jar|dir> <b.jar|dir> [--json] [--only added|removed|changed] [--filter S] [--methods]
   ojbs-decomp search <jar|dir> [--string S]... [--class REGEX] [--member NAME] [--descriptor SUBSTR]

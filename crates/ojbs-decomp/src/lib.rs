@@ -23,6 +23,7 @@ pub mod jardiff;
 pub mod mappings;
 pub mod remap;
 pub mod search;
+pub mod slap;
 pub mod srcmap;
 pub mod verify;
 pub mod vineflower;
