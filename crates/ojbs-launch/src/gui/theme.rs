@@ -88,8 +88,8 @@ pub const LOG_BG: COLORREF = rgb(0x0B, 0x14, 0x19); // #0B1419 sampled from spla
 pub const LOG_FG: COLORREF = rgb(0xB1, 0xB3, 0xC0); // #B1B3C0
 
 /// Brand shown in the title bar / top bar. Single rename point.
-pub const BRAND: &str = "Lunar One";
-pub const WINDOW_TITLE: &str = "Lunar One";
+pub const BRAND: &str = "Wrenfield";
+pub const WINDOW_TITLE: &str = "Wrenfield";
 pub const VERSION_LABEL: &str = concat!("Lunar One ", env!("CARGO_PKG_VERSION"));
 
 // Layout metrics in DIPs.

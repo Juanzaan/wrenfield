@@ -1,6 +1,6 @@
-# Lunar One
+# Wrenfield
 
-**A 1:1 Lunar Client replica for Minecraft 1.8.9 - rebuilt Rust-first, merged with OneClient's best ideas, and pushed past both.**
+**A Rust-first Minecraft 1.8.9 client - rebuilt from the ground up, with a thin Java adapter for the game.
 
 ![Rust core](https://img.shields.io/badge/core-Rust-000000?logo=rust&logoColor=white) ![Java 8 helper](https://img.shields.io/badge/in--game-Java%208%20helper-b07219?logo=openjdk&logoColor=white) ![Windows](https://img.shields.io/badge/platform-Windows%2010%2F11-0078d6?logo=windows&logoColor=white) ![Legit client](https://img.shields.io/badge/client-legit%2C%20no%20cheats-2ea44f) ![Private build](https://img.shields.io/badge/build-private-8957e5)
 
