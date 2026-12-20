@@ -20365,7 +20365,7 @@ public final class OjbsHelper {
     // gpjbqlsdmpzxwg does the same on the game side). Bounded fixed arrays.
     private static final int WU_WINDOW_MAX = 16;
     private static final int WU_SORT_MAX = 8;
-    private static final int WU_EVENT_MAX = 24;
+    private static final int WU_EVENT_MAX = 48;
     private static final int WU_ID_MAX = 64;
     private static final int WU_QUICK_NAV_MAX = 4096;
     private static final String[] wuWindowIds = new String[WU_WINDOW_MAX];
@@ -21301,7 +21301,8 @@ public final class OjbsHelper {
         String reply = "{}";
         try {
             if (jsArgs.length >= 2 && "requestPayload".equals(jsArgs[0])) {
-                String payload = webUiPayload(jsArgs[1]);
+                String payload = webUiPayload(jsArgs[1],
+                        jsArgs.length > 2 ? jsArgs[2] : null);
                 reply = payload == null ? "null" : payload;
             } else if (jsArgs.length >= 2 && "serverDiscovery".equals(jsArgs[0])) {
                 reply = webUiServerDiscoveryInvoke(jsArgs[1], jsArgs);
@@ -21418,6 +21419,43 @@ public final class OjbsHelper {
      * null, which the client skips, leaving the slice on its designed initial state.
      */
     private static String webUiPayload(String name) {
+        return webUiPayload(name, null);
+    }
+
+    /**
+     * Payload provider with the provider argument ({@code hudModProperty-fps} style
+     * subscriptions pass the mod id as the second request argument).
+     */
+    private static String webUiPayload(String name, String argument) {
+        if (name == null) {
+            return null;
+        }
+        if ("hudModMetadata".equals(name) && argument != null) {
+            try {
+                String id = truncate(argument.trim(), MAX_MENU_ID_LENGTH);
+                if ("fps".equalsIgnoreCase(id)) {
+                    return "{\"metadata\":{\"fps\":" + fps + "}}";
+                }
+            } catch (Throwable ignored) {
+                // no game state in a headless host
+            }
+            return "{\"metadata\":{}}";
+        }
+        if ("hudModProperty".equals(name) && argument != null) {
+            try {
+                int index = hudIndexOfMod(argument.trim());
+                if (index < 0) {
+                    return "{}";
+                }
+                return "{\"x\":" + webUiNumber(hudElementX[index]) + ",\"y\":"
+                        + webUiNumber(hudElementY[index]) + ",\"scale\":"
+                        + webUiNumber(hudGetScale(index)) + ",\"position\":"
+                        + webUiJsonString(webUiSnakeAnchor(getHudElementAnchor(argument.trim())))
+                        + "}";
+            } catch (Throwable ignored) {
+                return "{}";
+            }
+        }
         if (name == null) {
             return null;
         }
@@ -21490,8 +21528,65 @@ public final class OjbsHelper {
             return "{\"outfits\":[],\"defaultOutfitId\":null}";
         }
         if ("lunarPlus".equals(name)) {
-            return "{\"lunarPlus\":{\"isLunarPlus\":false,\"logoColor\":\"#FFF\","
-                    + "\"plusColor\":\"#000000\"}}";
+            return webUiLunarPlusJson();
+        }
+        if ("badges".equals(name)) {
+            return "{\"ownedBadges\":[]}";
+        }
+        if ("cosmetics".equals(name)) {
+            return "{\"types\":[],\"ownedCosmetics\":[],\"equippedCosmetics\":[],"
+                    + "\"colors\":[],\"tags\":[],\"hiddenTypes\":[],"
+                    + "\"unsupportedCosmeticTypes\":[],\"unsupportedOffHandTypes\":[],"
+                    + "\"unsupportedItemMaterials\":[]}";
+        }
+        if ("emotes".equals(name)) {
+            return "{\"ownedEmotes\":[],\"equippedEmotes\":[],\"freeLunarPlusEmote\":false,"
+                    + "\"ownsLunarPlusEmote\":false}";
+        }
+        if ("sprays".equals(name)) {
+            return "{\"ownedSprays\":[],\"equippedSprays\":[],\"freeLunarPlusSpray\":false,"
+                    + "\"ownsLunarPlusSpray\":false}";
+        }
+        if ("savedSkins".equals(name)) {
+            return webUiSavedSkinsJson();
+        }
+        if ("styngr".equals(name)) {
+            return webUiStyngrJson();
+        }
+        if ("rewind".equals(name)) {
+            return "{\"previewMode\":true,\"playhead\":0,\"paused\":false,"
+                    + "\"dragging\":false,\"quickView\":false,\"ruleOfThirdsOverlay\":false,"
+                    + "\"quartersOverlay\":false,\"rendering\":false,\"panelX\":0,"
+                    + "\"panelY\":0,\"progress\":0}";
+        }
+        if ("rewindTimelinesList".equals(name)) {
+            return "{\"timelines\":[]}";
+        }
+        if ("rewindPacks".equals(name)) {
+            return "[]";
+        }
+        if ("rewindMedia".equals(name)) {
+            return "{\"media\":[]}";
+        }
+        if ("rewindExport".equals(name)) {
+            return "{\"properties\":[],\"timelines\":[],\"downloading\":false,"
+                    + "\"downloadProgress\":0,\"downloadMessage\":\"\",\"encoders\":false}";
+        }
+        if ("rewindDev".equals(name)) {
+            return "{\"enabled\":false,\"tick\":0,\"inputTicks\":[],\"inputMetadata\":\"\"}";
+        }
+        if ("rewindProperties".equals(name)) {
+            return "{\"properties\":[],\"availableProperties\":[],\"showMods\":false,"
+                    + "\"hideKeyframeControls\":false,\"canRedo\":false,\"canUndo\":false}";
+        }
+        if ("rewindTimeline".equals(name)) {
+            return "{\"selectedLayer\":\"\",\"additionalSelectedLayers\":[],\"links\":[]}";
+        }
+        if ("rewindCreateProject".equals(name)) {
+            return "{\"options\":[]}";
+        }
+        if ("rewindInteraction".equals(name)) {
+            return "{}";
         }
         if ("cosmeticPreview".equals(name)) {
             return "null";
@@ -21930,6 +22025,8 @@ public final class OjbsHelper {
         webUiQueueEvent("language", webUiLanguageJson());
         webUiQueueEvent("profiles", webUiProfilesJson());
         webUiQueueEvent("mods", webUiModsJson());
+        webUiQueueEvent("hudModMetadata-fps", webUiPayload("hudModMetadata", "fps"));
+        webUiQueueEvent("hudModProperty-fps", webUiPayload("hudModProperty", "fps"));
         webUiQueueEvent("settings", webUiSettingsJson());
         webUiQueueEvent("assetsClient", webUiAssetsClientJson());
         webUiQueueEvent("metadata", webUiPayload("metadata"));
@@ -22387,6 +22484,9 @@ public final class OjbsHelper {
     private static final int WU_PROFILE_MAX = 16;
     private static final int WU_FEATURE_MAX = 48;
     private static final int WU_FEATURE_OPTION_MAX = 32;
+    private static final int WU_SAVED_SKIN_MAX = 32;
+    private static final int WU_JAMS_FILE_MAX = 1024 * 1024;
+    private static final int WU_STYNGR_MAX = 64;
     private static final int WU_TEXT_MAX = 256;
     private static final int WU_PING_TIMEOUT_MILLIS = 4000;
     private static final int WU_PING_RESPONSE_MAX = 64 * 1024;
@@ -23977,6 +24077,102 @@ public final class OjbsHelper {
             shift += 7;
         }
         throw new java.io.IOException("varint too long");
+    }
+
+    /** camelCase anchor id to the snake_case name the HTML HUD style mapper expects. */
+    private static String webUiSnakeAnchor(String anchor) {
+        if (anchor == null || anchor.length() == 0) {
+            return "top_left";
+        }
+        StringBuilder out = new StringBuilder(anchor.length() + 4);
+        for (int i = 0; i < anchor.length(); i++) {
+            char c = anchor.charAt(i);
+            if (Character.isUpperCase(c)) {
+                out.append('_').append(Character.toLowerCase(c));
+            } else {
+                out.append(c);
+            }
+        }
+        return out.toString();
+    }
+
+    /** lunarPlus payload: the bridge object plus the colour pickers' option lists. */
+    private static String webUiLunarPlusJson() {
+        return "{\"lunarPlus\":{\"isLunarPlus\":false,\"logoColor\":\"#FFFFFF\","
+                + "\"plusColor\":\"#000000\"},\"availableLogoColors\":[],"
+                + "\"availableColors\":[],\"selectedLogoColor\":null,"
+                + "\"selectedPlusColor\":null}";
+    }
+
+    /** savedSkins payload from Lunar's saved_skins.json (texture url -> name/type). */
+    private static String webUiSavedSkinsJson() {
+        java.util.List<Object> skins = new java.util.ArrayList<Object>();
+        Object root = webUiJsonParse(webUiReadText(
+                webUiLunarFile("settings/game/saved_skins.json"), WU_PROFILES_FILE_MAX));
+        java.util.Map<?, ?> doc = webUiMap(root);
+        if (doc != null) {
+            int index = 0;
+            for (java.util.Map.Entry<?, ?> entry : doc.entrySet()) {
+                if (skins.size() >= WU_SAVED_SKIN_MAX) {
+                    break;
+                }
+                java.util.Map<?, ?> value = webUiMap(entry.getValue());
+                if (value == null) {
+                    continue;
+                }
+                String url = truncate(String.valueOf(entry.getKey()), 2 * WU_TEXT_MAX);
+                String hash = url;
+                int slash = url.lastIndexOf('/');
+                if (slash >= 0 && slash + 1 < url.length()) {
+                    hash = url.substring(slash + 1);
+                }
+                String name = webUiMapString(value, "name", WU_TEXT_MAX);
+                String type = webUiMapString(value, "type", WU_TEXT_MAX);
+                java.util.LinkedHashMap<String, Object> skin =
+                        new java.util.LinkedHashMap<String, Object>();
+                skin.put("hash", hash);
+                skin.put("name", name == null ? hash : name);
+                skin.put("type", type == null ? "classic" : type);
+                skin.put("favoriteIndex", Integer.valueOf(index));
+                java.util.LinkedHashMap<String, Object> inner =
+                        new java.util.LinkedHashMap<String, Object>();
+                inner.put("hash", hash);
+                skin.put("skin", inner);
+                skins.add(skin);
+                index++;
+            }
+        }
+        return "{\"savedSkins\":" + webUiJsonText(skins) + ",\"actual\":null}";
+    }
+
+    /** styngr payload from Lunar's jams.json, projected to the fields the jam list reads. */
+    private static String webUiStyngrJson() {
+        java.util.List<Object> items = new java.util.ArrayList<Object>();
+        Object root = webUiJsonParse(webUiReadText(
+                webUiLunarFile("settings/game/jams.json"), WU_JAMS_FILE_MAX));
+        java.util.Map<?, ?> doc = webUiMap(root);
+        java.util.List<?> jams = doc == null ? null : webUiList(doc.get("jams"));
+        if (jams != null) {
+            for (int i = 0; i < jams.size() && items.size() < WU_STYNGR_MAX; i++) {
+                java.util.Map<?, ?> jam = webUiMap(jams.get(i));
+                if (jam == null) {
+                    continue;
+                }
+                java.util.LinkedHashMap<String, Object> item =
+                        new java.util.LinkedHashMap<String, Object>();
+                item.put("id", webUiScalar(jam.get("id")));
+                item.put("name", webUiMapString(jam, "name", WU_TEXT_MAX));
+                item.put("image", webUiMapString(jam, "image", 2 * WU_TEXT_MAX));
+                item.put("song", webUiMapString(jam, "song", WU_TEXT_MAX));
+                item.put("artist", webUiMapString(jam, "artist", WU_TEXT_MAX));
+                item.put("album", webUiMapString(jam, "album", WU_TEXT_MAX));
+                item.put("lyrics", webUiMapString(jam, "lyrics", 4 * WU_TEXT_MAX));
+                item.put("durationMillis", webUiScalar(jam.get("durationMillis")));
+                item.put("genres", webUiStringList(jam.get("genres"), 16));
+                items.add(item);
+            }
+        }
+        return "{\"items\":" + webUiJsonText(items) + "}";
     }
 
     // CHAT_SECTION_ANCHOR
