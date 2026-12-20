@@ -39,8 +39,9 @@ use super::servers::{self, ServerStatus};
 use super::win32::WM_APP_WAKE;
 use crate::accounts_flow;
 use crate::launch::{
-    apply_pause_override, build_plan, display_refresh_hz, merge_jvm_args, Account, JvmPlanContext,
-    JvmTuning, LaunchPlan, LaunchRequest, LowLatencySettings,
+    apply_pause_override, build_plan, display_refresh_hz, ensure_lunar_defaults_with_overrides,
+    merge_jvm_args, options_mode_from_jvm_args, Account, JvmPlanContext, JvmTuning, LaunchPlan,
+    LaunchRequest, LowLatencySettings, OptionsMode,
 };
 
 /// Default agent DLL looked up next to the launcher executable when `java.agentDll` is empty.
@@ -344,6 +345,32 @@ fn request_with_assets(
         height: options.height,
         fullscreen: options.fullscreen,
     }
+}
+
+/// Options mode for one launch. `-Dojbs.optionsWrite=off` is the GUI form of the CLI's
+/// `--no-options-write` and turns the options step off; every other value (or none) fills
+/// the Lunar defaults plus the persisted OptiFine overrides. `seed`/`reset` are left to
+/// `build_plan`, which already applies the property without the GUI overrides.
+pub fn launch_options_mode(extra_jvm_args: &[String]) -> OptionsMode {
+    if options_mode_from_jvm_args(extra_jvm_args) == Some(OptionsMode::Off) {
+        OptionsMode::Off
+    } else {
+        OptionsMode::Fill
+    }
+}
+
+/// Write `options.txt` / `optionsof.txt` for one launch with the persisted OptiFine
+/// toggles merged over the Lunar defaults, logging every plan line. `OptionsMode::Off`
+/// (`--no-options-write`) writes nothing and logs the one line saying so.
+pub fn apply_launch_options(
+    cfg: &GuiConfig,
+    game_dir: &Path,
+    mode: OptionsMode,
+    log: &mut dyn FnMut(&str),
+) -> Result<(), String> {
+    ensure_lunar_defaults_with_overrides(game_dir, mode, &cfg.optifine.option_overrides(), log)
+        .map(|_| ())
+        .map_err(|error| error.to_string())
 }
 
 // ---------------------------------------------------------------------------
@@ -818,6 +845,16 @@ pub(crate) fn run_job(
     ));
     if !request.extra_jvm_args.is_empty() {
         ctx.log(&format!("request: {} extra JVM args", request.extra_jvm_args.len()));
+    }
+    // Lunar/OptiFine option defaults land before the game starts. `off`
+    // (`--no-options-write` in property form) writes nothing; `build_plan` below
+    // still applies seed/reset from the same property without the GUI overrides.
+    {
+        let options_mode = launch_options_mode(&request.extra_jvm_args);
+        let mut options_log = |line: &str| ctx.log(line);
+        if let Err(error) = apply_launch_options(&cfg, &request.game_dir, options_mode, &mut options_log) {
+            ctx.log(&format!("warning: options: {error}"));
+        }
     }
 
     let plan_result = {
@@ -1841,6 +1878,111 @@ mod tests {
             None,
         );
         assert_eq!(req.game_dir, tmp.0.join("game").join("versions").join("1.8.9"));
+    }
+
+    #[test]
+    fn launch_options_mode_defaults_to_fill_and_honours_no_options_write() {
+        assert_eq!(launch_options_mode(&[]), OptionsMode::Fill);
+        assert_eq!(
+            launch_options_mode(&["-Dfoo=bar".to_string()]),
+            OptionsMode::Fill
+        );
+        assert_eq!(
+            launch_options_mode(&["-Dojbs.optionsWrite=off".to_string()]),
+            OptionsMode::Off,
+            "--no-options-write (property form) must disable the options step"
+        );
+        // seed/reset stay with build_plan so the overrides are not rewritten twice.
+        assert_eq!(
+            launch_options_mode(&["-Dojbs.optionsWrite=reset".to_string()]),
+            OptionsMode::Fill
+        );
+    }
+
+    #[test]
+    fn launch_options_write_the_optifine_overrides() {
+        let tmp = TempDir::new("optifine-write");
+        let mut cfg = GuiConfig::default();
+        cfg.optifine.fast_render = false;
+        cfg.optifine.render_regions = false;
+        cfg.optifine.aa_level = 8;
+        cfg.optifine.smooth_fps = true;
+        cfg.optifine.chunk_updates = 3;
+        cfg.optifine.mipmap_levels = 2;
+        cfg.optifine.use_vbo = false;
+        let mut lines: Vec<String> = Vec::new();
+        apply_launch_options(&cfg, &tmp.0, OptionsMode::Fill, &mut |line| {
+            lines.push(line.to_string())
+        })
+        .unwrap();
+
+        let of = fs::read_to_string(tmp.0.join("optionsof.txt")).unwrap();
+        assert!(of.contains("ofFastRender:false"), "{of}");
+        assert!(of.contains("ofRenderRegions:false"), "{of}");
+        assert!(of.contains("ofAaLevel:8"), "{of}");
+        assert!(of.contains("ofSmoothFps:true"), "{of}");
+        assert!(of.contains("ofChunkUpdates:3"), "{of}");
+        let vanilla = fs::read_to_string(tmp.0.join("options.txt")).unwrap();
+        assert!(vanilla.contains("mipmapLevels:2"), "{vanilla}");
+        assert!(vanilla.contains("useVbo:false"), "{vanilla}");
+        assert!(
+            lines.iter().any(|line| line.contains("optionsof.txt")),
+            "plan lines are logged: {lines:?}"
+        );
+    }
+
+    #[test]
+    fn empty_overrides_match_the_plain_lunar_defaults() {
+        let overridden = TempDir::new("empty-overrides");
+        let plain = TempDir::new("plain-defaults");
+        let mut with_overrides_log = Vec::new();
+        ensure_lunar_defaults_with_overrides::<&str, &str>(
+            &overridden.0,
+            OptionsMode::Fill,
+            &[],
+            &mut |line| with_overrides_log.push(line.to_string()),
+        )
+        .unwrap();
+        let mut plain_log = Vec::new();
+        crate::launch::ensure_lunar_defaults(&plain.0, OptionsMode::Fill, &mut |line| {
+            plain_log.push(line.to_string())
+        })
+        .unwrap();
+        for name in ["options.txt", "optionsof.txt"] {
+            assert_eq!(
+                fs::read(overridden.0.join(name)).unwrap(),
+                fs::read(plain.0.join(name)).unwrap(),
+                "{name}"
+            );
+        }
+        assert_eq!(with_overrides_log, plain_log);
+    }
+
+    #[test]
+    fn no_options_write_leaves_the_options_files_untouched() {
+        let tmp = TempDir::new("no-options-write");
+        fs::write(tmp.0.join("options.txt"), "renderDistance:16\n").unwrap();
+        let off = launch_options_mode(&["-Dojbs.optionsWrite=off".to_string()]);
+        let mut lines = Vec::new();
+        apply_launch_options(&GuiConfig::default(), &tmp.0, off, &mut |line| {
+            lines.push(line.to_string())
+        })
+        .unwrap();
+        assert_eq!(
+            fs::read_to_string(tmp.0.join("options.txt")).unwrap(),
+            "renderDistance:16\n"
+        );
+        assert!(!tmp.0.join("optionsof.txt").exists());
+        assert!(
+            !tmp.0.join("options.txt.ojbs-bak").exists(),
+            "off never backs up or rewrites"
+        );
+        assert_eq!(
+            lines,
+            crate::launch::plan_options(&tmp.0, OptionsMode::Off)
+                .unwrap()
+                .plan_lines()
+        );
     }
 
     #[test]
