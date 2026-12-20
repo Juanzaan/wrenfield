@@ -12,7 +12,7 @@ use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use ojbs_core::cosmetics::{resolve_local_asset, CosmeticCatalog};
+use ojbs_core::cosmetics::{resolve_local_asset, CosmeticCatalog, CosmeticCatalogEntry};
 
 /// Default row count for a query.
 pub const DEFAULT_QUERY_LIMIT: usize = 200;
@@ -364,6 +364,237 @@ pub fn catalog_stats(
     stats
 }
 
+// ---------------------------------------------------------------------------
+// Own-all availability projection.
+//
+// The local install carries no owned lists, so a Locker built from it renders zero
+// cosmetics. Policy is gate nothing: every catalogue entry is available and owned.
+// This projection is the single source for that view - sorted per-category id lists
+// for the UI's tab counts and one pipe row per entry for the Java helper's payload.
+// ---------------------------------------------------------------------------
+
+/// Hard ceiling on the entries one own-all projection carries.
+pub const OWN_ALL_MAX_ENTRIES: usize = 20_000;
+/// Longest name kept in a Locker row.
+pub const LOCKER_NAME_MAX: usize = 64;
+/// Longest category kept in a Locker row.
+pub const LOCKER_CATEGORY_MAX: usize = 48;
+/// Longest asset path kept in a Locker row.
+pub const LOCKER_ASSET_MAX: usize = 180;
+/// Longest single colour or tag kept in a Locker row.
+pub const LOCKER_TOKEN_MAX: usize = 24;
+/// Most colours kept per Locker row.
+pub const LOCKER_COLORS_MAX: usize = 16;
+/// Most tags kept per Locker row.
+pub const LOCKER_TAGS_MAX: usize = 16;
+/// Fields in one Locker row: id, name, category, kind, asset, animated, scalable,
+/// colors, tags, owned, equipped, favourite.
+pub const LOCKER_ROW_FIELDS: usize = 12;
+/// Category key used when an entry carries no category.
+pub const LOCKER_UNCATEGORIZED: &str = "uncategorized";
+
+/// One catalogue entry in the Locker's own-all view: available and owned, never
+/// equipped or favourited by default, with its colour/tag metadata kept.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AvailableCosmetic {
+    pub id: i64,
+    pub name: String,
+    pub category: String,
+    /// [`CosmeticCatalogEntry::resource_kind`] of the entry.
+    pub kind: &'static str,
+    /// `lunar:cosmetics/...` resource path.
+    pub asset: String,
+    pub animated: bool,
+    pub scalable: bool,
+    pub colors: Vec<String>,
+    pub tags: Vec<String>,
+    pub owned: bool,
+    pub equipped: bool,
+    pub favourite: bool,
+}
+
+impl AvailableCosmetic {
+    /// The category key, [`LOCKER_UNCATEGORIZED`] when the entry has none.
+    pub fn category_key(&self) -> &str {
+        if self.category.is_empty() {
+            LOCKER_UNCATEGORIZED
+        } else {
+            &self.category
+        }
+    }
+
+    /// Lunar Locker provider row:
+    /// `id|name|category|kind|asset|animated|scalable|colors|tags|owned|equipped|favourite`.
+    ///
+    /// `colors` and `tags` are comma-joined (empty when absent); booleans are
+    /// `true`/`false`. Fields never contain the separator: a `|` inside a catalogue
+    /// string becomes `/` for text and `_` for list tokens.
+    pub fn locker_row(&self) -> String {
+        format!(
+            "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+            self.id,
+            self.name,
+            self.category_key(),
+            self.kind,
+            self.asset,
+            self.animated,
+            self.scalable,
+            self.colors.join(","),
+            self.tags.join(","),
+            self.owned,
+            self.equipped,
+            self.favourite
+        )
+    }
+}
+
+/// Per-category id lists of an own-all projection. Every id is both available and
+/// owned; the lists stay separate so a future gated policy can diverge them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CategoryAvailability {
+    pub available: Vec<i64>,
+    pub owned: Vec<i64>,
+}
+
+impl CategoryAvailability {
+    /// Number of owned ids in the category.
+    pub fn owned_count(&self) -> usize {
+        self.owned.len()
+    }
+}
+
+/// The whole own-all projection: entries sorted by id plus their per-category index.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OwnAllProjection {
+    /// Projected entries, ascending id.
+    pub items: Vec<AvailableCosmetic>,
+    /// Category key -> id lists; keys and ids sorted.
+    pub by_category: BTreeMap<String, CategoryAvailability>,
+    /// Catalogue entries left out because of the entry cap.
+    pub skipped: usize,
+}
+
+impl OwnAllProjection {
+    pub fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    /// First entry with `id` (entries are sorted, so this is a binary search).
+    pub fn get(&self, id: i64) -> Option<&AvailableCosmetic> {
+        self.items
+            .binary_search_by_key(&id, |item| item.id)
+            .ok()
+            .map(|index| &self.items[index])
+    }
+
+    /// Category -> available ids, sorted by category and id.
+    pub fn available_by_category(&self) -> BTreeMap<String, Vec<i64>> {
+        self.by_category
+            .iter()
+            .map(|(category, availability)| (category.clone(), availability.available.clone()))
+            .collect()
+    }
+
+    /// Category -> owned ids, sorted by category and id.
+    pub fn owned_by_category(&self) -> BTreeMap<String, Vec<i64>> {
+        self.by_category
+            .iter()
+            .map(|(category, availability)| (category.clone(), availability.owned.clone()))
+            .collect()
+    }
+
+    /// Category -> owned count, sorted by category.
+    pub fn category_counts(&self) -> BTreeMap<String, usize> {
+        self.by_category
+            .iter()
+            .map(|(category, availability)| (category.clone(), availability.owned_count()))
+            .collect()
+    }
+
+    /// Every Locker row, in the same deterministic order as [`Self::items`].
+    pub fn locker_rows(&self) -> impl Iterator<Item = String> + '_ {
+        self.items.iter().map(AvailableCosmetic::locker_row)
+    }
+}
+
+/// Project every catalogue entry as available and owned, capped at
+/// [`OWN_ALL_MAX_ENTRIES`].
+pub fn own_all_projection(catalog: &CosmeticCatalog) -> OwnAllProjection {
+    own_all_projection_limited(catalog, OWN_ALL_MAX_ENTRIES)
+}
+
+/// [`own_all_projection`] with an explicit bound (clamped to [`OWN_ALL_MAX_ENTRIES`]).
+///
+/// Entries are visited in ascending id order regardless of catalogue input order, so
+/// the item list, the category lists and the emitted rows are deterministic. Ids past
+/// the cap are counted in [`OwnAllProjection::skipped`], never silently dropped.
+pub fn own_all_projection_limited(
+    catalog: &CosmeticCatalog,
+    max_entries: usize,
+) -> OwnAllProjection {
+    let cap = max_entries.min(OWN_ALL_MAX_ENTRIES);
+    let mut entries: Vec<&CosmeticCatalogEntry> = catalog.entries().collect();
+    entries.sort_by_key(|entry| entry.id);
+    let total = entries.len();
+    let mut projection = OwnAllProjection::default();
+    for entry in entries.into_iter().take(cap) {
+        let item = project_entry(entry);
+        let category = item.category_key().to_string();
+        let availability = projection.by_category.entry(category).or_default();
+        availability.available.push(item.id);
+        availability.owned.push(item.id);
+        projection.items.push(item);
+    }
+    projection.skipped = total.saturating_sub(projection.items.len());
+    projection
+}
+
+fn project_entry(entry: &CosmeticCatalogEntry) -> AvailableCosmetic {
+    AvailableCosmetic {
+        id: entry.id,
+        name: row_field(&entry.name, LOCKER_NAME_MAX),
+        category: row_field(&entry.category, LOCKER_CATEGORY_MAX),
+        kind: entry.resource_kind(),
+        asset: row_field(&entry.resource, LOCKER_ASSET_MAX),
+        animated: entry.animated,
+        scalable: entry.scalable,
+        colors: row_tokens(&entry.colors, LOCKER_COLORS_MAX),
+        tags: row_tokens(&entry.tags, LOCKER_TAGS_MAX),
+        owned: true,
+        equipped: false,
+        favourite: false,
+    }
+}
+
+/// One free-text row field: trimmed, separator-safe, ASCII, bounded.
+fn row_field(text: &str, max: usize) -> String {
+    ascii_bounded(&text.trim().replace('|', "/"), max)
+}
+
+/// One list-token row field: trimmed, no separator or list comma, ASCII, bounded.
+fn row_token(text: &str) -> String {
+    ascii_bounded(&text.trim().replace(['|', ','], "_"), LOCKER_TOKEN_MAX)
+}
+
+/// Bounded list tokens for one row field; empty tokens are dropped.
+fn row_tokens(values: &[String], max: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    for value in values {
+        if out.len() >= max {
+            break;
+        }
+        let token = row_token(value);
+        if !token.is_empty() {
+            out.push(token);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -660,6 +891,158 @@ mod tests {
         let empty = catalog_stats(&CosmeticCatalog::default(), None, 0);
         assert_eq!(empty.asset_percent(), 0);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn own_all_projection_is_owned_and_never_equipped() {
+        let dir = temp_dir("own-all");
+        let (catalog, _, _) = synthetic(&dir);
+        let projection = own_all_projection(&catalog);
+        assert_eq!(projection.len(), 4);
+        assert_eq!(projection.skipped, 0);
+        assert!(!projection.is_empty());
+        assert!(projection
+            .items
+            .iter()
+            .all(|item| item.owned && !item.equipped && !item.favourite));
+
+        let by_category = projection.available_by_category();
+        assert_eq!(by_category.get("cloak"), Some(&vec![1]));
+        assert_eq!(by_category.get("dragon_wings"), Some(&vec![2]));
+        assert_eq!(by_category.get("hat"), Some(&vec![3]));
+        assert_eq!(by_category.get("emote"), Some(&vec![4]));
+        assert_eq!(by_category.len(), 4);
+        assert_eq!(projection.owned_by_category(), by_category);
+        assert_eq!(projection.category_counts().get("cloak"), Some(&1));
+
+        let wings = projection.get(2).unwrap();
+        assert_eq!(wings.kind, "geckolib");
+        assert_eq!(wings.category_key(), "dragon_wings");
+        assert_eq!(projection.get(99), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn own_all_projection_order_is_deterministic() {
+        let dir = temp_dir("own-all-order");
+        let (catalog, _, _) = synthetic(&dir);
+        let first = own_all_projection(&catalog);
+        let second = own_all_projection(&catalog);
+        assert_eq!(first, second);
+        let ids: Vec<i64> = first.items.iter().map(|item| item.id).collect();
+        assert_eq!(ids, vec![1, 2, 3, 4]);
+        assert_eq!(first.locker_rows().collect::<Vec<_>>(), second.locker_rows().collect::<Vec<_>>());
+        // Categories are BTreeMap-ordered, ids inside each are ascending.
+        let categories: Vec<&String> = first.by_category.keys().collect();
+        let mut sorted = categories.clone();
+        sorted.sort();
+        assert_eq!(categories, sorted);
+        for availability in first.by_category.values() {
+            let mut ids = availability.owned.clone();
+            ids.sort();
+            assert_eq!(ids, availability.owned);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn own_all_projection_is_bounded_and_reports_the_remainder() {
+        let dir = temp_dir("own-all-bound");
+        let path = write_catalog(&dir, &many_entries_json(210));
+        let (catalog, _) = load_catalog_file(&path).unwrap();
+        let capped = own_all_projection_limited(&catalog, 5);
+        assert_eq!(capped.len(), 5);
+        assert_eq!(capped.skipped, 205);
+        assert_eq!(capped.items.len(), 5);
+        assert_eq!(capped.category_counts().get("bulk"), Some(&5));
+
+        // An oversized request is clamped to the published ceiling, never beyond it.
+        let oversized = own_all_projection_limited(&catalog, usize::MAX);
+        assert_eq!(oversized.len(), 210);
+        assert_eq!(oversized.skipped, 0);
+
+        let zero = own_all_projection_limited(&catalog, 0);
+        assert!(zero.is_empty());
+        assert_eq!(zero.skipped, 210);
+
+        let empty = own_all_projection(&CosmeticCatalog::default());
+        assert!(empty.is_empty());
+        assert_eq!(empty.skipped, 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn locker_row_is_the_documented_pipe_format() {
+        let entry = CosmeticCatalogEntry {
+            id: 7,
+            name: "Gold | Cloak".into(),
+            category: "cloak".into(),
+            resource: "lunar:cosmetics/cloaks/gold.webp".into(),
+            animated: true,
+            scalable: true,
+            colors: vec!["BLACK".into(), "GOLD".into()],
+            tags: vec!["LOGO".into()],
+            ..Default::default()
+        };
+        let catalog = CosmeticCatalog::from_entries(vec![entry]);
+        let projection = own_all_projection(&catalog);
+        let row = projection.items[0].locker_row();
+        let fields: Vec<&str> = row.split('|').collect();
+        assert_eq!(fields.len(), LOCKER_ROW_FIELDS);
+        assert_eq!(fields[0], "7");
+        assert_eq!(fields[1], "Gold / Cloak");
+        assert_eq!(fields[2], "cloak");
+        assert_eq!(fields[3], "image");
+        assert_eq!(fields[4], "lunar:cosmetics/cloaks/gold.webp");
+        assert_eq!(fields[5], "true");
+        assert_eq!(fields[6], "true");
+        assert_eq!(fields[7], "BLACK,GOLD");
+        assert_eq!(fields[8], "LOGO");
+        assert_eq!(fields[9], "true");
+        assert_eq!(fields[10], "false");
+        assert_eq!(fields[11], "false");
+    }
+
+    #[test]
+    fn locker_rows_are_ascii_and_bounded() {
+        let long_name = "ü".repeat(400);
+        let long_asset = format!("lunar:{}", "deep/".repeat(400));
+        let colors: Vec<String> = (0..40)
+            .map(|i| format!("C{},|comma", i))
+            .collect();
+        let tags: Vec<String> = (0..40).map(|i| format!("TAG {i}")).collect();
+        let entry = CosmeticCatalogEntry {
+            id: i64::MAX,
+            name: long_name,
+            category: "cat|egory".repeat(50),
+            resource: long_asset,
+            colors,
+            tags,
+            ..Default::default()
+        };
+        let catalog = CosmeticCatalog::from_entries(vec![entry]);
+        let projection = own_all_projection(&catalog);
+        let item = &projection.items[0];
+        assert!(item.name.len() <= LOCKER_NAME_MAX);
+        assert!(item.category.len() <= LOCKER_CATEGORY_MAX);
+        assert!(item.asset.len() <= LOCKER_ASSET_MAX);
+        assert!(item.colors.len() <= LOCKER_COLORS_MAX);
+        assert!(item.tags.len() <= LOCKER_TAGS_MAX);
+        assert!(item.colors.iter().all(|token| token.len() <= LOCKER_TOKEN_MAX
+            && !token.contains(',')
+            && !token.contains('|')));
+        let row = item.locker_row();
+        assert!(row.is_ascii(), "row must be ASCII: {row}");
+        assert_eq!(row.split('|').count(), LOCKER_ROW_FIELDS);
+        assert!(
+            row.len() <= 20 + LOCKER_NAME_MAX + LOCKER_CATEGORY_MAX + 10
+                + LOCKER_ASSET_MAX + 2 * 5
+                + LOCKER_COLORS_MAX * (LOCKER_TOKEN_MAX + 1)
+                + LOCKER_TAGS_MAX * (LOCKER_TOKEN_MAX + 1)
+                + 5 * 3 + LOCKER_ROW_FIELDS,
+            "row length {} is bounded",
+            row.len()
+        );
     }
 
     /// Reads the real Lunar catalogue when this machine has one; skips otherwise.

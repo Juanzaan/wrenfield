@@ -27,8 +27,10 @@ import java.nio.IntBuffer;
  *   public static void setHudEditorOpen(boolean)     descriptor (Z)V
  *   public static void setHudCosmetics(String)        descriptor (Ljava/lang/String;)V
  *   public static void setCosmeticsPanel(String)      descriptor (Ljava/lang/String;)V
+ *   public static void setCosmeticCatalogRows(String[]) descriptor ([Ljava/lang/String;)V
  *   public static String getHudCosmetics()            descriptor ()Ljava/lang/String;
  *   public static String getCosmeticsPanel()          descriptor ()Ljava/lang/String;
+ *   public static String[] getCosmeticCatalogRows()   descriptor ()[Ljava/lang/String;
  *   public static int frameCount;                     static field I
  *   public static boolean hudEnabled;                 static field Z
  *
@@ -21534,10 +21536,7 @@ public final class OjbsHelper {
             return "{\"ownedBadges\":[]}";
         }
         if ("cosmetics".equals(name)) {
-            return "{\"types\":[],\"ownedCosmetics\":[],\"equippedCosmetics\":[],"
-                    + "\"colors\":[],\"tags\":[],\"hiddenTypes\":[],"
-                    + "\"unsupportedCosmeticTypes\":[],\"unsupportedOffHandTypes\":[],"
-                    + "\"unsupportedItemMaterials\":[]}";
+            return webUiCosmeticsJson();
         }
         if ("emotes".equals(name)) {
             return "{\"ownedEmotes\":[],\"equippedEmotes\":[],\"freeLunarPlusEmote\":false,"
@@ -24173,6 +24172,411 @@ public final class OjbsHelper {
             }
         }
         return "{\"items\":" + webUiJsonText(items) + "}";
+    }
+
+    // ---- Locker cosmetics: own-all catalogue ----------------------------------------------
+    // The /locker route asks for the "cosmetics" payload. A local install carries no owned
+    // lists, so the Locker rendered Cosmetics(0). Policy is gate nothing: every catalogue
+    // entry is available, so the payload is the whole catalogue projected into Lunar's
+    // owned-cosmetic shape (research/78 §3.1-3.2), nothing equipped or favourited. The
+    // catalogue comes from agent-pushed rows when present, else from the bundled JSON files
+    // and the installed Lunar catalogue, read once and cached. Every store is bounded and a
+    // missing/unparsable source leaves the honest empty shape.
+
+    /** Maximum cosmetics carried by one Locker payload. */
+    private static final int WU_COSMETIC_MAX = 20000;
+    /** Maximum bytes read from one catalogue JSON file. */
+    private static final int WU_COSMETIC_FILE_MAX = 32 * 1024 * 1024;
+    /** Maximum characters kept from one pushed row (a full 12-field row is well under). */
+    private static final int WU_COSMETIC_ROW_MAX = 2048;
+    private static final int WU_COSMETIC_NAME_MAX = 64;
+    private static final int WU_COSMETIC_CATEGORY_MAX = 48;
+    private static final int WU_COSMETIC_ASSET_MAX = 180;
+    private static final int WU_COSMETIC_TOKEN_MAX = 24;
+    /** Colours/tags kept per cosmetic. */
+    private static final int WU_COSMETIC_LIST_MAX = 16;
+
+    /** Catalogue JSON tried in order, relative to the process working directory. */
+    private static final String[] WU_COSMETIC_JSON_PATHS = {
+        "assets/lunar-metadata/reversal-2.22.35/cosmetics.json",
+        "assets/lunar-metadata/cosmetics.json",
+    };
+
+    /** Pushed-row record columns (see the row format on {@link #setCosmeticCatalogRows}). */
+    private static final int WC_NAME = 0;
+    private static final int WC_CATEGORY = 1;
+    private static final int WC_RESOURCE = 2;
+    private static final int WC_ANIMATED = 3;
+    private static final int WC_SCALABLE = 4;
+    private static final int WC_COLORS = 5;
+    private static final int WC_TAGS = 6;
+    private static final int WC_OWNED = 7;
+    private static final int WC_EQUIPPED = 8;
+    private static final int WC_FAVOURITE = 9;
+    private static final int WC_FIELDS = 10;
+
+    private static final String WU_COSMETIC_EMPTY = "{\"types\":[],\"ownedCosmetics\":[],"
+            + "\"equippedCosmetics\":[],\"colors\":[],\"tags\":[],\"hiddenTypes\":[],"
+            + "\"unsupportedCosmeticTypes\":[],\"unsupportedOffHandTypes\":[],"
+            + "\"unsupportedItemMaterials\":[]}";
+
+    /** Agent-pushed rows, null when none were pushed (the JSON catalogue is used then). */
+    private static volatile String[] wuCosmeticRows;
+    /** Built payload; null means "not built yet" and is rebuilt on the next request. */
+    private static volatile String wuCosmeticsJson;
+    /** Number of cosmetics in the cached payload. */
+    private static volatile int wuCosmeticsCount;
+
+    /**
+     * Agent push: Locker catalogue rows, one per cosmetic, in the pipe format
+     * {@code id|name|category|kind|asset|animated|scalable|colors|tags|owned|equipped|favourite}
+     * (the row {@code ojbs-cosmetics::catalog::AvailableCosmetic::locker_row} emits; colors
+     * and tags are comma-joined). Null or empty clears the push and falls back to the
+     * catalogue JSON. The copy is bounded and owned by the helper; the payload rebuilds
+     * lazily on the next Locker request.
+     */
+    public static void setCosmeticCatalogRows(String[] rows) {
+        String[] copy = null;
+        if (rows != null && rows.length > 0) {
+            String[] kept = new String[Math.min(rows.length, WU_COSMETIC_MAX)];
+            int count = 0;
+            for (int i = 0; i < kept.length; i++) {
+                String row = rows[i];
+                if (row == null || row.length() == 0) {
+                    continue;
+                }
+                kept[count++] = truncate(row, WU_COSMETIC_ROW_MAX);
+            }
+            if (count > 0) {
+                copy = count == kept.length ? kept : java.util.Arrays.copyOf(kept, count);
+            }
+        }
+        wuCosmeticRows = copy;
+        wuCosmeticsJson = null;
+        wuCosmeticsCount = 0;
+    }
+
+    /** Copy of the pushed rows; empty when the JSON catalogue is the source. */
+    public static String[] getCosmeticCatalogRows() {
+        String[] rows = wuCosmeticRows;
+        return rows == null ? new String[0] : rows.clone();
+    }
+
+    /**
+     * Number of cosmetics the Locker payload lists (own-all). Builds and caches the payload
+     * on first use, exactly like the Locker's own provider request.
+     */
+    public static int getLockerCosmeticCount() {
+        webUiCosmeticsJson();
+        return wuCosmeticsCount;
+    }
+
+    /** The /locker "cosmetics" payload: every catalogue entry owned, none equipped. */
+    private static String webUiCosmeticsJson() {
+        String cached = wuCosmeticsJson;
+        if (cached != null) {
+            return cached;
+        }
+        String json = WU_COSMETIC_EMPTY;
+        try {
+            java.util.TreeMap<Long, String[]> catalogue = webUiCosmeticCatalogue();
+            if (!catalogue.isEmpty()) {
+                java.util.TreeMap<String, Integer> counts =
+                        new java.util.TreeMap<String, Integer>();
+                for (String[] item : catalogue.values()) {
+                    String category = webUiCosmeticCategory(item);
+                    Integer old = counts.get(category);
+                    counts.put(category, Integer.valueOf(old == null ? 1 : old.intValue() + 1));
+                }
+                StringBuilder out = new StringBuilder(1024 + catalogue.size() * 192);
+                out.append("{\"types\":");
+                webUiCosmeticTypes(out, counts);
+                out.append(",\"ownedCosmetics\":");
+                webUiCosmeticOwned(out, catalogue);
+                out.append(",\"equippedCosmetics\":[],\"colors\":[],\"tags\":[],"
+                        + "\"hiddenTypes\":[],\"unsupportedCosmeticTypes\":[],"
+                        + "\"unsupportedOffHandTypes\":[],\"unsupportedItemMaterials\":[]}");
+                json = out.toString();
+                wuCosmeticsCount = catalogue.size();
+                webUiLog("locker cosmetics=" + wuCosmeticsCount + " types=" + counts.size());
+            }
+        } catch (Throwable t) {
+            webUiLog("locker catalogue failed: " + t);
+            wuCosmeticsCount = 0;
+        }
+        wuCosmeticsJson = json;
+        return json;
+    }
+
+    /**
+     * The catalogue as id -> record. Pushed rows win; otherwise the bundled JSON files and
+     * the installed Lunar catalogue are merged (later sources overwrite duplicate ids).
+     */
+    private static java.util.TreeMap<Long, String[]> webUiCosmeticCatalogue() {
+        java.util.TreeMap<Long, String[]> out = new java.util.TreeMap<Long, String[]>();
+        String[] pushed = wuCosmeticRows;
+        if (pushed != null) {
+            for (int i = 0; i < pushed.length && out.size() < WU_COSMETIC_MAX; i++) {
+                webUiCosmeticRow(out, pushed[i]);
+            }
+            return out;
+        }
+        for (int i = 0; i < WU_COSMETIC_JSON_PATHS.length && out.size() < WU_COSMETIC_MAX; i++) {
+            String text = webUiReadText(
+                    new File(WU_COSMETIC_JSON_PATHS[i]), WU_COSMETIC_FILE_MAX);
+            if (text != null) {
+                webUiCosmeticMerge(out, text);
+            }
+        }
+        // The installed catalogue is newer than any bundled snapshot; merge it last so its
+        // entries win on duplicate ids.
+        if (out.size() < WU_COSMETIC_MAX) {
+            String text = webUiReadText(
+                    webUiLunarFile("textures/assets/lunar/cosmetics.json"),
+                    WU_COSMETIC_FILE_MAX);
+            if (text != null) {
+                webUiCosmeticMerge(out, text);
+            }
+        }
+        if (out.isEmpty()) {
+            byte[] data = webUiReadResource(
+                    "/lunar-metadata/reversal-2.22.35/cosmetics.json", WU_COSMETIC_FILE_MAX);
+            if (data != null) {
+                webUiCosmeticMerge(out,
+                        new String(data, java.nio.charset.StandardCharsets.UTF_8));
+            }
+        }
+        return out;
+    }
+
+    /** Streams one catalogue array, keeping only the fields the Locker payload reads. */
+    private static void webUiCosmeticMerge(java.util.TreeMap<Long, String[]> out, String text) {
+        if (text == null) {
+            return;
+        }
+        if (text.length() > 0 && text.charAt(0) == '\uFEFF') {
+            text = text.substring(1);
+        }
+        int[] pos = new int[]{0};
+        try {
+            webUiJsonSkip(text, pos);
+            if (pos[0] >= text.length() || text.charAt(pos[0]) != '[') {
+                return;
+            }
+            pos[0]++;
+            while (out.size() < WU_COSMETIC_MAX) {
+                webUiJsonSkip(text, pos);
+                if (pos[0] >= text.length()) {
+                    return;
+                }
+                char c = text.charAt(pos[0]);
+                if (c == ']') {
+                    return;
+                }
+                if (c == ',') {
+                    pos[0]++;
+                    continue;
+                }
+                java.util.Map<?, ?> entry = webUiMap(webUiJsonValue(text, pos, 0));
+                if (entry != null) {
+                    webUiCosmeticPut(out, entry);
+                }
+            }
+        } catch (Throwable ignored) {
+            // Malformed tail: everything parsed so far is kept.
+        }
+    }
+
+    private static void webUiCosmeticPut(java.util.TreeMap<Long, String[]> out,
+            java.util.Map<?, ?> entry) {
+        Object rawId = entry.get("id");
+        if (!(rawId instanceof Number)) {
+            return;
+        }
+        long id = ((Number) rawId).longValue();
+        if (id <= 0L) {
+            return;
+        }
+        String name = webUiMapString(entry, "name", WU_COSMETIC_NAME_MAX);
+        String category = webUiMapString(entry, "category", WU_COSMETIC_CATEGORY_MAX);
+        String resource = webUiMapString(entry, "resource", WU_COSMETIC_ASSET_MAX);
+        out.put(Long.valueOf(id), new String[]{
+            name == null ? "" : name,
+            category == null ? "" : category,
+            resource == null ? "" : resource,
+            webUiMapFlag(entry, "animated") ? "true" : "false",
+            webUiMapFlag(entry, "scalable") ? "true" : "false",
+            webUiCosmeticTokens(entry.get("colors")),
+            webUiCosmeticTokens(entry.get("tags")),
+            "true", "false", "false",
+        });
+    }
+
+    /** Parses one pushed pipe row; rows with fewer than 12 fields are dropped. */
+    private static void webUiCosmeticRow(java.util.TreeMap<Long, String[]> out, String row) {
+        if (row == null) {
+            return;
+        }
+        String[] parts = row.split("\\|", -1);
+        if (parts.length < WC_FIELDS) {
+            return;
+        }
+        long id;
+        try {
+            id = Long.parseLong(parts[0].trim());
+        } catch (NumberFormatException e) {
+            return;
+        }
+        if (id <= 0L) {
+            return;
+        }
+        out.put(Long.valueOf(id), new String[]{
+            truncate(parts[1].trim(), WU_COSMETIC_NAME_MAX),
+            truncate(parts[2].trim(), WU_COSMETIC_CATEGORY_MAX),
+            truncate(parts[4].trim(), WU_COSMETIC_ASSET_MAX),
+            webUiRowFlag(parts[5]) ? "true" : "false",
+            webUiRowFlag(parts[6]) ? "true" : "false",
+            webUiRowTokens(parts[7]),
+            webUiRowTokens(parts[8]),
+            webUiRowFlag(parts[9]) ? "true" : "false",
+            webUiRowFlag(parts[10]) ? "true" : "false",
+            webUiRowFlag(parts[11]) ? "true" : "false",
+        });
+    }
+
+    private static boolean webUiRowFlag(String value) {
+        return value != null && "true".equalsIgnoreCase(value.trim());
+    }
+
+    private static boolean webUiMapFlag(java.util.Map<?, ?> map, String key) {
+        Object value = map == null ? null : map.get(key);
+        return value instanceof Boolean && ((Boolean) value).booleanValue();
+    }
+
+    /** Comma-joined colour/tag tokens from a parsed JSON array, bounded and separator-safe. */
+    private static String webUiCosmeticTokens(Object value) {
+        java.util.List<?> list = webUiList(value);
+        if (list == null) {
+            return "";
+        }
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < list.size() && i < WU_COSMETIC_LIST_MAX; i++) {
+            String token = truncate(String.valueOf(list.get(i)).trim(), WU_COSMETIC_TOKEN_MAX)
+                    .replace('|', '_').replace(',', '_');
+            if (token.length() == 0) {
+                continue;
+            }
+            if (out.length() > 0) {
+                out.append(',');
+            }
+            out.append(token);
+        }
+        return out.toString();
+    }
+
+    /** Re-sanitises the comma-joined tokens of a pushed row. */
+    private static String webUiRowTokens(String field) {
+        if (field == null || field.length() == 0) {
+            return "";
+        }
+        StringBuilder out = new StringBuilder();
+        int start = 0;
+        int kept = 0;
+        while (start <= field.length() && kept < WU_COSMETIC_LIST_MAX) {
+            int comma = field.indexOf(',', start);
+            String token = truncate(
+                    (comma < 0 ? field.substring(start) : field.substring(start, comma)).trim(),
+                    WU_COSMETIC_TOKEN_MAX).replace('|', '_');
+            if (token.length() > 0) {
+                if (out.length() > 0) {
+                    out.append(',');
+                }
+                out.append(token);
+                kept++;
+            }
+            if (comma < 0) {
+                break;
+            }
+            start = comma + 1;
+        }
+        return out.toString();
+    }
+
+    private static String webUiCosmeticCategory(String[] item) {
+        return item[WC_CATEGORY].length() == 0 ? "uncategorized" : item[WC_CATEGORY];
+    }
+
+    /** One flat tab node per category the catalogue carries. */
+    private static void webUiCosmeticTypes(StringBuilder out,
+            java.util.TreeMap<String, Integer> counts) {
+        out.append('[');
+        boolean first = true;
+        for (java.util.Map.Entry<String, Integer> entry : counts.entrySet()) {
+            if (!first) {
+                out.append(',');
+            }
+            first = false;
+            String category = entry.getKey();
+            out.append("{\"id\":").append(webUiJsonString(category))
+                    .append(",\"name\":").append(webUiJsonString(category))
+                    .append(",\"icon\":null,\"display\":null,\"storeLinkName\":null,")
+                    .append("\"isShown\":true,\"parent\":null,\"children\":[],\"amountOwned\":")
+                    .append(entry.getValue().intValue())
+                    .append(",\"hasNewItems\":false}");
+        }
+        out.append(']');
+    }
+
+    /** The ownedCosmetics array in sorted-id order (same shape as Lunar's item payload). */
+    private static void webUiCosmeticOwned(StringBuilder out,
+            java.util.TreeMap<Long, String[]> catalogue) {
+        out.append('[');
+        boolean first = true;
+        for (java.util.Map.Entry<Long, String[]> row : catalogue.entrySet()) {
+            if (!first) {
+                out.append(',');
+            }
+            first = false;
+            String[] item = row.getValue();
+            out.append("{\"id\":").append(row.getKey().longValue())
+                    .append(",\"name\":").append(webUiJsonString(item[WC_NAME]))
+                    .append(",\"resourceLocation\":").append(webUiJsonString(item[WC_RESOURCE]))
+                    .append(",\"type\":")
+                    .append(webUiJsonString(webUiCosmeticCategory(item)))
+                    .append(",\"animated\":").append(item[WC_ANIMATED])
+                    .append(",\"scalable\":").append(item[WC_SCALABLE])
+                    .append(",\"tags\":");
+            webUiCosmeticTokenArray(out, item[WC_TAGS]);
+            out.append(",\"colors\":");
+            webUiCosmeticTokenArray(out, item[WC_COLORS]);
+            out.append(",\"isKnown\":true,\"isFavorite\":").append(item[WC_FAVOURITE])
+                    .append(",\"isFreeLunarPlus\":false,\"owned\":").append(item[WC_OWNED])
+                    .append(",\"active\":").append(item[WC_EQUIPPED])
+                    .append(",\"metadata\":{}}");
+        }
+        out.append(']');
+    }
+
+    private static void webUiCosmeticTokenArray(StringBuilder out, String joined) {
+        out.append('[');
+        boolean first = true;
+        int start = 0;
+        while (start <= joined.length()) {
+            int comma = joined.indexOf(',', start);
+            String token = comma < 0 ? joined.substring(start) : joined.substring(start, comma);
+            if (token.length() > 0) {
+                if (!first) {
+                    out.append(',');
+                }
+                first = false;
+                out.append(webUiJsonString(token));
+            }
+            if (comma < 0) {
+                break;
+            }
+            start = comma + 1;
+        }
+        out.append(']');
     }
 
     // CHAT_SECTION_ANCHOR
