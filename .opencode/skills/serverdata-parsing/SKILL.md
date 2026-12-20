@@ -89,6 +89,30 @@ Bedwars practice; "UHC" is a game, an overlay and a tier mode. Do not invent a m
 mode that only has a mapping category. Internal names have up to four spellings
 (`research/104`): lang id, Apollo module id, class/package, game-data key.
 
+## Chat patterns and waypoint data (`research/auto-intel-20261219-2213-cosmetics-emotes-waypoints-chat`)
+
+Lunar's shipped pattern files live under `%USERPROFILE%\.lunarclient\offline\multiver\`:
+
+- `user-message-patterns.json` - six named regexes (`vanilla`, `vanillaWhisper`, `hypixel`,
+  `hypixelWhisper`, `hypixelSkyBlock`, `hypixelPit`) with named groups `username`, `contents`,
+  plus `tag/lvl/rank/guildRank/direction/emblem`.
+- `waypoint-patterns.json` - two patterns, `coordinates` and `hcf`, both with named `x/y/z`
+  groups; a leading `-` and decimals are allowed.
+- `kill-sound-chat-patterns.json` - 2 filters, 5 patterns with `<target>`/`<username>`
+  placeholders.
+
+Our `ChatPattern` (`crates/ojbs-core/src/chat_patterns.rs:133-137`) keeps `regex, kind,
+group_coords, group_label` but has no general named-group map, so `username`/`contents` from the
+message patterns cannot be consumed yet. Add a named-group map instead of a special case per
+pattern.
+
+Waypoint store: `%USERPROFILE%\.lunarclient\settings\game\waypoints.json` is `version: 44`,
+`coreVersion: 4`; `LunarWaypointStore` defaults match
+(`crates/ojbs-core/src/waypoint/store.rs`). Keep those constants on save.
+
+Parsing rules from Lunar's own bug fixes: tolerate decimals, negatives and optional labels in
+coordinate text, and guard the Add Waypoint screen on a loaded world.
+
 ## Hypixel API and data layer (`research/113`)
 
 Base `https://api.hypixel.net` (`HYPIXEL_API_BASE_URL`). Keys go in the `API-Key` header

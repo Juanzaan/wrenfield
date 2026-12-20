@@ -42,6 +42,20 @@ dropped just because it has no typed view.
   work is behaviour (JSON decoders/encode, sticky format, REGISTER intersection, handshake
   reset, the 32,767 cap, roundtrip replies, enrichment emission), not schema discovery.
 
+## Waypoint module (`research/auto-intel-20261219-2213-cosmetics-emotes-waypoints-chat`)
+
+- JSON envelope: `@type: type.googleapis.com/lunarclient.apollo.waypoint.v1.DisplayWaypointMessage`
+  with `name`, `location{world,x,y,z}`, `color{color}`, `prevent_removal`, `hidden` and an optional
+  `style`.
+- `style` (`WaypointTextStyle`): `showText`, `onlyShowTextWhenLookingNear`, `showIcons`,
+  `textIconScale` (0.1-3.0), `labelScale` (0.1-2.0). Per-waypoint overrides also include
+  `showBeam`, `highlightBlock`, `highlightBlockLineWidth` (1.5-7.5; 0 falls back to the player's
+  own setting), `preventRemoval` and `hidden`.
+- Module options: `SERVER_HANDLES_WAYPOINTS` (default false), `DEFAULT_WAYPOINTS` (list).
+- Legacy channel shapes before Apollo: packet 23
+  `waypoint_add(name, world UUID, color, x, y, z, forced, visible)`, 24
+  `waypoint_remove(name, world UUID)`, 26 `emote_broadcast(UUID, emoteId)`.
+
 ## Official ecosystem (from `research/105`)
 
 - `LunarClient/Apollo` is MIT, release **v1.3.0** (2026-10-14), 1,328 tree entries, 5 platform

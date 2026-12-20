@@ -52,10 +52,36 @@ Caps in `transformer.rs`: `MAX_RULES=64`, `MAX_CLASS_BYTES=64 MiB`, `MAX_OUT_BYT
 `MAX_TRANSFORMS_PER_CLASS=16`, `MAX_PATCHES_PER_METHOD=32`, `MAX_INSERT_BYTES=4096`,
 `MAX_INSN_SCAN=65535`. Never lower a cap to make a rule fit.
 
+Two parsers exist: `ojbs_decomp::classfile` (what the transformer uses - resolves constant-pool
+indices to names, decodes bytecode, capped at 64 MiB and Java 21 major 65) and
+`jvmti_bindings::classfile` (a bounded read-only parser for inspection: defaults 256 MiB input,
+256 MiB cumulative allocation, annotation nesting 256, attribute nesting 64; accepts newer class
+files and preserves unknown attributes). Do not swap the inspector in for bytecode editing.
+
 Dry-run statuses: `OK`, `POINT-NOT-MATCHED`, `CALLBACK-MISMATCH`, `LOCAL-RANGE-SPLIT`,
 `STACK-SHAPE-INVALID`, `CLASS-MISSING`, `METHOD-MISSING`, `RULE-REJECTED`. There is no CLI
 for it - run `cargo test -p ojbs-agent --offline dryrun` or add a test that calls
 `dryrun_rules`.
+
+## Structural limits (JVMS 4)
+
+| Limit | Value |
+|---|---|
+| `code_length` | > 0 and < 65,536 |
+| `max_stack`, `max_locals` | u2, at most 65,535 each |
+| Method parameters | <= 255 total (long/double count 2, `this` counts) |
+| Array dimensions | <= 255 |
+| Constant pool entries | <= 65,535 |
+| Fields / methods / interfaces | <= 65,535 each |
+
+A method that grows past 65,536 bytes during instrumentation must be split or rejected; a jump
+that no longer fits `s2` must become `goto_w` or an inverted branch.
+
+Verification types: `top`; `oneWord` (int, float, reference); `twoWord` (long, double);
+`reference` (null, uninitializedThis, uninitialized(Offset), class types). `int` stands for
+boolean/byte/char/short. Only `invokespecial <init>` initialises an uninitialized value - every
+alias becomes the class type at once. `uninitializedThis` must not escape before `super()`.
+`athrow` needs a Throwable and a handler's `catch_type` must be a Throwable subclass.
 
 ## Verify in four layers
 

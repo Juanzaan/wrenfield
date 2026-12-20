@@ -47,10 +47,11 @@ hook is armed) and `can_access_local_variables`. A rejected capability logs
 The helper and agent must load on all three; the game lane is Java 8, the Lunar menu/HUD lane
 is Zulu 17.
 
-- **Version constants.** `JNI_OnLoad` must return `JNI_VERSION_1_8` (`0x00010008`) to run on 8,
-  17 and 21; `JNI_VERSION_10` succeeds on 17/21 but fails on 8 with `JNI_EVERSION` (-3). Ask
-  for `JVMTI_VERSION_1_0` in `GetEnv` - it is the portable request; a release-specific version
-  fails on an older VM.
+- **Version constants.** `JNI_OnLoad` (the `System.loadLibrary` hook) must return
+  `JNI_VERSION_1_8` (`0x00010008`) to run on 8, 17 and 21; `JNI_VERSION_10` succeeds on 17/21
+  but fails on 8 with `JNI_EVERSION` (-3). Our `-agentpath` entry is `Agent_OnLoad`, which
+  returns `JNI_OK`, not a version (`research/136`). Ask for `JVMTI_VERSION_1_0` in `GetEnv` -
+  it is the portable request; a release-specific version fails on an older VM.
 - **Class file versions** are 52 (Java 8), 61 (17), 65 (21). A helper class that mentions a
   Java 9+ type (`VarHandle`, `Module`, `Lookup.defineClass`) in its descriptor or body fails at
   class load with `NoClassDefFoundError`, not at the call site. Put 9+ code in a separate
@@ -237,6 +238,41 @@ Verify with `-Xlog:class+load`: `ojbs.Hooks` must be loaded by the game's loader
 - `jvmtiEventCallbacks` is 280 bytes on JDK 8..17 (JDK 21+ is larger); `can_generate_all_class_hook_events`
   is bit 26 of capabilities word 0; `GetLoadedClasses` returns 112 (`NOT_AVAILABLE`) inside
   `Agent_OnLoad` - use the `VM_INIT` callback instead.
+
+## Rust <-> JVM interop discipline (`research/136`)
+
+We depend on `jvmti-bindings 3`, not the `jni` crate. Its `JniEnv` is a thin `!Send + !Sync`
+wrapper where every op is `unsafe`; inside callbacks use `CallbackContext::jni()`, which returns
+`Option<&JniEnvRef>` - never manufacture an env for a callback that did not receive one (that is
+the wrong-thread crash).
+
+- **Local references are frame-scoped and finite.** The VM guarantees 16 on native entry;
+  HotSpot's `-XX:MaxJNILocalCapacity` defaults to 65,536; an attached native thread frees none
+  until it detaches. Bracket per-callback work in an RAII `LocalFrame` rather than relying on
+  manual `delete_local_ref` (the agent now does this around breakpoint callbacks).
+- **Cache classes as global refs, IDs once.** A `jclass` local dies at frame exit; `jmethodID` /
+  `jfieldID` are opaque IDs - never `NewGlobalRef` them. IDs stay valid until the class unloads.
+- **Exception check + clear after every throwing call.** With a pending exception only
+  Exception*/Release*/Delete*/MonitorExit/Push|PopLocalFrame are legal. `RegisterNatives` throws
+  `NoSuchMethodError` on a name/signature mismatch: describe and clear it on failure.
+- **`GetPrimitiveArrayCritical` is a lease**: no JNI, allocation or blocking inside; release in
+  LIFO order; check NULL and `isCopy`. `with_critical_array` enforces the shape by review, not
+  by types.
+- **`extern "system"` cannot unwind.** `catch_unwind` at every FFI entry; no `unwrap`/`expect`/
+  indexing in the path; `panic = "abort"` defeats every guard.
+- **Attach Rust-owned threads as daemon** (`AttachCurrentThreadAsDaemon`), detach on drop, never
+  detach a VM-owned thread. A non-daemon attach keeps the VM alive.
+- **Textures**: bulk `byte[]` uploads copy pixels into the Java heap and then to GL; a direct
+  `ByteBuffer` (or `NewDirectByteBuffer` over Rust memory kept alive) removes one copy for large
+  textures.
+- **`jni` 0.22** (only if adopted outside the agent): `EnvUnowned` -> `Env` via `with_env`,
+  `Global<T>` (not `Clone`; dropping may attach the thread), `Auto<T>`, `bind_java_type!`.
+  `JNI_OnLoad` is a `System.loadLibrary` hook returning a JNI version (`JNI_VERSION_1_8` for the
+  1.8.9 target); our `-agentpath` entry is `Agent_OnLoad`, which returns `JNI_OK`.
+
+`hs_err` triage: read `Problematic frame` first - `C [ojbs_agent.dll+...]` is us (bad id, stale
+ref, wrong-thread env, critical-section violation, unwind across FFI); `V [jvm.dll+...]` with
+`_thread_in_native` is often JNI misuse anyway. `-Xcheck:jni` names the rule you broke.
 
 ## Files, build, tests
 

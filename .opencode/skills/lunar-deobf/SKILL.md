@@ -142,9 +142,10 @@ The numbered run `research/46` onward is the Lunar RE corpus. Read first: `60` (
 Recent per-surface reads: `95-98` (chat geometry, menu render bridge, menu input, fix list),
 `102` (staff ranks/badges), `108` (option widgets), `114` (cosmetic render categories),
 `115-117` (HUD visual diff, real-HUD spike, HUD defaults table), `118` (1.8.9 networking
-internals, including Lunar's REGISTER/Apollo flow), `122-129` (Rust port architecture, corpus
+internals, including Lunar's REGISTER/Apollo flow), `122-136` (Rust port architecture, corpus
 manifest, launcher UI, menu visual diff, corpus naming, module behaviour inventory, UI
-reference gallery, HUD icon atlas).
+reference gallery, HUD icon atlas, cross-build name transfer, WebOSR UI, WebOSR spike, WebOSR
+payload providers, code architecture patterns, Rust-JVM interop).
 
 ## 1. Extract
 
@@ -205,6 +206,18 @@ From `research/114` - classify a cosmetic before hunting its renderer:
 Layer order per `RenderPlayer`: `COSMETICS`, `EMOTES`, `CAPES`, `COMPANIONS`, then vanilla layers.
 `HOLOGRAMS` and `SELF_DUMMY` are preview-only. `attached_bone` comes from `.gek.json`.
 
+Catalogue snapshots (`research/auto-intel-20261219-2213-cosmetics-emotes-waypoints-chat`):
+
+- Current CDN `assets/lunar/cosmetics.json`: 5,494 entries, sha1 `ff9cfb73...`, 15 fields per
+  entry (`id, name, resource, category, indexType, morph, morphDuration, geckolibCosmetic,
+  special, animated, hideOnProfileExternal, colors, tags, releasedAt, scalable`); 3,372
+  animated, 1,292 GeckoLib, 302 special, 34 scalable. The local
+  `assets/lunar-metadata/reversal-2.22.35/cosmetics.json` has 5,582 and `research/84:49` quotes
+  5,866 - three different snapshots, not a parser bug. Pin a count by sha1.
+- `emotes.json`: 182 emotes, sparse ids 7..640, up to 10 optional fields; `meshes` is an object
+  of 54 named meshes, not an array. `badges.json` has 42 entries and `sprays.json` 5; badge ids
+  do not match file names - resolve by the `resource` field.
+
 HUD defaults are tabulated in `research/117` with a machine-readable twin at
 `research/data/lunar-hud-defaults.json` (112 elements, 1,213 option specs, three shipped
 profiles). Do not hand-copy HUD defaults from memory - read the table.
@@ -222,6 +235,44 @@ profiles). Do not hand-copy HUD defaults from memory - read the table.
   (`REGISTRY`); helper element ids: `OjbsHelper.hudElementIds`.
 - 155 of the 176 Reversal ids appear as string literals in the 2.23.41 corpus, so the module
   surface survives the version bump; the class bodies are obfuscated.
+
+### Architecture (`research/135`)
+
+Full read: `research/135-lunar-code-architecture-patterns.md`; its corpus is
+`%TEMP%\lunar-full-src-named-v2`. Invariants that keep a read honest:
+
+- **Directory names are not package names.** `srcmap` moves siblings with a mapped package, so
+  `client/config/` can hold files whose `package` line is obfuscated. Check the `package`
+  declaration, never the folder.
+- **Two stacks, not one.** Client features extend `Module` (`AbstractFeature`,
+  `rryjgwqvmdohei`), Apollo plugins extend `ApolloModule`; there are two option systems
+  (`config.option.ClientOption` vs `apollo.option.Option`) and two event buses
+  (`bxsnzbdupcdlde.EventBus` vs `apollo.event.EventBus`). They are bridged by `ModSupport` /
+  `ModsSettings` / `ModSettingApolloHandler`, not unified.
+- **The spine is a typed trait registry** (`qbfqnlouylhzcp`): `TraitType` is an int id,
+  `TraitRegistry` freezes declaration order into ids, `TraitMap` stores values per host. Int ids
+  are per build - never encode one.
+- **Module lifecycle** is an explicit enum `CONSTRUCTOR, INITIALIZED, OPTIONS_INITIALIZED,
+  CHILDREN_INITIALIZED, LOADING_CONFIG, LOADED_CONFIG, COMPLETE`. `updateEnabled` resolves
+  parent -> mod support -> restriction -> intercept -> own option, then attaches/detaches
+  handlers and recurses into children.
+- **Event dispatch is exact-class only** (a `RenderEvent` listener never sees a subclass),
+  sorted priority descending (default 100), listener failures isolated, subscribe/unsubscribe
+  during dispatch queued until after.
+- **ManagerRegistry** is ServiceLoader-based: duplicate id or priority throws
+  `IllegalStateException` naming both classes, then managers init in priority order.
+- **The bridge is the floor**: `com.moonsworth.lunar.bridge` imports zero client classes,
+  every Minecraft-facing method is `bridge$*`, and `Bridge5_12`'s number is an interface
+  version, not a Minecraft version.
+- **Stable strings are the contract**: module ids `FPS` / `TOTEM_COUNTER_HUD_CHILD`, option
+  keys `avgInSeconds`, trait names `hud_renderer`. Keep them as data for config compatibility;
+  never derive Rust type names from obfuscated classes.
+- Scale: 12,238 corpus files (5,393 `com.moonsworth`, 2,855 `com.lunarclient`), 454 classes
+  extend the module base, 263 the event base.
+
+Port rule: copy the data model and lifecycle, replace statics with context, int ids with typed
+slots, reflection with explicit registration. `ojbs-modules` (commit `4a0dbb6`) is the Rust home
+of the typed event bus and module framework.
 
 ## 4. Decompile
 

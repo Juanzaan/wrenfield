@@ -63,6 +63,11 @@ It is **parent-first**: the game's own loader already holds Lunar's classes, so 
 URLs are only a second source for the same names. Never put Lunar classes on the
 helper's `Boot$ByteLoader` child loader - vanilla/Lunar classes cannot see it.
 
+`Framework` (`vcpaphjctnfutn`) declares the module-level trait slots (research/135):
+`hud_renderer, staff_mod, ichor_keybind, intercept, children, enabled, load_state, index,
+panel, page, events, details, options, display, child, label, support, dynamic, restriction,
+toggle_keybind`. Resolve by the constant, never by id - ids are per-build declaration order.
+
 ## Per-frame sequence
 
 `Boot.onFrame` runs `OjbsHelper.onFrame`, `lunarInputTick`, `logMenuState`, then
@@ -132,6 +137,20 @@ Everything is reflective and uses no Java 9+ API: the file compiles with
 jars are absent. `Class.forName` failures are caught; a missing Lunar class means
 "feature off", never a `NoClassDefFoundError` at Boot load. Keep it that way - do not
 import a Lunar or Java 17 type into the source.
+
+## HUD performance references (`research/auto-intel-20261219-2018-189-performance-native`)
+
+- **HUD cache v2** (Polydium 1.4.46, PolyPatcher HUD Caching): cache only HUD-occupied regions,
+  keep a rolling measurement and self-disable when the cache is slower than redrawing, never
+  cache transparent "glass" elements that must show the world, and invalidate the FPS counter on
+  value change. This is the one performance win reachable without a transformer.
+- **Font cache** (PolyPatcher Optimized Font Renderer / Cache Font Data, Argentum): per-string
+  display lists plus a width/measure cache keyed by (text, scale). Attacks the per-character
+  substring and re-measure cost.
+- **Entity distance/occlusion culling**: PolyPatcher ships interval-based culling with
+  per-category render distances; cache cull boxes per entity.
+- Vendor FPS claims (Polydium 40%, Argentum 2-5x, legacy-lwjgl3 +20) have no published rig or
+  method - treat them as claims, not measurements.
 
 ## What still needs a live Java 17 run
 

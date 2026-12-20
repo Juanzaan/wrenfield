@@ -315,6 +315,35 @@ bossbar, attack indicator, armour and food can switch to real textures without a
 `saturation_outline*` has no file in the jar (runtime-generated) and `hud-layout-20x20.png`
 has no located consumer - treat both as INERT.
 
+### HUD editor model (`research/auto-intel-20261219-2112-hud-menu-design-patterns`)
+
+- **Re-verify a parity matrix row at HEAD before working from it.** `research/82` recorded
+  `HUD_ELEMENT_COUNT = 23`, `MAX_MODS = 64` and undo depth 32; HEAD has 70
+  (`OjbsHelper.java:243`), 96 (`:1485`) and 50 (`editor.rs:27`). The P0 list D1-D6 needs a fresh
+  read; some may already be fixed.
+- **The element record is the unit of truth** (`enabled, position, x, y, scale, textShadow,
+  background, colours, panelIndex, seen, lastModified, options`). Persist per element, as Lunar
+  does; our `ModuleConfig` already matches the shape.
+- **One component tree, two visibility predicates** - click-GUI vs HUD editor
+  (`HUDGUI.guiVisibility` vs `hudVisibility` in PanelStudio, MIT). Do not seed editor entries at
+  `topRight, 0, 0`; render the live HUD under a second predicate.
+- **Every element reports its own size.** An empty-data element needs a placeholder size or it
+  becomes unselectable.
+- **Anchor edge is a constraint, not an origin.** Offsets apply at `1/scale` around an unscaled
+  origin, so an element grows away from its edge.
+- **Global style + per-element override.** EvergreenHUD's single style page (font, colours,
+  background, radius, shadow, padding) is the pattern behind Lunar's "Apply To All" rounded
+  backgrounds; our fixed radii 5/6/7 and unread `roundedCorners`/`border` are the gap.
+- **Elementize vanilla HUD** (hotbar children, bossbar, action bar, tab) and treat the tab list
+  as a feature (500-player cap, ping modes, filters, groups, sorting), not a widget.
+- **State machines for dynamic elements** - crosshair preset plus in-range / crit / interactable
+  states, like Lunar's dynamic bow crosshair.
+- Editor metrics at HEAD: `PANEL_WIDTH 272`, `ROW_H 26`, `PANEL_TOP 74`, `SAVE_DEBOUNCE 250 ms`,
+  `POSITION_LIMIT 1_000_000`, scale `0.25..5.0`.
+- Licences: PanelStudio (MIT) can be reused with attribution; OneConfig (LGPL + terms),
+  EvergreenHUD / VanillaHUD / OpenUtils (GPL) and Stein HUD (MPL) are read as specifications
+  only - reimplement the behaviour in our own code.
+
 ## Reference images and measurement (`research/128`)
 
 Trust ranking for visual comparison: official (lunarclient.com and its CDN) > recent community

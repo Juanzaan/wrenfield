@@ -125,6 +125,8 @@ helper sources, rebuild the classes in the same change or src/out drift silently
   native wins: transform 3.70x, mesh 1.25x, hash 1.20x; light (0.72x) and deflate (0.82x) lose -
   keep those in Java.
 - Keep hot data SoA, and keep the scalar path as the test oracle before vectorizing.
+- Never set `panic = "abort"` for the agent: its JNI boundary relies on `catch_unwind`, and
+  abort turns a caught panic into a process kill.
 
 ## Port architecture and dependency decisions
 

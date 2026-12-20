@@ -69,6 +69,37 @@ vanilla `.kin` on the 2.23.41 tree renamed 0 classes but rewrote 15,923 identifi
 Zero class overlap is the signal to stop, not to force. Merge policy: keep a class only when
 all rows agree, and drop a target claimed by more than one obf class (`research/126`).
 
+## Cross-build name transfer (research/130)
+
+When the mapping set is for another build, transfer it structurally instead of forcing keys.
+The method that worked (Reversal 2.22.35 names onto the 2.23.41 corpus; `transfer.py`,
+`validate.py`, `sample_check.py` are scratch scripts under `%TEMP%\swarm\transfer`, not in the
+repo):
+
+1. **Fingerprint** each class: string literals (comments and char literals excluded), member
+   descriptor multiset (types normalised to leaf names, lowercase obfuscated leaves collapsed),
+   hierarchy shape, referenced-name shape, and 5-gram token shingles in exact and shape
+   normalisations. Cap files at 64 MiB / 40,000 classes and shingle sets at 4,096.
+2. **Identity anchors** first: pair classes at the same relative path. Flag anchors scoring
+   below 0.30 as weak rather than trusting them silently.
+3. **Greedy structural matching** over the rest via inverted indexes; score =
+   `0.28*member + 0.24*string + 0.14*hierarchy + 0.10*refs + 0.24*shingles`. Accept only a
+   mutual best with score >= 0.55 and a >= 0.02 margin over the second-best free candidate.
+4. **Propagate** package-correspondence votes and matched-parent evidence for up to 4 rounds.
+5. **Emit only real renames**: a readable target leaf is a full rename; an obfuscated leaf is
+   package context only when its package has >= 2 readable siblings and score >= 0.70.
+
+Measured on 12,238 vs 12,238 classes: 10,787 identity pairs, 1,268 structural pairs, 98.50%
+coverage, 806 `.kin` entries (523 full renames + 283 package context). Skeleton ground truth
+(1,362 unique pairs): precision 1.000, recall 0.910, zero wrong. A 200-entry stratified `srcmap`
+sample: 200/200 correct paths, 0 collisions, 0 ambiguous members, no new javac parse errors.
+
+Rules: a mapping is a hypothesis - validate it with a skeleton ground truth and a `srcmap`
+sample before trusting it; refuse ambiguous pairs by margin rather than guessing; member-name
+transfer needs per-class member pairing and was not attempted in that `.kin`; the current
+build's own `.kin` is extra anchor evidence; bytecode fingerprints separate one-to-three-member
+bridge shells better than source tokens.
+
 ## Route A - SpecialSource (SRG/TSRG)
 
 ```powershell
