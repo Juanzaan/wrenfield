@@ -418,6 +418,25 @@ impl App {
     unsafe fn handle_editor_key(&mut self, vk: u16) -> bool {
         let mods = current_modifiers();
         let step = if mods.shift { 10 } else { 1 };
+        // While the search box is focused it owns typing: letters, digits, space
+        // and backspace edit the query, Escape only leaves the box.
+        if self.editor.search_focused() {
+            let key = match vk {
+                0x1B => EditorKey::Escape,
+                0x08 => EditorKey::Backspace,
+                0x20 => EditorKey::Char(' '),
+                0x21 => EditorKey::PageUp,
+                0x22 => EditorKey::PageDown,
+                0x2D => EditorKey::Char('-'),
+                0xBD => EditorKey::Char('-'),
+                0xBE => EditorKey::Char('.'),
+                0x30..=0x39 => EditorKey::Char(vk as u8 as char),
+                0x41..=0x5A => EditorKey::Char((vk as u8 as char).to_ascii_lowercase()),
+                _ => return true,
+            };
+            self.editor.key(&mut self.cfg, key);
+            return true;
+        }
         let key = match vk {
             0x1B => EditorKey::Escape,                                            // Esc
             0x09 if mods.shift => EditorKey::TabBack,                             // Shift+Tab
@@ -429,6 +448,9 @@ impl App {
             0x41 if mods.ctrl => EditorKey::SelectAll,                            // Ctrl+A
             0x47 if !mods.ctrl => EditorKey::ToggleGrid,                          // G
             0x53 if !mods.ctrl => EditorKey::ToggleSnap,                          // S
+            0xBF => EditorKey::Search,                                           // /
+            0x21 => EditorKey::PageUp,                                           // PgUp
+            0x22 => EditorKey::PageDown,                                         // PgDn
             0x25 => EditorKey::Nudge { dx: -step, dy: 0 },                        // Left
             0x26 => EditorKey::Nudge { dx: 0, dy: -step },                        // Up
             0x27 => EditorKey::Nudge { dx: step, dy: 0 },                         // Right

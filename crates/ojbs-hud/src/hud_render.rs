@@ -70,6 +70,14 @@ pub fn module_id(kind: HudElementKind) -> Option<&'static str> {
         .map(|(_, module)| *module)
 }
 
+/// The config row id an element reads and writes in the editor: the overlay
+/// module for a mapped element, the rasterizer's own id otherwise
+/// (`CLOCK`, `TAB_LIST`, ...). Rows for the latter are created on demand by
+/// [`crate::editor_catalog::ensure_row`].
+pub fn element_row_id(kind: HudElementKind) -> &'static str {
+    module_id(kind).unwrap_or_else(|| kind.id())
+}
+
 /// The embedded font used by the HUD rasterizer (the Lunar value face).
 ///
 /// The atlas is built once and cloned per frame; [`FontRenderer`] is cheap to
@@ -186,7 +194,7 @@ pub fn element_visible(kind: HudElementKind, state: Option<&GameState>) -> bool 
 
 /// The module row a mapped element reads, if any.
 fn module_for<'a>(cfg: &'a Config, kind: HudElementKind) -> Option<&'a ModuleConfig> {
-    cfg.module(module_id(kind)?)
+    cfg.module(element_row_id(kind))
 }
 
 /// Applies one module row over an element's Lunar defaults.
@@ -252,7 +260,7 @@ pub fn hud_config(cfg: &Config, state: Option<&GameState>) -> HudConfig {
     let mut config = lunar_defaults();
     for kind in HudElementKind::ALL {
         if let (Some(m), Some(element)) = (module_for(cfg, kind), config.element_mut(kind)) {
-            apply_module(element, module_id(kind).unwrap_or(""), m);
+            apply_module(element, element_row_id(kind), m);
         }
         // Visibility is frame data, not configuration: an element without live
         // content is disabled for this frame only.

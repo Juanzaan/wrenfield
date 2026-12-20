@@ -1,5 +1,6 @@
 mod canvas;
 mod editor;
+mod editor_catalog;
 mod hud;
 mod hud_cache;
 mod hud_extras;

@@ -2,18 +2,21 @@
 //! editor overlay. Everything here is pure UI state over a `Config`; the platform layer feeds
 //! it mouse/keyboard events and saves the config when it reports itself dirty.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
 use ojbs_core::{Config, ModuleConfig};
+use ojbs_render::hud_raster::HudElementKind;
 
 use crate::canvas::{Canvas, ElementRect, FontFace};
+use crate::editor_catalog::{CatalogEntry, ElementField, ElementState};
 use crate::hud_style::{
     argb_to_rgba, ACCENT_ARGB, DEFAULT_BORDER_ARGB, DEFAULT_PANEL_ARGB, DEFAULT_RADIUS,
     DEFAULT_TEXT_ARGB, GUIDE_ARGB, HAIRLINE_ARGB, HOVER_ARGB, KEY_ARGB, SCALE_HANDLE_ARGB,
-    SELECTION_ARGB, SUBTLE_TEXT_ARGB, TOOLTIP_ARGB,
+    SELECTION_ARGB, SUBTLE_TEXT_ARGB, TOGGLE_OFF_ARGB, TOGGLE_ON_ARGB, TOOLTIP_ARGB,
 };
-use crate::lunar_chrome::{draw_element_row, icon_image, ElementRow, ROW_HEIGHT};
+use crate::lunar_chrome::{draw_element_row, icon_image, ElementRow};
+use crate::png::PngImage;
 use crate::hud::{
     anchor_origin, anchor_pivot, element_scale, effective_scale, lunar_anchor, LunarAnchor,
     next_lunar_anchor, panel_index, position_for_pivot, resolve_position, set_lunar_anchor,
@@ -40,6 +43,17 @@ const POSITION_LIMIT: i32 = 1_000_000;
 const ROW_H: f32 = 26.0;
 const PANEL_TOP: f32 = 74.0;
 
+/// Search box height in the element list.
+const SEARCH_H: f32 = 20.0;
+/// Category header height in the element list.
+const GROUP_H: f32 = 18.0;
+/// One element row's height in the element list.
+const ELEM_H: f32 = 24.0;
+/// Longest search query the editor keeps.
+const MAX_SEARCH_CHARS: usize = 32;
+/// Rows a PageUp / PageDown scrolls the element list by.
+const PAGE_ROWS: usize = 8;
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Modifiers {
     pub ctrl: bool,
@@ -60,6 +74,13 @@ pub enum EditorKey {
     ToggleGrid,
     ToggleSnap,
     Nudge { dx: i32, dy: i32 },
+    /// Focus the element-list search box.
+    Search,
+    /// One typed character (only consumed while the search box is focused).
+    Char(char),
+    Backspace,
+    PageUp,
+    PageDown,
 }
 
 /// One clickable control in the options panel.
@@ -70,6 +91,8 @@ pub enum PanelAction {
     ScaleUp,
     ToggleShadow,
     ToggleBackground,
+    ToggleBorder,
+    ToggleChroma,
     CycleAnchor,
     PanelIndexDown,
     PanelIndexUp,
@@ -411,6 +434,35 @@ struct PanelRow {
     value: String,
 }
 
+/// One row of the flattened element list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ListRow {
+    /// A category header with the number of elements in it.
+    Group(&'static str, usize),
+    /// One raster element.
+    Element(&'static CatalogEntry),
+    /// One overlay module that is not a raster element.
+    Overlay(&'static str),
+}
+
+impl ListRow {
+    /// The config id a click selects, for element rows.
+    fn target(self) -> Option<&'static str> {
+        match self {
+            ListRow::Element(entry) => Some(entry.id),
+            ListRow::Overlay(id) => Some(id),
+            ListRow::Group(..) => None,
+        }
+    }
+
+    fn height(self) -> f32 {
+        match self {
+            ListRow::Group(..) => GROUP_H,
+            _ => ELEM_H,
+        }
+    }
+}
+
 /// Measurement overlay gaps for one element while dragging.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Measurement {
@@ -437,6 +489,21 @@ pub struct Editor {
     panel_hits: Vec<(PanelAction, (f32, f32, f32, f32))>,
     /// Clickable element-list rows shown when nothing is selected: `(module id, rect)`.
     element_hits: Vec<(String, (f32, f32, f32, f32))>,
+    /// Clickable category headers in the grouped element list.
+    group_hits: Vec<(String, (f32, f32, f32, f32))>,
+    /// The search box's rect, while the element list is shown.
+    search_hit: Option<(f32, f32, f32, f32)>,
+    /// Element-list search query and whether the box owns typing.
+    search: String,
+    search_focus: bool,
+    /// First element-list row drawn (PageUp / PageDown and selection follow).
+    list_scroll: usize,
+    /// Keep the element list open above the option rows after a Ctrl-click.
+    list_pinned: bool,
+    /// Collapsed element-list categories.
+    collapsed: BTreeSet<String>,
+    /// Rendered element previews, one per element, filled lazily.
+    thumbs: BTreeMap<HudElementKind, PngImage>,
     undo: UndoStack,
     dirty: bool,
     /// Canvas size of the last painted frame, in pixels.
@@ -457,6 +524,64 @@ impl Editor {
     /// First selected module, in id order; the options panel edits this one and shows it.
     pub fn primary(&self) -> Option<&String> {
         self.selected.iter().next()
+    }
+
+    /// The element-list search query.
+    pub fn search_query(&self) -> &str {
+        &self.search
+    }
+
+    /// True while the search box owns typed input.
+    pub fn search_focused(&self) -> bool {
+        self.search_focus
+    }
+
+    /// Replaces the search query (the paint path clamps it like typing does).
+    pub fn set_search(&mut self, query: impl Into<String>) {
+        self.search = query.into().chars().take(MAX_SEARCH_CHARS).collect();
+        self.list_scroll = 0;
+    }
+
+    /// The catalog entries the current search shows, in catalog order.
+    pub fn visible_entries(&self) -> Vec<&'static CatalogEntry> {
+        crate::editor_catalog::filter(&self.search)
+    }
+
+    /// Applies one click to the selection: a plain click replaces it, Ctrl
+    /// toggles one id, so a selection can span element groups.
+    pub fn select_id(&mut self, id: &str, mods: Modifiers) {
+        // Picking an element ends the search interaction; Ctrl keeps the list
+        // open so the selection can grow across groups.
+        self.search_focus = false;
+        self.list_pinned = mods.ctrl;
+        if mods.ctrl {
+            if !self.selected.remove(id) {
+                self.selected.insert(id.to_string());
+            }
+        } else {
+            self.selected.clear();
+            self.selected.insert(id.to_string());
+        }
+    }
+
+    /// Adds every row of one category to the selection (Ctrl+click on a group
+    /// header), so a multi-select can span groups.
+    pub fn select_group(&mut self, category: &str) {
+        self.list_pinned = true;
+        for id in self.group_ids(category) {
+            self.selected.insert(id);
+        }
+    }
+
+    fn group_ids(&self, category: &str) -> Vec<String> {
+        if category == crate::editor_catalog::OVERLAY {
+            return self.bounds.iter().map(|b| b.id.to_string()).collect();
+        }
+        crate::editor_catalog::catalog()
+            .iter()
+            .filter(|e| e.category == category)
+            .map(|e| e.id.to_string())
+            .collect()
     }
 
     pub fn search_elements(&self, query: &str) -> Vec<String> {
@@ -517,6 +642,12 @@ impl Editor {
         let before = cfg.clone();
         for id in &ids {
             let Some(b) = self.bounds.iter().find(|b| b.id == id).copied() else {
+                // A raster element off screen resets to its Lunar constructor row.
+                if let Some(kind) = crate::editor_catalog::kind_for_row(id) {
+                    let mut row = ElementState::lunar_default(kind).to_module();
+                    row.enabled = cfg.module(id).map(|m| m.enabled).unwrap_or(row.enabled);
+                    cfg.modules.insert(id.clone(), row);
+                }
                 continue;
             };
             let Some(m) = cfg.modules.get_mut(id) else {
@@ -567,6 +698,8 @@ impl Editor {
         self.clamped_at = None;
         if !want {
             self.hover = None;
+            self.list_pinned = false;
+            self.search_focus = false;
         }
         true
     }
@@ -620,14 +753,32 @@ impl Editor {
             return;
         }
         // The panel owns its strip; clicks there never start a drag.
+        if let Some((sx, sy, sw, sh)) = self.search_hit {
+            if x >= sx && x <= sx + sw && y >= sy && y <= sy + sh {
+                self.search_focus = true;
+                return;
+            }
+        }
+        if let Some((category, _)) = self
+            .group_hits
+            .iter()
+            .find(|(_, (rx, ry, rw, rh))| x >= *rx && x <= rx + rw && y >= *ry && y <= ry + rh)
+            .cloned()
+        {
+            if mods.ctrl {
+                self.select_group(&category);
+            } else if !self.collapsed.remove(&category) {
+                self.collapsed.insert(category);
+            }
+            return;
+        }
         if let Some((id, _)) = self
             .element_hits
             .iter()
             .find(|(_, (rx, ry, rw, rh))| x >= *rx && x <= rx + rw && y >= *ry && y <= ry + rh)
             .cloned()
         {
-            self.selected.clear();
-            self.selected.insert(id);
+            self.select_id(&id, mods);
             return;
         }
         if let Some(action) = self.panel_hit(x, y) {
@@ -676,6 +827,14 @@ impl Editor {
                 } else if !self.selected.contains(id) {
                     self.selected.clear();
                     self.selected.insert(id.to_string());
+                }
+                // A raster element edited from the list has no config row yet;
+                // materialise it from its Lunar defaults so the drag can commit.
+                let ids: Vec<String> = self.selected.iter().cloned().collect();
+                for sid in &ids {
+                    if let Some(kind) = crate::editor_catalog::kind_for_row(sid) {
+                        crate::editor_catalog::ensure_row(cfg, kind);
+                    }
                 }
                 let origins = self
                     .selected
@@ -899,6 +1058,30 @@ impl Editor {
         if !self.active {
             return false;
         }
+        // The search box owns typing while focused: Escape only leaves the box.
+        if self.search_focus {
+            match key {
+                EditorKey::Escape => self.search_focus = false,
+                EditorKey::Char(c) => {
+                    if self.search.chars().count() < MAX_SEARCH_CHARS {
+                        self.search.push(c);
+                        self.list_scroll = 0;
+                    }
+                }
+                EditorKey::Backspace => {
+                    self.search.pop();
+                    self.list_scroll = 0;
+                }
+                EditorKey::PageUp => {
+                    self.list_scroll = self.list_scroll.saturating_sub(PAGE_ROWS);
+                }
+                EditorKey::PageDown => {
+                    self.list_scroll = self.list_scroll.saturating_add(PAGE_ROWS);
+                }
+                _ => {}
+            }
+            return false;
+        }
         match key {
             EditorKey::Escape => {
                 self.active = false;
@@ -907,6 +1090,18 @@ impl Editor {
                 self.scale_drag = None;
                 self.snap_preview = None;
                 self.clamped_at = None;
+                return false;
+            }
+            EditorKey::Search => {
+                self.search_focus = true;
+                return false;
+            }
+            EditorKey::PageUp => {
+                self.list_scroll = self.list_scroll.saturating_sub(PAGE_ROWS);
+                return false;
+            }
+            EditorKey::PageDown => {
+                self.list_scroll = self.list_scroll.saturating_add(PAGE_ROWS);
                 return false;
             }
             EditorKey::Tab | EditorKey::TabBack => {
@@ -948,6 +1143,13 @@ impl Editor {
         match key {
             EditorKey::Reset => {
                 for id in &ids {
+                    if let Some(kind) = crate::editor_catalog::kind_for_row(id) {
+                        let mut row = ElementState::lunar_default(kind).to_module();
+                        // Reset re-anchors; it never flips the element on or off.
+                        row.enabled = cfg.module(id).map(|m| m.enabled).unwrap_or(row.enabled);
+                        cfg.modules.insert(id.clone(), row);
+                        continue;
+                    }
                     if let Some(def) = ojbs_core::find(id) {
                         if let Some(m) = cfg.modules.get_mut(id) {
                             m.anchor = def.default_anchor;
@@ -1030,75 +1232,26 @@ impl Editor {
         let Some(id) = self.primary() else {
             return Vec::new();
         };
-        let Some(m) = cfg.module(id) else {
-            return Vec::new();
+        let mut rows = if let Some(kind) = crate::editor_catalog::kind_for_row(id) {
+            let state = crate::editor_catalog::element_state(kind, cfg);
+            crate::editor_catalog::config_rows(&state)
+                .into_iter()
+                .map(|row| panel_row(row.field, row.label, row.value))
+                .collect()
+        } else {
+            let Some(m) = cfg.module(id) else {
+                return Vec::new();
+            };
+            legacy_rows(m)
         };
-        let mut rows = vec![
-            PanelRow {
-                action: Some(PanelAction::ToggleEnabled),
-                minus: None,
-                plus: None,
-                label: "enabled".into(),
-                value: if m.enabled { "on".into() } else { "off".into() },
-            },
-            PanelRow {
-                action: None,
-                minus: Some(PanelAction::ScaleDown),
-                plus: Some(PanelAction::ScaleUp),
-                label: "scale".into(),
-                value: format!("{:.2}", module_scale(m)),
-            },
-            PanelRow {
-                action: Some(PanelAction::ToggleShadow),
-                minus: None,
-                plus: None,
-                label: "textShadow".into(),
-                value: on_off(m.option_bool("textShadow").unwrap_or(true)),
-            },
-            PanelRow {
-                action: Some(PanelAction::ToggleBackground),
-                minus: None,
-                plus: None,
-                label: "background".into(),
-                value: on_off(m.option_bool("background").unwrap_or(true)),
-            },
-            PanelRow {
-                action: Some(PanelAction::CycleAnchor),
-                minus: None,
-                plus: None,
-                label: "anchor".into(),
-                value: lunar_anchor(m).id().into(),
-            },
-            PanelRow {
-                action: None,
-                minus: Some(PanelAction::PanelIndexDown),
-                plus: Some(PanelAction::PanelIndexUp),
-                label: "panelIndex".into(),
-                value: panel_index(m).to_string(),
-            },
-            PanelRow {
-                action: None,
-                minus: Some(PanelAction::NudgeX(-1)),
-                plus: Some(PanelAction::NudgeX(1)),
-                label: "x".into(),
-                value: m.dx.to_string(),
-            },
-            PanelRow {
-                action: None,
-                minus: Some(PanelAction::NudgeY(-1)),
-                plus: Some(PanelAction::NudgeY(1)),
-                label: "y".into(),
-                value: m.dy.to_string(),
-            },
-        ];
-        // Keep the multi-select count visible without adding a row per module.
+        // Keep the multi-select count visible without adding a row per element.
         if self.selected.len() > 1 {
             rows.push(PanelRow {
                 action: None,
                 minus: None,
                 plus: None,
                 label: "selected".into(),
-                value: format!("{} modules", self.selected.len()),
+                value: format!("{} elements", self.selected.len()),
             });
         }
         rows
@@ -1112,6 +1265,15 @@ impl Editor {
         if action == PanelAction::Reset {
             self.reset_selected_to_closest(cfg);
             return;
+        }
+        // A raster element selected from the list has no config row yet;
+        // materialise it from its Lunar defaults so every action lands.
+        for id in &ids {
+            if cfg.modules.get(id).is_none() {
+                if let Some(kind) = crate::editor_catalog::kind_for_row(id) {
+                    crate::editor_catalog::ensure_row(cfg, kind);
+                }
+            }
         }
         let range = scale_range(cfg.hud.editor.scale_min, cfg.hud.editor.scale_max);
         let step = cfg.hud.editor.scale_step.max(0.001);
@@ -1136,6 +1298,8 @@ impl Editor {
                 }
                 PanelAction::ToggleShadow => toggle_bool_option(m, "textShadow", true),
                 PanelAction::ToggleBackground => toggle_bool_option(m, "background", true),
+                PanelAction::ToggleBorder => toggle_bool_option(m, "border", false),
+                PanelAction::ToggleChroma => toggle_bool_option(m, "chroma", false),
                 PanelAction::CycleAnchor => set_lunar_anchor(m, next_lunar_anchor(lunar_anchor(m))),
                 PanelAction::Reset => {}
                 PanelAction::PanelIndexDown => {
@@ -1200,6 +1364,8 @@ impl Editor {
         self.bounds = bounds.to_vec();
         self.panel_hits.clear();
         self.element_hits.clear();
+        self.group_hits.clear();
+        self.search_hit = None;
         if !self.active {
             return;
         }
@@ -1347,13 +1513,28 @@ impl Editor {
         let hint = "F8 toggle  Esc close";
         canvas.draw_text_face(x + pad, 32.0, hint, dim, dim_color, FontFace::Label);
 
-        let mut ry = PANEL_TOP;
         let row_x = x + pad;
         let row_w = w - pad * 2.0;
         let rows = self.rows(cfg);
         if rows.is_empty() {
-            self.paint_element_list(canvas, cfg, x, pad, row_w);
+            self.paint_element_list(canvas, cfg, x, pad, row_w, ch - 4.0);
             return;
+        }
+        // A Ctrl-click in the list keeps it open above the option rows so a
+        // multi-select can span groups.
+        let mut ry = PANEL_TOP;
+        if self.list_pinned {
+            let split = (ch * 0.55).max(PANEL_TOP + 120.0);
+            self.paint_element_list(canvas, cfg, x, pad, row_w, split - 4.0);
+            canvas.fill_rounded_rect(
+                row_x,
+                split - 2.0,
+                row_w,
+                1.0,
+                0.0,
+                argb_to_rgba(HAIRLINE_ARGB),
+            );
+            ry = split;
         }
         for row in rows {
             let rect = (row_x, ry, row_w, ROW_H - 4.0);
@@ -1436,9 +1617,10 @@ impl Editor {
         );
     }
 
-    /// Lunar-style element list shown when nothing is selected: one row per drawn
-    /// element with its feature icon, Raleway name, toggle pill and anchor chip. Rows
-    /// are clickable to select that element.
+    /// The raster element list, shown when nothing is selected: a search box,
+    /// then every element grouped by Lunar category. Rows are clickable to
+    /// select (Ctrl adds/removes, a Ctrl+click on a group header adds the whole
+    /// group), and each row previews the element through the rasterizer.
     fn paint_element_list(
         &mut self,
         canvas: &mut Canvas,
@@ -1446,47 +1628,267 @@ impl Editor {
         x: f32,
         pad: f32,
         row_w: f32,
+        bottom: f32,
     ) {
         let row_x = x + pad;
-        let mut ry = PANEL_TOP;
-        let ch = self.canvas_h;
-        for b in &self.bounds {
-            if ry + ROW_HEIGHT > ch - 8.0 {
-                break;
-            }
-            let Some(m) = cfg.module(b.id) else {
-                continue;
-            };
-            let name = ojbs_core::find(b.id)
-                .map(|d| d.name)
-                .or_else(|| crate::hud_extras::extra_def(b.id).map(|d| d.name))
-                .unwrap_or(b.id);
-            let anchor = lunar_anchor(m).id();
-            let row = ElementRow {
-                id: b.id,
-                name,
-                enabled: m.enabled,
-                anchor,
-            };
-            let style = crate::hud_style::HudStyle::from_module(m);
-            draw_element_row(canvas, &style, &row, row_x, ry, row_w, ROW_HEIGHT, 1.0);
-            self.element_hits
-                .push((b.id.to_string(), (row_x, ry, row_w, ROW_HEIGHT)));
-            ry += ROW_HEIGHT + 2.0;
-        }
+        let text = argb_to_rgba(DEFAULT_TEXT_ARGB as u32);
         let dim = argb_to_rgba(SUBTLE_TEXT_ARGB);
-        if self.bounds.is_empty() {
-            canvas.draw_text_face(row_x, ry, "no elements on screen", 11.0, dim, FontFace::Label);
-        } else {
-            canvas.draw_text_face(
-                row_x,
-                ry + 4.0,
-                "click a row to edit it",
-                10.0,
-                dim,
-                FontFace::Label,
+
+        // Search box.
+        let mut ry = PANEL_TOP;
+        let search = (row_x, ry, row_w, SEARCH_H);
+        canvas.fill_rounded_rect(
+            search.0,
+            search.1,
+            search.2,
+            search.3,
+            DEFAULT_RADIUS,
+            argb_to_rgba(KEY_ARGB),
+        );
+        if self.search_focus {
+            canvas.stroke_rounded_rect(
+                search.0,
+                search.1,
+                search.2,
+                search.3,
+                DEFAULT_RADIUS,
+                1.0,
+                argb_to_rgba(ACCENT_ARGB),
             );
         }
+        let shown = if self.search.is_empty() {
+            "/ search elements"
+        } else {
+            self.search.as_str()
+        };
+        canvas.draw_text_face(
+            row_x + 6.0,
+            ry + 5.0,
+            shown,
+            10.0,
+            if self.search.is_empty() { dim } else { text },
+            FontFace::Label,
+        );
+        if self.search_focus {
+            let caret_x = row_x + 6.0 + canvas.text_width_face(shown, 10.0, FontFace::Label);
+            canvas.fill_rounded_rect(caret_x + 1.0, ry + 4.0, 1.0, 12.0, 0.0, text);
+        }
+        self.search_hit = Some(search);
+        ry += SEARCH_H + 6.0;
+        let list_top = ry;
+        let rows_bottom = bottom - 18.0;
+
+        // Flatten the grouped catalog into scrollable rows.
+        let filtered = self.visible_entries();
+        let mut total = filtered.len();
+        let mut rows: Vec<ListRow> = Vec::new();
+        for (category, entries) in crate::editor_catalog::group_entries(&filtered) {
+            rows.push(ListRow::Group(category, entries.len()));
+            if !self.collapsed.contains(category) {
+                for entry in entries {
+                    rows.push(ListRow::Element(entry));
+                }
+            }
+        }
+        let overlay: Vec<&'static str> = {
+            let catalog_ids: BTreeSet<&str> =
+                crate::editor_catalog::catalog().iter().map(|e| e.id).collect();
+            let mut seen = BTreeSet::new();
+            self.bounds
+                .iter()
+                .map(|b| b.id)
+                .filter(|id| !catalog_ids.contains(id) && seen.insert(*id))
+                .collect()
+        };
+        if !overlay.is_empty() {
+            total += overlay.len();
+            rows.push(ListRow::Group(crate::editor_catalog::OVERLAY, overlay.len()));
+            if !self.collapsed.contains(crate::editor_catalog::OVERLAY) {
+                for id in overlay {
+                    rows.push(ListRow::Overlay(id));
+                }
+            }
+        }
+
+        // How many rows fit below the search box.
+        let mut visible = 0usize;
+        let mut used = 0.0;
+        for row in rows.iter().skip(self.list_scroll.min(rows.len())) {
+            if used + row.height() > rows_bottom - list_top {
+                break;
+            }
+            used += row.height();
+            visible += 1;
+        }
+        let visible = visible.max(1);
+        if self.list_scroll.saturating_add(visible) > rows.len() {
+            self.list_scroll = rows.len().saturating_sub(visible);
+        }
+        // Keep the primary selection on screen.
+        if let Some(primary) = self.primary() {
+            if let Some(index) = rows
+                .iter()
+                .position(|row| row.target() == Some(primary.as_str()))
+            {
+                if index < self.list_scroll {
+                    self.list_scroll = index;
+                } else if index >= self.list_scroll + visible {
+                    self.list_scroll = index + 1 - visible;
+                }
+            }
+        }
+
+        for row in rows.iter().skip(self.list_scroll) {
+            let h = row.height();
+            if ry + h > rows_bottom {
+                break;
+            }
+            match row {
+                ListRow::Group(category, count) => {
+                    let open = !self.collapsed.contains(*category);
+                    canvas.fill_rounded_rect(
+                        row_x,
+                        ry,
+                        row_w,
+                        h - 2.0,
+                        DEFAULT_RADIUS,
+                        argb_to_rgba(HAIRLINE_ARGB),
+                    );
+                    let label = format!(
+                        "{} {}  ({count})",
+                        if open { "v" } else { ">" },
+                        category.to_ascii_uppercase()
+                    );
+                    canvas.draw_text_face(row_x + 4.0, ry + 3.0, &label, 9.0, dim, FontFace::Label);
+                    canvas.draw_text_face(
+                        row_x + row_w - 24.0,
+                        ry + 3.0,
+                        "all+",
+                        9.0,
+                        dim,
+                        FontFace::Label,
+                    );
+                    self.group_hits
+                        .push((category.to_string(), (row_x, ry, row_w, h - 2.0)));
+                }
+                ListRow::Element(entry) => {
+                    self.paint_catalog_row(canvas, cfg, entry, row_x, ry, row_w, h - 2.0);
+                    self.element_hits
+                        .push((entry.id.to_string(), (row_x, ry, row_w, h - 2.0)));
+                }
+                ListRow::Overlay(id) => {
+                    let Some(m) = cfg.module(id) else {
+                        continue;
+                    };
+                    let name = ojbs_core::find(id)
+                        .map(|d| d.name)
+                        .or_else(|| crate::hud_extras::extra_def(id).map(|d| d.name))
+                        .unwrap_or(id);
+                    let row = ElementRow {
+                        id,
+                        name,
+                        enabled: m.enabled,
+                        anchor: lunar_anchor(m).id(),
+                    };
+                    let style = crate::hud_style::HudStyle::from_module(m);
+                    draw_element_row(canvas, &style, &row, row_x, ry, row_w, h - 2.0, 1.0);
+                    self.element_hits
+                        .push((id.to_string(), (row_x, ry, row_w, h - 2.0)));
+                }
+            }
+            ry += h;
+        }
+        canvas.draw_text_face(
+            row_x,
+            bottom - 16.0,
+            &format!(
+                "{total} elements  {}  PgUp/PgDn",
+                if self.search.is_empty() {
+                    "grouped"
+                } else {
+                    "matched"
+                }
+            ),
+            9.0,
+            dim,
+            FontFace::Label,
+        );
+    }
+
+    /// One catalog row: preview thumbnail, name and the element's toggle.
+    fn paint_catalog_row(
+        &mut self,
+        canvas: &mut Canvas,
+        cfg: &Config,
+        entry: &CatalogEntry,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+    ) {
+        let selected = self.is_selected(entry.id);
+        canvas.fill_rounded_rect(
+            x,
+            y,
+            w,
+            h,
+            DEFAULT_RADIUS,
+            argb_to_rgba(if selected { SELECTION_ARGB } else { KEY_ARGB }),
+        );
+        if selected {
+            canvas.stroke_rounded_rect(
+                x,
+                y,
+                w,
+                h,
+                DEFAULT_RADIUS,
+                1.0,
+                argb_to_rgba(ACCENT_ARGB),
+            );
+        }
+
+        let thumb_w = crate::editor_catalog::THUMB_W as f32;
+        let thumb_h = crate::editor_catalog::THUMB_H as f32;
+        let tx = x + 4.0;
+        let ty = y + (h - thumb_h) * 0.5;
+        if !self.thumbs.contains_key(&entry.kind) {
+            if let Some(image) = crate::editor_catalog::thumbnail(entry.kind) {
+                self.thumbs.insert(entry.kind, image);
+            }
+        }
+        if let Some(image) = self.thumbs.get(&entry.kind) {
+            canvas.draw_rgba(tx, ty, thumb_w, thumb_h, image);
+        }
+
+        // Lunar's compact toggle track, on the right.
+        let state = crate::editor_catalog::element_state(entry.kind, cfg);
+        let (pill_w, pill_h) = (18.0, 6.0);
+        let pill_x = x + w - 6.0 - pill_w;
+        let pill_y = y + (h - pill_h) * 0.5;
+        canvas.fill_rounded_rect(
+            pill_x,
+            pill_y,
+            pill_w,
+            pill_h,
+            pill_h * 0.5,
+            argb_to_rgba(if state.enabled {
+                TOGGLE_ON_ARGB
+            } else {
+                TOGGLE_OFF_ARGB
+            }),
+        );
+
+        let name_x = tx + thumb_w + 5.0;
+        let max_w = (pill_x - 4.0 - name_x).max(0.0);
+        let label = fit_text(canvas, &entry.name, 10.0, max_w);
+        canvas.draw_text_face(
+            name_x,
+            y + (h - canvas.line_height_face(10.0, FontFace::Label)) * 0.5,
+            &label,
+            10.0,
+            argb_to_rgba(DEFAULT_TEXT_ARGB as u32),
+            FontFace::Label,
+        );
     }
 
     fn paint_cheatsheet(&self, canvas: &mut Canvas, s: f32, ch: f32) {
@@ -1494,7 +1896,8 @@ impl Editor {
         let lines = [
             "drag move   Ctrl+click multi   marquee empty space",
             "Tab z-cycle   arrows nudge   Shift x10",
-            "G grid   S snap   R reset   Del disable   F8/Esc close",
+            "/ search   PgUp/PgDn list   G grid   S snap",
+            "R reset   Del disable   F8/Esc close",
         ];
         let dim = argb_to_rgba(SUBTLE_TEXT_ARGB);
         let mut y = (ch - 18.0 * lines.len() as f32 - 10.0).max(0.0);
@@ -1507,12 +1910,130 @@ impl Editor {
     }
 }
 
+fn panel_row(field: ElementField, label: &str, value: String) -> PanelRow {
+    let (action, minus, plus) = match field {
+        ElementField::Enabled => (Some(PanelAction::ToggleEnabled), None, None),
+        ElementField::Anchor => (Some(PanelAction::CycleAnchor), None, None),
+        ElementField::X => (
+            None,
+            Some(PanelAction::NudgeX(-1)),
+            Some(PanelAction::NudgeX(1)),
+        ),
+        ElementField::Y => (
+            None,
+            Some(PanelAction::NudgeY(-1)),
+            Some(PanelAction::NudgeY(1)),
+        ),
+        ElementField::Scale => (
+            None,
+            Some(PanelAction::ScaleDown),
+            Some(PanelAction::ScaleUp),
+        ),
+        ElementField::Background => (Some(PanelAction::ToggleBackground), None, None),
+        ElementField::Border => (Some(PanelAction::ToggleBorder), None, None),
+        ElementField::Shadow => (Some(PanelAction::ToggleShadow), None, None),
+        ElementField::Chroma => (Some(PanelAction::ToggleChroma), None, None),
+    };
+    PanelRow {
+        action,
+        minus,
+        plus,
+        label: label.to_string(),
+        value,
+    }
+}
+
+/// Rows for a module that is not one of the rasterizer's elements (an overlay
+/// extra with its own config row).
+fn legacy_rows(m: &ModuleConfig) -> Vec<PanelRow> {
+    vec![
+        PanelRow {
+            action: Some(PanelAction::ToggleEnabled),
+            minus: None,
+            plus: None,
+            label: "enabled".into(),
+            value: on_off(m.enabled),
+        },
+        PanelRow {
+            action: None,
+            minus: Some(PanelAction::ScaleDown),
+            plus: Some(PanelAction::ScaleUp),
+            label: "scale".into(),
+            value: format!("{:.2}", module_scale(m)),
+        },
+        PanelRow {
+            action: Some(PanelAction::ToggleShadow),
+            minus: None,
+            plus: None,
+            label: "textShadow".into(),
+            value: on_off(m.option_bool("textShadow").unwrap_or(true)),
+        },
+        PanelRow {
+            action: Some(PanelAction::ToggleBackground),
+            minus: None,
+            plus: None,
+            label: "background".into(),
+            value: on_off(m.option_bool("background").unwrap_or(true)),
+        },
+        PanelRow {
+            action: Some(PanelAction::CycleAnchor),
+            minus: None,
+            plus: None,
+            label: "anchor".into(),
+            value: lunar_anchor(m).id().into(),
+        },
+        PanelRow {
+            action: None,
+            minus: Some(PanelAction::PanelIndexDown),
+            plus: Some(PanelAction::PanelIndexUp),
+            label: "panelIndex".into(),
+            value: panel_index(m).to_string(),
+        },
+        PanelRow {
+            action: None,
+            minus: Some(PanelAction::NudgeX(-1)),
+            plus: Some(PanelAction::NudgeX(1)),
+            label: "x".into(),
+            value: m.dx.to_string(),
+        },
+        PanelRow {
+            action: None,
+            minus: Some(PanelAction::NudgeY(-1)),
+            plus: Some(PanelAction::NudgeY(1)),
+            label: "y".into(),
+            value: m.dy.to_string(),
+        },
+    ]
+}
+
 fn on_off(v: bool) -> String {
     if v {
         "on".into()
     } else {
         "off".into()
     }
+}
+
+/// Trims `text` to `max_w` at `px`, with a two-dot ellipsis when it does not fit.
+fn fit_text(canvas: &Canvas, text: &str, px: f32, max_w: f32) -> String {
+    if max_w <= 0.0 {
+        return String::new();
+    }
+    if canvas.text_width_face(text, px, FontFace::Label) <= max_w {
+        return text.to_string();
+    }
+    let mut out = String::new();
+    for ch in text.chars() {
+        let mut next = out.clone();
+        next.push(ch);
+        next.push_str("..");
+        if canvas.text_width_face(&next, px, FontFace::Label) > max_w {
+            break;
+        }
+        out.push(ch);
+    }
+    out.push_str("..");
+    out
 }
 
 fn module_offset(cfg: &Config, id: &str) -> String {
@@ -2201,27 +2722,237 @@ mod tests {
     }
 
     #[test]
-    fn empty_selection_paints_lunar_element_rows_and_click_selects() {
+    fn empty_selection_paints_the_grouped_element_list_and_click_selects() {
         let mut c = canvas();
         let mut cfg = Config::new();
         let mut ed = Editor::default();
         ed.set_active(true);
         let boxes = [
             rect("fps", 100.0, 100.0, 80.0, 24.0),
-            rect("clock", 100.0, 140.0, 90.0, 24.0),
+            rect("custom-text", 100.0, 140.0, 90.0, 24.0),
         ];
+        crate::hud_extras::ensure_config_rows(&mut cfg);
         ed.paint(&mut c, &cfg, &boxes, 1.0);
-        assert_eq!(ed.element_hits.len(), 2, "one Lunar row per element");
-        let (id, (rx, ry, rw, rh)) = ed.element_hits[0].clone();
-        assert_eq!(id, "fps");
-        assert_eq!((rw, rh), (PANEL_WIDTH - 24.0, ROW_HEIGHT));
-        assert!(painted_in(&c, rx as usize, ry as usize, (rx + rw) as usize, (ry + rh) as usize) > 50);
+        assert!(
+            ed.group_hits.len() >= 2,
+            "the list is grouped, got {:?}",
+            ed.group_hits
+        );
+        assert!(
+            ed.element_hits.len() > 10,
+            "every visible raster element gets a row"
+        );
 
-        // Clicking the first row selects that element; the panel switches to options.
+        // Scrolled to the end, the overlay modules that are not raster elements
+        // keep their own rows.
+        ed.list_scroll = usize::MAX;
+        ed.paint(&mut c, &cfg, &boxes, 1.0);
+        assert!(
+            ed.element_hits.iter().any(|(id, _)| id == "custom-text"),
+            "overlay rows are listed after the raster groups"
+        );
+        ed.list_scroll = 0;
+        ed.paint(&mut c, &cfg, &boxes, 1.0);
+
+        let (_, (rx, ry, rw, rh)) = ed
+            .element_hits
+            .iter()
+            .find(|(id, _)| id == "fps")
+            .cloned()
+            .expect("fps row");
+        assert_eq!((rw, rh), (PANEL_WIDTH - 24.0, ELEM_H - 2.0));
+        assert!(
+            painted_in(&c, rx as usize, ry as usize, (rx + rw) as usize, (ry + rh) as usize) > 50,
+            "the row paints a thumbnail and its chrome"
+        );
+
+        // Clicking the row selects that element; the panel switches to options.
         ed.mouse_down(&mut cfg, rx + 4.0, ry + 4.0, Modifiers::default());
         assert!(ed.is_selected("fps"));
         ed.paint(&mut c, &cfg, &boxes, 1.0);
         assert!(ed.element_hits.is_empty(), "selected element shows option rows");
+        assert!(!ed.panel_hits.is_empty(), "the option rows are clickable");
+    }
+
+    #[test]
+    fn search_filters_the_grouped_list_and_owns_typing() {
+        let mut cfg = Config::new();
+        let mut ed = open();
+        assert_eq!(ed.visible_entries().len(), 55);
+        ed.set_search("coordinate");
+        let ids: Vec<&str> = ed.visible_entries().iter().map(|e| e.id).collect();
+        assert!(ids.contains(&"coordinates"), "{ids:?}");
+        assert!(!ids.contains(&"fps"));
+        ed.set_search("no-such-element");
+        assert!(ed.visible_entries().is_empty());
+
+        // `/` focuses the box; chars append, backspace pops, Escape only unfocuses.
+        ed.set_search("");
+        ed.key(&mut cfg, EditorKey::Search);
+        assert!(ed.search_focused());
+        ed.key(&mut cfg, EditorKey::Char('f'));
+        ed.key(&mut cfg, EditorKey::Char('p'));
+        ed.key(&mut cfg, EditorKey::Char('s'));
+        assert_eq!(ed.search_query(), "fps");
+        ed.key(&mut cfg, EditorKey::Backspace);
+        assert_eq!(ed.search_query(), "fp");
+        ed.key(&mut cfg, EditorKey::Escape);
+        assert!(!ed.search_focused());
+        assert!(ed.active, "Escape leaves the search box first, not the editor");
+        ed.key(&mut cfg, EditorKey::Search);
+        ed.key(&mut cfg, EditorKey::Char('x'));
+        assert_eq!(ed.search_query(), "fpx", "typing continues where it stopped");
+    }
+
+    #[test]
+    fn ctrl_click_multi_selects_across_groups_and_toggles() {
+        let mut ed = open();
+        let ctrl = Modifiers {
+            ctrl: true,
+            shift: false,
+        };
+        ed.select_id("fps", Modifiers::default());
+        ed.select_id("CLOCK", ctrl);
+        assert!(ed.is_selected("fps") && ed.is_selected("CLOCK"));
+        ed.select_id("fps", ctrl);
+        assert!(!ed.is_selected("fps") && ed.is_selected("CLOCK"));
+
+        // A group header adds every element of that category.
+        ed.select_group("combat");
+        let combat: Vec<&str> = crate::editor_catalog::catalog()
+            .iter()
+            .filter(|e| e.category == "combat")
+            .map(|e| e.id)
+            .collect();
+        assert!(!combat.is_empty());
+        assert!(combat.iter().all(|id| ed.is_selected(id)));
+        assert!(ed.is_selected("CLOCK"), "the other group stays selected");
+    }
+
+    #[test]
+    fn config_rows_for_a_catalog_element_show_lunar_defaults() {
+        let cfg = Config::new();
+        let mut ed = open();
+        ed.select_id("CLOCK", Modifiers::default());
+        let rows = ed.rows(&cfg);
+        let value = |label: &str| {
+            rows.iter()
+                .find(|r| r.label == label)
+                .unwrap_or_else(|| panic!("{label} row"))
+                .value
+                .clone()
+        };
+        assert_eq!(value("enabled"), "off", "CLOCK is off by default");
+        assert_eq!(value("anchor"), "topRight", "Lunar's CLOCK anchor");
+        assert_eq!(value("scale"), "1.00");
+        assert_eq!(value("x"), "0");
+        assert_eq!(value("y"), "0");
+        assert_eq!(value("background"), "on");
+        assert_eq!(value("border"), "off");
+    }
+
+    #[test]
+    fn toggling_a_catalog_element_materialises_its_row() {
+        let mut cfg = Config::new();
+        let mut ed = open();
+        ed.select_id("CLOCK", Modifiers::default());
+        assert!(cfg.module("CLOCK").is_none(), "browsing creates no row");
+        ed.apply_action(&mut cfg, PanelAction::ToggleEnabled);
+        let m = cfg.module("CLOCK").expect("editing creates the row");
+        assert!(m.enabled, "the default-off element turns on");
+        assert_eq!(lunar_anchor(m), LunarAnchor::TopRight);
+        assert_eq!(m.option_f32("scale"), Some(1.0));
+        assert_eq!(ed.undo.depth(), 1);
+        ed.apply_action(&mut cfg, PanelAction::ToggleEnabled);
+        assert!(!cfg.module("CLOCK").unwrap().enabled);
+    }
+
+    #[test]
+    fn ctrl_click_on_a_group_header_selects_the_whole_group() {
+        let mut c = canvas();
+        let mut cfg = Config::new();
+        let mut ed = Editor::default();
+        ed.set_active(true);
+        ed.paint(&mut c, &cfg, &[], 1.0);
+        let (category, (rx, ry, _, _)) = ed
+            .group_hits
+            .iter()
+            .find(|(name, _)| name == "combat")
+            .cloned()
+            .expect("combat header is visible");
+        let expected = crate::editor_catalog::catalog()
+            .iter()
+            .filter(|e| e.category == category)
+            .count();
+        ed.mouse_down(
+            &mut cfg,
+            rx + 2.0,
+            ry + 2.0,
+            Modifiers {
+                ctrl: true,
+                shift: false,
+            },
+        );
+        assert_eq!(ed.selected.len(), expected);
+
+        // A plain click collapses the group instead of selecting it.
+        ed.mouse_down(&mut cfg, rx + 2.0, ry + 2.0, Modifiers::default());
+        assert!(ed.collapsed.contains(&category));
+        assert_eq!(ed.selected.len(), expected, "selection is untouched");
+    }
+
+    #[test]
+    fn ctrl_click_keeps_the_list_open_for_cross_group_multi_select() {
+        let mut c = canvas();
+        let mut cfg = Config::new();
+        let mut ed = Editor::default();
+        ed.set_active(true);
+        ed.paint(&mut c, &cfg, &[], 1.0);
+        let ctrl = Modifiers {
+            ctrl: true,
+            shift: false,
+        };
+        let hit = |ed: &Editor, id: &str| {
+            ed.element_hits
+                .iter()
+                .find(|(row, _)| row == id)
+                .map(|(_, rect)| *rect)
+                .unwrap_or_else(|| panic!("{id} row is visible"))
+        };
+
+        // Ctrl-click pins the list, so a second row in another group is reachable.
+        let (x, y, _, _) = hit(&ed, "armor-status");
+        ed.mouse_down(&mut cfg, x + 4.0, y + 4.0, ctrl);
+        assert!(ed.is_selected("armor-status"));
+        ed.paint(&mut c, &cfg, &[], 1.0);
+        assert!(!ed.element_hits.is_empty(), "Ctrl-click keeps the list open");
+        let (x, y, _, _) = hit(&ed, "COMBO");
+        ed.mouse_down(&mut cfg, x + 4.0, y + 4.0, ctrl);
+        assert!(ed.is_selected("armor-status") && ed.is_selected("COMBO"));
+
+        // A plain click goes back to a single selection and closes the list.
+        let (x, y, _, _) = hit(&ed, "COMBO");
+        ed.mouse_down(&mut cfg, x + 4.0, y + 4.0, Modifiers::default());
+        assert_eq!(ed.selected.len(), 1);
+        ed.paint(&mut c, &cfg, &[], 1.0);
+        assert!(ed.element_hits.is_empty(), "plain click shows option rows");
+    }
+
+    #[test]
+    fn page_keys_scroll_the_element_list() {
+        let mut cfg = Config::new();
+        let mut ed = open();
+        assert_eq!(ed.list_scroll, 0);
+        ed.key(&mut cfg, EditorKey::PageDown);
+        assert_eq!(ed.list_scroll, PAGE_ROWS);
+        ed.key(&mut cfg, EditorKey::PageUp);
+        assert_eq!(ed.list_scroll, 0);
+        // Typing in the search box resets the scroll.
+        ed.key(&mut cfg, EditorKey::Search);
+        ed.key(&mut cfg, EditorKey::PageDown);
+        assert_eq!(ed.list_scroll, PAGE_ROWS);
+        ed.key(&mut cfg, EditorKey::Char('c'));
+        assert_eq!(ed.list_scroll, 0);
     }
 }
 

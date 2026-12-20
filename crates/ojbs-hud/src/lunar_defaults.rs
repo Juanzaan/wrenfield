@@ -180,6 +180,30 @@ pub fn element(id: &str) -> Option<LunarElementDefault> {
     table().get(id).copied()
 }
 
+fn categories() -> &'static BTreeMap<String, String> {
+    static CATEGORIES: OnceLock<BTreeMap<String, String>> = OnceLock::new();
+    CATEGORIES.get_or_init(|| {
+        let root: Value = serde_json::from_str(LUNAR_HUD_DEFAULTS_JSON)
+            .expect("the embedded Lunar HUD defaults parse");
+        root.get("elements")
+            .and_then(Value::as_array)
+            .expect("the Lunar HUD defaults carry an elements array")
+            .iter()
+            .filter_map(|element| {
+                let id = element.get("id")?.as_str()?;
+                let category = element.get("category")?.as_str()?;
+                Some((id.to_string(), category.to_string()))
+            })
+            .collect()
+    })
+}
+
+/// Lunar's category for an element id, as the defaults table files it
+/// (`armorstatus`, `combat`, `hud`, `misc`, `render`, `skyblock`, ...).
+pub fn category(id: &str) -> Option<&'static str> {
+    categories().get(id).map(String::as_str)
+}
+
 /// The Lunar element id our module ports, when it has one.
 pub fn twin(id: &str) -> Option<&'static str> {
     LUNAR_TWINS
@@ -240,8 +264,7 @@ mod tests {
     }
 
     #[test]
-    fn embedded_table_matches_the_checked_in_json() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+    fn embedded_table_matches_the_checked_in_json() {        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../research/data/lunar-hud-defaults.json");
         let Ok(on_disk) = std::fs::read_to_string(&path) else {
             eprintln!("skip: {} is not present", path.display());
@@ -251,6 +274,21 @@ mod tests {
             on_disk, LUNAR_HUD_DEFAULTS_JSON,
             "the embedded table is the checked-in artifact"
         );
+    }
+
+    #[test]
+    fn categories_come_from_the_checked_in_table() {
+        assert_eq!(category("FPS"), Some("hud"));
+        assert_eq!(category("NOT_A_REAL_ELEMENT"), None);
+        assert_eq!(category("COMBO"), Some("combat"));
+        assert_eq!(category("class:ArmorStatusHud"), Some("armorstatus"));
+        assert_eq!(category("SKYBLOCK_SPEED_HUD"), Some("skyblock"));
+        // Every element id in the table has a category.
+        let root: Value = serde_json::from_str(LUNAR_HUD_DEFAULTS_JSON).unwrap();
+        for element in root.get("elements").and_then(Value::as_array).unwrap() {
+            let id = element.get("id").and_then(Value::as_str).unwrap();
+            assert!(category(id).is_some(), "{id} has no category");
+        }
     }
 
     #[test]

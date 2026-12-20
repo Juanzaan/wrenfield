@@ -283,9 +283,12 @@ pub fn parse_config(text: &str) -> Result<Config, ConfigError> {
             "config root must be a JSON object",
         ))));
     }
-    // Unknown ids have no defaults to merge over; HUD-only ids do.
+    // Unknown ids have no defaults to merge over; HUD-only ids do, and the
+    // editor materialises raster-element rows under their own ids.
     if let Some(Value::Object(mods)) = user.get_mut("modules") {
-        mods.retain(|k, _| find(k).is_some() || is_extra(k));
+        mods.retain(|k, _| {
+            find(k).is_some() || is_extra(k) || crate::editor_catalog::is_row_id(k)
+        });
     }
     let mut base = serde_json::to_value(Config::new())?;
     if let Some(Value::Object(mods)) = base.get_mut("modules") {

@@ -125,9 +125,7 @@ pub fn render_with_cache(
         crate::hud_render::render_native(cfg, input, now, local, state, width, height)
     {
         for (kind, layout) in &drawn {
-            let Some(id) = crate::hud_render::module_id(*kind) else {
-                continue;
-            };
+            let id = crate::hud_render::element_row_id(*kind);
             if let Some(rect) =
                 crate::hud_render::visible_rect(layout.rect, width as f32, height as f32)
             {
