@@ -11,87 +11,83 @@ Companion: research/129-lunar-hud-icon-atlas.md - the full UV map this manifest 
 
 Layout
 ------
-hud/vanilla/icons.png                  vanilla GUI icons sheet   (176x166)
-hud/vanilla/container/inventory.png     vanilla container sheet   (256x256)
+hud/ is the loader root. Paths below hud/ mirror the source resource paths exactly
+(Lunar's below assets/lunar/, Minecraft's below assets/minecraft/):
 
-Only the two vanilla sheets were copied here: they were the only HUD images not
-already mirrored under lunar-gui/. The Lunar HUD images live one level up and are
-listed below with their existing path so there is exactly one copy of each.
+  hud/vanilla/icons.png                     minecraft:textures/gui/icons.png       256x256
+  hud/vanilla/container/inventory.png       minecraft:textures/gui/container/inventory.png
+  hud/icons/compass.png                    lunar:icons/compass.png               256x256
+  hud/icons/compass-modern.png             lunar:icons/compass-modern.png        1186x122
+  hud/icons/assets/man-user-16x16.png       lunar:icons/assets/man-user-16x16.png  16x16
+  hud/misc/potions_inventory_legacy.png     lunar:misc/potions_inventory_legacy.png 256x256
+  hud/markers/{normal,danger,info,interest}.png  lunar:markers/*.png             64x64
 
+Loader
+------
+Vanilla sheets bind through Minecraft's TextureManager (ave#P() returns bmj,
+bmj.a(jy) binds a resource) and are drawn by hudTexQuad in 256-normalised UV space.
+Lunar's sheets are not installed in a vanilla resource pack, so hudDrawSheet ->
+hudLoadTexture resolves them from, in order: the ojbs.hudAssets system property, the
+working-directory roots java/ojbs-helper/assets/lunar-gui/hud/, assets/lunar-gui/hud/,
+lunar-gui/hud/ and hud/, then the classpath at /lunar-gui/hud/. Each PNG is decoded
+with ImageIO, uploaded once as a GL_NEAREST texture and cached for the JVM life.
+A missing or unreadable sheet logs exactly one line and the element keeps its
+procedural shape; nothing invents art in place of a texture.
 
 Checked into this folder
 ------------------------
-path                                 sha256
-  vanilla/icons.png                  3F5C3D10C6AC1931D097354C8C5C0CE0D38F9B4944B2A5772EF5D0FF915E16DD
-  vanilla/container/inventory.png    9AAD2F7EE3C0327CB58AE36567A40B8151BFB689DBDE2C4AD2E85EBD6083CEA5
+path                                      bytes   sha256
+  vanilla/icons.png                        9672   3F5C3D10C6AC1931D097354C8C5C0CE0D38F9B4944B2A5772EF5D0FF915E16DD
+  vanilla/container/inventory.png         10737   9AAD2F7EE3C0327CB58AE36567A40B8151BFB689DBDE2C4AD2E85EBD6083CEA5
+  icons/compass.png                        1841   1EADDB37C6C0AC4A28A29905567BD369A9F4F9454E0D2031446B40DB07E2BAE5
+  icons/compass-modern.png                31462   A906CE6FFCEA7803757E459EC51806EF5628B7E9DB7755C3815CB160C6B32EAA
+  icons/assets/man-user-16x16.png            308   D90832AABE6E6EA942C951DF49700E8CAC5A2A8405772A387F4B5B3D32063F38
+  misc/potions_inventory_legacy.png        6983   C390C83A636490745E405C9B34865EF2B08007A6C189617FD621AFCB57CF14E8
+  markers/normal.png                       1375   2F6EEC488D021BA92A111B10E6FAE6FF30FE386DAE3C75B751E47D7B7358F43E
+  markers/danger.png                        928   1B7CAC751DEDE5E12E5A827639988A54468D89A7EA5270A9FBF35720CAFE2F02
+  markers/info.png                         1456   3F6CF02938E55F28415F0271029C4A7AB5BECF8D7AF701DB35CACB27D374E3B9
+  markers/interest.png                     1523   ED8FA5CBA4AC35F94D66237F1965609B8823C39B8D0BAAD3444F09FD5D1F1F5F
 
-Used by:
-  icons.png
-    - Bossbar.java:32 field9 = "textures/gui/icons.png" (1.8.9, no custom bar);
-      bar background uv (0,74,182,5) drawn twice, progress uv (0,79,183,5),
-      at y+9, width 182 (Bossbar$Data#method5; research/129 §A).
-    - Armorstatusbarschild2.java:16, Saturation.java:8, AttackIndicator.java:181
-      bind the same sheet for their vanilla-style icons.
-    - Heart rows (vanilla GuiIngame) use the same sheet: heart uv (16,0),(52,0),
-      (25,0) halves; no Lunar HUD element draws hearts (the SATURATION element only
-      tints the hunger bar), so they are documented, not ported.
-  container/inventory.png
-    - Potioneffects3.java:22 field2 = "textures/gui/container/inventory.png";
-      status icon at (statusIconIndex % 8 * 18, 198 + statusIconIndex / 8 * 18, 18, 18)
-      (Potioneffects3#method4).
-    - InventoryHud.java:32 = "textures/gui/container/inventory.png"; container
-      background region (7,83,162,54) stretched to the 320x107 element
-      (InventoryHud$Data#render).
+The same Lunar bytes still exist one level up (icons/, misc/, markers/) for the menu
+reference tree; hud/ is the copy the in-game HUD loader reads.
 
-
-Lunar HUD images already mirrored (do not duplicate them into hud/)
--------------------------------------------------------------------
-path (relative to java/ojbs-helper/assets/lunar-gui)   sha256
-  icons/icons.png         9E4EF9B149B212A933B106809A4B5621BA7391C14A97194A868094F6D74E6392
-  icons/compass.png       1EADDB37C6C0AC4A28A29905567BD369A9F4F9454E0D2031446B40DB07E2BAE5
-  icons/compass-modern.png A906CE6FFCEA7803757E459EC51806EF5628B7E9DB7755C3815CB160C6B32EAA
-  misc/potions_inventory_legacy.png C390C83A636490745E405C9B34865EF2B08007A6C189617FD621AFCB57CF14E8
-  markers/normal.png      2F6EEC488D021BA92A111B10E6FAE6FF30FE386DAE3C75B751E47D7B7358F43E
-  markers/danger.png      1B7CAC751DEDE5E12E5A827639988A54468D89A7EA5270A9FBF35720CAFE2F02
-  markers/info.png        3F6CF02938E55F28415F0271029C4A7AB5BECF8D7AF701DB35CACB27D374E3B9
-  markers/interest.png    ED8FA5CBA4AC35F94D66237F1965609B8823C39B8D0BAAD3444F09FD5D1F1F5F
-
-Used by (research/129 §A-E):
-  icons/icons.png         Bossbar on MC >= 19 only: bar background (0,74,182,5),
-                          progress (0,79,183,5). The file is 512x512 but the draw
-                          helper hard-codes a 256x256 logical space. No other HUD
-                          element references it; the 1.8.9 bossbar uses the vanilla
-                          sheet above.
-  icons/compass.png       DirectionHud LEGACY style: 65x12 strips at v = 0, 12 (tape)
-                          and 24, 36 (colour overlay), u = yaw*256/360 split at 128.
-  icons/compass-modern.png DirectionHud NORMAL style: 1186x122, 23-px strips at
-                          v = 0, 23, 46, 69, 92, 116, left/right 23x23 caps.
-  markers/*.png           64x64 waypoint markers on the minimap.
-  misc/potions_inventory_legacy.png  Potion HUD row background: (141,166,24,24) normal,
-                          (165,166,24,24) ambient.
-
+Used by (research/129 §A-E; bound = real texture drawn, fallback = procedural shape)
+-----------------------------------------------------------------------------------
+  POTION_EFFECTS (9)   row bg  misc/potions_inventory_legacy.png (141,166,24,24) normal,
+                              (165,166,24,24) ambient          -> BOUND (hudDrawSheet)
+                       icon    vanilla container/inventory.png
+                              (idx%8*18, 198+idx/8*18, 18,18)  -> BOUND (TextureManager)
+                       fallback: rounded row + text rows only
+  DIRECTION_HUD (5)    NORMAL  icons/compass-modern.png: fill strip v=92, marks layer v=0,
+                              three quads (left cap, tape, right cap), u scrolled by yaw
+                       LEGACY  icons/compass.png: tape v=0/12, colour overlay v=24/36,
+                              u = yaw*256/360 folded at 128   -> BOUND (hudDrawSheet)
+                       fallback: yaw number only
+  TAB (44)             head placeholder icons/assets/man-user-16x16.png, 8x8 per row
+                       -> BOUND. Real heads need each player's skin texture (dynamic).
+                       INERT: icons/icons.png has NO head sprite - it is a redrawn
+                       vanilla HUD icon sheet (y 0..93) plus decorative strips
+                       (y 177..233), checked pixel-wise. Fallback: flat face square.
+  MINIMAP (51)         entity blips markers/normal.png (players), markers/info.png
+                       (mounts), markers/danger.png (other entities); the local
+                       player is markers/interest.png    -> BOUND (hudDrawSheet)
+                       fallback: rounded colour dot; the map itself stays procedural
+  ARMORSTATUS (8)      vanilla icons.png armour sprite u=16 (empty) / 34 (full), v=9,
+                       9x9 per worn piece, plus a durability bar -> BOUND (TextureManager)
+                       fallback: name text only
+  CROSSHAIR (37)       vanilla icons.png (0,0,16,16) when style is VANILLA (default);
+                       style CUSTOM keeps the procedural bars/dot -> BOUND/FALLBACK by option
+  BOSSBAR (34)         vanilla icons.png bar background (0,74,182,5) drawn twice and
+                       progress (0,79,183,5)            -> BOUND (TextureManager)
+  KEYS (3)             icons/sprinting.png, icons/sneaking.png are not wired here: our
+                       keystrokes element draws text boxes, not the sprint/sneak icons.
 
 Drawn without a texture (exact geometry in code)
-------------------------------------------------
-crosshair        procedural bars + dot        Crosshair (research/56 §3.14)
-keystroke keys   rounded rects, radius 4      KeystrokeKey (research/56 §3.3)
-ping bars        procedural 5 bars, heights 2..6 px at 2x, bottom at y+14
-                 (PingHud$Data#method3; the bars are geometry, not a texture)
-potion icon      inventory.png rect above; not yet bound, the row text is exact
-potion background potions_inventory_legacy.png rect above; not yet bound
-armor pieces     item renders (RenderItem), no sheet
-tab heads        player skin textures (dynamic), placeholder is a flat face square
-bossbar          vanilla icons.png uv above, bound through Minecraft's
-                 TextureManager in hudDrawBossbar (hudBindGameTexture + hudTexQuad);
-                 flat rects only when the manager is unreachable
-
-
-Wiring status
--------------
-OjbsHelper now has one real texture path: hudBindGameTexture binds a resource
-through Minecraft's TextureManager (ave#P() returns bmj, bmj.a(jy) binds it) and
-hudTexQuad draws a textured quad in Lunar's 256-normalised UV space. The bossbar
-uses it for the vanilla icons.png strip. The remaining textured elements need the
-same two calls with the UVs from research/129; until each one is wired it is drawn
-procedurally with Lunar's exact dimensions and colours and the texture path is
-named in the element's comment. No invented art is used in place of a texture.
+-----------------------------------------------
+crosshair (CUSTOM style)  procedural bars + dot      Crosshair (research/56 §3.14)
+keystroke keys            rounded rects, radius 4    KeystrokeKey (research/56 §3.3)
+ping bars                 procedural 5 bars, heights 2..6 px at 2x, bottom at y+14
+                          (PingHud$Data#method3; the bars are geometry, not a texture)
+minimap background        grid + panel + cardinal letters (the map image is INERT:
+                          no world map texture exists for the general case; the
+                          crystal-hollows map is skyblock-only art under ui/images/)

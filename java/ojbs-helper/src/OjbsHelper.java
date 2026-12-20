@@ -366,8 +366,8 @@ public final class OjbsHelper {
     //   2  CPS                                -> cps / 2                        DRAW
     //   3  KEYSTROKES                         -> keystrokes / 3                 PARTIAL (no per-key options)
     //   4  COORDINATES                        -> coordinates / 4                DRAW
-    //   5  POTION_EFFECTS                     -> potion-effects / 9            PARTIAL (no icons)
-    //   6  ARMORSTATUS                        -> armor-status / 8              PARTIAL (protection child = durability)
+    //   5  POTION_EFFECTS                     -> potion-effects / 9            DRAW (rows, icons, durations)
+    //   6  ARMORSTATUS                        -> armor-status / 8              PARTIAL (sheet icons + durability; protection child)
     //   7  SCOREBOARD                         -> scoreboard / 18               PARTIAL (row source is the objective)
     //                                            + scoreboard-compact / 65      (alias, compact variant)
     //   8  BOSSBAR                            -> bossbar / 34                  PARTIAL (own bar, not vanilla texture)
@@ -386,7 +386,7 @@ public final class OjbsHelper {
     //  21  CLOCK                              -> clock / 1                     DRAW
     //  22  REACH_DISPLAY                      -> reach / 17                    DRAW
     //  23  COMBO                              -> combo / 41                    DRAW
-    //  24  DIRECTION_HUD                      -> direction / 5                 DRAW
+    //  24  DIRECTION_HUD                      -> direction / 5                 DRAW (modern + legacy strips)
     //  25  ITEM_COUNTER                       -> item_counter / 20             PARTIAL (icon added; counts are stack counts)
     //  26  SATURATION                         -> saturation / 10               DRAW
     //  27  DAY_COUNTER                        -> day-counter / 12              DRAW
@@ -395,14 +395,14 @@ public final class OjbsHelper {
     //  30  MOMENTUM                           -> velocity / 16                 DRAW
     //  31  FOV                                -> fov / 42                      DRAW
     //  32  INVENTORY_MOD                      -> inventory-mod / 43            PARTIAL (hotbar strip only)
-    //  33  TAB                                -> tab / 44                      PARTIAL (player list)
+    //  33  TAB                                -> tab / 44                      PARTIAL (player list + head placeholder)
     //  34  NAMETAG                            -> nametag / 45                  PARTIAL (roster; Lunar body not in slice)
     //  35  TOOLTIP_PREVIEW                    -> tooltip / 46                  PARTIAL (held-item variant)
     //  36  PVP_INFO                           -> pvp-info / 47                 PARTIAL (health/melee text)
     //  37  STOPWATCH                          -> stopwatch / 48                DRAW
     //  38  MARKERS                            -> markers / 49                  PARTIAL (player markers only)
     //  39  LOCATOR_BAR                        -> locator-bar / 50              PARTIAL (Lunar body not in slice)
-    //  40  MINIMAP                            -> minimap / 51                  PARTIAL (radar, no map image)
+    //  40  MINIMAP                            -> minimap / 51                  PARTIAL (radar + marker pins, no map image)
     //  41  WAILA                              -> waila / 52                    PARTIAL (Lunar body not in slice)
     //  42  AUDIO_SUBTITLES                    -> audio-subtitles / 68          PARTIAL (sound feed via reflection)
     //  43  KNOCKBACK_GROUND_GRAPH             -> knockback-ground-graph / 53   DRAW
@@ -450,14 +450,14 @@ public final class OjbsHelper {
     //   server-address(13) ServerAddress.Data#method5           case 13           EXACT text; INERT server icon (dynamic texture)
     //   bossbar (34)       Bossbar.Data#method7                 case 34           EXACT text and icons.png bar; INERT multi-entry list
     //   scoreboard (18)    Scoreboard (gtsytwlbifmrwl)          hudDrawScoreboard EXACT geometry; INERT synthetic "Lunar Client" objective
-    //   potion-effects (9) PotionEffects + Potioneffects3*      case 9           EXACT rows/durations/blink; INERT status icons (inventory.png texture)
-    //   armor-status (8)   Armorstatus + ArmorStatusHud         case 8            EXACT icon rows/durability; INERT protection child
+    //   potion-effects (9) PotionEffects + Potioneffects3*      case 9           EXACT rows/durations/blink; icons + row sheet bound
+    //   armor-status (8)   Armorstatus + ArmorStatusHud         case 8            EXACT sheet icons/durability; INERT protection child
     //   keystrokes (3)     Keystrokes/wopwowcpwtdbjs            hudDrawKeystrokes EXACT W/A/S/D/SPACE/LMB/RMB; INERT mouse tracker
     //   action-bar (35)    ActionBar                            case 35           EXACT vanilla action text
     //   titles (36)        Titles                               case 36           EXACT title/subtitle; showInHudEditor gate via setHudEditorOpen
-    //   crosshair (37)     Crosshair                            case 37           EXACT bars/dot; INERT dynamic bow/attack
-    //   tab (44)           Tab                                  hudDrawTabList    EXACT 0x80000000 panel; INERT header/footer colours
-    //   direction (5)      DirectionHud (NORMAL = Directionhud3) case 5            EXACT 280px strip; INERT LEGACY/SIMPLE/COMPASS styles
+    //   crosshair (37)     Crosshair                            case 37           EXACT bars/dot + vanilla sprite; INERT dynamic bow/attack
+    //   tab (44)           Tab                                  hudDrawTabList    EXACT 0x80000000 panel + head placeholder; INERT header/footer colours
+    //   direction (5)      DirectionHud (NORMAL = Directionhud3) case 5            EXACT 280px modern + 65px legacy strips
     //   item-counter (20)  ItemCounter + ItemCounterElement     case 20           EXACT held item/count; childScale applied in hudGetScale
     //   stopwatch (48)     Stopwatch                            case 48           EXACT H:MM:SS (TimeFormat.DEFAULT); INERT timer list
     //   chat (64)          Chat (iuribgnvrjlohh)                case 64           INERT - overlay is separate from the element
@@ -474,7 +474,7 @@ public final class OjbsHelper {
     //   pvp-info (47)      PvpInfo                              case 47           INERT - melee/health/projectile stat children
     //   markers (49)       Markers                              case 49           INERT - world markers; helper has players only
     //   locator-bar (50)   LocatorBar                           case 50           INERT - Lunar body not in tree
-    //   minimap (51)       Minimap                              case 51           INERT - radar only, no map image
+    //   minimap (51)       Minimap                              case 51           radar + waypoint pins; INERT map image
     //   waila (52)         WailaHud                             case 52           EXACT block name/coords; INERT correct tool/break time/light (bridge getters)
     //   knockback-* (53,54) KnockbackTrainer                     cases 53,54       INERT - graph/timing bodies not verified
     //   cosmetics-debug(55)CosmeticsDebugWaila                  case 55           OURS debug readout
@@ -633,6 +633,43 @@ public final class OjbsHelper {
     private static int hudSolidCount;
     private static boolean hudBatchActive;
     private static int hudColor = -1;
+
+    // ---- HUD sheets ------------------------------------------------------------------
+    // Vanilla sheets bind through the game's TextureManager (hudBindGameTexture). Lunar's
+    // own sheets are not installed in a vanilla resource pack, so they load from hud/ on
+    // disk (or the classpath) as GL textures. Every local sheet is cached for the JVM
+    // life; a miss is remembered and logged once, so a missing file costs one line, not
+    // one line per frame, and every caller falls back to its procedural shape.
+    private static final int HUD_TEX_CACHE = 16;
+    private static final String[] HUD_TEX_ROOTS = {
+        "java/ojbs-helper/assets/lunar-gui/hud/",
+        "assets/lunar-gui/hud/",
+        "lunar-gui/hud/",
+        "hud/"
+    };
+    private static final String HUD_TEX_COMPASS = "icons/compass.png";
+    private static final String HUD_TEX_COMPASS_MODERN = "icons/compass-modern.png";
+    private static final String HUD_TEX_POTIONS = "misc/potions_inventory_legacy.png";
+    private static final String HUD_TEX_MARKER_NORMAL = "markers/normal.png";
+    private static final String HUD_TEX_MARKER_DANGER = "markers/danger.png";
+    private static final String HUD_TEX_MARKER_INFO = "markers/info.png";
+    private static final String HUD_TEX_MARKER_INTEREST = "markers/interest.png";
+    private static final String HUD_TEX_TAB_HEAD = "icons/assets/man-user-16x16.png";
+    private static final String[] hudTexPath = new String[HUD_TEX_CACHE];
+    private static final int[] hudTexGlId = new int[HUD_TEX_CACHE];
+    private static final int[] hudTexWidth = new int[HUD_TEX_CACHE];
+    private static final int[] hudTexHeight = new int[HUD_TEX_CACHE];
+    private static final boolean[] hudTexMissing = new boolean[HUD_TEX_CACHE];
+    private static int hudTexCount;
+
+    // Potion rows produced by hudPotionLines: line span, status icon index, ambient flag
+    // and icon alpha per row. Rebuilt on every measure and draw of element 9.
+    private static final int[] hudPotionRowLineStart = new int[HUD_MAX_POTION_LINES];
+    private static final int[] hudPotionRowLineCount = new int[HUD_MAX_POTION_LINES];
+    private static final int[] hudPotionRowIcon = new int[HUD_MAX_POTION_LINES];
+    private static final boolean[] hudPotionRowAmbient = new boolean[HUD_MAX_POTION_LINES];
+    private static final int[] hudPotionRowAlpha = new int[HUD_MAX_POTION_LINES];
+    private static int hudPotionRowCount;
 
     // Adaptive redraw + dirty-rect repaint.
     private static final long HUD_REDRAW_BACKSTOP_MILLIS = 1000L;
@@ -1215,6 +1252,8 @@ public final class OjbsHelper {
         hudOptionDefault(36, OPT_SHOW_TITLE, "true");
         hudOptionDefault(36, OPT_SHOW_NAME, "true");        // showSubtitle
         hudOptionDefault(36, OPT_SHOW_LABEL, "true");       // keepTitleCentered
+        hudOptionDefault(5, OPT_TYPE, "NORMAL");             // compass style (LEGACY = compass.png)
+        hudOptionDefault(9, OPT_SCALE, "1");                  // potion icon scale
         hudOptionDefault(37, OPT_SCALE, "1");               // thickness
         hudOptionDefault(37, OPT_MODEL_W, "4");            // bar width
         hudOptionDefault(37, OPT_MODEL_H, "4");            // bar height
@@ -1222,6 +1261,7 @@ public final class OjbsHelper {
         hudOptionDefault(37, OPT_DOT_RADIUS, "3");          // dot size
         hudOptionDefault(37, OPT_SLOT_COLOR, "0x88000000"); // outline colour
         hudOptionDefault(37, OPT_COMBINE, "true");          // gridStretch
+        hudOptionDefault(37, OPT_TYPE, "VANILLA");          // VANILLA sheet crosshair / CUSTOM bars
         hudOptionDefault(38, OPT_ROTATION, "0.5");          // rotationSpeed
         hudOptionDefault(39, OPT_MAX_ENTRIES, "12");
         hudOptionDefault(39, OPT_TEAM_SHOW_HEALTH, "true");
@@ -5583,7 +5623,7 @@ public final class OjbsHelper {
      */
     private static byte hudElementPathOf(int i) {
         switch (i) {
-            case 3: case 7: case 8: case 10: case 18: case 20: case 21: case 22: case 24:
+            case 3: case 7: case 8: case 9: case 10: case 18: case 20: case 21: case 22: case 24:
             case 32: case 33: case 34: case 37: case 38: case 39: case 44: case 46: case 50:
             case 51: case 53: case 54: case 58: case 59: case 60: case 61: case 62: case 65:
                 return HUD_PATH_GEOMETRY;
@@ -5632,6 +5672,9 @@ public final class OjbsHelper {
                 break;
             case 8:
                 hudDrawArmorStatus(fr, mc, x, y, w, h);
+                break;
+            case 9:
+                hudDrawPotionEffects(fr, mc, x, y, w, h);
                 break;
             case 10:
                 hudDrawSaturation(fr, mc, x, y, w, h);
@@ -5862,10 +5905,12 @@ public final class OjbsHelper {
     }
 
     /**
-     * Direction HUD, NORMAL style (Directionhud3#render): the marker value is the yaw
-     * wrapped to 0..360 printed as an integer, centred above the strip; the 280x23
-     * compass strip is the lunar:icons/compass-modern.png texture scrolled by yaw.
-     * INERT: strip and marker need that texture plus LcuiScreen#method44/method25.
+     * Direction HUD: the yaw marker above the strip, then the compass tape.
+     * NORMAL style is the Directionhud3 strip from {@code compass-modern.png}: a solid
+     * tape (v=92, the only fully opaque strip) under the marks layer (v=0), scrolled by
+     * yaw and split into 23 px caps plus the middle tape (1186x122 texture).
+     * LEGACY style is {@code compass.png}: a 65x12 tape strip plus its colour overlay,
+     * u = yaw*256/360 folded at 128 (v=0/12 tape, v=24/36 overlay).
      */
     private static void hudDrawDirection(avn fr, ave mc, float x, float y, int w, int h) {
         bew player = mc == null ? null : mc.h;
@@ -5876,6 +5921,40 @@ public final class OjbsHelper {
         hudDrawText(fr, value, x + w / 2.0f - valueW / 2.0f, y - fr.a - 7.0f,
                 hudElementTextColor[5], hudElementShadow[5], hudElementChroma[5],
                 hudElementChromaSpeed[5], hudElementChromaType[5], w, h);
+        String style = hudOptString(5, OPT_TYPE, "NORMAL");
+        if ("LEGACY".equals(style) || "SIMPLE".equals(style) || "COMPASS".equals(style)) {
+            hudDrawLegacyCompass(x + w / 2.0f - 32.5f, y, degrees);
+        } else {
+            hudDrawModernCompass(x, y + 3.0f, w, degrees);
+        }
+    }
+
+    /** NORMAL compass: three quads (left cap, tape, right cap) from compass-modern.png. */
+    private static void hudDrawModernCompass(float x, float y, float width, float degrees) {
+        float quarter = width * 0.25f;
+        float rest = width - quarter;
+        float middle = rest - quarter;
+        float u = 218.0f + degrees / 360.0f * (966.0f - 218.0f) - middle / 2.0f - quarter + 1.0f;
+        // Tape fill first, then the marks/labels layer on top of it.
+        hudDrawSheet(HUD_TEX_COMPASS_MODERN, x, y, width, 23.0f, u, 92.0f, width, 23.0f, -1);
+        hudDrawSheet(HUD_TEX_COMPASS_MODERN, x, y, quarter, 23.0f, u, 0.0f, quarter, 23.0f, -1);
+        hudDrawSheet(HUD_TEX_COMPASS_MODERN, x + quarter, y, middle, 23.0f, u + quarter, 0.0f,
+                middle, 23.0f, -1);
+        hudDrawSheet(HUD_TEX_COMPASS_MODERN, x + rest, y, quarter, 23.0f, u + rest, 0.0f,
+                quarter, 23.0f, -1);
+    }
+
+    /** LEGACY compass: 65x12 tape plus its colour overlay from compass.png. */
+    private static void hudDrawLegacyCompass(float x, float y, float degrees) {
+        int u = ((int) Math.floor(degrees * 256.0 / 360.0 + 0.5)) & 0xFF;
+        int tint = hudElementTextColor[5] & 0xFFFFFF | 0xFF000000;
+        if (u < 128) {
+            hudDrawSheet(HUD_TEX_COMPASS, x, y, 65.0f, 12.0f, u, 0.0f, 65.0f, 12.0f, -1);
+            hudDrawSheet(HUD_TEX_COMPASS, x, y, 65.0f, 12.0f, u, 24.0f, 65.0f, 12.0f, tint);
+        } else {
+            hudDrawSheet(HUD_TEX_COMPASS, x, y, 65.0f, 12.0f, u - 128, 12.0f, 65.0f, 12.0f, -1);
+            hudDrawSheet(HUD_TEX_COMPASS, x, y, 65.0f, 12.0f, u - 128, 36.0f, 65.0f, 12.0f, tint);
+        }
     }
 
     /** Lunar {@code MathHelper.wrapDegrees}-equivalent into 0..360, 360 folded to 0. */
@@ -6181,7 +6260,15 @@ public final class OjbsHelper {
                 break;
             }
             case 5: {
-                // Direction HUD NORMAL style: width option 280 (168..448), 29 tall.
+                // Direction HUD: LEGACY is the 65x12 compass.png strip; NORMAL is the
+                // 280x23 compass-modern strip (width option 280, 168..448), 29 tall.
+                String style = hudOptString(5, OPT_TYPE, "NORMAL");
+                if ("LEGACY".equals(style) || "SIMPLE".equals(style) || "COMPASS".equals(style)) {
+                    hudElementContentWidth = 65;
+                    hudElementContentHeight = 12;
+                    hudMeasureFinish(fr, i);
+                    return;
+                }
                 float width = hudOptFloat(5, OPT_SCALE, 280.0f);
                 width = width < 168.0f ? 168.0f : (width > 448.0f ? 448.0f : width);
                 hudElementContentWidth = (int) width;
@@ -6226,7 +6313,7 @@ public final class OjbsHelper {
                     hudMeasureFinish(fr, i);
                     return;
                 }
-                hudElementContentWidth = 20;
+                hudElementContentWidth = 14;
                 if (hudOptBool(8, OPT_SHOW_NAME, false)) {
                     hudElementContentWidth += hudWidth(fr, "Diamond Chestplate");
                 }
@@ -6234,12 +6321,29 @@ public final class OjbsHelper {
                 hudMeasureFinish(fr, i);
                 return;
             }
-            case 9:
+            case 9: {
                 hudPotionLines(fr, player);
-                if (hudElementLineCount == 0) {
+                if (hudElementLineCount == 0 && hudPotionRowCount == 0) {
                     hudElementVisible = false;
                 }
+                // Rows are Lunar's 24x24 icon cells on a 27 px pitch; text sits right of
+                // the icon column, so the content width is the icon column plus the
+                // widest produced line.
+                int maxLine = 0;
+                for (int l = 0; l < hudElementLineCount; l++) {
+                    if (hudElementLines[l] != null) {
+                        int lineW = hudWidth(fr, hudElementLines[l]);
+                        if (lineW > maxLine) {
+                            maxLine = lineW;
+                        }
+                    }
+                }
+                if (hudPotionRowCount > 0) {
+                    hudElementContentWidth = 26 + maxLine;
+                    hudElementContentHeight = hudPotionRowCount * 27 - 3;
+                }
                 break;
+            }
             case 10: {
                 // Lunar SaturationHud: the saturation level alone, rounded up.
                 int food = 0;
@@ -6938,55 +7042,50 @@ public final class OjbsHelper {
     }
 
     /**
-     * Armor status: one item icon per worn piece in a column, 2 px gap, panel pad 2/3.
-     * Icons go through RenderItem's GUI paths, the same calls the vanilla inventory uses,
-     * including the durability overlay.
+     * Armor status: one 9x9 vanilla armor sprite per worn piece in a column, 2 px gap,
+     * panel pad 2/3, each with a durability bar underneath (green to red) and an optional
+     * item name. Sprite uv is Lunar's 1.8.9 Armorstatus pair: u=16 (empty) / 34 (full),
+     * v=9, from textures/gui/icons.png.
      */
     private static void hudDrawArmorStatus(avn fr, ave mc, float x, float y, int w, int h) {
         boolean showName = hudOptBool(8, OPT_SHOW_NAME, false);
         if (mc.h == null || mc.h.bi == null || mc.h.bi.b == null) {
             return;
         }
-        bjh renderer = mc.ag();
-        if (renderer == null) {
-            return;
-        }
-        boolean prevTexture = GL11.glIsEnabled(GL11.GL_TEXTURE_2D);
-        boolean prevDepth = GL11.glIsEnabled(GL11.GL_DEPTH_TEST);
-        boolean prevLighting = GL11.glIsEnabled(GL11.GL_LIGHTING);
-        hudFlushSolid();
-        GL11.glEnable(GL11.GL_TEXTURE_2D);
-        GL11.glEnable(GL11.GL_BLEND);
-        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
-        GL11.glEnable(GL11.GL_DEPTH_TEST);
-        GL11.glDisable(GL11.GL_LIGHTING);
-        try {
-            int row = 0;
-            for (int slot = 0; slot < mc.h.bi.b.length && slot < 4; slot++) {
-                zx stack = mc.h.bi.b[slot];
-                if (stack == null) {
-                    continue;
-                }
-                int ix = (int) (x + 2.0f);
-                int iy = (int) (y + 3.0f + row * 18.0f);
-                GL11.glPushMatrix();
-                try {
-                    renderer.a(stack, ix, iy);
-                    renderer.a(fr, stack, ix, iy);
-                } finally {
-                    GL11.glPopMatrix();
-                }
-                if (showName) {
-                    hudDrawText(fr, hudShort(stack.q()), x + 20.0f, y + 3.0f + row * 18.0f,
-                            hudElementTextColor[8], hudElementShadow[8], false, 40,
-                            HUD_CHROMA_WAVE, w, h);
-                }
-                row++;
+        int row = 0;
+        for (int slot = 0; slot < mc.h.bi.b.length && slot < 4; slot++) {
+            zx stack = mc.h.bi.b[slot];
+            if (stack == null) {
+                continue;
             }
-        } finally {
-            restoreEnabled(GL11.GL_TEXTURE_2D, prevTexture);
-            restoreEnabled(GL11.GL_DEPTH_TEST, prevDepth);
-            restoreEnabled(GL11.GL_LIGHTING, prevLighting);
+            float ix = x + 2.0f;
+            float iy = y + 3.0f + row * 18.0f;
+            int max = stack.j();
+            int damage = stack.i();
+            boolean broken = max > 0 && damage >= max;
+            // Rebinding per row: the text draw between rows rebinds the font sheet.
+            if (hudBindGameTexture("textures/gui/icons.png")) {
+                int prev = hudTextureBinding();
+                try {
+                    hudTexQuad(ix, iy + 4.0f, 9.0f, 9.0f, broken ? 16.0f : 34.0f, 9.0f,
+                            9.0f, 9.0f, -1);
+                } finally {
+                    GL11.glBindTexture(GL11.GL_TEXTURE_2D, prev);
+                }
+            }
+            if (max > 0) {
+                float left = 1.0f - damage / (float) max;
+                left = left < 0.0f ? 0.0f : (left > 1.0f ? 1.0f : left);
+                hudRoundedRect(ix, iy + 14.0f, 9.0f, 2.0f, 0.0f, 0xFF101010);
+                hudRoundedRect(ix, iy + 14.0f, 9.0f * left, 2.0f, 0.0f,
+                        hsbToRgb(0.33f * left, 1.0f, 1.0f));
+            }
+            if (showName) {
+                hudDrawText(fr, hudShort(stack.q()), x + 14.0f, iy + 4.0f,
+                        hudElementTextColor[8], hudElementShadow[8], false, 40,
+                        HUD_CHROMA_WAVE, w, h);
+            }
+            row++;
         }
     }
 
@@ -7142,6 +7241,7 @@ public final class OjbsHelper {
     }
 
     private static void hudPotionLines(avn fr, bew player) {
+        hudPotionRowCount = 0;
         if (player == null) {
             return;
         }
@@ -7165,8 +7265,10 @@ public final class OjbsHelper {
                 && hudEditorOpen) {
             // Lunar injects two dummy effects (speed 1200 s, strength 30 s) so the
             // element stays draggable in the editor. Never in the game HUD.
+            hudPotionAddRow(0, 2, hudPotionIconIndex(1), false, 255);
             hudAddLine("Speed", hudElementTextColor[9]);
             hudAddLine("  " + hudDuration(1200), hudElementTextColor[9]);
+            hudPotionAddRow(hudElementLineCount, 2, hudPotionIconIndex(5), false, 255);
             hudAddLine("Strength", hudElementTextColor[9]);
             hudAddLine("  " + hudDuration(30), hudElementTextColor[9]);
             return;
@@ -7203,6 +7305,7 @@ public final class OjbsHelper {
                     && ticks <= blinkDuration * 20;
             String duration = hudPotionDuration(mode, permanent, seconds, formatted);
             String amp = showAmplifier ? hudPotionAmplifier(amplifier) : "";
+            int lineStart = hudElementLineCount;
             if (mode == 1) {
                 // Minimal: the icon grid with the duration under it. No icon path
                 // exists in the helper, so the cell's text is the duration.
@@ -7219,7 +7322,93 @@ public final class OjbsHelper {
                     hudAddLine("  " + duration, hudElementTextColor[9]);
                 }
             }
+            // Potioneffects3#method4: the 24x24 row is the potion sheet, the status icon
+            // is the vanilla inventory grid, and the icon fades with the blink cycle.
+            hudPotionAddRow(lineStart, hudElementLineCount - lineStart,
+                    hudPotionIconIndex(effect.a()), ambient,
+                    blinking && blinkPhase > 10 ? 0 : 255);
             shown++;
+        }
+    }
+
+    /** Records one drawn potion row (line span, status icon, ambient flag, icon alpha). */
+    private static void hudPotionAddRow(int line, int lines, int icon, boolean ambient, int alpha) {
+        if (hudPotionRowCount >= HUD_MAX_POTION_LINES) {
+            return;
+        }
+        int row = hudPotionRowCount++;
+        hudPotionRowLineStart[row] = line;
+        hudPotionRowLineCount[row] = lines;
+        hudPotionRowIcon[row] = icon;
+        hudPotionRowAmbient[row] = ambient;
+        hudPotionRowAlpha[row] = alpha;
+    }
+
+    /**
+     * Vanilla status icon index for a potion id: {@code Potion.potionTypes[id].statusIconIndex}
+     * ({@code pe.a} is the registry array, {@code pe#f()} the index getter).
+     */
+    private static int hudPotionIconIndex(int id) {
+        try {
+            pe[] types = pe.a;
+            if (types != null && id >= 0 && id < types.length && types[id] != null) {
+                return types[id].f();
+            }
+        } catch (Throwable ignored) {
+            // No potion registry reachable: the icon falls back to the first cell.
+        }
+        return 0;
+    }
+
+    /**
+     * Potion-effects rows, Lunar geometry: a 24x24 row background from the potion sheet
+     * ((141,166) normal, (165,166) ambient), the 18x18 status icon from the vanilla
+     * inventory sheet, and the text lines to the right.
+     */
+    private static void hudDrawPotionEffects(avn fr, ave mc, float x, float y, int w, int h) {
+        hudElementLineCount = 0;
+        hudPotionLines(fr, mc == null ? null : mc.h);
+        if (hudPotionRowCount == 0) {
+            return;
+        }
+        float iconScale = hudOptFloat(9, OPT_SCALE, 1.0f);
+        iconScale = iconScale < 0.5f ? 0.5f : (iconScale > 1.5f ? 1.5f : iconScale);
+        int lineH = fr.a;
+        for (int row = 0; row < hudPotionRowCount; row++) {
+            float ry = y + row * 27.0f;
+            boolean ambient = hudPotionRowAmbient[row];
+            if (!hudDrawSheet(HUD_TEX_POTIONS, x, ry, 24.0f, 24.0f,
+                    ambient ? 165.0f : 141.0f, 166.0f, 24.0f, 24.0f, -1)) {
+                hudRoundedRect(x, ry, 24.0f, 24.0f, HUD_CORNER_RADIUS,
+                        ambient ? 0x8F2A1630 : 0x8F101018);
+            }
+            int alpha = hudPotionRowAlpha[row];
+            if (alpha > 0 && hudBindGameTexture("textures/gui/container/inventory.png")) {
+                hudFlushSolid();
+                int index = hudPotionRowIcon[row];
+                float size = 18.0f * iconScale;
+                float inset = 12.0f - 9.0f * iconScale;
+                int prev = hudTextureBinding();
+                try {
+                    hudTexQuad(x + inset, ry + inset, size, size,
+                            index % 8 * 18, 198 + index / 8 * 18, 18.0f, 18.0f,
+                            (alpha << 24) | 0xFFFFFF);
+                } finally {
+                    GL11.glBindTexture(GL11.GL_TEXTURE_2D, prev);
+                }
+            }
+            int lines = hudPotionRowLineCount[row];
+            float textY = ry + 12.0f - lines * (lineH + 1) / 2.0f + 1.0f;
+            for (int l = 0; l < lines; l++) {
+                int index = hudPotionRowLineStart[row] + l;
+                String text = hudElementLines[index];
+                if (text == null) {
+                    continue;
+                }
+                hudDrawText(fr, text, x + 26.0f, textY + l * (lineH + 1),
+                        hudElementLineColors[index], hudElementShadow[9], hudElementChroma[9],
+                        hudElementChromaSpeed[9], hudElementChromaType[9], w, h);
+            }
         }
     }
 
@@ -8216,7 +8405,8 @@ public final class OjbsHelper {
         hudTabColumns = hudTabColumns < 1 ? 1 : (hudTabColumns > 4 ? 4 : hudTabColumns);
         int colW = 0;
         for (int i = 0; i < hudTabCount; i++) {
-            int width = hudWidth(fr, hudTabNames[i]) + 14;
+            // Head placeholder (8) + 2 px gap on top of the old 14 px padding.
+            int width = hudWidth(fr, hudTabNames[i]) + 24;
             if (width > colW) {
                 colW = width;
             }
@@ -8742,7 +8932,7 @@ public final class OjbsHelper {
             fraction = fraction < 0.0f ? 0.0f : (fraction > 1.0f ? 1.0f : fraction);
             int barColor = hudOptColor(34, OPT_COLOR, -1);
             hudFlushSolid();
-            int prevTexture = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+            int prevTexture = hudTextureBinding();
             boolean textured = hudBindGameTexture("textures/gui/icons.png");
             if (textured) {
                 try {
@@ -8797,14 +8987,21 @@ public final class OjbsHelper {
      */
     private static void hudTexQuad(float x, float y, float w, float h,
             float u, float v, float uw, float vh, int argb) {
+        hudTexQuad(x, y, w, h, u, v, uw, vh, 256.0f, 256.0f, argb);
+    }
+
+    /** As {@link #hudTexQuad(float, float, float, float, float, float, float, float, int)}
+     *  with the sheet's real pixel dimensions for sheets that are not 256x256. */
+    private static void hudTexQuad(float x, float y, float w, float h,
+            float u, float v, float uw, float vh, float texW, float texH, int argb) {
         setColor(argb);
         GL11.glEnable(GL11.GL_TEXTURE_2D);
         GL11.glBegin(GL11.GL_QUADS);
         try {
-            float u0 = u / 256.0f;
-            float v0 = v / 256.0f;
-            float u1 = (u + uw) / 256.0f;
-            float v1 = (v + vh) / 256.0f;
+            float u0 = u / texW;
+            float v0 = v / texH;
+            float u1 = (u + uw) / texW;
+            float v1 = (v + vh) / texH;
             GL11.glTexCoord2f(u0, v0);
             GL11.glVertex2f(x, y);
             GL11.glTexCoord2f(u0, v1);
@@ -8817,6 +9014,141 @@ public final class OjbsHelper {
             GL11.glEnd();
             GL11.glDisable(GL11.GL_TEXTURE_2D);
         }
+    }
+
+    /** Current GL_TEXTURE_2D binding, read through the shared 16-int scratch buffer. */
+    private static int hudTextureBinding() {
+        if (intBuf == null) {
+            intBuf = BufferUtils.createIntBuffer(16);
+        }
+        intBuf.clear();
+        GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D, intBuf);
+        return intBuf.get(0);
+    }
+
+    /**
+     * Draws one quad from a local HUD sheet (see {@link #hudLoadTexture(String)}).
+     * Returns false when the sheet is missing, so the caller draws its fallback.
+     */
+    private static boolean hudDrawSheet(String path, float x, float y, float w, float h,
+            float u, float v, float uw, float vh, int argb) {
+        int slot = hudTexSlot(path);
+        if (slot < 0) {
+            return false;
+        }
+        // Anything queued in the solid batch must land first: the textured quad below is
+        // drawn immediately and would otherwise end up underneath a later solid.
+        hudFlushSolid();
+        int prev = hudTextureBinding();
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, hudTexGlId[slot]);
+        try {
+            hudTexQuad(x, y, w, h, u, v, uw, vh,
+                    hudTexWidth[slot], hudTexHeight[slot], argb);
+        } finally {
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, prev);
+        }
+        return true;
+    }
+
+    /** Cache slot for a local HUD sheet, loading it on first use; -1 when unavailable. */
+    private static int hudTexSlot(String path) {
+        for (int i = 0; i < hudTexCount; i++) {
+            if (path.equals(hudTexPath[i])) {
+                return hudTexMissing[i] ? -1 : i;
+            }
+        }
+        return hudLoadTexture(path);
+    }
+
+    /**
+     * Loads one PNG from {@code hud/} into a cached GL texture. Roots, in order: the
+     * {@code ojbs.hudAssets} system property, the working directory variants in
+     * HUD_TEX_ROOTS, then the classpath at {@code /lunar-gui/hud/}. A miss is logged
+     * once and remembered; the id is 0 and the element keeps its procedural shape.
+     */
+    private static int hudLoadTexture(String path) {
+        if (hudTexCount >= HUD_TEX_CACHE) {
+            return -1;
+        }
+        int slot = hudTexCount++;
+        hudTexPath[slot] = path;
+        try {
+            java.io.InputStream in = hudOpenAsset(path);
+            if (in == null) {
+                hudTexMissing[slot] = true;
+                System.err.println("[ojbs] HUD texture missing: " + path
+                        + " - procedural fallback");
+                return -1;
+            }
+            java.awt.image.BufferedImage image;
+            try {
+                image = javax.imageio.ImageIO.read(in);
+            } finally {
+                in.close();
+            }
+            int texW = image == null ? 0 : image.getWidth();
+            int texH = image == null ? 0 : image.getHeight();
+            if (texW <= 0 || texH <= 0 || texW > 2048 || texH > 2048) {
+                hudTexMissing[slot] = true;
+                System.err.println("[ojbs] HUD texture unreadable: " + path
+                        + " - procedural fallback");
+                return -1;
+            }
+            int[] pixels = new int[texW * texH];
+            image.getRGB(0, 0, texW, texH, pixels, 0, texW);
+            // GL wants RGBA bytes; ARGB ints little-endian would land as BGRA.
+            java.nio.ByteBuffer data = java.nio.ByteBuffer.allocateDirect(pixels.length * 4);
+            for (int i = 0; i < pixels.length; i++) {
+                int argb = pixels[i];
+                data.put((byte) ((argb >> 16) & 0xFF));
+                data.put((byte) ((argb >> 8) & 0xFF));
+                data.put((byte) (argb & 0xFF));
+                data.put((byte) ((argb >>> 24) & 0xFF));
+            }
+            data.flip();
+            int prev = hudTextureBinding();
+            int id = GL11.glGenTextures();
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, id);
+            try {
+                GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER,
+                        GL11.GL_NEAREST);
+                GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER,
+                        GL11.GL_NEAREST);
+                GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL11.GL_CLAMP);
+                GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL11.GL_CLAMP);
+                GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA, texW, texH, 0,
+                        GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, data);
+            } finally {
+                GL11.glBindTexture(GL11.GL_TEXTURE_2D, prev);
+            }
+            hudTexGlId[slot] = id;
+            hudTexWidth[slot] = texW;
+            hudTexHeight[slot] = texH;
+            return slot;
+        } catch (Throwable t) {
+            hudTexMissing[slot] = true;
+            System.err.println("[ojbs] HUD texture failed: " + path + " (" + t + ")"
+                    + " - procedural fallback");
+            return -1;
+        }
+    }
+
+    /** Opens one hud/ asset from the property root, the working directory or the classpath. */
+    private static java.io.InputStream hudOpenAsset(String path) throws java.io.IOException {
+        String override = System.getProperty("ojbs.hudAssets");
+        if (override != null && override.length() > 0) {
+            java.io.File file = new java.io.File(override, path);
+            if (file.isFile()) {
+                return new java.io.FileInputStream(file);
+            }
+        }
+        for (int i = 0; i < HUD_TEX_ROOTS.length; i++) {
+            java.io.File file = new java.io.File(HUD_TEX_ROOTS[i] + path);
+            if (file.isFile()) {
+                return new java.io.FileInputStream(file);
+            }
+        }
+        return OjbsHelper.class.getResourceAsStream("/lunar-gui/hud/" + path);
     }
 
     /** Title at full size, subtitle at 0.7, centred per keepTitleCentered. */
@@ -8866,6 +9198,12 @@ public final class OjbsHelper {
     }
 
     private static void hudMeasureCrosshair() {
+        if (!"CUSTOM".equals(hudOptString(37, OPT_TYPE, "VANILLA"))) {
+            // The sheet sprite is 16x16 (icons.png 0,0).
+            hudElementContentWidth = 16;
+            hudElementContentHeight = 16;
+            return;
+        }
         float thickness = hudOptFloat(37, OPT_SCALE, 1.0f);
         float barW = hudOptFloat(37, OPT_MODEL_W, 4.0f);
         float barH = hudOptFloat(37, OPT_MODEL_H, 4.0f);
@@ -8902,6 +9240,18 @@ public final class OjbsHelper {
             if (hp >= 0.0f && max > 0.0f && hp <= max * 0.25f) {
                 color = hudOptColor(37, OPT_LOST_COLOR, 0xFFFF0000);
             }
+        }
+        if (!"CUSTOM".equals(hudOptString(37, OPT_TYPE, "VANILLA"))
+                && hudBindGameTexture("textures/gui/icons.png")) {
+            // The real 1.8.9 crosshair sprite: 16x16 at (0,0) in icons.png.
+            int prev = hudTextureBinding();
+            try {
+                hudTexQuad(cx - 8.0f, cy - 8.0f, 16.0f, 16.0f,
+                        0.0f, 0.0f, 16.0f, 16.0f, color);
+            } finally {
+                GL11.glBindTexture(GL11.GL_TEXTURE_2D, prev);
+            }
+            return;
         }
         if (hudOptBool(37, OPT_SHOW_ICON, false)) {
             int outline = hudOptColor(37, OPT_SLOT_COLOR, 0x88000000);
@@ -8953,6 +9303,19 @@ public final class OjbsHelper {
         }
     }
 
+    /**
+     * 8x8 player-head placeholder for one tab row. Real heads need each player's skin
+     * texture (dynamic); the placeholder is Lunar's man-user glyph from the icon set -
+     * the HUD atlas (icons/icons.png) carries no head sprite. Flat face square when the
+     * glyph is unavailable.
+     */
+    private static void hudDrawTabHead(float x, float y) {
+        hudRoundedRect(x, y, 8.0f, 8.0f, 0.0f, 0xFF2B2B2B);
+        if (!hudDrawSheet(HUD_TEX_TAB_HEAD, x, y, 8.0f, 8.0f, 0.0f, 0.0f, 16.0f, 16.0f, -1)) {
+            hudRoundedRect(x + 1.0f, y + 1.0f, 6.0f, 6.0f, 0.0f, 0xFF808080);
+        }
+    }
+
     private static void hudDrawTabList(avn fr, float x, float y, int w, int h) {
         // Lunar's tab background default: 0x80000000.
         hudRoundedRect(x, y, w, h, 0.0f, hudOptColor(44, OPT_COLOR, 0x80000000));
@@ -8972,7 +9335,8 @@ public final class OjbsHelper {
             }
             float px = x + column * hudTabColW + 2.0f;
             float py = cy + row * 9.0f;
-            hudDrawText(fr, hudTabNames[index], px, py, hudTabColors[index],
+            hudDrawTabHead(px, py);
+            hudDrawText(fr, hudTabNames[index], px + 10.0f, py, hudTabColors[index],
                     hudElementShadow[44], false, 40, HUD_CHROMA_WAVE, w, h);
             String ping = hudTabPings[index] < 0 ? "--ms" : hudTabPings[index] + "ms";
             int pingW = hudWidth(fr, ping);
@@ -9138,14 +9502,39 @@ public final class OjbsHelper {
             float sy = dx * sin - dz * cos;
             float px = x + w / 2.0f + sx * scale;
             float py = y + h / 2.0f + sy * scale;
-            hudRoundedRect(px - 1.5f, py - 1.5f, 3.0f, 3.0f, 1.5f, hudEntityColor(entity));
+            hudDrawMinimapMarker(entity, px, py);
         }
-        hudRoundedRect(x + w / 2.0f - 2.0f, y + h / 2.0f - 2.0f, 4.0f, 4.0f, 2.0f,
-                hudOptColor(51, OPT_DOT_COLOR, -1));
+        int selfColor = hudOptColor(51, OPT_DOT_COLOR, -1);
+        if (!hudDrawSheet(HUD_TEX_MARKER_INTEREST, x + w / 2.0f - 4.0f, y + h / 2.0f - 4.0f,
+                8.0f, 8.0f, 0.0f, 0.0f, 64.0f, 64.0f, selfColor)) {
+            hudRoundedRect(x + w / 2.0f - 2.0f, y + h / 2.0f - 2.0f, 4.0f, 4.0f, 2.0f,
+                    selfColor);
+        }
         hudMinimapCardinal(fr, "N", 180.0f, player.y, x, y, w, h);
         hudMinimapCardinal(fr, "E", 270.0f, player.y, x, y, w, h);
         hudMinimapCardinal(fr, "S", 0.0f, player.y, x, y, w, h);
         hudMinimapCardinal(fr, "W", 90.0f, player.y, x, y, w, h);
+    }
+
+    /**
+     * One entity blip on the minimap, drawn with Lunar's waypoint marker art:
+     * normal for players, info for mounts, danger for everything else; tinted by the
+     * entity colour and shrunk to a blip.
+     */
+    private static void hudDrawMinimapMarker(pk entity, float px, float py) {
+        String sheet;
+        if (entity instanceof bew) {
+            sheet = HUD_TEX_MARKER_NORMAL;
+        } else if (entity instanceof pr) {
+            sheet = HUD_TEX_MARKER_INFO;
+        } else {
+            sheet = HUD_TEX_MARKER_DANGER;
+        }
+        int color = hudEntityColor(entity);
+        if (!hudDrawSheet(sheet, px - 3.0f, py - 3.0f, 6.0f, 6.0f,
+                0.0f, 0.0f, 64.0f, 64.0f, color)) {
+            hudRoundedRect(px - 1.5f, py - 1.5f, 3.0f, 3.0f, 1.5f, color);
+        }
     }
 
     private static void hudMinimapCardinal(avn fr, String letter, float bearing, float yaw,
