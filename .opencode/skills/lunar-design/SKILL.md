@@ -46,7 +46,7 @@ In-game Java uses signed ARGB `0xAARRGGBB`; web uses hex or `rgba()`.
 | `menu.chip-on` / `off` | `0x60A2A2A2` / `0x20A2A2A2` | selected / idle chip |
 | `menu.chip-blue` | `0x805788D2` | special chip, in-game accent |
 | `menu.toggle-on` / `off` | `0xAF29D67A` / `0xAFDE2152` | toggle track (hover `0xFF...`) |
-| `menu.slider-track` / `handle` | `0xFF1A2323` / `0xFF4F94FC` | slider |
+| `menu.slider-track` / `handle` | `0xFF1A1B1B` / `0xFF4F94FC` | slider |
 | `menu.scroll-track` / `thumb` | `0x203D3D3D` / `0x20E2E2E2` | scrollbar (thumb hover `0x60...`) |
 | `menu.tooltip` | `0xB4000000` | tooltip fill |
 | `menu.field-text` / `placeholder` | `0x90FFFFFF` / `0x30FFFFFF` | text field |
@@ -190,6 +190,18 @@ Keep the ladder 3/4/5/6/8/12; an outer radius is 0.75-1 px larger than its inner
 - The favourite swatch is always drawn; the reset icon at `x+w-8` only when non-default.
 - No min/max slider label text draw exists in the Reversal tree - do not invent one.
 - Lunar's `HudSize.method1(a,b,c,d,e,f)` is `minHeight, height, maxHeight, minWidth, width, maxWidth`.
+
+### Option widget geometry (`research/108`)
+
+The 42 `OptionFactory` entry points build **21 wired widget classes** plus four no-widget
+families (Set, Map, unit, simple); they are not 42 widgets. Leaf option rows are **14 high**
+(`OptionWidget.getHeight()`), expandable ones own their height: colour 80, sound 105,
+multi-select/list up to 140. `ListOptionWidget` pairs rows into two columns only when
+`OptionWidget.method3()` is true (Toggle overrides true; ToggleGroup returns its tri-state
+flag); row pitch is the child's own 14. The base hit test is a strict `>`/`<` against
+`x+field1, y+field2, width, height`. `multiNumber` is N `CommandFieldWidget` text fields
+(16x12), `dynamicDropdown` is `SliderOptionWidget` (an arrow cycler), the favourite swatch is
+always drawn and the reset icon is 8x8 at `x+w-8` only when non-default.
 
 ### Menu input model (`research/97`)
 

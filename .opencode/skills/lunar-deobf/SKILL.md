@@ -92,6 +92,19 @@ target\debug\ojbs-decomp.exe srcmap "$env:TEMP\lunar-full-src" `
   identifier occurrences (`min -> field_178387_b`, ...) because the corpus has no Minecraft
   classes. Zero class overlap is the signal to stop, not a reason to force it.
 
+The second pass applies the transferred map plus member rows: `%TEMP%\lunar-full-src-named-v2`
+(1,415 renamed files, 312 member rows, 0 collisions) and `-named-v3` after
+`combined-v2.tsrg`. Index any named tree and search it without rescanning:
+
+```powershell
+target\debug\ojbs-decomp.exe index "$env:TEMP\lunar-full-src-named-v2" --out "$env:TEMP\lunar-index-v2.bin"
+target\debug\ojbs-decomp.exe search --index "$env:TEMP\lunar-index-v2.bin" --class HudElementBase
+```
+
+The index is 12,238 classes / 13,365,643 bytes for v2; `search --index` also takes
+`--string`, `--member`, `--ref`, `--limit` and `--json`. Navigate the whole corpus with the
+`corpus-navigator` skill.
+
 ### Readable Lunar source tree
 
 `%TEMP%\swarm\web\Lunar-Client-Reversal` is a sparse, renamed Lunar 2.22.35-2637 tree:
@@ -127,6 +140,7 @@ Pure Rust; parses class files without a JVM. Run it as
 | `graph --dir DIR [--focus CLASS] [--hops N] [--dot\|--svg]` | class dependency graph |
 | `search <jar\|dir> [--string S]... [--class REGEX] [--member NAME] [--descriptor SUBSTR] [--method-body REGEX] [--limit N] [--json]` | find classes by string, class/member name, descriptor or method-body regex |
 | `verify <jar\|dir> claims.json [--json] [--limit N]` | check a claims ledger (class/method/field/string/constant/extends/implements); non-zero exit on FAIL |
+| `index [<src-dir>] [--out FILE] [--rebuild]` | build a searchable corpus index; `search --index FILE` queries it |
 | `mappings <mappings.kin> [--format tsrg\|tiny\|tiny1\|srg]` | render a `.kin` mapping set |
 | `remap <jar\|dir> <mappings.kin> --out <path> [--format tsrg\|tiny\|srg]` | remap a jar or tree |
 | `srcmap <src-dir> <mappings> --out DIR [--report FILE] [--dry-run]` | apply class mappings to a decompiled source tree |

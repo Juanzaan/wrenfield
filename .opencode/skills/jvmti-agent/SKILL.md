@@ -269,6 +269,15 @@ the wrong-thread crash).
   `Global<T>` (not `Clone`; dropping may attach the thread), `Auto<T>`, `bind_java_type!`.
   `JNI_OnLoad` is a `System.loadLibrary` hook returning a JNI version (`JNI_VERSION_1_8` for the
   1.8.9 target); our `-agentpath` entry is `Agent_OnLoad`, which returns `JNI_OK`.
+- **Measured cost:** an empty native call is 24-32 ns (`tools/native-bench`). Wire a kernel only
+  above its crossover: transform ~256 points (3.70x), mesh 1 section (1.25x), hash ~768 bytes
+  (1.20x); collision ~64 boxes and frustum ~384 boxes are parity; light and deflate lose.
+  One crossing per batch, never per element.
+- **Two class-file parsers, different jobs:** `jvmti_bindings::classfile` is the read-only
+  inspector (zero dependencies, 256 MiB input default, typed attributes through Java 28,
+  unknown attributes preserved, MUTF-8 explicit). `ojbs_decomp::classfile` is what the
+  transformer uses (resolves constant-pool names while parsing, decodes bytecode, 64 MiB,
+  Java 21). Do not swap them without re-running the dry-run harness.
 
 `hs_err` triage: read `Problematic frame` first - `C [ojbs_agent.dll+...]` is us (bad id, stale
 ref, wrong-thread env, critical-section violation, unwind across FFI); `V [jvm.dll+...]` with

@@ -137,6 +137,30 @@ parsed and capped: `autocomplete.json`, `bedwars_levels_format.json`,
 `senither_weight(...)` with overflow past `max_level` (exponent 0.968). The NBT reader
 caps depth 16, 512 entries, 32 KiB strings and 65,536 tags.
 
+### Response shapes (`research/113`)
+
+- `/v2/player?uuid=` -> `{success, player}`; `player` has `displayname`, rank fields,
+  `firstLogin/lastLogin/lastLogout` (epoch ms), `stats.<DatabaseName>`, `achievements`.
+  Stats keys live under the database name: `Bedwars`, `SkyBlock`, `SkyWars`, `Duels`, `Pit`.
+- `/v2/status` -> `{success, uuid, online, session{online, gameType, mode, map}}`;
+  `/v2/recentgames` -> `games[]{date, gameType, mode, map, ended}`; `/v2/guild` ->
+  `guild{_id, name, members[], coins, created}` (inner guild keys partly inferred).
+- Keyless: `/v2/resources/games`, `/v2/resources/achievements`, `/v2/resources/challenges`,
+  `/v2/resources/quests`, `/v2/boosters`, `/v2/counts`, `/v2/leaderboards`, and
+  `/resources/skyblock/{collections,skills,items,election,bingo}`.
+- `/skyblock/bazaar` -> `products{}` with `quick_status{sellPrice,sellVolume,buyPrice,buyVolume}`;
+  `/skyblock/auctions` is paginated and carries `item_bytes`; `/skyblock/profiles?uuid=` ->
+  `profiles[]{profile_id, cute_name, game_mode, selected, members{uuid:{player_data,
+  inventory, skills, collection, slayer, dungeons, currencies, pets_data, jacobs_contest}}}`.
+- Bedwars stats under `player.stats.Bedwars`: `Experience` (level is derived, not stored),
+  `winstreak`, `*_bedwars` counters, prefixed per mode (`eight_one_`, `eight_two_`,
+  `four_three_`, `four_four_`, `castle_`, dream/tourney). `achievements.bedwars_level`
+  is Hypixel's computed level; the exact level comes from `Experience` (Plancke formula).
+- Item join key is `ExtraAttributes.id` (in NEU-REPO `items/<INTERNAL_NAME>.json` and
+  `/resources/skyblock/items`); never parse numbers out of lore when the NBT id plus the
+  item catalogue can answer.
+
+
 Local Lunar data to cross-check against:
 `%USERPROFILE%\.lunarclient\offline\multiver\{hypixel,waypoint-patterns.json,user-message-patterns.json,teamview.json}`
 and `research/17/lunar-harvest/`.

@@ -25,6 +25,25 @@ The zip names say x86 but every PE is x64 (`0x8664`). The webosr classes are Jav
 port target. `com.moonsworth.webosr` imports nothing from `com.moonsworth.lunar`, so it can be
 hosted without the Lunar client.
 
+## Official facts (131/132, both `[LOCAL]`)
+
+- The engine banner the spike printed is `Ultralight v1.4.0 (WebKit 615.1.18.100.1)` - quote it
+  instead of guessing the WebKit version.
+- `lunar.jar` contains all 39 `com.moonsworth.webosr` classes; the runtime is Zulu 17.0.21.1.
+- UI bundle selection: the newest `<ui>/<sha1>` directory that has both `index.html` and
+  `static/index.js`; the `ui/` parent never qualifies (`laqwrzvaqkukmg`).
+- Network policy (`fiqkzbejvrojso.onNetworkRequest`): `file:` always; https only to the
+  Lunar/Moonsworth/CDN allowlist (lunarclient.com, lunarclientprod.com, lunarclientdev.com,
+  lunarclientcdn.com, moonsworth.com/.store, mymoonsworth.store, mcstats.com/cloud,
+  gstatic.com, ingest.sentry.io, googletagmanager.com, googleoptimize.com, fonts.googleapis.com,
+  moonsworthllc.workers.dev, sky.shiiyu.moe, nmsr.nickac.dev, klipy.com, cdn.jsdelivr.net,
+  cdn.discordapp.com, pbs.twimg.com, static-cdn.jtvnw.net, yt3.googleusercontent.com,
+  yt3.ggpht.com); `localhost:3000` only in debug; `-Dlunar.webosr.noFilter` disables the filter.
+- The remote inspector (`createInspector`, port 9222) is enabled outside production - use it to
+  debug payloads.
+- Licensing: Ultralight is free for non-commercial use and needs a commercial licence to
+  distribute; the UI bundle and natives stay read-only private use.
+
 ## Boot sequence (spike-proven order, `research/132`)
 
 1. Natives: `-Djava.library.path=<natives>`; preload the MSVC runtime, then

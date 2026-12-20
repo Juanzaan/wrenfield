@@ -9,7 +9,8 @@ Our HUD is a port; Lunar's is the reference. `research/116` proved Lunar's own H
 element render path runs offscreen through the menu bridge (`research/96`), and
 `docs/HUD-1TO1-PLAN.md` makes running the real HUD Phase 1. `Boot.lunarHudFrame` is
 the in-game integration: Lunar's element objects are built over the live platform
-and Lunar's own registry handler draws them after our 2D HUD pass.
+and Lunar's own registry handler draws them after our 2D HUD pass. The seeding
+ladder behind that path is in the `lunar-hud-bridge` skill.
 
 Code: `java/ojbs-helper/src/ojbs/ingame/Boot.java`, section
 `// ---- Lunar HUD (research/116)` (the `LUNAR_HUD_*` constants, `lunarHudFrame`,
@@ -44,6 +45,49 @@ HUD textures (`research/129`): elements draw from ~40 named textures; `lunar:ico
 is the only true atlas and its UV space is 256x256 logical even though the file is 512x512.
 The helper already ships vanilla's `icons.png` byte-identical, so real bossbar, attack,
 armour and food sprites need no new asset.
+
+## The six P0s from the HUD visual diff (`research/115`)
+
+These are why our HUD still does not read as Lunar; fix them before any polish:
+
+1. **Half size.** `hudGetScale` divides by the Minecraft GUI scale while drawing in a raw
+   framebuffer ortho. Lunar draws inside the scaled overlay and divides by its HUD-scale
+   option (default 2): `s = element scale * gui / 2.0` (and `gui / 2.0` on the MC-scale branch).
+   Do not change the anchor math - the origin is already raw px.
+2. **23 elements on by default.** Lunar ships a sparse set; seed a per-id default table
+   (FPS/CPS/PING/COORDINATES/SCOREBOARD/DIRECTION/COOLDOWNS/BOSSBAR on; watermark, staff list,
+   xp/food bars, extra counters off) in both the helper and `modules.rs`.
+3. **Invented anchors.** Use Lunar's real anchors: FPS/CPS/PING top-left, armor bottom-right,
+   scoreboard middle-right, potion effects middle-left, direction/potion/day counters
+   top-center. The overlay's own Lunar importer prints the mapping.
+4. **Watermark.** Lunar has no watermark element; disable or make it opt-in.
+5. **Panel 8 px small.** When the background is on, Lunar adds 8 to width and height
+   (`TypedHudRenderer.java:406-414`); keep the 4 px text inset.
+6. **Alignment and fixed boxes.** Default CENTER, sizes FPS/CPS/PING 56x18, reach 65x18,
+   day 46x18, potion counter 56x18; honour explicit background width/height options.
+   Brackets default true and apply whenever the background is off, not just to ping.
+
+## GL parity constants (`research/intel-future-gl-rendering`)
+
+1.8.9 asks for **no GL version**, no multisampling, no sRGB, depth 24, no stencil; on a modern
+driver it lands in a compatibility profile and only uses 2.1-era calls. Any helper context or
+draw must stay compatibility, never core. The vanilla main FBO is `GL_RGBA8` with `GL_NEAREST`
+and legacy `GL_CLAMP`, depth `GL_DEPTH_COMPONENT24`, no stencil; present is a textured quad that
+does **not** write alpha to the window. GUI coordinates are logical pixels at an integer scale
+factor - fractional scaling changes every glyph edge. Texture uploads are `GL_RGBA` / `GL_BGRA` /
+`GL_UNSIGNED_INT_8_8_8_8_REV`, and mipmaps are generated in software (sRGB-ish `^2.2` averaging),
+so never turn on driver mip generation for parity. Restore all touched GL state after an
+overlay; that is the top real bug source.
+
+## Crash classifier (helper, `research/111`)
+
+`Boot.logCrashSignature(site, t)` prints one line per distinct signature, capped at 32:
+deepest cause (depth <= 4), class + 160-char message + top frame + family. Families:
+`memory` (OutOfMemoryError), `native-link` (UnsatisfiedLinkError), `static-init`
+(ExceptionInInitializerError), `missing-class` (NoClassDefFoundError/ClassNotFoundException),
+`linkage-shape` (NoSuchMethodError/AbstractMethodError), `linkage` (other LinkageError),
+`cast`, `gl` (message contains opengl/gl_invalid/1281/1282/1285), `npe`, `other`. Log-only:
+never let the classifier change behaviour. Full signatures are in `research/111`.
 
 ## Enable and toggle
 

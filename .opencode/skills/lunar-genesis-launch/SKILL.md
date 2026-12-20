@@ -1,0 +1,115 @@
+---
+name: lunar-genesis-launch
+description: Launch the real Lunar Client through our launcher - ojbs-launch genesis, dry-run argv, agent attach, the accounts.json swap and --keep-accounts sentinel, tools/genesis-live.ps1 parameters, identity-checked cleanup and what one run proves. Use when running Lunar's own Genesis pipeline, capturing the real game, or debugging a Genesis launch.
+---
+
+# Genesis launch (real Lunar through our launcher)
+
+`ojbs-launch genesis` runs Lunar's own boot pipeline -
+`com.moonsworth.lunar.genesis.Genesis` - from the installed `~/.lunarclient`
+artifacts. It is the most literal route to the real Lunar HUD/menu: Lunar's
+mixins patch the game, our agent rides on top as `-agentpath`.
+
+Code: `crates/ojbs-launch/src/genesis.rs` (the whole module), dispatched from
+`crates/ojbs-launch/src/main.rs` (`genesis` at ~line 817). Recipe origin:
+`research/137-lunar-client-qt-re.md` §3.2.
+
+## Command and flags
+
+```powershell
+ojbs-launch genesis [--dry-run] [--serve-ipc|--no-serve-ipc] [--ipc-port <port>]
+    [--agent <dll>] [--agent-options <opts>] [--java <path>] [--server <host>]
+    [--keep-accounts] [--username <name>] [--uuid <32hex>] [--access-token <tok>]
+    [--game-dir <dir>] [--lunar-dir <dir>] [--xmx <size>]
+    [--width <px>] [--height <px>] [--fullscreen] [--jvm-arg <arg>]
+```
+
+- `--dry-run` prints the exact Genesis argv and spawns nothing. Always run it
+  first; it is the only cheap way to see classpath order and JVM flags.
+- `--serve-ipc` is the default: the launcher hosts GameIPC (see `gameipc-auth`)
+  on `--ipc-port` (or the 28190-28219 range) before the game starts.
+- `--agent <dll>` becomes `-agentpath:<dll>[=<options>]`, placed after the fixed
+  properties and before `-cp`.
+- `--access-token` defaults to `"0"` (offline). Any other value skips the
+  accounts swap entirely.
+
+Defaults: Lunar dir `%USERPROFILE%\.lunarclient`, game dir from the Lunar
+launcher profile (`%APPDATA%\.minecraft` fallback), JRE ranked 17 > 21 > 25 >
+`JAVA_HOME`, window 1280x720.
+
+## What the launcher resolves
+
+- Multiver classpath order: version mapping jar first, then optifine, common,
+  legacy, optional modern, lang, genesis, optional multi-version mappings,
+  `lunar.jar` last.
+- Natives: first dir under `offline\multiver\natives` with `lwjgl64.dll` **and**
+  `resources\` (Ultralight needs `resources\icudt67l.dat`), else the first with
+  the DLL.
+- UI: newest `ui\<sha1>` with `index.html` + `static\index.js`; the `ui`
+  parent never qualifies.
+- JVM prelude includes `-Dlunar.webosr.url=file:index.html`,
+  `-Djava.library.path=<natives>`, `-Dichor.usingIsolatedProfiles=true`,
+  `-Dichor.fabric.localModPath=<profiles\1.8\mods>`,
+  `-XX:+DisableAttachMechanism`, the G1 flag set and the module opens/exports
+  (`--add-modules jdk.naming.dns`, `--add-opens java.base/java.io`).
+- Working directory is `offline\multiver`; `--workingDirectory .` and
+  `--classpathDir <multiver>` follow.
+
+## Account store rules
+
+The store is `%USERPROFILE%\.lunarclient\settings\game\accounts.json`.
+`AccountsSwap` (`genesis.rs`):
+
+1. Restores any leftover swap from a crashed run (`accounts.json.swap.pending`
+   marker + `accounts.json.ojbs-bak`).
+2. Backs up the original bytes, writes the marker `{"created": <absent>}`.
+3. Merges the offline legacy entry (token `"0"`, expiry `1970-01-01T00:00:00Z`,
+   `type: "Xbox"`, `legacy: true`) and makes it `activeAccountLocalId`.
+4. Restores the original byte-for-byte on exit/Drop; an absent original is
+   deleted again.
+
+`--keep-accounts` alone leaves the swapped entry in place after exit (marker
+removed, backup kept). `--keep-accounts` **plus a non-`"0"` access token**
+(`tools/genesis-live.ps1 -KeepAccounts` passes `--access-token 1`) makes
+`offline_auth` false, so Genesis never touches the store at all and the real
+account joins. Never point a token-carrying run at a log.
+
+## The live rig: `tools/genesis-live.ps1`
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\genesis-live.ps1 -DryRun
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\genesis-live.ps1 -TimeoutSec 240
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\genesis-live.ps1 -Server astralmc.cc -NoAgent
+```
+
+Parameters: `-Server` (host[:port] quickplay), `-TimeoutSec` (240),
+`-KeepOpen`, `-NoAgent`, `-KeepAccounts`, `-AgentOptions`
+(default `hooks=frame|hud`), `-OutDir` (`%TEMP%\ojbs-genesis-live`),
+`-DryRun`, `-Java` (javaw.exe or JRE home).
+
+The script rebuilds `ojbs-launch`/`ojbs_agent` when stale, starts the launcher
+hidden with logs redirected, records the Genesis `javaw` child **while the
+launcher is alive**, waits for the LWJGL window, captures every 5 s with a
+PrintWindow(2/3) -> screen BitBlt ladder validated by pixel content, and writes
+`capture-NN.png`, `final.png`, `game-out.log`, `game-err.log`, `summary.txt`
+and the fresh `ichor-boot.log`.
+
+## Identity-checked cleanup
+
+A pid is never identity - Windows recycles pids. The rig stores
+(hwnd, pid, image path, creation time) for the window and (process object,
+start time, image path) for javaw/launcher, revalidates before every capture,
+and `Stop-VerifiedProcess` refuses to kill when the start time or image differs.
+It kills javaw first: the launcher's `wait()` then returns and `AccountsSwap`'s
+Drop restores `accounts.json` before it exits. `-KeepOpen` skips cleanup. The
+rig's own kill shows as exit code `0xffffffff` and is reported as cleanup, not
+a crash.
+
+## What one run proves
+
+- Genesis booted Lunar's real Ichor pipeline (a good bake logs ~19,039 classes;
+  a vanilla bake is ~4,389 - a much lower count means a bad classpath).
+- The WebOSR UI and Lunar HUD can open under the real platform.
+- The agent attached and hooked frame/HUD without killing the game.
+- It does **not** prove pixel parity or every subsystem - capture and inspect
+  the artifacts, and treat a crash line in `summary.txt` as a failed run.
