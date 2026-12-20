@@ -39,12 +39,24 @@ registry, the real mod menu opens, WebOSR routes render with zero console errors
 Rust rasterizer covers 25 elements with per-element golden hashes. Still open: per-element
 pixel attribution, the remaining Lunar elements, and the Rust port.
 
-## Where our HUD stands (`research/82`, `84`)
+## Where our HUD stands (`research/82`, `84`; `java/ojbs-helper/src/OjbsHelper.java:360-434`)
 
-The helper carries 23 HUD elements plus a separate chat overlay; 19 map to a Lunar element and
-4 are ours (`watermark`, `staff_list`, `xp_bar`, `food_bar`). None is FULL - every existing
-path is PARTIAL (options, render math or editor behaviour diverge), and the Rust HUD draws the
-same 23 ids with reduced content. Treat the real Lunar HUD as the oracle, never our port.
+After the second parity pass (`d968036`) the helper carries 70 element ids: 27 DRAW, 25
+PARTIAL, 0 MISSING, 17 OURS (+1 alias). The Lunar inventory is 52 rows; the Rust HUD draws the
+same ids with reduced content. DRAW is content only - a row's editor/option surface can still
+be PARTIAL, which is the matrix's "none reaches FULL". Treat the real Lunar HUD as the oracle,
+never our port.
+
+Two vocabularies, both in the mapping table comment:
+
+- Inventory table: DRAW / PARTIAL / MISSING / OURS.
+- Source map: **EXACT** (format/geometry ported from the named source method), **INERT**
+  (source behaviour known but its data is not reachable from the helper - the draw path
+  exists, the value stays at Lunar's default/zero, and the exact helper getter still needed
+  is named), **OURS** (no Lunar counterpart; default DISABLED).
+
+Never upgrade an INERT row by inventing a plausible value; name the getter instead. New rows
+go in both tables with the Lunar source method and our draw function.
 
 HUD textures (`research/129`): elements draw from ~40 named textures; `lunar:icons/icons.png`
 is the only true atlas and its UV space is 256x256 logical even though the file is 512x512.
