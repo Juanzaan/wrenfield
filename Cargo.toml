@@ -13,8 +13,6 @@ members = [
     "crates/ojbs-proto",
     "crates/ojbs-replay",
     "crates/ojbs-apollo-mock",
-    "tools/native-bench",
-    "tools/variant-select",
 ]
 exclude = [
     "vendor/image-webp",
