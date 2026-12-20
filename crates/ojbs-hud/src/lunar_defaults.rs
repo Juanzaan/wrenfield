@@ -217,7 +217,10 @@ mod tests {
         let mut seen = std::collections::HashSet::new();
         for (id, lunar_id) in LUNAR_TWINS {
             assert!(seen.insert(*id), "{id} is mapped once");
-            assert!(registry.get(id).is_some(), "{id} is a HUD module");
+            assert!(
+                registry.get(id).is_some() || crate::hud_render::native_kind(id).is_some(),
+                "{id} is drawn by a HUD path"
+            );
             assert_eq!(twin(id), Some(*lunar_id));
             let d = element(lunar_id)
                 .unwrap_or_else(|| panic!("{lunar_id} is missing from the JSON"));

@@ -522,6 +522,28 @@ impl Canvas {
 
     // ----- compositing -----
 
+    /// Alpha-composites straight RGBA8 pixels onto the canvas.
+    ///
+    /// `rgba` is row-major, `width * height * 4` bytes with `[r, g, b, a]` per
+    /// pixel - the [`ojbs_render::hud_raster::HudRaster`] layout. The canvas
+    /// stores premultiplied ARGB, which is exactly the 32-bit BI_RGB DIB the
+    /// layered window is updated from, so a renderer's output can be blitted
+    /// straight into the frame.
+    pub fn blit_rgba(&mut self, rgba: &[u8]) {
+        let width = self.width as usize;
+        if width == 0 {
+            return;
+        }
+        for (index, px) in rgba.chunks_exact(4).take(self.pixels.len()).enumerate() {
+            if px[3] == 0 {
+                continue;
+            }
+            let x = (index % width) as i32;
+            let y = (index / width) as i32;
+            self.blend(x, y, [px[0], px[1], px[2], px[3]], 1.0);
+        }
+    }
+
     fn blend(&mut self, x: i32, y: i32, color: [u8; 4], cov: f32) {
         if x < 0 || y < 0 || x >= self.width as i32 || y >= self.height as i32 {
             return;

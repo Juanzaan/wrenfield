@@ -116,6 +116,27 @@ pub fn render_with_cache(
 ) -> Vec<ElementRect> {
     canvas.clear();
     let base = cfg.hud.scale;
+    let (width, height) = (canvas.width(), canvas.height());
+
+    // The Lunar-exact rasterizer owns every element it models. It paints a
+    // straight-alpha RGBA canvas; blitting it here premultiplies into the ARGB
+    // frame the layered window DIB reads.
+    if let Some((raster, drawn)) =
+        crate::hud_render::render_native(cfg, input, now, local, state, width, height)
+    {
+        for (kind, layout) in &drawn {
+            let Some(id) = crate::hud_render::module_id(*kind) else {
+                continue;
+            };
+            if let Some(rect) =
+                crate::hud_render::visible_rect(layout.rect, width as f32, height as f32)
+            {
+                canvas.note_bounds(id, rect.x, rect.y, rect.w, rect.h);
+            }
+        }
+        canvas.blit_rgba(raster.to_rgba_bytes());
+    }
+
     let mut placeholders = 0usize;
     let modules = extended_registry();
     // panelIndex orders the stack (Lunar `fxusgpcgbaixqy`); ties and unset modules keep
@@ -123,6 +144,9 @@ pub fn render_with_cache(
     // the registry: every declared row is visited, registered rows dispatch through the
     // HUD module registry and the rest get a bounded placeholder.
     for id in ordered_ids_with_extras(cfg) {
+        if crate::hud_render::native_kind(id).is_some() {
+            continue;
+        }
         let synthetic = cfg
             .module(id)
             .is_none()
@@ -587,16 +611,6 @@ fn place(
     (x, y)
 }
 
-/// Lunar's HUD corner radius (`HUD_CORNER_RADIUS = 4`), in canvas pixels. The
-/// `roundedCorners` option (default on, matching the helper) squares the corners when off.
-fn corner_radius(m: &ModuleConfig, s: f32) -> f32 {
-    if m.option_bool("roundedCorners").unwrap_or(true) {
-        4.0 * s
-    } else {
-        0.0
-    }
-}
-
 /// Shared panel chrome: the `background` fill plus the optional `border`, both at the
 /// style's radius. Every HUD panel goes through here so radius, fill and border cannot
 /// drift apart between elements.
@@ -804,117 +818,10 @@ pub(crate) fn draw_lines_hud(
 // Bespoke modules
 // ---------------------------------------------------------------------------
 
-pub(crate) fn draw_watermark_custom(
-    canvas: &mut Canvas,
-    ctx: &mut HudContext<'_>,
-    cache: &mut HudCache,
-    s: f32,
-) {
-    let cfg = ctx.cfg;
-    let Some(m) = enabled_module(cfg, "watermark") else {
-        return;
-    };
-    let style = HudStyle::from_module(m);
-    let style_rev = style.revision();
-    let text = m.option_str("text").unwrap_or("ojbs");
-    let brand_px = 15.0 * s;
-    let sub_px = 11.0 * s;
-    let pad = 9.0 * s;
-    let h = 28.0 * s;
-    let brand_metrics = cached_measure(canvas, cache, "watermark", 0, text, brand_px, style_rev);
-    let sub_text = " rust";
-    let sub_metrics = cached_measure(canvas, cache, "watermark", 1, sub_text, sub_px, style_rev);
-    let w = pad * 2.0 + 3.0 * s + brand_metrics.width + sub_metrics.width;
-    let cw = canvas.width() as f32;
-    let ch = canvas.height() as f32;
-    let (x, y) = place(canvas, "watermark", m, w, h, cw, ch, s);
-
-    draw_panel_styled(canvas, &style, x, y, w, h, s);
-    canvas.fill_rounded_rect(
-        x + 4.0 * s,
-        y + 6.0 * s,
-        2.5 * s,
-        h - 12.0 * s,
-        1.25 * s,
-        argb_to_rgba(ACCENT_ARGB),
-    );
-
-    let line_h = brand_metrics.line_height.max(sub_metrics.line_height);
-    let top = crate::canvas::lunar_text_top(y, h, line_h);
-    let mut cx = x + pad + 3.0 * s;
-    cx += cached_draw(
-        canvas, cache, "watermark", 0, cx, top, text, brand_px, style.text_rgba(), style.shadow, s,
-        style_rev,
-    );
-    cached_draw(
-        canvas, cache, "watermark", 1, cx, top, sub_text, sub_px,
-        argb_to_rgba(SUBTLE_TEXT_ARGB), style.shadow, s, style_rev,
-    );
-}
-
 /// Lunar's CPS line: `0 | 0 CPS`.
+#[allow(dead_code)] // documented Lunar text format, covered by tests; the rasterizer formats its own lines
 pub fn format_cps(left: usize, right: usize) -> String {
     format!("{left} | {right} CPS")
-}
-
-pub(crate) fn draw_cps_custom(
-    canvas: &mut Canvas,
-    ctx: &mut HudContext<'_>,
-    cache: &mut HudCache,
-    s: f32,
-) {
-    let cfg = ctx.cfg;
-    let Some(m) = enabled_module(cfg, "cps") else {
-        return;
-    };
-    let style = HudStyle::from_module_for("cps", m);
-    let style_rev = style.revision();
-    let (left, right) = ctx.input.cps_values(ctx.now);
-
-    let px = 13.0 * s;
-    let pad = 9.0 * s;
-    let h = 24.0 * s;
-
-    // Lunar's line: `0 | 0 CPS` (the old panel said `L 0 R 0`).
-    let left_text = left.to_string();
-    let sep = " | ";
-    let right_text = right.to_string();
-    let suffix = " CPS";
-    let whole = format_cps(left, right);
-    let whole_metrics = cached_measure(canvas, cache, "cps", 0, &whole, px, style_rev);
-    let w = pad * 2.0 + whole_metrics.width;
-    let cw = canvas.width() as f32;
-    let ch = canvas.height() as f32;
-    let (x, y) = place(canvas, "cps", m, w, h, cw, ch, s);
-
-    draw_panel_styled(canvas, &style, x, y, w, h, s);
-
-    let top = crate::canvas::lunar_text_top(y, h, whole_metrics.line_height);
-    let mut cx = x + pad;
-    let left_color = if left > 0 {
-        argb_to_rgba(ACCENT_ARGB)
-    } else {
-        style.text_rgba()
-    };
-    cx += cached_draw(
-        canvas, cache, "cps", 1, cx, top, &left_text, px, left_color, style.shadow, s, style_rev,
-    );
-    cx += cached_draw(
-        canvas, cache, "cps", 2, cx, top, sep, px, argb_to_rgba(SUBTLE_TEXT_ARGB),
-        style.shadow, s, style_rev,
-    );
-    let right_color = if right > 0 {
-        argb_to_rgba(ACCENT_ARGB)
-    } else {
-        style.text_rgba()
-    };
-    cx += cached_draw(
-        canvas, cache, "cps", 3, cx, top, &right_text, px, right_color, style.shadow, s, style_rev,
-    );
-    cached_draw(
-        canvas, cache, "cps", 4, cx, top, suffix, px, style.text_rgba(), style.shadow, s,
-        style_rev,
-    );
 }
 
 pub(crate) fn draw_keystrokes_custom(
@@ -992,6 +899,7 @@ pub(crate) fn draw_keystrokes_custom(
 ///
 /// Sectors are 90 degrees wide with the boundary halfway between two cardinals. An exact
 /// boundary stays on the lower sector, so 45 degrees reads S, never W.
+#[allow(dead_code)] // documented Lunar text format, covered by tests
 pub fn compass_direction(yaw: f32) -> &'static str {
     let turns = yaw / 90.0;
     let sector = if turns.fract().abs() == 0.5 {
@@ -1006,6 +914,7 @@ pub fn compass_direction(yaw: f32) -> &'static str {
 /// the compass facing. With `labels` the segments are prefixed (`X:`, `Y:`, `Z:`,
 /// `C:`); without, just the values. The biome segment needs a biome in the snapshot,
 /// which [`GameState`] does not carry yet.
+#[allow(dead_code)] // documented Lunar text format, covered by tests
 pub fn format_xyz(state: &GameState, labels: bool) -> String {
     let (x, y, z) = (state.x, state.y, state.z);
     let chunk_x = (x.floor() as i64).div_euclid(16);
@@ -1019,6 +928,7 @@ pub fn format_xyz(state: &GameState, labels: bool) -> String {
 }
 
 /// Lunar's FPS line: `60 FPS` (the number first).
+#[allow(dead_code)] // documented Lunar text format, covered by tests
 pub fn format_fps(fps: i32) -> String {
     format!("{fps} FPS")
 }
@@ -1358,6 +1268,43 @@ mod tests {
         assert!(painted(&canvas, 0, 0, 400, 110) > 500, "watermark + clock should paint top-left");
         assert!(painted(&canvas, 0, 560, 400, 720) > 300, "cps should paint bottom-left");
         assert!(painted(&canvas, 1000, 500, 1280, 720) > 800, "keystrokes should paint bottom-right");
+    }
+
+    #[test]
+    fn custom_oneclient_elements_draw_after_the_lunar_raster() {
+        let mut canvas = test_canvas();
+        let mut cfg = Config::new();
+        for def in ojbs_core::REGISTRY {
+            cfg.modules.get_mut(def.id).unwrap().enabled = def.id == "watermark";
+        }
+        crate::hud_extras::ensure_config_rows(&mut cfg);
+        for def in crate::hud_extras::EXTRAS {
+            cfg.modules.get_mut(def.id).unwrap().enabled = false;
+        }
+        pin(&mut cfg, "watermark", LunarAnchor::TopLeft, 14, 14);
+        let m = cfg.modules.get_mut("custom-text").unwrap();
+        m.enabled = true;
+        set_lunar_anchor(m, LunarAnchor::BottomRight);
+        m.dx = 20;
+        m.dy = 20;
+        m.options
+            .insert("text".into(), serde_json::Value::String("bench".into()));
+
+        let mut input = InputState::new();
+        render(
+            &mut canvas,
+            &cfg,
+            &mut input,
+            Instant::now(),
+            LocalTime::new(0, 0, 0),
+            None,
+            0,
+        );
+        assert!(painted(&canvas, 0, 0, 400, 80) > 0, "the Lunar raster element paints");
+        assert!(
+            painted(&canvas, 1000, 620, 1280, 720) > 0,
+            "the OneClient custom element paints on the same frame"
+        );
     }
 
     #[test]
@@ -1887,7 +1834,7 @@ mod tests {
     }
 
     #[test]
-    fn panel_chrome_reads_rounded_and_border_options() {
+    fn panel_chrome_reads_border_and_background_options() {
         let mut cfg = Config::new();
         for def in ojbs_core::REGISTRY {
             cfg.modules.get_mut(def.id).unwrap().enabled = def.id == "coordinates";
@@ -1910,35 +1857,11 @@ mod tests {
             canvas.pixels().to_vec()
         }
         let mut canvas = test_canvas();
-        // Defaults: radius 4 and no border, the helper's boolean defaults.
+        // Defaults: background on, no border (the framework's boolean defaults).
         let defaults = paint(&mut canvas, &cfg, &state);
-        assert_eq!(
-            corner_radius(cfg.module("coordinates").unwrap(), 1.0),
-            4.0
-        );
-        cfg.modules
-            .get_mut("coordinates")
-            .unwrap()
-            .options
-            .insert("roundedCorners".into(), Value::from(false));
-        assert_eq!(
-            corner_radius(cfg.module("coordinates").unwrap(), 1.0),
-            0.0
-        );
-        let square = paint(&mut canvas, &cfg, &state);
         let lit = |px: &[u32]| px.iter().filter(|&&p| p != 0).count();
-        assert!(
-            lit(&square) > lit(&defaults),
-            "square corners cover more pixels ({} -> {})",
-            lit(&defaults),
-            lit(&square)
-        );
+        assert!(lit(&defaults) > 0);
 
-        cfg.modules
-            .get_mut("coordinates")
-            .unwrap()
-            .options
-            .insert("roundedCorners".into(), Value::from(true));
         cfg.modules
             .get_mut("coordinates")
             .unwrap()
@@ -1951,6 +1874,20 @@ mod tests {
             .filter(|(a, b)| a != b)
             .count();
         assert!(changed > 0, "border=true repaints the outline ({changed} pixels)");
+
+        cfg.modules
+            .get_mut("coordinates")
+            .unwrap()
+            .options
+            .insert("background".into(), Value::from(false));
+        let bare = paint(&mut canvas, &cfg, &state);
+        assert!(
+            lit(&bare) < lit(&bordered),
+            "background=false drops the panel fill ({} -> {})",
+            lit(&bordered),
+            lit(&bare)
+        );
+        assert!(lit(&bare) > 0, "text still draws without a background");
     }
 
     #[test]

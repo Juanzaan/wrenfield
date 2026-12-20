@@ -4,6 +4,7 @@ mod hud;
 mod hud_cache;
 mod hud_extras;
 mod hud_modules;
+mod hud_render;
 mod hud_style;
 mod lunar;
 mod lunar_chrome;

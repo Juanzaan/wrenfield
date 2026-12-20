@@ -16,8 +16,8 @@ use ojbs_core::{format_clock, Config, GameState, InputState, LocalTime, ModuleCo
 
 use crate::canvas::Canvas;
 use crate::hud::{
-    compass_direction, element_scale, format_day, format_fps, format_held_item,
-    format_playtime, format_reach, format_velocity, format_xyz, lunar_anchor, LunarAnchor,
+    element_scale, format_day, format_held_item, format_playtime, format_reach, format_velocity,
+    lunar_anchor, LunarAnchor,
 };
 use crate::hud_cache::HudCache;
 use crate::hud_extras::module_config;
@@ -342,46 +342,6 @@ fn clock_text(ctx: &mut HudContext<'_>) -> Option<String> {
     Some(format_clock(ctx.local, use_24h))
 }
 
-fn coordinates_text(ctx: &mut HudContext<'_>) -> Option<String> {
-    let state = ctx.state.filter(|st| st.in_game)?;
-    let labels = ctx
-        .cfg
-        .module("coordinates")
-        .and_then(|m| m.option_bool("labels"))
-        .unwrap_or(true);
-    Some(format_xyz(state, labels))
-}
-
-fn direction_text(ctx: &mut HudContext<'_>) -> Option<String> {
-    let state = ctx.state.filter(|st| st.in_game)?;
-    let facing = compass_direction(state.yaw);
-    Some(format!(
-        "Facing {facing}  yaw {:.1} pitch {:.1}",
-        state.yaw, state.pitch
-    ))
-}
-
-fn fps_text(ctx: &mut HudContext<'_>) -> Option<String> {
-    let state = ctx.state?;
-    Some(format_fps(state.fps))
-}
-
-fn ping_text(ctx: &mut HudContext<'_>) -> Option<String> {
-    let state = ctx.state?;
-    let text = if state.ping >= 0 {
-        format!("Ping {} ms", state.ping)
-    } else {
-        "Ping --".to_string()
-    };
-    Some(text)
-}
-
-fn armor_status_text(ctx: &mut HudContext<'_>) -> Option<String> {
-    let state = ctx.state.filter(|st| st.in_game)?;
-    let pct = (state.armor.clamp(0.0, 1.0) * 100.0).round() as i32;
-    Some(format!("Armor {pct}%"))
-}
-
 fn saturation_text(ctx: &mut HudContext<'_>) -> Option<String> {
     let state = ctx.state.filter(|st| st.in_game)?;
     Some(format!(
@@ -440,51 +400,6 @@ fn item_counter_text(ctx: &mut HudContext<'_>) -> Option<String> {
     }
 }
 
-/// Hostile snapshots may carry hundreds of effects; the panel only ever shows what fits,
-/// so the provider stops at this many before the draw pass applies the canvas cap.
-const MAX_EFFECT_ROWS: usize = 128;
-
-fn potion_effects_lines(ctx: &mut HudContext<'_>) -> Option<HudLines> {
-    let state = ctx.state.filter(|st| st.in_game)?;
-    if state.effects.is_empty() {
-        return None;
-    }
-    let lines: Vec<String> = state
-        .effects
-        .iter()
-        .take(MAX_EFFECT_ROWS)
-        .map(|e| e.label())
-        .collect();
-    Some(HudLines { title: None, lines })
-}
-
-fn scoreboard_lines(ctx: &mut HudContext<'_>) -> Option<HudLines> {
-    let state = ctx.state.filter(|st| st.in_game)?;
-    let title = ojbs_core::game_state::clean_display_text(
-        &state.sidebar_title,
-        ojbs_core::game_state::MAX_SIDEBAR_TITLE_CHARS,
-    );
-    let lines: Vec<String> = state
-        .sidebar_lines
-        .iter()
-        .take(ojbs_core::game_state::MAX_SIDEBAR_LINES)
-        .map(|line| {
-            ojbs_core::game_state::clean_display_text(
-                line,
-                ojbs_core::game_state::MAX_SIDEBAR_LINE_CHARS,
-            )
-        })
-        .filter(|line| !line.is_empty())
-        .collect();
-    if lines.is_empty() {
-        return None;
-    }
-    Some(HudLines {
-        title: if title.is_empty() { None } else { Some(title) },
-        lines,
-    })
-}
-
 const MAX_LIST_TITLE_CHARS: usize = 64;
 
 fn staff_list_lines(ctx: &mut HudContext<'_>) -> Option<HudLines> {
@@ -522,17 +437,12 @@ fn staff_list_lines(ctx: &mut HudContext<'_>) -> Option<HudLines> {
 // ---------------------------------------------------------------------------
 
 fn base_modules() -> Vec<Box<dyn HudModule>> {
+    // Native Lunar HUD elements (watermark, FPS, CPS, coordinates, direction, ping,
+    // potion effects, armour, scoreboard) are painted by the software rasterizer in
+    // `hud_render`; this registry only carries the rows it does not model.
     vec![
-        Box::new(CustomHud::new("watermark", crate::hud::draw_watermark_custom)),
         Box::new(TextHud::new("clock", clock_text)),
-        Box::new(CustomHud::new("cps", crate::hud::draw_cps_custom)),
         Box::new(CustomHud::new("keystrokes", crate::hud::draw_keystrokes_custom)),
-        Box::new(TextHud::new("coordinates", coordinates_text)),
-        Box::new(TextHud::new("direction", direction_text)),
-        Box::new(TextHud::new("fps", fps_text)),
-        Box::new(TextHud::new("ping", ping_text)),
-        Box::new(TextHud::new("armor-status", armor_status_text)),
-        Box::new(LinesHud::new("potion-effects", potion_effects_lines)),
         Box::new(TextHud::new("saturation", saturation_text)),
         Box::new(TextHud::new("potion-counter", potion_counter_text)),
         Box::new(TextHud::new("day-counter", day_counter_text)),
@@ -541,7 +451,6 @@ fn base_modules() -> Vec<Box<dyn HudModule>> {
         Box::new(TextHud::new("playtime", playtime_text)),
         Box::new(TextHud::new("velocity", velocity_text)),
         Box::new(TextHud::new("reach", reach_text)),
-        Box::new(LinesHud::new("scoreboard", scoreboard_lines)),
         Box::new(LinesHud::new("staff_list", staff_list_lines)),
         Box::new(TextHud::new("item_counter", item_counter_text)),
         Box::new(CustomHud::new("xp_bar", crate::hud::draw_xp_bar_custom)),
@@ -596,7 +505,7 @@ mod tests {
     fn registry_order_matches_the_implemented_catalog_rows() {
         let reg = registry();
         let ids = reg.ids();
-        assert_eq!(ids.len(), 23, "all implemented HUD rows are registered");
+        assert_eq!(ids.len(), 14, "only the non-native HUD rows are registered");
         assert_eq!(reg.len(), ids.len());
         assert!(!reg.is_empty());
         let implemented: Vec<&str> = REGISTRY
@@ -604,13 +513,27 @@ mod tests {
             .filter(|d| d.implemented)
             .map(|d| d.id)
             .collect();
-        assert_eq!(ids, implemented, "registry follows the core registry order");
-        let unique: std::collections::HashSet<&str> = ids.iter().copied().collect();
-        assert_eq!(unique.len(), ids.len(), "no duplicate module ids");
         for id in &ids {
+            assert!(implemented.contains(id), "{id} is an implemented catalog row");
             let def = find(id).unwrap_or_else(|| panic!("{id} missing from core registry"));
             assert!(def.implemented);
             assert!(reg.get(id).is_some());
+        }
+        let unique: std::collections::HashSet<&str> = ids.iter().copied().collect();
+        assert_eq!(unique.len(), ids.len(), "no duplicate module ids");
+        // The Lunar-native rows moved to the software rasterizer (`hud_render`).
+        for id in [
+            "watermark",
+            "fps",
+            "cps",
+            "coordinates",
+            "direction",
+            "ping",
+            "armor-status",
+            "potion-effects",
+            "scoreboard",
+        ] {
+            assert!(reg.get(id).is_none(), "{id} is drawn by the rasterizer");
         }
         assert!(reg.get("zoom").is_none(), "inert catalog rows stay placeholders");
         assert!(reg.get("not-a-module").is_none());
@@ -626,33 +549,33 @@ mod tests {
         assert!(reg.enabled(&cfg).is_empty());
         assert!(reg.enabled_ids(&cfg).is_empty());
 
-        cfg.modules.get_mut("fps").unwrap().enabled = true;
         cfg.modules.get_mut("clock").unwrap().enabled = true;
-        assert_eq!(reg.enabled_ids(&cfg), vec!["clock", "fps"], "registry order");
+        cfg.modules.get_mut("saturation").unwrap().enabled = true;
+        assert_eq!(reg.enabled_ids(&cfg), vec!["clock", "saturation"], "registry order");
 
         // panelIndex drives the draw stack order, unset last, ties stable.
-        crate::hud::set_panel_index(cfg.modules.get_mut("fps").unwrap(), 1);
+        crate::hud::set_panel_index(cfg.modules.get_mut("saturation").unwrap(), 1);
         crate::hud::set_panel_index(cfg.modules.get_mut("clock").unwrap(), 5);
         let ordered: Vec<&str> = reg.ordered_enabled(&cfg).iter().map(|m| m.id()).collect();
-        assert_eq!(ordered, vec!["fps", "clock"]);
-        let module = reg.get("fps").unwrap();
+        assert_eq!(ordered, vec!["saturation", "clock"]);
+        let module = reg.get("clock").unwrap();
         assert!(module.enabled(&cfg));
-        assert!(!reg.get("ping").unwrap().enabled(&cfg));
+        assert!(!reg.get("memory").unwrap().enabled(&cfg));
     }
 
     #[test]
     fn module_accessors_read_anchor_offsets_scale_and_style_from_config() {
         let reg = registry();
         let mut cfg = Config::new();
-        let fps = reg.get("fps").unwrap();
-        let def = ojbs_core::find("fps").unwrap();
-        assert_eq!(fps.anchor(&cfg), LunarAnchor::from_anchor(def.default_anchor));
-        let (dx, dy) = fps.offsets(&cfg);
+        let clock = reg.get("clock").unwrap();
+        let def = ojbs_core::find("clock").unwrap();
+        assert_eq!(clock.anchor(&cfg), LunarAnchor::from_anchor(def.default_anchor));
+        let (dx, dy) = clock.offsets(&cfg);
         assert_eq!((dx, dy), (def.default_dx, def.default_dy));
-        assert_eq!(fps.scale(&cfg), 1.0);
+        assert_eq!(clock.scale(&cfg), 1.0);
 
         let (x, y) = {
-            let m = cfg.modules.get_mut("fps").unwrap();
+            let m = cfg.modules.get_mut("clock").unwrap();
             set_lunar_anchor(m, LunarAnchor::BottomCenterRight);
             m.dx = 10;
             m.dy = 20;
@@ -662,10 +585,10 @@ mod tests {
             // Anchor math still resolves through the shared Lunar model with the config row.
             resolve_lunar_position(m, 100.0, 30.0, 1920.0, 1080.0, 1.0)
         };
-        assert_eq!(fps.anchor(&cfg), LunarAnchor::BottomCenterRight);
-        assert_eq!(fps.offsets(&cfg), (10, 20));
-        assert_eq!(fps.scale(&cfg), 2.0);
-        let style = fps.style(&cfg);
+        assert_eq!(clock.anchor(&cfg), LunarAnchor::BottomCenterRight);
+        assert_eq!(clock.offsets(&cfg), (10, 20));
+        assert_eq!(clock.scale(&cfg), 2.0);
+        let style = clock.style(&cfg);
         assert!(!style.background);
         assert!(style.border);
         assert_eq!(style.radius, 4.0);
@@ -679,12 +602,16 @@ mod tests {
         let cfg = Config::new();
         let state = GameState {
             in_game: true,
-            fps: 144,
+            saturation: 3.5,
+            food: 14.0,
             ..Default::default()
         };
         let mut c = ctx(&cfg, Some(&state));
-        let fps = registry().get("fps").unwrap();
-        assert_eq!(fps.content(&mut c), crate::hud_modules::HudContent::Text("144 FPS".into()));
+        let saturation = registry().get("saturation").unwrap();
+        assert_eq!(
+            saturation.content(&mut c),
+            crate::hud_modules::HudContent::Text("Saturation 3.5  Food 14".into())
+        );
         let clock = registry().get("clock").unwrap();
         assert_eq!(
             clock.content(&mut c),
@@ -692,30 +619,30 @@ mod tests {
         );
         // No state: state-driven modules return None, clock still returns text.
         let mut none_ctx = ctx(&cfg, None);
-        assert_eq!(fps.content(&mut none_ctx), HudContent::None);
+        assert_eq!(saturation.content(&mut none_ctx), HudContent::None);
         assert!(matches!(clock.content(&mut none_ctx), HudContent::Text(_)));
     }
 
     #[test]
     fn config_round_trip_preserves_registry_anchor_offsets_and_options() {
         let mut cfg = Config::new();
-        cfg.modules.get_mut("fps").unwrap().enabled = false;
-        let fps = cfg.modules.get_mut("fps").unwrap();
-        set_lunar_anchor(fps, LunarAnchor::BottomRight);
-        fps.dx = 33;
-        fps.dy = 44;
-        fps.options.insert("scale".into(), Value::from(1.5));
-        fps.options.insert("border".into(), Value::from(true));
+        cfg.modules.get_mut("clock").unwrap().enabled = false;
+        let clock = cfg.modules.get_mut("clock").unwrap();
+        set_lunar_anchor(clock, LunarAnchor::BottomRight);
+        clock.dx = 33;
+        clock.dy = 44;
+        clock.options.insert("scale".into(), Value::from(1.5));
+        clock.options.insert("border".into(), Value::from(true));
         let json = cfg.to_json_string();
         let back = Config::from_json_str(&json).unwrap();
         assert_eq!(back, cfg);
         let reg = registry();
-        let fps = reg.get("fps").unwrap();
-        assert!(!fps.enabled(&back));
-        assert_eq!(fps.anchor(&back), LunarAnchor::BottomRight);
-        assert_eq!(fps.offsets(&back), (33, 44));
-        assert_eq!(fps.scale(&back), 1.5);
-        assert!(fps.style(&back).border);
+        let clock = reg.get("clock").unwrap();
+        assert!(!clock.enabled(&back));
+        assert_eq!(clock.anchor(&back), LunarAnchor::BottomRight);
+        assert_eq!(clock.offsets(&back), (33, 44));
+        assert_eq!(clock.scale(&back), 1.5);
+        assert!(clock.style(&back).border);
         // Hotkeys survive the round trip too (F6 = keystrokes, F7 = cps).
         assert_eq!(back.module("keystrokes").unwrap().keybind, "F6");
         assert_eq!(back.module("cps").unwrap().keybind, "F7");
