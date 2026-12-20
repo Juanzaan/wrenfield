@@ -1652,6 +1652,33 @@ public final class OjbsWorld {
         }
     }
 
+    /** Boolean system property, or {@code fallback} when absent/unreadable. Never throws. */
+    private static boolean readBooleanProperty(String key, boolean fallback) {
+        try {
+            String value = System.getProperty(key);
+            return value == null ? fallback : Boolean.parseBoolean(value.trim());
+        } catch (Throwable t) {
+            return fallback;
+        }
+    }
+
+    /** Float system property clamped to {@code min..max}; fallback when invalid. Never throws. */
+    private static float readFloatProperty(String key, float fallback, float min, float max) {
+        try {
+            String value = System.getProperty(key);
+            if (value == null) {
+                return fallback;
+            }
+            float parsed = Float.parseFloat(value.trim());
+            if (Float.isNaN(parsed) || Float.isInfinite(parsed)) {
+                return fallback;
+            }
+            return parsed < min ? min : (parsed > max ? max : parsed);
+        } catch (Throwable t) {
+            return fallback;
+        }
+    }
+
     /** Toggle the entity-hook wireframe box at runtime. */
     public static void setEntityDebug(boolean enabled) {
         entityDebug = enabled;
@@ -3785,8 +3812,13 @@ public final class OjbsWorld {
 
     /** {@link #drawTextBackground(int)} shifted down by {@code yOffset} (nametag lines). */
     private static void drawTextBackground(int halfWidth, float yOffset) {
+        drawTextBackground(halfWidth, yOffset, 0.25f);
+    }
+
+    /** Backing quad with an explicit alpha (nametag lines scale 0.25 by the option). */
+    private static void drawTextBackground(int halfWidth, float yOffset, float alpha) {
         GL11.glDisable(GL11.GL_TEXTURE_2D);
-        GL11.glColor4f(0.0f, 0.0f, 0.0f, 0.25f);
+        GL11.glColor4f(0.0f, 0.0f, 0.0f, alpha);
         GL11.glBegin(GL11.GL_QUADS);
         GL11.glVertex3f(-halfWidth - 1, yOffset - 1.0f, 0.05f);
         GL11.glVertex3f(-halfWidth - 1, yOffset + 8.0f, 0.05f);
@@ -5451,6 +5483,55 @@ public final class OjbsWorld {
 
     // ---- Nametag override ------------------------------------------------------------------
 
+    // Lunar Nametags world-space options (Nametags.java). Lunar applies them through its
+    // nametag render event; the armed bjl#b(Lpr;DDD)V head hook is the same surface:
+    //   cbhjesvgirkvpq(entity)  hide when the mod/global toggle is off, when F1 hiding is
+    //                           on and the GUI is hidden, or when player tags are off
+    //   qqoctxtbctwmpn(entity)  hide the local player's tag in F5 while riding/carrying
+    //   aqwlqvdqarwlas()        background alpha = option * 0.25 on 1.8.9
+    //   udtuywpahlyoys()        nametagShadow on the drawn text
+    // The hide paths cancel vanilla outright (exact); opacity/shadow apply to the lines
+    // this class draws (Apollo/HCF replacement tags), because vanilla's own tag body is
+    // not reimplemented here. Values default to Lunar's and are settable at runtime.
+    private static volatile boolean nametagEnabled = readBooleanProperty("ojbs.nametag.enabled", true);
+    private static volatile boolean nametagPlayers = readBooleanProperty("ojbs.nametag.players", true);
+    private static volatile boolean nametagHideInF1 = readBooleanProperty("ojbs.nametag.hideInF1", false);
+    private static volatile boolean nametagHideF5Passengers =
+            readBooleanProperty("ojbs.nametag.hideF5Passengers", false);
+    private static volatile boolean nametagShadow = readBooleanProperty("ojbs.nametag.shadow", false);
+    private static volatile float nametagBackgroundOpacity =
+            clamp(readFloatProperty("ojbs.nametag.backgroundOpacity", 1.0f, 0.0f, 1.0f), 0.0f, 1.0f);
+
+    /** Lunar "nametag" main toggle (default true): false cancels every nametag. */
+    public static void setNametagEnabled(boolean enabled) {
+        nametagEnabled = enabled;
+    }
+
+    /** Lunar player-nametag toggle (default true): false cancels player nametags only. */
+    public static void setNametagPlayers(boolean show) {
+        nametagPlayers = show;
+    }
+
+    /** Lunar hideNametagsInF1 (default false): hide nametags while the HUD is hidden. */
+    public static void setNametagHideInF1(boolean hide) {
+        nametagHideInF1 = hide;
+    }
+
+    /** Lunar hideNametagF5Passengers (default false): hide the local tag while riding. */
+    public static void setNametagHideF5Passengers(boolean hide) {
+        nametagHideF5Passengers = hide;
+    }
+
+    /** Lunar nametagShadow (default false): draw replacement nametag lines with shadow. */
+    public static void setNametagShadow(boolean shadow) {
+        nametagShadow = shadow;
+    }
+
+    /** Lunar nametagBackgroundOpacity (0..1, default 1): 0.25 alpha quad times this. */
+    public static void setNametagBackgroundOpacity(float opacity) {
+        nametagBackgroundOpacity = clamp(opacity, 0.0f, 1.0f);
+    }
+
     /**
      * Nametag override for the agent's nametag hook. Call at the head of
      * {@code bjl#b(Lpr;DDD)V} (RendererLivingEntity.renderName) with {@code cancellable=true}
@@ -5461,8 +5542,8 @@ public final class OjbsWorld {
      * included), camera billboard, 0.02666667 scale, one 0.25-alpha background quad per
      * line, the through-walls 0x20FFFFFF pass with depth off and the white pass with depth
      * on. NONE/HIDDEN cancels without drawing; an unknown UUID returns false and vanilla
-     * keeps its line. The renderer overload matches the {@code this=true} callback shape.
-     * Never throws.
+     * keeps its line. Lunar's global/player/F1/F5 hides cancel every tag. The renderer
+     * overload matches the {@code this=true} callback shape. Never throws.
      */
     public static boolean renderNametagOverride(Object entity, double x, double y, double z) {
         try {
@@ -5477,7 +5558,18 @@ public final class OjbsWorld {
                 return false;
             }
             if (mc.t != null && mc.t.aA) {
-                return false;
+                // F1: vanilla draws no tag anyway; hideNametagsInF1 answers true if asked.
+                return nametagHideInF1;
+            }
+            if (!nametagEnabled) {
+                return true;
+            }
+            if (!nametagPlayers && e instanceof wn) {
+                return true;
+            }
+            // pk.l / pk.m are riddenByEntity / ridingEntity (declaration order in pk).
+            if (nametagHideF5Passengers && e == mc.h && (e.l != null || e.m != null)) {
+                return true;
             }
             if (e.ax()) {
                 return false;
@@ -5634,12 +5726,13 @@ public final class OjbsWorld {
             GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
             GL11.glAlphaFunc(GL11.GL_GREATER, 0.1f);
             // Background quads, one per line, exactly the vanilla extents.
+            float backgroundAlpha = 0.25f * nametagBackgroundOpacity;
             for (int i = 0; i < lineCount; i++) {
                 String line = nametagDrawLineAt(i, lines, fallbackName, hcfLine);
                 if (line == null || line.isEmpty()) {
                     continue;
                 }
-                drawTextBackground(mc.k.a(line) / 2, i * NAMETAG_LINE_PITCH);
+                drawTextBackground(mc.k.a(line) / 2, i * NAMETAG_LINE_PITCH, backgroundAlpha);
             }
             // Through-walls pass: vanilla draws the text at 0x20FFFFFF with the depth
             // test off, then enables depth and draws it again in white.
@@ -5651,7 +5744,7 @@ public final class OjbsWorld {
                     continue;
                 }
                 int w = mc.k.a(line);
-                mc.k.a(line, -w / 2.0f, i * NAMETAG_LINE_PITCH, 0x20FFFFFF, false);
+                mc.k.a(line, -w / 2.0f, i * NAMETAG_LINE_PITCH, 0x20FFFFFF, nametagShadow);
             }
             GL11.glEnable(GL11.GL_DEPTH_TEST);
             GL11.glDepthMask(true);
@@ -5661,7 +5754,7 @@ public final class OjbsWorld {
                     continue;
                 }
                 int w = mc.k.a(line);
-                mc.k.a(line, -w / 2.0f, i * NAMETAG_LINE_PITCH, 0xFFFFFFFF, false);
+                mc.k.a(line, -w / 2.0f, i * NAMETAG_LINE_PITCH, 0xFFFFFFFF, nametagShadow);
             }
         } finally {
             GL11.glMatrixMode(GL11.GL_MODELVIEW);

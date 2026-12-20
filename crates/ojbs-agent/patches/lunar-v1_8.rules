@@ -105,12 +105,13 @@ mixin=bfk#a(IF)V:head:ojbs.Hooks.onSetupFog:this=true
 mixin=bfk#f(F)V:head:ojbs.Hooks.onOrientCamera:this=true
 # updateFogColor HEAD (59 L634)
 mixin=bfk#i(F)V:head:ojbs.Hooks.onUpdateFogColor:this=true
-# getFOVModifier RETURN (59 L635)
-mixin=bfk#a(FZ)F:return:ojbs.Hooks.onGetFOV:this=true:mode=return
+# getFOVModifier RETURN (59 L635): identity wrapper retired to keep the registry under
+# MAX_RULES=64; Hooks.onGetFOV stays for when a real FOV override lands.
 # renderRainSnow HEAD (59 L637)
 mixin=bfk#c(F)V:head:ojbs.Hooks.onRenderRainSnow:this=true
-# hurtCameraEffect HEAD (59 L638)
-mixin=bfk#d(F)V:head:ojbs.Hooks.onHurtCamera:this=true
+# hurtCameraEffect HEAD cancellable: Lunar HurtCam (shake * intensity, old-tilt yaw zero).
+# The callback re-runs the exact 1.8.9 body and returns false at Lunar's defaults.
+mixin=bfk#d(F)V:head:ojbs.Hooks.onHurtCamera:cancellable=true:this=true
 # renderWorldPass HEAD (59 L639)
 mixin=bfk#a(IFJ)V:head:ojbs.Hooks.onRenderWorldPass:this=true
 member=bfk#interface:ojbs/EntityRendererBridge
@@ -194,8 +195,7 @@ member=bln#interface:ojbs/RenderPlayerBridge
 mixin=avn#a(CZ)F:return:ojbs.Hooks.onRenderChar:this=true:mode=return
 # renderStringAtPos HEAD (59 L770)
 mixin=avn#a(Ljava/lang/String;Z)V:head:ojbs.Hooks.onRenderStringAtPos:this=true
-# renderUnicodeChar RETURN (59 L770)
-mixin=avn#b(CZ)F:return:ojbs.Hooks.onRenderUnicodeChar:this=true:mode=return
+# renderUnicodeChar RETURN (59 L770): identity wrapper retired for MAX_RULES (see bfk).
 member=avn#interface:ojbs/FontRendererBridge
 
 # =====================================================================
@@ -208,6 +208,12 @@ member=bjh#interface:ojbs/RenderItemBridge
 # =====================================================================
 # adm - net/minecraft/world/World  (research/59 L118)
 # =====================================================================
+# getRainStrength RETURN: Lunar WeatherChanger rain override (natural/clear/rain/snow).
+# The vanilla call sites in Lunar's mixins are not in the named corpus; overriding the
+# getter reaches every consumer, and isRaining() is getRainStrength(1) > 0.2.
+mixin=adm#j(F)F:return:ojbs.Hooks.overrideRainStrength:mode=return
+# getThunderStrength RETURN: clear -> 0, thunderStorm -> 1, natural -> world value
+mixin=adm#h(F)F:return:ojbs.Hooks.overrideThunderStrength:mode=return
 member=adm#interface:ojbs/WorldBridge
 
 # =====================================================================

@@ -604,11 +604,90 @@ public final class Hooks {
         }
     }
 
-    /** {@code bfk#d(F)V} head (hurtCameraEffect): caches partial ticks. */
-    public static void onHurtCamera(bfk renderer, float partialTicks) {
+    // ---- Hurt cam (Lunar HurtCam) --------------------------------------------------------
+    // Source: com/moonsworth/lunar/client/mod/render/hurtcam/HurtCam.java and the two event
+    // payloads it handles, expebbmjyahque (one float "angle") and smsxisaiwruyxv (one float).
+    // Lunar's mixin is a @ModifyArg on hurtCameraEffect (research/59 sec 6.2): the shake angle
+    // is multiplied by hurtShakingIntensity (0 when disableHurtCam) and the attacked-at-yaw
+    // rotation is zeroed when oldCameraTilt is on. The 1.8.9 method (bfk.d(F)V, verified by
+    // javap) is: f = hurtTime - partialTicks; death rotate(40 - 8000/(deathTime + pt + 200));
+    // if f < 0 return; f /= maxHurtTime; f = MathHelper.sin(f^4 * PI); yaw = attackedAtYaw;
+    // rotate(-yaw, Y); rotate(-f*14, Z); rotate(f*14, Y). We re-run that exact body (the hook
+    // is head-cancellable) with Lunar's two modifiers; at Lunar's defaults (intensity 1, no
+    // disable, no old tilt) the callback returns false and vanilla runs untouched.
+    private static volatile float hurtCamIntensity =
+            readFloatProperty("ojbs.hurtCam.intensity", 1.0f, 0.0f, 2.0f);
+    private static volatile boolean hurtCamDisabled =
+            readBooleanProperty("ojbs.hurtCam.disable", false);
+    private static volatile boolean hurtCamOldTilt =
+            readBooleanProperty("ojbs.hurtCam.oldCameraTilt", false);
+
+    /** Sets hurtShakingIntensity (Lunar range 0..2, default 1). */
+    public static void setHurtCamIntensity(float value) {
+        hurtCamIntensity = value < 0.0f ? 0.0f : (value > 2.0f ? 2.0f : value);
+    }
+
+    /** Sets disableHurtCam (default false): intensity becomes 0. */
+    public static void setHurtCamDisabled(boolean disabled) {
+        hurtCamDisabled = disabled;
+    }
+
+    /** Sets oldCameraTilt (default false): drops the attacked-at-yaw rotation. */
+    public static void setHurtCamOldTilt(boolean oldTilt) {
+        hurtCamOldTilt = oldTilt;
+    }
+
+    /**
+     * {@code bfk#d(F)V} head, cancellable: applies the Lunar-modified hurt camera transform
+     * and returns true when it took over, false (vanilla runs) at Lunar's defaults. The
+     * rotation values and order are bytecode-exact against 1.8.9; the event-to-rotation
+     * mapping (angle = shake, second value = attackedAtYaw) is inferred from the two event
+     * shapes and the option names.
+     */
+    public static boolean onHurtCamera(bfk renderer, float partialTicks) {
         try {
             Hooks.partialTicks = partialTicks;
+            float intensity = hurtCamDisabled ? 0.0f : hurtCamIntensity;
+            boolean oldTilt = hurtCamOldTilt;
+            if (intensity == 1.0f && !oldTilt) {
+                return false;
+            }
+            ave minecraft = (ave) readField(renderer, "ave");
+            pk view = minecraft == null ? null : minecraft.ac();
+            if (!(view instanceof pr)) {
+                return false;
+            }
+            pr player = (pr) view;
+            float f = (float) player.au - partialTicks;
+            float deathAngle = 0.0f;
+            boolean dead = player.bn() <= 0.0f;
+            if (dead) {
+                float deathTime = (float) player.ax + partialTicks;
+                deathAngle = 40.0f - 8000.0f / (deathTime + 200.0f);
+            }
+            // Everything that can fail is computed before the first GL call, so a late
+            // failure can never leave half a rotation applied for vanilla to repeat.
+            float shake = 0.0f;
+            float yaw = 0.0f;
+            // Vanilla tests fcmpg + ifge: NaN falls through to the shake, like !(f < 0).
+            boolean shaking = !(f < 0.0f);
+            if (shaking) {
+                f /= (float) player.av;
+                f = ns.a(f * f * f * f * (float) Math.PI);
+                shake = f * 14.0f * intensity;
+                yaw = oldTilt ? 0.0f : player.aw;
+            }
+            if (dead) {
+                GL11.glRotatef(deathAngle, 0.0f, 0.0f, 1.0f);
+            }
+            if (shaking) {
+                GL11.glRotatef(-yaw, 0.0f, 1.0f, 0.0f);
+                GL11.glRotatef(-shake, 0.0f, 0.0f, 1.0f);
+                GL11.glRotatef(shake, 0.0f, 1.0f, 0.0f);
+            }
+            return true;
         } catch (Throwable ignored) {
+            return false;
         }
     }
 
@@ -705,6 +784,87 @@ public final class Hooks {
             cacheRenderGlobal(renderGlobal);
             cacheEntityWorld(entity);
         } catch (Throwable ignored) {
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // bdb / adm - net/minecraft/client/multiplayer/WorldClient + World
+    // ------------------------------------------------------------------
+    // Weather changer (Lunar WeatherChanger): client-side rain/thunder override.
+    // Source: com/moonsworth/lunar/client/mod/render/weatherchanger/WeatherChanger.java.
+    // Its two accessors are pbykekwtpefnaq() - rain strength, 0 when weatherMode is CLEAR,
+    // else the rainStrength option (0..1) - and jxtyorxmgdccto(vanillaStrength) - whether
+    // to render precipitation for NATURAL/RAIN/SNOW/CLEAR. The vanilla call sites live in
+    // Lunar's mixins, which the named corpus does not contain, so the semantic equivalent
+    // is used here: the two World getters every consumer (renderRainSnow, fog, sky,
+    // thunder sound, isRaining) reads are overridden. World.isRaining() is defined as
+    // getRainStrength(1) > 0.2 (verified in bdb/adm bytecode), so forcing the getter is
+    // exactly forcing the weather. Lunar's rain colour and lightning spawner are not
+    // expressible from these hooks (documented in the rules file).
+
+    /** Lunar weatherMode values (gtibxcywbftqyr.jwmcosmcshjsja order: natural, clear, rain, snow). */
+    public static final int WEATHER_NATURAL = 0;
+    public static final int WEATHER_CLEAR = 1;
+    public static final int WEATHER_RAIN = 2;
+    public static final int WEATHER_SNOW = 3;
+
+    private static volatile int weatherMode = readWeatherModeProperty();
+    private static volatile float weatherRainStrength =
+            readFloatProperty("ojbs.weather.rainStrength", 1.0f, 0.0f, 1.0f);
+    private static volatile boolean weatherThunderStorm =
+            readBooleanProperty("ojbs.weather.thunderStorm", false);
+
+    /** Sets weatherMode: {@link #WEATHER_NATURAL}, CLEAR, RAIN or SNOW. */
+    public static void setWeatherMode(int mode) {
+        weatherMode = mode < WEATHER_NATURAL || mode > WEATHER_SNOW ? WEATHER_NATURAL : mode;
+    }
+
+    /** Sets the rain strength used by RAIN/SNOW (Lunar range 0..1, default 1). */
+    public static void setWeatherRainStrength(float strength) {
+        weatherRainStrength = strength < 0.0f ? 0.0f : (strength > 1.0f ? 1.0f : strength);
+    }
+
+    /** Forces a thunderstorm (Lunar thunderStorm toggle, default false). */
+    public static void setWeatherThunderStorm(boolean thunder) {
+        weatherThunderStorm = thunder;
+    }
+
+    /**
+     * {@code adm#j(F)F} return-mode (World.getRainStrength): the Lunar rain override.
+     * NATURAL keeps the world value; CLEAR is 0; RAIN/SNOW is the configured strength.
+     */
+    public static float overrideRainStrength(float partialTicks, float value) {
+        try {
+            switch (weatherMode) {
+                case WEATHER_CLEAR:
+                    return 0.0f;
+                case WEATHER_RAIN:
+                case WEATHER_SNOW:
+                    return weatherRainStrength;
+                default:
+                    return value;
+            }
+        } catch (Throwable ignored) {
+            return value;
+        }
+    }
+
+    /**
+     * {@code adm#h(F)F} return-mode (World.getThunderStrength): CLEAR is 0, the
+     * thunderStorm toggle forces full thunder, NATURAL keeps the world value. The
+     * vanilla expression already multiplies by the (overridden) rain strength.
+     */
+    public static float overrideThunderStrength(float partialTicks, float value) {
+        try {
+            if (weatherMode == WEATHER_CLEAR) {
+                return 0.0f;
+            }
+            if (weatherThunderStorm) {
+                return value < 1.0f ? 1.0f : value;
+            }
+            return value;
+        } catch (Throwable ignored) {
+            return value;
         }
     }
 
@@ -3204,6 +3364,59 @@ public final class Hooks {
             return true;
         } catch (Throwable ignored) {
             return false;
+        }
+    }
+
+    /** Boolean system property, or {@code fallback} when absent/unreadable. Never throws. */
+    private static boolean readBooleanProperty(String key, boolean fallback) {
+        try {
+            String value = System.getProperty(key);
+            return value == null ? fallback : Boolean.parseBoolean(value.trim());
+        } catch (Throwable t) {
+            return fallback;
+        }
+    }
+
+    /**
+     * Float system property clamped to {@code min..max}; {@code fallback} when absent,
+     * unparsable or not finite. Never throws.
+     */
+    private static float readFloatProperty(String key, float fallback, float min, float max) {
+        try {
+            String value = System.getProperty(key);
+            if (value == null) {
+                return fallback;
+            }
+            float parsed = Float.parseFloat(value.trim());
+            if (Float.isNaN(parsed) || Float.isInfinite(parsed)) {
+                return fallback;
+            }
+            return parsed < min ? min : (parsed > max ? max : parsed);
+        } catch (Throwable t) {
+            return fallback;
+        }
+    }
+
+    /** {@code ojbs.weather.mode}: natural (default), clear, rain or snow. Never throws. */
+    private static int readWeatherModeProperty() {
+        try {
+            String value = System.getProperty("ojbs.weather.mode", "natural");
+            if (value == null) {
+                return WEATHER_NATURAL;
+            }
+            String mode = value.trim();
+            if ("clear".equalsIgnoreCase(mode)) {
+                return WEATHER_CLEAR;
+            }
+            if ("rain".equalsIgnoreCase(mode)) {
+                return WEATHER_RAIN;
+            }
+            if ("snow".equalsIgnoreCase(mode)) {
+                return WEATHER_SNOW;
+            }
+            return WEATHER_NATURAL;
+        } catch (Throwable t) {
+            return WEATHER_NATURAL;
         }
     }
 
