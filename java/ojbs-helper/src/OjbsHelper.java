@@ -231,6 +231,16 @@ public final class OjbsHelper {
     public static final int HUD_TEXT_COLOR = -1;
     /** Scoreboard header and body fill (Lunar {@code 0x50000000}). */
     public static final int HUD_SCOREBOARD_COLOR = 0x50000000;
+    /** Inventory HUD background tint when {@code backgroundColor} is off: -570425345. */
+    public static final int HUD_INVENTORY_TEXTURE_TINT = 0xDDFFFFFF;
+    /** Inventory HUD flat background when {@code mcBackground} is off: Integer.MIN_VALUE. */
+    public static final int HUD_INVENTORY_RECT_COLOR = 0x80000000;
+    /** Inventory HUD grid rule colour default: {@code gridColor} = Integer.MIN_VALUE. */
+    public static final int HUD_INVENTORY_GRID_COLOR = 0x80000000;
+    /** Tab header colour default: Lunar {@code Tab#headerColor} = {@code Integer.MIN_VALUE}. */
+    public static final int HUD_TAB_HEADER_COLOR = 0x80000000;
+    /** Tab footer colour default: Lunar {@code Tab#footerColor} = {@code Integer.MIN_VALUE}. */
+    public static final int HUD_TAB_FOOTER_COLOR = 0x80000000;
     /** Boss bar tint on 1.8.9: white, the vanilla texture is already coloured. */
     public static final int HUD_BOSSBAR_COLOR = -1;
     /** Boss bar tint on old Minecraft, where the bar texture is grey. */
@@ -419,7 +429,7 @@ public final class OjbsHelper {
     //  49  TOTEM_ANIMATION_OVERLAY_CHILD      -> totem-animation / 58          DRAW
     //  50  STICKY_NOTES                       -> sticky-notes / 59             DRAW
     //  51  HOTBAR_CUSTOMIZER                  -> hotbar-customizer / 60        DRAW
-    //  52  INVENTORY_HUD                     -> inventory-hud / 61            DRAW
+    //  52  INVENTORY_HUD                     -> inventory-hud / 61            EXACT background sheet (7,83,162,54) + grid
     //
     // OURS (no Lunar counterpart, kept on purpose):
     //   watermark / 0, staff_list / 19, xp_bar / 21, food_bar / 22,
@@ -458,10 +468,17 @@ public final class OjbsHelper {
     //   potion-effects (9) PotionEffects + Potioneffects3*      case 9           EXACT rows/durations/blink; icons + row sheet bound
     //   armor-status (8)   Armorstatus + ArmorStatusHud         case 8            EXACT sheet icons/durability/protection child
     //   keystrokes (3)     Keystrokes/wopwowcpwtdbjs            hudDrawKeystrokes EXACT W/A/S/D/SPACE/LMB/RMB; INERT mouse tracker
+    //                      sprint/sneak key icons: none in Lunar's keystrokes - the icons
+    //                      (lunar:icons/sprinting.png, sneaking.png) belong to ToggleSneakHud,
+    //                      a separate element outside our 71-row table. INERT.
     //   action-bar (35)    ActionBar                            case 35           EXACT vanilla action text
     //   titles (36)        Titles                               case 36           EXACT title/subtitle; showInHudEditor gate via setHudEditorOpen
     //   crosshair (37)     Crosshair                            case 37           EXACT bars/dot + vanilla sprite; INERT dynamic bow/attack
-    //   tab (44)           Tab                                  hudDrawTabList    EXACT 0x80000000 panel + head placeholder; INERT header/footer colours
+    //   tab (44)           Tab                                  hudDrawTabList    EXACT 0x80000000 panel + head placeholder;
+    //                      header/footer strings read from awh#h/#i; header/footer text
+    //                      colours from headerColor/footerColor (default 0x80000000, Tab.java).
+    //                      The overlay's draw body is not in the corpus: the colour's exact
+    //                      target is INFERRED as text, the defaults are EXACT.
     //   direction (5)      DirectionHud (NORMAL = Directionhud3) case 5            EXACT 280px modern + 65px legacy strips
     //   item-counter (20)  ItemCounter + ItemCounterElement     case 20           EXACT held item/count; childScale applied in hudGetScale
     //   stopwatch (48)     Stopwatch                            case 48           EXACT H:MM:SS (TimeFormat.DEFAULT); INERT timer list
@@ -478,7 +495,7 @@ public final class OjbsHelper {
     //   tooltip-preview(46)TooltipPreview                       case 46           EXACT held-item; INERT shulker/map/ender variants
     //   pvp-info (47)      PvpInfo                              case 47           INERT - melee/health/projectile stat children
     //   markers (49)       Markers                              case 49           INERT - world markers; helper has players only
-    //   locator-bar (50)   LocatorBar (kkfnkxzuhpfbyx)            case 50           EXACT 182x5 bar, dots, directions; INERT names
+    //   locator-bar (50)   LocatorBar (kkfnkxzuhpfbyx)            case 50           EXACT 182x5 bar, dots, directions, self name; INERT marker names (no UUID per beam/border)
     //   minimap (51)       Minimap                              case 51           radar + waypoint pins; INERT map image
     //   waila (52)         WailaHud                             case 52           EXACT block name/coords; INERT correct tool/break time/light (bridge getters)
     //   knockback-* (53,54) KnockbackGroundGraph/JumpTiming      cases 53,54       EXACT graph bars; jump text INERT (no detector)
@@ -488,7 +505,7 @@ public final class OjbsHelper {
     //   totem-animation(58)OverlayTotemAnimation                 case 58           EXACT editor preview; INERT pop overlay
     //   sticky-notes (59)  StickyNotes/xpubcopszxqtig            case 59           PARTIAL - exact colours; note body INERT
     //   hotbar-customizer(60) HotbarCustomizer                  case 60           INERT - draw body not in tree
-    //   inventory-hud (61) InventoryHud                         case 61           INERT - draw body not in tree
+    //   inventory-hud (61) InventoryHud                         case 61           EXACT inventory.png region + grid rules + 2x items
     //   audio-subtitles(68)AudioSubtitles#pgxxlgxqmdyigq        case 68           EXACT rows; INERT direction arrows
     //   replay-indicator(69)ReplayModRecordingIndicator          case 69           EXACT state/label layout + icon
     //   scoreboard-compact(65) alias of scoreboard             case 65           OURS alias
@@ -662,6 +679,7 @@ public final class OjbsHelper {
     private static final String HUD_TEX_MARKER_INFO = "markers/info.png";
     private static final String HUD_TEX_MARKER_INTEREST = "markers/interest.png";
     private static final String HUD_TEX_TAB_HEAD = "icons/assets/man-user-16x16.png";
+    private static final String HUD_TEX_INVENTORY = "vanilla/container/inventory.png";
     // ReplayMod recording indicator: Lunar's 512x512 sheet in a 256x256 logical space,
     // record dot at (58,20,16,16) - the same UV kylmssshnybner$qztavwrzuawjci passes.
     private static final String HUD_TEX_REPLAY_ICON = "replaymod/gui_replaymod_lunar.png";
@@ -708,7 +726,7 @@ public final class OjbsHelper {
     // ---- OneClient HUD elements (research/71 §6) ----------------------------------------
     // One flat option store; each element interprets its own slots (see the constants
     // below). Values are strings so the agent can push any option through one setter.
-    private static final int HUD_OPTION_SLOTS = 48;
+    private static final int HUD_OPTION_SLOTS = 64;
     private static final String[] hudOptionValues =
             new String[HUD_ELEMENT_COUNT * HUD_OPTION_SLOTS];
     private static final int MAX_HUD_OPTION_LENGTH = 96;
@@ -828,6 +846,20 @@ public final class OjbsHelper {
     public static final int OPT_MODEL_H = 45;
     /** Bracket wrapper around a text element (Lunar's shared template, default on). */
     public static final int OPT_BRACKETS = 46;
+    /** Tab list header colour (Lunar {@code Tab#headerColor}, default {@code Integer.MIN_VALUE}). */
+    public static final int OPT_HEADER_COLOR = 47;
+    /** Tab list footer colour (Lunar {@code Tab#footerColor}, default {@code Integer.MIN_VALUE}). */
+    public static final int OPT_FOOTER_COLOR = 48;
+    /** Locator bar player-name scale (Lunar {@code playerNameScale}, default 1.0). */
+    public static final int OPT_NAME_SCALE = 49;
+    /** Locator bar name colouring (Lunar {@code coloredPlayerName}, default on). */
+    public static final int OPT_COLORED_NAMES = 50;
+    /** Locator bar overlapping-name culling (Lunar {@code hideOverlappingNames}, default on). */
+    public static final int OPT_HIDE_OVERLAP = 51;
+    /** Locator bar long-name shortening (Lunar {@code cutLongNames}, default on). */
+    public static final int OPT_CUT_LONG_NAMES = 52;
+    /** Inventory HUD vanilla background sheet (Lunar {@code mcBackground}, default on). */
+    public static final int OPT_MC_BACKGROUND = 53;
 
     // Team view reads shared slots; the alias names document what each slot means there.
     // Presentation options (background, scale, anchor/offsets, text-shadow) come from the
@@ -1331,6 +1363,9 @@ public final class OjbsHelper {
         hudOptionDefault(42, OPT_DECIMALS, "0");
         hudOptionDefault(43, OPT_TYPE, "HOTBAR");
         hudOptionDefault(44, OPT_MAX_ENTRIES, "20");
+        // Tab (Lunar Tab): headerColor/footerColor default Integer.MIN_VALUE (0x80000000).
+        hudOptionDefault(44, OPT_HEADER_COLOR, "0x80000000");
+        hudOptionDefault(44, OPT_FOOTER_COLOR, "0x80000000");
         hudOptionDefault(45, OPT_MAX_ENTRIES, "8");
         hudOptionDefault(46, OPT_TYPE, "HELD");
         hudOptionDefault(48, OPT_INTERVAL, "0");            // stopwatch auto-reset seconds
@@ -1345,6 +1380,10 @@ public final class OjbsHelper {
         hudOptionDefault(50, OPT_COMBINE, "false");          // useCoordinateDirections
         hudOptionDefault(50, OPT_INTERVAL, "true");          // textShadow
         hudOptionDefault(50, OPT_COLOR, "0x80000000");       // bar tint (sprite is white)
+        hudOptionDefault(50, OPT_NAME_SCALE, "1.0");          // playerNameScale (0.5..1.0)
+        hudOptionDefault(50, OPT_COLORED_NAMES, "true");      // coloredPlayerName
+        hudOptionDefault(50, OPT_HIDE_OVERLAP, "true");       // hideOverlappingNames
+        hudOptionDefault(50, OPT_CUT_LONG_NAMES, "true");     // cutLongNames
         hudOptionDefault(51, OPT_SCALE, "64");
         hudOptionDefault(51, OPT_DOT_RADIUS, "32");
         hudOptionDefault(52, OPT_MAX_LINES, "2");
@@ -2619,6 +2658,13 @@ public final class OjbsHelper {
         if ("removeempty".equals(norm)) return OPT_REMOVE_EMPTY;
         if ("modelw".equals(norm)) return OPT_MODEL_W;
         if ("modelh".equals(norm)) return OPT_MODEL_H;
+        if ("headercolor".equals(norm)) return OPT_HEADER_COLOR;
+        if ("footercolor".equals(norm)) return OPT_FOOTER_COLOR;
+        if ("playernamescale".equals(norm)) return OPT_NAME_SCALE;
+        if ("coloredplayername".equals(norm)) return OPT_COLORED_NAMES;
+        if ("hideoverlappingnames".equals(norm)) return OPT_HIDE_OVERLAP;
+        if ("cutlongnames".equals(norm)) return OPT_CUT_LONG_NAMES;
+        if ("mcbackground".equals(norm)) return OPT_MC_BACKGROUND;
         return -1;
     }
 
@@ -10000,7 +10046,8 @@ public final class OjbsHelper {
         float cy = y;
         if (hudTabHeader != null) {
             int width = hudWidth(fr, hudTabHeader);
-            hudDrawText(fr, hudTabHeader, x + w / 2.0f - width / 2.0f, cy, -1,
+            hudDrawText(fr, hudTabHeader, x + w / 2.0f - width / 2.0f, cy,
+                    hudOptColor(44, OPT_HEADER_COLOR, HUD_TAB_HEADER_COLOR),
                     hudElementShadow[44], false, 40, HUD_CHROMA_WAVE, w, h);
             cy += 10.0f;
         }
@@ -10024,7 +10071,8 @@ public final class OjbsHelper {
         }
         if (hudTabFooter != null) {
             int width = hudWidth(fr, hudTabFooter);
-            hudDrawText(fr, hudTabFooter, x + w / 2.0f - width / 2.0f, y + h - 9.0f, -1,
+            hudDrawText(fr, hudTabFooter, x + w / 2.0f - width / 2.0f, y + h - 9.0f,
+                    hudOptColor(44, OPT_FOOTER_COLOR, HUD_TAB_FOOTER_COLOR),
                     hudElementShadow[44], false, 40, HUD_CHROMA_WAVE, w, h);
         }
     }
@@ -10110,26 +10158,37 @@ public final class OjbsHelper {
         float head = hudLocatorHeadHeight();
         float band = head - 2.5f + 6.0f;
         if (hudOptBool(50, OPT_SHOW_NAME, false)) {          // showPlayerName
-            band += 1.0f + 9.0f * hudOptFloat(50, OPT_SCALE, 1.0f);
+            band += 1.0f + 9.0f * hudLocatorNameScale();
         }
         return (int) Math.ceil(band);
+    }
+
+    /** playerNameScale, clamped to the option's 0.5..1.0 range. */
+    private static float hudLocatorNameScale() {
+        float scale = hudOptFloat(50, OPT_NAME_SCALE, 1.0f);
+        return scale < 0.5f ? 0.5f : (scale > 1.0f ? 1.0f : scale);
     }
 
     private static int hudLocatorNameBand() {
         return (int) Math.ceil(hudLocatorHeadHeight() + 1.0f + 5.0f - 2.5f);
     }
 
-    /** kkfnkxzuhpfbyx#xwhqdkcanrnggx: degrees to pixels along the bar. */
+    /**
+     * kkfnkxzuhpfbyx#xwhqdkcanrnggx: degrees to pixels along the bar. The floor() branch
+     * is gated on MC_VERSION >= 33 (a 1.19-era ordinal); 1.8.9 is the older branch, a
+     * plain (int) cast, so negative angles truncate toward zero instead of flooring.
+     */
     private static float hudLocatorOffset(double angle) {
-        double px = angle * 173.0 / 120.0;
-        return (float) Math.floor(px);
+        return (float) ((int) (angle * 173.0 / 120.0));
     }
 
     private static void hudDrawLocatorBar(avn fr, ave mc, float x, float y, int w, int h) {
         float yaw = mc == null || mc.h == null ? 0.0f : mc.h.y;
-        float barHalf = HUD_LOCATOR_WIDTH / 2.0f;
-        float cx = x + barHalf;
+        // Lunar centres every marker on bar left + 91.5, half a pixel right of the
+        // 182 px bar's geometric centre (kkfnkxzuhpfbyx#mhrulwdmwwdfuu).
+        float cx = x + 91.5f;
         float cy = y + 2.5f;
+        hudLocatorPlacedCount = 0;
         // Background strip: five-slice 12x5 sprite, caps 5 px, middle stretched 86 px.
         int barColor = hudOptColor(50, OPT_COLOR, 0x80000000);
         hudRoundedRect(x, y, HUD_LOCATOR_WIDTH, HUD_LOCATOR_BAR_HEIGHT, 0.0f, barColor);
@@ -10153,19 +10212,129 @@ public final class OjbsHelper {
                 shown++;
             }
         }
+        // The centre marker precedes the name, as in Lunar's mhrulwdmwwdfuu (the head
+        // there; this helper has no skin-head quad, so the 2x2 dot stands in).
+        hudRoundedRect(cx - 1.0f, cy - 1.0f, 2.0f, 2.0f, 1.0f, -1);
+        // The local player's name over the centre marker.
+        hudLocatorSelfName(fr, mc, cx, cy);
         // Cardinal labels under the bar, Lunar's exact mapping: 0 south/+Z, 90 west/-X,
         // 180 north/-Z, 270 east/+X; coordinate directions replace the names when set.
         if (hudOptBool(50, OPT_SHOW_TYPES, false)) {          // showDirection
             boolean coord = hudOptBool(50, OPT_COMBINE, false); // useCoordinateDirections
-            hudLocatorDirection(fr, cx, y, yaw, 0.0f, coord ? "+Z" : "south");
-            hudLocatorDirection(fr, cx, y, yaw, 90.0f, coord ? "-X" : "west");
-            hudLocatorDirection(fr, cx, y, yaw, 180.0f, coord ? "-Z" : "north");
-            hudLocatorDirection(fr, cx, y, yaw, 270.0f, coord ? "+X" : "east");
+            hudLocatorDirection(fr, cx, cy, yaw, 0.0f, coord ? "+Z" : "south");
+            hudLocatorDirection(fr, cx, cy, yaw, 90.0f, coord ? "-X" : "west");
+            hudLocatorDirection(fr, cx, cy, yaw, 180.0f, coord ? "-Z" : "north");
+            hudLocatorDirection(fr, cx, cy, yaw, 270.0f, coord ? "+X" : "east");
         }
-        hudRoundedRect(cx - 1.0f, cy - 1.0f, 2.0f, 2.0f, 1.0f, -1);
     }
 
-    private static void hudLocatorDirection(avn fr, float cx, float y, float yaw,
+    // Names placed this frame, in Lunar's ltruqfylwvrrdf list order, for the
+    // hideOverlappingNames check. Only the local player's name is reachable here.
+    private static final float[] hudLocatorPlacedX = new float[8];
+    private static final float[] hudLocatorPlacedY = new float[8];
+    private static final float[] hudLocatorPlacedW = new float[8];
+    private static int hudLocatorPlacedCount;
+
+    /**
+     * The local player's name, kkfnkxzuhpfbyx#mhrulwdmwwdfuu: at centre + offset(15),
+     * above the head (centre - head height - 1 - 9*scale) or the bar (centre - 4.5*scale),
+     * in 0x55FF55 when coloured, white otherwise, on a 0xBF000000-backed colour.
+     *
+     * <p>Marker names (rfvrohtkbckjvb) are INERT: they need a UUID or profile name per
+     * beam/border and the pushed ids are opaque strings.
+     */
+    private static void hudLocatorSelfName(avn fr, ave mc, float cx, float cy) {
+        if (!hudOptBool(50, OPT_SHOW_NAME, false) || mc == null || mc.h == null) {
+            return;
+        }
+        String name;
+        try {
+            name = mc.h.e_();
+        } catch (Throwable t) {
+            return;
+        }
+        if (name == null || name.isEmpty()) {
+            return;
+        }
+        float scale = hudLocatorNameScale();
+        String shown = hudLocatorCutName(mc, name);
+        int rgb = hudOptBool(50, OPT_COLORED_NAMES, true) ? 0x55FF55 : 0xFFFFFF;
+        float nx = cx + hudLocatorOffset(15.0);
+        float ny = hudOptBool(50, OPT_SHOW_ICON, true)
+                ? cy - hudLocatorHeadHeight() - 1.0f - 9.0f * scale
+                : cy - 4.5f * scale;
+        hudLocatorPlace(nx, ny + 9.0f * scale, hudWidth(fr, shown) * scale);
+        GL11.glPushMatrix();
+        try {
+            GL11.glTranslatef(nx, ny, 0.0f);
+            GL11.glScalef(scale, scale, 1.0f);
+            hudDrawText(fr, shown, 0.0f, 0.0f, 0xBF000000 | rgb,
+                    hudOptBool(50, OPT_INTERVAL, true), false, 40, HUD_CHROMA_WAVE,
+                    (int) HUD_LOCATOR_WIDTH, (int) HUD_LOCATOR_BAR_HEIGHT);
+        } finally {
+            GL11.glPopMatrix();
+        }
+    }
+
+    /** One placed-name entry for the overlap check. */
+    private static void hudLocatorPlace(float x, float y, float width) {
+        if (hudLocatorPlacedCount >= hudLocatorPlacedX.length) {
+            return;
+        }
+        hudLocatorPlacedX[hudLocatorPlacedCount] = x;
+        hudLocatorPlacedY[hudLocatorPlacedCount] = y;
+        hudLocatorPlacedW[hudLocatorPlacedCount] = width;
+        hudLocatorPlacedCount++;
+    }
+
+    /**
+     * kkfnkxzuhpfbyx#wqgfzehqesgpmc: true when a box at (x, y) with the given width and
+     * height would overlap an already placed name. Entry height is 9 * name scale.
+     */
+    private static boolean hudLocatorOverlaps(float x, float y, float width, float height) {
+        if (!hudOptBool(50, OPT_HIDE_OVERLAP, true)) {
+            return false;
+        }
+        float entryH = 9.0f * hudLocatorNameScale();
+        for (int i = 0; i < hudLocatorPlacedCount; i++) {
+            boolean overlapX = Math.abs(x - hudLocatorPlacedX[i])
+                    < (width + hudLocatorPlacedW[i]) / 2.0f;
+            boolean overlapY = y - height < hudLocatorPlacedY[i]
+                    && hudLocatorPlacedY[i] - entryH < y;
+            if (overlapX && overlapY) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * kkfnkxzuhpfbyx#ctxdyzmcrqwbys: names longer than 8 chars shrink to the longest
+     * prefix no other online player shares, then ".." is appended when 2+ chars remain.
+     */
+    private static String hudLocatorCutName(ave mc, String name) {
+        if (!hudOptBool(50, OPT_CUT_LONG_NAMES, true) || name.length() <= 8) {
+            return name;
+        }
+        int cut = 8;
+        if (mc != null && mc.u() != null && mc.u().d() != null) {
+            for (bdc info : mc.u().d()) {
+                String other = info == null ? null : info.f();
+                if (other != null && !other.equalsIgnoreCase(name)) {
+                    while (cut < name.length() && other.regionMatches(true, 0, name, 0, cut)) {
+                        cut++;
+                    }
+                }
+            }
+        }
+        return cut + 2 < name.length() ? name.substring(0, cut) + ".." : name;
+    }
+
+    /**
+     * One cardinal label under the bar (kkfnkxzuhpfbyx#bnirswrexxorud): left-aligned at
+     * centre + offset, 4 px above the bar centre, skipped when it overlaps a name.
+     */
+    private static void hudLocatorDirection(avn fr, float cx, float cy, float yaw,
             float bearing, String label) {
         float rel = hudWrapDegrees(bearing - yaw);
         if (Math.abs(rel) > HUD_LOCATOR_RANGE_DEGREES) {
@@ -10173,7 +10342,10 @@ public final class OjbsHelper {
         }
         float px = cx + hudLocatorOffset(rel);
         int width = hudWidth(fr, label);
-        hudDrawText(fr, label, px - width / 2.0f, y - 4.0f, -1,
+        if (hudLocatorOverlaps(px, cy + 5.0f, width, 9.0f)) {
+            return;
+        }
+        hudDrawText(fr, label, px, cy - 4.0f, -1,
                 hudOptBool(50, OPT_INTERVAL, true), false, 40, HUD_CHROMA_WAVE,
                 (int) HUD_LOCATOR_WIDTH, (int) HUD_LOCATOR_BAR_HEIGHT);
     }
@@ -10616,9 +10788,16 @@ public final class OjbsHelper {
     /**
      * Inventory HUD, Lunar InventoryHud geometry: the 27 main-inventory slots as a
      * 9x3 grid of 2x item icons at (1 + col*17.75, 0.5 + row*18) inside a 320x107 box.
-     * The vanilla container background is a texture Lunar draws from
-     * {@code textures/gui/container/inventory.png} (region 7,83,162,54); this helper has
-     * no texture path, so the grid branch's exact line positions are drawn instead.
+     *
+     * <p>Background (InventoryHud#nqnpbxgpekifsm): the vanilla container sheet
+     * {@code textures/gui/container/inventory.png}, region (7,83,162,54) of a 256x256
+     * sheet, stretched over the whole 320x107 box (scale w/162, h/54). Tint is the
+     * {@code color} option when the {@code backgroundColor} toggle is on, else
+     * {@code -570425345} (0xDDFFFFFF). With {@code mcBackground} off the same box is a
+     * flat rect instead: {@code color} when the toggle is on, else
+     * {@code Integer.MIN_VALUE} (0x80000000). Grid (gridColor, default
+     * {@code Integer.MIN_VALUE}): horizontal rules at y=36 and y=h-36 from x=2 to 317.5,
+     * vertical rules at x=i*35.5 (i=1..8) from y=3 to h-2.
      */
     private static void hudDrawInventoryHud(avn fr, ave mc, float x, float y) {
         bew player = mc == null ? null : mc.h;
@@ -10639,14 +10818,28 @@ public final class OjbsHelper {
             return;
         }
         if (hudOptBool(61, OPT_SHOW_TITLE, true)) {          // background
-            int gridColor = hudOptColor(61, OPT_DOT_COLOR, 0x80000000);
-            hudRoundedRect(x, y, 320.0f, 107.0f, 0.0f,
-                    hudOptColor(61, OPT_COLOR, 0xC0000000));
+            if (hudOptBool(61, OPT_MC_BACKGROUND, true)) {   // mcBackground
+                // backgroundColor toggle (OPT_COMBINE) picks the color option (OPT_COLOR,
+                // default -1) over Lunar's fixed 0xDDFFFFFF tint.
+                int tint = hudOptBool(61, OPT_COMBINE, false)
+                        ? hudOptColor(61, OPT_COLOR, -1) : HUD_INVENTORY_TEXTURE_TINT;
+                if (!hudDrawSheet(HUD_TEX_INVENTORY, x, y, 320.0f, 107.0f, 7.0f, 83.0f,
+                        162.0f, 54.0f, 256.0f, 256.0f, tint)) {
+                    // Sheet missing: the flat rect the grid-only branch uses.
+                    hudRoundedRect(x, y, 320.0f, 107.0f, 0.0f, HUD_INVENTORY_RECT_COLOR);
+                }
+            } else {
+                hudRoundedRect(x, y, 320.0f, 107.0f, 0.0f,
+                        hudOptBool(61, OPT_COMBINE, false)
+                                ? hudOptColor(61, OPT_COLOR, HUD_INVENTORY_RECT_COLOR)
+                                : HUD_INVENTORY_RECT_COLOR);
+            }
             if (hudOptBool(61, OPT_SHOW_ICON, true)) {       // grid
-                hudRoundedRect(x + 2.0f, y + 36.0f, 1.0f, 107.0f - 36.0f, 0.0f, gridColor);
-                hudRoundedRect(x + 317.5f, y + 36.0f, 1.0f, 107.0f - 36.0f, 0.0f, gridColor);
+                int gridColor = hudOptColor(61, OPT_DOT_COLOR, HUD_INVENTORY_GRID_COLOR);
+                hudRoundedRect(x + 2.0f, y + 36.0f, 316.5f, 1.0f, 0.0f, gridColor);
+                hudRoundedRect(x + 2.0f, y + 107.0f - 36.0f, 316.5f, 1.0f, 0.0f, gridColor);
                 for (int i = 1; i < 9; i++) {
-                    hudRoundedRect(x + i * 35.5f, y + 2.0f, 1.0f, 107.0f - 4.0f, 0.0f,
+                    hudRoundedRect(x + i * 35.5f, y + 3.0f, 1.0f, 102.0f, 0.0f,
                             gridColor);
                 }
             }
