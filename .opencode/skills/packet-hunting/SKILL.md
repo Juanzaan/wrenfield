@@ -163,6 +163,44 @@ bounded summary into the `state=` JSON.
 Tests: `cargo test -p ojbs-agent` (packet sequence -> snapshot, caps, malformed
 bodies never panic, marker formatting).
 
+## Minimap and waypoints over `WorldState` (`crates/ojbs-proto/src/minimap.rs`, ceab8ac)
+
+A pure data layer on top of the tracker's world - no rendering, no packets. Use it for any
+map/dot/waypoint HUD or tool instead of walking chunks by hand.
+
+- `MinimapData::from_world(&WorldState, radius_chunks, scale)` (or `from_world_rotated`,
+  `from_world_with(MinimapConfig)`, `from_world_with_colors`) samples the loaded chunk
+  columns around the player into one RGBA pixel per block: the highest non-air block's
+  colour shaded by its height (`height_shade(y)`). `rotated()` turns the view so the
+  player's yaw points up.
+- Caps are constants, not config: `MAX_RADIUS_CHUNKS` 16, `MAX_SCALE` 4 (pixels per block),
+  `MAX_RASTER_DIM` 512, `MAX_ENTITY_DOTS` 512, `MAX_COLOR_TABLE_ENTRIES` 256,
+  `MAX_WAYPOINTS` 256. `MinimapConfig::new` clamps to them.
+- Fail closed: a missing chunk, an out-of-range column or a block the tracker did not
+  retain draws `TRANSPARENT` (`rgba(0,0,0,0)`). An unknown block id gets
+  `UNKNOWN_BLOCK_COLOR`, a fully air column `AIR_COLOR`. Never guess terrain.
+- Entity dots come from `WorldState` entities with `MinimapDotKind::from_entity_kind`:
+  player white, mob red, item/XP yellow, other grey. Lookup by id with `dot_for`.
+- `MinimapPixel` carries the colour plus what produced it; `pixel_at(x, y)` is
+  bounds-checked and `known_pixels()` counts non-transparent ones.
+
+Waypoint projection (`Waypoint` = name, x/y/z, colour, dimension):
+
+- `bearing_from`: compass degrees, **0 north (-Z), 90 east (+X)**, 180 south, 270 west.
+  `relative_bearing_from(origin, yaw)` subtracts the facing: 0 ahead, 90 right, 180
+  behind. Minecraft yaw 0 faces +Z, so heading is `(yaw + 180) mod 360`.
+- Distances are 3D (`distance_from`) or XZ (`horizontal_distance_from`); non-finite input
+  returns `f64::INFINITY`, never NaN.
+- `is_visible(origin, player_dimension, render_distance)`: same dimension **and** XZ
+  distance <= render distance; a non-finite or negative render distance is false.
+- `screen_direction_from` is a unit vector (x right, y down), `None` at the origin;
+  `edge_position_from(origin, yaw, w, h)` walks that ray to the raster edge, clamped
+  inside bounds, `None` on zero dimensions.
+- `sorted_waypoints(...)` projects all of them, orders visible-first then nearest-first
+  (ties by name), and truncates to `MAX_WAYPOINTS`.
+
+Tests: `cargo test -p ojbs-proto --test minimap --offline`.
+
 ## Capture caps
 
 `OJBSPCAP` (`crates/ojbs-proto/src/capture.rs`): 64 MiB file, 1,048,576 records, one

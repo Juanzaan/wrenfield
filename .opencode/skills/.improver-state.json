@@ -1,10 +1,8 @@
 {
-  "lastCommit": "addfc65db038a1313b2fd688cbff2b06fd7a3e86",
-  "lastCommitShort": "addfc65",
+  "lastCommit": "95e90a2f12afa96aa9efd5ed6125947964b7b601",
+  "lastCommitShort": "95e90a2",
   "lastPassAt": "2026-12-20",
   "skillsTouched": [
-    "replay-craft",
-    "corpus-navigator",
-    "lunar-deobf"
+    "packet-hunting"
   ]
 }
