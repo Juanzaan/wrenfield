@@ -380,6 +380,7 @@ dependencies = [
  "ojbs-core",
  "ojbs-cosmetics",
  "ojbs-decomp",
+ "ojbs-proto",
  "ojbs-render",
  "ojbs-replay",
  "serde",

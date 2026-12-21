@@ -42,7 +42,14 @@
 //!   world=<name>                store world folder (default `world`)
 //!   dimension=<i32>             store dimension for chat waypoints (default 0; nether -1, end 1)
 //!   state=<file>                write a live GameState snapshot (JSON, atomic) from the tick
-//!                               hook every ~100 ms; enables the tick hook automatically
+//!                               hook every ~100 ms; enables the tick hook automatically and
+//!                               arms the inbound play-packet hook. The snapshot also carries
+//!                               the world tracker summary (chunks_loaded, entities with the
+//!                               nearest rows, the tracked player position/dimension
+//!                               cross-checked against the direct reads, the sidebar
+//!                               objective + top rows, OjbsWorld.setTeamMarkers team rows,
+//!                               packet and tick counters) fed by the typed decoder off the
+//!                               Netty thread (see `state_writer`)
 //!   apollo=<file>               write the live Apollo server-waypoint snapshot (JSON, atomic)
 //!                               whenever a `lunar:apollo` message changes it
 //!   apollo-state=<file>         write the bounded Apollo module state (beams, borders,
@@ -77,7 +84,8 @@
 //!                               tick hook; the session starts on world join, stops on world
 //!                               leave and is flushed on VM death / unload. The inbound
 //!                               whole-packet breakpoint (`ek.a(ChannelHandlerContext, ff)`,
-//!                               armed by `replay=`) records every S2C packet with its id
+//!                               armed by `replay=` or `state=`) records every S2C packet
+//!                               with its id
 //!                               (`el.a(fg, ff)`), connection state (`el.a(ff).a()`) and body
 //!                               re-serialized by `ff.b(em)`; the outbound breakpoint
 //!                               (`bcy.a(ff)`) records every C2S packet the same way. Plugin
@@ -133,6 +141,7 @@ mod native;
 mod render;
 mod render_scene;
 mod replay_recording;
+mod state_writer;
 mod transformer;
 
 use std::collections::{HashMap, HashSet};
@@ -148,9 +157,10 @@ use appearance_display::{derive_display, AppearanceDisplayState};
 use hooks::{HookFlags, HookKind, HookState};
 use render_scene::{ModelCache, RenderSceneState, TextureCache};
 use replay_recording::{
-    Direction, JoinInfo, RecorderState, ReplayRecorder, ReplaySink, ReplaySpec, StopReason,
-    SystemClock,
+    Direction, JoinInfo, PacketState, RecorderState, ReplayRecorder, ReplaySink, ReplaySpec,
+    StopReason, SystemClock,
 };
+use state_writer::{TrackerJob, TrackerSnapshot};
 use jvmti_bindings::prelude::*;
 use ojbs_core::apollo::{
     self, ApolloWaypointSnapshot, ApolloWaypoints, DisplayBeaconBeam, DisplayBorder,
@@ -439,6 +449,12 @@ impl Config {
     }
 }
 
+/// Whether the inbound whole-packet breakpoint is needed: replay records every packet, and
+/// the state tracker decodes the play ones.
+fn wants_packet_in(config: &Config) -> bool {
+    config.replay.is_some() || config.state.is_some()
+}
+
 #[derive(Default)]
 struct Counters {
     seen: AtomicU64,
@@ -551,7 +567,10 @@ fn spawn_waypoint_worker(
 
 /// A state snapshot for the writer thread.
 enum StateJob {
-    Snapshot(GameState),
+    Snapshot {
+        state: GameState,
+        tracker: TrackerSnapshot,
+    },
     Stop(mpsc::Sender<()>),
 }
 
@@ -571,8 +590,8 @@ fn spawn_state_worker(path: PathBuf) -> StateSink {
             let mut last_error_logged = 0u32;
             while let Ok(job) = rx.recv() {
                 match job {
-                    StateJob::Snapshot(state) => {
-                        if let Err(e) = state.save(&path) {
+                    StateJob::Snapshot { state, tracker } => {
+                        if let Err(e) = state_writer::save(&path, &state, &tracker) {
                             // Throttle: at 10 Hz a persistent failure would flood stderr.
                             last_error_logged += 1;
                             if last_error_logged == 1 || last_error_logged % 100 == 0 {
@@ -1330,6 +1349,13 @@ pub struct OjbsAgent {
     /// Method ids armed only for replay's inbound packet capture
     /// (`ek.a(ChannelHandlerContext, ff)`); not part of `HookKind`.
     replay_in_methods: Mutex<HashSet<usize>>,
+    /// Latest world-tracker summary: published by the tracker thread, read by the tick
+    /// snapshot. Bounded (8 nearest entities, 15 score rows, 64 team rows).
+    tracker_summary: Arc<Mutex<TrackerSnapshot>>,
+    /// Background tracker worker; the inbound packet hook only enqueues into it.
+    tracker_sink: Mutex<Option<state_writer::TrackerSink>>,
+    /// Packets dropped because the tracker queue was full (logged throttled).
+    tracker_drops: AtomicU64,
 }
 
 impl Default for OjbsAgent {
@@ -1360,6 +1386,9 @@ impl Default for OjbsAgent {
             preview: Mutex::new(PreviewState::default()),
             replay: Mutex::new(ReplayState::new()),
             replay_in_methods: Mutex::new(HashSet::new()),
+            tracker_summary: Arc::new(Mutex::new(TrackerSnapshot::default())),
+            tracker_sink: Mutex::new(None),
+            tracker_drops: AtomicU64::new(0),
         }
     }
 }
@@ -2053,7 +2082,7 @@ impl OjbsAgent {
             }
             if self.config().state.is_some() && count % 2 == 0 {
                 let snapshot = read_game_state(_jvmti, jni, this);
-                self.queue_state(snapshot);
+                self.queue_state(snapshot, count);
             }
             if self.config().cosmetics && count % APPEARANCE_TICK_INTERVAL == 0 {
                 let (local_uuid, uuids) = read_appearance_uuids(jni, this);
@@ -2259,15 +2288,15 @@ impl OjbsAgent {
 
     /// Arm the inbound whole-packet breakpoint (`ek.a(ChannelHandlerContext, ff)` head).
     ///
-    /// This is replay's own producer, so it is tracked in `replay_in_methods` instead of
-    /// `HookState`/`HookKind`. A failure logs one line and leaves replay on the
-    /// plugin-message path; it never aborts the VM.
-    fn arm_replay_in(&self, jvmti: &JvmtiRef<'_>, jni: &JniEnvRef<'_>, class: jni::jclass) {
+    /// This is the producer shared by replay and the state tracker, so it is tracked in
+    /// `replay_in_methods` instead of `HookState`/`HookKind`. A failure logs one line and
+    /// leaves replay on the plugin-message path; it never aborts the VM.
+    fn arm_packet_in(&self, jvmti: &JvmtiRef<'_>, jni: &JniEnvRef<'_>, class: jni::jclass) {
         let mid = unsafe { jni.get_method_id_cstr(class, PACKET_IN_METHOD, PACKET_IN_SIGNATURE) };
         let Some(mid) = mid else {
             clear_exc(jni);
             eprintln!(
-                "[ojbs-agent] replay: inbound hook not armed: ek.{}{} not found",
+                "[ojbs-agent] packet-in: inbound hook not armed: ek.{}{} not found",
                 PACKET_IN_METHOD.to_string_lossy(),
                 PACKET_IN_SIGNATURE.to_string_lossy()
             );
@@ -2276,29 +2305,32 @@ impl OjbsAgent {
         let start = match unsafe { jvmti.get_method_location(mid) } {
             Ok((start, _end)) => start,
             Err(e) => {
-                eprintln!("[ojbs-agent] replay: inbound hook location failed: {e:?}");
+                eprintln!("[ojbs-agent] packet-in: inbound hook location failed: {e:?}");
                 return;
             }
         };
         if let Err(e) = unsafe { jvmti.set_breakpoint(mid, start) } {
-            eprintln!("[ojbs-agent] replay: inbound hook set_breakpoint failed: {e:?}");
+            eprintln!("[ojbs-agent] packet-in: inbound hook set_breakpoint failed: {e:?}");
             return;
         }
         if let Ok(mut methods) = self.replay_in_methods.lock() {
             methods.insert(mid as usize);
         }
         eprintln!(
-            "[ojbs-agent] replay: inbound packet hook armed at ek.{}{}#{start}",
+            "[ojbs-agent] packet-in: inbound packet hook armed at ek.{}{}#{start}",
             PACKET_IN_METHOD.to_string_lossy(),
             PACKET_IN_SIGNATURE.to_string_lossy()
         );
     }
 
     /// Inbound packet breakpoint: `ek.a(ChannelHandlerContext, ff)` head. Local slot 2 is
-    /// the `ff` packet; it is recorded (id + serialized body + state) and released.
-    /// Every failure is silent and leaves the game untouched.
+    /// the `ff` packet. One bounded capture (id, state, re-serialized body) feeds the replay
+    /// recorder and the world tracker; both only enqueue. Every failure is silent and
+    /// leaves the game untouched.
     fn on_packet_in(&self, jvmti: &JvmtiRef<'_>, jni: &JniEnvRef<'_>, thread: jni::jthread) {
-        if self.config().replay.is_none() {
+        let want_replay = self.config().replay.is_some();
+        let want_tracker = self.config().state.is_some();
+        if !want_replay && !want_tracker {
             return;
         }
         unsafe {
@@ -2308,13 +2340,34 @@ impl OjbsAgent {
             if packet.is_null() {
                 return;
             }
-            self.replay_packet(jni, Direction::Inbound, packet);
+            let recording = want_replay && self.replay_recording();
+            if recording || want_tracker {
+                if let Some((packet_id, state, body)) =
+                    capture_packet(jni, Direction::Inbound, packet)
+                {
+                    if recording {
+                        self.with_replay(|recorder| {
+                            recorder.on_packet_state(
+                                Direction::Inbound,
+                                state.unwrap_or(PacketState::Play),
+                                packet_id,
+                                &body,
+                            );
+                        });
+                    }
+                    // Only play-state packets are typed clientbound play packets; a login
+                    // or status body would just fail the decoder.
+                    if want_tracker && state == Some(PacketState::Play) {
+                        self.queue_tracked_packet(packet_id, body);
+                    }
+                }
+            }
             jni.delete_local_ref(packet);
         }
     }
 
-    /// Record one whole packet into the replay ring: id from `el.a(fg, ff)`, connection
-    /// state from `el.a(ff).a()`, body from `ff.b(em)` into a fresh bounded buffer.
+    /// Record one whole packet into the replay ring (used by the plugin-message path, which
+    /// holds the `ff` packet but not the inbound breakpoint).
     ///
     /// Returns whether the recorder accepted the record. Runs on the game thread and only
     /// enqueues; any unreadable part drops the packet instead of throwing.
@@ -2322,21 +2375,71 @@ impl OjbsAgent {
         if !self.replay_recording() {
             return false;
         }
-        let Some(packet_id) = (unsafe { packet_id(jni, direction, packet) }) else {
+        let Some((packet_id, state, body)) =
+            (unsafe { capture_packet(jni, direction, packet) })
+        else {
             return false;
         };
-        let state = unsafe { packet_connection_state_id(jni, packet) }
-            .and_then(replay_recording::PacketState::from_connection_state_id)
-            .unwrap_or(replay_recording::PacketState::Play);
-        let body = unsafe { serialize_packet(jni, packet, replay_recording::MAX_RECORD_BYTES) };
-        let Some(body) = body else {
-            return false;
-        };
+        let state = state.unwrap_or(PacketState::Play);
         let mut recorded = false;
         self.with_replay(|recorder| {
             recorded = recorder.on_packet_state(direction, state, packet_id, &body);
         });
         recorded
+    }
+
+    /// Hand one inbound play packet to the tracker thread, spawning it on first use. The
+    /// bounded channel means a slow tracker drops packets instead of stalling Netty.
+    fn queue_tracked_packet(&self, id: i32, body: Vec<u8>) {
+        let Ok(mut guard) = self.tracker_sink.lock() else {
+            return;
+        };
+        if guard.is_none() {
+            *guard = Some(state_writer::spawn_tracker_worker(
+                state_writer::default_world_config(),
+                Arc::clone(&self.tracker_summary),
+            ));
+        }
+        let Some(sink) = guard.as_ref() else {
+            return;
+        };
+        match sink.tx.try_send(TrackerJob::Packet { id, body }) {
+            Ok(()) => {}
+            Err(mpsc::TrySendError::Full(_)) => self.note_tracker_loss("queue full"),
+            Err(mpsc::TrySendError::Disconnected(_)) => {
+                self.note_tracker_loss("worker stopped")
+            }
+        }
+    }
+
+    /// Throttled loss report: at packet rate an unthrottled line would flood stderr.
+    fn note_tracker_loss(&self, reason: &str) {
+        let lost = self.tracker_drops.fetch_add(1, Ordering::Relaxed) + 1;
+        if lost == 1 || lost % 1000 == 0 {
+            eprintln!("[ojbs-agent] tracker {reason}; {lost} packets lost");
+        }
+    }
+
+    /// Publish the tracker's final summary and stop the worker.
+    fn flush_tracker(&self) {
+        let sink = self
+            .tracker_sink
+            .lock()
+            .ok()
+            .and_then(|mut guard| guard.take());
+        let Some(sink) = sink else {
+            return;
+        };
+        let (ack_tx, ack_rx) = mpsc::channel();
+        let sent = sink.tx.send(TrackerJob::Stop(ack_tx)).is_ok();
+        let stopped = sent && ack_rx.recv_timeout(Duration::from_secs(2)).is_ok();
+        if stopped {
+            if let Some(worker) = sink.worker {
+                let _ = worker.join();
+            }
+        } else {
+            eprintln!("[ojbs-agent] tracker flush timed out; leaving the worker to finish");
+        }
     }
 
     /// Locker preview bridge, run once per frame before `Boot.onFrame` draws the screen:
@@ -2855,11 +2958,14 @@ impl OjbsAgent {
         }
     }
 
-    /// Hand a snapshot to the background state writer, spawning it on first use.
-    fn queue_state(&self, snapshot: GameState) {
+    /// Hand a snapshot to the background state writer, spawning it on first use. The tracker
+    /// summary is cloned under its lock and cross-checked against the direct reads here; the
+    /// writer thread only serializes.
+    fn queue_state(&self, snapshot: GameState, tick: u64) {
         let Some(path) = self.config().state.clone() else {
             return;
         };
+        let tracker = self.tracker_snapshot(&snapshot, tick);
         let Ok(mut guard) = self.state_sink.lock() else {
             return;
         };
@@ -2869,7 +2975,10 @@ impl OjbsAgent {
         let Some(sink) = guard.as_ref() else {
             return;
         };
-        match sink.tx.try_send(StateJob::Snapshot(snapshot)) {
+        match sink.tx.try_send(StateJob::Snapshot {
+            state: snapshot,
+            tracker,
+        }) {
             Ok(()) => {}
             // A queued snapshot is superseded by the next tick; dropping is correct.
             Err(mpsc::TrySendError::Full(_)) => {}
@@ -2877,6 +2986,18 @@ impl OjbsAgent {
                 eprintln!("[ojbs-agent] state worker stopped; state snapshots disabled");
             }
         }
+    }
+
+    /// The tracker summary for one state snapshot: the shared projection plus the tick
+    /// counter and the cross-check against the directly read player fields.
+    fn tracker_snapshot(&self, direct: &GameState, tick: u64) -> TrackerSnapshot {
+        let mut summary = match self.tracker_summary.lock() {
+            Ok(shared) => shared.clone(),
+            Err(_) => return TrackerSnapshot::default(),
+        };
+        summary.tick_counter = tick;
+        summary.player.cross_check(direct);
+        summary
     }
 
     /// Stop the state writer and wait briefly for the queued snapshot to land.
@@ -4322,6 +4443,23 @@ unsafe fn serialize_packet(
     }
 }
 
+/// One bounded read of a packet for every whole-packet consumer: the wire id
+/// (`el.a(fg, ff)`), the connection state (`el.a(ff).a()`, when readable) and the body
+/// re-serialized by `ff.b(em)` into a scratch buffer (never touching the real packet).
+unsafe fn capture_packet(
+    jni: &JniEnvRef<'_>,
+    direction: Direction,
+    packet: jni::jobject,
+) -> Option<(i32, Option<PacketState>, Vec<u8>)> {
+    unsafe {
+        let packet_id = packet_id(jni, direction, packet)?;
+        let state =
+            packet_connection_state_id(jni, packet).and_then(PacketState::from_connection_state_id);
+        let body = serialize_packet(jni, packet, replay_recording::MAX_RECORD_BYTES)?;
+        Some((packet_id, state, body))
+    }
+}
+
 impl Agent for OjbsAgent {
     fn on_load(&self, context: AgentLoadContext<'_>) -> jni::jint {
         let options = context.options_lossy().map(|s| s.to_string()).unwrap_or_default();
@@ -4525,11 +4663,11 @@ impl Agent for OjbsAgent {
                     self.arm(jvmti, jni, class, c"h", c"()V", HookKind::Frame);
                 }
             }
-            // NetworkManager: the inbound packet stream. Only armed for replay, which is
-            // the only consumer of whole packets.
+            // NetworkManager: the inbound packet stream. Armed for replay (every packet)
+            // and for the state tracker (the play packets it decodes).
             "ek" => {
-                if config.replay.is_some() {
-                    self.arm_replay_in(jvmti, jni, class);
+                if wants_packet_in(config) {
+                    self.arm_packet_in(jvmti, jni, class);
                 }
             }
             // RenderManager per-entity dispatcher: one breakpoint per rendered entity with
@@ -4706,6 +4844,7 @@ impl Agent for OjbsAgent {
         // Drain queued waypoint writes before the VM goes away; the worker owns the store.
         self.flush_waypoints();
         self.flush_state();
+        self.flush_tracker();
         self.flush_apollo();
         self.flush_apollo_state();
         self.flush_cosmetics();
@@ -4823,6 +4962,19 @@ mod tests {
         assert!(none.hooks.tick && !none.hooks.chat && !none.hooks.payload_in);
         let empty = parse_config("state=");
         assert_eq!(empty.state, None);
+    }
+
+    #[test]
+    fn state_option_arms_the_inbound_packet_hook() {
+        assert!(!wants_packet_in(&parse_config("")), "no whole-packet consumer by default");
+        assert!(
+            wants_packet_in(&parse_config("state=C:/tmp/s.json")),
+            "the tracker decodes the inbound play stream"
+        );
+        assert!(wants_packet_in(&parse_config("replay=C:/tmp/s.mcpr")));
+        assert!(wants_packet_in(&parse_config(
+            "state=C:/tmp/s.json,replay=C:/tmp/r.mcpr"
+        )));
     }
 
     #[test]
