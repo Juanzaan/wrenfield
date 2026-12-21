@@ -69,6 +69,7 @@ pub struct LunarElementDefault {
     pub border: Option<bool>,
     pub shadow: Option<bool>,
     pub rounded: Option<bool>,
+    pub chroma: Option<bool>,
 }
 
 impl LunarElementDefault {
@@ -154,6 +155,7 @@ fn parse_default(default: &Value) -> LunarElementDefault {
         border: boolean("border"),
         shadow: boolean("textShadow"),
         rounded: boolean("rounded"),
+        chroma: boolean("chroma"),
     }
 }
 
@@ -220,6 +222,51 @@ pub fn defaults_for(id: &str) -> Option<LunarElementDefault> {
 /// A full default config row for one of our module ids, when it has a twin.
 pub fn module_config(id: &str) -> Option<ModuleConfig> {
     defaults_for(id).map(|d| d.module_config())
+}
+
+/// The module-specific option defaults Lunar declares for an element
+/// (`default.options[].default`), keyed by option name.
+///
+/// Options the framework or the HUD editor names explicitly (`enabled`, `scale`,
+/// `background`, ...) are included here too; callers that carry them as named
+/// fields filter them out.
+pub fn option_defaults(id: &str) -> BTreeMap<String, Value> {
+    option_table().get(id).cloned().unwrap_or_default()
+}
+
+fn option_table() -> &'static BTreeMap<String, BTreeMap<String, Value>> {
+    static OPTIONS: OnceLock<BTreeMap<String, BTreeMap<String, Value>>> = OnceLock::new();
+    OPTIONS.get_or_init(|| {
+        let root: Value = serde_json::from_str(LUNAR_HUD_DEFAULTS_JSON)
+            .expect("the embedded Lunar HUD defaults parse");
+        root.get("elements")
+            .and_then(Value::as_array)
+            .expect("the Lunar HUD defaults carry an elements array")
+            .iter()
+            .filter_map(|element| {
+                let id = element.get("id")?.as_str()?;
+                let options = element
+                    .get("default")?
+                    .get("options")
+                    .and_then(Value::as_array)
+                    .map(|options| {
+                        options
+                            .iter()
+                            .filter_map(|option| {
+                                let name = option.get("name")?.as_str()?;
+                                let default = option.get("default")?;
+                                if default.is_null() {
+                                    return None;
+                                }
+                                Some((name.to_string(), default.clone()))
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                Some((id.to_string(), options))
+            })
+            .collect()
+    })
 }
 
 #[cfg(test)]

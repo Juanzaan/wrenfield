@@ -6,6 +6,7 @@ mod hud_cache;
 mod hud_extras;
 mod hud_modules;
 mod hud_render;
+mod hud_settings;
 mod hud_style;
 mod lunar;
 mod lunar_chrome;
@@ -30,6 +31,7 @@ USAGE:
 
 OPTIONS:
     --config <path>         Config file (default: %APPDATA%\\ojbs\\config.json)
+    --settings <path>       Per-element HUD settings (default: %APPDATA%\\ojbs\\hud-settings.json)
     --state <path>          Agent state file (default: %APPDATA%\\ojbs\\state.json)
     --window-title <text>   Attach to any visible window whose title contains <text>
                             (overrides the process/class/title rule; handy for testing)
@@ -58,6 +60,7 @@ EDITOR:
 #[derive(Default)]
 struct Args {
     config: Option<PathBuf>,
+    settings: Option<PathBuf>,
     state: Option<PathBuf>,
     window_title: Option<String>,
     editor: bool,
@@ -82,6 +85,10 @@ fn parse_args_from<I: Iterator<Item = String> + Clone>(mut it: I) -> Result<Args
             "--config" => {
                 let v = it.next().ok_or_else(|| "--config needs a path".to_string())?;
                 args.config = Some(PathBuf::from(v));
+            }
+            "--settings" => {
+                let v = it.next().ok_or_else(|| "--settings needs a path".to_string())?;
+                args.settings = Some(PathBuf::from(v));
             }
             "--state" => {
                 let v = it.next().ok_or_else(|| "--state needs a path".to_string())?;
@@ -123,6 +130,21 @@ fn default_config_path() -> PathBuf {
         .ok()
         .and_then(|p| p.parent().map(|d| d.join("ojbs-config.json")))
         .unwrap_or_else(|| PathBuf::from("ojbs-config.json"))
+}
+
+/// `%APPDATA%\ojbs\hud-settings.json`, beside the config; falls back to the exe directory.
+fn default_settings_path() -> PathBuf {
+    if let Ok(appdata) = std::env::var("APPDATA") {
+        if !appdata.is_empty() {
+            return PathBuf::from(appdata)
+                .join("ojbs")
+                .join(hud_settings::SETTINGS_FILE_NAME);
+        }
+    }
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join(hud_settings::SETTINGS_FILE_NAME)))
+        .unwrap_or_else(|| PathBuf::from(hud_settings::SETTINGS_FILE_NAME))
 }
 
 /// `%APPDATA%\ojbs\state.json`, beside the config; falls back to the exe directory.
@@ -333,9 +355,11 @@ fn main() -> ExitCode {
         cfg_path.display()
     );
     let state_path = args.state.clone().unwrap_or_else(default_state_path);
+    let settings_path = args.settings.clone().unwrap_or_else(default_settings_path);
     match platform::run(
         cfg,
         cfg_path,
+        settings_path,
         title_override,
         Some(state_path),
         args.editor,
@@ -447,5 +471,13 @@ mod tests {
         let args = parse(&["--config", "c.json", "--import-lunar", "--dry-run"]).unwrap();
         assert_eq!(args.config, Some(PathBuf::from("c.json")));
         assert!(args.import_lunar && args.dry_run);
+    }
+
+    #[test]
+    fn settings_flag_takes_a_path() {
+        let args = parse(&["--settings", "hud.json"]).unwrap();
+        assert_eq!(args.settings, Some(PathBuf::from("hud.json")));
+        assert!(args.config.is_none(), "settings and config are independent");
+        assert!(parse(&["--settings"]).is_err());
     }
 }

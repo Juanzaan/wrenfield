@@ -45,6 +45,7 @@ use crate::canvas::{Canvas, ElementRect};
 use crate::editor::{Debounce, Editor, EditorKey, Modifiers};
 use crate::hud;
 use crate::hud_cache::HudCache;
+use crate::hud_settings::HudSettings;
 use crate::hud_style::{argb_to_rgba, DEFAULT_TEXT_ARGB, TOOLTIP_ARGB};
 
 /// Single-threaded app pointer: hooks and the window proc both run on the UI thread that
@@ -335,6 +336,9 @@ impl Drop for DibSurface {
 struct App {
     cfg: Config,
     cfg_path: PathBuf,
+    /// Per-element HUD settings persisted by the editor.
+    settings: HudSettings,
+    settings_path: PathBuf,
     title_override: Option<String>,
     input: InputState,
     canvas: Canvas,
@@ -585,14 +589,12 @@ impl App {
             }
         }
 
-        // Debounced atomic save: one write 250 ms after the last editor change.
+        // Debounced save: one write 250 ms after the last editor change.
         if self.editor.take_dirty() {
             self.save_debounce.mark(now);
         }
         if self.save_debounce.due(now) {
-            if let Err(e) = self.cfg.save(&self.cfg_path) {
-                eprintln!("ojbs-hud: could not save config: {e}");
-            }
+            self.persist();
         }
 
         let dib = self.dib.as_ref().expect("surface ensured before render");
@@ -693,13 +695,32 @@ impl App {
         if !(self.save_debounce.pending() || dirty) {
             return;
         }
-        match self.cfg.save(&self.cfg_path) {
-            Ok(()) => self.save_debounce = Debounce::default(),
-            Err(e) => {
-                // Keep the change marked so a later flush can retry.
-                self.editor.mark_dirty();
-                eprintln!("ojbs-hud: could not save config: {e}");
-            }
+        self.persist();
+    }
+
+    /// Writes the live config and the per-element HUD settings.
+    ///
+    /// The settings document is captured from the config at save time, so a
+    /// hotkey toggle (which bypasses the editor) is persisted too. A failure
+    /// keeps the change marked so a later flush can retry.
+    fn persist(&mut self) {
+        self.settings.capture(&self.cfg);
+        let mut ok = true;
+        if let Err(e) = self.cfg.save(&self.cfg_path) {
+            eprintln!("ojbs-hud: could not save config: {e}");
+            ok = false;
+        }
+        if let Err(e) = self.settings.save(&self.settings_path) {
+            eprintln!(
+                "ojbs-hud: could not save HUD settings {}: {e}",
+                self.settings_path.display()
+            );
+            ok = false;
+        }
+        if ok {
+            self.save_debounce = Debounce::default();
+        } else {
+            self.editor.mark_dirty();
         }
     }
 
@@ -735,9 +756,9 @@ impl App {
             }
             Some(HotkeyAction::Toggle(id)) => {
                 self.cfg.toggle_module(&id);
-                if let Err(e) = self.cfg.save(&self.cfg_path) {
-                    eprintln!("ojbs-hud: could not save config: {e}");
-                }
+                // Keep the settings document in step: it is the file that wins
+                // on the next start.
+                self.persist();
             }
             None => {}
         }
@@ -837,8 +858,9 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
 
 #[allow(clippy::too_many_arguments)]
 pub fn run(
-    cfg: Config,
+    mut cfg: Config,
     config_path: PathBuf,
+    settings_path: PathBuf,
     title_override: Option<String>,
     state_path: Option<PathBuf>,
     start_editor: bool,
@@ -847,6 +869,14 @@ pub fn run(
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
+
+    // The settings document wins over config.json for the rows it carries; a
+    // malformed file warns and leaves the live config alone.
+    let (settings, settings_warning) = HudSettings::load_or_default(&settings_path);
+    if let Some(warning) = settings_warning {
+        eprintln!("ojbs-hud: HUD settings: {warning}; defaults left in place, file untouched");
+    }
+    settings.apply(&mut cfg);
 
     let font_path = resolve_font_path(&cfg).ok_or_else(|| "no usable system font found".to_string())?;
     let font_bytes = std::fs::read(&font_path).map_err(|e| format!("read font {}: {e}", font_path.display()))?;
@@ -901,6 +931,8 @@ pub fn run(
     let mut app = Box::new(App {
         cfg,
         cfg_path: config_path,
+        settings,
+        settings_path,
         title_override,
         input: InputState::new(),
         canvas,
