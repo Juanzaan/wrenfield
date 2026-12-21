@@ -794,7 +794,7 @@ fn boss_bar_is_182x5_and_fills_by_progress() {
     };
     let (r, resolved) = render_one(HudElementKind::BossBar, &state, &config, (854, 480));
     assert_eq!(resolved.width, BOSS_BAR_WIDTH);
-    assert_eq!(resolved.height, 9.0 + BOSS_BAR_HEIGHT + 1.0);
+    assert_eq!(resolved.height, 9.0 + BOSS_BAR_HEIGHT + 2.0);
     let red = r
         .image()
         .pixels
@@ -1153,8 +1153,10 @@ fn golden_full_hud_frame() {
     // cosmetics debug, Bedwars/SkyBlock rows, replay indicator, totem, sticky
     // notes, hotbar customizer) and Ping now draws Lunar's split bracket and
     // optional five-bar icon.
+    // 2026-12-20: updated from 0x9b17_fbda_75d2_3f32 because the boss bar row
+    // grew from 15 to 16 px to match Java's Bossbar.Data 16 px row (parity).
     let hash = r.pixel_hash();
-    assert_eq!(hash, 0x9b17_fbda_75d2_3f32, "golden changed: new hash {hash:#018x}");
+    assert_eq!(hash, 0x9ebe_7e7d_a769_60da, "golden changed: new hash {hash:#018x}");
 }
 
 // ---- per-element golden hashes ---------------------------------------------------------
@@ -1179,7 +1181,7 @@ const ELEMENT_GOLDEN: [(HudElementKind, u64); 55] = [
     (HudElementKind::Scoreboard, 0xdb14_0ea8_ea3e_b007),
     (HudElementKind::TeamView, 0xc81a_6536_90b1_4a3d),
     (HudElementKind::Chat, 0x24b7_8b50_e4dc_97e1),
-    (HudElementKind::BossBar, 0x2b3a_c4b4_0f91_4b22),
+    (HudElementKind::BossBar, 0xe5a0_f6c8_3b64_ff12), // 2026-12-20: height 15->16 px (parity with Java Bossbar.Data 16px row)
     (HudElementKind::ActionBar, 0x57a4_a661_9972_d2b7),
     (HudElementKind::Title, 0x0fa1_4ff9_fe84_8e7a),
     (HudElementKind::Crosshair, 0xd1eb_bade_f7dd_a3dc),

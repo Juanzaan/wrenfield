@@ -107,12 +107,65 @@ pub fn blend(dst: [u8; 4], src: [u8; 4]) -> [u8; 4] {
     ]
 }
 
+/// One recorded draw op, emitted by a [`HudRaster`] for the parity harness: the same
+/// shape the Java recording stubs dump. Positions are GUI/display pixels.
+#[derive(Debug, Clone, PartialEq)]
+pub enum HudOp {
+    /// A flat filled rectangle.
+    Rect {
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        argb: u32,
+    },
+    /// A rounded panel fill (Java emits its three flat rects + four discs as triangles).
+    RoundedRect {
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        radius: f32,
+        argb: u32,
+    },
+    /// A rounded panel outline ring.
+    Stroke {
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        radius: f32,
+        thickness: f32,
+        argb: u32,
+    },
+    /// A text run.
+    Text {
+        x: f32,
+        y: f32,
+        argb: u32,
+        text: String,
+        shadow: bool,
+        scale: f32,
+    },
+    /// A filled triangle (used when replaying Java's batched panel/disc stream).
+    Triangle {
+        ax: f32,
+        ay: f32,
+        bx: f32,
+        by: f32,
+        cx: f32,
+        cy: f32,
+        argb: u32,
+    },
+}
+
 /// An RGBA8 canvas with a 1.8.9 text renderer attached.
 #[derive(Debug, Clone)]
 pub struct HudRaster {
     image: RgbaImage,
     font: FontRenderer,
     time: f64,
+    ops: Vec<HudOp>,
 }
 
 impl HudRaster {
@@ -127,6 +180,7 @@ impl HudRaster {
             },
             font,
             time: 0.0,
+            ops: Vec::new(),
         }
     }
 
@@ -137,6 +191,21 @@ impl HudRaster {
         ttf: &[u8],
     ) -> Result<Self, crate::font::FontError> {
         Ok(Self::new(width, height, FontRenderer::from_ttf(ttf)?))
+    }
+
+    /// The draw ops recorded so far, in submission order.
+    pub fn ops(&self) -> &[HudOp] {
+        &self.ops
+    }
+
+    /// Drop every recorded op without touching the framebuffer.
+    pub fn clear_ops(&mut self) {
+        self.ops.clear();
+    }
+
+    /// Record an op (the recording layer; no drawing side effect).
+    pub fn record_op(&mut self, op: HudOp) {
+        self.ops.push(op);
     }
 
     pub fn width(&self) -> u32 {
@@ -230,6 +299,13 @@ impl HudRaster {
         if rect.is_empty() {
             return;
         }
+        self.ops.push(HudOp::Rect {
+            x: rect.x,
+            y: rect.y,
+            w: rect.w,
+            h: rect.h,
+            argb,
+        });
         let (x0, y0, x1, y1) = self.clamped_bounds(rect);
         for py in y0..y1 {
             let cy = py as f32 + 0.5;
@@ -278,6 +354,14 @@ impl HudRaster {
     /// is what rounds the corner. A clipped side emits no disc, so it stays
     /// square - exactly the occlusion semantics [`CornerClip`] documents.
     pub fn fill_rounded_rect(&mut self, rect: Rect, radius: f32, argb: u32, clip: CornerClip) {
+        self.ops.push(HudOp::RoundedRect {
+            x: rect.x,
+            y: rect.y,
+            w: rect.w,
+            h: rect.h,
+            radius,
+            argb,
+        });
         let path = rounded_rect_path(rect, radius, clip);
         self.fill_path(&path, rect, argb, None);
     }
@@ -295,6 +379,15 @@ impl HudRaster {
         if rect.is_empty() {
             return;
         }
+        self.ops.push(HudOp::Stroke {
+            x: rect.x,
+            y: rect.y,
+            w: rect.w,
+            h: rect.h,
+            radius,
+            thickness,
+            argb,
+        });
         let thickness = thickness.max(0.0);
         if thickness <= 0.0 {
             self.fill_rounded_rect(rect, radius, argb, clip);
@@ -335,6 +428,14 @@ impl HudRaster {
         if text.is_empty() {
             return 0;
         }
+        self.ops.push(HudOp::Text {
+            x,
+            y,
+            argb: style.colour,
+            text: text.to_string(),
+            shadow: style.shadow,
+            scale,
+        });
         let scale = if scale.is_finite() && scale > 0.0 {
             scale
         } else {
@@ -433,6 +534,22 @@ impl HudRaster {
                     continue;
                 }
                 self.put_rgba(x + col as i32, y + row as i32, px);
+            }
+        }
+    }
+
+    /// Fill a triangle `(a, b, c)` at pixel centres, used by the parity replayer to
+    /// reconstruct Java's batched panel/disc triangle stream.
+    pub fn fill_triangle(&mut self, a: (f32, f32), b: (f32, f32), c: (f32, f32), argb: u32) {
+        let min_x = a.0.min(b.0).min(c.0).floor() as i32;
+        let max_x = a.0.max(b.0).max(c.0).ceil() as i32;
+        let min_y = a.1.min(b.1).min(c.1).floor() as i32;
+        let max_y = a.1.max(b.1).max(c.1).ceil() as i32;
+        for py in min_y..=max_y {
+            for px in min_x..=max_x {
+                if point_in_triangle((px as f32 + 0.5, py as f32 + 0.5), a, b, c) {
+                    self.put_argb(px, py, argb);
+                }
             }
         }
     }
@@ -2326,7 +2443,9 @@ fn element_content(
     match kind {
         HudElementKind::BossBar => state.boss_bar.as_ref().map(|_| ElementContent::Widget {
             width: BOSS_BAR_WIDTH,
-            height: FONT_HEIGHT as f32 + BOSS_BAR_HEIGHT + 1.0,
+            // Lunar Bossbar.Data: 182 wide, one 16 px row per entry (9 px name above the
+            // 5 px bar, 2 px tail). The Java twin hardcodes 16; the +2 tail is exact.
+            height: FONT_HEIGHT as f32 + BOSS_BAR_HEIGHT + 2.0,
         }),
         HudElementKind::Crosshair => {
             let extent = config.crosshair_size * 2.0

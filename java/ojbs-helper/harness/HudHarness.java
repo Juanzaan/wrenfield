@@ -1,3 +1,4 @@
+import java.io.File;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
@@ -42,6 +43,11 @@ public final class HudHarness {
 
         Method drawHud = helper.getDeclaredMethod("drawHud", ave.class);
         drawHud.setAccessible(true);
+
+        if (args.length >= 2 && "--dump".equals(args[0])) {
+            dumpScenarios(drawHud, args[1]);
+            return;
+        }
 
         for (int guiScale : new int[] { 0, 2, 3 }) {
             for (int fontHeight : new int[] { 9, 0 }) {
@@ -97,6 +103,154 @@ public final class HudHarness {
         if (failures != 0) {
             System.exit(1);
         }
+    }
+
+    // ---- parity dump --------------------------------------------------------------------
+
+    /**
+     * Writes one JSON file per scenario into {@code dir}: the screen size, the scenario
+     * labels, and per element its resolved rect, scale and the recorded draw ops
+     * ({@code rect}/{@code tri}/{@code text}). Text display lists are disabled so every
+     * text op carries its real on-screen position.
+     */
+    private static void dumpScenarios(Method drawHud, String dir) throws Exception {
+        File target = new File(dir);
+        if (!target.isDirectory() && !target.mkdirs()) {
+            throw new IllegalStateException("cannot create dump dir " + dir);
+        }
+        Method setCache = helper.getMethod("setHudCacheEnabled", boolean.class);
+        int[] guiScales = { 0, 2, 3 };
+        // Font height 9 only: the Rust rasterizer's line height is fixed at 9; a
+        // fontHeight=0 scenario has no Rust twin and is documented, not compared.
+        for (int guiScale : guiScales) {
+            int fontHeight = 9;
+            setCache.invoke(null, Boolean.FALSE);
+            resetFrame();
+            GL11.textCacheDisabled = true;
+            ave mc = fakeMinecraft(guiScale, fontHeight);
+            forceRedraw();
+            drawHud.invoke(null, mc);
+
+            String name = "guiScale" + guiScale + "_fontHeight" + fontHeight + ".json";
+            File out = new File(target, name);
+            writeJson(out, guiScale, fontHeight);
+            System.out.println("  wrote " + out.getPath());
+        }
+        setCache.invoke(null, Boolean.TRUE);
+        GL11.textCacheDisabled = false;
+    }
+
+    private static void writeJson(File out, int guiScale, int fontHeight) throws Exception {
+        int count = ((Integer) helper.getMethod("getHudElementCount").invoke(null)).intValue();
+        Method idAt = helper.getMethod("getHudElementId", int.class);
+        Method rectW = helper.getMethod("getHudElementRectWidth", String.class);
+        Method rectH = helper.getMethod("getHudElementRectHeight", String.class);
+        Method rectX = helper.getMethod("getHudElementRectX", String.class);
+        Method rectY = helper.getMethod("getHudElementRectY", String.class);
+        Method scale = helper.getMethod("getHudElementScale", String.class);
+
+        // Group the recorded ops by element index, keeping submission order.
+        java.util.Map<Integer, java.util.List<org.lwjgl.opengl.GL11.Op>> byElement =
+                new java.util.LinkedHashMap<Integer, java.util.List<org.lwjgl.opengl.GL11.Op>>();
+        for (org.lwjgl.opengl.GL11.Op op : org.lwjgl.opengl.GL11.ops) {
+            java.util.List<org.lwjgl.opengl.GL11.Op> list = byElement.get(op.element);
+            if (list == null) {
+                list = new java.util.ArrayList<org.lwjgl.opengl.GL11.Op>();
+                byElement.put(op.element, list);
+            }
+            list.add(op);
+        }
+
+        StringBuilder sb = new StringBuilder(16384);
+        sb.append("{\n");
+        sb.append("  \"screen\": {\"width\": ").append(SCREEN_W)
+                .append(", \"height\": ").append(SCREEN_H).append("},\n");
+        sb.append("  \"scenario\": \"").append("guiScale=").append(guiScale)
+                .append(" fontHeight=").append(fontHeight).append(" cache=off\"").append(",\n");
+        sb.append("  \"gui_scale\": ").append(guiScale).append(",\n");
+        sb.append("  \"font_height\": ").append(fontHeight).append(",\n");
+        sb.append("  \"elements\": [\n");
+        boolean firstElement = true;
+        for (int i = 0; i < count; i++) {
+            String id = (String) idAt.invoke(null, Integer.valueOf(i));
+            float rw = ((Float) rectW.invoke(null, id)).floatValue();
+            float rh = ((Float) rectH.invoke(null, id)).floatValue();
+            float rx = ((Float) rectX.invoke(null, id)).floatValue();
+            float ry = ((Float) rectY.invoke(null, id)).floatValue();
+            float rs = ((Float) scale.invoke(null, id)).floatValue();
+            java.util.List<org.lwjgl.opengl.GL11.Op> ops = byElement.get(Integer.valueOf(i));
+            if (ops == null && rw <= 0.0f) {
+                continue;
+            }
+            if (!firstElement) {
+                sb.append(",\n");
+            }
+            firstElement = false;
+            sb.append("    {\"index\": ").append(i).append(", \"id\": \"").append(jsonEscape(id))
+                    .append("\", \"rect\": {\"x\": ").append(f(rx)).append(", \"y\": ").append(f(ry))
+                    .append(", \"w\": ").append(f(rw)).append(", \"h\": ").append(f(rh))
+                    .append("}, \"scale\": ").append(f(rs)).append(", \"ops\": [");
+            if (ops != null) {
+                boolean firstOp = true;
+                for (org.lwjgl.opengl.GL11.Op op : ops) {
+                    if (!firstOp) {
+                        sb.append(", ");
+                    }
+                    firstOp = false;
+                    sb.append("{");
+                    sb.append("\"kind\": \"").append(op.kind).append("\"");
+                    sb.append(", \"x\": ").append(f(op.x)).append(", \"y\": ").append(f(op.y));
+                    if ("rect".equals(op.kind)) {
+                        sb.append(", \"w\": ").append(f(op.w)).append(", \"h\": ").append(f(op.h));
+                    }
+                    if ("tri".equals(op.kind)) {
+                        sb.append(", \"x2\": ").append(f(op.x2)).append(", \"y2\": ").append(f(op.y2))
+                                .append(", \"x3\": ").append(f(op.x3)).append(", \"y3\": ").append(f(op.y3));
+                    }
+                    sb.append(", \"argb\": ").append(op.argb);
+                    if ("text".equals(op.kind)) {
+                        sb.append(", \"text\": \"").append(jsonEscape(op.text))
+                                .append("\", \"shadow\": ").append(op.shadow);
+                    }
+                    sb.append("}");
+                }
+            }
+            sb.append("]}");
+        }
+        sb.append("\n  ]\n}\n");
+        java.nio.file.Files.write(out.toPath(), sb.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    /** Compact float: whole numbers drop the fraction, otherwise six significant digits. */
+    private static String f(float value) {
+        if (value == (long) value) {
+            return Long.toString((long) value);
+        }
+        return Float.toString(value);
+    }
+
+    private static String jsonEscape(String text) {
+        if (text == null) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder(text.length() + 8);
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            switch (c) {
+                case '"': sb.append("\\\""); break;
+                case '\\': sb.append("\\\\"); break;
+                case '\n': sb.append("\\n"); break;
+                case '\r': sb.append("\\r"); break;
+                case '\t': sb.append("\\t"); break;
+                default:
+                    if (c < 0x20) {
+                        sb.append(String.format("\\u%04x", (int) c));
+                    } else {
+                        sb.append(c);
+                    }
+            }
+        }
+        return sb.toString();
     }
 
     // ---- one frame's worth of state ----------------------------------------------------

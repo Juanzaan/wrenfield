@@ -6,17 +6,21 @@
     The helper classes must already be built (build.ps1). The harness compiles its
     recording stubs (GL11, EXTFramebufferObject, BufferUtils, Keyboard, Mouse, avn) and
     HudHarness.java, then runs with the stub directory FIRST on the classpath so the
-    stubs shadow the real LWJGL/game classes at runtime.
+    stubs shadow the real LWJGL/game classes at runtime. Extra positional arguments are
+    forwarded to HudHarness (e.g. `--dump <dir>`).
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File harness/run-harness.ps1
+    powershell -ExecutionPolicy Bypass -File harness/run-harness.ps1 --dump out/dump
 #>
 param(
     [string]$Javac = "C:\Users\jpzan\tools\jdk-21.0.12.1+1\bin\javac.exe",
     [string]$Java = "C:\Users\jpzan\tools\jdk-21.0.12.1+1\bin\java.exe",
     [string]$ClientJar = (Join-Path $env:APPDATA ".minecraft\versions\1.8.9\1.8.9.jar"),
     [string]$LwjglJar = (Join-Path $env:APPDATA ".minecraft\libraries\org\lwjgl\lwjgl\lwjgl\2.9.4-nightly-20150209\lwjgl-2.9.4-nightly-20150209.jar"),
-    [string]$GuavaJar = (Join-Path $env:APPDATA ".minecraft\libraries\com\google\guava\guava\17.0\guava-17.0.jar")
+    [string]$GuavaJar = (Join-Path $env:APPDATA ".minecraft\libraries\com\google\guava\guava\17.0\guava-17.0.jar"),
+    [Parameter(ValueFromRemainingArguments = $true)]
+    [string[]]$HarnessArgs = @()
 )
 
 Set-StrictMode -Version Latest
@@ -97,5 +101,5 @@ $harness = @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter "*.java" -File |
 & $Javac --release 8 -encoding UTF-8 -Xlint:-options -cp $runtime -d $classOut @harness
 if ($LASTEXITCODE -ne 0) { throw "harness javac failed with exit code $LASTEXITCODE" }
 
-& $Java -cp $runtime HudHarness
+& $Java -cp $runtime HudHarness @HarnessArgs
 exit $LASTEXITCODE
