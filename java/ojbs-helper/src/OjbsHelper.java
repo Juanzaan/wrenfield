@@ -14615,6 +14615,19 @@ public final class OjbsHelper {
     private static boolean chatPeekScrolling;
     private static boolean chatSearchActive;
     private static int chatSearchCounterX;
+    // Search block rows (research/95 §5.2). OjbsScreen's CHAT page reads/writes these.
+    private static boolean chatSearch;
+    private static int chatSearchKeybind = Keyboard.KEY_F;
+    private static boolean chatSearchKeybindOutsideChat = true;
+    private static int chatSearchHighlightStyle = 2; // 0 off, 1 underline, 2 background
+    private static int chatSearchUnderlineColor = 0xFFFFFF55;
+    private static int chatSearchBackgroundColor = 0x66FFFF55;
+    private static boolean chatSearchOnlyShowMatches;
+    private static boolean chatSearchDimOtherMessages = true;
+    private static boolean chatSearchCaseSensitive;
+    private static boolean chatSearchOperators = true;
+    private static boolean chatSearchOverrideButtonColor;
+    private static int chatSearchButtonColor = 0x80000000;
     private static final boolean[] chatTabEnabled = new boolean[CHAT_MAX_TABS];
     private static final boolean[] chatTabHideFromAll = new boolean[CHAT_MAX_TABS];
     private static final String[] chatTabSounds = new String[CHAT_MAX_TABS];
@@ -14623,6 +14636,9 @@ public final class OjbsHelper {
     private static final boolean[] chatTabUnreadBadge = new boolean[CHAT_MAX_TABS];
     private static final boolean[] chatTabCloseInactive = new boolean[CHAT_MAX_TABS];
     private static final int[] chatTabInactiveMinutes = new int[CHAT_MAX_TABS];
+    private static final long[] chatTabLastActiveMillis = new long[CHAT_MAX_TABS];
+    private static long chatLastInactiveSweepMillis;
+    private static String chatPendingTabSound;
     private static long chatOpenMillis;
     private static long chatLastTabOpenMillis;
     private static long chatLastLineAddedMillis;
@@ -15399,6 +15415,119 @@ public final class OjbsHelper {
 
     public static int getChatSearchCounterX() {
         return chatSearchCounterX;
+    }
+
+    // Search block rows: parent toggle, keybinds, highlight style and colours, match rules.
+
+    public static void setChatSearch(boolean on) {
+        chatSearch = on;
+        chatPersist("chatSearch", Boolean.toString(on));
+    }
+
+    public static boolean isChatSearch() {
+        return chatSearch;
+    }
+
+    public static void setChatSearchKeybind(int key) {
+        chatSearchKeybind = Math.max(0, key);
+        chatPersist("chatSearchKeybind", Integer.toString(chatSearchKeybind));
+    }
+
+    public static int getChatSearchKeybind() {
+        return chatSearchKeybind;
+    }
+
+    public static void setChatSearchKeybindOutsideChat(boolean on) {
+        chatSearchKeybindOutsideChat = on;
+        chatPersist("chatSearchKeybindOutsideChat", Boolean.toString(on));
+    }
+
+    public static boolean isChatSearchKeybindOutsideChat() {
+        return chatSearchKeybindOutsideChat;
+    }
+
+    /** chatSearchHighlightStyle: 0 off, 1 underline, 2 background (default). */
+    public static void setChatSearchHighlightStyle(int style) {
+        chatSearchHighlightStyle = chatClampInt(style, 0, 2);
+        chatPersist("chatSearchHighlightStyle", Integer.toString(chatSearchHighlightStyle));
+    }
+
+    public static int getChatSearchHighlightStyle() {
+        return chatSearchHighlightStyle;
+    }
+
+    public static void setChatSearchUnderlineColor(int argb) {
+        chatSearchUnderlineColor = normalizeColor(argb);
+        chatPersist("chatSearchUnderlineColor",
+                Integer.toHexString(chatSearchUnderlineColor));
+    }
+
+    public static int getChatSearchUnderlineColor() {
+        return chatSearchUnderlineColor;
+    }
+
+    public static void setChatSearchBackgroundColor(int argb) {
+        chatSearchBackgroundColor = normalizeColor(argb);
+        chatPersist("chatSearchBackgroundColor",
+                Integer.toHexString(chatSearchBackgroundColor));
+    }
+
+    public static int getChatSearchBackgroundColor() {
+        return chatSearchBackgroundColor;
+    }
+
+    public static void setChatSearchOnlyShowMatches(boolean on) {
+        chatSearchOnlyShowMatches = on;
+        chatPersist("chatSearchOnlyShowMatches", Boolean.toString(on));
+    }
+
+    public static boolean isChatSearchOnlyShowMatches() {
+        return chatSearchOnlyShowMatches;
+    }
+
+    public static void setChatSearchDimOtherMessages(boolean on) {
+        chatSearchDimOtherMessages = on;
+        chatPersist("chatSearchDimOtherMessages", Boolean.toString(on));
+    }
+
+    public static boolean isChatSearchDimOtherMessages() {
+        return chatSearchDimOtherMessages;
+    }
+
+    public static void setChatSearchCaseSensitive(boolean on) {
+        chatSearchCaseSensitive = on;
+        chatPersist("chatSearchCaseSensitive", Boolean.toString(on));
+    }
+
+    public static boolean isChatSearchCaseSensitive() {
+        return chatSearchCaseSensitive;
+    }
+
+    public static void setChatSearchOperators(boolean on) {
+        chatSearchOperators = on;
+        chatPersist("chatSearchOperators", Boolean.toString(on));
+    }
+
+    public static boolean isChatSearchOperators() {
+        return chatSearchOperators;
+    }
+
+    public static void setChatSearchOverrideButtonColor(boolean on) {
+        chatSearchOverrideButtonColor = on;
+        chatPersist("chatSearchOverrideButtonColor", Boolean.toString(on));
+    }
+
+    public static boolean isChatSearchOverrideButtonColor() {
+        return chatSearchOverrideButtonColor;
+    }
+
+    public static void setChatSearchButtonColor(int argb) {
+        chatSearchButtonColor = normalizeColor(argb);
+        chatPersist("chatSearchButtonColor", Integer.toHexString(chatSearchButtonColor));
+    }
+
+    public static int getChatSearchButtonColor() {
+        return chatSearchButtonColor;
     }
 
     // Per-tab option block (enabled / hideFromAll / sound / background / unread / inactive).
@@ -16603,8 +16732,15 @@ public final class OjbsHelper {
                 if (chatTabHideFromAll[t]) {
                     mask &= ~1;
                 }
+                chatTabLastActiveMillis[t] = System.currentTimeMillis();
                 if (t != chatActiveTab && chatTabUnread[t] < 999) {
                     chatTabUnread[t]++;
+                }
+                if (t != chatActiveTab) {
+                    String sound = chatTabSounds[t];
+                    if (sound != null && !sound.isEmpty() && !"none".equalsIgnoreCase(sound)) {
+                        chatPendingTabSound = sound;
+                    }
                 }
             }
         }
@@ -17375,6 +17511,7 @@ public final class OjbsHelper {
             chatTabUnreadBadge[t] = true;
             chatTabCloseInactive[t] = false;
             chatTabInactiveMinutes[t] = 10;
+            chatTabLastActiveMillis[t] = System.currentTimeMillis();
             chatTabCount++;
             return t;
         }
@@ -17400,6 +17537,7 @@ public final class OjbsHelper {
                 chatTabUnreadBadge[i] = chatTabUnreadBadge[i + 1];
                 chatTabCloseInactive[i] = chatTabCloseInactive[i + 1];
                 chatTabInactiveMinutes[i] = chatTabInactiveMinutes[i + 1];
+                chatTabLastActiveMillis[i] = chatTabLastActiveMillis[i + 1];
             }
             int last = chatTabCount - 1;
             chatTabNames[last] = null;
@@ -17415,6 +17553,7 @@ public final class OjbsHelper {
             chatTabUnreadBadge[last] = false;
             chatTabCloseInactive[last] = false;
             chatTabInactiveMinutes[last] = 10;
+            chatTabLastActiveMillis[last] = 0L;
             chatTabCount = last;
             if (chatActiveTab == index) {
                 chatActiveTab = 0;
@@ -17476,6 +17615,7 @@ public final class OjbsHelper {
             chatActiveTab = tab;
             chatTabUnread[tab] = 0;
             chatLastTabOpenMillis = System.currentTimeMillis();
+            chatTabLastActiveMillis[tab] = chatLastTabOpenMillis;
             if (chatTabCloseOnSwitch && prev != tab && chatTabKinds[prev] == CHAT_TAB_PLAYER) {
                 removeChatTab(prev);
             }
@@ -17493,6 +17633,8 @@ public final class OjbsHelper {
             int next = (chatActiveTab + (dir >= 0 ? 1 : -1) + chatTabCount) % chatTabCount;
             chatActiveTab = next;
             chatTabUnread[next] = 0;
+            chatLastTabOpenMillis = System.currentTimeMillis();
+            chatTabLastActiveMillis[next] = chatLastTabOpenMillis;
             return next;
         }
     }
@@ -18098,6 +18240,11 @@ public final class OjbsHelper {
         int innerWidth = (int) Math.ceil(chatWidth / scale);
 
         chatUpdateSmooth(now);
+        String pendingSound = chatPendingTabSound;
+        if (pendingSound != null) {
+            chatPendingTabSound = null;
+            playSound(pendingSound, 1.0f, 1.0f);
+        }
 
         int mouseX = -1;
         int mouseY = -1;
@@ -18135,7 +18282,7 @@ public final class OjbsHelper {
         if (open && chatInputOpen) {
             chatDrawInput(fr, sw, sh, now);
         }
-        chatDrawPopups(fr, sw, sh, now, mouseX, mouseY);
+        chatDrawPopups(fr, mc, sw, sh, now, mouseX, mouseY);
         if (open && getChatButtonCount() > 0) {
             chatDrawButtons(fr, sw, sh, mouseX, mouseY);
         }
@@ -18489,8 +18636,32 @@ public final class OjbsHelper {
     // ---- Lunar chat: strip, input, popups and buttons ------------------------------------
 
     /** Lays out the visible tab strip; shared by the draw and the click test. */
+    /**
+     * chatTabCloseInactive: drops player tabs idle past their chatTabInactiveMinutes (1..120).
+     * Bounded to one pass per second over at most CHAT_MAX_TABS entries.
+     */
+    private static void chatSweepInactiveTabs(long now) {
+        if (now - chatLastInactiveSweepMillis < 1000L) {
+            return;
+        }
+        chatLastInactiveSweepMillis = now;
+        synchronized (CHAT_LOCK) {
+            for (int t = chatTabCount - 1; t >= 1; t--) {
+                if (!chatTabCloseInactive[t] || chatTabKinds[t] != CHAT_TAB_PLAYER
+                        || t == chatActiveTab) {
+                    continue;
+                }
+                long last = chatTabLastActiveMillis[t];
+                if (last > 0L && now - last >= chatTabInactiveMinutes[t] * 60000L) {
+                    removeChatTab(t);
+                }
+            }
+        }
+    }
+
     private static void chatTabLayout(avn fr, int sw) {
         chatEnsureTabs();
+        chatSweepInactiveTabs(System.currentTimeMillis());
         int startX = 2;
         int gap = 2;
         int arrow = 11;
@@ -18603,14 +18774,14 @@ public final class OjbsHelper {
                         fillRect(x, y, w, 12.0f, (bgAlpha << 24) | (tabBg & 0xFFFFFF));
                     }
                 } else if (t == chatActiveTab) {
-                    fillRect(x, y, w, 12.0f, (alpha << 24) | (tabBg & 0xFFFFFF));
+                    fillRect(x, y, w, 12.0f, chatMulAlpha(tabBg, alpha));
                 }
                 if (hovered) {
                     fillRect(x, y, w, 12.0f, 0x33FFFFFF);
                 }
                 int textColor;
                 if (t == chatActiveTab) {
-                    textColor = open ? chatTabPulseColor(now, 255) : ((alpha << 24) | 0xFFFFFF);
+                    textColor = open ? chatTabPulseColor(now, alpha) : chatMulAlpha(0xFFFFFFFF, alpha);
                 } else if (hovered) {
                     textColor = (alpha << 24) | 0xFFFFA0;
                 } else {
@@ -18733,7 +18904,7 @@ public final class OjbsHelper {
             }
         }
         if ((now / 300L) % 2L == 0L) {
-            if (chatInputCursor >= text.length()) {
+            if (chatInputCursor >= text.length() && text.length() < getChatInputMaxLength()) {
                 int caretX = textX + fr.a(text.substring(start));
                 chatText(fr, "_", caretX, sh - 12.0f, 0xFFE0E0E0, true);
             } else {
@@ -18955,7 +19126,7 @@ public final class OjbsHelper {
         }
     }
 
-    private static void chatDrawPopups(avn fr, int sw, int sh, long now,
+    private static void chatDrawPopups(avn fr, ave mc, int sw, int sh, long now,
             int mouseX, int mouseY) {
         chatPopupFrame(fr, sw, sh, now, true);
         for (int pass = 0; pass < 2; pass++) {
@@ -18968,7 +19139,7 @@ public final class OjbsHelper {
                 if (alpha < 0.05f) {
                     continue;
                 }
-                chatDrawPopupCard(fr, n, alpha, now, mouseX, mouseY);
+                chatDrawPopupCard(fr, mc, n, alpha, now, mouseX, mouseY, sw, sh);
             }
         }
         if (chatPopupMoreCount > 0) {
@@ -18984,8 +19155,8 @@ public final class OjbsHelper {
         }
     }
 
-    private static void chatDrawPopupCard(avn fr, int n, float alpha, long now,
-            int mouseX, int mouseY) {
+    private static void chatDrawPopupCard(avn fr, ave mc, int n, float alpha, long now,
+            int mouseX, int mouseY, int sw, int sh) {
         int idx = chatPopupTracked[n];
         float x = chatPopupDrawX[n];
         float y = chatPopupDrawY[n];
@@ -19067,8 +19238,39 @@ public final class OjbsHelper {
                 chatText(fr, label, bx + (buttonW - textW) / 2.0f, by + 2.0f,
                         chatMulAlpha(0xFFFFFFFF, a), true);
             } else {
-                chatText(fr, fitText(fr, label, (int) buttonW - 4), bx + 2.0f, by + 2.0f,
-                        chatMulAlpha(0xFFFFFFFF, a), true);
+                // Clipped marquee (research/95 §2.3): hold 1 s, scroll, hold, scroll back.
+                float overflow = textW - (buttonW - 4.0f);
+                float scrollMs = overflow / 20.0f * 1000.0f;
+                float period = 2.0f * (1000.0f + scrollMs);
+                float phase = period <= 0.0f ? 0.0f
+                        : (Math.max(0L, now - created) % (long) period);
+                float scroll;
+                if (phase < 1000.0f) {
+                    scroll = 0.0f;
+                } else if (phase < 1000.0f + scrollMs) {
+                    scroll = (phase - 1000.0f) / scrollMs * overflow;
+                } else if (phase < 2000.0f + scrollMs) {
+                    scroll = overflow;
+                } else {
+                    scroll = (1.0f - (phase - 2000.0f - scrollMs) / scrollMs) * overflow;
+                }
+                boolean scissorWas = GL11.glIsEnabled(GL11.GL_SCISSOR_TEST);
+                int dw = Math.max(1, mc.d);
+                int dh = Math.max(1, mc.e);
+                int clipX = (int) bx + 2;
+                int clipW = Math.max(0, (int) buttonW - 4);
+                GL11.glEnable(GL11.GL_SCISSOR_TEST);
+                GL11.glScissor(clipX * dw / Math.max(1, sw),
+                        (int) ((sh - (by + 12)) * dh / Math.max(1, sh)),
+                        clipW * dw / Math.max(1, sw), 12 * dh / Math.max(1, sh));
+                try {
+                    chatText(fr, label, bx + 2.0f - scroll, by + 2.0f,
+                            chatMulAlpha(0xFFFFFFFF, a), true);
+                } finally {
+                    if (!scissorWas) {
+                        GL11.glDisable(GL11.GL_SCISSOR_TEST);
+                    }
+                }
             }
         }
     }
