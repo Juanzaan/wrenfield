@@ -7895,10 +7895,42 @@ public class OjbsScreen extends axu {
     private static final int[] WEB_ROUTE_CALLS = {
         21, 2, 50, 36, 7, 0, 8, 89, 4, 3, 1, 10, 7, 1, 13, 10, 14, 1
     };
+    /**
+     * Route-specific payload extras, parallel to WEB_ROUTES, named from research/134
+     * section 3 (the counts above are the same table). "" means baseline only.
+     */
+    private static final String[] WEB_ROUTE_EXTRA_PROVIDERS = {
+        "homeButtons,homeRadio,homeTheme,promotion,socialMedia",
+        "",
+        "badges,cosmetics,emotes,homeButtons,lunarPlus,outfits,savedSkins,socialMedia,sprays,styngr",
+        "player,waypointGroupImportExport,waypointImportExport,waypointModImport",
+        "player",
+        "",
+        "profileShare",
+        "rewind,rewindCreateProject,rewindDev,rewindExport,rewindInteraction,rewindMedia,rewindPacks,rewindProperties,rewindTimeline,rewindTimelinesList",
+        "emotes,styngr",
+        "sprays",
+        "markers",
+        "",
+        "spiritLeap",
+        "screenshotUpload",
+        "shaderEditor",
+        "profitTracker",
+        "serverDiscovery,serverPing",
+        "serverDiscovery"
+    };
+    /** The 15 payloads every route gets at mount (research/134 section 3 baseline). */
+    private static final String WEB_BASELINE_PROVIDERS_A =
+            "metadata, language, accounts, mods, settings, skyblock, waypoints";
+    private static final String WEB_BASELINE_PROVIDERS_B =
+            "assetsClient, friends, conversations, hostedWorlds, colors, cosmeticPreview, uiState, notification";
+    /** Detail panel under the list: four text lines plus the PUSH ROUTE button. */
+    private static final int WEB_DETAIL_H = 42;
     private static final int WEB_ROW_H = 12;
     private static final int WEB_BTN_H = 12;
     private static final int WEB_BTN_COUNT = 3;
     private static final String[] WEB_BTN_LABELS = {"OPEN UI", "CLOSE", "OFF"};
+    private static final String WEB_PUSH_LABEL = "PUSH ROUTE";
     private static final int WEB_STATUS_LINES = 3;
 
     // ---- Share / saved-skins sub-pages (research/147) ------------------------------------
@@ -8068,11 +8100,23 @@ public class OjbsScreen extends axu {
     private int webRowTop = -1;
     private int webRowBottom = -1;
     private int webRowsVisible;
+    private int webDetailY;
+    private int webPushX;
+    private int webPushY;
+    private int webPushW;
+    private int webPushH;
     private int webBtnX;
     private int webBtnW;
     private final int[] webBtnY = new int[WEB_BTN_COUNT];
     private String webLastRoute = "";
     private final String[] webStatusLines = new String[WEB_STATUS_LINES];
+    /**
+     * Optional direct route setter, probed by reflection like the staff/cosmetics getters:
+     * OjbsHelper.setWebUiRoute(String). Absent means the edit-ring line is the path.
+     */
+    private java.lang.reflect.Method webSetRouteMethod;
+    private boolean webSetRouteProbed;
+    private int webSetRouteTick;
 
     private void layoutWebUiTab() {
         if (this.q == null) {
@@ -8116,11 +8160,17 @@ public class OjbsScreen extends axu {
         // Header: sub-tab strip, debug line, note line, column labels (drawWebRoutes).
         int header = WEB_SUB_H + 4 + this.q.a * 3 + 14;
         webRowTop = contentY + header;
-        webRowBottom = contentY + contentH - 12;
+        // The detail panel owns the bottom strip; the list scrolls above it.
+        webDetailY = Math.max(webRowTop + WEB_ROW_H, contentY + contentH - WEB_DETAIL_H);
+        webRowBottom = Math.max(webRowTop, webDetailY - 2);
         int span = Math.max(0, webRowBottom - webRowTop);
         webRowsVisible = Math.max(1, span / WEB_ROW_H);
         webRouteScroll = clampInt(webRouteScroll, 0,
                 Math.max(0, WEB_ROUTES.length - webRowsVisible));
+        webPushH = Math.max(9, this.q.a);
+        webPushW = Math.min(this.q.a(WEB_PUSH_LABEL) + 10, Math.max(10, contentW - 4));
+        webPushX = Math.max(contentX + 1, contentX + contentW - webPushW - 2);
+        webPushY = webDetailY + 1;
     }
 
     private void layoutWebShare() {
@@ -8349,7 +8399,7 @@ public class OjbsScreen extends axu {
         y += 5;
         String hint = OjbsHelper.isWebUiOpen()
                 ? "webui is open - HTML surface on top; CLOSE hides it"
-                : "15 baseline payloads per route - click a route to push webui|route|<route>";
+                : "15 baseline payloads per route - click a route to push it";
         this.q.a(fit(hint, w), x, y, OjbsHelper.isWebUiOpen() ? OK : TEXT_DISABLED);
         y += fh + 3;
         this.q.a("ROUTE", x + 2, y, TEXT_DIM);
@@ -8357,7 +8407,8 @@ public class OjbsScreen extends axu {
         this.q.a(cols, x + w - this.q.a(cols), y, TEXT_DIM);
         y += fh + 2;
         webRowTop = y;
-        webRowBottom = contentY + contentH - 12;
+        webDetailY = Math.max(webRowTop + WEB_ROW_H, contentY + contentH - WEB_DETAIL_H);
+        webRowBottom = Math.max(webRowTop, webDetailY - 2);
         int span = Math.max(0, webRowBottom - webRowTop);
         webRowsVisible = Math.max(1, span / WEB_ROW_H);
         for (int i = 0; i < WEB_ROUTES.length; i++) {
@@ -8382,8 +8433,67 @@ public class OjbsScreen extends axu {
         }
         drawScrollbar(webRowX + webRowW + 2, webRowTop, 3, Math.max(0, webRowBottom - webRowTop),
                 WEB_ROUTES.length, webRowsVisible, webRouteScroll);
-        this.q.a("counts from research/134 section 3 - routes are Lunar's SPA table",
-                x, contentY + contentH - 10, TEXT_DISABLED);
+        drawWebRouteDetail();
+    }
+
+    private int webRouteIndex() {
+        for (int i = 0; i < WEB_ROUTES.length; i++) {
+            if (WEB_ROUTES[i].equals(webLastRoute)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private String webRouteExtras(int index) {
+        if (index < 0 || index >= WEB_ROUTE_EXTRA_PROVIDERS.length) {
+            return "";
+        }
+        return WEB_ROUTE_EXTRA_PROVIDERS[index];
+    }
+
+    /**
+     * Detail strip under the route list: the selected route's required providers from
+     * research/134 (15-payload baseline plus the route extras), the row's payload/call
+     * counts, and the PUSH ROUTE button. Fail-soft: an unknown selection draws the empty
+     * state and the button disarms.
+     */
+    private void drawWebRouteDetail() {
+        int x = contentX;
+        int w = contentW;
+        int y = webDetailY;
+        int lh = this.q.a;
+        roundRect(x, y, w, WEB_DETAIL_H, RADIUS_CHIP, 0x1AFFFFFF);
+        roundedOutline(x, y, w, WEB_DETAIL_H, RADIUS_CHIP, 0x28FFFFFF);
+
+        int index = webRouteIndex();
+        String route = index < 0 ? "select a route" : WEB_ROUTES[index];
+        int labelW = Math.max(10, webPushX - x - 6);
+        this.q.a(fit(route, labelW), x + 3, y + 2, index < 0 ? TEXT_DIM : WHITE);
+
+        boolean armed = index >= 0;
+        boolean hover = armed && inRect(webPointerX, webPointerY, webPushX, webPushY,
+                webPushW, webPushH);
+        roundRect(webPushX, webPushY, webPushW, webPushH, RADIUS_CHIP,
+                armed ? (hover ? ACCENT_DARK : 0x2E4F94FC) : TAB_BG);
+        roundedOutline(webPushX, webPushY, webPushW, webPushH, RADIUS_CHIP,
+                armed ? 0x604F94FC : 0x30FFFFFF);
+        this.q.a(WEB_PUSH_LABEL, webPushX + (webPushW - this.q.a(WEB_PUSH_LABEL)) / 2,
+                webPushY + 2, armed ? (hover ? WHITE : ACCENT_LIGHT) : TEXT_DISABLED);
+
+        this.q.a(fit("baseline 15: " + WEB_BASELINE_PROVIDERS_A, w - 6), x + 3,
+                y + 2 + lh, TEXT_DIM);
+        this.q.a(fit(WEB_BASELINE_PROVIDERS_B, w - 6), x + 3, y + 2 + lh * 2, TEXT_DIM);
+        String counts = index < 0 ? ""
+                : ("p" + WEB_ROUTE_PAYLOADS[index] + " / c" + WEB_ROUTE_CALLS[index]);
+        String extras = webRouteExtras(index);
+        String extrasLine = index < 0 ? "route extras: -"
+                : ("route extras: " + (extras.length() == 0 ? "none (baseline only)" : extras));
+        int countsW = counts.length() == 0 ? 0 : this.q.a(counts) + 6;
+        this.q.a(fit(extrasLine, Math.max(10, w - 6 - countsW)), x + 3, y + 2 + lh * 3, TEXT);
+        if (countsW > 0) {
+            this.q.a(counts, x + w - 3 - this.q.a(counts), y + 2 + lh * 3, TEXT_DISABLED);
+        }
     }
 
     // ---- Share page ----------------------------------------------------------------------
@@ -9128,6 +9238,19 @@ public class OjbsScreen extends axu {
             } else if (keyCode == KEY_DELETE) {
                 skinDeleteSelected();
             }
+            return;
+        }
+        if (webSubTab == WEB_SUB_ROUTES) {
+            int index = webRouteIndex();
+            if (keyCode == KEY_UP || keyCode == KEY_DOWN) {
+                int next = index < 0 ? 0
+                        : clampInt(index + (keyCode == KEY_UP ? -1 : 1), 0,
+                                WEB_ROUTES.length - 1);
+                webLastRoute = WEB_ROUTES[next];
+                webEnsureRouteVisible(next);
+            } else if (keyCode == KEY_ENTER && index >= 0) {
+                pushWebRoute(webLastRoute);
+            }
         }
     }
 
@@ -9179,6 +9302,14 @@ public class OjbsScreen extends axu {
             mouseWebSkins(mouseX, mouseY);
             return;
         }
+        if (inRect(mouseX, mouseY, webPushX, webPushY, webPushW, webPushH)) {
+            if (webLastRoute.length() == 0) {
+                toast("Select a route first");
+                return;
+            }
+            pushWebRoute(webLastRoute);
+            return;
+        }
         for (int i = 0; i < WEB_ROUTES.length; i++) {
             int ry = webRouteRowY(i);
             if (ry < webRowTop || ry + WEB_ROW_H > webRowBottom) {
@@ -9186,12 +9317,60 @@ public class OjbsScreen extends axu {
             }
             if (inRect(mouseX, mouseY, webRowX, ry, webRowW, WEB_ROW_H - 1)) {
                 webLastRoute = WEB_ROUTES[i];
-                // No helper route setter: the ring line is the documented path.
-                OjbsHelper.addModEdit("webui", "route", WEB_ROUTES[i]);
-                toast(WEB_ROUTES[i] + " queued");
+                pushWebRoute(WEB_ROUTES[i]);
                 return;
             }
         }
+    }
+
+    /**
+     * Reflective probe for the optional direct route setter, same contract as the staff /
+     * cosmetics getters: absent (older helper, different classloader) leaves the ring path
+     * in charge, and a miss is retried every {@link #COS_PROBE_TICKS} ticks.
+     */
+    private void probeWebSetRoute() {
+        if (webSetRouteMethod != null) {
+            return;
+        }
+        if (webSetRouteProbed && tick - webSetRouteTick < COS_PROBE_TICKS) {
+            return;
+        }
+        webSetRouteProbed = true;
+        webSetRouteTick = tick;
+        try {
+            webSetRouteMethod = OjbsHelper.class.getMethod("setWebUiRoute", String.class);
+        } catch (Throwable ignored) {
+            webSetRouteMethod = null;
+        }
+    }
+
+    /** Pushes one route: direct setter when present, edit-ring fallback otherwise. */
+    private void pushWebRoute(String route) {
+        if (route == null || route.length() == 0) {
+            return;
+        }
+        probeWebSetRoute();
+        if (webSetRouteMethod != null) {
+            try {
+                webSetRouteMethod.invoke(null, route);
+                toast(route + " pushed");
+                return;
+            } catch (Throwable ignored) {
+                webSetRouteMethod = null;
+            }
+        }
+        OjbsHelper.addModEdit("webui", "route", route);
+        toast(route + " queued");
+    }
+
+    private void webEnsureRouteVisible(int index) {
+        if (index < webRouteScroll) {
+            webRouteScroll = index;
+        } else if (index >= webRouteScroll + webRowsVisible) {
+            webRouteScroll = index - webRowsVisible + 1;
+        }
+        webRouteScroll = clampInt(webRouteScroll, 0,
+                Math.max(0, WEB_ROUTES.length - webRowsVisible));
     }
 
     /** Enables and shows the HTML host, then leaves the menu so it can take input. */

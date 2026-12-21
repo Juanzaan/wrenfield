@@ -21237,6 +21237,12 @@ public final class OjbsHelper {
     // LWJGL window handle cannot be read, -Dojbs.webui.hwnd=<handle> supplies one. The HUD
     // element id is "webui" (index 70), so the editor can place it. Any failure logs once
     // and disables webui only - the rest of the HUD never sees it.
+    //
+    // Route/payload control, driven by OjbsScreen's Web UI tab:
+    //   setWebUiRoute(String)            push lunarInternalAccept('route', {route, state})
+    //   getWebUiRoute()                  the last pushed route
+    //   drainWebUiRouteRequests()        pull and clear webui|route ring entries
+    //   setWebUiPayload(String, String)  override one provider reply for manual testing
 
     /** HUD index of the WebOSR host element. */
     public static final int WEBUI_ELEMENT = 70;
@@ -21384,6 +21390,19 @@ public final class OjbsHelper {
     private static boolean wuRoutePending;
     private static String wuLastRoute = "";
     private static long wuLastRouteMillis;
+    private static final int WU_ROUTE_MAX = 256;
+    /** Edit-ring line the screen queues when no direct route setter is reachable. */
+    private static final String WU_EDIT_ROUTE_PREFIX = "webui|route|";
+
+    // Manual payload overrides (setWebUiPayload): replaces a provider's reply and pushes a
+    // data:<provider> event to a mounted page. Fixed ring, oldest dropped when full.
+    private static final int WU_PAYLOAD_OVERRIDE_MAX = 16;
+    private static final int WU_PAYLOAD_OVERRIDE_JSON_MAX = 8192;
+    private static final String[] wuPayloadOverrideNames =
+            new String[WU_PAYLOAD_OVERRIDE_MAX];
+    private static final String[] wuPayloadOverrideJson =
+            new String[WU_PAYLOAD_OVERRIDE_MAX];
+    private static int wuPayloadOverrideCount;
 
     /** HUD element measure: the browser quad's GUI-unit size, or an editor placeholder. */
     private static void hudMeasureWebUi(avn fr) {
@@ -21519,6 +21538,105 @@ public final class OjbsHelper {
     /** Open/close key, an LWJGL {@code Keyboard.KEY_*} value; {@code KEY_NONE} disables it. */
     public static void setWebUiKey(int key) {
         webUiKey = key;
+    }
+
+    /**
+     * Pushes a route into the hosted UI through the same
+     * {@code lunarInternalAccept('route', {route, state})} event the host uses. The event is
+     * evaluated after the browser's next iteration, never from inside a bridge callback; a
+     * repeated route within one second is folded into the earlier push. Blank or over-long
+     * routes are ignored. Never throws.
+     */
+    public static void setWebUiRoute(String route) {
+        String clean = cleanLine(route, WU_ROUTE_MAX);
+        if (clean != null) {
+            webUiPushRoute(clean);
+        }
+    }
+
+    /** Last route pushed into the browser ("" when none). Never null. */
+    public static String getWebUiRoute() {
+        synchronized (WU_LOCK) {
+            return wuLastRoute == null ? "" : wuLastRoute;
+        }
+    }
+
+    /**
+     * Drains the {@code webui|route|<route>} entries the screen queues through the edit ring
+     * when no direct route setter is reachable. Entry 0 is the oldest; the ring keeps every
+     * other pending edit. Never null.
+     */
+    public static String[] drainWebUiRouteRequests() {
+        synchronized (MENU_LOCK) {
+            String[] found = new String[modEditCount];
+            int n = 0;
+            int write = 0;
+            for (int i = 0; i < modEditCount; i++) {
+                String entry = modEdits[i];
+                if (entry != null && entry.startsWith(WU_EDIT_ROUTE_PREFIX)) {
+                    found[n++] = entry.substring(WU_EDIT_ROUTE_PREFIX.length());
+                } else {
+                    modEdits[write++] = entry;
+                }
+            }
+            for (int i = write; i < MAX_MOD_EDITS; i++) {
+                modEdits[i] = null;
+            }
+            modEditCount = write;
+            String[] result = new String[n];
+            System.arraycopy(found, 0, result, 0, n);
+            return result;
+        }
+    }
+
+    /**
+     * Installs a manual payload reply for {@code provider}: the next
+     * {@code requestPayload} for that name returns {@code json} verbatim instead of the
+     * built-in shape, and a mounted page gets a {@code data:<provider>} push. Null
+     * {@code json} removes the override. Names and payloads are bounded; the oldest
+     * override is dropped when the table is full. Never throws.
+     */
+    public static void setWebUiPayload(String provider, String json) {
+        String name = cleanLine(provider, WU_ID_MAX);
+        if (name == null) {
+            return;
+        }
+        String payload = json == null ? null : truncate(json, WU_PAYLOAD_OVERRIDE_JSON_MAX);
+        synchronized (WU_LOCK) {
+            int slot = -1;
+            for (int i = 0; i < wuPayloadOverrideCount; i++) {
+                if (name.equals(wuPayloadOverrideNames[i])) {
+                    slot = i;
+                    break;
+                }
+            }
+            if (payload == null) {
+                if (slot < 0) {
+                    return;
+                }
+                for (int i = slot; i < wuPayloadOverrideCount - 1; i++) {
+                    wuPayloadOverrideNames[i] = wuPayloadOverrideNames[i + 1];
+                    wuPayloadOverrideJson[i] = wuPayloadOverrideJson[i + 1];
+                }
+                wuPayloadOverrideCount--;
+                wuPayloadOverrideNames[wuPayloadOverrideCount] = null;
+                wuPayloadOverrideJson[wuPayloadOverrideCount] = null;
+                return;
+            }
+            if (slot < 0) {
+                if (wuPayloadOverrideCount >= WU_PAYLOAD_OVERRIDE_MAX) {
+                    System.arraycopy(wuPayloadOverrideNames, 1, wuPayloadOverrideNames,
+                            0, WU_PAYLOAD_OVERRIDE_MAX - 1);
+                    System.arraycopy(wuPayloadOverrideJson, 1, wuPayloadOverrideJson,
+                            0, WU_PAYLOAD_OVERRIDE_MAX - 1);
+                    wuPayloadOverrideCount = WU_PAYLOAD_OVERRIDE_MAX - 1;
+                }
+                slot = wuPayloadOverrideCount++;
+                wuPayloadOverrideNames[slot] = name;
+            }
+            wuPayloadOverrideJson[slot] = payload;
+        }
+        webUiQueueRawEvent("data:" + name, payload);
     }
 
     public static boolean isWebUiFailed() {
@@ -22327,27 +22445,32 @@ public final class OjbsHelper {
 
     /** Queues a route event the way the host pushes it (window.lunarInternalAccept). */
     private static void webUiPushRoute(String route) {
-        if (route == null || route.length() > 256) {
+        if (route == null || route.length() > WU_ROUTE_MAX) {
             return;
         }
         long now = System.currentTimeMillis();
-        if (route.equals(wuLastRoute) && now - wuLastRouteMillis < 1000L) {
-            return;
+        synchronized (WU_LOCK) {
+            if (route.equals(wuLastRoute) && now - wuLastRouteMillis < 1000L) {
+                return;
+            }
+            wuLastRoute = route;
+            wuLastRouteMillis = now;
+            wuPendingRoute = route;
+            wuRoutePending = true;
         }
-        wuLastRoute = route;
-        wuLastRouteMillis = now;
-        wuPendingRoute = route;
-        wuRoutePending = true;
     }
 
     /** Evaluates the queued route outside the bridge callback. */
     private static void webUiFlushRoute() {
-        if (!wuRoutePending) {
-            return;
+        String route;
+        synchronized (WU_LOCK) {
+            if (!wuRoutePending) {
+                return;
+            }
+            wuRoutePending = false;
+            route = wuPendingRoute;
+            wuPendingRoute = null;
         }
-        wuRoutePending = false;
-        String route = wuPendingRoute;
-        wuPendingRoute = null;
         if (route != null) {
             webUiEvalNoResult("window.lunarInternalAccept && window.lunarInternalAccept('route',"
                     + " {route: " + webUiJsonString(route) + ", state: {}});");
@@ -22395,6 +22518,18 @@ public final class OjbsHelper {
         }
     }
 
+    /** Manual override installed by {@link #setWebUiPayload(String, String)}; null if none. */
+    private static String webUiPayloadOverride(String name) {
+        synchronized (WU_LOCK) {
+            for (int i = 0; i < wuPayloadOverrideCount; i++) {
+                if (name.equals(wuPayloadOverrideNames[i])) {
+                    return wuPayloadOverrideJson[i];
+                }
+            }
+        }
+        return null;
+    }
+
     /**
      * Payload providers, ported from the spike (research/132 fixes 5-8). The reply string is
      * dispatched straight into the slice reducer as {@code action.payload}, so it must be
@@ -22412,6 +22547,10 @@ public final class OjbsHelper {
     private static String webUiPayload(String name, String argument) {
         if (name == null) {
             return null;
+        }
+        String override = webUiPayloadOverride(name);
+        if (override != null) {
+            return override;
         }
         if ("hudModMetadata".equals(name) && argument != null) {
             try {
