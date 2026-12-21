@@ -81,7 +81,8 @@ public class OjbsScreen extends axu {
     // ---- tabs --------------------------------------------------------------------------
     // Lunar's root order is mods, settings, waypoints and staff (only while a staff mod is
     // enabled); HUD, cosmetics, emotes and Apollo are this client's own pages, and Web UI
-    // controls the hosted Lunar HTML UI (research/131-134).
+    // controls the hosted Lunar HTML UI (research/131-134) with ROUTES / SHARE / SKINS
+    // sub-pages (research/147: LCPS codes, share hash, import, saved-skin favourite ring).
     private static final String[] TABS = {
         "HUD", "Mods", "Cosmetics", "Emotes", "Apollo", "Settings", "Waypoints", "Staff",
         "Web UI"
@@ -2384,6 +2385,10 @@ public class OjbsScreen extends axu {
             left = "Ctrl+Z/Y undo - R reset - Del hide - L close layout";
         } else if (selectedTab == TAB_HUD || selectedTab == TAB_MODS) {
             left = "L layout - / filter options - TAB focus";
+        } else if (selectedTab == TAB_WEBUI && webSubTab == WEB_SUB_SHARE) {
+            left = "click the code field - type LCPS - ENTER preview";
+        } else if (selectedTab == TAB_WEBUI && webSubTab == WEB_SUB_SKINS) {
+            left = "UP/DOWN select - ENTER apply - DEL delete";
         } else {
             left = "RSHIFT close - ESC back - TAB focus";
         }
@@ -2767,7 +2772,7 @@ public class OjbsScreen extends axu {
             }
         }
         if (profileRailButtonClick(mouseX, mouseY, profileBtnShareY)) {
-            toast("Profile sharing is not wired");
+            openSharePage();
             return true;
         }
         if (profileRailButtonClick(mouseX, mouseY, profileBtnSaveY)) {
@@ -7896,6 +7901,167 @@ public class OjbsScreen extends axu {
     private static final String[] WEB_BTN_LABELS = {"OPEN UI", "CLOSE", "OFF"};
     private static final int WEB_STATUS_LINES = 3;
 
+    // ---- Share / saved-skins sub-pages (research/147) ------------------------------------
+    // Lunar hosts profile sharing as the WebOSR profileShare route (LCPS codes, share hash,
+    // import) and saved skins in the cosmetics savedSkins bridge. This helper has neither
+    // REST client nor skin store, so both pages render a pushed table and queue every write
+    // as one ring row for Rust to drain:
+    //   share|<action>|<payload>   share, copy, stop, preview, import
+    //   skin|<action>|<payload>    apply, save, delete, favorite, unfavorite
+    // Reads are optional getters probed by reflection (same contract as staff / waypoints):
+    //   getShareTable()       profile|<name>|<display>|<active>   code|<LCPS code>
+    //                         hash|<sha256 hex>   share|<code>|<name>|<uploadedAt>
+    //                         limit|<int>   status|<line>
+    //   getSavedSkinsTable()  skin|<hash>|<name>|<type>|<favIndex>|<url>   actual|<hash>
+    //                         type|<id>|<name>|<defaultUrl>   status|<line>
+    // Without the getters the pages stay usable: the LCPS parser and the clipboard work
+    // locally and every action still queues its ring row (the pushed display is inert).
+    private static final String[] WEB_SUB_LABELS = {"ROUTES", "SHARE", "SKINS"};
+    private static final int WEB_SUB_COUNT = WEB_SUB_LABELS.length;
+    private static final int WEB_SUB_ROUTES = 0;
+    private static final int WEB_SUB_SHARE = 1;
+    private static final int WEB_SUB_SKINS = 2;
+    private static final int WEB_SUB_H = 12;
+
+    private static final int SHARE_MAX_LIST = 16;
+    private static final int SHARE_MAX_STATUS = 4;
+    private static final int SHARE_CODE_MAX = 32;
+    private static final int SHARE_ROW_H = 12;
+    private static final int SHARE_PROBE_TICKS = 100;
+    private static final String[] SHARE_GETTER_NAMES = {"getShareTable"};
+    /** Lunar's LCPS shape (research/147 1.2): LCPS- plus 12 letters, word-bounded. */
+    private static final java.util.regex.Pattern SHARE_CODE_PATTERN =
+            java.util.regex.Pattern.compile("(?<![A-Za-z0-9])LCPS-[A-Za-z]{12}(?![A-Za-z0-9])",
+                    java.util.regex.Pattern.CASE_INSENSITIVE);
+    private static final String SHARE_CODE_HINT = "LCPS-ABCDEFGHIJKL";
+
+    private static final int SKIN_MAX = 24;
+    private static final int SKIN_FAV_SLOTS = 8;
+    private static final int SKIN_MAX_STATUS = 4;
+    private static final int SKIN_MAX_TYPES = 8;
+    private static final int SKIN_ROW_H = 12;
+    private static final int SKIN_PROBE_TICKS = 100;
+    private static final String[] SKIN_GETTER_NAMES = {"getSavedSkinsTable"};
+
+    private int webSubTab;
+    private int webSubY;
+    private final int[] webSubX = new int[WEB_SUB_COUNT];
+    private final int[] webSubW = new int[WEB_SUB_COUNT];
+
+    private final java.lang.reflect.Method[] shareGetters =
+            new java.lang.reflect.Method[SHARE_GETTER_NAMES.length];
+    private boolean shareGettersProbed;
+    private int shareGettersRevision = -1;
+    private int shareGettersTick;
+    private String[] shareParsedRows;
+    private String shareCode = "";
+    private String shareHash = "";
+    private String shareProfile = "";
+    private int shareLimit = PROFILE_MAX;
+    private final String[] shareListCodes = new String[SHARE_MAX_LIST];
+    private final String[] shareListNames = new String[SHARE_MAX_LIST];
+    private final String[] shareListDates = new String[SHARE_MAX_LIST];
+    private int shareListCount;
+    private final String[] shareStatus = new String[SHARE_MAX_STATUS];
+    private String shareLocalStatus = "";
+    private String shareBuffer = "";
+    private boolean shareFieldFocused;
+    private int shareSelected;
+    private int shareScroll;
+    private int shareHeaderY;
+    private int shareProfileBoxX;
+    private int shareProfileBoxY;
+    private int shareProfileBoxW;
+    private int shareProfileBoxH;
+    private int shareProfileArrowLX;
+    private int shareProfileArrowRX;
+    private int shareProfileNameX;
+    private int shareProfileNameW;
+    private int shareBtnX;
+    private int shareBtnY;
+    private int shareBtnW;
+    private int shareBtnH;
+    private int shareCodeX;
+    private int shareCodeY;
+    private int shareCodeW;
+    private int shareCodeH;
+    private int shareCopyX;
+    private int shareCopyY;
+    private int shareCopyW;
+    private int shareCopyH;
+    private int shareHashY;
+    private int shareImportLabelY;
+    private int shareFieldX;
+    private int shareFieldY;
+    private int shareFieldW;
+    private int shareFieldH;
+    private int sharePasteX;
+    private int sharePasteY;
+    private int sharePasteW;
+    private int sharePasteH;
+    private int sharePreviewX;
+    private int sharePreviewY;
+    private int sharePreviewW;
+    private int sharePreviewH;
+    private int shareImportX;
+    private int shareImportY;
+    private int shareImportW;
+    private int shareImportH;
+    private int shareStatusY;
+    private int shareListHeaderY;
+    private int shareListTop;
+    private int shareListBottom;
+    private int shareRowsVisible;
+
+    private final java.lang.reflect.Method[] skinGetters =
+            new java.lang.reflect.Method[SKIN_GETTER_NAMES.length];
+    private boolean skinGettersProbed;
+    private int skinGettersRevision = -1;
+    private int skinGettersTick;
+    private String[] skinParsedRows;
+    private final String[] skinHash = new String[SKIN_MAX];
+    private final String[] skinName = new String[SKIN_MAX];
+    private final String[] skinType = new String[SKIN_MAX];
+    private final String[] skinUrl = new String[SKIN_MAX];
+    private final int[] skinFavIndex = new int[SKIN_MAX];
+    private int skinCount;
+    private String skinActualHash = "";
+    private final String[] skinTypeIds = new String[SKIN_MAX_TYPES];
+    private final String[] skinTypeNames = new String[SKIN_MAX_TYPES];
+    private int skinTypeCount;
+    private final String[] skinStatus = new String[SKIN_MAX_STATUS];
+    private String skinLocalStatus = "";
+    private int skinSelected;
+    private int skinScroll;
+    private int skinHeaderY;
+    private int skinActualY;
+    private int skinRingLabelY;
+    private final int[] skinFavX = new int[SKIN_FAV_SLOTS];
+    private final int[] skinFavY = new int[SKIN_FAV_SLOTS];
+    private int skinFavW;
+    private int skinFavH;
+    private int skinListHeaderY;
+    private int skinListTop;
+    private int skinListBottom;
+    private int skinRowsVisible;
+    private int skinStatusY;
+    private int skinApplyX;
+    private int skinApplyY;
+    private int skinApplyW;
+    private int skinApplyH;
+    private int skinFavBtnX;
+    private int skinFavBtnY;
+    private int skinFavBtnW;
+    private int skinFavBtnH;
+    private int skinSaveX;
+    private int skinSaveY;
+    private int skinSaveW;
+    private int skinSaveH;
+    private int skinDeleteX;
+    private int skinDeleteY;
+    private int skinDeleteW;
+    private int skinDeleteH;
+
     private int webRouteScroll;
     private int webRowX;
     private int webRowW;
@@ -7923,16 +8089,163 @@ public class OjbsScreen extends axu {
         }
         wrapInto(OjbsHelper.getWebUiDebug(), webBtnW, webStatusLines);
 
+        if (webSubTab < 0 || webSubTab >= WEB_SUB_COUNT) {
+            webSubTab = WEB_SUB_ROUTES;
+        }
+        webSubY = contentY;
+        int tx = contentX + 1;
+        int subLimit = contentX + contentW;
+        for (int i = 0; i < WEB_SUB_COUNT; i++) {
+            webSubW[i] = Math.min(this.q.a(WEB_SUB_LABELS[i]) + 10,
+                    Math.max(10, subLimit - tx));
+            webSubX[i] = tx;
+            tx += webSubW[i] + 3;
+        }
+        if (webSubTab == WEB_SUB_SHARE) {
+            layoutWebShare();
+        } else if (webSubTab == WEB_SUB_SKINS) {
+            layoutWebSkins();
+        } else {
+            layoutWebRoutes();
+        }
+    }
+
+    private void layoutWebRoutes() {
         webRowX = contentX + 1;
         webRowW = Math.max(1, contentW - 8);
-        // Header: debug line, note line, column labels (drawn by drawWebUiContent).
-        int header = this.q.a * 3 + 14;
+        // Header: sub-tab strip, debug line, note line, column labels (drawWebRoutes).
+        int header = WEB_SUB_H + 4 + this.q.a * 3 + 14;
         webRowTop = contentY + header;
         webRowBottom = contentY + contentH - 12;
         int span = Math.max(0, webRowBottom - webRowTop);
         webRowsVisible = Math.max(1, span / WEB_ROW_H);
         webRouteScroll = clampInt(webRouteScroll, 0,
                 Math.max(0, WEB_ROUTES.length - webRowsVisible));
+    }
+
+    private void layoutWebShare() {
+        int fh = this.q.a;
+        int x = contentX + 1;
+        int w = Math.max(1, contentW - 8);
+        int y = webSubY + WEB_SUB_H + 4;
+
+        shareHeaderY = y;
+        y += fh + 3;
+
+        shareProfileBoxY = y;
+        shareProfileBoxH = 12;
+        shareBtnW = this.q.a("SHARE") + 10;
+        shareBtnH = 12;
+        shareBtnX = x + w - shareBtnW;
+        shareBtnY = y;
+        int boxX = x + this.q.a("PROFILE") + 5;
+        int boxW = Math.max(30, shareBtnX - 4 - boxX);
+        shareProfileBoxX = boxX;
+        shareProfileBoxW = boxW;
+        shareProfileArrowLX = boxX + 2;
+        shareProfileArrowRX = boxX + boxW - 11;
+        shareProfileNameX = boxX + 11;
+        shareProfileNameW = Math.max(1, boxW - 22);
+        y += 14;
+
+        shareCodeX = x;
+        shareCodeY = y;
+        shareCodeH = 22;
+        shareCopyW = this.q.a("COPY") + 10;
+        shareCopyH = shareCodeH;
+        shareCopyX = x + w - shareCopyW;
+        shareCopyY = y;
+        shareCodeW = Math.max(40, w - shareCopyW - 4);
+        y += shareCodeH + 3;
+
+        shareHashY = y;
+        y += 11;
+
+        shareImportLabelY = y;
+        y += fh + 2;
+
+        shareFieldH = 12;
+        shareFieldY = y;
+        shareFieldX = x;
+        sharePasteW = this.q.a("PASTE") + 8;
+        sharePasteH = 12;
+        sharePreviewW = this.q.a("PREVIEW") + 8;
+        sharePreviewH = 12;
+        shareImportW = this.q.a("IMPORT") + 8;
+        shareImportH = 12;
+        shareFieldW = Math.max(30,
+                w - (sharePasteW + sharePreviewW + shareImportW + 9));
+        sharePasteX = shareFieldX + shareFieldW + 3;
+        sharePasteY = y;
+        sharePreviewX = sharePasteX + sharePasteW + 3;
+        sharePreviewY = y;
+        shareImportX = sharePreviewX + sharePreviewW + 3;
+        shareImportY = y;
+        y += 15;
+
+        shareStatusY = y;
+        y += 20;
+
+        shareListHeaderY = y;
+        y += fh + 2;
+
+        shareListTop = y;
+        shareListBottom = contentY + contentH - 10;
+        shareRowsVisible = Math.max(1,
+                Math.max(0, shareListBottom - shareListTop) / SHARE_ROW_H);
+        shareScroll = clampInt(shareScroll, 0,
+                Math.max(0, shareListCount - shareRowsVisible));
+    }
+
+    private void layoutWebSkins() {
+        int fh = this.q.a;
+        int x = contentX + 1;
+        int w = Math.max(1, contentW - 8);
+        int y = webSubY + WEB_SUB_H + 4;
+
+        skinHeaderY = y;
+        y += fh + 3;
+        skinActualY = y;
+        y += 10;
+        skinRingLabelY = y;
+        y += fh + 1;
+
+        skinFavH = 12;
+        int slotW = Math.max(12, (w - 3 * 3) / 4);
+        skinFavW = slotW;
+        for (int slot = 0; slot < SKIN_FAV_SLOTS; slot++) {
+            skinFavX[slot] = x + (slot % 4) * (slotW + 3);
+            skinFavY[slot] = y + (slot / 4) * (skinFavH + 2);
+        }
+        y += 2 * (skinFavH + 2) + 2;
+
+        skinListHeaderY = y;
+        y += fh + 2;
+
+        skinApplyH = 12;
+        skinApplyY = contentY + contentH - skinApplyH;
+        skinStatusY = skinApplyY - 10;
+        skinListTop = y;
+        skinListBottom = Math.max(skinListTop, skinStatusY - 2);
+        skinRowsVisible = Math.max(1,
+                Math.max(0, skinListBottom - skinListTop) / SKIN_ROW_H);
+        skinScroll = clampInt(skinScroll, 0, Math.max(0, skinCount - skinRowsVisible));
+
+        int bw = Math.max(20, (w - 3 * 3) / 4);
+        skinApplyX = x;
+        skinApplyW = bw;
+        skinFavBtnX = x + bw + 3;
+        skinFavBtnY = skinApplyY;
+        skinFavBtnW = bw;
+        skinFavBtnH = skinApplyH;
+        skinSaveX = x + 2 * (bw + 3);
+        skinSaveY = skinApplyY;
+        skinSaveW = bw;
+        skinSaveH = skinApplyH;
+        skinDeleteX = x + 3 * (bw + 3);
+        skinDeleteY = skinApplyY;
+        skinDeleteW = bw;
+        skinDeleteH = skinApplyH;
     }
 
     private int webRouteRowY(int index) {
@@ -7959,8 +8272,15 @@ public class OjbsScreen extends axu {
         String keyName = key == 0 ? "none" : Keyboard.getKeyName(key);
         this.q.a(fit("key: " + keyName, w), x, y, TEXT_DISABLED);
         y += 10;
-        this.q.a(fit(webLastRoute.length() == 0 ? "route: -" : "route: " + webLastRoute, w),
-                x, y, TEXT_DISABLED);
+        String pageLine;
+        if (webSubTab == WEB_SUB_SHARE) {
+            pageLine = "page: share - " + (shareCode.length() == 0 ? "no code" : shareCode);
+        } else if (webSubTab == WEB_SUB_SKINS) {
+            pageLine = "page: skins - " + skinCount + " saved";
+        } else {
+            pageLine = webLastRoute.length() == 0 ? "route: -" : "route: " + webLastRoute;
+        }
+        this.q.a(fit(pageLine, w), x, y, TEXT_DISABLED);
         y += 12;
         for (int i = 0; i < WEB_STATUS_LINES; i++) {
             if (webStatusLines[i] == null) {
@@ -7984,8 +8304,38 @@ public class OjbsScreen extends axu {
     }
 
     private void drawWebUiContent() {
+        drawWebSubTabs();
+        if (webSubTab == WEB_SUB_SHARE) {
+            drawWebShare();
+            return;
+        }
+        if (webSubTab == WEB_SUB_SKINS) {
+            drawWebSkins();
+            return;
+        }
+        drawWebRoutes();
+    }
+
+    private void drawWebSubTabs() {
+        for (int i = 0; i < WEB_SUB_COUNT; i++) {
+            boolean active = i == webSubTab;
+            boolean hover = inRect(webPointerX, webPointerY, webSubX[i], webSubY,
+                    webSubW[i], WEB_SUB_H);
+            roundRect(webSubX[i], webSubY, webSubW[i], WEB_SUB_H, RADIUS_CHIP,
+                    active ? ROW_SELECTED : (hover ? ROW_HOVER : TAB_BG));
+            if (active) {
+                roundedOutline(webSubX[i], webSubY, webSubW[i], WEB_SUB_H, RADIUS_CHIP,
+                        ACCENT);
+            }
+            this.q.a(WEB_SUB_LABELS[i],
+                    webSubX[i] + (webSubW[i] - this.q.a(WEB_SUB_LABELS[i])) / 2,
+                    webSubY + 2, active ? WHITE : TEXT_DIM);
+        }
+    }
+
+    private void drawWebRoutes() {
         int x = contentX;
-        int y = contentY;
+        int y = webSubY + WEB_SUB_H + 4;
         int w = contentW;
         int fh = this.q.a;
         boolean failed = OjbsHelper.isWebUiFailed();
@@ -8036,6 +8386,766 @@ public class OjbsScreen extends axu {
                 x, contentY + contentH - 10, TEXT_DISABLED);
     }
 
+    // ---- Share page ----------------------------------------------------------------------
+
+    private void drawWebShare() {
+        refreshShareModel();
+        int fh = this.q.a;
+        int x = contentX + 1;
+        int w = Math.max(1, contentW - 8);
+
+        this.q.a("PROFILE SHARE", x, shareHeaderY, TEXT);
+        String slots = shareListCount + " of " + shareLimit + " share slots used";
+        int slotsW = this.q.a(slots);
+        if (slotsW < w / 2) {
+            this.q.a(slots, x + w - slotsW, shareHeaderY, TEXT_DIM);
+        }
+
+        this.q.a("PROFILE", x, shareProfileBoxY + 2, TEXT_DIM);
+        roundRect(shareProfileBoxX, shareProfileBoxY, shareProfileBoxW, shareProfileBoxH,
+                RADIUS_CHIP, FIELD_BG);
+        roundedOutline(shareProfileBoxX, shareProfileBoxY, shareProfileBoxW,
+                shareProfileBoxH, RADIUS_CHIP, SEARCH_BORDER);
+        drawCyclerArrow(shareProfileArrowLX - 6, shareProfileBoxY - 1, false);
+        drawCyclerArrow(shareProfileArrowRX - 6, shareProfileBoxY - 1, true);
+        this.q.a(fit(currentShareProfileName(), shareProfileNameW),
+                shareProfileNameX, shareProfileBoxY + 2, TEXT);
+        drawSmallButton(shareBtnX, shareBtnY, shareBtnW, shareBtnH, "SHARE", ACCENT_DARK,
+                WHITE, true);
+
+        roundRect(shareCodeX, shareCodeY, shareCodeW, shareCodeH, RADIUS_CHIP, FIELD_BG);
+        roundedOutline(shareCodeX, shareCodeY, shareCodeW, shareCodeH, RADIUS_CHIP,
+                shareCode.length() > 0 ? 0x604F94FC : SEARCH_BORDER);
+        this.q.a("LCPS CODE", shareCodeX + 5, shareCodeY + 3, TEXT_DISABLED);
+        String codeText = shareCode.length() == 0 ? "not shared yet" : shareCode;
+        this.q.a(fit(codeText, shareCodeW - 10), shareCodeX + 5, shareCodeY + 12,
+                shareCode.length() == 0 ? TEXT_DISABLED : ACCENT_LIGHT);
+        drawSmallButton(shareCopyX, shareCopyY, shareCopyW, shareCopyH, "COPY",
+                shareCode.length() > 0 ? ROW_SELECTED : TAB_BG,
+                shareCode.length() > 0 ? WHITE : TEXT_DISABLED, shareCode.length() > 0);
+
+        this.q.a(fit("share hash: " + (shareHash.length() == 0 ? "-" : shareHash), w),
+                x, shareHashY, TEXT_DIM);
+
+        this.q.a("IMPORT PROFILE - paste or type an LCPS code", x, shareImportLabelY,
+                TEXT_DIM);
+        roundRect(shareFieldX, shareFieldY, shareFieldW, shareFieldH, RADIUS_CHIP,
+                FIELD_BG);
+        roundedOutline(shareFieldX, shareFieldY, shareFieldW, shareFieldH, RADIUS_CHIP,
+                shareFieldFocused ? ACCENT : SEARCH_BORDER);
+        String shown = shareBuffer
+                + (shareFieldFocused && (tick / 10) % 2 == 0 ? "_" : "");
+        this.q.a(fit(shown.length() == 0 ? SHARE_CODE_HINT : shown, shareFieldW - 8),
+                shareFieldX + 4, shareFieldY + 2,
+                shareBuffer.length() == 0 ? TEXT_DISABLED : TEXT);
+        boolean valid = shareCodeValid(shareBuffer);
+        drawSmallButton(sharePasteX, sharePasteY, sharePasteW, sharePasteH, "PASTE",
+                TAB_BG, TEXT_DIM, true);
+        drawSmallButton(sharePreviewX, sharePreviewY, sharePreviewW, sharePreviewH,
+                "PREVIEW", valid ? ROW_SELECTED : TAB_BG, valid ? WHITE : TEXT_DISABLED,
+                valid);
+        drawSmallButton(shareImportX, shareImportY, shareImportW, shareImportH, "IMPORT",
+                valid ? ACCENT_DARK : TAB_BG, valid ? WHITE : TEXT_DISABLED, valid);
+
+        int sy = shareStatusY;
+        if (shareLocalStatus.length() > 0) {
+            this.q.a(fit(shareLocalStatus, w), x, sy, ACCENT_LIGHT);
+            sy += 9;
+        }
+        for (int i = 0; i < SHARE_MAX_STATUS && sy < shareStatusY + 11; i++) {
+            if (shareStatus[i] == null) {
+                continue;
+            }
+            this.q.a(fit(shareStatus[i], w), x, sy, TEXT_DISABLED);
+            sy += 9;
+        }
+
+        this.q.a("YOUR SHARES", x, shareListHeaderY, TEXT_DIM);
+        if (shareListCount == 0) {
+            this.q.a(fit("no shared profiles pushed - getShareTable() feeds this list", w),
+                    x, shareListTop, TEXT_DISABLED);
+            return;
+        }
+        int rowW = Math.max(1, contentW - 8);
+        int stopW = this.q.a("STOP") + 6;
+        int copyW = this.q.a("COPY") + 6;
+        for (int i = 0; i < shareListCount; i++) {
+            int ry = shareRowY(i);
+            if (ry < shareListTop || ry + SHARE_ROW_H > shareListBottom) {
+                continue;
+            }
+            boolean selected = i == shareSelected;
+            boolean hover = inRect(webPointerX, webPointerY, x, ry, rowW,
+                    SHARE_ROW_H - 1);
+            if (selected || hover) {
+                roundRect(x, ry, rowW, SHARE_ROW_H - 1, RADIUS_ROW,
+                        selected ? ROW_SELECTED : ROW_HOVER);
+            }
+            this.q.a(fit(shareListCodes[i], w / 3), x + 4, ry + 2,
+                    selected ? WHITE : ACCENT_LIGHT);
+            int nameX = x + w / 3 + 6;
+            String meta = shareListDates[i] == null || shareListDates[i].length() == 0
+                    ? shareListNames[i]
+                    : shareListNames[i] + " - " + shareListDates[i];
+            int metaW = Math.max(1, x + w - stopW - copyW - 12 - nameX);
+            this.q.a(fit(meta, metaW), nameX, ry + 2, TEXT_DIM);
+            this.q.a("COPY", x + w - stopW - copyW - 8, ry + 2, TEXT_DIM);
+            this.q.a("STOP", x + w - stopW - 2, ry + 2, WARN);
+        }
+        drawScrollbar(x + rowW + 2, shareListTop, 3,
+                Math.max(0, shareListBottom - shareListTop), shareListCount,
+                shareRowsVisible, shareScroll);
+    }
+
+    // ---- Saved-skins page ----------------------------------------------------------------
+
+    private void drawWebSkins() {
+        refreshSkinModel();
+        int x = contentX + 1;
+        int w = Math.max(1, contentW - 8);
+
+        this.q.a("SAVED SKINS", x, skinHeaderY, TEXT);
+        String count = skinCount + (skinCount == 1 ? " skin" : " skins");
+        this.q.a(count, x + w - this.q.a(count), skinHeaderY, TEXT_DIM);
+
+        int actual = skinIndexOf(skinActualHash);
+        String current = actual >= 0 ? skinName[actual]
+                : (skinActualHash.length() == 0 ? "-" : skinActualHash);
+        this.q.a(fit("current: " + current, w), x, skinActualY, TEXT_DIM);
+
+        this.q.a("FAVOURITES - 8 slot ring", x, skinRingLabelY, TEXT_DIM);
+        for (int slot = 0; slot < SKIN_FAV_SLOTS; slot++) {
+            int index = skinForFavourite(slot);
+            boolean filled = index >= 0;
+            boolean selected = filled && index == skinSelected;
+            roundRect(skinFavX[slot], skinFavY[slot], skinFavW, skinFavH, RADIUS_CHIP,
+                    selected ? ROW_SELECTED : (filled ? 0x1A5788D2 : TAB_BG));
+            roundedOutline(skinFavX[slot], skinFavY[slot], skinFavW, skinFavH,
+                    RADIUS_CHIP, filled ? 0x404F94FC : 0x18FFFFFF);
+            String label = filled ? fit(skinName[index], skinFavW - 8) : "-";
+            this.q.a(label, skinFavX[slot] + 4, skinFavY[slot] + 2,
+                    filled ? (selected ? WHITE : ACCENT_LIGHT) : TEXT_DISABLED);
+        }
+
+        this.q.a("SAVED SKINS - click a row, then an action", x, skinListHeaderY, TEXT_DIM);
+        if (skinCount == 0) {
+            this.q.a(fit("no saved-skins table pushed - getSavedSkinsTable() feeds this list",
+                    w), x, skinListTop, TEXT_DISABLED);
+        }
+        for (int i = 0; i < skinCount; i++) {
+            int ry = skinRowY(i);
+            if (ry < skinListTop || ry + SKIN_ROW_H > skinListBottom) {
+                continue;
+            }
+            boolean selected = i == skinSelected;
+            boolean hover = inRect(webPointerX, webPointerY, x, ry, w, SKIN_ROW_H - 1);
+            if (selected || hover) {
+                roundRect(x, ry, w, SKIN_ROW_H - 1, RADIUS_ROW,
+                        selected ? ROW_SELECTED : ROW_HOVER);
+            }
+            if (skinFavIndex[i] >= 0 && skinFavIndex[i] < SKIN_FAV_SLOTS) {
+                roundRect(x + 3, ry + 2, 8, 8, 2, 0x2E4F94FC);
+                this.q.a(String.valueOf(skinFavIndex[i] + 1), x + 4, ry + 3, ACCENT_LIGHT);
+            } else {
+                fill(x + 4, ry + 5, 6, 1, 0x20FFFFFF);
+            }
+            String type = skinTypeLabel(skinType[i]);
+            int typeW = this.q.a(type);
+            this.q.a(fit(skinName[i], Math.max(1, w - 20 - typeW - 8)), x + 15, ry + 2,
+                    selected ? WHITE : TEXT);
+            this.q.a(type, x + w - 4 - typeW, ry + 2, TEXT_DISABLED);
+        }
+        drawScrollbar(x + w + 2, skinListTop, 3,
+                Math.max(0, skinListBottom - skinListTop), skinCount, skinRowsVisible,
+                skinScroll);
+
+        boolean has = selectedSkinHash().length() > 0;
+        boolean favourited = skinSelected >= 0 && skinSelected < skinCount
+                && skinFavIndex[skinSelected] >= 0;
+        drawSmallButton(skinApplyX, skinApplyY, skinApplyW, skinApplyH, "APPLY",
+                has ? ROW_SELECTED : TAB_BG, has ? WHITE : TEXT_DISABLED, has);
+        drawSmallButton(skinFavBtnX, skinFavBtnY, skinFavBtnW, skinFavBtnH,
+                favourited ? "UNFAV" : "FAV", has ? ROW_SELECTED : TAB_BG,
+                has ? WHITE : TEXT_DISABLED, has);
+        drawSmallButton(skinSaveX, skinSaveY, skinSaveW, skinSaveH, "SAVE", TAB_BG,
+                TEXT_DIM, true);
+        drawSmallButton(skinDeleteX, skinDeleteY, skinDeleteW, skinDeleteH, "DELETE",
+                has ? 0x4EE86A6A : TAB_BG, has ? WHITE : TEXT_DISABLED, has);
+
+        if (skinLocalStatus.length() > 0) {
+            this.q.a(fit(skinLocalStatus, w), x, skinStatusY, ACCENT_LIGHT);
+        } else if (skinStatus[0] != null) {
+            this.q.a(fit(skinStatus[0], w), x, skinStatusY, TEXT_DISABLED);
+        }
+    }
+
+    private void drawSmallButton(int x, int y, int w, int h, String label, int fillArgb,
+            int textArgb, boolean enabled) {
+        if (w <= 0 || h <= 0) {
+            return;
+        }
+        boolean hover = enabled && inRect(webPointerX, webPointerY, x, y, w, h);
+        roundRect(x, y, w, h, RADIUS_CHIP, hover ? ROW_HOVER : fillArgb);
+        if (enabled) {
+            roundedOutline(x, y, w, h, RADIUS_CHIP, 0x304F94FC);
+        }
+        String text = fit(label, w - 2);
+        this.q.a(text, x + (w - this.q.a(text)) / 2, y + (h - this.q.a) / 2 + 1,
+                enabled ? (hover ? WHITE : textArgb) : TEXT_DISABLED);
+    }
+
+    // ---- Share / saved-skins model -------------------------------------------------------
+
+    private void probeShareGetters() {
+        int revision = OjbsHelper.getModTableRevision();
+        boolean stale = tick - shareGettersTick >= SHARE_PROBE_TICKS;
+        if (shareGettersProbed && revision == shareGettersRevision && !stale) {
+            return;
+        }
+        shareGettersProbed = true;
+        shareGettersRevision = revision;
+        shareGettersTick = tick;
+        for (int i = 0; i < SHARE_GETTER_NAMES.length; i++) {
+            try {
+                shareGetters[i] = OjbsHelper.class.getMethod(SHARE_GETTER_NAMES[i]);
+            } catch (Throwable ignored) {
+                shareGetters[i] = null;
+            }
+        }
+    }
+
+    private String[] shareHelperRows() {
+        probeShareGetters();
+        java.lang.reflect.Method method = shareGetters[0];
+        if (method == null) {
+            return null;
+        }
+        try {
+            Object out = method.invoke(null);
+            return out instanceof String[] ? (String[]) out : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private void refreshShareModel() {
+        String[] rows = shareHelperRows();
+        if (rows != shareParsedRows) {
+            shareParsedRows = rows;
+            parseShareRows(rows);
+        }
+        shareSelected = clampInt(shareSelected, 0, Math.max(0, shareListCount - 1));
+        shareScroll = clampInt(shareScroll, 0,
+                Math.max(0, shareListCount - shareRowsVisible));
+    }
+
+    private void parseShareRows(String[] rows) {
+        shareCode = "";
+        shareHash = "";
+        shareProfile = "";
+        shareLimit = PROFILE_MAX;
+        shareListCount = 0;
+        for (int s = 0; s < SHARE_MAX_STATUS; s++) {
+            shareStatus[s] = null;
+        }
+        if (rows == null) {
+            return;
+        }
+        int status = 0;
+        for (int r = 0; r < rows.length && r < 256; r++) {
+            if (rows[r] == null) {
+                continue;
+            }
+            String[] f = rows[r].split("\\|", -1);
+            String tag = field(f, 0, "");
+            if ("code".equals(tag)) {
+                shareCode = shareCodeText(field(f, 1, ""));
+            } else if ("hash".equals(tag)) {
+                shareHash = shareClean(field(f, 1, ""), 64);
+            } else if ("profile".equals(tag)) {
+                String name = shareClean(field(f, 1, ""), 20);
+                if (shareProfile.length() == 0 || staffBool(field(f, 3, "false"))) {
+                    shareProfile = name;
+                }
+            } else if ("share".equals(tag)) {
+                if (shareListCount < SHARE_MAX_LIST) {
+                    int i = shareListCount++;
+                    shareListCodes[i] = shareCodeText(field(f, 1, ""));
+                    shareListNames[i] = shareClean(field(f, 2, "Shared"), 24);
+                    shareListDates[i] = shareClean(field(f, 3, ""), 24);
+                }
+            } else if ("limit".equals(tag)) {
+                shareLimit = clampInt(parseInt(field(f, 1, "8"), PROFILE_MAX), 1, 64);
+            } else if ("status".equals(tag) && status < SHARE_MAX_STATUS) {
+                shareStatus[status++] = shareClean(field(f, 1, ""), 64);
+            }
+        }
+        if (shareLimit < shareListCount) {
+            shareLimit = shareListCount;
+        }
+    }
+
+    private void probeSkinGetters() {
+        int revision = OjbsHelper.getModTableRevision();
+        boolean stale = tick - skinGettersTick >= SKIN_PROBE_TICKS;
+        if (skinGettersProbed && revision == skinGettersRevision && !stale) {
+            return;
+        }
+        skinGettersProbed = true;
+        skinGettersRevision = revision;
+        skinGettersTick = tick;
+        for (int i = 0; i < SKIN_GETTER_NAMES.length; i++) {
+            try {
+                skinGetters[i] = OjbsHelper.class.getMethod(SKIN_GETTER_NAMES[i]);
+            } catch (Throwable ignored) {
+                skinGetters[i] = null;
+            }
+        }
+    }
+
+    private String[] skinHelperRows() {
+        probeSkinGetters();
+        java.lang.reflect.Method method = skinGetters[0];
+        if (method == null) {
+            return null;
+        }
+        try {
+            Object out = method.invoke(null);
+            return out instanceof String[] ? (String[]) out : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private void refreshSkinModel() {
+        String[] rows = skinHelperRows();
+        if (rows != skinParsedRows) {
+            skinParsedRows = rows;
+            parseSkinRows(rows);
+        }
+        skinSelected = clampInt(skinSelected, 0, Math.max(0, skinCount - 1));
+        skinScroll = clampInt(skinScroll, 0, Math.max(0, skinCount - skinRowsVisible));
+    }
+
+    private void parseSkinRows(String[] rows) {
+        skinCount = 0;
+        skinTypeCount = 0;
+        skinActualHash = "";
+        for (int s = 0; s < SKIN_MAX_STATUS; s++) {
+            skinStatus[s] = null;
+        }
+        if (rows == null) {
+            return;
+        }
+        int status = 0;
+        for (int r = 0; r < rows.length && r < 256; r++) {
+            if (rows[r] == null) {
+                continue;
+            }
+            String[] f = rows[r].split("\\|", -1);
+            String tag = field(f, 0, "");
+            if ("skin".equals(tag)) {
+                if (skinCount < SKIN_MAX) {
+                    int i = skinCount++;
+                    skinHash[i] = shareClean(field(f, 1, ""), 64);
+                    skinName[i] = shareClean(field(f, 2, "Skin"), 32);
+                    skinType[i] = shareClean(field(f, 3, ""), 16);
+                    int fav = parseInt(field(f, 4, "-1"), -1);
+                    skinFavIndex[i] = fav >= 0 && fav < SKIN_FAV_SLOTS ? fav : -1;
+                    skinUrl[i] = shareClean(field(f, 5, ""), 128);
+                }
+            } else if ("actual".equals(tag)) {
+                skinActualHash = shareClean(field(f, 1, ""), 64);
+            } else if ("type".equals(tag)) {
+                if (skinTypeCount < SKIN_MAX_TYPES) {
+                    int t = skinTypeCount++;
+                    skinTypeIds[t] = shareClean(field(f, 1, ""), 16);
+                    skinTypeNames[t] = shareClean(field(f, 2, ""), 24);
+                }
+            } else if ("status".equals(tag) && status < SKIN_MAX_STATUS) {
+                skinStatus[status++] = shareClean(field(f, 1, ""), 64);
+            }
+        }
+    }
+
+    private static String shareClean(String value, int max) {
+        if (value == null) {
+            return "";
+        }
+        String clean = value.replace('\r', ' ').replace('\n', ' ').replace('|', ' ').trim();
+        return truncateText(clean, max);
+    }
+
+    /** Lunar's LCPS shape: LCPS- plus 12 letters, not glued to an alphanumeric. */
+    private static String lcpsCodeIn(String text) {
+        if (text == null || text.length() == 0) {
+            return "";
+        }
+        java.util.regex.Matcher matcher = SHARE_CODE_PATTERN.matcher(text);
+        if (!matcher.find()) {
+            return "";
+        }
+        return matcher.group().toUpperCase(java.util.Locale.ROOT);
+    }
+
+    private static boolean shareCodeValid(String code) {
+        return code != null && SHARE_CODE_PATTERN.matcher(code.trim()).matches();
+    }
+
+    /** A pushed code row, normalised to Lunar's uppercase LCPS form when it parses. */
+    private static String shareCodeText(String value) {
+        String clean = shareClean(value, 24);
+        String code = lcpsCodeIn(clean);
+        return code.length() > 0 ? code : clean;
+    }
+
+    private String currentShareProfileName() {
+        if (shareProfile.length() > 0) {
+            return shareProfile;
+        }
+        if (profileIndex >= 0 && profileIndex < profileCount && profileNames[profileIndex] != null) {
+            return profileNames[profileIndex];
+        }
+        String name = OjbsHelper.getProfileName();
+        return name == null || name.length() == 0 ? "Default" : name;
+    }
+
+    private int shareRowY(int index) {
+        return shareListTop + (index - shareScroll) * SHARE_ROW_H;
+    }
+
+    private int skinRowY(int index) {
+        return skinListTop + (index - skinScroll) * SKIN_ROW_H;
+    }
+
+    private int skinIndexOf(String hash) {
+        if (hash == null || hash.length() == 0) {
+            return -1;
+        }
+        for (int i = 0; i < skinCount; i++) {
+            if (hash.equals(skinHash[i])) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private int skinForFavourite(int slot) {
+        for (int i = 0; i < skinCount; i++) {
+            if (skinFavIndex[i] == slot) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private String skinTypeLabel(String type) {
+        if (type != null) {
+            for (int t = 0; t < skinTypeCount; t++) {
+                if (type.equalsIgnoreCase(skinTypeIds[t])) {
+                    return skinTypeNames[t];
+                }
+            }
+        }
+        return type == null || type.length() == 0 ? "?" : type;
+    }
+
+    private String selectedSkinHash() {
+        if (skinSelected < 0 || skinSelected >= skinCount) {
+            return "";
+        }
+        return skinHash[skinSelected] == null ? "" : skinHash[skinSelected];
+    }
+
+    private void skinEnsureVisible() {
+        int view = Math.max(1, skinRowsVisible);
+        if (skinSelected < skinScroll) {
+            skinScroll = skinSelected;
+        }
+        if (skinSelected >= skinScroll + view) {
+            skinScroll = skinSelected - view + 1;
+        }
+    }
+
+    // ---- Share / saved-skins actions -----------------------------------------------------
+
+    private void queueShare(String action, String payload) {
+        String value = payload == null ? "" : payload;
+        OjbsHelper.addModEdit("share", action, value);
+        shareLocalStatus = "queued share|" + action + "|" + value;
+        toast("share|" + action + " queued");
+    }
+
+    private void queueSkin(String action, String payload) {
+        String value = payload == null ? "" : payload;
+        OjbsHelper.addModEdit("skin", action, value);
+        skinLocalStatus = "queued skin|" + action + "|" + value;
+        toast("skin|" + action + " queued");
+    }
+
+    private void copyShareCode(String code) {
+        String clean = lcpsCodeIn(code);
+        if (clean.length() == 0) {
+            toast("No LCPS code to copy");
+            return;
+        }
+        clipboardSet(clean);
+        OjbsHelper.addModEdit("share", "copy", clean);
+        shareLocalStatus = "copied " + clean + " (queued share|copy)";
+        toast("Copied " + clean);
+    }
+
+    private void pasteShareCode() {
+        String code = lcpsCodeIn(clipboardGet());
+        if (code.length() == 0) {
+            toast("Clipboard has no LCPS code");
+            return;
+        }
+        shareBuffer = code;
+        shareFieldFocused = true;
+        toast("Pasted " + code);
+    }
+
+    private void previewShareCode() {
+        String code = lcpsCodeIn(shareBuffer);
+        if (code.length() == 0) {
+            toast("Enter an LCPS code");
+            return;
+        }
+        shareBuffer = code;
+        queueShare("preview", code);
+    }
+
+    private void importShareCode() {
+        if (!shareCodeValid(shareBuffer)) {
+            toast("Enter a valid LCPS code");
+            return;
+        }
+        queueShare("import", lcpsCodeIn(shareBuffer));
+    }
+
+    private void skinApplySelected() {
+        String hash = selectedSkinHash();
+        if (hash.length() == 0) {
+            toast("Select a saved skin");
+            return;
+        }
+        queueSkin("apply", hash);
+    }
+
+    private void skinDeleteSelected() {
+        String hash = selectedSkinHash();
+        if (hash.length() == 0) {
+            toast("Select a saved skin");
+            return;
+        }
+        queueSkin("delete", hash);
+    }
+
+    private void skinToggleFavourite() {
+        String hash = selectedSkinHash();
+        if (hash.length() == 0) {
+            toast("Select a saved skin");
+            return;
+        }
+        int index = skinIndexOf(hash);
+        if (index >= 0 && skinFavIndex[index] >= 0) {
+            skinFavIndex[index] = -1;
+            queueSkin("unfavorite", hash);
+            return;
+        }
+        int slot = -1;
+        for (int s = 0; s < SKIN_FAV_SLOTS; s++) {
+            if (skinForFavourite(s) < 0) {
+                slot = s;
+                break;
+            }
+        }
+        if (slot < 0) {
+            toast("Favourite ring full (8)");
+            return;
+        }
+        if (index >= 0) {
+            skinFavIndex[index] = slot;
+        }
+        queueSkin("favorite", hash + ";" + slot);
+    }
+
+    private void mouseWebShare(int mouseX, int mouseY) {
+        refreshShareModel();
+        layoutWebShare();
+        if (inRect(mouseX, mouseY, shareProfileArrowLX, shareProfileBoxY, 9,
+                shareProfileBoxH)) {
+            profileSwitch(profileIndex - 1);
+            return;
+        }
+        if (inRect(mouseX, mouseY, shareProfileArrowRX, shareProfileBoxY, 9,
+                shareProfileBoxH)) {
+            profileSwitch(profileIndex + 1);
+            return;
+        }
+        if (inRect(mouseX, mouseY, shareBtnX, shareBtnY, shareBtnW, shareBtnH)) {
+            queueShare("share", currentShareProfileName());
+            return;
+        }
+        if (inRect(mouseX, mouseY, shareCopyX, shareCopyY, shareCopyW, shareCopyH)) {
+            copyShareCode(shareCode);
+            return;
+        }
+        if (inRect(mouseX, mouseY, shareFieldX, shareFieldY, shareFieldW, shareFieldH)) {
+            shareFieldFocused = true;
+            focusArea = AREA_DETAIL;
+            return;
+        }
+        shareFieldFocused = false;
+        if (inRect(mouseX, mouseY, sharePasteX, sharePasteY, sharePasteW, sharePasteH)) {
+            pasteShareCode();
+            return;
+        }
+        if (inRect(mouseX, mouseY, sharePreviewX, sharePreviewY, sharePreviewW,
+                sharePreviewH)) {
+            previewShareCode();
+            return;
+        }
+        if (inRect(mouseX, mouseY, shareImportX, shareImportY, shareImportW,
+                shareImportH)) {
+            importShareCode();
+            return;
+        }
+        int rowX = contentX + 1;
+        int rowW = Math.max(1, contentW - 8);
+        int stopW = this.q.a("STOP") + 6;
+        int copyW = this.q.a("COPY") + 6;
+        for (int i = 0; i < shareListCount; i++) {
+            int ry = shareRowY(i);
+            if (ry < shareListTop || ry + SHARE_ROW_H > shareListBottom) {
+                continue;
+            }
+            if (!inRect(mouseX, mouseY, rowX, ry, rowW, SHARE_ROW_H - 1)) {
+                continue;
+            }
+            shareSelected = i;
+            if (inRect(mouseX, mouseY, rowX + rowW - stopW - 2, ry, stopW,
+                    SHARE_ROW_H - 1)) {
+                queueShare("stop", shareListCodes[i]);
+            } else if (inRect(mouseX, mouseY, rowX + rowW - stopW - copyW - 8, ry,
+                    copyW, SHARE_ROW_H - 1)) {
+                copyShareCode(shareListCodes[i]);
+            }
+            return;
+        }
+    }
+
+    private void mouseWebSkins(int mouseX, int mouseY) {
+        refreshSkinModel();
+        layoutWebSkins();
+        for (int slot = 0; slot < SKIN_FAV_SLOTS; slot++) {
+            if (inRect(mouseX, mouseY, skinFavX[slot], skinFavY[slot], skinFavW,
+                    skinFavH)) {
+                int index = skinForFavourite(slot);
+                if (index >= 0) {
+                    skinSelected = index;
+                }
+                return;
+            }
+        }
+        int rowX = contentX + 1;
+        int rowW = Math.max(1, contentW - 8);
+        for (int i = 0; i < skinCount; i++) {
+            int ry = skinRowY(i);
+            if (ry < skinListTop || ry + SKIN_ROW_H > skinListBottom) {
+                continue;
+            }
+            if (inRect(mouseX, mouseY, rowX, ry, rowW, SKIN_ROW_H - 1)) {
+                skinSelected = i;
+                focusArea = AREA_DETAIL;
+                return;
+            }
+        }
+        if (inRect(mouseX, mouseY, skinApplyX, skinApplyY, skinApplyW, skinApplyH)) {
+            skinApplySelected();
+            return;
+        }
+        if (inRect(mouseX, mouseY, skinFavBtnX, skinFavBtnY, skinFavBtnW, skinFavBtnH)) {
+            skinToggleFavourite();
+            return;
+        }
+        if (inRect(mouseX, mouseY, skinSaveX, skinSaveY, skinSaveW, skinSaveH)) {
+            queueSkin("save", "true");
+            return;
+        }
+        if (inRect(mouseX, mouseY, skinDeleteX, skinDeleteY, skinDeleteW, skinDeleteH)) {
+            skinDeleteSelected();
+        }
+    }
+
+    private void keyWebUi(char typedChar, int keyCode) {
+        if (webSubTab == WEB_SUB_SHARE) {
+            if (shareFieldFocused) {
+                if (keyCode == KEY_ENTER) {
+                    previewShareCode();
+                    return;
+                }
+                if (keyCode == KEY_BACK) {
+                    if (shareBuffer.length() > 0) {
+                        shareBuffer = shareBuffer.substring(0, shareBuffer.length() - 1);
+                    }
+                    return;
+                }
+                if (keyCode == KEY_DELETE) {
+                    shareBuffer = "";
+                    return;
+                }
+                if (typedChar >= 32 && typedChar != 127
+                        && shareBuffer.length() < SHARE_CODE_MAX) {
+                    char c = Character.toUpperCase(typedChar);
+                    if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-') {
+                        shareBuffer += c;
+                    }
+                }
+                return;
+            }
+            if (keyCode == KEY_UP) {
+                shareSelected = clampInt(shareSelected - 1, 0,
+                        Math.max(0, shareListCount - 1));
+            } else if (keyCode == KEY_DOWN) {
+                shareSelected = clampInt(shareSelected + 1, 0,
+                        Math.max(0, shareListCount - 1));
+            } else if (keyCode == KEY_ENTER) {
+                previewShareCode();
+            }
+            return;
+        }
+        if (webSubTab == WEB_SUB_SKINS) {
+            if (keyCode == KEY_UP) {
+                skinSelected = clampInt(skinSelected - 1, 0, Math.max(0, skinCount - 1));
+                skinEnsureVisible();
+            } else if (keyCode == KEY_DOWN) {
+                skinSelected = clampInt(skinSelected + 1, 0, Math.max(0, skinCount - 1));
+                skinEnsureVisible();
+            } else if (keyCode == KEY_ENTER) {
+                skinApplySelected();
+            } else if (keyCode == KEY_DELETE) {
+                skinDeleteSelected();
+            }
+        }
+    }
+
+    private void openSharePage() {
+        switchTab(TAB_WEBUI);
+        webSubTab = WEB_SUB_SHARE;
+        String code = lcpsCodeIn(clipboardGet());
+        if (code.length() > 0) {
+            shareBuffer = code;
+            shareFieldFocused = true;
+            focusArea = AREA_DETAIL;
+            toast("LCPS code found in clipboard");
+        } else {
+            toast("Profile sharing");
+        }
+        layoutWebUiTab();
+    }
+
     private void mouseWebUi(int mouseX, int mouseY) {
         layoutWebUiTab();
         if (inRect(mouseX, mouseY, webBtnX, webBtnY[0], webBtnW, WEB_BTN_H)) {
@@ -8050,6 +9160,23 @@ public class OjbsScreen extends axu {
         if (inRect(mouseX, mouseY, webBtnX, webBtnY[2], webBtnW, WEB_BTN_H)) {
             OjbsHelper.setWebUiEnabled(false);
             toast("Web UI disabled");
+            return;
+        }
+        for (int i = 0; i < WEB_SUB_COUNT; i++) {
+            if (inRect(mouseX, mouseY, webSubX[i], webSubY, webSubW[i], WEB_SUB_H)) {
+                webSubTab = i;
+                shareFieldFocused = false;
+                focusArea = AREA_DETAIL;
+                layoutWebUiTab();
+                return;
+            }
+        }
+        if (webSubTab == WEB_SUB_SHARE) {
+            mouseWebShare(mouseX, mouseY);
+            return;
+        }
+        if (webSubTab == WEB_SUB_SKINS) {
+            mouseWebSkins(mouseX, mouseY);
             return;
         }
         for (int i = 0; i < WEB_ROUTES.length; i++) {
@@ -19158,6 +20285,11 @@ public class OjbsScreen extends axu {
             optFilterDirty = true;
             return;
         }
+        if (selectedTab == TAB_WEBUI && webSubTab == WEB_SUB_SHARE && shareFieldFocused
+                && keyCode == KEY_ESCAPE) {
+            shareFieldFocused = false;
+            return;
+        }
         if (keyCode == KEY_ESCAPE) {
             handleEscape();
             return;
@@ -19198,6 +20330,9 @@ public class OjbsScreen extends axu {
                 break;
             case TAB_SETTINGS:
                 keySettings(typedChar, keyCode);
+                break;
+            case TAB_WEBUI:
+                keyWebUi(typedChar, keyCode);
                 break;
             default:
                 break;
@@ -20345,7 +21480,21 @@ public class OjbsScreen extends axu {
                             Math.max(0, optMaxScroll));
                 }
             } else if (selectedTab == TAB_WEBUI) {
-                if (inRect(mouseX, mouseY, webRowX, webRowTop, webRowW,
+                if (webSubTab == WEB_SUB_SHARE) {
+                    if (inRect(mouseX, mouseY, contentX + 1, shareListTop,
+                            Math.max(1, contentW - 8),
+                            Math.max(0, shareListBottom - shareListTop))) {
+                        shareScroll = clampInt(shareScroll + (wheel > 0 ? -1 : 1), 0,
+                                Math.max(0, shareListCount - shareRowsVisible));
+                    }
+                } else if (webSubTab == WEB_SUB_SKINS) {
+                    if (inRect(mouseX, mouseY, contentX + 1, skinListTop,
+                            Math.max(1, contentW - 8),
+                            Math.max(0, skinListBottom - skinListTop))) {
+                        skinScroll = clampInt(skinScroll + (wheel > 0 ? -1 : 1), 0,
+                                Math.max(0, skinCount - skinRowsVisible));
+                    }
+                } else if (inRect(mouseX, mouseY, webRowX, webRowTop, webRowW,
                         Math.max(0, webRowBottom - webRowTop))) {
                     webRouteScroll = clampInt(webRouteScroll + (wheel > 0 ? -1 : 1), 0,
                             Math.max(0, WEB_ROUTES.length - webRowsVisible));
