@@ -18,7 +18,7 @@ use std::fmt;
 use crate::play::{
     ChunkColumn, ClientboundPacket, MetadataEntry, MetadataValue, PlayError, CHUNK_SECTION_BLOCKS,
 };
-use crate::varint::BlockPos;
+use crate::varint::{BlockPos, Cursor, CursorError};
 
 /// Default entity ceiling (matches the protocol's Destroy Entities cap).
 pub const DEFAULT_MAX_ENTITIES: usize = 4096;
@@ -38,9 +38,31 @@ pub const DEFAULT_MAX_BLOCKS_PER_CHUNK: usize = 65536;
 pub const DEFAULT_MAX_METADATA_STRING_CHARS: usize = 256;
 /// Default active effect ceiling on one entity (or the local player).
 pub const DEFAULT_MAX_EFFECTS: usize = 32;
+/// Default local-palette ceiling per section (the full 8-bit palette range).
+pub const DEFAULT_MAX_PALETTE_ENTRIES: usize = 256;
+/// Default light-array byte ceiling per chunk column (all 16 sections, both nibble arrays).
+pub const DEFAULT_MAX_LIGHT_BYTES_PER_CHUNK: usize = 65536;
+/// Default ceiling on full block states retained across all chunks (64 full columns).
+pub const DEFAULT_MAX_STORED_BLOCKS: usize = 64 * 65536;
 
 /// Vanilla chunk section count per column (1.8 world height is 256).
 pub const SECTIONS_PER_CHUNK: usize = 16;
+
+/// How [`ChunkData::data`] sections are laid out.
+///
+/// `Auto` uses the legacy fixed 1.8.9 wire size when the byte length matches
+/// exactly and the paletted section stream otherwise. Force one format when
+/// trailing bytes make the two ambiguous.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SectionFormat {
+    /// Exact legacy length selects legacy; every other payload is paletted.
+    #[default]
+    Auto,
+    /// Fixed 1.8.9 layout: 4096 block shorts, metadata nibbles, light nibbles.
+    Legacy,
+    /// Bits-per-block + palette + packed longs + light flag/nibbles per section.
+    Palette,
+}
 
 /// Ceilings for every tracked collection.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,6 +76,17 @@ pub struct WorldConfig {
     pub max_blocks_per_chunk: usize,
     pub max_metadata_string_chars: usize,
     pub max_effects: usize,
+    /// Retain a full 16x16x16 block-state array per decoded section. Default
+    /// false: only the sparse non-air map and per-section counts are kept.
+    pub store_full_sections: bool,
+    /// Largest local palette accepted in one section.
+    pub max_palette_entries: usize,
+    /// Largest total of retained block/sky light nibble arrays per chunk.
+    pub max_light_bytes_per_chunk: usize,
+    /// Largest total of full section block entries retained across all chunks.
+    pub max_stored_blocks: usize,
+    /// Layout used when decoding `ChunkData` payloads.
+    pub section_format: SectionFormat,
 }
 
 impl Default for WorldConfig {
@@ -68,6 +101,11 @@ impl Default for WorldConfig {
             max_blocks_per_chunk: DEFAULT_MAX_BLOCKS_PER_CHUNK,
             max_metadata_string_chars: DEFAULT_MAX_METADATA_STRING_CHARS,
             max_effects: DEFAULT_MAX_EFFECTS,
+            store_full_sections: false,
+            max_palette_entries: DEFAULT_MAX_PALETTE_ENTRIES,
+            max_light_bytes_per_chunk: DEFAULT_MAX_LIGHT_BYTES_PER_CHUNK,
+            max_stored_blocks: DEFAULT_MAX_STORED_BLOCKS,
+            section_format: SectionFormat::Auto,
         }
     }
 }
@@ -99,6 +137,16 @@ pub enum WorldError {
     InvalidBlockState(i32),
     /// A metadata string exceeded the tracker's cap.
     StringTooLong { field: &'static str, len: usize, max: usize },
+    /// A chunk section palette exceeded [`WorldConfig::max_palette_entries`].
+    PaletteCap { len: usize, max: usize },
+    /// A packed block index named an entry outside the section palette.
+    PaletteIndexOutOfRange { index: usize, len: usize },
+    /// A section region reserved more light nibble bytes than allowed.
+    LightCap { bytes: usize, max: usize },
+    /// Retaining full block arrays would exceed [`WorldConfig::max_stored_blocks`].
+    StoredBlockCap { max: usize },
+    /// A paletted section was structurally malformed.
+    MalformedSection { field: &'static str },
     /// Chunk data could not be parsed (bad mask, short payload, bad zlib).
     Chunk(PlayError),
 }
@@ -123,6 +171,21 @@ impl fmt::Display for WorldError {
             Self::InvalidBlockState(state) => write!(f, "invalid block state {state}"),
             Self::StringTooLong { field, len, max } => {
                 write!(f, "field {field} is {len} chars, cap is {max}")
+            }
+            Self::PaletteCap { len, max } => {
+                write!(f, "section palette of {len} entries exceeds {max}")
+            }
+            Self::PaletteIndexOutOfRange { index, len } => {
+                write!(f, "palette index {index} out of range for {len} entries")
+            }
+            Self::LightCap { bytes, max } => {
+                write!(f, "section light arrays total {bytes} bytes, cap is {max}")
+            }
+            Self::StoredBlockCap { max } => {
+                write!(f, "stored full-section blocks cap {max} reached")
+            }
+            Self::MalformedSection { field } => {
+                write!(f, "malformed chunk section field {field}")
             }
             Self::Chunk(err) => write!(f, "chunk parse failed: {err}"),
         }
@@ -348,9 +411,39 @@ pub struct SectionSummary {
     pub non_air: u16,
 }
 
-/// One loaded chunk column. Blocks are kept only as per-section non-air
-/// counts plus a sorted sparse list of `(local_index, block_state)` for
-/// non-air blocks; a full 16^3 array is never retained.
+/// One decoded section kept when [`WorldConfig::store_full_sections`] is on.
+/// `blocks` is a 4096-entry 16x16x16 array of 1.8.9 block states
+/// (`(block_id << 4) | metadata`) indexed `x | (z << 4) | (y << 8)`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SectionData {
+    pub bits_per_block: u8,
+    /// Decoded palette (empty for a direct/global section).
+    pub palette: Vec<u16>,
+    pub blocks: Vec<u16>,
+}
+
+/// Nibble light arrays retained for one section (2048 bytes each when present).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SectionLight {
+    pub block_light: Option<Vec<u8>>,
+    pub sky_light: Option<Vec<u8>>,
+}
+
+impl SectionLight {
+    fn byte_len(&self) -> usize {
+        self.block_light.as_ref().map_or(0, Vec::len) + self.sky_light.as_ref().map_or(0, Vec::len)
+    }
+}
+
+fn nibble(array: &[u8], index: usize) -> Option<u8> {
+    let byte = *array.get(index >> 1)?;
+    Some(if index & 1 == 0 { byte & 0x0F } else { byte >> 4 })
+}
+
+/// One loaded chunk column. Blocks are always summarised as per-section
+/// non-air counts plus a sorted sparse list of `(local_index, block_state)`;
+/// when [`WorldConfig::store_full_sections`] is set the decoded 16^3 block
+/// arrays are retained alongside it. Light arrays are retained when present.
 ///
 /// `local_index = x | (z << 4) | (y << 8)` (0..=65535), and `block_state` is
 /// `(block_id << 4) | metadata`, the same layout as `BlockChange`.
@@ -369,6 +462,11 @@ pub struct ChunkState {
     /// False when the column had more non-air blocks than the configured
     /// sparse cap; `block_at` then returns `None` for blocks it could not keep.
     pub sparse_complete: bool,
+    /// Full 4096-entry block-state arrays, populated only when
+    /// `store_full_sections` is enabled.
+    pub full_sections: BTreeMap<u8, SectionData>,
+    /// Retained nibble light arrays per section.
+    pub lights: BTreeMap<u8, SectionLight>,
 }
 
 impl ChunkState {
@@ -391,11 +489,57 @@ impl ChunkState {
         Some(biomes[(usize::from(local_z) << 4) | usize::from(local_x)])
     }
 
+    /// Full decoded section storage, when enabled and decoded.
+    pub fn section_data(&self, section_y: u8) -> Option<&SectionData> {
+        self.full_sections.get(&section_y)
+    }
+
+    /// Full stored block array entry count across this chunk.
+    pub fn stored_blocks(&self) -> usize {
+        self.full_sections
+            .values()
+            .map(|section| section.blocks.len())
+            .sum()
+    }
+
+    /// Block-state array for local coordinates (0..16).
+    pub fn block_state_at_local(&self, local_x: u8, y: u8, local_z: u8) -> Option<u16> {
+        if local_x >= 16 || local_z >= 16 {
+            return None;
+        }
+        let section = self.full_sections.get(&(y >> 4))?;
+        let idx = usize::from(local_x) | (usize::from(local_z) << 4) | (usize::from(y & 0x0F) << 8);
+        section.blocks.get(idx).copied()
+    }
+
+    /// Block light nibble at local coordinates, when an array was supplied.
+    pub fn block_light_at(&self, local_x: u8, y: u8, local_z: u8) -> Option<u8> {
+        if local_x >= 16 || local_z >= 16 {
+            return None;
+        }
+        let light = self.lights.get(&(y >> 4))?;
+        let idx = usize::from(local_x) | (usize::from(local_z) << 4) | (usize::from(y & 0x0F) << 8);
+        nibble(light.block_light.as_ref()?, idx)
+    }
+
+    /// Sky light nibble at local coordinates, when an array was supplied.
+    pub fn sky_light_at(&self, local_x: u8, y: u8, local_z: u8) -> Option<u8> {
+        if local_x >= 16 || local_z >= 16 {
+            return None;
+        }
+        let light = self.lights.get(&(y >> 4))?;
+        let idx = usize::from(local_x) | (usize::from(local_z) << 4) | (usize::from(y & 0x0F) << 8);
+        nibble(light.sky_light.as_ref()?, idx)
+    }
+
     /// Block state at local coordinates. `None` means unknown (chunk sparse
-    /// storage was truncated); `Some(0)` means air.
+    /// storage was truncated and full sections are off); `Some(0)` means air.
     pub fn block_at_local(&self, local_x: u8, y: u8, local_z: u8) -> Option<u16> {
         if local_x >= 16 || local_z >= 16 {
             return None;
+        }
+        if let Some(state) = self.block_state_at_local(local_x, y, local_z) {
+            return Some(state);
         }
         let idx = u16::from(local_x) | (u16::from(local_z) << 4) | (u16::from(y) << 8);
         match self.non_air_blocks.binary_search_by_key(&idx, |entry| entry.0) {
@@ -432,6 +576,12 @@ impl ChunkState {
 
     fn set_local_block(&mut self, idx: u16, state: u16, max_blocks: usize) {
         let section_y = (idx >> 12) as u8;
+        if let Some(section) = self.full_sections.get_mut(&section_y) {
+            let offset = usize::from(idx & 0x0FFF);
+            if let Some(slot) = section.blocks.get_mut(offset) {
+                *slot = state;
+            }
+        }
         let non_air = (state >> 4) != 0;
         match self.non_air_blocks.binary_search_by_key(&idx, |entry| entry.0) {
             Ok(pos) => {
@@ -482,54 +632,63 @@ impl ChunkState {
         best
     }
 
-    fn summarize_column(
-        column: &ChunkColumn,
-        max_blocks: usize,
-    ) -> (BTreeMap<u8, SectionSummary>, Vec<(u16, u16)>, bool) {
+    fn from_decoded(
+        decoded: DecodedColumn,
+        existing: Option<&ChunkState>,
+        config: &WorldConfig,
+    ) -> Result<ChunkState, WorldError> {
+        let max_blocks = config.max_blocks_per_chunk;
         let mut sections = BTreeMap::new();
         let mut sparse = Vec::new();
         let mut total_non_air = 0usize;
-        for (section_y, section) in &column.sections {
+        for (&section_y, section) in &decoded.sections {
             let mut non_air: u16 = 0;
-            let base = u16::from(*section_y) << 12;
-            for (index, &raw_id) in section.blocks.iter().enumerate().take(CHUNK_SECTION_BLOCKS) {
-                let block_id = raw_id & 0x0FFF;
-                if block_id == 0 {
+            let base = u16::from(section_y) << 12;
+            for (index, &state) in section.blocks.iter().enumerate().take(CHUNK_SECTION_BLOCKS) {
+                if state >> 4 == 0 {
                     continue;
                 }
                 non_air = non_air.saturating_add(1);
                 total_non_air += 1;
                 if sparse.len() < max_blocks {
-                    let byte = section.metadata[index >> 1];
-                    let meta = if index & 1 == 0 { byte & 0x0F } else { byte >> 4 };
-                    let state = (block_id << 4) | u16::from(meta);
-                    // section order and index order match ascending local_index.
                     sparse.push((base | index as u16, state));
                 }
             }
-            sections.insert(*section_y, SectionSummary { non_air });
+            sections.insert(section_y, SectionSummary { non_air });
         }
-        (sections, sparse, total_non_air <= max_blocks)
-    }
-
-    fn from_column(
-        column: &ChunkColumn,
-        existing: Option<&ChunkState>,
-        max_blocks: usize,
-    ) -> ChunkState {
-        let (new_sections, mut sparse, new_complete) = Self::summarize_column(column, max_blocks);
-        let mut complete = new_complete;
+        let mut complete = total_non_air <= max_blocks;
         let mut biomes = None;
-        let mut mask = column.primary_bit_mask;
-        let sections = if column.ground_up {
-            biomes = column.biomes;
-            new_sections
+        let mut mask = decoded.primary_bit_mask;
+        let mut full_sections = BTreeMap::new();
+        let mut lights = BTreeMap::new();
+        if config.store_full_sections {
+            for (&section_y, section) in &decoded.sections {
+                full_sections.insert(
+                    section_y,
+                    SectionData {
+                        bits_per_block: section.bits_per_block,
+                        palette: section.palette.clone(),
+                        blocks: section.blocks.clone(),
+                    },
+                );
+            }
+        }
+        for (&section_y, section) in &decoded.sections {
+            let light = SectionLight {
+                block_light: section.block_light.clone(),
+                sky_light: section.sky_light.clone(),
+            };
+            if light.block_light.is_some() || light.sky_light.is_some() {
+                lights.insert(section_y, light);
+            }
+        }
+        if decoded.ground_up {
+            biomes = decoded.biomes;
         } else if let Some(old) = existing {
-            let new_mask = column.primary_bit_mask;
-            let mut merged = new_sections;
+            let new_mask = decoded.primary_bit_mask;
             for (&section_y, &summary) in &old.sections {
                 if new_mask & (1u16 << section_y) == 0 {
-                    merged.insert(section_y, summary);
+                    sections.insert(section_y, summary);
                 }
             }
             let retained_incomplete = !old.sparse_complete
@@ -537,8 +696,7 @@ impl ChunkState {
                     .sections
                     .keys()
                     .any(|&section_y| new_mask & (1u16 << section_y) == 0);
-            complete = new_complete && !retained_incomplete;
-            // Old entries from retained sections were sorted; merge then sort.
+            complete = complete && !retained_incomplete;
             for &(idx, state) in &old.non_air_blocks {
                 let section_y = (idx >> 12) as u8;
                 if new_mask & (1u16 << section_y) == 0 {
@@ -550,31 +708,300 @@ impl ChunkState {
                 sparse.truncate(max_blocks);
                 complete = false;
             }
+            for (&section_y, data) in &old.full_sections {
+                if new_mask & (1u16 << section_y) == 0 {
+                    full_sections.insert(section_y, data.clone());
+                }
+            }
+            for (&section_y, light) in &old.lights {
+                if new_mask & (1u16 << section_y) == 0 {
+                    lights.insert(section_y, light.clone());
+                }
+            }
             biomes = old.biomes;
-            mask = merged.keys().fold(0u16, |acc, &section_y| {
+            mask = sections.keys().fold(0u16, |acc, &section_y| {
                 if section_y < 16 {
                     acc | (1u16 << section_y)
                 } else {
                     acc
                 }
             });
-            merged
-        } else {
-            new_sections
-        };
+        }
+        let light_bytes: usize = lights.values().map(SectionLight::byte_len).sum();
+        if light_bytes > config.max_light_bytes_per_chunk {
+            return Err(WorldError::LightCap {
+                bytes: light_bytes,
+                max: config.max_light_bytes_per_chunk,
+            });
+        }
         let dominant_biome = biomes.as_ref().map(Self::dominant_of);
-        ChunkState {
-            x: column.x,
-            z: column.z,
-            ground_up: column.ground_up,
+        Ok(ChunkState {
+            x: decoded.x,
+            z: decoded.z,
+            ground_up: decoded.ground_up,
             primary_bit_mask: mask,
             biomes,
             dominant_biome,
             sections,
             non_air_blocks: sparse,
             sparse_complete: complete,
+            full_sections,
+            lights,
+        })
+    }
+
+}
+
+// ---------------------------------------------------------------------------
+// Section decoder
+// ---------------------------------------------------------------------------
+
+/// Internal intermediate decoded from either wire layout.
+struct DecodedColumn {
+    x: i32,
+    z: i32,
+    ground_up: bool,
+    primary_bit_mask: u16,
+    sections: BTreeMap<u8, DecodedSection>,
+    biomes: Option<[u8; 256]>,
+}
+
+struct DecodedSection {
+    blocks: Vec<u16>,
+    palette: Vec<u16>,
+    bits_per_block: u8,
+    block_light: Option<Vec<u8>>,
+    sky_light: Option<Vec<u8>>,
+}
+
+impl DecodedColumn {
+    fn from_legacy(column: &ChunkColumn) -> DecodedColumn {
+        let mut sections = BTreeMap::new();
+        for (section_y, section) in &column.sections {
+            sections.insert(*section_y, decode_legacy_section(section));
+        }
+        DecodedColumn {
+            x: column.x,
+            z: column.z,
+            ground_up: column.ground_up,
+            primary_bit_mask: column.primary_bit_mask,
+            sections,
+            biomes: column.biomes,
         }
     }
+}
+
+fn decode_legacy_section(section: &crate::play::ChunkSection) -> DecodedSection {
+    let mut blocks = Vec::with_capacity(CHUNK_SECTION_BLOCKS);
+    for (index, &raw_id) in section.blocks.iter().enumerate().take(CHUNK_SECTION_BLOCKS) {
+        let block_id = raw_id & 0x0FFF;
+        let byte = section
+            .metadata
+            .get(index >> 1)
+            .copied()
+            .unwrap_or(0);
+        let meta = if index & 1 == 0 { byte & 0x0F } else { byte >> 4 };
+        blocks.push((block_id << 4) | u16::from(meta));
+    }
+    let palette: Vec<u16> = blocks
+        .iter()
+        .copied()
+        .collect::<BTreeSet<u16>>()
+        .into_iter()
+        .collect();
+    DecodedSection {
+        blocks,
+        palette,
+        bits_per_block: 16,
+        block_light: Some(section.block_light.clone()),
+        sky_light: section.sky_light.clone(),
+    }
+}
+
+fn cursor_chunk(err: CursorError) -> WorldError {
+    WorldError::Chunk(PlayError::Cursor(err))
+}
+
+/// Decode one paletted section from the start of `data` and return how many
+/// bytes it consumed.
+///
+/// Layout: `u8 bits_per_block` (4..=8 local palette, 13 direct/global),
+/// `VarInt palette_len` + `palette_len` state VarInts (local only), packed
+/// little-endian i64 words (`floor(64 / bits)` entries per word, low bits
+/// first, entries never straddle a word), then `u8 light_flags` (bit 0 block
+/// light, bit 1 sky light) followed by the flagged 2048-byte nibble arrays.
+/// Values are 1.8.9 block states `(block_id << 4) | metadata`; a global value
+/// is the state id itself.
+fn decode_palette_section_cursor(
+    c: &mut Cursor<'_>,
+    sky_light: bool,
+    config: &WorldConfig,
+) -> Result<DecodedSection, WorldError> {
+    let bits = c.read_u8().map_err(cursor_chunk)?;
+    let global = match bits {
+        4..=8 => false,
+        13 => true,
+        other => {
+            return Err(WorldError::InvalidValue {
+                field: "bits per block",
+                value: i64::from(other),
+            })
+        }
+    };
+    let palette = if global {
+        Vec::new()
+    } else {
+        let len = c.read_varint().map_err(cursor_chunk)?;
+        if len < 0 {
+            return Err(cursor_chunk(CursorError::NegativeLength(len)));
+        }
+        let len = len as usize;
+        if len == 0 {
+            return Err(WorldError::MalformedSection {
+                field: "empty palette",
+            });
+        }
+        if len > config.max_palette_entries {
+            return Err(WorldError::PaletteCap {
+                len,
+                max: config.max_palette_entries,
+            });
+        }
+        let mut palette = Vec::with_capacity(len);
+        for _ in 0..len {
+            let value = c.read_varint().map_err(cursor_chunk)?;
+            let state = u16::try_from(value).map_err(|_| WorldError::InvalidBlockState(value))?;
+            palette.push(state);
+        }
+        palette
+    };
+    let bits_usize = usize::from(bits);
+    let per_long = 64 / bits_usize;
+    let words = (CHUNK_SECTION_BLOCKS + per_long - 1) / per_long;
+    let mask = (1u64 << bits) - 1;
+    let byte_len = words * 8;
+    if c.remaining() < byte_len {
+        return Err(cursor_chunk(CursorError::Truncated {
+            needed: byte_len,
+            remaining: c.remaining(),
+        }));
+    }
+    let mut blocks = Vec::with_capacity(CHUNK_SECTION_BLOCKS);
+    for _ in 0..words {
+        let raw = c.read_bytes(8).map_err(cursor_chunk)?;
+        let mut word = u64::from_le_bytes([raw[0], raw[1], raw[2], raw[3], raw[4], raw[5], raw[6], raw[7]]);
+        for _ in 0..per_long {
+            if blocks.len() >= CHUNK_SECTION_BLOCKS {
+                break;
+            }
+            let value = word & mask;
+            word >>= bits;
+            if global {
+                blocks.push(value as u16);
+            } else {
+                let index = value as usize;
+                let state = *palette.get(index).ok_or(WorldError::PaletteIndexOutOfRange {
+                    index,
+                    len: palette.len(),
+                })?;
+                blocks.push(state);
+            }
+        }
+    }
+    let flags = c.read_u8().map_err(cursor_chunk)?;
+    if flags & !0x03 != 0 {
+        return Err(WorldError::InvalidValue {
+            field: "light flags",
+            value: i64::from(flags),
+        });
+    }
+    let block_light = if flags & 0x01 != 0 {
+        Some(c.read_bytes(2048).map_err(cursor_chunk)?.to_vec())
+    } else {
+        None
+    };
+    let sky = if flags & 0x02 != 0 {
+        if !sky_light {
+            return Err(WorldError::Chunk(PlayError::SkyLightMismatch {
+                expected: sky_light,
+            }));
+        }
+        Some(c.read_bytes(2048).map_err(cursor_chunk)?.to_vec())
+    } else {
+        None
+    };
+    Ok(DecodedSection {
+        blocks,
+        palette,
+        bits_per_block: bits,
+        block_light,
+        sky_light: sky,
+    })
+}
+
+/// Decode one paletted section payload (see the layout in the module docs).
+/// Trailing bytes after the section are ignored.
+pub fn decode_paletted_section(
+    data: &[u8],
+    sky_light: bool,
+    config: &WorldConfig,
+) -> Result<(SectionData, SectionLight), WorldError> {
+    let mut c = Cursor::new(data);
+    let section = decode_palette_section_cursor(&mut c, sky_light, config)?;
+    Ok((
+        SectionData {
+            bits_per_block: section.bits_per_block,
+            palette: section.palette,
+            blocks: section.blocks,
+        },
+        SectionLight {
+            block_light: section.block_light,
+            sky_light: section.sky_light,
+        },
+    ))
+}
+
+fn decode_paletted_column(
+    data: &[u8],
+    x: i32,
+    z: i32,
+    mask: u16,
+    ground_up: bool,
+    sky_light: bool,
+    config: &WorldConfig,
+) -> Result<DecodedColumn, WorldError> {
+    let mut c = Cursor::new(data);
+    let mut sections = BTreeMap::new();
+    for section_y in 0..16u8 {
+        if mask & (1u16 << section_y) == 0 {
+            continue;
+        }
+        sections.insert(
+            section_y,
+            decode_palette_section_cursor(&mut c, sky_light, config)?,
+        );
+    }
+    let biomes = if ground_up {
+        let bytes = c.read_bytes(256).map_err(cursor_chunk)?;
+        let mut biomes = [0u8; 256];
+        biomes.copy_from_slice(bytes);
+        Some(biomes)
+    } else {
+        None
+    };
+    Ok(DecodedColumn {
+        x,
+        z,
+        ground_up,
+        primary_bit_mask: mask,
+        sections,
+        biomes,
+    })
+}
+
+fn legacy_chunk_data_len(mask: u16, ground_up: bool, sky_light: bool) -> usize {
+    let per_section = CHUNK_SECTION_BLOCKS * 2 + 2048 + 2048 + if sky_light { 2048 } else { 0 };
+    mask.count_ones() as usize * per_section + if ground_up { 256 } else { 0 }
 }
 
 fn block_state_u16(state: i32) -> Result<u16, WorldError> {
@@ -1417,11 +1844,39 @@ impl WorldState {
             }
             ClientboundPacket::ChunkData(chunk) => {
                 let sky_light = self.player.dimension == 0;
-                let column = chunk.column(sky_light).map_err(WorldError::Chunk)?;
-                self.apply_columns(std::slice::from_ref(&column))
+                let legacy_len =
+                    legacy_chunk_data_len(chunk.primary_bit_mask, chunk.ground_up, sky_light);
+                let paletted = match self.config.section_format {
+                    SectionFormat::Legacy => false,
+                    SectionFormat::Palette => true,
+                    SectionFormat::Auto => {
+                        chunk.data.len() != legacy_len
+                            && matches!(chunk.data.first(), Some(4..=8 | 13))
+                    }
+                };
+                let decoded = if paletted {
+                    vec![decode_paletted_column(
+                        &chunk.data,
+                        chunk.x,
+                        chunk.z,
+                        chunk.primary_bit_mask,
+                        chunk.ground_up,
+                        sky_light,
+                        &self.config,
+                    )?]
+                } else {
+                    let column = chunk.column(sky_light).map_err(WorldError::Chunk)?;
+                    vec![DecodedColumn::from_legacy(&column)]
+                };
+                self.apply_decoded_columns(decoded)
             }
             ClientboundPacket::MapChunkBulk(bulk) => {
-                self.apply_columns(&bulk.columns)
+                let decoded = bulk
+                    .columns
+                    .iter()
+                    .map(DecodedColumn::from_legacy)
+                    .collect();
+                self.apply_decoded_columns(decoded)
             }
             ClientboundPacket::BlockChange {
                 position,
@@ -1620,10 +2075,10 @@ impl WorldState {
         Ok(())
     }
 
-    fn apply_columns(&mut self, columns: &[ChunkColumn]) -> Result<(), WorldError> {
+    fn apply_decoded_columns(&mut self, columns: Vec<DecodedColumn>) -> Result<(), WorldError> {
         // Cap check first: count distinct keys not already loaded.
         let mut fresh: BTreeSet<(i32, i32)> = BTreeSet::new();
-        for column in columns {
+        for column in &columns {
             let key = (column.x, column.z);
             if !self.chunks.contains_key(&key) {
                 fresh.insert(key);
@@ -1636,12 +2091,25 @@ impl WorldState {
         }
         // Build everything before inserting so a column never half-lands.
         let mut pending = Vec::with_capacity(columns.len());
+        let mut stored_after = self
+            .chunks
+            .values()
+            .map(ChunkState::stored_blocks)
+            .sum::<usize>();
         for column in columns {
             let key = (column.x, column.z);
             let existing = self.chunks.get(&key);
-            let state =
-                ChunkState::from_column(column, existing, self.config.max_blocks_per_chunk);
+            if let Some(old) = existing {
+                stored_after = stored_after.saturating_sub(old.stored_blocks());
+            }
+            let state = ChunkState::from_decoded(column, existing, &self.config)?;
+            stored_after = stored_after.saturating_add(state.stored_blocks());
             pending.push((key, state));
+        }
+        if stored_after > self.config.max_stored_blocks {
+            return Err(WorldError::StoredBlockCap {
+                max: self.config.max_stored_blocks,
+            });
         }
         for (key, state) in pending {
             self.chunks.insert(key, state);
@@ -1700,6 +2168,36 @@ impl WorldState {
             .chunks
             .get(&(x.div_euclid(16), z.div_euclid(16)))?;
         chunk.block_at_local(
+            x.rem_euclid(16) as u8,
+            y as u8,
+            z.rem_euclid(16) as u8,
+        )
+    }
+
+    /// Block light nibble at world coordinates, when the column supplied one.
+    pub fn block_light_at(&self, x: i32, y: i32, z: i32) -> Option<u8> {
+        if !(0..256).contains(&y) {
+            return None;
+        }
+        let chunk = self
+            .chunks
+            .get(&(x.div_euclid(16), z.div_euclid(16)))?;
+        chunk.block_light_at(
+            x.rem_euclid(16) as u8,
+            y as u8,
+            z.rem_euclid(16) as u8,
+        )
+    }
+
+    /// Sky light nibble at world coordinates, when the column supplied one.
+    pub fn sky_light_at(&self, x: i32, y: i32, z: i32) -> Option<u8> {
+        if !(0..256).contains(&y) {
+            return None;
+        }
+        let chunk = self
+            .chunks
+            .get(&(x.div_euclid(16), z.div_euclid(16)))?;
+        chunk.sky_light_at(
             x.rem_euclid(16) as u8,
             y as u8,
             z.rem_euclid(16) as u8,

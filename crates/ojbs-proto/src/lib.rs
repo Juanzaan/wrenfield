@@ -92,8 +92,9 @@ pub use play::{ClientboundPacket, PlayError, ServerboundPacket};
 pub use registry::{id_of, kinds, lookup, name_of, PacketKind, PACKET_KINDS};
 pub use status::{motd_plain, parse_status, ping, strip_format_codes, StatusError, StatusInfo, DEFAULT_PORT};
 pub use world::{
-    ActiveEffect, ChunkState, Entity, EntityClass, EntityKind, LocalPlayer, MetaValue, Objective,
-    Scoreboard, SectionSummary, Team, WorldConfig, WorldError, WorldState,
+    decode_paletted_section, ActiveEffect, ChunkState, Entity, EntityClass, EntityKind,
+    LocalPlayer, MetaValue, Objective, Scoreboard, SectionData, SectionFormat, SectionLight,
+    SectionSummary, Team, WorldConfig, WorldError, WorldState,
 };
 pub use varint::{
     read_varint, read_varlong, varint_len, varlong_len, write_varint, write_varlong, BlockPos,

@@ -1074,6 +1074,7 @@ fn caps_are_enforced_and_refusals_leave_state_unchanged() {
         max_blocks_per_chunk: 5,
         max_metadata_string_chars: 8,
         max_effects: 2,
+        ..WorldConfig::default()
     };
     let mut world = WorldState::with_config(config.clone());
     world.apply(&join(42, 0, 0)).unwrap();
