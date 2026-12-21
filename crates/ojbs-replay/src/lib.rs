@@ -23,6 +23,7 @@
 //! | [`stream`] | both record framings, iterators, seek records |
 //! | [`playback`] | the timeline: play/pause/seek/speed, interpolation, sinks |
 //! | [`reader`] | format detection, metadata, packet and snapshot streams |
+//! | [`snapshot`] | world snapshots in keyframe streams: block codec, session restore, keyframe markers |
 //! | [`writer`] | emit either container from a `ReplayDocument` |
 //! | [`convert`] | `.mcpr` <-> `.rewind` through MC packets |
 //! | [`capture`] | `OJBSPCAP` capture -> `.rewind` / `.mcpr` |
@@ -52,6 +53,7 @@ pub mod metadata;
 pub mod playback;
 pub mod reader;
 pub mod registry;
+pub mod snapshot;
 pub mod stream;
 pub mod writer;
 pub mod zip;
@@ -78,6 +80,13 @@ pub use playback::{
     MIN_SPEED, TICK_MS,
 };
 pub use reader::{PacketStream, Replay, ReplayInfo, ReplayPacket, SnapshotInfo};
+pub use snapshot::{
+    keyframe_marker, keyframe_times, ChunkBounds, ChunksSummary, EntitySnapshot, PlayerSnapshot,
+    PlayerSummary, ReplaySession, ScoreSnapshot, ScoreboardObjective, ScoreboardSnapshot,
+    SeekReport, SnapshotBlock, SnapshotCatalog, SnapshotEncoding, SnapshotPointInfo, SnapshotReader,
+    SnapshotScan, SnapshotSummary, SnapshotWriter, TeamSnapshot, WorldSnapshot, KEYFRAME_MARKER,
+    WORLD_SNAPSHOT_EVENT, WORLD_SNAPSHOT_ID,
+};
 pub use registry::{
     EventInfo, EventKind, EventRegistry, LUNAR_EVENTS, LUNAR_EVENT_COUNT, RAW_NETWORK, TICK_MARKER,
 };

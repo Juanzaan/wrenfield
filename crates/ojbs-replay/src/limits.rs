@@ -26,6 +26,18 @@ pub struct Limits {
     pub max_pack_bytes: usize,
     /// Snapshot streams opened per replay.
     pub max_snapshots: usize,
+    /// One encoded world-snapshot block, header and JSON/block body included.
+    pub max_snapshot_bytes: usize,
+    /// Every world-snapshot block a session keeps decoded at once.
+    pub max_snapshot_total_bytes: usize,
+    /// Entities inside one world snapshot.
+    pub max_snapshot_entities: usize,
+    /// Scoreboard objectives (and teams) inside one world snapshot.
+    pub max_snapshot_objectives: usize,
+    /// Scoreboard scores (and team members) inside one world snapshot.
+    pub max_snapshot_scores: usize,
+    /// One string field of a world snapshot: names, uuids, display text.
+    pub max_snapshot_string: usize,
 }
 
 impl Default for Limits {
@@ -40,6 +52,12 @@ impl Default for Limits {
             max_thumbnail_bytes: 4 << 20,
             max_pack_bytes: 64 << 20,
             max_snapshots: 256,
+            max_snapshot_bytes: 8 << 20,
+            max_snapshot_total_bytes: 256 << 20,
+            max_snapshot_entities: 65_536,
+            max_snapshot_objectives: 1_024,
+            max_snapshot_scores: 100_000,
+            max_snapshot_string: 32_767,
         }
     }
 }

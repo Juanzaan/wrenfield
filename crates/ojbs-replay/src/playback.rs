@@ -166,23 +166,38 @@ pub struct SnapshotPoint {
     pub time_ms: i64,
 }
 
-/// Snapshot streams named by a replay's metadata, in time order.
+/// Keyframes a replay offers, in time order.
 ///
-/// The Rewind map key is the snapshot time in milliseconds; when it is not a
-/// number the per-snapshot `timestamp` is used, and a snapshot with neither is
-/// pinned at zero rather than dropped.
+/// Rewind snapshot streams come first: the metadata map key is the snapshot
+/// time in milliseconds; when it is not a number the per-snapshot `timestamp`
+/// is used, and a snapshot with neither is pinned at zero rather than dropped.
+///
+/// Upstream `.mcpr` recordings have no snapshot streams, so their only
+/// keyframes are markers named `KEYFRAME` - the same points, mapped by time.
+/// A Rewind recording can carry those markers too; a marker whose time already
+/// has a stream is not duplicated.
 pub fn snapshots_from_replay(replay: &Replay) -> Vec<SnapshotPoint> {
-    let Some(meta) = &replay.rewind else {
-        return Vec::new();
-    };
-    let mut out: Vec<SnapshotPoint> = meta
-        .snapshots
-        .iter()
-        .map(|(id, data)| SnapshotPoint {
-            id: id.clone(),
-            time_ms: id.parse::<i64>().ok().or(data.timestamp).unwrap_or(0).max(0),
+    let mut out: Vec<SnapshotPoint> = replay
+        .rewind
+        .as_ref()
+        .map(|meta| {
+            meta.snapshots
+                .iter()
+                .map(|(id, data)| SnapshotPoint {
+                    id: id.clone(),
+                    time_ms: id.parse::<i64>().ok().or(data.timestamp).unwrap_or(0).max(0),
+                })
+                .collect()
         })
-        .collect();
+        .unwrap_or_default();
+    for time_ms in crate::snapshot::keyframe_times(&replay.markers) {
+        if !out.iter().any(|point| point.time_ms == time_ms) {
+            out.push(SnapshotPoint {
+                id: time_ms.to_string(),
+                time_ms,
+            });
+        }
+    }
     out.sort_by(|a, b| a.time_ms.cmp(&b.time_ms).then_with(|| a.id.cmp(&b.id)));
     out
 }

@@ -266,19 +266,34 @@ impl Replay {
 
     /// One snapshot stream, in order.
     pub fn snapshot_packets(&self, id: &str) -> Result<PacketStream> {
+        self.snapshot_stream(id)?
+            .map(|(_, stream)| stream)
+            .ok_or_else(|| ReplayError::Zip(format!("no member named {}", snapshot_entry(id))))
+    }
+
+    /// One snapshot stream with its raw byte length, or `None` when the
+    /// container does not hold it (an upstream recording never does, and a
+    /// metadata entry can name a stream that was not written).
+    pub fn snapshot_stream(&self, id: &str) -> Result<Option<(usize, PacketStream)>> {
         let compression = self
             .rewind
             .as_ref()
             .map(|meta| meta.snapshots_compression.clone())
             .unwrap_or(crate::codec::Compression::Zlib);
         let entry = snapshot_entry(id);
-        let data = self.container.read_required(&entry, &self.limits)?;
+        let Some(data) = self.container.read(&entry, &self.limits)? else {
+            return Ok(None);
+        };
         self.limits
             .check("snapshot stream", data.len(), self.limits.max_packet_stream_bytes)?;
-        Ok(PacketStream::Rewind {
-            records: RewindRecords::new(data, compression, self.limits),
-            time_ms: None,
-        })
+        let bytes = data.len();
+        Ok(Some((
+            bytes,
+            PacketStream::Rewind {
+                records: RewindRecords::new(data, compression, self.limits),
+                time_ms: None,
+            },
+        )))
     }
 
     /// Compression of the main stream.

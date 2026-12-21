@@ -48,6 +48,7 @@ USAGE:
     ojbs-replay info <file> [--json]
     ojbs-replay convert <in.mcpr|dir> <out> [--json]
     ojbs-replay dump <file> [--packets] [--snapshots] [--limit N] [--all] [--json]
+    ojbs-replay snapshots <file> [--json]
     ojbs-replay play <file> --dry-run [--speed N] [--from MS] [--to MS]
                         [--limit N] [--all] [--json]
     ojbs-replay feed <file> [--speed N] [--to <addr>] [--direction D] [--json]
@@ -59,6 +60,10 @@ COMMANDS:
     convert   rewrite a replay in the other container; the extension of <out>
               picks it (.mcpr -> upstream ReplayMod, .rewind -> Lunar Rewind)
     dump      packet records or snapshot streams; --packets is the default
+    snapshots list every keyframe point with a contents summary - player,
+              entities, chunks and scoreboard counts - read from the world
+              snapshot block in each Rewind snapshot stream; an .mcpr lists
+              its KEYFRAME markers
     play      walk the timeline in timestamp order without a game; prints the
               ordered events, the snapshot a seek would restore and the tick
               interpolation, bounded by --limit
@@ -121,11 +126,12 @@ pub fn execute(args: &[String]) -> Result<CommandOutput> {
         "info" => cmd_info(&parsed),
         "convert" => cmd_convert(&parsed),
         "dump" => cmd_dump(&parsed),
+        "snapshots" => cmd_snapshots(&parsed),
         "play" => cmd_play(&parsed),
         "feed" => cmd_feed(&parsed),
         "from-capture" => cmd_from_capture(&parsed),
         other => Err(ReplayError::Format(format!(
-            "unknown command {other:?}; expected info, convert, dump, play, feed or from-capture"
+            "unknown command {other:?}; expected info, convert, dump, snapshots, play, feed or from-capture"
         ))),
     }
 }
@@ -436,6 +442,63 @@ fn cmd_dump(parsed: &Parsed) -> Result<CommandOutput> {
     Ok(CommandOutput {
         text,
         json: Value::Object(root),
+        json_selected: parsed.json,
+    })
+}
+
+fn cmd_snapshots(parsed: &Parsed) -> Result<CommandOutput> {
+    let path = positional_path(parsed, 0, "<file>")?;
+    let replay = Replay::open(path)?;
+    let catalog = crate::snapshot::SnapshotCatalog::from_replay(&replay)?;
+
+    let mut text = String::new();
+    writeln!(text, "path:      {path}").unwrap();
+    writeln!(text, "format:    {}", replay.format.as_str()).unwrap();
+    writeln!(text, "snapshots: {}", catalog.count).unwrap();
+    if !catalog.points.is_empty() {
+        writeln!(
+            text,
+            "{:>8}  {:>9}  {:>7}  {:>9}  {:<8}  {:<20}  {:>8}  {:>6}  {:>4}  {:>6}",
+            "id", "time(ms)", "packets", "bytes", "encoding", "player", "entities", "chunks",
+            "obj", "scores"
+        )
+        .unwrap();
+        for row in &catalog.points {
+            let (player, entities, chunks, objectives, scores) = match &row.summary {
+                Some(summary) => (
+                    summary
+                        .player
+                        .as_ref()
+                        .and_then(|player| player.name.clone())
+                        .unwrap_or_else(|| "-".to_owned()),
+                    summary.entities,
+                    summary.chunks,
+                    summary.objectives,
+                    summary.scores,
+                ),
+                None => ("-".to_owned(), 0, 0, 0, 0),
+            };
+            writeln!(
+                text,
+                "{:>8}  {:>9}  {:>7}  {:>9}  {:<8}  {:<20}  {:>8}  {:>6}  {:>4}  {:>6}",
+                row.id,
+                row.time_ms,
+                row.packets,
+                row.bytes,
+                row.encoding.unwrap_or("-"),
+                player,
+                entities,
+                chunks,
+                objectives,
+                scores
+            )
+            .unwrap();
+        }
+    }
+
+    Ok(CommandOutput {
+        text,
+        json: serde_json::to_value(&catalog)?,
         json_selected: parsed.json,
     })
 }
