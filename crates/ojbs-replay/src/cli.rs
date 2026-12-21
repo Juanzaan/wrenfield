@@ -1,5 +1,5 @@
 //! Command line surface: `info`, `convert`, `dump`, `play`, `feed`,
-//! `from-capture`.
+//! `from-capture`, `analyze`.
 //!
 //! Everything goes through [`execute`], which returns both the human text and
 //! the JSON value instead of printing. `main` picks one and prints it, and
@@ -17,9 +17,12 @@ use crate::feed::{
 };
 use crate::playback::{self, PlaybackEvent, PlaybackState};
 use crate::reader::{Replay, ReplayInfo};
+use crate::world::{ReplayWorld, WorldSnapshot};
 
 /// Default records printed by `dump --packets` without `--limit` or `--all`.
 pub const DEFAULT_DUMP_LIMIT: usize = 200;
+/// Sidebar/team rows one snapshot prints as text before it elides.
+pub const TEXT_ROWS_LIMIT: usize = 15;
 
 /// What the CLI prints. `json_selected` records whether `--json` was asked for.
 #[derive(Debug, Clone)]
@@ -54,6 +57,7 @@ USAGE:
     ojbs-replay feed <file> [--speed N] [--to <addr>] [--direction D] [--json]
     ojbs-replay from-capture <capture> <out.rewind|out.mcpr>
                         [--server <name>] [--user <name>] [--json]
+    ojbs-replay analyze <file> [--at MS]... [--json]
 
 COMMANDS:
     info      container format, metadata, record and snapshot counts
@@ -73,6 +77,8 @@ COMMANDS:
     from-capture
               convert an OJBSPCAP packet capture into a replay; the extension of
               <out> picks the container (.rewind or .mcpr)
+    analyze   feed the clientbound play packets into the world tracker and
+              print the world snapshot at each requested time
 
 OPTIONS:
     --json       print the command's JSON value instead of text
@@ -89,6 +95,8 @@ OPTIONS:
                  without it
     --server S   server name for the replay metadata
     --user S     player name for the replay metadata
+    --at MS      analyze: media time to snapshot, repeatable (default: every
+                 keyframe, or the recording end when there is none)
     -h, --help   this text
 ";
 
@@ -130,8 +138,9 @@ pub fn execute(args: &[String]) -> Result<CommandOutput> {
         "play" => cmd_play(&parsed),
         "feed" => cmd_feed(&parsed),
         "from-capture" => cmd_from_capture(&parsed),
+        "analyze" => cmd_analyze(&parsed),
         other => Err(ReplayError::Format(format!(
-            "unknown command {other:?}; expected info, convert, dump, snapshots, play, feed or from-capture"
+            "unknown command {other:?}; expected info, convert, dump, snapshots, play, feed, from-capture or analyze"
         ))),
     }
 }
@@ -151,6 +160,8 @@ struct Parsed {
     direction: Option<String>,
     server: Option<String>,
     user: Option<String>,
+    /// `--at`: snapshot times for `analyze`, in the order given.
+    at: Vec<i64>,
 }
 
 fn parse(args: &[String]) -> Result<Parsed> {
@@ -168,6 +179,7 @@ fn parse(args: &[String]) -> Result<Parsed> {
         direction: None,
         server: None,
         user: None,
+        at: Vec::new(),
     };
     let mut index = 0;
     while index < args.len() {
@@ -249,6 +261,16 @@ fn parse(args: &[String]) -> Result<Parsed> {
             }
             other if other.starts_with("--user=") => {
                 parsed.user = Some(other["--user=".len()..].to_owned());
+            }
+            "--at" => {
+                index += 1;
+                let value = args.get(index).ok_or_else(|| {
+                    ReplayError::Format("--at needs milliseconds".into())
+                })?;
+                parsed.at.push(parse_millis("--at", value)?);
+            }
+            other if other.starts_with("--at=") => {
+                parsed.at.push(parse_millis("--at", &other["--at=".len()..])?);
             }
             "--help" | "-h" => parsed.positional.insert(0, "help".to_owned()),
             "help" => parsed.positional.insert(0, "help".to_owned()),
@@ -828,6 +850,153 @@ fn cmd_feed(parsed: &Parsed) -> Result<CommandOutput> {
         json,
         json_selected: parsed.json,
     })
+}
+
+fn cmd_analyze(parsed: &Parsed) -> Result<CommandOutput> {
+    let path = positional_path(parsed, 0, "<file>")?;
+    let replay = Replay::open(path)?;
+    let mut world = ReplayWorld::try_from_replay(&replay)?;
+    let duration = replay.duration_ms()?;
+
+    let mut points: Vec<i64> = if parsed.at.is_empty() {
+        world.snapshot_points().to_vec()
+    } else {
+        parsed.at.clone()
+    };
+    // Default with no keyframes: the final world. Negative times clamp to 0.
+    if points.is_empty() {
+        points.push(duration);
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    points.retain(|time| *time >= 0 && seen.insert(*time));
+
+    let snapshots: Vec<WorldSnapshot> = points.iter().map(|time| world.step_to(*time)).collect();
+
+    let mut text = String::new();
+    writeln!(text, "path:      {path}").unwrap();
+    writeln!(text, "format:    {}", replay.format.as_str()).unwrap();
+    writeln!(
+        text,
+        "duration:  {} ({} ms)",
+        format_duration(duration),
+        duration
+    )
+    .unwrap();
+    writeln!(text, "points:    {}", snapshots.len()).unwrap();
+    for snapshot in &snapshots {
+        render_world_snapshot(&mut text, snapshot);
+    }
+
+    let json = json!({
+        "path": path,
+        "format": replay.format.as_str(),
+        "durationMs": duration,
+        "packets": world.packet_count(),
+        "truncated": world.truncated(),
+        "points": snapshots,
+    });
+    Ok(CommandOutput {
+        text,
+        json,
+        json_selected: parsed.json,
+    })
+}
+
+fn render_world_snapshot(out: &mut String, snapshot: &WorldSnapshot) {
+    let player = &snapshot.player;
+    writeln!(out, "--- t={} ms ---", snapshot.time_ms).unwrap();
+    writeln!(
+        out,
+        "player:    pos=({:.2},{:.2},{:.2}) yaw={:.1} pitch={:.1} hp={:.1} food={} gm={} dim={} effects={}",
+        player.x,
+        player.y,
+        player.z,
+        player.yaw,
+        player.pitch,
+        player.health,
+        player.food,
+        player.gamemode,
+        player.dimension,
+        player.effects
+    )
+    .unwrap();
+    if snapshot.nearest.is_empty() {
+        writeln!(out, "nearest:   -").unwrap();
+    } else {
+        for entity in &snapshot.nearest {
+            let name = match &entity.name {
+                Some(name) => format!("{name} ({})", entity.kind),
+                None => entity.kind.to_owned(),
+            };
+            writeln!(
+                out,
+                "nearest:   #{} {name} at ({:.2},{:.2},{:.2}) {:.2}b",
+                entity.entity_id, entity.x, entity.y, entity.z, entity.distance
+            )
+            .unwrap();
+        }
+    }
+    writeln!(
+        out,
+        "world:     chunks={} entities={}",
+        snapshot.chunks, snapshot.entity_count
+    )
+    .unwrap();
+    writeln!(
+        out,
+        "scoreboard: {} objective(s), {} score(s)",
+        snapshot.scoreboard.objectives.len(),
+        snapshot.scoreboard.score_count
+    )
+    .unwrap();
+    if let Some(sidebar) = &snapshot.scoreboard.sidebar {
+        writeln!(
+            out,
+            "sidebar:   {} {:?} ({} row(s))",
+            sidebar.objective,
+            sidebar.title,
+            sidebar.rows.len()
+        )
+        .unwrap();
+        render_score_rows(out, &sidebar.rows);
+    }
+    for team in &snapshot.teams {
+        let members = if team.members.is_empty() {
+            "-".to_owned()
+        } else {
+            team.members.join(", ")
+        };
+        writeln!(
+            out,
+            "team:      {} {:?} color={} members={}",
+            team.name,
+            team.display_name,
+            team.color,
+            members
+        )
+        .unwrap();
+    }
+    writeln!(
+        out,
+        "step:      applied={} skipped={} serverbound={} nonplay={} lunar={}",
+        snapshot.applied, snapshot.skipped, snapshot.serverbound, snapshot.non_play, snapshot.lunar
+    )
+    .unwrap();
+    writeln!(out, "summary:   {}", snapshot.summary).unwrap();
+}
+
+fn render_score_rows(out: &mut String, rows: &[crate::world::ScoreRow]) {
+    for row in rows.iter().take(TEXT_ROWS_LIMIT) {
+        writeln!(out, "           {:>6}  {}", row.value, row.entry).unwrap();
+    }
+    if rows.len() > TEXT_ROWS_LIMIT {
+        writeln!(
+            out,
+            "           ... {} more row(s)",
+            rows.len() - TEXT_ROWS_LIMIT
+        )
+        .unwrap();
+    }
 }
 
 fn packet_json(packet: &crate::reader::ReplayPacket) -> Value {

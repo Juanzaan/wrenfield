@@ -28,7 +28,8 @@
 //! | [`convert`] | `.mcpr` <-> `.rewind` through MC packets |
 //! | [`capture`] | `OJBSPCAP` capture -> `.rewind` / `.mcpr` |
 //! | [`feed`] | the player sink: paced replay into a live target |
-//! | [`cli`] | `info`, `convert`, `dump`, `play`, `feed`, `from-capture` |
+//! | [`world`] | replay packets into the 1.8.9 world tracker, one snapshot per time |
+//! | [`cli`] | `info`, `convert`, `dump`, `play`, `feed`, `from-capture`, `analyze` |
 //!
 //! Every length from the file is checked against [`limits::Limits`] before it
 //! is used, and a malformed record ends its iterator instead of resyncing on
@@ -55,6 +56,7 @@ pub mod reader;
 pub mod registry;
 pub mod snapshot;
 pub mod stream;
+pub mod world;
 pub mod writer;
 pub mod zip;
 
@@ -91,4 +93,8 @@ pub use registry::{
     EventInfo, EventKind, EventRegistry, LUNAR_EVENTS, LUNAR_EVENT_COUNT, RAW_NETWORK, TICK_MARKER,
 };
 pub use stream::{McprRecord, McprRecords, RewindRecord, RewindRecords, StreamRecord};
+pub use world::{
+    NearbyEntity, PlayerView, ReplayWorld, ScoreRow, ScoreboardView, SidebarView, TeamView,
+    MAX_WORLD_PACKETS, NEAREST_LIMIT,
+};
 pub use writer::ReplayDocument;
