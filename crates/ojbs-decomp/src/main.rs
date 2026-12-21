@@ -10,6 +10,7 @@
 //! ojbs-decomp types  <descriptor>
 //! ojbs-decomp graph  --dir DIR [--max N] [--query KIND] [--name NAME] [--json]
 //! ojbs-decomp graph  --dir DIR [--focus CLASS] [--hops N] [--dot|--svg]
+//! ojbs-decomp calls  <jar|dir> --query callers|callees|path|hot|unused [ARGS] [--json] [--limit N]
 //! ojbs-decomp mappings <mappings.kin> [--format tsrg|tiny|tiny1|srg] [--out FILE]
 //! ojbs-decomp remap  <input.jar|dir> <mappings.kin> --out <path> [--format tsrg|tiny|srg]
 //! ojbs-decomp srcmap <src-dir> <mappings.kin> --out <dir> [--report report.json] [--dry-run]
@@ -103,6 +104,7 @@ fn run(raw: Vec<String>) -> Result<(), String> {
     // parse their arguments before the jar-shaped parser runs.
     match raw.first().map(String::as_str) {
         Some("graph") => return ojbs_decomp::graph_cli::run(&raw[1..]),
+        Some("calls") => return ojbs_decomp::calls::run_cli(&raw[1..]),
         Some("diff") => return ojbs_decomp::jardiff::run_cli(&raw[1..]),
         Some("remap") => return remap_command(&raw[1..]),
         Some("srcmap") => return ojbs_decomp::srcmap::run_cli(&raw[1..]),
@@ -157,6 +159,7 @@ fn usage() -> String {
   ojbs-decomp types  <descriptor>
   ojbs-decomp graph  --dir DIR [--max N] [--query KIND] [--name NAME] [--json]
   ojbs-decomp graph  --dir DIR [--focus CLASS] [--hops N] [--dot|--svg]
+  ojbs-decomp calls  <jar|dir> --query callers|callees|path|hot|unused [ARGS] [--json] [--limit N]
   ojbs-decomp mappings <mappings.kin> [--format tsrg|tiny|tiny1|srg] [--out FILE]
   ojbs-decomp remap  <input.jar|dir> <mappings.kin> --out <path> [--format tsrg|tiny|srg]
   ojbs-decomp srcmap <src-dir> <mappings.kin> --out <dir> [--report report.json] [--dry-run]

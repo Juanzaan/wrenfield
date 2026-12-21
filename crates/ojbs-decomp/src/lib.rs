@@ -13,6 +13,7 @@
 //! renamed packages readable at all.
 
 pub mod bytecode;
+pub mod calls;
 pub mod class_graph;
 pub mod classfile;
 pub mod emit;
