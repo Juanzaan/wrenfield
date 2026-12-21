@@ -149,6 +149,21 @@ Decided in the 2026-12-19 intel pass (`research/intel-future-rust-game-client.md
 - Protocol crates (`azalea-protocol`, `valence_protocol`, `craftflow-protocol`,
   `pumpkin-protocol`) are reference only - none ships 1.8.9.
 
+## Launcher JVM flags (`research/auto-intel-20261220-2013-189-runtime-jvm-native.md`)
+
+- Lunar's own 1.8.9 flag block is 10 flags at `crates/ojbs-launch/src/genesis.rs:85-94`:
+  G1, `MaxGCPauseMillis=50`, `G1NewSizePercent=20`, `G1ReservePercent=20`,
+  `G1HeapRegionSize=32M`, `+ParallelRefProcEnabled`, `+DisableExplicitGC`,
+  `+UseStringDeduplication`, `+OptimizeStringConcat`.
+- Ours: caps `launch.rs:440-444`, defaults `:468-481`, GC constants `:604-613`, assembly
+  `:518-561`. Pause target 20 (clamp 5-200, A/B 20/37/50), `ParallelGCThreads`
+  `clamp(cores,1,4)` - the 4-thread clamp is a deliberate divergence, document it as ours.
+- Five Lunar knobs are not in our defaults: `G1HeapRegionSize=32M`,
+  `+ParallelRefProcEnabled`, `+DisableExplicitGC`, `+UseStringDeduplication`,
+  `+OptimizeStringConcat`.
+- Oracle 8 G1 defaults for comparison: pause 200 ms, young floor 5%, reserve 10%,
+  IHOP 45, region goal ~2048. The substrate rule makes Lunar the reference.
+
 ## Done
 
 The touched crate builds and its tests pass with the repo's own command; changed files are

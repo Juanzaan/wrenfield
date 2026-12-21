@@ -224,6 +224,20 @@ import a Lunar or Java 17 type into the source.
 - Vendor FPS claims (Polydium 40%, Argentum 2-5x, legacy-lwjgl3 +20) have no published rig or
   method - treat them as claims, not measurements.
 
+Exact current counts (`research/auto-intel-20261220-1934-renderer-gl-state-churn.md` §5 `[LOCAL]`):
+
+- Helper text caches: display-list cache **512 entries / 4 MiB**, 200-tick TTL, 50-tick trim,
+  plus a width cache (`OjbsHelper.java:594-608`); HUD FBO throttle **50 ms** (line 241).
+- Rust raster cache: **64 entries / 2 MiB** (`DEFAULT_MAX_ENTRIES` / `DEFAULT_MAX_BYTES` in
+  `crates/ojbs-hud/src/hud_cache.rs`), keyed by content and style revisions.
+- Still missing: the geometry batcher. **31 immediate-mode `glBegin`/`glEnd` blocks**
+  (`OjbsWorld` 18, `OjbsHelper` 11, `Hooks` 2), exactly **one** `glNewList`/`glCallList` pair,
+  **33** `glGet*` occurrences. Each filled rect is its own begin/end pair.
+- `research/84`'s HUD row claiming "no font/measure cache" is stale - the caches above exist.
+  The culling-transformer gap in `46`/`84`/`86` is still real.
+- PolyPatcher ships Optimized Font Renderer and Cache Font Data default-on, independent
+  external confirmation that the font display-list + measure cache is the right direction.
+
 ## What still needs a live Java 17 run
 
 Read `research/116` §7-8 and `research/115` first. Unverified in-game:
