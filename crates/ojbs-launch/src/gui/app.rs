@@ -18,6 +18,7 @@ use ojbs_accounts::account_manager::{
     DEFAULT_REFRESH_MARGIN_SECS,
 };
 use ojbs_accounts::lunar_alt::{self as lunar_alt_store, AltStore};
+use ojbs_accounts::social_store::SocialStore;
 use windows::Win32::Foundation::COLORREF;
 
 use super::accounts::{
@@ -96,6 +97,26 @@ pub const HOME_QUICK_LINKS: [Screen; 3] = [Screen::Servers, Screen::Profiles, Sc
 const HOME_CARDS_H: i32 = 168;
 /// Minimum hero height before the Home cards are dropped to keep the launch band.
 const HOME_HERO_MIN_H: i32 = 220;
+/// Friends pane width beside the Home launch hero (DIPs, research/124 §6.1).
+pub const HOME_FRIENDS_W: i32 = 260;
+/// Inner width below which the friends pane is dropped and the hero keeps the row.
+pub const HOME_FRIENDS_MIN_W: i32 = 960;
+/// Most friend rows painted in the Home pane.
+pub const HOME_FRIEND_ROWS: usize = 5;
+/// Running-instances pill height and corner radius (DIPs); 18 = a full pill at 36.
+pub const RUNNING_PILL_H: i32 = 36;
+pub const RUNNING_PILL_RADIUS: i32 = 18;
+/// Local news feed in the data dir, beside `servers.json`. The launcher only reads it.
+pub const HOME_NEWS_FILE: &str = "news.json";
+/// Local social store the friends pane reads (the same document the friends UI owns).
+pub const HOME_SOCIAL_FILE: &str = "social.json";
+/// Caps on one news post before it reaches the Home card.
+pub const NEWS_MAX_POSTS: usize = 8;
+pub const NEWS_TITLE_MAX: usize = 96;
+pub const NEWS_BODY_MAX: usize = 200;
+pub const NEWS_TAG_MAX: usize = 20;
+/// Tiles the quick-play carousel moves per step when two fit.
+pub const CAROUSEL_PAGE: usize = 2;
 
 impl Screen {
     pub const TOP: [Screen; 4] = [Screen::Home, Screen::Profiles, Screen::Servers, Screen::Logs];
@@ -586,6 +607,12 @@ pub enum Action {
     ToggleInbox,
     /// A Lunar rail entry this build does not have; dimmed with a tooltip.
     RailUnavailable(RailEntry),
+    /// Step the Home quick-play carousel back one page.
+    CarouselPrev,
+    /// Step the Home quick-play carousel forward one page.
+    CarouselNext,
+    /// Open one Home quick-play tile in the Servers tab.
+    QuickPlayTile(usize),
 }
 
 /// Boolean sub-options of the low-latency profile, each one a Settings toggle.
@@ -1134,6 +1161,133 @@ fn home_quick_link_action(screen: Screen) -> Action {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Home extras: friends pane, running pill, news feed, quick-play carousel
+// ---------------------------------------------------------------------------
+
+/// One friend row on Home, copied out of the social store so painting never
+/// borrows the store.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FriendRow {
+    pub name: String,
+    pub status: String,
+    pub online: bool,
+    /// True for the "no friends yet" rows that stand in for an empty store.
+    pub placeholder: bool,
+}
+
+/// One post of the local news feed (`<data_dir>\news.json`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewsPost {
+    pub title: String,
+    pub body: String,
+    pub tag: String,
+}
+
+/// Split the Home hero row into the launch card and the friends pane.
+///
+/// The pane only exists when the row is wide enough for the launch action strip
+/// (Play + version + profile chips); otherwise the hero keeps the whole row,
+/// exactly as before the pane existed.
+fn home_hero_split(hero: Rect, m: Metrics) -> (Rect, Option<Rect>) {
+    if hero.w < m.px(HOME_FRIENDS_MIN_W) || hero.h < m.px(240) {
+        return (hero, None);
+    }
+    let gap = m.px(theme::CARD_GAP);
+    let friends_w = m.px(HOME_FRIENDS_W).min((hero.w / 3).max(0));
+    let launch = Rect::new(hero.x, hero.y, (hero.w - friends_w - gap).max(0), hero.h);
+    let friends = Rect::new(hero.right() - friends_w, hero.y, friends_w, hero.h);
+    (launch, Some(friends))
+}
+
+/// Centred running-instances pill inside a top band, sized to its label.
+fn running_pill_rect(band: Rect, m: Metrics, label_w: i32) -> Rect {
+    let w = (m.px(36) + label_w + m.px(20)).min(band.w);
+    Rect::new(band.x + (band.w - w) / 2, band.y, w, m.px(RUNNING_PILL_H))
+}
+
+/// One-line running-instances pill text. `count` is the number of live game
+/// processes behind the launch worker; `stopping` is the Exiting phase.
+pub fn running_pill_label(
+    count: usize,
+    version: &str,
+    elapsed_secs: u64,
+    pid: u32,
+    stopping: bool,
+) -> String {
+    let noun = if count == 1 { "instance" } else { "instances" };
+    format!(
+        "{count} {noun} {} · Minecraft {version} · {} · pid {pid}",
+        if stopping { "stopping" } else { "running" },
+        format_mmss(elapsed_secs)
+    )
+}
+
+/// First visible tile after one carousel step, wrapping by whole pages.
+///
+/// `visible` is how many tiles the last paint could show; a page is always
+/// `visible` tiles so prev/next never leave a half-empty page behind.
+fn carousel_step(first: usize, len: usize, visible: usize, delta: isize) -> usize {
+    if len == 0 {
+        return 0;
+    }
+    let visible = visible.max(1).min(len);
+    let pages = (len + visible - 1) / visible;
+    let page = (first / visible) as isize + delta;
+    let page = page.rem_euclid(pages.max(1) as isize) as usize;
+    (page * visible).min(len - 1)
+}
+
+/// Trim and cap a string at `max` characters, marking a cut with an ellipsis.
+fn clip_chars(text: &str, max: usize) -> String {
+    let text = text.trim();
+    let mut out: String = text.chars().take(max).collect();
+    if text.chars().count() > max {
+        out.push('…');
+    }
+    out
+}
+
+/// Tolerant parse of a news document: a top-level array of posts, or
+/// `{ "posts": [...] }` / `{ "news": [...] }`. Posts without a title are
+/// skipped; every text field is capped before it reaches Home.
+pub fn parse_news_posts(root: &serde_json::Value) -> Result<Vec<NewsPost>, String> {
+    let items = match root {
+        serde_json::Value::Array(items) => items,
+        serde_json::Value::Object(map) => match map.get("posts").or_else(|| map.get("news")) {
+            Some(serde_json::Value::Array(items)) => items,
+            _ => return Err("expected a JSON array of posts".to_string()),
+        },
+        _ => return Err("expected a JSON array of posts".to_string()),
+    };
+    let mut posts = Vec::new();
+    for item in items {
+        let Some(obj) = item.as_object() else { continue };
+        let text = |keys: &[&str]| -> &str {
+            keys.iter()
+                .find_map(|key| obj.get(*key).and_then(serde_json::Value::as_str))
+                .map(str::trim)
+                .unwrap_or("")
+        };
+        let title = text(&["title", "headline", "name"]);
+        if title.is_empty() {
+            continue;
+        }
+        posts.push(NewsPost {
+            title: clip_chars(title, NEWS_TITLE_MAX),
+            body: clip_chars(
+                text(&["body", "summary", "description", "text"]),
+                NEWS_BODY_MAX,
+            ),
+            tag: clip_chars(text(&["tag", "badge", "category"]), NEWS_TAG_MAX),
+        });
+        if posts.len() == NEWS_MAX_POSTS {
+            break;
+        }
+    }
+    Ok(posts)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ButtonKind {
     Primary,
@@ -1234,6 +1388,19 @@ pub struct App {
     pub quickplay: Option<ServerAddress>,
     /// One-line deep-link banner on Home (tone, text); `None` hides it.
     pub deeplink_notice: Option<(Tone, String)>,
+    // -- Home extras: social, news, quick-play carousel --
+    /// Friend rows read from the local social store (empty = placeholder rows).
+    pub home_friends: Vec<FriendRow>,
+    /// True when the social store loaded (a missing file is a fresh store).
+    pub social_reachable: bool,
+    pub social_error: Option<String>,
+    /// Latest news posts from `<data_dir>\news.json`; empty = labelled static text.
+    pub home_news: Vec<NewsPost>,
+    pub home_news_error: Option<String>,
+    /// First quick-play tile shown by the Home carousel.
+    pub home_carousel: usize,
+    /// Tiles the carousel could show at the last paint (the prev/next step size).
+    carousel_visible: usize,
     // -- Updates / install --
     /// Version stored in the installation marker (refreshed on startup and after an apply).
     pub marker_version: Option<String>,
@@ -1346,6 +1513,13 @@ impl App {
             ping_fn: servers::ping_server,
             quickplay: None,
             deeplink_notice: None,
+            home_friends: Vec::new(),
+            social_reachable: false,
+            social_error: None,
+            home_news: Vec::new(),
+            home_news_error: None,
+            home_carousel: 0,
+            carousel_visible: CAROUSEL_PAGE,
             marker_version: None,
             update_plan: None,
             update_target_version: String::new(),
@@ -1373,6 +1547,8 @@ impl App {
         app.reload_accounts();
         app.reload_profiles();
         app.load_servers_initial();
+        app.reload_social();
+        app.reload_news();
         app.rescan_versions();
         app.reload_marker();
         app
@@ -1530,6 +1706,141 @@ impl App {
         self.servers_error = load.error;
         self.selected_server = None;
         self.server_form = ServerForm::default();
+    }
+
+    /// `<data_dir>\social.json`; the store's own default path in a normal install.
+    fn social_path(&self) -> PathBuf {
+        self.paths.data_dir.join(HOME_SOCIAL_FILE)
+    }
+
+    /// `<data_dir>\news.json`; never created or written by the launcher.
+    fn news_path(&self) -> PathBuf {
+        self.paths.data_dir.join(HOME_NEWS_FILE)
+    }
+
+    /// Re-read the local social store for the Home friends pane. A missing file
+    /// is a fresh store; an unreadable or malformed one leaves placeholder rows
+    /// and the error is shown in the pane.
+    pub fn reload_social(&mut self) {
+        self.home_friends.clear();
+        self.social_reachable = false;
+        self.social_error = None;
+        match SocialStore::load_or_default(&self.social_path()) {
+            Ok(store) => {
+                self.social_reachable = true;
+                let mut friends: Vec<_> = store.friends.iter().collect();
+                friends.sort_by(|a, b| {
+                    b.is_online()
+                        .cmp(&a.is_online())
+                        .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
+                });
+                for friend in friends.into_iter().take(HOME_FRIEND_ROWS) {
+                    let name = if friend.name.trim().is_empty() {
+                        "Unknown".to_string()
+                    } else {
+                        friend.name.clone()
+                    };
+                    self.home_friends.push(FriendRow {
+                        name,
+                        status: friend.status.as_str().to_string(),
+                        online: friend.is_online(),
+                        placeholder: false,
+                    });
+                }
+            }
+            Err(error) => self.social_error = Some(error.to_string()),
+        }
+    }
+
+    /// Re-read `<data_dir>\news.json` for the Home news feed. Empty means the
+    /// card falls back to the labelled static server ticker.
+    pub fn reload_news(&mut self) {
+        self.home_news.clear();
+        self.home_news_error = None;
+        let path = self.news_path();
+        let bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => {
+                self.home_news_error = Some(format!("{}: {error}", path.display()));
+                return;
+            }
+        };
+        match serde_json::from_slice::<serde_json::Value>(&bytes) {
+            Ok(root) => match parse_news_posts(&root) {
+                Ok(posts) => self.home_news = posts,
+                Err(error) => self.home_news_error = Some(format!("{}: {error}", path.display())),
+            },
+            Err(error) => {
+                self.home_news_error = Some(format!("{}: invalid JSON ({error})", path.display()))
+            }
+        }
+    }
+
+    /// Rows the friends pane paints: the store's friends, or two clearly marked
+    /// placeholders when there are none.
+    fn friend_rows(&self) -> Vec<FriendRow> {
+        if !self.home_friends.is_empty() {
+            return self.home_friends.clone();
+        }
+        let status = match &self.social_error {
+            Some(error) => format!("store error: {}", clip_chars(error, 40)),
+            None => "social.json has no friends".to_string(),
+        };
+        vec![
+            FriendRow {
+                name: "No friends yet".to_string(),
+                status,
+                online: false,
+                placeholder: true,
+            },
+            FriendRow {
+                name: "Add friend".to_string(),
+                status: "opens the Friends surface".to_string(),
+                online: false,
+                placeholder: true,
+            },
+        ]
+    }
+
+    /// Source label over the Home news feed: the local file, its error, or the
+    /// labelled static fallback.
+    fn home_news_tag(&self) -> &'static str {
+        if !self.home_news.is_empty() {
+            "NEWS.JSON"
+        } else if self.home_news_error.is_some() {
+            "NEWS ERROR"
+        } else {
+            "STATIC PREVIEW"
+        }
+    }
+
+    /// Running-instances pill content from the launch worker state: process
+    /// count, selected version, session clock and pid.
+    fn running_pill_text(&self) -> Option<(String, COLORREF)> {
+        match &self.launch {
+            LaunchState::Running { pid, started, .. } => Some((
+                running_pill_label(
+                    1,
+                    &self.config.version_id,
+                    started.elapsed().as_secs(),
+                    *pid,
+                    false,
+                ),
+                theme::SUCCESS,
+            )),
+            LaunchState::Exiting { pid, started } => Some((
+                running_pill_label(
+                    1,
+                    &self.config.version_id,
+                    started.elapsed().as_secs(),
+                    *pid,
+                    true,
+                ),
+                theme::WARNING,
+            )),
+            _ => None,
+        }
     }
 
     // -- install / update / deep link ---------------------------------------
@@ -3111,6 +3422,10 @@ impl App {
                 if matches!(screen, Screen::Home | Screen::Settings) {
                     self.rescan_versions();
                 }
+                if screen == Screen::Home {
+                    self.reload_social();
+                    self.reload_news();
+                }
                 if screen == Screen::Profiles {
                     self.reload_profiles();
                 }
@@ -3477,6 +3792,24 @@ impl App {
                 format!("{} isn't available in this build yet.", entry.label()),
                 Tone::Info,
             ),
+            Action::CarouselPrev | Action::CarouselNext => {
+                let visible = self.carousel_visible.max(1);
+                let delta = if matches!(action, Action::CarouselPrev) { -1 } else { 1 };
+                self.home_carousel = carousel_step(
+                    self.home_carousel,
+                    self.servers.len(),
+                    visible,
+                    delta,
+                );
+            }
+            Action::QuickPlayTile(index) => {
+                self.do_select_server(index);
+                self.screen = Screen::Servers;
+                self.hover = None;
+                self.pressed = None;
+                self.version_menu_open = false;
+                self.profile_menu_open = false;
+            }
         }
     }
 
@@ -5421,11 +5754,19 @@ impl App {
             top = banner.bottom() + m.px(10);
         }
 
+        if let Some(pill) = self.paint_running_pill(r, inner, top) {
+            top = pill.bottom() + m.px(10);
+        }
+
         let Some(bands) = home_bands(inner, top, m) else {
             return;
         };
         if bands.hero.h >= m.px(120) {
-            self.paint_home_hero(r, l, bands.hero);
+            let (launch, friends) = home_hero_split(bands.hero, m);
+            self.paint_home_hero(r, l, launch);
+            if let Some(friends) = friends {
+                self.paint_home_friends(r, friends);
+            }
         }
         if let Some(cards) = bands.cards {
             if matches!(self.launch, LaunchState::Failed { .. }) {
@@ -5462,6 +5803,129 @@ impl App {
             }
         }
         self.paint_home_footer(r, l, bands.footer);
+    }
+
+    /// Top pill summarising the running game instance; returns the band it used
+    /// so Home shifts its content below it.
+    fn paint_running_pill(
+        &mut self,
+        r: &mut Renderer,
+        inner: Rect,
+        top: i32,
+    ) -> Option<Rect> {
+        let (label, dot_color) = self.running_pill_text()?;
+        let m = r.metrics();
+        let band = Rect::new(inner.x, top, inner.w, m.px(RUNNING_PILL_H));
+        let label_w = r.text_width(&label, FontRole::CaptionSemibold);
+        let pill = running_pill_rect(band, m, label_w);
+        r.round_rect(
+            pill,
+            m.px(RUNNING_PILL_RADIUS),
+            theme::SURFACE_NOTIFICATION,
+            Some(theme::BORDER),
+        );
+        let dot_r = m.px(4);
+        let dot_cx = pill.x + m.px(14) + dot_r;
+        r.fill_circle(dot_cx, pill.y + pill.h / 2, dot_r, dot_color);
+        r.text(
+            &label,
+            Rect::new(dot_cx + dot_r + m.px(8), pill.y, label_w + m.px(2), pill.h),
+            FontRole::CaptionSemibold,
+            theme::TEXT_DIM,
+            Align::Left,
+        );
+        // Trailing chevron: the pill opens the Logs tab.
+        let cx = pill.right() - m.px(14);
+        let cy = pill.y + pill.h / 2;
+        let arm = m.px(3);
+        r.line(cx - arm, cy - arm, cx, cy, theme::TEXT_MUTED);
+        r.line(cx, cy, cx - arm, cy + arm, theme::TEXT_MUTED);
+        self.register(pill, Action::Nav(Screen::Logs));
+        Some(pill)
+    }
+
+    /// Friends pane beside the launch hero (research/124 §6.1 right column):
+    /// presence rows from the local social store, placeholders when it is empty,
+    /// and one action into the friends surface.
+    fn paint_home_friends(&mut self, r: &mut Renderer, rect: Rect) {
+        let m = r.metrics();
+        let pad = m.px(16);
+        self.paint_card(r, rect);
+        let x = rect.x + pad;
+        let w = (rect.w - pad * 2).max(0);
+        let mut y = rect.y + pad;
+
+        let eyebrow_h = m.px(16);
+        self.paint_eyebrow(r, Rect::new(x, y, w / 2, eyebrow_h), "FRIENDS", None);
+        let (tag, tag_color) = if self.social_error.is_some() {
+            ("UNAVAILABLE", theme::WARNING)
+        } else if self.home_friends.is_empty() {
+            ("EMPTY", theme::TEXT_MUTED)
+        } else {
+            ("SOCIAL", theme::SUCCESS)
+        };
+        let tag_w = r.text_width(tag, FontRole::Micro);
+        r.text(
+            tag,
+            Rect::new(x + w - tag_w, y, tag_w + m.px(2), eyebrow_h),
+            FontRole::Micro,
+            tag_color,
+            Align::Right,
+        );
+        y += eyebrow_h + m.px(8);
+
+        let action_h = m.px(28);
+        let rows_bottom = rect.bottom() - pad - action_h - m.px(8);
+        let row_h = m.px(36);
+        for row in self.friend_rows() {
+            if y + row_h > rows_bottom {
+                break;
+            }
+            let dot = if row.placeholder {
+                theme::BORDER
+            } else if row.online {
+                match row.status.as_str() {
+                    "away" => theme::WARNING,
+                    "busy" => theme::DANGER,
+                    _ => theme::SUCCESS,
+                }
+            } else {
+                theme::TEXT_MUTED
+            };
+            r.fill_circle(x + m.px(4), y + m.px(9), m.px(3), dot);
+            let name_color = if row.placeholder {
+                theme::TEXT_MUTED
+            } else {
+                theme::TEXT
+            };
+            let text_w = (w - m.px(14)).max(0);
+            r.text(
+                &row.name,
+                Rect::new(x + m.px(14), y, text_w, m.px(18)),
+                FontRole::BodySemibold,
+                name_color,
+                Align::Left,
+            );
+            let status = r.ellipsize(&row.status, text_w, FontRole::Caption);
+            r.text(
+                &status,
+                Rect::new(x + m.px(14), y + m.px(16), text_w, m.px(14)),
+                FontRole::Caption,
+                theme::TEXT_MUTED,
+                Align::Left,
+            );
+            y += row_h;
+        }
+
+        let add = Rect::new(x, rect.bottom() - pad - action_h, w, action_h);
+        self.button(
+            r,
+            add,
+            "Add friend",
+            ButtonKind::Ghost,
+            FontRole::CaptionSemibold,
+            Action::RailUnavailable(RailEntry::Satellite),
+        );
     }
 
     /// Lunar-style hero: splash/panorama art, account widget, launch action and quick links.
@@ -5774,8 +6238,8 @@ impl App {
         self.register(rect, action);
     }
 
-    /// News/ticker card: live saved-server MOTDs when a ping exists, otherwise a clearly
-    /// labelled static preview (Lunar's layout metadata is not fetched by this launcher).
+    /// Latest-news card: a hero post plus feed rows from the local `news.json`
+    /// when it exists, otherwise the labelled static server ticker.
     fn paint_news_card(&mut self, r: &mut Renderer, rect: Rect) {
         let m = r.metrics();
         let pad = m.px(16);
@@ -5787,42 +6251,109 @@ impl App {
         let eyebrow_h = m.px(16);
         self.paint_eyebrow(
             r,
-            Rect::new(x, y, (w - m.px(84)).max(0), eyebrow_h),
-            "SERVER NEWS",
-            nav_asset(Screen::Servers),
+            Rect::new(x, y, (w - m.px(96)).max(0), eyebrow_h),
+            "LATEST NEWS",
+            nav_asset(Screen::Home),
         );
-        let (live, lines) = self.home_news_lines();
-        let tag = if live { "LIVE" } else { "STATIC PREVIEW" };
+        let tag = self.home_news_tag();
         let tag_w = r.text_width(tag, FontRole::Micro);
+        let tag_color = match tag {
+            "NEWS.JSON" => theme::SUCCESS,
+            "NEWS ERROR" => theme::WARNING,
+            _ => theme::TEXT_MUTED,
+        };
         r.text(
             tag,
             Rect::new(x + w - tag_w, y, tag_w + m.px(2), eyebrow_h),
             FontRole::Micro,
-            if live { theme::SUCCESS } else { theme::TEXT_MUTED },
+            tag_color,
             Align::Right,
         );
+        let posts = self.home_news.clone();
+        let error = self.home_news_error.clone();
         y += eyebrow_h + m.px(7);
 
-        let line_h = m.px(18);
-        for line in lines.iter().take(2) {
-            if y + line_h > rect.bottom() - pad - m.px(24) {
-                break;
+        // The open action keeps the slot the old ticker card gave it.
+        let open_y = rect.bottom() - pad - m.px(24);
+        if let Some(post) = posts.first() {
+            let hero_h = m
+                .px(56)
+                .min((open_y - m.px(6) - m.px(18) - y).max(m.px(30)));
+            let hero = Rect::new(x, y, w, hero_h);
+            r.round_rect(hero, m.px(theme::RADIUS_SM), theme::RAISED, Some(theme::BORDER));
+            r.fill_round_rect(
+                Rect::new(hero.x, hero.y, m.px(3), hero.h),
+                m.px(2),
+                theme::ACCENT,
+            );
+            let hx = hero.x + m.px(12);
+            let hw = (hero.w - m.px(24)).max(0);
+            if !post.tag.is_empty() {
+                let chip_w = (r.text_width(&post.tag, FontRole::Micro) + m.px(12)).min(hw);
+                let chip = Rect::new(hx, hero.y + m.px(6), chip_w, m.px(14));
+                r.round_rect(chip, chip.h / 2, theme::ACCENT_SOFT, None);
+                r.text(&post.tag, chip, FontRole::Micro, theme::ACCENT, Align::Center);
             }
-            let cut = r.ellipsize(line, w, FontRole::Caption);
+            let title = r.ellipsize(&post.title, hw, FontRole::BodySemibold);
             r.text(
-                &cut,
-                Rect::new(x, y, w, line_h),
-                FontRole::Caption,
-                if live { theme::TEXT_DIM } else { theme::TEXT_MUTED },
+                &title,
+                Rect::new(hx, hero.y + m.px(24), hw, m.px(18)),
+                FontRole::BodySemibold,
+                theme::TEXT,
                 Align::Left,
             );
-            y += line_h;
+            if hero.h >= m.px(50) && !post.body.is_empty() {
+                let body = r.ellipsize(&post.body, hw, FontRole::Caption);
+                r.text(
+                    &body,
+                    Rect::new(hx, hero.y + m.px(40), hw, m.px(12)),
+                    FontRole::Caption,
+                    theme::TEXT_DIM,
+                    Align::Left,
+                );
+            }
+            y = hero.bottom() + m.px(6);
+            let feed_h = m.px(18);
+            for post in posts.iter().skip(1) {
+                if y + feed_h > open_y - m.px(4) {
+                    break;
+                }
+                r.fill_circle(x + m.px(3), y + feed_h / 2, m.px(2), theme::ACCENT);
+                let line = r.ellipsize(&post.title, (w - m.px(12)).max(0), FontRole::Caption);
+                r.text(
+                    &line,
+                    Rect::new(x + m.px(12), y, (w - m.px(12)).max(0), feed_h),
+                    FontRole::Caption,
+                    theme::TEXT_DIM,
+                    Align::Left,
+                );
+                y += feed_h;
+            }
+        } else {
+            let (live, mut lines) = self.home_news_lines();
+            if let Some(error) = &error {
+                lines.insert(0, format!("news.json: {error}"));
+            }
+            let line_h = m.px(18);
+            for line in lines.iter().take(2) {
+                if y + line_h > open_y - m.px(4) {
+                    break;
+                }
+                let cut = r.ellipsize(line, w, FontRole::Caption);
+                r.text(
+                    &cut,
+                    Rect::new(x, y, w, line_h),
+                    FontRole::Caption,
+                    if live { theme::TEXT_DIM } else { theme::TEXT_MUTED },
+                    Align::Left,
+                );
+                y += line_h;
+            }
         }
 
-        let open = Rect::new(x, rect.bottom() - pad - m.px(24), m.px(108), m.px(24));
         self.button(
             r,
-            open,
+            Rect::new(x, open_y, m.px(108), m.px(24)),
             "Open servers",
             ButtonKind::Ghost,
             FontRole::CaptionSemibold,
@@ -5830,7 +6361,8 @@ impl App {
         );
     }
 
-    /// Secondary card: saved servers with a one-click quickplay join.
+    /// Quick-play carousel: saved servers as tiles, two per page when they fit,
+    /// with prev/next and a one-click join. Page 0 keeps the old quick-join row.
     fn paint_servers_card(&mut self, r: &mut Renderer, rect: Rect) {
         let m = r.metrics();
         let pad = m.px(16);
@@ -5843,29 +6375,36 @@ impl App {
         self.paint_eyebrow(
             r,
             Rect::new(x, y, w / 2, eyebrow_h),
-            "SERVERS",
+            "QUICK PLAY",
             nav_asset(Screen::Servers),
         );
-        let count = format!("{} saved", self.servers.len());
-        let cw = r.text_width(&count, FontRole::Caption);
-        r.text(
-            &count,
-            Rect::new(x + w - cw, y, cw + m.px(2), eyebrow_h),
-            FontRole::Caption,
-            theme::TEXT_MUTED,
-            Align::Right,
-        );
+        let len = self.servers.len();
+        let arrow = m.px(20);
+        let next = Rect::new(x + w - arrow, y, arrow, eyebrow_h);
+        let prev = Rect::new(next.x - arrow - m.px(4), y, arrow, eyebrow_h);
+        if len == 0 {
+            let count = "0 saved".to_string();
+            let cw = r.text_width(&count, FontRole::Caption);
+            r.text(
+                &count,
+                Rect::new(x + w - cw, y, cw + m.px(2), eyebrow_h),
+                FontRole::Caption,
+                theme::TEXT_MUTED,
+                Align::Right,
+            );
+        } else {
+            self.button(r, prev, "<", ButtonKind::Ghost, FontRole::CaptionSemibold, Action::CarouselPrev);
+            self.button(r, next, ">", ButtonKind::Ghost, FontRole::CaptionSemibold, Action::CarouselNext);
+        }
         y += eyebrow_h + m.px(5);
 
-        let entries: Vec<(usize, String, String)> = self
+        let manage_y = rect.bottom() - pad - m.px(24);
+        let entries: Vec<(usize, ServerEntry)> = self
             .servers
             .iter()
+            .cloned()
             .enumerate()
-            .take(2)
-            .map(|(i, s)| (i, s.name.clone(), s.address_label()))
             .collect();
-        let can_play = self.can_play();
-        let row_h = m.px(32);
         if entries.is_empty() {
             r.text(
                 "No servers saved yet.",
@@ -5875,51 +6414,86 @@ impl App {
                 Align::Left,
             );
         } else {
-            for (i, name, address) in entries {
-                if y + row_h > rect.bottom() - pad {
+            let visible = if w >= m.px(220) { CAROUSEL_PAGE } else { 1 };
+            self.carousel_visible = visible;
+            let first = self.home_carousel.min(entries.len() - 1) / visible * visible;
+            self.home_carousel = first;
+            let gap = m.px(8);
+            let tile_w = (w - gap * (visible as i32 - 1)) / visible as i32;
+            let tile_h = (manage_y - m.px(8) - y).max(0);
+            let can_play = self.can_play();
+            for slot in 0..visible {
+                let index = first + slot;
+                let Some((index, entry)) = entries.get(index) else { break };
+                let tile = Rect::new(x + slot as i32 * (tile_w + gap), y, tile_w, tile_h);
+                if tile.h < m.px(44) {
                     break;
                 }
-                let row = Rect::new(x, y, w, row_h - m.px(3));
-                let join_w = m.px(54);
-                let join = Rect::new(
-                    row.right() - join_w,
-                    row.y + (row.h - m.px(22)) / 2,
-                    join_w,
-                    m.px(22),
+                let tile_action = Action::QuickPlayTile(*index);
+                let (hovered, pressed) = self.button_state(&tile_action);
+                let bg = r.interactive_fill(
+                    theme::RAISED,
+                    theme::HOVER,
+                    theme::HOVER,
+                    hovered,
+                    pressed,
                 );
-                let tx_w = (join.x - m.px(8) - row.x).max(0);
+                r.round_rect(tile, m.px(theme::RADIUS_SM), bg, Some(theme::BORDER));
+                self.register(tile, tile_action);
+
+                let join_h = m.px(22);
+                let join = Rect::new(
+                    tile.x + m.px(6),
+                    tile.bottom() - m.px(6) - join_h,
+                    (tile.w - m.px(12)).max(0),
+                    join_h,
+                );
+                let text_w = (tile.w - m.px(20)).max(0);
+                let name = r.ellipsize(&entry.name, text_w, FontRole::BodySemibold);
                 r.text(
                     &name,
-                    Rect::new(row.x, row.y, tx_w, row.h / 2),
+                    Rect::new(tile.x + m.px(10), tile.y + m.px(8), text_w, m.px(16)),
                     FontRole::BodySemibold,
                     theme::TEXT,
                     Align::Left,
                 );
+                let address = r.ellipsize(&entry.address_label(), text_w, FontRole::Caption);
                 r.text(
                     &address,
-                    Rect::new(row.x, row.y + row.h / 2, tx_w, row.h / 2),
+                    Rect::new(tile.x + m.px(10), tile.y + m.px(24), text_w, m.px(14)),
                     FontRole::Caption,
                     theme::TEXT_MUTED,
                     Align::Left,
                 );
+                if join.y - m.px(16) > tile.y + m.px(38) {
+                    let status = r.ellipsize(
+                        &self.ping_cache.state(entry).label(),
+                        text_w,
+                        FontRole::Micro,
+                    );
+                    r.text(
+                        &status,
+                        Rect::new(tile.x + m.px(10), tile.y + m.px(38), text_w, m.px(12)),
+                        FontRole::Micro,
+                        theme::TEXT_MUTED,
+                        Align::Left,
+                    );
+                }
                 if can_play {
-                    self.register(row, Action::Nav(Screen::Servers));
                     self.button(
                         r,
                         join,
                         "Join",
                         ButtonKind::Secondary,
                         FontRole::CaptionSemibold,
-                        Action::JoinServer(i),
+                        Action::JoinServer(*index),
                     );
                 } else {
-                    self.register(row, Action::Nav(Screen::Servers));
                     self.paint_disabled_button(r, join, "Join", FontRole::CaptionSemibold);
                 }
-                y += row_h;
             }
         }
-        let manage = Rect::new(x, rect.bottom() - pad - m.px(24), m.px(84), m.px(24));
+        let manage = Rect::new(x, manage_y, m.px(84), m.px(24));
         self.button(
             r,
             manage,
@@ -13149,5 +13723,227 @@ mod tests {
         assert_eq!(app.home_account_rank(), "PLUS");
         assert_eq!(app.home_avatar_glyph(), "T");
         assert_eq!(app.active_account_label(), "Tester");
+    }
+
+    #[test]
+    fn home_hero_split_keeps_friends_pane_right_only_when_wide() {
+        let m = Metrics::new(96);
+        let wide = Rect::new(0, 0, 1072, 340);
+        let (launch, friends) = home_hero_split(wide, m);
+        let friends = friends.expect("wide Home has the friends pane");
+        assert_eq!(friends.w, HOME_FRIENDS_W);
+        assert_eq!(friends.right(), wide.right());
+        assert_eq!(friends.h, wide.h);
+        assert_eq!(launch.right() + theme::CARD_GAP, friends.x);
+        assert_eq!(launch.h, wide.h);
+
+        // Below the width floor the hero keeps the whole row, as before.
+        let narrow = Rect::new(0, 0, 892, 340);
+        let (launch, friends) = home_hero_split(narrow, m);
+        assert!(friends.is_none());
+        assert_eq!(launch, narrow);
+
+        // A short row drops the pane too: the launch band needs the height.
+        assert!(home_hero_split(Rect::new(0, 0, 1072, 200), m).1.is_none());
+    }
+
+    #[test]
+    fn home_running_pill_tracks_the_launch_worker_state() {
+        let (_root, _paths, mut app) = fresh_app("home-pill");
+        app.config.version_id = "1.8.9".to_string();
+        assert!(app.running_pill_text().is_none(), "idle Home has no pill");
+
+        app.launch = LaunchState::Running {
+            pid: 4242,
+            java: "java.exe".to_string(),
+            started: Instant::now(),
+        };
+        let (label, dot) = app.running_pill_text().expect("running has a pill");
+        assert!(label.contains("1 instance running"), "{label}");
+        assert!(label.contains("Minecraft 1.8.9"), "{label}");
+        assert!(label.contains("pid 4242"), "{label}");
+        assert_eq!(dot, theme::SUCCESS);
+
+        app.launch = LaunchState::Exiting {
+            pid: 4242,
+            started: Instant::now(),
+        };
+        let (label, dot) = app.running_pill_text().expect("exiting has a pill");
+        assert!(label.contains("stopping"), "{label}");
+        assert_eq!(dot, theme::WARNING);
+
+        // Plural wording and the session clock come from the same helper.
+        assert_eq!(
+            running_pill_label(2, "1.8.9", 65, 7, false),
+            "2 instances running · Minecraft 1.8.9 · 01:05 · pid 7"
+        );
+
+        // The painted pill is centred, pill-shaped and opens Logs.
+        let m = Metrics::new(96);
+        let band = Rect::new(24, 64, 1072, RUNNING_PILL_H);
+        let rect = running_pill_rect(band, m, 300);
+        assert_eq!(rect.h, RUNNING_PILL_H);
+        assert_eq!(rect.h / 2, RUNNING_PILL_RADIUS);
+        assert_eq!(rect.w, 36 + 300 + 20);
+        assert_eq!(rect.x + rect.w / 2, band.x + band.w / 2);
+
+        app.launch = LaunchState::Running {
+            pid: 4242,
+            java: "java.exe".to_string(),
+            started: Instant::now(),
+        };
+        if let Ok(mut r) = Renderer::new(1120, 720, 96) {
+            app.paint(&mut r, 1120, 720);
+            assert!(
+                app.hits.iter().any(|h| h.action == Action::Nav(Screen::Logs)),
+                "the pill opens the Logs tab"
+            );
+        }
+    }
+
+    #[test]
+    fn home_news_feed_reads_local_json_and_labels_the_static_fallback() {
+        let (root, paths, mut app) = fresh_app("home-news-json");
+        assert!(app.home_news.is_empty());
+        assert_eq!(app.home_news_tag(), "STATIC PREVIEW");
+        let (live, lines) = app.home_news_lines();
+        assert!(!live);
+        assert!(!lines.is_empty());
+
+        std::fs::create_dir_all(&paths.data_dir).unwrap();
+        let path = paths.data_dir.join(HOME_NEWS_FILE);
+        std::fs::write(
+            &path,
+            serde_json::to_vec(&serde_json::json!({
+                "posts": [
+                    {"title": "Patch lands", "body": "OptiFine defaults refreshed.", "tag": "release"},
+                    {"title": "Second post"},
+                    {"body": "no title, skipped"},
+                ]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        app.reload_news();
+        assert_eq!(app.home_news.len(), 2, "{:?}", app.home_news);
+        assert_eq!(app.home_news[0].tag, "release");
+        assert_eq!(app.home_news[1].title, "Second post");
+        assert_eq!(app.home_news_tag(), "NEWS.JSON");
+
+        // Every field is capped before it reaches the card.
+        let long = "x".repeat(NEWS_TITLE_MAX + 40);
+        let parsed =
+            parse_news_posts(&serde_json::json!([{"title": long, "body": "y".repeat(500)}])).unwrap();
+        assert_eq!(parsed[0].title.chars().count(), NEWS_TITLE_MAX + 1);
+        assert_eq!(parsed[0].body.chars().count(), NEWS_BODY_MAX + 1);
+
+        // A malformed file is labelled, not hidden: error tag, static lines stay.
+        std::fs::write(&path, b"{not json").unwrap();
+        app.reload_news();
+        assert!(app.home_news.is_empty());
+        assert!(app.home_news_error.is_some());
+        assert_eq!(app.home_news_tag(), "NEWS ERROR");
+        assert!(!app.home_news_lines().1.is_empty());
+
+        // Deleting the file returns to the plain labelled preview.
+        std::fs::remove_file(&path).unwrap();
+        app.reload_news();
+        assert!(app.home_news_error.is_none());
+        assert_eq!(app.home_news_tag(), "STATIC PREVIEW");
+        let _ = root;
+    }
+
+    #[test]
+    fn home_quick_play_carousel_windows_saved_servers() {
+        let (_root, _paths, mut app) = fresh_app("home-carousel");
+        for i in 0..5 {
+            app.servers.push(ServerEntry {
+                name: format!("Extra {i}"),
+                address: format!("extra{i}.example.net"),
+                ..Default::default()
+            });
+        }
+        let len = app.servers.len();
+        assert!(len >= 5);
+
+        // Pure page maths: whole pages, wrap-around, page alignment.
+        assert_eq!(carousel_step(0, 5, 2, 1), 2);
+        assert_eq!(carousel_step(2, 5, 2, 1), 4);
+        assert_eq!(carousel_step(4, 5, 2, 1), 0);
+        assert_eq!(carousel_step(0, 5, 2, -1), 4);
+        // An unaligned start still steps from the page it sits on.
+        assert_eq!(carousel_step(3, 5, 2, 1), 4);
+        assert_eq!(carousel_step(0, 0, 2, 1), 0);
+
+        // Actions move by the page the last paint could show.
+        app.carousel_visible = 2;
+        app.home_carousel = 0;
+        app.perform(Action::CarouselNext);
+        assert_eq!(app.home_carousel, 2);
+        app.perform(Action::CarouselNext);
+        assert_eq!(app.home_carousel, 4);
+        app.perform(Action::CarouselPrev);
+        assert_eq!(app.home_carousel, 2);
+
+        // Page 0 still registers the first tile's quick join.
+        app.home_carousel = 0;
+        if let Ok(mut r) = Renderer::new(1120, 720, 96) {
+            app.paint(&mut r, 1120, 720);
+            assert!(
+                app.hits.iter().any(|h| matches!(h.action, Action::JoinServer(0))),
+                "the carousel's first tile offers a quick join"
+            );
+            assert!(
+                app.hits.iter().any(|h| h.action == Action::QuickPlayTile(0)),
+                "the carousel's first tile opens that saved server"
+            );
+            assert!(
+                app.hits.iter().any(|h| h.action == Action::CarouselNext),
+                "the carousel has a next arrow"
+            );
+        }
+
+        app.perform(Action::QuickPlayTile(1));
+        assert_eq!(app.screen, Screen::Servers);
+        assert_eq!(app.selected_server, Some(1));
+    }
+
+    #[test]
+    fn home_friends_pane_reads_the_social_store_and_placeholders() {
+        use ojbs_accounts::social_store::{Presence, StoredFriend};
+
+        let (root, paths, mut app) = fresh_app("home-friends");
+        assert!(app.social_reachable, "a missing store is a fresh one");
+        let rows = app.friend_rows();
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|row| row.placeholder), "{rows:?}");
+
+        std::fs::create_dir_all(&paths.data_dir).unwrap();
+        let mut store = SocialStore::new();
+        let mut offline = StoredFriend::new("uuid-offline", "Zed");
+        offline.status = Presence::Offline;
+        let mut online = StoredFriend::new("uuid-online", "Alex");
+        online.status = Presence::Online;
+        store.friends.push(offline);
+        store.friends.push(online);
+        store.save(&paths.data_dir.join(HOME_SOCIAL_FILE)).unwrap();
+
+        app.reload_social();
+        assert_eq!(app.home_friends.len(), 2);
+        assert_eq!(app.home_friends[0].name, "Alex", "online friends sort first");
+        assert!(app.home_friends[0].online);
+        assert!(!app.home_friends[1].online);
+        assert!(!app.friend_rows()[0].placeholder);
+
+        if let Ok(mut r) = Renderer::new(1120, 720, 96) {
+            app.paint(&mut r, 1120, 720);
+            assert!(
+                app.hits
+                    .iter()
+                    .any(|h| h.action == Action::RailUnavailable(RailEntry::Satellite)),
+                "the pane's add-friend action is registered"
+            );
+        }
+        let _ = root;
     }
 }
