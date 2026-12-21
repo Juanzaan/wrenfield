@@ -45,6 +45,10 @@ Genesis starts.
   Tebex/PayNow capability checks, Location (`UpdateFocus`, `UpdateLocation`),
   Chat (`ReceiveMessage`), Browser (`OpenUrl`), Launch (`LaunchGame`), Styngr
   radio (`FetchState`, `FetchPlaylists`, empty for the rest).
+- Independent implementation: Celestial's `GameWebsocketServer` on 28190 answers
+  `AuthService` (including `RefreshAccount`), `OpenMicrosoftPopup`, `OpenUrl` and
+  `CheckPendingPromotion`; its legacy auth server on 28189 is marked deprecated
+  ("Moonsworth changed its auth method since 2024/4") (`research/150` §2.5).
 
 ## Our implementation
 

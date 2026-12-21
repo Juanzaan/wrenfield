@@ -37,8 +37,11 @@ Ours-only elements default OFF; the out-of-box HUD is exactly Lunar's.
 Latest evidence (2026-12-20): 10 real Lunar element bodies draw in-game from Lunar's own
 registry, the real mod menu opens, WebOSR routes render with zero console errors, and the
 Rust rasterizer covers 55 elements with per-element golden hashes
-(`ELEMENT_GOLDEN` in `crates/ojbs-render/tests/hud_raster.rs`). Still open: per-element
-pixel attribution, the remaining Lunar elements, and the Rust port.
+(`ELEMENT_GOLDEN` in `crates/ojbs-render/tests/hud_raster.rs`). Settings persistence landed
+(`0bbc5f4`): per-element settings are a versioned, bounded JSON document seeded from Lunar's
+defaults, saved atomically with a backup and debounced editor writes; `--settings` names the
+file (170 tests). Still open: per-element pixel attribution, the remaining Lunar elements,
+and the Rust port.
 
 ## Where our HUD stands (`research/82`, `84`; `java/ojbs-helper/src/OjbsHelper.java:360-434`)
 
@@ -58,6 +61,14 @@ Two vocabularies, both in the mapping table comment:
 
 Never upgrade an INERT row by inventing a plausible value; name the getter instead. New rows
 go in both tables with the Lunar source method and our draw function.
+
+Changelog-ranked gaps (`research/149`, the 2023-2026 archive cross-checked with 81/82/84):
+skyblock (600 mentions, ROW-ONLY), rewind (320, no recorder), chat (106, PARTIAL overlay
+only), waypoints (52, ROW-ONLY), nametag (31, HUD MISSING), minimap (30), inventory-mod (26),
+bossbar (26), waila (20), nick-hider (32, ROW-ONLY), crosshair (18). SkyBlock and Rewind
+aggregate many sub-features, so per-module gaps matter more than the raw family rank.
+2.23.42 (latest) added exactly two options - Cobweb Outline and Hide Spawner Mobs - both
+docs-only in our 2.23.41 artifacts.
 
 ## Content model (Rust side)
 

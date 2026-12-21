@@ -47,6 +47,17 @@ module:"lunar"}` with `User-Agent: LunarClient/<version>`. The response's
 out of it with a HEAD for length plus HTTP Range reads over the ZIP EOCD,
 central directory and local header (no full download).
 
+- The route needs **no account**: Celestial posts with `"launch_type": "OFFLINE"`
+  and reads the full manifest - `launchTypeData{mainClass, artifacts[]}`,
+  `jre.{extraArguments, folderChecksum, executablePathInArchive}`,
+  `ui.{sourceSha1, sourceUrl, assets}`, `textures.{indexUrl, indexSha1, baseUrl}`,
+  `canaryToken` (`research/150` §2.4-2.5). `os` must be the Node-style `win32`;
+  `windows` is rejected with `NO_JRE_FOUND`. `GET /launcher/metadata/versions/lunar`
+  is public too.
+- The legacy game auth server on **28189** is deprecated - Celestial's source says
+  Moonsworth changed the auth method in 2024-04; current auth is the GameIPC
+  `AuthService` (see `gameipc-auth`).
+
 ## Profile sharing (`research/147`)
 
 Five game REST routes, implemented in `crates/ojbs-accounts/src/profile_share/`:

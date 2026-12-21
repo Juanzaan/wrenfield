@@ -43,6 +43,23 @@ Two launchers: Lunar's Electron app (the reference) and ours, a native Win32 + G
 - The launcher's HTTP/websocket/auth surface is `lunar-network`; this skill owns the
   UI structure and feature matrix.
 
+## Offline launchers and patching (`research/150`)
+
+- Current per-user install path: `%localappdata%\Programs\Lunar Client\Lunar Client.exe`
+  (the old lcqt2 path `...\Programs\launcher\...` is stale).
+- `dist/assets/changelog.js` in the asar is a renderer only - no changelog entries are
+  embedded; the archive comes over the network (`research/149`).
+- `phyroosh/LunarClient-off` patches `dist-electron/electron/main.js` inside `app.asar`
+  so the launcher accepts an offline account (invalid-flag check, auth short-circuit,
+  `offline-jwt`, local refresh), preserving the pickle header and unpacked entries and
+  keeping an `app.asar.bak`.
+- Celestial (Codeberg) is what the Reddit ecosystem recommends now; its GitHub mirror
+  returns HTTP 451 after a Moonsworth DMCA (2025-04-28). Treat GitHub-only mirrors of
+  Lunar launchers as unstable.
+- Changelog-volume parity gaps (`research/149`): `profiles.manage`, `settings.search`,
+  `servers.status`, `accounts.add_ms`, `logs.mission_control` (partial),
+  `launch.pre_post_env`, `launch.priority_gpu`.
+
 ## Ours
 
 - GUI: `crates/ojbs-launch/src/gui/{app,accounts,profiles,servers,config,theme,render,win32,lunar_assets,launch_options,worker,single_instance,integration}.rs`.

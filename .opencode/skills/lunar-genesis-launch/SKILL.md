@@ -52,6 +52,18 @@ launcher profile (`%APPDATA%\.minecraft` fallback), JRE ranked 17 > 21 > 25 >
   `-Dichor.fabric.localModPath=<profiles\1.8\mods>`,
   `-XX:+DisableAttachMechanism`, the G1 flag set and the module opens/exports
   (`--add-modules jdk.naming.dns`, `--add-opens java.base/java.io`).
+- Attach is disabled by default because Lunar's own argv does that. The maintained
+  fork `davivida661-collab/lunar-patcher` filters `-XX:+DisableAttachMechanism` out and
+  deletes `_JAVA_OPTIONS` / `JAVA_TOOL_OPTIONS` / `JDK_JAVA_OPTIONS` from the child
+  env before injecting `-javaagent` (`research/150` §2.2/§4.2). If a run needs
+  attach, do the same in both places - a stale `JAVA_TOOL_OPTIONS` injects flags we
+  never planned.
+- With an agent active, pass `-Dichor.prebakeClasses=false` (Weave does exactly
+  this on Lunar, `research/150` §2.6): the bake cache freezes classes before the
+  agent can transform them, so a hook silently patches nothing without it.
+- `--ichorClassPath` / `--ichorExternalFiles` entries must be bare file names -
+  Genesis compares them with `Path.getFileName()`, so absolute paths silently
+  defeat the external-file whitelist (`-cp` stays absolute) (`research/150` §2.8).
 - Working directory is `offline\multiver`; `--workingDirectory .` and
   `--classpathDir <multiver>` follow.
 
@@ -98,6 +110,15 @@ The store is `%USERPROFILE%\.lunarclient\settings\game\accounts.json`.
    `type: "Xbox"`, `legacy: true`) and makes it `activeAccountLocalId`.
 4. Restores the original byte-for-byte on exit/Drop; an absent original is
    deleted again.
+
+5. Expiry window (`research/150` §2.7): the launcher accepts an entry only while
+   `now < accessTokenExpiresAt`, and `lunar.jar` deletes one when
+   `accessTokenExpiresAt > now + 14 days`. Seven days satisfies both; the epoch
+   (`1970-...`) entry predates that rule and is not a safe writer default.
+6. The hardened swap shape (`lunar-offline` v2.0.0, `research/150` §4.7): keep the
+   original backup once, restore by merging (a newer real login wins, drop only the
+   temporary offline id), write temp + `sync_all` + rename with retries, and track
+   several live sessions so closing one game does not restore while another runs.
 
 `--keep-accounts` alone leaves the swapped entry in place after exit (marker
 removed, backup kept). `--keep-accounts` **plus a non-`"0"` access token**

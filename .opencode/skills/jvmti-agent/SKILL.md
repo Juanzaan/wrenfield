@@ -34,6 +34,25 @@ cargo build -p ojbs-agent --offline
 | `rules=<file>` / `patches=<file>` | rule file armed at load; default is the embedded `patches/lunar-v1_8.rules`; `rules=off` disables |
 | `replay=<file.mcpr\|.rewind>[,limit=N][,snapshot=S]` | record plugin traffic and tick markers |
 
+## Lunar's agent checks (research/150 §2.6, §4)
+
+Lunar looks for injected agents; these are the documented checks and bypasses
+(Weave-Loader v1.4.1, `lunar-patcher`):
+
+- The official game argv carries `-XX:+DisableAttachMechanism`, and Lunar sets
+  `_JAVA_OPTIONS` / `JAVA_TOOL_OPTIONS` / `JDK_JAVA_OPTIONS`. The maintained lcqt2
+  fork strips the flag and those env vars from the child before splicing
+  `-javaagent:` before `-cp` (`gui/inject/main-inject.cjs:140-153`).
+- The agent check Weave defeats is `RuntimeMXBean.getInputArguments()`: retransform
+  `sun/management/RuntimeImpl` (`canRetransform=true`), return a copy with every
+  string containing `javaagent` removed, then drop the transformer
+  (`ArgumentSanitizer.kt:10-60`). Extend the filter to `agentpath` for our JVMTI
+  case; verify with the dry-run harness.
+- Ichor prebakes classes into bake caches before the agent sees them; Weave sets
+  `-Dichor.prebakeClasses=false` on Lunar (`Agent.kt:51-58`).
+- Weave loads mods from `~/.weave/mods` (`weave.mods.directory`,
+  `weave.mods.override`).
+
 ## Capabilities
 
 `Agent_OnLoad` adds exactly what the two mechanisms need:
