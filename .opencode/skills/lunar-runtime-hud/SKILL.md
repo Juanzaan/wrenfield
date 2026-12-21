@@ -70,6 +70,42 @@ aggregate many sub-features, so per-module gaps matter more than the raw family 
 2.23.42 (latest) added exactly two options - Cobweb Outline and Hide Spawner Mobs - both
 docs-only in our 2.23.41 artifacts.
 
+## Rust-vs-Java parity harness (`cce818a`)
+
+`crates/ojbs-render/tests/hud_parity.rs` compares our Rust HUD against the real
+1.8.9 helper's recorded draw ops, per element. The Java side is the headless
+harness in `java/ojbs-helper/harness`; its JSON dumps are the fixtures under
+`crates/ojbs-render/tests/data/hud_parity/` (`guiScale0_fontHeight9.json`,
+`guiScale2_fontHeight9.json`, `guiScale3_fontHeight9.json`).
+
+- Regenerate fixtures (repo root, helper classes built first by
+  `java\ojbs-helper\build.ps1`):
+  `powershell -ExecutionPolicy Bypass -File harness/run-harness.ps1 --dump crates/ojbs-render/tests/data/hud_parity`
+  (run from `java/ojbs-helper`; the harness needs JDK 21, the 1.8.9 jar, lwjgl
+  2.9.4 and guava 17, strips `META-INF` from the client/lwjgl jars for
+  signing/sealing, and puts the stub dir first on the classpath).
+- Run: `cargo test -p ojbs-render --test hud_parity --offline`. With no
+  fixtures it prints `SKIP hud_parity` and returns.
+- Screen is fixed at **854x480** (the Java harness display size). The Rust side
+  uses `HudLayoutConfig::new(1.0, 1.0, w, h)` and sets `conf.scale` to the
+  Java element scale (`option/guiScale`), so both land in the same space.
+- Compared elements today: `coordinates`, `direction`, `saturation`,
+  `scoreboard`, `bossbar` (`map_kind`). Unknown ids are ignored.
+- Java scenario state: coords `(0.5, 100.0, 0.5)`, yaw `117.5`, saturation
+  `20`, scoreboard title `Lunar Client`, bossbar `Boss` at `1.0` white.
+  Config comes from `research/data/lunar-hud-defaults.json`.
+- What counts as a match, per element: rect rounded to 0.5 px; text ops in
+  order with position rounded to 0.5 px, exact ARGB, exact string, exact
+  shadow; pixel frame equal to the FNV-1a hash of the replayed Java op stream
+  (text is re-drawn with the Rust font so glyph differences are held constant
+  and only layout/painter geometry is compared).
+- Floors are committed and only fail on regression: `EXPECTED_MATCHED_OPS = 3`,
+  `EXPECTED_MATCHED_RECTS = 3`. Raise them when a parity fix lands; never lower.
+- Mismatches print as `scenario[element]: rect=… pixels=… matched=…/…` with
+  causes (`text`, `pos`, `argb`, `shadow`, `count`, or "pixel frame differs …
+  (geometry/fill)"), so one element's remaining gap is attributable without a
+  screenshot.
+
 ## Content model (Rust side)
 
 `crates/ojbs-core/src/hud_content/` owns what an element prints - `TextLine`, `Bar`,

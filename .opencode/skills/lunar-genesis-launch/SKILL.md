@@ -64,6 +64,11 @@ launcher profile (`%APPDATA%\.minecraft` fallback), JRE ranked 17 > 21 > 25 >
 - `--ichorClassPath` / `--ichorExternalFiles` entries must be bare file names -
   Genesis compares them with `Path.getFileName()`, so absolute paths silently
   defeat the external-file whitelist (`-cp` stays absolute) (`research/150` §2.8).
+- `${INST_*}` variables: Lunar launcher 3.8.7 supports `${INST_DIR}` /
+  `${INST_MC_VERSION}` in JVM arguments; solar-tweaks-reborn exports the `INST_*`
+  env vars and substitutes `${INST_...}` in JVM args before spawning
+  (`research/150` §2.4, §3). If a manifest-provided JVM arg contains one, it must
+  be substituted or the JVM sees a literal `${...}` token.
 - Working directory is `offline\multiver`; `--workingDirectory .` and
   `--classpathDir <multiver>` follow.
 

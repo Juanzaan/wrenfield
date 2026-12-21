@@ -1,13 +1,9 @@
 {
-  "lastCommit": "d1ad85a5347a428ce7bddb50c54e3f196033096e",
-  "lastCommitShort": "d1ad85a",
+  "lastCommit": "cce818a6ff0f5b0230215bb020edd5ddbedc454f",
+  "lastCommitShort": "cce818a",
   "lastPassAt": "2026-12-20",
   "skillsTouched": [
-    "lunar-genesis-launch",
-    "jvmti-agent",
-    "lunar-network",
-    "lunar-launcher",
-    "gameipc-auth",
-    "lunar-runtime-hud"
+    "lunar-runtime-hud",
+    "lunar-genesis-launch"
   ]
 }
