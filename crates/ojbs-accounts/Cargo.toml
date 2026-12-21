@@ -26,5 +26,9 @@ base64 = "0.22"
 uuid = { version = "1", features = ["v4"] }
 ring = "0.17"
 zeroize = "1"
+# Profile-share zip members: raw deflate plus CRC-32 (both already in the
+# workspace lock through ojbs-decomp/ojbs-replay).
+flate2 = "1"
+crc32fast = "1"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"], optional = true }
 webpki-roots = { version = "0.26", optional = true }

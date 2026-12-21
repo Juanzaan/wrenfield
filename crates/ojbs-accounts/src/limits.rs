@@ -8,6 +8,11 @@ use serde_json::Value;
 /// Largest HTTP response body accepted by the auth flows (1 MiB).
 pub const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
 
+/// Largest HTTP body any transport in this crate reads (9 MiB): the
+/// profile-share download cap (8 MiB upload plus zip overhead). Individual
+/// clients still enforce their own smaller caps on the returned body.
+pub const MAX_HTTP_BODY_BYTES: usize = 9 * 1024 * 1024;
+
 /// Deepest JSON value accepted from a response or store file.
 pub const MAX_JSON_DEPTH: usize = 32;
 

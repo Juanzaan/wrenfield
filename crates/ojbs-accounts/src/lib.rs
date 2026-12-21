@@ -14,6 +14,9 @@
 //!   and bounded JSON export/import with atomic, backed-up saves
 //! - [`lunar`] — reader/writer for Lunar Client's `settings/game/accounts.json`
 //! - [`token`] — bounded, validated token bundles ([`token::TokenSet`])
+//! - [`profile_share`] — Lunar profile sharing: LCPS codes, the share hash, the
+//!   five REST routes, `GAME_PROFILE_SHARE` token requests and the guarded zip
+//!   build/import pipeline
 //! - [`redact`] — secret redaction for logs and `Debug` output
 
 mod limits;
@@ -26,6 +29,7 @@ pub mod lunar;
 pub mod lunar_alt;
 pub mod lunar_api;
 pub mod lunar_net;
+pub mod profile_share;
 pub mod redact;
 pub mod skins;
 pub mod social_store;

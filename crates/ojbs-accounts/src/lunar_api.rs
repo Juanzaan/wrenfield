@@ -36,7 +36,9 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::limits::{json_depth, MAX_ACCESS_TOKEN_BYTES, MAX_JSON_DEPTH, MAX_RESPONSE_BYTES};
+use crate::limits::{
+    json_depth, MAX_ACCESS_TOKEN_BYTES, MAX_HTTP_BODY_BYTES, MAX_JSON_DEPTH, MAX_RESPONSE_BYTES,
+};
 use crate::lunar_net::endpoints::MAX_ENDPOINT_BYTES;
 use crate::redact::{redact, redacted_secret};
 
@@ -239,10 +241,12 @@ impl HttpTransport for UreqHttpTransport {
             })
             .collect();
         // Read one byte past the cap so the caller can distinguish "at the cap" from "over it".
+        // The transport bound is the largest body any client needs (the 9 MiB profile-share
+        // download); each client still rejects bodies over its own cap.
         let mut body = Vec::new();
         response
             .into_reader()
-            .take((MAX_RESPONSE_BYTES + 1) as u64)
+            .take((MAX_HTTP_BODY_BYTES + 1) as u64)
             .read_to_end(&mut body)
             .map_err(|error| TransportError::new(redact(&error.to_string())))?;
         Ok(HttpResponse { status, headers, body })
@@ -826,7 +830,9 @@ pub fn normalize_uuid(input: &str) -> Option<String> {
     ))
 }
 
-fn normalize_base_url(raw: &str) -> Result<String, ApiError> {
+/// Validates and trims an API base URL (`http`/`https`, host, no credentials,
+/// query or fragment). Shared with the profile-share client.
+pub(crate) fn normalize_base_url(raw: &str) -> Result<String, ApiError> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Err(ApiError::InvalidBaseUrl("empty URL"));
