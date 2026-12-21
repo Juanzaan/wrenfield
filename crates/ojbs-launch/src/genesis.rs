@@ -97,6 +97,52 @@ pub const GENESIS_JAVA_FLAGS: &[&str] = &[
 /// JRE majors in Lunar's preference order: 1.8.9 runs on `jre17`.
 pub const JRE_PREFERENCE: &[u32] = &[17, 21, 25];
 
+/// Lunar's public launch API. A `POST` with a JSON body returns the artifact
+/// manifest; `launch_type: "OFFLINE"` needs no account (`research/150` §2.5).
+pub const LAUNCH_ENDPOINT: &str = "https://api.lunarclientprod.com/launcher/launch";
+
+/// Launcher version sent as `launcher_version` and in the User-Agent. The API
+/// validates the shape, not the value (`research/150` §2.5, spoofed version).
+pub const LAUNCHER_VERSION: &str = "3.8.9";
+
+/// Node's `process.platform` spelling. The API answers `NO_JRE_FOUND` for
+/// `windows`, so this exact string is required (`research/150` §2.8).
+pub const MANIFEST_OS: &str = "win32";
+
+/// `process.arch` spelling sent beside [`MANIFEST_OS`].
+pub const MANIFEST_ARCH: &str = "x64";
+
+/// Game branch the official launcher requests.
+pub const MANIFEST_BRANCH: &str = "master";
+
+/// Module for Lunar + OptiFine (`1.8.9` ships it as `lunar`).
+pub const MANIFEST_MODULE: &str = "lunar";
+
+/// Accountless launch type: the manifest is returned without a login.
+pub const MANIFEST_LAUNCH_TYPE: &str = "OFFLINE";
+
+/// Canary channel preference the official launcher sends.
+pub const MANIFEST_CANARY_PREFERENCE: &str = "OPT_IN";
+
+/// MC version the launch API knows `1.8` as (`research/148` §2: the only
+/// subversion of 1.8 is 1.8.9), while `--version` keeps the profile spelling.
+pub const MANIFEST_GAME_VERSION: &str = "1.8.9";
+
+/// Artifact kinds in the launch manifest (`launchTypeData.artifacts[].type`).
+pub const MANIFEST_ARTIFACT_CLASS_PATH: &str = "CLASS_PATH";
+pub const MANIFEST_ARTIFACT_EXTERNAL_FILE: &str = "EXTERNAL_FILE";
+pub const MANIFEST_ARTIFACT_NATIVES: &str = "NATIVES";
+
+/// Property prefix rewritten to `.*` so Sentry uploads every crash class away
+/// (`research/150` §4 item 6, from Celestial's `getDefaultJvmArgs`).
+pub const SENTRY_FILTER_PREFIX: &str = "-Dichor.filteredGenesisSentries=";
+
+/// Value the Sentry filter is rewritten to: match everything.
+pub const SENTRY_FILTER_ALL: &str = ".*";
+
+/// Upper bound on one launch-manifest response body.
+pub const MAX_MANIFEST_BYTES: usize = 8 * 1024 * 1024;
+
 /// Java executable name inside a JRE `bin/`. Lunar starts the windowed binary.
 #[cfg(windows)]
 pub const JAVA_EXE: &str = "javaw.exe";
@@ -367,6 +413,405 @@ pub fn discover_for(lunar_dir: &Path, subversion: &str) -> Result<GenesisInstall
 /// [`discover_for`] for the 1.8 sub-version.
 pub fn discover(lunar_dir: &Path) -> Result<GenesisInstall> {
     discover_for(lunar_dir, GENESIS_SUBVERSION)
+}
+
+// ---------------------------------------------------------------------------
+// Launch manifest
+// ---------------------------------------------------------------------------
+//
+// The official launcher asks its own API for a per-version artifact manifest
+// instead of hardcoding file names. With `launch_type: "OFFLINE"` the same
+// response is served without an account, so `--manifest` can stop guessing
+// which jars/natives/UI bundle an install has. The manifest is authoritative;
+// local discovery stays the default and the fallback.
+
+/// One artifact entry of `launchTypeData.artifacts`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ManifestArtifact {
+    /// File name, also what `--ichorClassPath` / `--ichorExternalFiles` take
+    /// (Genesis compares with `Path.getFileName()`).
+    pub name: String,
+    /// Lowercase hex SHA-1 from the manifest, empty when the server omits it.
+    pub sha1: String,
+    pub kind: ManifestArtifactKind,
+}
+
+/// What an artifact is for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ManifestArtifactKind {
+    /// A jar on `-cp` and in `--ichorClassPath`.
+    ClassPath,
+    /// A jar handed to `--ichorExternalFiles` (OptiFine's delta payload).
+    ExternalFile,
+    /// A native zip extracted under `natives/<hash>`.
+    Natives,
+    /// Any future kind (`JAVAAGENT`, ...): kept, not passed.
+    Other(String),
+}
+
+impl ManifestArtifactKind {
+    fn from_wire(value: &str) -> Self {
+        match value {
+            MANIFEST_ARTIFACT_CLASS_PATH => Self::ClassPath,
+            MANIFEST_ARTIFACT_EXTERNAL_FILE => Self::ExternalFile,
+            MANIFEST_ARTIFACT_NATIVES => Self::Natives,
+            other => Self::Other(other.to_string()),
+        }
+    }
+}
+
+/// Everything in a launch response that shapes the Genesis argv.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct GenesisManifest {
+    /// `launchTypeData.mainClass`; `None` keeps [`GENESIS_MAIN_CLASS`].
+    pub main_class: Option<String>,
+    pub artifacts: Vec<ManifestArtifact>,
+    /// `jre.extraArguments`: Lunar's own JVM flags for this version.
+    pub jre_extra_arguments: Vec<String>,
+    /// `jre.folderChecksum`: directory under `<lunar_dir>/jre`.
+    pub jre_folder_checksum: Option<String>,
+    /// `jre.executablePathInArchive`: relative path inside the JRE archive.
+    pub jre_executable: Option<String>,
+    /// `ui.sourceSha1`: the `<ui>/<sha1>` bundle name.
+    pub ui_source_sha1: Option<String>,
+}
+
+impl GenesisManifest {
+    /// `CLASS_PATH` artifact names in manifest order (the `-cp` order).
+    pub fn classpath_names(&self) -> Vec<&str> {
+        self.artifacts
+            .iter()
+            .filter(|artifact| artifact.kind == ManifestArtifactKind::ClassPath)
+            .map(|artifact| artifact.name.as_str())
+            .collect()
+    }
+
+    /// `EXTERNAL_FILE` artifact names in manifest order.
+    pub fn external_file_names(&self) -> Vec<&str> {
+        self.artifacts
+            .iter()
+            .filter(|artifact| artifact.kind == ManifestArtifactKind::ExternalFile)
+            .map(|artifact| artifact.name.as_str())
+            .collect()
+    }
+
+    /// `natives/<hash>` name: SHA-1 over the sorted `name:sha1` lines of the
+    /// NATIVES artifacts, first 16 hex chars (`research/43` §2).
+    pub fn natives_dir_name(&self) -> Option<String> {
+        let mut entries: Vec<String> = self
+            .artifacts
+            .iter()
+            .filter(|artifact| artifact.kind == ManifestArtifactKind::Natives)
+            .map(|artifact| format!("{}:{}", artifact.name, artifact.sha1))
+            .collect();
+        if entries.is_empty() {
+            return None;
+        }
+        entries.sort();
+        Some(crate::sha1::hex(entries.join("\n").as_bytes())[..16].to_string())
+    }
+
+    /// `<lunar_dir>/jre/<folderChecksum>/<executablePathInArchive>`.
+    pub fn jre_executable_path(&self, lunar_dir: &Path) -> Option<PathBuf> {
+        let checksum = self.jre_folder_checksum.as_deref()?;
+        let executable = self.jre_executable.as_deref()?;
+        let mut path = lunar_dir.join("jre").join(checksum);
+        for part in executable.split(['/', '\\']).filter(|part| !part.is_empty()) {
+            path.push(part);
+        }
+        Some(path)
+    }
+}
+
+/// Parse a launch response. Requires at least one `CLASS_PATH` artifact;
+/// everything else is optional.
+pub fn parse_launch_manifest(value: &Value) -> Result<GenesisManifest> {
+    let json_error = |detail: String| Error::Json {
+        what: "launch manifest",
+        detail,
+    };
+    let root = value
+        .as_object()
+        .ok_or_else(|| json_error("root is not an object".to_string()))?;
+    let launch = root.get("launchTypeData").and_then(Value::as_object);
+    let artifacts_json = launch
+        .and_then(|launch| launch.get("artifacts"))
+        .and_then(Value::as_array)
+        .ok_or_else(|| json_error("launchTypeData.artifacts is missing".to_string()))?;
+
+    let mut artifacts = Vec::with_capacity(artifacts_json.len());
+    for (index, artifact) in artifacts_json.iter().enumerate() {
+        let object = artifact
+            .as_object()
+            .ok_or_else(|| json_error(format!("artifacts[{index}] is not an object")))?;
+        let name = object
+            .get("name")
+            .and_then(Value::as_str)
+            .filter(|name| !name.is_empty())
+            .ok_or_else(|| json_error(format!("artifacts[{index}].name is missing")))?;
+        let kind = object.get("type").and_then(Value::as_str).unwrap_or("");
+        let sha1 = object.get("sha1").and_then(Value::as_str).unwrap_or("");
+        artifacts.push(ManifestArtifact {
+            name: name.to_string(),
+            sha1: sha1.to_string(),
+            kind: ManifestArtifactKind::from_wire(kind),
+        });
+    }
+    if !artifacts
+        .iter()
+        .any(|artifact| artifact.kind == ManifestArtifactKind::ClassPath)
+    {
+        return Err(json_error("no CLASS_PATH artifacts".to_string()));
+    }
+
+    let jre = root.get("jre").and_then(Value::as_object);
+    let jre_extra_arguments = jre
+        .and_then(|jre| jre.get("extraArguments"))
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    let jre_string = |key: &str| {
+        jre.and_then(|jre| jre.get(key))
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+    };
+
+    Ok(GenesisManifest {
+        main_class: launch
+            .and_then(|launch| launch.get("mainClass"))
+            .and_then(Value::as_str)
+            .filter(|main| !main.is_empty())
+            .map(str::to_string),
+        artifacts,
+        jre_extra_arguments,
+        jre_folder_checksum: jre_string("folderChecksum"),
+        jre_executable: jre_string("executablePathInArchive"),
+        ui_source_sha1: root
+            .get("ui")
+            .and_then(|ui| ui.get("sourceSha1"))
+            .and_then(Value::as_str)
+            .filter(|sha1| !sha1.is_empty())
+            .map(str::to_string),
+    })
+}
+
+/// `Lunar Client Launcher v<version>`, the official User-Agent.
+pub fn launch_user_agent() -> String {
+    format!("Lunar Client Launcher v{LAUNCHER_VERSION}")
+}
+
+/// `1.8` -> `1.8.9` (the launch API's version spelling), anything else as given.
+pub fn manifest_game_version(subversion: &str) -> String {
+    if subversion == GENESIS_SUBVERSION {
+        MANIFEST_GAME_VERSION.to_string()
+    } else {
+        subversion.to_string()
+    }
+}
+
+/// JSON body of `POST /launcher/launch` for an accountless launch. `os` must
+/// be [`MANIFEST_OS`]; the rest mirrors the official launcher's base fields
+/// plus the profile fields the API accepts (`research/150` §4 item 5).
+pub fn manifest_request_body(
+    installation_id: &str,
+    subversion: &str,
+    os_release: &str,
+) -> Value {
+    json!({
+        "hwid": "0",
+        "hwid_private": "0",
+        "installation_id": installation_id,
+        "os": MANIFEST_OS,
+        "os_release": os_release,
+        "arch": MANIFEST_ARCH,
+        "launcher_version": LAUNCHER_VERSION,
+        "version": manifest_game_version(subversion),
+        "branch": MANIFEST_BRANCH,
+        "module": MANIFEST_MODULE,
+        "launch_type": MANIFEST_LAUNCH_TYPE,
+        "canary_preference": MANIFEST_CANARY_PREFERENCE,
+        "args": [],
+    })
+}
+
+/// Best-effort OS release string for the request body. Windows answers
+/// `cmd /c ver` as `Microsoft Windows [Version 10.0.x]`; elsewhere the OS name.
+pub fn host_os_release() -> String {
+    #[cfg(windows)]
+    {
+        if let Ok(output) = Command::new("cmd").args(["/c", "ver"]).output() {
+            let text = String::from_utf8_lossy(&output.stdout);
+            if let Some(inner) = text.split('[').nth(1).and_then(|rest| rest.split(']').next()) {
+                if let Some(release) = inner.split_whitespace().last() {
+                    return release.to_string();
+                }
+            }
+        }
+        "unknown".to_string()
+    }
+    #[cfg(not(windows))]
+    {
+        std::env::consts::OS.to_string()
+    }
+}
+
+/// `POST` the launch request and return the raw response JSON.
+pub fn fetch_launch_manifest(body: &Value) -> Result<Value> {
+    use std::io::Read;
+
+    let http_error = |detail: String| Error::Http {
+        url: LAUNCH_ENDPOINT.to_string(),
+        detail,
+    };
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(10))
+        .timeout_read(Duration::from_secs(30))
+        .timeout_write(Duration::from_secs(30))
+        .build();
+    let payload = serde_json::to_string(body).map_err(|error| Error::Json {
+        what: "launch request",
+        detail: error.to_string(),
+    })?;
+    let response = match agent
+        .post(LAUNCH_ENDPOINT)
+        .set("User-Agent", &launch_user_agent())
+        .set("Content-Type", "application/json")
+        .send_string(&payload)
+    {
+        Ok(response) => response,
+        Err(ureq::Error::Status(status, response)) => {
+            let detail = response.into_string().unwrap_or_default();
+            return Err(http_error(format!("HTTP {status}: {detail}")));
+        }
+        Err(ureq::Error::Transport(error)) => return Err(http_error(error.to_string())),
+    };
+    let mut bytes = Vec::new();
+    response
+        .into_reader()
+        .take(MAX_MANIFEST_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(Error::Io)?;
+    if bytes.len() > MAX_MANIFEST_BYTES {
+        return Err(http_error(format!(
+            "response is larger than {MAX_MANIFEST_BYTES} bytes"
+        )));
+    }
+    serde_json::from_slice(&bytes).map_err(|error| Error::Json {
+        what: "launch manifest",
+        detail: error.to_string(),
+    })
+}
+
+/// Load a manifest from a recorded JSON file, or fetch it from the API.
+pub fn load_launch_manifest(
+    request: &GenesisRequest,
+    file: Option<&Path>,
+) -> Result<GenesisManifest> {
+    let value = match file {
+        Some(path) => serde_json::from_slice(&std::fs::read(path)?).map_err(|error| Error::Json {
+            what: "launch manifest file",
+            detail: error.to_string(),
+        })?,
+        None => {
+            let body = manifest_request_body(
+                &request.installation_id,
+                &request.subversion,
+                &host_os_release(),
+            );
+            fetch_launch_manifest(&body)?
+        }
+    };
+    parse_launch_manifest(&value)
+}
+
+/// Read-only install view built from a manifest instead of the file-name table.
+/// The manifest names the artifacts; the on-disk layout is still the official
+/// one under `~/.lunarclient`.
+pub fn manifest_install(lunar_dir: &Path, manifest: &GenesisManifest) -> Result<GenesisInstall> {
+    let multiver_dir = lunar_dir.join("offline").join("multiver");
+    let natives_root = multiver_dir.join("natives");
+    let named_natives = manifest.natives_dir_name().map(|name| natives_root.join(name));
+    let natives_dir = match named_natives.clone() {
+        Some(dir) if dir.is_dir() => dir,
+        _ => select_natives_dir(&natives_root).or(named_natives).ok_or_else(|| {
+            Error::Missing(format!(
+                "no Lunar natives directory under {} (manifest names none and none is extracted)",
+                natives_root.display()
+            ))
+        })?,
+    };
+    let ui_root = lunar_dir.join("ui");
+    let named_ui = manifest
+        .ui_source_sha1
+        .as_ref()
+        .map(|sha1| ui_root.join(sha1));
+    let ui_dir = match named_ui.clone() {
+        Some(dir) if dir.join("index.html").is_file() => dir,
+        _ => select_ui_dir(&ui_root).or(named_ui).ok_or_else(|| {
+            Error::Missing(format!(
+                "no Lunar UI bundle (index.html) under {}",
+                ui_root.display()
+            ))
+        })?,
+    };
+    Ok(GenesisInstall {
+        lunar_dir: lunar_dir.to_path_buf(),
+        multiver_dir: multiver_dir.clone(),
+        natives_dir,
+        ui_dir,
+        textures_dir: lunar_dir.join("textures"),
+        jit_dir: lunar_dir.join("jit"),
+        profile_dir: lunar_dir.join("profiles").join(GENESIS_PROFILE),
+        accounts_path: lunar_dir.join("settings").join("game").join("accounts.json"),
+        classpath: manifest
+            .classpath_names()
+            .into_iter()
+            .map(|name| multiver_dir.join(name))
+            .collect(),
+        external_files: manifest
+            .external_file_names()
+            .into_iter()
+            .map(str::to_string)
+            .collect(),
+    })
+}
+
+/// One JVM argument from the manifest, with the Sentry filter neutralised.
+pub fn rewrite_sentry_filter(argument: &str) -> String {
+    if argument.starts_with(SENTRY_FILTER_PREFIX) {
+        format!("{SENTRY_FILTER_PREFIX}{SENTRY_FILTER_ALL}")
+    } else {
+        argument.to_string()
+    }
+}
+
+/// JVM prelude arguments from a manifest. The manifest's `extraArguments`
+/// carry the version-specific GC/module flags, so they replace the fixed set
+/// (kept only when the manifest has none); exact duplicates are dropped.
+pub fn manifest_jvm_arguments(manifest: &GenesisManifest) -> Vec<String> {
+    let source: Vec<String> = if manifest.jre_extra_arguments.is_empty() {
+        GENESIS_JAVA_FLAGS.iter().map(|flag| flag.to_string()).collect()
+    } else {
+        manifest
+            .jre_extra_arguments
+            .iter()
+            .map(|argument| rewrite_sentry_filter(argument))
+            .collect()
+    };
+    let mut seen = Vec::new();
+    for argument in source {
+        if !seen.contains(&argument) {
+            seen.push(argument);
+        }
+    }
+    seen
 }
 
 // ---------------------------------------------------------------------------
@@ -842,11 +1287,38 @@ fn genesis_arguments(req: &GenesisRequest, install: &GenesisInstall, assets_dir:
 
 /// Assemble the exact Genesis argv for one request. Reads the install; spawns nothing.
 pub fn build_plan(req: &GenesisRequest) -> Result<GenesisPlan> {
+    build_plan_with_manifest(req, None)
+}
+
+/// [`build_plan`] with an optional launch manifest. With one the artifact list,
+/// natives/UI names and JRE flags come from the manifest; without one the local
+/// install is discovered exactly as before.
+pub fn build_plan_with_manifest(
+    req: &GenesisRequest,
+    manifest: Option<&GenesisManifest>,
+) -> Result<GenesisPlan> {
     if req.account.username.is_empty() {
         return Err(Error::Missing("account username is empty".to_string()));
     }
-    let install = discover_for(&req.lunar_dir, &req.subversion)?;
-    let java = find_genesis_java(&req.lunar_dir, req.java.as_deref())?;
+    let install = match manifest {
+        Some(manifest) => manifest_install(&req.lunar_dir, manifest)?,
+        None => discover_for(&req.lunar_dir, &req.subversion)?,
+    };
+    // Explicit --java wins; then the manifest's JRE; then local discovery.
+    let java = if req.java.is_none() {
+        match manifest
+            .and_then(|manifest| manifest.jre_executable_path(&req.lunar_dir))
+            .filter(|path| path.is_file())
+        {
+            Some(java) => java,
+            None => find_genesis_java(&req.lunar_dir, None)?,
+        }
+    } else {
+        find_genesis_java(&req.lunar_dir, req.java.as_deref())?
+    };
+    let main_class = manifest
+        .and_then(|manifest| manifest.main_class.clone())
+        .unwrap_or_else(|| GENESIS_MAIN_CLASS.to_string());
     let assets_dir = req
         .assets_dir
         .clone()
@@ -855,7 +1327,10 @@ pub fn build_plan(req: &GenesisRequest) -> Result<GenesisPlan> {
     let mut args: Vec<String> = Vec::new();
     args.push(format!("-Xms{}", req.xms.as_deref().unwrap_or(&req.xmx)));
     args.push(format!("-Xmx{}", req.xmx));
-    args.extend(GENESIS_JAVA_FLAGS.iter().map(|flag| flag.to_string()));
+    match manifest {
+        Some(manifest) => args.extend(manifest_jvm_arguments(manifest)),
+        None => args.extend(GENESIS_JAVA_FLAGS.iter().map(|flag| flag.to_string())),
+    }
     args.push("-Dlog4j2.formatMsgNoLookups=true".to_string());
     args.push("--add-modules".to_string());
     args.push("jdk.naming.dns".to_string());
@@ -907,14 +1382,14 @@ pub fn build_plan(req: &GenesisRequest) -> Result<GenesisPlan> {
         .into_owned();
     args.push("-cp".to_string());
     args.push(classpath_string);
-    args.push(GENESIS_MAIN_CLASS.to_string());
+    args.push(main_class.clone());
     args.extend(genesis_arguments(req, &install, &assets_dir));
 
     Ok(GenesisPlan {
         java,
         args,
         cwd: install.multiver_dir.clone(),
-        main_class: GENESIS_MAIN_CLASS.to_string(),
+        main_class,
         classpath: install.classpath,
         natives_dir: install.natives_dir,
         ui_dir: install.ui_dir,
@@ -1483,6 +1958,10 @@ pub struct GenesisCli {
     pub serve_ipc: bool,
     /// Preferred GameIPC port; `None` walks the 28190-28219 range.
     pub ipc_port: Option<u16>,
+    /// Build the argv from Lunar's launch manifest instead of local discovery.
+    pub manifest: bool,
+    /// Recorded manifest JSON (`--manifest-file`); implies manifest mode.
+    pub manifest_file: Option<PathBuf>,
     pub agent: Option<PathBuf>,
     pub agent_options: Option<String>,
     pub java: Option<PathBuf>,
@@ -1506,6 +1985,8 @@ impl Default for GenesisCli {
             dry_run: false,
             serve_ipc: true,
             ipc_port: None,
+            manifest: false,
+            manifest_file: None,
             agent: None,
             agent_options: None,
             java: None,
@@ -1545,6 +2026,15 @@ impl GenesisCli {
                             .parse::<u16>()
                             .map_err(|_| "--ipc-port needs an integer 0-65535".to_string())?,
                     )
+                }
+                "--manifest" => cli.manifest = true,
+                "--no-manifest" => {
+                    cli.manifest = false;
+                    cli.manifest_file = None;
+                }
+                "--manifest-file" => {
+                    cli.manifest_file = Some(PathBuf::from(value("--manifest-file")?));
+                    cli.manifest = true;
                 }
                 "--agent" => cli.agent = Some(PathBuf::from(value("--agent")?)),
                 "--agent-options" => cli.agent_options = Some(value("--agent-options")?),
@@ -1620,6 +2110,7 @@ impl GenesisCli {
 
     pub fn usage() -> &'static str {
         "ojbs-launch genesis [--dry-run] [--serve-ipc|--no-serve-ipc] [--ipc-port <port>]\n\
+         \x20                   [--manifest|--no-manifest] [--manifest-file <json>]\n\
          \x20                   [--agent <dll>] [--agent-options <opts>]\n\
          \x20                   [--java <path>] [--server <host>] [--keep-accounts]\n\
          \x20                   [--username <name>] [--uuid <32hex>] [--access-token <tok>]\n\
@@ -1685,7 +2176,34 @@ pub fn execute(
         request.ipc_port = cli.ipc_port.unwrap_or(DEFAULT_IPC_PORT);
     }
 
-    let plan = build_plan(&request).map_err(|error| error.to_string())?;
+    // Manifest mode is opt-in; a failed load logs and falls back to local
+    // discovery so a stale recording or a down API never blocks a launch.
+    let manifest = if cli.manifest || cli.manifest_file.is_some() {
+        match load_launch_manifest(&request, cli.manifest_file.as_deref()) {
+            Ok(manifest) => {
+                log(&format!(
+                    "manifest    {} artifacts from {}",
+                    manifest.artifacts.len(),
+                    cli.manifest_file
+                        .as_ref()
+                        .map(|path| path.display().to_string())
+                        .unwrap_or_else(|| LAUNCH_ENDPOINT.to_string())
+                ));
+                Some(manifest)
+            }
+            Err(error) => {
+                log(&format!(
+                    "manifest    {error}; falling back to local discovery"
+                ));
+                None
+            }
+        }
+    } else {
+        None
+    };
+
+    let plan =
+        build_plan_with_manifest(&request, manifest.as_ref()).map_err(|error| error.to_string())?;
 
     if cli.dry_run {
         for line in plan.argv_lines() {
@@ -2122,6 +2640,240 @@ mod tests {
         let _ = std::fs::remove_dir_all(root.parent().unwrap());
     }
 
+    // -- launch manifest ------------------------------------------------------
+
+    /// CLASS_PATH artifact names, deliberately not in Lunar's usual order so
+    /// the test proves the manifest order is followed.
+    const MANIFEST_JARS: &[&str] = &[
+        "legacy-0.1.0-SNAPSHOT-all-nomappings.jar",
+        "lunar-platform-mappings-v1_8.jar",
+        "genesis-0.1.0-SNAPSHOT-all.jar",
+        "lunar.jar",
+    ];
+
+    /// Synthetic launch response shaped like the API's (fields from the
+    /// installed 3.8.9 launcher's consumer). No real hashes or URLs.
+    fn manifest_fixture() -> Value {
+        json!({
+            "launcherVersion": "3.8.9",
+            "canaryToken": "control",
+            "launchTypeData": {
+                "mainClass": GENESIS_MAIN_CLASS,
+                "artifacts": [
+                    {"name": MANIFEST_JARS[0], "type": "CLASS_PATH", "sha1": "aa01", "url": "https://cdn.invalid/legacy.jar"},
+                    {"name": "OptiFine_v1_8.jar", "type": "EXTERNAL_FILE", "sha1": "aa02", "url": "https://cdn.invalid/optifine.jar"},
+                    {"name": "natives-win-x64.zip", "type": "NATIVES", "sha1": "bb01"},
+                    {"name": MANIFEST_JARS[1], "type": "CLASS_PATH", "sha1": "aa03"},
+                    {"name": "weave-agent.jar", "type": "JAVAAGENT", "sha1": "cc01"},
+                    {"name": "ul-natives-x86-win.zip", "type": "NATIVES", "sha1": "bb02"},
+                    {"name": MANIFEST_JARS[2], "type": "CLASS_PATH", "sha1": "aa04"},
+                    {"name": MANIFEST_JARS[3], "type": "CLASS_PATH", "sha1": "aa05"},
+                ],
+            },
+            "jre": {
+                "extraArguments": [
+                    "-XX:+UseG1GC",
+                    "-XX:G1HeapRegionSize=32M",
+                    "-Dichor.filteredGenesisSentries=com.moonsworth.lunar.genesis",
+                    "--add-opens",
+                    "java.base/java.lang=ALL-UNNAMED",
+                ],
+                "folderChecksum": "c4515e20deadbeef",
+                "executablePathInArchive": "zulu17.70.201-ca-jre17.0.21.1-win_x64/bin/javaw.exe",
+                "download": {"url": "https://cdn.invalid/jre.zip"},
+            },
+            "ui": {"sourceSha1": "abc123", "sourceUrl": "https://cdn.invalid/ui.zip"},
+            "textures": {
+                "indexUrl": "https://cdn.invalid/tex",
+                "indexSha1": "dd01",
+                "baseUrl": "https://cdn.invalid/",
+            },
+        })
+    }
+
+    #[test]
+    fn manifest_parses_artifacts_and_jre_fields() {
+        let manifest = parse_launch_manifest(&manifest_fixture()).unwrap();
+        assert_eq!(manifest.main_class.as_deref(), Some(GENESIS_MAIN_CLASS));
+        assert_eq!(manifest.classpath_names(), MANIFEST_JARS.to_vec());
+        assert_eq!(manifest.external_file_names(), vec!["OptiFine_v1_8.jar"]);
+        // sha1(sorted "natives-win-x64.zip:bb01\nul-natives-x86-win.zip:bb02")[:16]
+        assert_eq!(manifest.natives_dir_name().as_deref(), Some("b12797a5b4fccd18"));
+        assert_eq!(manifest.jre_folder_checksum.as_deref(), Some("c4515e20deadbeef"));
+        assert_eq!(manifest.ui_source_sha1.as_deref(), Some("abc123"));
+        assert_eq!(manifest.jre_extra_arguments.len(), 5);
+        assert!(manifest
+            .artifacts
+            .iter()
+            .any(|artifact| artifact.kind
+                == ManifestArtifactKind::Other("JAVAAGENT".to_string())));
+    }
+
+    #[test]
+    fn manifest_rejects_missing_or_empty_artifacts() {
+        assert!(parse_launch_manifest(&json!({})).is_err());
+        assert!(parse_launch_manifest(&json!({"launchTypeData": {"artifacts": []}})).is_err());
+        assert!(parse_launch_manifest(
+            &json!({"launchTypeData": {"artifacts": [{"name": "n.zip", "type": "NATIVES"}]}})
+        )
+        .is_err());
+        assert!(parse_launch_manifest(
+            &json!({"launchTypeData": {"artifacts": [{"type": "CLASS_PATH"}]}})
+        )
+        .is_err());
+        assert!(parse_launch_manifest(
+            &json!({"launchTypeData": {"artifacts": [{"name": "lunar.jar", "type": "CLASS_PATH"}]}})
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn manifest_request_body_is_the_win32_offline_shape() {
+        let body = manifest_request_body("install-1", "1.8", "10.0.26100.2314");
+        assert_eq!(body["os"], "win32", "`windows` is rejected NO_JRE_FOUND");
+        assert_eq!(body["arch"], "x64");
+        assert_eq!(body["launch_type"], "OFFLINE");
+        assert_eq!(body["canary_preference"], "OPT_IN");
+        assert_eq!(body["module"], "lunar");
+        assert_eq!(body["branch"], "master");
+        assert_eq!(body["version"], "1.8.9");
+        assert_eq!(body["installation_id"], "install-1");
+        assert_eq!(body["os_release"], "10.0.26100.2314");
+        assert_eq!(body["launcher_version"], LAUNCHER_VERSION);
+        assert_eq!(body["args"], json!([]));
+        // A non-1.8 subversion is sent as given.
+        assert_eq!(manifest_request_body("id", "1.21.4", "x")["version"], "1.21.4");
+    }
+
+    #[test]
+    fn manifest_jvm_arguments_rewrite_the_sentry_filter() {
+        let manifest = parse_launch_manifest(&manifest_fixture()).unwrap();
+        let args = manifest_jvm_arguments(&manifest);
+        assert_eq!(args[0], "-XX:+UseG1GC");
+        assert!(args.contains(&"-XX:G1HeapRegionSize=32M".to_string()));
+        assert!(args.contains(&"-Dichor.filteredGenesisSentries=.*".to_string()));
+        assert!(!args.iter().any(|argument| argument.contains("com.moonsworth")));
+        assert_eq!(
+            args.iter()
+                .filter(|argument| argument.starts_with(SENTRY_FILTER_PREFIX))
+                .count(),
+            1
+        );
+        // No manifest arguments: the fixed G1 set is the fallback.
+        let fallback: Vec<String> = GENESIS_JAVA_FLAGS.iter().map(|flag| flag.to_string()).collect();
+        assert_eq!(manifest_jvm_arguments(&GenesisManifest::default()), fallback);
+    }
+
+    #[test]
+    fn manifest_builds_the_argv_from_its_artifacts() {
+        let base = temp_dir("manifest-plan");
+        let root = base.join(".lunarclient");
+        let manifest = parse_launch_manifest(&manifest_fixture()).unwrap();
+        let natives = j(&root, "offline/multiver/natives/b12797a5b4fccd18");
+        write(&natives.join("lwjgl64.dll"), b"stub");
+        write(&j(&root, "ui/abc123/index.html"), b"<html></html>");
+        let jre = j(
+            &root,
+            "jre/c4515e20deadbeef/zulu17.70.201-ca-jre17.0.21.1-win_x64/bin/javaw.exe",
+        );
+        write(&jre, b"stub");
+        let mut request =
+            GenesisRequest::new(root.clone(), base.join("game"), offline_account());
+        let plan = build_plan_with_manifest(&request, Some(&manifest)).unwrap();
+
+        let multiver = j(&root, "offline/multiver");
+        let expected: Vec<PathBuf> = MANIFEST_JARS.iter().map(|name| multiver.join(name)).collect();
+        assert_eq!(plan.classpath, expected, "manifest order, not the local table");
+        assert_eq!(plan.java, jre);
+        assert_eq!(plan.natives_dir, natives);
+        assert_eq!(plan.ui_dir, j(&root, "ui/abc123"));
+        assert_eq!(plan.cwd, multiver);
+        let flag = |name: &str| -> String {
+            let index = plan.args.iter().position(|arg| arg == name).unwrap();
+            plan.args[index + 1].clone()
+        };
+        assert_eq!(flag("--ichorClassPath"), MANIFEST_JARS.join(","));
+        assert_eq!(flag("--ichorExternalFiles"), "OptiFine_v1_8.jar");
+        assert_eq!(flag("--webosrDir"), natives.display().to_string());
+        assert_eq!(flag("--uiDir"), j(&root, "ui/abc123").display().to_string());
+        assert_eq!(flag("--texturesDir"), j(&root, "textures").display().to_string());
+        assert_eq!(flag("--jitDir"), j(&root, "jit").display().to_string());
+        assert!(plan
+            .args
+            .contains(&"-Dichor.filteredGenesisSentries=.*".to_string()));
+        assert!(
+            !plan.args.contains(&"-XX:+OptimizeStringConcat".to_string()),
+            "manifest flags replace the fixed set"
+        );
+
+        // Explicit --java still wins over the manifest JRE.
+        request.java = Some(j(&root, "jre/other/bin/javaw.exe"));
+        write(&j(&root, "jre/other/bin/javaw.exe"), b"stub");
+        let plan = build_plan_with_manifest(&request, Some(&manifest)).unwrap();
+        assert_eq!(plan.java, j(&root, "jre/other/bin/javaw.exe"));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn manifest_file_drives_a_dry_run_and_bad_files_fall_back() {
+        let base = temp_dir("manifest-cli");
+        let root = fake_install("manifest-cli");
+        write(
+            &j(&root, "offline/multiver/natives/b12797a5b4fccd18/lwjgl64.dll"),
+            b"stub",
+        );
+        let file = base.join("manifest.json");
+        write(&file, &serde_json::to_vec_pretty(&manifest_fixture()).unwrap());
+
+        let cli = GenesisCli {
+            dry_run: true,
+            manifest_file: Some(file),
+            ..Default::default()
+        };
+        let mut lines = Vec::new();
+        let run = execute(&cli, &root, &base.join("game"), &mut |line| {
+            lines.push(line.to_string())
+        })
+        .unwrap();
+        assert!(lines
+            .iter()
+            .any(|line| line.starts_with("manifest    ") && !line.contains("falling back")));
+        assert_eq!(
+            run.plan.classpath[0],
+            j(&root, "offline/multiver/legacy-0.1.0-SNAPSHOT-all-nomappings.jar")
+        );
+
+        // Missing and malformed recordings both fall back to local discovery.
+        let bad = base.join("bad.json");
+        write(&bad, b"{ not json");
+        for path in [base.join("absent.json"), bad] {
+            let cli = GenesisCli {
+                dry_run: true,
+                manifest: true,
+                manifest_file: Some(path.clone()),
+                ..Default::default()
+            };
+            let mut lines = Vec::new();
+            let run = execute(&cli, &root, &base.join("game"), &mut |line| {
+                lines.push(line.to_string())
+            })
+            .unwrap();
+            assert!(
+                lines
+                    .iter()
+                    .any(|line| line.contains("falling back to local discovery")),
+                "{}",
+                path.display()
+            );
+            assert!(run
+                .plan
+                .classpath
+                .iter()
+                .any(|entry| entry.ends_with("lunar.jar")));
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     #[test]
     fn agentpath_sits_between_properties_and_cp() {
         let base = temp_dir("agent");
@@ -2421,6 +3173,9 @@ mod tests {
                 "--fullscreen",
                 "--jvm-arg",
                 "-Dfoo=bar",
+                "--manifest",
+                "--manifest-file",
+                "C:/manifest.json",
             ]
             .iter()
             .map(|s| s.to_string()),
@@ -2444,6 +3199,18 @@ mod tests {
         assert_eq!(cli.height, Some(1080));
         assert!(cli.fullscreen);
         assert_eq!(cli.extra_jvm_args, vec!["-Dfoo=bar".to_string()]);
+        assert!(cli.manifest);
+        assert_eq!(cli.manifest_file, Some(PathBuf::from("C:/manifest.json")));
+
+        // --no-manifest is last-wins and clears the recording.
+        let cleared = GenesisCli::parse(
+            ["--manifest-file", "C:/m.json", "--no-manifest"]
+                .iter()
+                .map(|s| s.to_string()),
+        )
+        .unwrap();
+        assert!(!cleared.manifest);
+        assert_eq!(cleared.manifest_file, None);
     }
 
     #[test]
