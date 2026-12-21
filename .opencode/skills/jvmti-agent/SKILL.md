@@ -28,7 +28,7 @@ cargo build -p ojbs-agent --offline
 | `log=classes\|all\|off`, `methods` | logging detail |
 | `dump=<dir>` | raw class bytes under `<dir>/<internal/name>.class` |
 | `hooks=chat\|payload\|send\|tick\|frame\|entity` | breakpoint set (`all`, `none`; `frame` arms `ave.h()V`, `entity` arms `biu.a(Lpk;DDDFFZ)Z`) |
-| `state=<file>`, `apollo-state=<file>`, `apollo=<file>` | JSON snapshots (atomic writes) |
+| `state=<file>`, `apollo-state=<file>`, `apollo=<file>` | JSON snapshots (atomic writes); `state=` also arms the inbound whole-packet hook and merges the world-tracker summary into the snapshot |
 | `register=off` | disable `REGISTER` + `PlayerHandshakeMessage` on join |
 | `transform=<list>` | `\|`-separated rules, applied in order |
 | `rules=<file>` / `patches=<file>` | rule file armed at load; default is the embedded `patches/lunar-v1_8.rules`; `rules=off` disables |
@@ -112,7 +112,7 @@ it reads `this` and the arguments through JNI local-variable access.
 | `ave.s()V` | tick |
 | `ave.h()V` | frame (HUD/menu/helper) |
 | `biu.a(Lpk;DDDFFZ)Z` | per-entity render dispatcher |
-| `ek.a(Lio/netty/channel/ChannelHandlerContext;Lff;)V` | inbound whole packet, armed only by `replay=` |
+| `ek.a(Lio/netty/channel/ChannelHandlerContext;Lff;)V` | inbound whole packet, armed by `replay=` or `state=` (`wants_packet_in`) |
 
 Breakpoints are keyed by `jmethodID`; arming is idempotent and logged once.
 
@@ -134,6 +134,13 @@ Breakpoints are keyed by `jmethodID`; arming is idempotent and logged once.
 - Singleplayer runs client and integrated server in one JVM with two
   `NetworkManager`s (`ek`); a breakpoint on `ek.a(ctx, ff)` fires for both. Filter
   by direction (`fg.a`/`fg.b`), `ek.c` state or `Channel.remoteAddress()`.
+- One capture, many consumers: read id/state/body once (`capture_packet`) and fan
+  out - replay takes every packet, the world tracker only `Play` state (a login or
+  status body just fails the typed decoder).
+- Heavy work off the Netty thread: the breakpoint does `try_send` into a bounded
+  `sync_channel` (256 slots) and nothing else; the consumer thread owns the state.
+  A full queue drops packets and is counted, logged throttled (1st, then every
+  1000th) - never block, decode or allocate-in-a-loop on Netty.
 - Caps at the boundary: outer frame 2,097,151 bytes, decompressed frame
   2,097,152, `S3F` payload 1,048,576, `C17` payload 32,767, one replay record
   2 MiB (`replay_recording::MAX_RECORD_BYTES`).
@@ -318,6 +325,7 @@ ref, wrong-thread env, critical-section violation, unwind across FFI); `V [jvm.d
 | `crates/ojbs-agent/src/dryrun.rs` | offline mixin dry-run harness: arms a rule file against a jar or class dir, one status per rule line, never writes back |
 | `crates/ojbs-agent/src/native.rs` | native kernels |
 | `crates/ojbs-agent/src/replay_recording.rs` | `.mcpr` / `.rewind` writer |
+| `crates/ojbs-agent/src/state_writer.rs` | world tracker off the packet stream; bounded projection merged into the `state=` JSON |
 
 ```powershell
 cargo test -p ojbs-agent

@@ -65,6 +65,10 @@ section. Read with `find_line`, `find_prefixed`, `value_for`, `value_for_any`, `
 The same sidebar is what the SCOREBOARD HUD element renders: its typed content is
 `ScoreboardData` / `ScoreRow` and it draws at most 15 rows (`> 15` is skipped,
 `MAX_SCOREBOARD_ROWS` in `crates/ojbs-core/src/hud_content/format.rs`, commit `09e3426`).
+The agent's packet-side twin (`state_writer::sidebar_summary`, b715bbc) reads display
+slot 1 from the tracked scoreboard, keeps 15 rows sorted score desc then entry name,
+and carries the objective id and display title separately - same cap, different source
+(wire packets vs. rendered text).
 
 ## Mode detection (`mode.rs`)
 

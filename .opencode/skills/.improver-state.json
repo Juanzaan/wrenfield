@@ -1,8 +1,10 @@
 {
-  "lastCommit": "ed8bc51ce76b64ec8853814ed01e73634e5c2cf8",
-  "lastCommitShort": "ed8bc51",
+  "lastCommit": "b715bbcab43568ec7d73aa705b13d39797ade00b",
+  "lastCommitShort": "b715bbc",
   "lastPassAt": "2026-12-20",
   "skillsTouched": [
-    "lunar-runtime-hud"
+    "jvmti-agent",
+    "packet-hunting",
+    "serverdata-parsing"
   ]
 }

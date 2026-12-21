@@ -122,11 +122,46 @@ mod settings 31. Apollo replaces this channel; the ids remain useful for old cap
 | `eo#a(ctx, ff, ByteBuf)` head/return | exact outbound bytes pre-compression | raw outbound capture |
 | `bcy#a(Lgg;)V` head | typed inbound `S3FPacketCustomPayload` | Apollo/plugin work |
 | `bcy#a(Lff;)V` head | every outbound packet (filter runtime class `im`) | REGISTER/Apollo injection |
-| `ek#a(ctx, ff)` head | deserialized whole packet | agent `replay=` recording |
+| `ek#a(ctx, ff)` head | deserialized whole packet | agent `replay=` recording and the `state=` world tracker |
 | `ek#a(I)V` | compression threshold changes | diagnostics |
 
 Avoid `splitter`/`prepender`: no packet id, and they run before/after compression.
 At `en.decode` use `getByte`/`getBytes`, never `read*` - the decoder still needs the frame.
+
+## World tracker from the packet stream (`crates/ojbs-agent/src/state_writer.rs`, b715bbc)
+
+`state=<file>` arms the same inbound whole-packet breakpoint as `replay=`, feeds
+each play packet through a bounded channel to a tracker thread, and merges the
+bounded summary into the `state=` JSON.
+
+- Decode with the typed decoder: `ojbs_proto::play::ClientboundPacket::decode(id, body)`,
+  fold with `WorldState::apply(&packet)`. Ceilings are `WorldConfig`'s - `default_world_config()`
+  keeps the library defaults but tightens `max_chunks` 512 / `max_blocks_per_chunk` 8192
+  and leaves `store_full_sections: false` (the tracker shares the game heap).
+- Three counters, never one: applied / refused (cap or invalid value) / malformed
+  (decode error). A malformed body or a refused packet leaves the world unchanged.
+- Summary is a fixed projection: 8 nearest entities (distance to player, rounded 2dp,
+  ties by id), 15 sidebar rows (display slot 1; score desc, then entry), 64 team rows,
+  32-char names. Publish is gated at 50 ms; the tick hook snapshots at 10 Hz.
+- Position cross-check: tracker position from packets vs. the direct JNI reads,
+  per-axis max delta, agree within 8.0 blocks (a teleport or desync is larger). `known`
+  (Join Game seen) and `position_seen` (absolute position applied) say why a delta is
+  not compared - never report a delta against the origin.
+- The merged JSON is `GameState` plus tracker keys at top level: `GameState` is
+  `#[serde(default)]` and ignores unknown fields, so the HUD reads the same file.
+- Atomic save: temp sibling + rename; on Windows the HUD may hold the destination
+  open, so a failed rename removes the destination and retries once.
+- Team marker row format, shared with `OjbsWorld.setTeamMarkers` and
+  `render::team_marker_row`: `uuid|name|x|y|z|health|maxHealth|colorArgb|dimension`.
+  Filled from scoreboard teams x player list (name -> uuid) x spawned player entity
+  (position), skipped when any part is missing, coords must be finite and |v| <= 3e7,
+  colour is the 1.8.9 chat colour id 0..15 as opaque ARGB (white for none/unknown),
+  health clamped to [0, 20].
+- Teardown: `Stop` job flushes the final summary, acks, and the worker joins with a
+  2 s timeout - a stalled tracker never blocks VM death.
+
+Tests: `cargo test -p ojbs-agent` (packet sequence -> snapshot, caps, malformed
+bodies never panic, marker formatting).
 
 ## Capture caps
 
