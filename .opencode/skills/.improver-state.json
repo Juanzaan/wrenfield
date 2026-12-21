@@ -1,14 +1,9 @@
 {
-  "lastCommit": "296cd28f71936434838068feaf4edbbc47a803a5",
-  "lastCommitShort": "296cd28",
+  "lastCommit": "b2c811443ffe0025149811de942ca7bafe46f0f8",
+  "lastCommitShort": "b2c8114",
   "lastPassAt": "2026-12-20",
   "skillsTouched": [
-    "lunar-deobf",
-    "lunar-design",
     "lunar-runtime-hud",
-    "serverdata-parsing",
-    "packet-hunting",
-    "replay-craft",
-    "lunar-network"
+    "rust-workspace-craft"
   ]
 }
