@@ -1,8 +1,10 @@
 {
-  "lastCommit": "7155c3a78a3ac2f83a40ca5821a4d3d1934fb819",
-  "lastCommitShort": "7155c3a",
+  "lastCommit": "addfc65db038a1313b2fd688cbff2b06fd7a3e86",
+  "lastCommitShort": "addfc65",
   "lastPassAt": "2026-12-20",
   "skillsTouched": [
-    "webosr-ui"
+    "replay-craft",
+    "corpus-navigator",
+    "lunar-deobf"
   ]
 }

@@ -45,6 +45,7 @@ Commands (full usage in `crates/ojbs-decomp/src/main.rs`):
 | `dump <jar> <class> [--no-insns]` | disassemble one class |
 | `json <jar> [--insns] [-o FILE]`, `gen <jar> --out DIR` | structured exports |
 | `graph --dir DIR [--focus CLASS --hops N] [--query KIND --name NAME] [--dot\|--svg] [--json]` | dependency graph over a source tree |
+| `calls <jar\|dir> --query callers\|callees\|path\|hot\|unused [ARGS] [--json] [--limit N]` | member-level call graph queries |
 | `diff <a.jar\|dir> <b.jar\|dir> [--only added\|removed\|changed] [--methods] [--filter S] [--json]` | jar/tree diff |
 | `decompile <class\|jar\|dir> --out DIR [--vineflower JAR] [--java PATH] [--keep-names] [--max-classes N]` | drive Vineflower |
 | `mappings <mappings.kin> [--format tsrg\|tiny\|tiny1\|srg] [--out FILE]` | render a mapping set |
@@ -57,6 +58,45 @@ Commands (full usage in `crates/ojbs-decomp/src/main.rs`):
 | `search --index FILE [--class REGEX] [--string S]... [--member NAME] [--ref CLASS] [--limit N] [--json]` | fast corpus query |
 | `search <jar\|dir> [--string S]... [--class REGEX] [--member NAME] [--descriptor SUBSTR] [--method-body REGEX]` | direct scan |
 | `verify <jar\|dir> <claims.json> [--json] [--limit N]` | machine-check a claims ledger; non-zero exit on FAIL |
+
+## Call graph queries (`calls.rs`, commit `addfc65`)
+
+Member-level graph over a jar or class tree, then one query:
+
+```powershell
+target\debug\ojbs-decomp.exe calls <jar|dir> --query callers <class#method> [--json] [--limit N]
+target\debug\ojbs-decomp.exe calls <jar|dir> --query callees <class#method> [--json] [--limit N]
+target\debug\ojbs-decomp.exe calls <jar|dir> --query path <from> <to> [--max-depth N] [--json]
+target\debug\ojbs-decomp.exe calls <jar|dir> --query hot [--limit N] [--json]
+target\debug\ojbs-decomp.exe calls <jar|dir> --query unused [--limit N] [--json]
+```
+
+- Selectors are `<class>#<method>`; `/` or `.` in the class part both work, and
+  a selector matches **every overload** of that name.
+- Edges come from real `invokevirtual/special/static/interface/dynamic`
+  instructions. The owner is the constant-pool reference, so virtual dispatch
+  is not resolved - an override edge points at the declared owner. Repeated
+  sites between the same two methods fold into one weighted edge; an
+  `invokedynamic` site has no static owner and lands under `<dynamic>`
+  (`DYNAMIC_OWNER`).
+- `callers`/`callees` take one target, `path` two, `hot`/`unused` none.
+- `path` is iterative BFS, shortest first, capped by `--max-depth` (default 64,
+  hard cap 256); overloaded endpoints are searched together and ties break by
+  method identity. An unknown `from` is an error, an unreachable `to` is a null
+  path.
+- `hot`: in-degree counts distinct calling methods, `call_count` adds repeated
+  sites; sorted by in-degree, then call count, then identity; default limit 20.
+  External and dynamic targets count.
+- `unused`: declared methods with no incoming edge, minus constructors, class
+  initialisers and `public static void main(String[])`. It means "not called
+  inside this graph", not dead code - framework and external callers are
+  invisible, and reflective targets never appear as edges.
+- Loading is all-or-nothing: a malformed class, invalid invocation reference,
+  duplicate class or exceeded bound is an error, never a partial graph.
+  Defaults 20,000 classes / 2,000,000 edges; caps 65,536 / 2,000,000; a
+  directory nests at most 64 deep; `module-info.class` is skipped.
+- Tests: `cargo test -p ojbs-decomp --offline` (commit `addfc65` reports 168
+  tests).
 
 ## Mapping transfer (.kin)
 

@@ -89,6 +89,7 @@ cargo run -p ojbs-replay -- dump <file> [--packets] [--snapshots] [--limit N] [-
 cargo run -p ojbs-replay -- snapshots <file> [--json]
 cargo run -p ojbs-replay -- play <file> --dry-run [--speed N] [--from MS] [--to MS] [--limit N] [--all] [--json]
 cargo run -p ojbs-replay -- from-capture <capture> <out.rewind|out.mcpr> [--server S] [--user U]
+cargo run -p ojbs-replay -- analyze <file> [--at MS]... [--json]
 ```
 
 - `info`: container format, metadata, record/marker/snapshot counts, thumbnail,
@@ -99,6 +100,12 @@ cargo run -p ojbs-replay -- from-capture <capture> <out.rewind|out.mcpr> [--serv
 - `play --dry-run`: walks the timeline with no game attached. There is no game
   sink, so `play` without `--dry-run` is a format error. `--speed` is
   0.25..=4.0 (default 1.0), `--from`/`--to` are inclusive milliseconds.
+- `analyze`: feeds the clientbound play packets into the world tracker and
+  prints one snapshot per requested time. `--at MS` is repeatable; without it
+  the points are every keyframe, or the recording end when there are none.
+  Negative times are dropped and duplicates collapsed before stepping. JSON is
+  `{path, format, durationMs, packets, truncated, points}` with the camelCase
+  `WorldSnapshot` documents.
 
 ## Timeline model (playback.rs)
 
@@ -141,6 +148,36 @@ restores the selected snapshot and then the gap must be replayed forward.
   session, 65,536 entities, 1,024 objectives, 100,000 scores, 32,767-char strings.
 - Tests: `cargo test -p ojbs-replay --test snapshots --offline`.
 
+## World tracker (`world.rs`, commit `554767f`)
+
+`ReplayWorld` feeds the main packet stream into `ojbs_proto::world::WorldState`
+and answers `step_to(ms)` with a `WorldSnapshot`; `analyze` is its CLI.
+
+- Container normalisation: a Rewind `RawNetwork` body splits into
+  `varint id, byte[] data, direction, state`; upstream `.mcpr` is already
+  `varint id + payload` and defaults to clientbound play. After that one
+  `Entry` enum (`Packet`, `Lunar`, `Undecodable`) - stepping never branches on
+  the container.
+- Stepping: records keep their media time (missing inherits the last, negative
+  clamps to 0) and apply in stream order while `time <= target`. A target
+  before the playhead calls `rewind()` and rebuilds from the start, so `--at`
+  times can be asked in any order - a backward seek costs a full replay.
+- Counters on every snapshot: `applied`; `skipped` (undecodable body, bad
+  payload, tracker caps); `serverbound` and `non_play` (counted, never applied -
+  the tracker models the client view); `lunar` (events with no MC packet).
+- A malformed record ends collection but keeps what was read (`last_skip` has
+  the reason); `from_replay` records an open failure in `stream_error` instead
+  of failing. Collection stops at `MAX_WORLD_PACKETS` = 1,000,000
+  (`truncated`).
+- Snapshot: player view (position/yaw/pitch, health, food, saturation, xp,
+  gamemode, dimension, difficulty, effect count), nearest 5 entities
+  (`NEAREST_LIMIT`, sorted by distance then entity id), chunk count, every
+  objective with rows highest-first (ties by entry), the sidebar objective from
+  display slot 1, teams with members, and a one-line `summary`.
+- Tests: `cargo test -p ojbs-replay --test world --offline` - a synthetic
+  replay written through the writer, both formats, malformed and
+  wrong-direction records, tracker caps, and the `analyze` CLI text and JSON.
+
 ## Limits (crates/ojbs-replay/src/limits.rs)
 
 Archive 4 GiB, 4,096 entries, 4,000,000 records, 16 MiB metadata, 512 MiB packet
@@ -151,7 +188,8 @@ record ends its iterator instead of resyncing on garbage.
 ## Testing
 
 ```powershell
-cargo test -p ojbs-replay --offline        # 61 unit + 26 integration (6 capture, 17 formats, 3 playback), green 2026-12-19
+cargo test -p ojbs-replay --offline        # crate suite (commit 554767f reports 84 tests)
+cargo test -p ojbs-replay --test world --offline   # world tracker + analyze CLI
 cargo test -p ojbs-agent --offline replay  # recorder tests (mock clock + sink)
 ```
 
@@ -162,7 +200,11 @@ cargo test -p ojbs-agent --offline replay  # recorder tests (mock clock + sink)
   material: keep them in `%TEMP%`, never commit them, never replay one carrying
   a real token.
 - `.mcpr` has no per-record direction or state; if you need them, stay in
-  `.rewind` or keep the original capture.
+  `.rewind` or keep the original capture. `from-capture` writes every record to
+  `.mcpr` without direction, so `analyze` treats serverbound records as
+  clientbound play there - use `.rewind` when the capture is mixed.
+- `analyze` points should be ascending when you ask for many: a step backwards
+  discards the tracker and replays from record zero.
 - Never carry an inflater across a frame boundary or a thread; one zlib stream
   per record.
 - A snapshot seek restores the prefix, then the gap must be replayed forward -

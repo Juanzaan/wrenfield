@@ -171,6 +171,7 @@ means rebuild (`cargo build -p ojbs-decomp --offline`), not that the command doe
 | `json <jar> [--insns] -o FILE` / `gen <jar> --out DIR` | structured export |
 | `types <descriptor>` | descriptor to Rust field/method types and the Java form |
 | `graph --dir DIR [--focus CLASS] [--hops N] [--dot\|--svg]` / `graph --dir DIR [--query KIND] [--name NAME] [--max N] [--json]` | class dependency graph |
+| `calls <jar\|dir> --query callers\|callees\|path\|hot\|unused [ARGS] [--json] [--limit N]` | member-level call graph: who calls a method, what it calls, shortest path between two methods, hottest callees, methods with no caller in the graph |
 | `search <jar\|dir> [--string S]... [--class REGEX] [--member NAME] [--descriptor SUBSTR] [--method-body REGEX] [--limit N] [--json]` | find classes by string, class/member name, descriptor or method-body regex |
 | `verify <jar\|dir> claims.json [--json] [--limit N]` | check a claims ledger (class/method/field/string/constant/extends/implements); non-zero exit on FAIL. Loads `.class` files only, so point it at the jar or `%TEMP%\lunar-re`, never a decompiled `.java` tree (`research/147`) |
 | `index [<src-dir>] [--out FILE] [--rebuild]` | build a searchable corpus index; `search --index FILE` queries it |
