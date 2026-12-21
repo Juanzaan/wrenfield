@@ -1,0 +1,234 @@
+{
+    "version":  1,
+    "created":  "2026-12-20T21:25:42.4688045-03:00",
+    "repos":  {
+                  "LunarClient/ServerMappings":  {
+                                                     "date":  "2026-12-20T17:42:40Z",
+                                                     "via":  "org-listing",
+                                                     "sha":  null
+                                                 },
+                  "LunarClient/Apollo":  {
+                                             "date":  "2026-12-19T11:16:31Z",
+                                             "via":  "org-listing",
+                                             "sha":  null
+                                         },
+                  "LunarClient/ReplayModMixins":  {
+                                                      "date":  "2026-12-19T11:16:28Z",
+                                                      "via":  "org-listing",
+                                                      "sha":  null
+                                                  },
+                  "LunarClient/WebCore":  {
+                                              "date":  "2026-12-16T19:14:13Z",
+                                              "via":  "org-listing",
+                                              "sha":  null
+                                          },
+                  "LunarClient/WebCore-deps":  {
+                                                   "date":  "2026-12-16T19:14:10Z",
+                                                   "via":  "org-listing",
+                                                   "sha":  null
+                                               },
+                  "LunarClient/lunarclient.dev":  {
+                                                      "date":  "2026-12-03T22:11:01Z",
+                                                      "via":  "org-listing",
+                                                      "sha":  null
+                                                  },
+                  "LunarClient/Lorenz":  {
+                                             "date":  "2026-12-03T00:50:30Z",
+                                             "via":  "org-listing",
+                                             "sha":  null
+                                         },
+                  "LunarClient/Mercury":  {
+                                              "date":  "2026-12-03T00:50:24Z",
+                                              "via":  "org-listing",
+                                              "sha":  null
+                                          },
+                  "LunarClient/Configurate":  {
+                                                  "date":  "2026-12-03T00:49:44Z",
+                                                  "via":  "org-listing",
+                                                  "sha":  null
+                                              },
+                  "LunarClient/Bombe":  {
+                                            "date":  "2026-12-03T00:49:23Z",
+                                            "via":  "org-listing",
+                                            "sha":  null
+                                        },
+                  "LunarClient/Atlas":  {
+                                            "date":  "2026-12-03T00:49:18Z",
+                                            "via":  "org-listing",
+                                            "sha":  null
+                                        },
+                  "LunarClient/molangkit":  {
+                                                "date":  "2026-12-03T00:01:16Z",
+                                                "via":  "org-listing",
+                                                "sha":  null
+                                            },
+                  "LunarClient/LegacyLauncher":  {
+                                                     "date":  "2026-03-09T21:53:24Z",
+                                                     "via":  "org-listing",
+                                                     "sha":  null
+                                                 },
+                  "LunarClient/apollo-bucket-desync-fix":  {
+                                                               "date":  "2026-02-17T01:55:25Z",
+                                                               "via":  "org-listing",
+                                                               "sha":  null
+                                                           },
+                  "LunarClient/wintersky":  {
+                                                "date":  "2023-05-27T10:35:40Z",
+                                                "via":  "org-listing",
+                                                "sha":  null
+                                            },
+                  "LunarClient/pyretrace":  {
+                                                "date":  "2023-05-13T01:32:46Z",
+                                                "via":  "org-listing",
+                                                "sha":  null
+                                            },
+                  "LunarClient/ReplayMod":  {
+                                                "date":  "2022-08-05T00:50:01Z",
+                                                "via":  "org-listing",
+                                                "sha":  null
+                                            },
+                  "LunarClient/ReplayMod-new":  {
+                                                    "date":  "2022-08-05T00:30:47Z",
+                                                    "via":  "org-listing",
+                                                    "sha":  null
+                                                },
+                  "LunarClient/jGui":  {
+                                           "date":  "2021-05-03T22:12:13Z",
+                                           "via":  "org-listing",
+                                           "sha":  null
+                                       },
+                  "LunarClient/list-pull-requests":  {
+                                                         "date":  "2021-02-18T03:57:18Z",
+                                                         "via":  "org-listing",
+                                                         "sha":  null
+                                                     },
+                  "MoonsworthArchives/geckolib-core":  {
+                                                           "date":  "2026-12-02T00:23:00Z",
+                                                           "via":  "org-listing",
+                                                           "sha":  null
+                                                       },
+                  "MoonsworthArchives/sodium-fabric":  {
+                                                           "date":  "2026-12-01T22:04:04Z",
+                                                           "via":  "org-listing",
+                                                           "sha":  null
+                                                       },
+                  "MoonsworthArchives/lunar-adventure":  {
+                                                             "date":  "2026-12-01T21:44:51Z",
+                                                             "via":  "org-listing",
+                                                             "sha":  null
+                                                         },
+                  "MoonsworthArchives/fabric-loader":  {
+                                                           "date":  "2026-02-26T23:43:03Z",
+                                                           "via":  "org-listing",
+                                                           "sha":  null
+                                                       },
+                  "MoonsworthArchives/node-molang":  {
+                                                         "date":  "2025-10-29T23:30:43Z",
+                                                         "via":  "org-listing",
+                                                         "sha":  null
+                                                     },
+                  "MoonsworthArchives/Mixin":  {
+                                                   "date":  "2025-10-16T12:13:59Z",
+                                                   "via":  "org-listing",
+                                                   "sha":  null
+                                               },
+                  "MoonsworthArchives/MercuryMixin":  {
+                                                          "date":  "2025-05-14T20:24:26Z",
+                                                          "via":  "org-listing",
+                                                          "sha":  null
+                                                      },
+                  "MoonsworthArchives/discord-hono":  {
+                                                          "date":  "2025-03-31T15:59:12Z",
+                                                          "via":  "org-listing",
+                                                          "sha":  null
+                                                      },
+                  "Solar-Tweaks/.github":  {
+                                               "date":  "2023-05-05T16:06:17Z",
+                                               "via":  "org-listing",
+                                               "sha":  null
+                                           },
+                  "Solar-Tweaks/Engine-Icons":  {
+                                                    "date":  "2023-05-04T16:16:56Z",
+                                                    "via":  "org-listing",
+                                                    "sha":  null
+                                                },
+                  "Solar-Tweaks/SolarStatsPluginTemplate":  {
+                                                                "date":  "2023-05-04T01:34:17Z",
+                                                                "via":  "org-listing",
+                                                                "sha":  null
+                                                            },
+                  "Solar-Tweaks/SolarStats":  {
+                                                  "date":  "2022-09-23T21:39:21Z",
+                                                  "via":  "org-listing",
+                                                  "sha":  null
+                                              },
+                  "Solar-Tweaks/SocialPreviewMaker":  {
+                                                          "date":  "2022-09-20T16:42:05Z",
+                                                          "via":  "org-listing",
+                                                          "sha":  null
+                                                      },
+                  "Solar-Tweaks/minecraft-protocol-lunarclient":  {
+                                                                      "date":  "2022-08-24T16:21:50Z",
+                                                                      "via":  "org-listing",
+                                                                      "sha":  null
+                                                                  },
+                  "Solar-Tweaks/SolarStats-Old":  {
+                                                      "date":  "2022-08-21T15:15:12Z",
+                                                      "via":  "org-listing",
+                                                      "sha":  null
+                                                  },
+                  "Solar-Tweaks/SolarTweaks-Mappings":  {
+                                                            "date":  "2021-12-26T12:08:45Z",
+                                                            "via":  "org-listing",
+                                                            "sha":  null
+                                                        },
+                  "Lunar-Mapping-Project/mappings":  {
+                                                         "sha":  "4b1258c5fbe63fb818b364302e3d252ddbf42f5b",
+                                                         "date":  "2026-08-11T14:57:43Z"
+                                                     },
+                  "uranometrical/solstice":  {
+                                                 "sha":  "79e075f6a9993b1e1dd9b39ef1136af1fc7c5627",
+                                                 "date":  "2022-02-02T17:21:24Z"
+                                             },
+                  "Nilsen84/lunar-client-qt":  {
+                                                   "sha":  "7c71733e320f851c4418860f7a10a953d5f7c998",
+                                                   "date":  "2023-08-01T21:43:28Z"
+                                               },
+                  "Youded-byte/lunar-client-qt":  {
+                                                      "sha":  "8a5a8f9a12a9d620301cf0428154ef8551e0650b",
+                                                      "date":  "2024-02-27T19:47:12Z"
+                                                  },
+                  "Nilsen84/lcqt2":  {
+                                         "sha":  "4f29af000a6430a09b8dfe740d78699292c2add4",
+                                         "date":  "2023-08-23T17:44:46Z"
+                                     },
+                  "IKyp0159/lunar-offline":  {
+                                                 "sha":  "122da7dabe429d88f6da5c371b97fe5b039a29c5",
+                                                 "date":  "2026-11-23T07:12:44Z"
+                                             },
+                  "afterlike/Moonlight":  {
+                                              "sha":  null,
+                                              "date":  null
+                                          },
+                  "earthsworth/lunar-api":  {
+                                                "sha":  null,
+                                                "date":  null
+                                            },
+                  "Solar-MC/SLAP":  {
+                                        "sha":  "d167cb94c3fbea01a7f15580bb937124ddf687b6",
+                                        "date":  "2021-06-02T06:10:01Z"
+                                    },
+                  "ZOONGG/Sorel":  {
+                                       "sha":  "8561f9e558f7916e30ee4fc0d6cff7e3a04950fc",
+                                       "date":  "2026-11-01T06:22:49Z"
+                                   },
+                  "curxxed-mc/lunar-agent":  {
+                                                 "sha":  "8d497e4f7591b23f32325b0924e6115dc0a2c27a",
+                                                 "date":  "2026-11-15T21:15:25Z"
+                                             },
+                  "ohlunaaa/lunar-protocol":  {
+                                                  "sha":  "e0674993d20a06500ca98f4e732aa72f9af4a5a5",
+                                                  "date":  "2026-11-16T10:36:23Z"
+                                              }
+              }
+}
