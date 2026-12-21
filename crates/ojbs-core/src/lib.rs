@@ -13,6 +13,7 @@ pub mod cosmetics;
 pub mod event_bus;
 pub mod game_state;
 pub mod hcf;
+pub mod hud_content;
 pub mod hud_layout;
 pub mod hud_model;
 pub mod hypixel;
