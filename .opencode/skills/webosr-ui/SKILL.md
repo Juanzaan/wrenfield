@@ -138,6 +138,32 @@ extras beyond the 15-payload baseline (`research/134` §3-4):
 Start with `/profile_viewer` then `/hud` to prove the pipeline. `/rewind` is a full editor -
 reuse Lunar's own `cvwkenryoxxgqq` package rather than reimplementing it.
 
+## Route control and payload overrides (helper, 2026-12-20)
+
+Driving a mounted page from our side without touching the bundle
+(`java/ojbs-helper/src/OjbsHelper.java`, "Route/payload control" block):
+
+- `setWebUiRoute(route)` queues the same `lunarInternalAccept('route', {route, state:{}})`
+  event the real host pushes. The eval runs on the next browser iteration
+  (`webUiFlushRoute`), **never from inside a bridge callback** - evaluating
+  `lunarInternalAccept` synchronously while the bridge is dispatching re-enters Ultralight.
+- Pending route state (`wuPendingRoute`, `wuRoutePending`) is guarded by `WU_LOCK`, and a
+  repeated route within 1 s is folded into the earlier push. Route strings are capped at
+  `WU_ROUTE_MAX = 256` and blank input is ignored.
+- `setWebUiPayload(provider, json)` overrides one provider reply: the next
+  `requestPayload` for that name returns the JSON verbatim, and a mounted page also gets a
+  `data:<provider>` push. Bounded table (16 entries, 8192 chars each, oldest dropped);
+  `null` json removes the override. Use it to reproduce a payload shape without rebuilding.
+- Edit-ring fallback: the screen probes `OjbsHelper.setWebUiRoute` reflectively
+  (`probeWebSetRoute`, retried every `COS_PROBE_TICKS`); when absent it queues
+  `webui|route|<route>` through `addModEdit("webui","route",route)` and
+  `drainWebUiRouteRequests()` compacts those entries out of the ring in place, keeping
+  every other pending edit. Same contract as the staff/cosmetics reflective getters.
+- The Web UI tab's detail strip is table-driven: `WEB_ROUTE_EXTRA_PROVIDERS` is parallel to
+  `WEB_ROUTES` (extras named from `research/134` §3), the 15-payload baseline is split
+  across two lines, and each row shows `p<payloads> / c<calls>`. Keep the arrays the same
+  length or the detail panel silently draws the wrong route's extras.
+
 ## Failure signatures and fixes
 
 | Symptom | Cause | Fix |
@@ -148,6 +174,7 @@ reuse Lunar's own `cvwkenryoxxgqq` package rather than reimplementing it.
 | `#root` empty after `documentReady` | absolute asset paths resolved against `file:///C:/...` | load the `file:///index.html` virtual root |
 | React never mounts, "Attempting to bind to Lunar" | shim missing at document ready | inject `window.lunar` and bind `lunarInternalInvoke` first |
 | Bridge replies ignored | keyed on the wrong argument | key on `jsArgs[0]`, payload `jsArgs[1]` |
+| Route push does nothing or hangs the page | `lunarInternalAccept` evaluated inside a bridge callback | queue the route, eval it after the next iteration (`webUiFlushRoute`) |
 | `e.meta.lunarInfo.scale` TypeError | reply wrapped as `{"payload": ...}` | reply unwrapped |
 | `e.reduce` TypeError in translations | `mods.details` missing | `{"details": []}` |
 | Texture skewed by one row | later uploads are incremental (`stride 0`, `offset`) | handle offset uploads or capture full frames only |
