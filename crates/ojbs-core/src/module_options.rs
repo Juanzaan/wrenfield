@@ -44,7 +44,10 @@
 //! kept inverted. Options whose default cannot be read get the type default.
 
 use crate::options::wire::encode_batch;
-use crate::options::{ConstOptionSpec, FactoryMethod, WireError, WireOption};
+use crate::options::{
+    ConstOptionSpec, ExpansionState, FactoryMethod, OptionTree, TreeError, UiRow, WireError,
+    WireOption,
+};
 
 /// Option specs per registry module id, in `REGISTRY` order.
 ///
@@ -2236,6 +2239,38 @@ pub fn all_registry_options() -> Vec<(&'static str, ConstOptionSpec)> {
         .collect()
 }
 
+/// One option tree over the whole module registry.
+///
+/// Every [`REGISTRY`](crate::modules::REGISTRY) row is a root, in registry
+/// order, and its [`ConstOptionSpec`] rows hang below it
+/// (`"zoom" -> "zoom-divisor"`). Dotted keys nest inside a module; a module
+/// without options keeps an empty root.
+///
+/// Fallible because the tree is bounded
+/// ([`MAX_NODES`](crate::options::tree::MAX_NODES),
+/// [`MAX_DEPTH`](crate::options::tree::MAX_DEPTH)) and rejects duplicate,
+/// empty-segment or over-long ids.
+pub fn registry_option_tree() -> Result<OptionTree, TreeError> {
+    OptionTree::from_registry()
+}
+
+/// The subtree of one module, ids exactly as the module declares them (no
+/// module prefix). Unknown module ids yield an empty tree.
+pub fn module_option_tree(id: &str) -> Result<OptionTree, TreeError> {
+    OptionTree::from_module(id)
+}
+
+/// Visible UI rows of the whole registry under a serialized expansion state.
+///
+/// The state is applied to a fresh [`registry_option_tree`], so an id that no
+/// longer exists is skipped and a state written by a newer version is refused
+/// with [`TreeError::ExpansionVersion`].
+pub fn flatten_registry_for_ui(state: &ExpansionState) -> Result<Vec<UiRow>, TreeError> {
+    let mut tree = registry_option_tree()?;
+    tree.apply_expansion_state(state)?;
+    Ok(tree.flatten_expanded())
+}
+
 /// Encodes one module's options as an `options::wire` batch document.
 ///
 /// `Ok(None)` when the module has no options. The rows carry the spec default
@@ -2533,6 +2568,145 @@ mod tests {
         for (id, spec) in &all {
             assert!(module_options(id).contains(spec), "{id}:{}", spec.key);
         }
+    }
+
+    #[test]
+    fn registry_option_tree_has_one_root_per_module() {
+        let tree = registry_option_tree().expect("the registry tree builds");
+        assert_eq!(tree.root_nodes().len(), REGISTRY.len());
+        let roots: Vec<&str> = tree
+            .root_nodes()
+            .iter()
+            .map(|&index| tree.node_at(index).expect("root exists").id.as_str())
+            .collect();
+        let modules: Vec<&str> = REGISTRY.iter().map(|def| def.id).collect();
+        assert_eq!(roots, modules);
+    }
+
+    #[test]
+    fn every_registry_spec_appears_exactly_once() {
+        let tree = registry_option_tree().expect("the registry tree builds");
+        let all = all_registry_options();
+        assert_eq!(all.len(), option_count());
+
+        // Every spec owns one node, under its module root, carrying its spec.
+        for &(module, spec) in &all {
+            let id = format!("{module}.{}", spec.key);
+            let index = tree.index_of(id.as_str()).unwrap_or_else(|_| panic!("missing {id}"));
+            assert_eq!(&tree.node_at(index).expect("node exists").spec, &spec, "{id}");
+        }
+
+        // Node total: one root per module, one node per spec, plus the synthetic
+        // prefix nodes a dotted key needs (none today, but the count must stay
+        // exact when the generated keys grow).
+        let mut synthetic = HashSet::new();
+        for &(module, spec) in &all {
+            let segments: Vec<&str> = spec.key.split('.').collect();
+            for end in 1..segments.len() {
+                let prefix = segments[..end].join(".");
+                if !module_options(module).iter().any(|candidate| candidate.key == prefix) {
+                    synthetic.insert(format!("{module}.{prefix}"));
+                }
+            }
+        }
+        assert_eq!(tree.len(), REGISTRY.len() + all.len() + synthetic.len());
+    }
+
+    #[test]
+    fn registry_tree_depth_is_bounded() {
+        let tree = registry_option_tree().expect("the registry tree builds");
+        let order = tree.walk_dfs(usize::MAX);
+        let mut max_depth = 0usize;
+        for index in order {
+            let node = tree.node_at(index).expect("node exists");
+            max_depth = max_depth.max(node.depth);
+            match node.parent {
+                Some(parent) => assert_eq!(
+                    node.depth,
+                    tree.node_at(parent).expect("parent exists").depth + 1,
+                    "{}",
+                    node.id
+                ),
+                None => assert_eq!(node.depth, 0, "{}", node.id),
+            }
+        }
+        assert!(
+            max_depth < crate::options::tree::MAX_DEPTH,
+            "depth {max_depth} hits the cap {}",
+            crate::options::tree::MAX_DEPTH
+        );
+    }
+
+    #[test]
+    fn search_finds_zoom_divisor_with_ancestors() {
+        let tree = registry_option_tree().expect("the registry tree builds");
+        let hits = tree.search("zoom-divisor");
+        let ids: Vec<&str> = hits
+            .iter()
+            .map(|&index| tree.node_at(index).expect("node exists").id.as_str())
+            .collect();
+        // The module root is kept as an ancestor even though it does not match.
+        assert_eq!(ids, ["zoom", "zoom.zoom-divisor"]);
+        let zoom_hits: Vec<&str> = tree
+            .search("zoom")
+            .into_iter()
+            .map(|index| tree.node_at(index).expect("node exists").id.as_str())
+            .collect();
+        assert!(zoom_hits.contains(&"zoom.zoom-divisor"), "{zoom_hits:?}");
+    }
+
+    #[test]
+    fn flatten_registry_for_ui_follows_expansion_state() {
+        let mut state = ExpansionState::new();
+        let collapsed = flatten_registry_for_ui(&state).expect("the registry flattens");
+        assert_eq!(collapsed.len(), REGISTRY.len());
+        assert!(collapsed.iter().all(|row| row.depth == 0 && row.indent.is_empty()));
+
+        state.expanded.push("zoom".to_string());
+        let rows = flatten_registry_for_ui(&state).expect("the registry flattens");
+        assert_eq!(rows.len(), REGISTRY.len() + module_options("zoom").len());
+        let zoom_row = rows.iter().position(|row| row.id == "zoom").expect("zoom row");
+        let divisor = rows
+            .iter()
+            .position(|row| row.id == "zoom.zoom-divisor")
+            .expect("zoom-divisor row");
+        assert!(zoom_row < divisor);
+        assert_eq!(rows[divisor].depth, 1);
+        assert_eq!(rows[divisor].indent, crate::options::tree::INDENT);
+
+        // A child expanded under a collapsed parent stays hidden.
+        state.expanded.push("zoom.zoom-divisor".to_string());
+        state.expanded.retain(|id| id != "zoom");
+        let rows = flatten_registry_for_ui(&state).expect("the registry flattens");
+        assert_eq!(rows.len(), REGISTRY.len());
+        assert!(!rows.iter().any(|row| row.id == "zoom.zoom-divisor"));
+
+        // A state written by a newer version is refused, not silently ignored.
+        let future = ExpansionState {
+            version: crate::options::tree::EXPANSION_STATE_VERSION + 1,
+            expanded: Vec::new(),
+        };
+        assert!(matches!(
+            flatten_registry_for_ui(&future),
+            Err(TreeError::ExpansionVersion { .. })
+        ));
+    }
+
+    #[test]
+    fn module_subtrees_match_the_registry_tree() {
+        let registry = registry_option_tree().expect("the registry tree builds");
+        for def in REGISTRY {
+            let subtree = module_option_tree(def.id).expect("module subtree builds");
+            for &root in subtree.root_nodes() {
+                let id = format!("{}.{}", def.id, subtree.node_at(root).expect("node exists").id);
+                assert!(registry.node(id.as_str()).is_some(), "{id}");
+            }
+            for spec in module_options(def.id) {
+                assert!(subtree.find(spec.key).is_some(), "{}:{}", def.id, spec.key);
+            }
+        }
+        assert!(module_option_tree("servercommandconfig").expect("empty subtree builds").is_empty());
+        assert!(module_option_tree("no-such-module").expect("empty subtree builds").is_empty());
     }
 
     // The lookup must stay const for `ModuleDef::options` in a static context.

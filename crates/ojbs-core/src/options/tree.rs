@@ -328,17 +328,19 @@ impl OptionTree {
         Self::from_specs(crate::modules::module_options::module_options(module_id))
     }
 
-    /// Builds one tree over the whole registry: every module id is a root and
-    /// its options hang below it (`"clock" -> "enabled"`), matching the
-    /// installed-jar node paths.
+    /// Builds one tree over the whole module registry: every
+    /// [`REGISTRY`](crate::modules::REGISTRY) id is a root and its options hang
+    /// below it (`"clock" -> "enabled"`), matching the installed-jar node
+    /// paths. Modules without options keep an empty root.
     pub fn from_registry() -> Result<Self, TreeError> {
         let mut tree = OptionTree::new();
-        for &(module_id, specs) in crate::modules::module_options::MODULE_OPTIONS {
+        for def in crate::modules::REGISTRY {
             let root = tree.push_node(
-                module_id.to_owned(),
-                ConstOptionSpec::new(module_id, FactoryMethod::Method15),
+                def.id.to_owned(),
+                ConstOptionSpec::new(def.id, FactoryMethod::Method15),
                 None,
             )?;
+            let specs = crate::modules::module_options::module_options(def.id);
             let module = OptionTree::from_specs(specs)?;
             tree.graft(root, &module)?;
         }
@@ -1406,12 +1408,15 @@ mod tests {
     #[test]
     fn registry_tree_wraps_module_options() {
         let tree = OptionTree::from_registry().unwrap();
-        assert_eq!(tree.root_nodes().len(), crate::modules::module_options::MODULE_OPTIONS.len());
+        assert_eq!(tree.root_nodes().len(), crate::modules::REGISTRY.len());
         assert_eq!(
             tree.len(),
-            crate::modules::module_options::option_count() + crate::modules::module_options::MODULE_OPTIONS.len()
+            crate::modules::module_options::option_count() + crate::modules::REGISTRY.len()
         );
         assert!(tree.find("clock.enabled").is_some());
+        // An optionless registry row is still a root.
+        assert!(tree.find("servercommandconfig").is_some());
+        assert!(tree.children("servercommandconfig").unwrap().is_empty());
         let clock = OptionTree::from_module("clock").unwrap();
         assert_eq!(clock.len(), crate::modules::module_options::module_options("clock").len());
         assert!(clock.find("enabled").is_some());
