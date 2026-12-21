@@ -126,6 +126,29 @@ harness in `java/ojbs-helper/harness`; its JSON dumps are the fixtures under
   (geometry/fill)"), so one element's remaining gap is attributable without a
   screenshot.
 
+### Text metrics parity (`research/auto-intel-20261220-2155-font-metrics-parity.md`)
+
+- ASCII advance is 1.8.9's hand-measured bitmap table from `ascii.png` ink columns
+  (`f = 8.0F / (textureWidth / 16)`, `charWidth = (int)(0.5 + lastInkColumnPlus1 * f) + 1`),
+  space fixed at 4 - **never** TTF `hmtx` advances. We ship the same 95-entry table
+  (`font.rs` `ASCII_WIDTHS`, `RecordingFont.java`); the TTF supplies ink only.
+- `getCharWidth`: `§` = -1, space = 4, ASCII via `charWidth`, everything else
+  from `glyph_sizes.bin` as `(k - j) / 2 + 1` integer division - a half-pixel
+  advance for odd spans. Our `FontMetrics` hard-codes 9 for all unicode and
+  never produces fractions; only visible when drawing unicode.
+- Vanilla truncates per glyph (`posX += (int)f`), draws each cell
+  `advance - 0.01` wide and 7.99 high, shadows at +1,+1 with
+  `(colour & 0xFCFCFC) >> 2` (alpha kept), and gives unicode shadows an extra
+  -0.5 so they land at +0.5,+0.5. Bold = second pass at +1 (default) or +0.5
+  (unicode); colour codes keep bold, only `§r` clears it.
+- `FONT_HEIGHT` is a mutable public field - mods change it; read it, never
+  assume 9 for pitch/underline/strike rows.
+- `ScaledResolution`: guiScale 0 means auto, bounded by
+  `display/(scale+1) >= 320x240`; unicode font with odd scale > 1 drops one
+  scale. At the harness size **854x480 every fixture collapses to scale 2**
+  (284 < 320 clamps 3) - a 1280x720 fixture set is needed to actually exercise
+  guiScale 3 and the unicode odd-decrement.
+
 ## Content model (Rust side)
 
 `crates/ojbs-core/src/hud_content/` owns what an element prints - `TextLine`, `Bar`,

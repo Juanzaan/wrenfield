@@ -1,10 +1,8 @@
 {
-  "lastCommit": "b178934f2f685bffc1429c46fec35ee9d41dd476",
-  "lastCommitShort": "b178934",
+  "lastCommit": "ed8bc51ce76b64ec8853814ed01e73634e5c2cf8",
+  "lastCommitShort": "ed8bc51",
   "lastPassAt": "2026-12-20",
   "skillsTouched": [
-    "lunar-genesis-launch",
-    "lunar-runtime-hud",
-    "rust-workspace-craft"
+    "lunar-runtime-hud"
   ]
 }
