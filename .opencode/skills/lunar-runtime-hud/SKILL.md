@@ -40,15 +40,18 @@ Rust rasterizer covers 55 elements with per-element golden hashes
 (`ELEMENT_GOLDEN` in `crates/ojbs-render/tests/hud_raster.rs`). Settings persistence landed
 (`0bbc5f4`): per-element settings are a versioned, bounded JSON document seeded from Lunar's
 defaults, saved atomically with a backup and debounced editor writes; `--settings` names the
-file (170 tests). Still open: per-element pixel attribution, the remaining Lunar elements,
+file (170 tests). `a12cbdf` brought the helper to 73 elements with the parity harness green.
+Still open: per-element pixel attribution, the remaining Lunar elements,
 and the Rust port.
 
 ## Where our HUD stands (`research/82`, `84`; `java/ojbs-helper/src/OjbsHelper.java:360-434`)
 
-After the second parity pass (`d968036`) the helper carries 70 element ids: 27 DRAW, 25
-PARTIAL, 0 MISSING, 17 OURS (+1 alias). The Lunar inventory is 52 rows; the Rust HUD draws the
-same ids with reduced content. DRAW is content only - a row's editor/option surface can still
-be PARTIAL, which is the matrix's "none reaches FULL". Treat the real Lunar HUD as the oracle,
+`HUD_ELEMENT_COUNT` is **73** after `a12cbdf` (media-player 71, toggle-sprint 72).
+The second parity pass (`d968036`) counted 70 ids: 27 DRAW, 25 PARTIAL, 0 MISSING,
+17 OURS (+1 alias) against a 52-row Lunar inventory. The live split is the
+mapping-table comment beside the count - re-read it, never quote it from here.
+DRAW is content only - a row's editor/option surface can still be PARTIAL, which
+is the matrix's "none reaches FULL". Treat the real Lunar HUD as the oracle,
 never our port.
 
 Two vocabularies, both in the mapping table comment:
@@ -61,6 +64,23 @@ Two vocabularies, both in the mapping table comment:
 
 Never upgrade an INERT row by inventing a plausible value; name the getter instead. New rows
 go in both tables with the Lunar source method and our draw function.
+
+## Newest element pair (`a12cbdf`, `research/125` §9)
+
+- `media-player` (71), Lunar `MEDIA_PLAYER` (`slpyrramhaxoby` -> `zbfrgyckrmghzw`), anchored
+  topLeft. The media session is not reachable from the helper, so the row is fed through
+  `setHudMedia(title, artist, duration, progress)` into the element's option slots; a null or
+  empty title clears it and hides the element, and the idle string is `Nothing playing`.
+  Progress colour default `0xFF00D465`, track `0x24FFFFFF`.
+- `toggle-sprint` (72), Lunar `ToggleSneakHud` (`erlpxjrnmblzdp`), anchored topRight. It ships
+  **enabled** because Lunar's own element does (`super(true)`) - do not "fix" that to off.
+  Sprint/sneak state comes from `GameSettings#keyBindSprint` / `#keyBindSneak` (`avh#ae` / `#ad`).
+- Tab-list row icon: `Tab#hpejqecewdwynp` (showLunarIconsOnRight) draws a 4x7 pixel glyph in
+  `#FF5555` at each row's right edge, beside the ping text.
+- Any element change is a harness change: rebuild the helper classes
+  (`java\ojbs-helper\build.ps1`), regenerate the parity dumps, and run
+  `cargo test -p ojbs-render --test hud_parity --offline`. "Harness OK" means it passed;
+  floors only go up, never down.
 
 Changelog-ranked gaps (`research/149`, the 2023-2026 archive cross-checked with 81/82/84):
 skyblock (600 mentions, ROW-ONLY), rewind (320, no recorder), chat (106, PARTIAL overlay

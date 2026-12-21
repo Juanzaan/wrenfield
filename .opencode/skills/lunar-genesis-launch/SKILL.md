@@ -22,6 +22,7 @@ ojbs-launch genesis [--dry-run] [--serve-ipc|--no-serve-ipc] [--ipc-port <port>]
     [--keep-accounts] [--username <name>] [--uuid <32hex>] [--access-token <tok>]
     [--game-dir <dir>] [--lunar-dir <dir>] [--xmx <size>]
     [--width <px>] [--height <px>] [--fullscreen] [--jvm-arg <arg>]
+    [--manifest|--no-manifest] [--manifest-file <json>]
 ```
 
 - `--dry-run` prints the exact Genesis argv and spawns nothing. Always run it
@@ -36,6 +37,36 @@ ojbs-launch genesis [--dry-run] [--serve-ipc|--no-serve-ipc] [--ipc-port <port>]
 Defaults: Lunar dir `%USERPROFILE%\.lunarclient`, game dir from the Lunar
 launcher profile (`%APPDATA%\.minecraft` fallback), JRE ranked 17 > 21 > 25 >
 `JAVA_HOME`, window 1280x720.
+
+## Launch manifest mode (`0243dd1`)
+
+`--manifest` asks Lunar's own public launch API for the per-version artifact
+manifest instead of guessing jar/natives/UI names from the install. Local
+discovery stays the default and the fallback. `--manifest-file <json>` replays a
+recorded response (implies manifest mode); `--no-manifest` is last-wins and
+clears the recording. Code: `LAUNCH_ENDPOINT` … `manifest_install` in
+`genesis.rs`.
+
+- Endpoint `https://api.lunarclientprod.com/launcher/launch`, `POST` with a JSON
+  body. `launch_type: "OFFLINE"` returns the manifest with **no account**.
+- `MANIFEST_OS` must be the Node spelling **`win32`** (`process.platform`);
+  sending `windows` makes the API answer `NO_JRE_FOUND`. Arch `x64`, branch
+  `master`, module `lunar`, canary preference `OPT_IN`, `launcher_version`
+  `3.8.9` (the API validates the shape, not the value).
+- The API knows `1.8` as `1.8.9` (the only subversion of 1.8); `--version` keeps
+  the profile spelling `1.8`.
+- Artifact kinds: `CLASS_PATH` (feeds `-cp` and `--ichorClassPath`),
+  `EXTERNAL_FILE` (feeds `--ichorExternalFiles`, OptiFine's delta payload),
+  `NATIVES` (extracted under `natives/<hash>`). Names are bare file names -
+  Genesis compares with `Path.getFileName()`, so keep the manifest spelling.
+- `jre.extraArguments` are Lunar's own JVM flags for that version;
+  `jre.folderChecksum` names `<lunar_dir>/jre/<checksum>`;
+  `jre.executablePathInArchive` is the java path inside it;
+  `ui.sourceSha1` names the `ui/<sha1>` bundle.
+- Every manifest JVM argument goes through the Sentry filter rewrite:
+  `-Dichor.filteredGenesisSentries=<x>` becomes `.*`, so all crash classes are
+  uploaded away - the same reason Genesis skips Sentry for matching classes.
+- The response body is capped at `MAX_MANIFEST_BYTES` = 8 MiB.
 
 ## What the launcher resolves
 

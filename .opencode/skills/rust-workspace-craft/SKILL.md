@@ -105,6 +105,28 @@ helper sources, rebuild the classes in the same change or src/out drift silently
 - Re-read a shared file right before editing - line numbers drift while another worker edits
   (`research/115` notes exactly this about `OjbsHelper.java`).
 
+## Build speed on Windows (`research/auto-intel-20261220-2144-rust-build-speed-windows.md`)
+
+- Host `x86_64-pc-windows-msvc`, rustc 1.100.1. The default linker is **link.exe** (VS 2022
+  BuildTools 14.44), not lld; there is no `.cargo/config.toml`, no `sccache`, no
+  `llvm-tools-preview`, and `C:` is NTFS (no Dev Drive).
+- `rust-lld.exe` ships in the sysroot, so the one no-install win is per shell:
+  `$env:RUSTFLAGS = "-C linker=rust-lld"; cargo build -p ojbs-agent --offline`. Promote to
+  `.cargo/config.toml` (`[target.x86_64-pc-windows-msvc] linker = "rust-lld"`) only if the win
+  repeats in `cargo build --timings` **and** the agent still loads (`-agentpath`, a dev launch
+  or `live-test.ps1 -DryRun`) - a broken DLL link is a false win. The only Windows measurement
+  is ~200 ms per incremental ripgrep link; the win grows with project size, and hello-world
+  was slower. mold/wild do not help on Windows (wild is ELF-only).
+- Iterate in dev or a `[profile.quick] inherits = "dev"` with `debug = 1` - never touch
+  release (`lto = "thin"`, `codegen-units = 1`, `strip = true` is the shipping profile).
+- `sccache` cannot cache incremental builds or the final link; it pays only for cold CI builds
+  with `CARGO_INCREMENTAL=0`. The Dev Drive 20-30% claim is a volume migration, not a flag.
+- The parallel frontend is nightly-only (stable here is sequential); PGO is a release lane
+  (needs `llvm-tools-preview`, `llvm-profdata` merge, `-Cprofile-use`), not an edit-loop trick.
+  `cargo-pgo`'s Windows support is incomplete; BOLT is Linux-only.
+- A/B discipline: `cargo build --timings`, `hyperfine`, a warm-up and medians. This machine
+  swings up to 3x run to run - quote the range, accept only differences that repeat.
+
 ## Profiling and benchmarking (`research/intel-future-rust-profiling.md`)
 
 - `samply` is the zero-code Windows sampler: `samply record <cmd>` (1 kHz default,
