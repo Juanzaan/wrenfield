@@ -253,9 +253,10 @@ public final class OjbsHelper {
      * Number of HUD elements carried by the helper: 23 Lunar-style, 11 OneClient additions,
      * 32 Lunar parity elements from research/82 (indices 34..65), 4 more Lunar ids
      * closed in the second parity pass (indices 66..69: hurt-cam, cooldowns,
-     * audio-subtitles, replay-indicator), and the WebOSR webui host at index 70.
+     * audio-subtitles, replay-indicator), the WebOSR webui host at index 70, and the
+     * media-player / toggle-sprint pair at indices 71..72 (research/125 section 9).
      */
-    public static final int HUD_ELEMENT_COUNT = 71;
+    public static final int HUD_ELEMENT_COUNT = 73;
     /** Maximum scoreboard rows Lunar keeps. */
     public static final int HUD_MAX_SCOREBOARD_ROWS = 15;
 
@@ -479,6 +480,9 @@ public final class OjbsHelper {
     //                      colours from headerColor/footerColor (default 0x80000000, Tab.java).
     //                      The overlay's draw body is not in the corpus: the colour's exact
     //                      target is INFERRED as text, the defaults are EXACT.
+    //                      Row icon (4x7 #FF5555) measured from the capture; the reachable
+    //                      config is Tab#hpejqecewdwynp (showLunarIconsOnRight), the draw
+    //                      body itself is INERT (patched MC overlay, not in lunar.jar).
     //   direction (5)      DirectionHud (NORMAL = Directionhud3) case 5            EXACT 280px modern + 65px legacy strips
     //   item-counter (20)  ItemCounter + ItemCounterElement     case 20           EXACT held item/count; childScale applied in hudGetScale
     //   stopwatch (48)     Stopwatch                            case 48           EXACT H:MM:SS (TimeFormat.DEFAULT); INERT timer list
@@ -508,6 +512,12 @@ public final class OjbsHelper {
     //   inventory-hud (61) InventoryHud                         case 61           EXACT inventory.png region + grid rules + 2x items
     //   audio-subtitles(68)AudioSubtitles#pgxxlgxqmdyigq        case 68           EXACT rows; INERT direction arrows
     //   replay-indicator(69)ReplayModRecordingIndicator          case 69           EXACT state/label layout + icon
+    //   media-player (71)  MediaPlayer (slpyrramhaxoby)         case 71           EXACT geometry/colours;
+    //                      INERT session data - lddnmcuvxqhgid#title()/#artist()/#progress()/
+    //                      #icyuxwefpnlrkj()/#kgmelwwnqdetar(), pushed via setHudMedia
+    //   toggle-sprint (72) ToggleSneakHud (erlpxjrnmblzdp)      case 72           EXACT text/partitions;
+    //                      INERT ToggleSneak option state (ToggleSneak#cfxyehclshmtko), key
+    //                      states read from GameSettings#keyBindSprint/#keyBindSneak (avh#ae/#ad)
     //   scoreboard-compact(65) alias of scoreboard             case 65           OURS alias
     //   potion-timers (62), arrow-counter (63), xp_bar (21), food_bar (22),
     //   watermark (0), staff_list (19), and OneClient additions 23..33              OURS
@@ -532,7 +542,9 @@ public final class OjbsHelper {
         // Second parity pass: the four Lunar ids research/82 still listed as MISSING.
         "hurt-cam", "cooldowns", "audio-subtitles", "replay-indicator",
         // WebOSR host for Lunar's HTML UI (research/132); opt-in via -Dojbs.webui=on.
-        "webui"
+        "webui",
+        // research/125 section 9: the media player card and the toggle sneak/sprint chip.
+        "media-player", "toggle-sprint"
     };
     // Draw-path audit (research/82): one boolean per element, filled once in <clinit>.
     // A false entry means the id is empty, duplicated or has no measure/draw case; the
@@ -1089,6 +1101,20 @@ public final class OjbsHelper {
     private static int hudTabColumns;
     private static int hudTabRows;
 
+    // Media player (Lunar MEDIA_PLAYER). The system media session (lzfyubspjpstqc ->
+    // lddnmcuvxqhgid) is not reachable from the helper, so the row is INERT: title, artist,
+    // duration and progress arrive through the element's option slots (setHudMedia) and
+    // the cover falls back to the local player's head texture.
+    private static final String HUD_MEDIA_NOTHING_PLAYING = "Nothing playing";
+
+    // Toggle sneak/sprint chip (Lunar ToggleSneakHud). The toggle state belongs to Lunar's
+    // ToggleSneak mod (ToggleSneak#cfxyehclshmtko and friends), which the helper cannot
+    // reach; the latch below reproduces it from the two key bindings' rising edges.
+    private static boolean hudSprintToggle;
+    private static boolean hudSneakToggle;
+    private static boolean hudSprintKeyLast;
+    private static boolean hudSneakKeyLast;
+
     private static final int HUD_POTION_TIMER_MAX = 12;
     private static final int[] hudPotionTimerIds = new int[HUD_POTION_TIMER_MAX];
     private static final int[] hudPotionTimerLeft = new int[HUD_POTION_TIMER_MAX];
@@ -1262,6 +1288,13 @@ public final class OjbsHelper {
             "69|REPLAYMOD_RECORDING_INDICATOR_CHILD|topLeft|0|0|1|.|.|F|.", // replay-indicator
             // WebOSR host (ours): no Lunar HUD row, no panel of its own, bare quad.
             "70|-|topLeft|0|0|1|F|F|F|.",
+            // research/125 section 9. Both are Lunar HUD elements with no row in
+            // lunar-hud-defaults.json, so the Lunar id column is '-' (the id is named in
+            // the comment instead). MEDIA_PLAYER is slpyrramhaxoby's TOP_LEFT (0,0)
+            // renderer; the capture sits at x=6 GU, i.e. HUD_PAD(2) + dx 4. The toggle
+            // chip is ToggleSneakHud's TOP_RIGHT (0,0) renderer.
+            "71|-|topLeft|4|0|1|F|F|T|.",                            // media-player
+            "72|-|topRight|0|0|1|F|F|T|.",                            // toggle-sprint
         };
         hudApplyLunarDefaults(lunarDefaults);
         // Enabled is the sparse HUD port profile, the same set modules.rs ships
@@ -1282,6 +1315,9 @@ public final class OjbsHelper {
         // stays off here; SATURATION_HUD_CHILD ships off and stays on here.
         lunarEnabled[7] = false;   // ping
         lunarEnabled[10] = true;   // saturation
+        // research/125: ToggleSneakHud ships enabled (super(true)); the media player is
+        // disabled by default (slpyrramhaxoby super(false)).
+        lunarEnabled[72] = true;   // toggle-sprint
         for (int i = 0; i < HUD_ELEMENT_COUNT; i++) {
             hudElementEnabled[i] = lunarEnabled[i];
         }
@@ -1366,6 +1402,9 @@ public final class OjbsHelper {
         // Tab (Lunar Tab): headerColor/footerColor default Integer.MIN_VALUE (0x80000000).
         hudOptionDefault(44, OPT_HEADER_COLOR, "0x80000000");
         hudOptionDefault(44, OPT_FOOTER_COLOR, "0x80000000");
+        // Row icon (Tab#hpejqecewdwynp showLunarIconsOnRight) on, #FF5555 as captured.
+        hudOptionDefault(44, OPT_SHOW_ICON, "true");
+        hudOptionDefault(44, OPT_SLOT_COLOR, "0xFFFF5555");
         hudOptionDefault(45, OPT_MAX_ENTRIES, "8");
         hudOptionDefault(46, OPT_TYPE, "HELD");
         hudOptionDefault(48, OPT_INTERVAL, "0");            // stopwatch auto-reset seconds
@@ -1420,6 +1459,23 @@ public final class OjbsHelper {
         hudOptionDefault(63, OPT_SHOW_LABEL, "true");
         hudOptionDefault(64, OPT_MAX_LINES, "8");
         hudOptionDefault(65, OPT_SHOW_LABEL, "false");
+        // Media player (Lunar MEDIA_PLAYER, slpyrramhaxoby): showSongName / showArtistName /
+        // showProgress / showDuration on by default; progress 0xFF00D465, artist text
+        // 0xFF8B969B, progress track 0x24FFFFFF (zbfrgyckrmghzw). The media session itself is
+        // unreachable from the helper, so the data slots are pushed through setHudMedia.
+        hudOptionDefault(71, OPT_SHOW_NAME, "true");          // showSongName
+        hudOptionDefault(71, OPT_SHOW_TYPES, "true");         // showArtistName
+        hudOptionDefault(71, OPT_SHOW_LABEL, "true");         // showProgress
+        hudOptionDefault(71, OPT_SHOW_TOTAL, "true");         // showDuration
+        hudOptionDefault(71, OPT_COLOR, "0xFF00D465");        // mediaProgressColor
+        hudOptionDefault(71, OPT_LINE_COLOR, "0xFF8B969B");   // artistNameTextColor
+        hudOptionDefault(71, OPT_SLOT_COLOR, "0x24FFFFFF");   // progress track
+        hudOptionDefault(71, OPT_MODEL_W, "148");             // HudSize width
+        hudOptionDefault(71, OPT_MODEL_H, "24");              // HudSize height
+        // Toggle sneak/sprint chip (Lunar ToggleSneakHud): one text row; the brackets come
+        // from zrdnggrxntpeoa's String codec, the text from erlpxjrnmblzdp.
+        hudOptionDefault(72, OPT_SHOW_NAME, "true");          // sprint states
+        hudOptionDefault(72, OPT_SHOW_TYPES, "true");         // sneak states
         // ---- Lunar option defaults, exact values from research/56 §2-§3 ------------------
         // The shared slot ids carry Lunar's option names per element; the draw reads the
         // same slot it documents. One slot means something different per element by design.
@@ -4277,6 +4333,25 @@ public final class OjbsHelper {
         return hudOptionValues[i * HUD_OPTION_SLOTS + slot];
     }
 
+    /**
+     * Pushes the media-player row: song title, artist, duration label and progress
+     * (0..1). Mirrors Lunar's {@code lddnmcuvxqhgid} accessors - {@code title()},
+     * {@code artist()}, {@code icyuxwefpnlrkj()} / {@code kgmelwwnqdetar()} and
+     * {@code progress()}. A null or empty title clears the row and hides the element
+     * outside the HUD editor.
+     */
+    public static void setHudMedia(String title, String artist, String duration, float progress) {
+        setHudElementOption("media-player", OPT_TEXT, title == null ? "" : title);
+        setHudElementOption("media-player", OPT_PREFIX, artist == null ? "" : artist);
+        setHudElementOption("media-player", OPT_FORMAT, duration == null ? "" : duration);
+        float pct = progress;
+        if (Float.isNaN(pct) || Float.isInfinite(pct)) {
+            pct = 0.0f;
+        }
+        pct = pct < 0.0f ? 0.0f : (pct > 1.0f ? 1.0f : pct);
+        setHudElementOption("media-player", OPT_INTERVAL, Float.toString(pct * 100.0f));
+    }
+
     private static String hudOptString(int i, int slot, String fallback) {
         String value = hudOptionValues[i * HUD_OPTION_SLOTS + slot];
         return value == null ? fallback : value;
@@ -5818,7 +5893,7 @@ public final class OjbsHelper {
             case 3: case 7: case 8: case 9: case 10: case 18: case 20: case 21: case 22: case 24:
             case 32: case 33: case 34: case 37: case 38: case 39: case 44: case 46: case 50:
             case 51: case 53: case 54: case 58: case 59: case 60: case 61: case 62: case 65:
-            case 68: case 69: case 70:
+            case 68: case 69: case 70: case 71:
                 return HUD_PATH_GEOMETRY;
             case 5: case 36:
                 return HUD_PATH_BODY;
@@ -5959,6 +6034,9 @@ public final class OjbsHelper {
                 break;
             case 70:
                 hudDrawWebUi(fr, x, y, w, h);
+                break;
+            case 71:
+                hudDrawMediaPlayer(fr, mc, x, y, w, h);
                 break;
             default:
                 if (hudElementPathOf(i) != HUD_PATH_LINES) {
@@ -6993,6 +7071,19 @@ public final class OjbsHelper {
                 hudMeasureWebUi(fr);
                 hudMeasureFinish(fr, i);
                 return;
+            case 71: // media player (Lunar MEDIA_PLAYER)
+                hudMeasureMediaPlayer(fr);
+                hudMeasureFinish(fr, i);
+                return;
+            case 72: { // toggle sneak/sprint chip (Lunar ToggleSneakHud)
+                String chip = hudToggleSneakText();
+                if (chip.isEmpty() && !hudEditorOpen) {
+                    hudElementVisible = false;
+                    break;
+                }
+                hudAddLine(chip.isEmpty() ? "[Sprinting]" : chip, hudElementTextColor[72]);
+                break;
+            }
             default:
                 break;
         }
@@ -7231,6 +7322,14 @@ public final class OjbsHelper {
                     hash = hash * 31 + hudPotionTimerLeft[t];
                     hash = hash * 31 + hudPotionTimerTop[t];
                 }
+                break;
+            case 71: // media player text and progress
+                hash = hash * 31 + hudOptString(71, OPT_TEXT, "").hashCode();
+                hash = hash * 31 + hudOptString(71, OPT_PREFIX, "").hashCode();
+                hash = hash * 31 + (int) (hudOptFloat(71, OPT_INTERVAL, 0.0f) * 10.0f);
+                break;
+            case 72: // toggle chip latch
+                hash = hash * 31 + (hudSprintToggle ? 1 : 0) + (hudSneakToggle ? 2 : 0);
                 break;
             default:
                 break;
@@ -10040,6 +10139,31 @@ public final class OjbsHelper {
         }
     }
 
+    /**
+     * One tab-row icon at the right edge: a 4x7 pixel glyph in #FF5555, measured from the
+     * Lunar capture (research/125 section 9). The overlay's draw body is not in the
+     * corpus, so the source stays INERT; the reachable configuration is
+     * Tab#hpejqecewdwynp (showLunarIconsOnRight) plus the general tabLogo/tabBadge options
+     * in noskzayixfchmi. The identity of the glyph (Lunar logo or badge) is not provable
+     * from the corpus - shape and colour are the capture's.
+     */
+    private static void hudDrawTabRowIcon(float x, float y) {
+        int color = hudOptColor(44, OPT_SLOT_COLOR, 0xFFFF5555);
+        for (int row = 0; row < HUD_TAB_ICON.length; row++) {
+            String mask = HUD_TAB_ICON[row];
+            for (int col = 0; col < mask.length(); col++) {
+                if (mask.charAt(col) == '#') {
+                    hudRoundedRect(x + col, y + row, 1.0f, 1.0f, 0.0f, color);
+                }
+            }
+        }
+    }
+
+    /** The 4x7 row glyph, top-left to bottom-right, from the 1920x1009 capture. */
+    private static final String[] HUD_TAB_ICON = {
+        ".##.", "#...", "#..#", "#.#.", "##..", "#...", ".##."
+    };
+
     private static void hudDrawTabList(avn fr, float x, float y, int w, int h) {
         // Lunar's tab background default: 0x80000000.
         hudRoundedRect(x, y, w, h, 0.0f, hudOptColor(44, OPT_COLOR, 0x80000000));
@@ -10063,11 +10187,19 @@ public final class OjbsHelper {
             hudDrawTabHead(index, px, py);
             hudDrawText(fr, hudTabNames[index], px + 10.0f, py, hudTabColors[index],
                     hudElementShadow[44], false, 40, HUD_CHROMA_WAVE, w, h);
-            String ping = hudTabPings[index] < 0 ? "--ms" : hudTabPings[index] + "ms";
-            int pingW = hudWidth(fr, ping);
-            hudDrawText(fr, ping, x + (column + 1) * hudTabColW - pingW - 2.0f, py,
-                    hudPingColor(hudTabPings[index]), hudElementShadow[44], false, 40,
-                    HUD_CHROMA_WAVE, w, h);
+            if (hudOptBool(44, OPT_SHOW_ICON, true)) {
+                // Lunar row icon (Tab#hpejqecewdwynp, showLunarIconsOnRight). The tab
+                // overlay's draw body is not in the corpus, so the 4x7 mask and
+                // 0xFFFF5555 are measured from the capture; with the icon off the row
+                // falls back to the ping text.
+                hudDrawTabRowIcon(x + (column + 1) * hudTabColW - 4.0f, py - 1.0f);
+            } else {
+                String ping = hudTabPings[index] < 0 ? "--ms" : hudTabPings[index] + "ms";
+                int pingW = hudWidth(fr, ping);
+                hudDrawText(fr, ping, x + (column + 1) * hudTabColW - pingW - 2.0f, py,
+                        hudPingColor(hudTabPings[index]), hudElementShadow[44], false, 40,
+                        HUD_CHROMA_WAVE, w, h);
+            }
         }
         if (hudTabFooter != null) {
             int width = hudWidth(fr, hudTabFooter);
@@ -10075,6 +10207,227 @@ public final class OjbsHelper {
                     hudOptColor(44, OPT_FOOTER_COLOR, HUD_TAB_FOOTER_COLOR),
                     hudElementShadow[44], false, 40, HUD_CHROMA_WAVE, w, h);
         }
+    }
+
+    // ---- Media player (Lunar MEDIA_PLAYER) ----------------------------------------------
+    // Source: slpyrramhaxoby#hszeepwafotlsr -> zbfrgyckrmghzw#pxucrcosnhtjdd. The media
+    // session is INERT here (see the field block); geometry and colours are the source's.
+    // HudSize(minHeight 22, height 24, maxHeight 64, minWidth 60, width 148, maxWidth 300).
+
+    private static boolean hudMediaHasData() {
+        return !hudOptString(71, OPT_TEXT, "").isEmpty();
+    }
+
+    /** zbfrgyckrmghzw#oqrxkyhlgdrvvu, controls off: text rows + progress + duration bands. */
+    private static float hudMediaLayoutHeight(boolean progress, boolean duration) {
+        float textH = (hudOptBool(71, OPT_SHOW_NAME, true) ? 8.5f : 0.0f)
+                + (hudOptBool(71, OPT_SHOW_TYPES, true) ? 6.5f : 0.0f);
+        float h = textH;
+        if (progress) {
+            if (h > 0.0f) {
+                h += 2.5f;
+            }
+            h += 2.0f;
+        }
+        if (duration) {
+            h += (progress ? 1.5f : (textH > 0.0f ? 2.5f : 0.0f)) + 5.0f;
+        }
+        return h;
+    }
+
+    private static void hudMeasureMediaPlayer(avn fr) {
+        int w = hudOptInt(71, OPT_MODEL_W, 148);
+        w = w < 60 ? 60 : (w > 300 ? 300 : w);
+        int h = hudOptInt(71, OPT_MODEL_H, 24);
+        h = h < 22 ? 22 : (h > 64 ? 64 : h);
+        if (!hudMediaHasData() && !hudEditorOpen) {
+            // showWhenNothingPlaying defaults off: the row hides with no session.
+            hudElementVisible = false;
+            return;
+        }
+        boolean progress = hudOptBool(71, OPT_SHOW_LABEL, true);
+        boolean duration = hudOptBool(71, OPT_SHOW_TOTAL, true)
+                && !hudOptString(71, OPT_FORMAT, "").isEmpty();
+        float layoutH = hudMediaLayoutHeight(progress, duration);
+        hudElementContentWidth = w;
+        hudElementContentHeight = (int) Math.max(layoutH + 8.0f, h);
+    }
+
+    private static void hudDrawMediaPlayer(avn fr, ave mc, float x, float y, int w, int h) {
+        boolean showTitle = hudOptBool(71, OPT_SHOW_NAME, true);
+        boolean showArtist = hudOptBool(71, OPT_SHOW_TYPES, true);
+        boolean progress = hudOptBool(71, OPT_SHOW_LABEL, true);
+        String title = hudOptString(71, OPT_TEXT, "");
+        if (title.isEmpty()) {
+            title = HUD_MEDIA_NOTHING_PLAYING;
+        }
+        String artist = hudOptString(71, OPT_PREFIX, "");
+        String duration = hudOptString(71, OPT_FORMAT, "");
+        float fraction = hudOptFloat(71, OPT_INTERVAL, 0.0f) / 100.0f;
+        fraction = fraction < 0.0f ? 0.0f : (fraction > 1.0f ? 1.0f : fraction);
+        boolean showDuration = hudOptBool(71, OPT_SHOW_TOTAL, true) && !duration.isEmpty();
+        float textH = (showTitle ? 8.5f : 0.0f) + (showArtist ? 6.5f : 0.0f);
+        float layoutH = hudMediaLayoutHeight(progress, showDuration);
+        int progressColor = hudOptColor(71, OPT_COLOR, 0xFF00D465);
+        int artistColor = hudOptColor(71, OPT_LINE_COLOR, 0xFF8B969B);
+        int trackColor = hudOptColor(71, OPT_SLOT_COLOR, 0x24FFFFFF);
+        // Cover: min(total - 8, width - 8 - 4 - 12), only when at least 10 (rcjvzvgodxqsjp).
+        float cover = Math.min(h - 8.0f, w - 24.0f);
+        if (cover < 10.0f) {
+            cover = 0.0f;
+        }
+        float textX = x + 4.0f;
+        if (cover > 0.0f) {
+            float coverY = y + (h - cover) / 2.0f;
+            hudRoundedRect(x + 4.0f, coverY, cover, cover, 4.5f, 0x0AFFFFFF);
+            hudDrawMediaCover(mc, x + 4.0f, coverY, cover);
+            textX += cover + 4.0f;
+        }
+        float right = x + w - 4.0f;
+        float bandW = Math.max(12.0f, right - textX);
+        float top = y + (h - layoutH) / 2.0f;
+        float lineY = top;
+        boolean boldTitle = hudOptBool(71, OPT_COMBINE, true);
+        if (showTitle) {
+            hudDrawText(fr, hudFitText(fr, (boldTitle ? "\u00a7l" : "") + title, bandW),
+                    textX, lineY, hudElementTextColor[71], hudElementShadow[71], false, 40,
+                    HUD_CHROMA_WAVE, w, h);
+            lineY += 9.0f;
+        }
+        if (showArtist) {
+            hudDrawText(fr, hudFitText(fr, artist, bandW), textX, lineY, artistColor,
+                    hudElementShadow[71], false, 40, HUD_CHROMA_WAVE, w, h);
+        }
+        float barY = top + textH + (textH > 0.0f ? 2.5f : 0.0f);
+        if (progress) {
+            hudRoundedRect(textX, barY, bandW, 2.0f, 0.0f, trackColor);
+            if (fraction > 0.0f) {
+                hudRoundedRect(textX, barY, Math.max(bandW * fraction, 2.0f), 2.0f, 0.0f,
+                        progressColor);
+            }
+        }
+        if (showDuration) {
+            hudDrawText(fr, duration, right - hudWidth(fr, duration), barY + 1.5f,
+                    artistColor, hudElementShadow[71], false, 40, HUD_CHROMA_WAVE, w, h);
+        }
+    }
+
+    /**
+     * Cover art. The album texture comes from the media session (vjbwtnmjgdgiqs), which is
+     * INERT; the local player's tab-list skin stands in, drawn as the 8x8 face plus the
+     * hat layer exactly like the tab rows. A missing skin leaves the 0x0AFFFFFF plate.
+     */
+    private static void hudDrawMediaCover(ave mc, float x, float y, float size) {
+        jy skin = hudLocalPlayerSkin(mc);
+        if (skin == null) {
+            return;
+        }
+        hudFlushSolid();
+        int prev = hudTextureBinding();
+        if (!hudBindGameTexture(skin)) {
+            return;
+        }
+        try {
+            hudTexQuad(x, y, size, size, 8.0f, 8.0f, 8.0f, 8.0f, 64.0f, 64.0f, -1);
+            hudTexQuad(x, y, size, size, 40.0f, 8.0f, 8.0f, 8.0f, 64.0f, 64.0f, -1);
+        } finally {
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, prev);
+        }
+    }
+
+    /** Local player's skin via the tab-list row (NetworkPlayerInfo#getLocationSkin, bdc#g). */
+    private static jy hudLocalPlayerSkin(ave mc) {
+        try {
+            if (mc == null || mc.h == null || mc.u() == null) {
+                return null;
+            }
+            String name = mc.h.e_();
+            java.util.Collection<bdc> players = mc.u().d();
+            if (name == null || players == null) {
+                return null;
+            }
+            for (bdc info : players) {
+                if (info != null && name.equals(info.f())) {
+                    return info.g();
+                }
+            }
+        } catch (Throwable ignored) {
+            // No session service: the plate stays.
+        }
+        return null;
+    }
+
+    /** Trims a media line to its band; Lunar scrolls long titles, the helper clips. */
+    private static String hudFitText(avn fr, String text, float maxWidth) {
+        if (text == null || text.isEmpty() || maxWidth <= 0.0f) {
+            return "";
+        }
+        if (hudWidth(fr, text) <= maxWidth) {
+            return text;
+        }
+        String suffix = "...";
+        int cut = text.length();
+        while (cut > 0 && hudWidth(fr, text.substring(0, cut) + suffix) > maxWidth) {
+            cut--;
+        }
+        // Never leave a dangling formatting marker.
+        if (cut > 0 && text.charAt(cut - 1) == '\u00a7') {
+            cut--;
+        }
+        return cut <= 0 ? "" : text.substring(0, cut) + suffix;
+    }
+
+    // ---- Toggle sneak/sprint chip (Lunar ToggleSneakHud) --------------------------------
+    // ToggleSneakHud#getText builds erlpxjrnmblzdp states; erlpxjrnmblzdp#getMainText
+    // resolves the lang text (en_US: "sprinting", "sneaking", "toggled", "held", "vanilla")
+    // and getPartition appends " (Toggled)" and friends. zrdnggrxntpeoa's String codec wraps
+    // the row in '[' ']'. Lunar's ToggleSneak state lives in that mod's options
+    // (ToggleSneak#cfxyehclshmtko, #qczfaqqpjrrfqe, #byzflwsnhwvwoa), which is not
+    // reachable from the helper; the latch below reproduces the toggle from the key
+    // bindings' rising edges. Key sources: GameSettings#keyBindSprint (avh#ae),
+    // GameSettings#keyBindSneak (avh#ad), KeyBinding#pressed (avb#h).
+
+    private static boolean hudKeyBindingDown(ave mc, boolean sprint) {
+        try {
+            Object binding = mc == null || mc.t == null ? null : (sprint ? mc.t.ae : mc.t.ad);
+            if (binding == null) {
+                return false;
+            }
+            Object pressed = hudFieldValue(hudPrivateField(binding.getClass(), "h"), binding);
+            return pressed instanceof Boolean && ((Boolean) pressed).booleanValue();
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static String hudToggleSneakText() {
+        ave mc = ave.A();
+        boolean sprintDown = hudKeyBindingDown(mc, true);
+        boolean sneakDown = hudKeyBindingDown(mc, false);
+        if (sprintDown && !hudSprintKeyLast) {
+            hudSprintToggle = !hudSprintToggle;
+        }
+        if (sneakDown && !hudSneakKeyLast) {
+            hudSneakToggle = !hudSneakToggle;
+        }
+        hudSprintKeyLast = sprintDown;
+        hudSneakKeyLast = sneakDown;
+        String body = "";
+        if (mc == null || mc.h == null) {
+            body = "Sprinting";
+        } else if (sneakDown && hudOptBool(72, OPT_SHOW_TYPES, true)) {
+            body = "Sneaking (" + (hudSneakToggle ? "Toggled" : "Key Held") + ")";
+        } else if (hudOptBool(72, OPT_SHOW_NAME, true)) {
+            if (sprintDown) {
+                body = "Sprinting (Key Held)";
+            } else if (hudSprintToggle) {
+                body = "Sprinting (Toggled)";
+            } else if (mc.h.aw()) {
+                // Entity#isSprinting (pk#aw): vanilla sprint with the mod not toggled.
+                body = "Sprinting (Vanilla)";
+            }
+        }
+        return body.isEmpty() ? "" : "[" + body + "]";
     }
 
     private static void hudDrawTooltipPreview(avn fr, ave mc, float x, float y, int w, int h) {
