@@ -26,6 +26,9 @@
 //!   for a client connection, with a JSON export.
 //! - [`world`]: bounded client-side world tracker over the typed clientbound
 //!   play stream (player, entities, sparse chunks, scoreboard/teams).
+//! - [`minimap`]: bounded minimap raster over the world tracker (surface
+//!   colours, height shading, entity dots, yaw rotation) plus waypoint
+//!   distance/bearing/visibility/edge projection helpers.
 //! - [`crypto`]: AES-128, AES-128/CFB8, SHA-1, the Minecraft joinServer hash
 //!   and RSA-1024 PKCS#1 v1.5 with the mock server's fixed test keypair.
 //! - [`mock`]: a minimal 1.8.9 mock server (status, encrypted login with
@@ -47,6 +50,7 @@ pub mod frame;
 pub mod import;
 pub mod inspect;
 pub mod metrics;
+pub mod minimap;
 pub mod mock;
 pub mod packet;
 pub mod play;
@@ -79,6 +83,13 @@ pub use client::{
 pub use metrics::{
     LatencyKind, LatencyStats, LatencyWindow, PacketCounters, PacketKey, PacketMetrics,
     DEFAULT_METRICS_WINDOW, MAX_METRIC_KEYS, MAX_PENDING_RTTS,
+};
+pub use minimap::{
+    height_shade, sorted_waypoints, BlockColorTable, MinimapColor, MinimapConfig, MinimapData,
+    MinimapDot, MinimapDotKind, MinimapPixel, Waypoint, WaypointInfo, AIR_COLOR, GRASS_COLOR,
+    ITEM_DOT_COLOR, MAX_COLOR_TABLE_ENTRIES, MAX_ENTITY_DOTS, MAX_RASTER_DIM, MAX_RADIUS_CHUNKS,
+    MAX_SCALE, MAX_WAYPOINTS, MOB_DOT_COLOR, OTHER_DOT_COLOR, PLAYER_DOT_COLOR, STONE_COLOR,
+    TRANSPARENT, UNKNOWN_BLOCK_COLOR, WATER_COLOR,
 };
 pub use mock::{
     serve as serve_mock, spawn as spawn_mock, ApolloFixture, MockConfig, MockHandle, MockStats,
