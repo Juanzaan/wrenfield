@@ -301,7 +301,16 @@ text cells ~4 raw px vs Lunar's ~8. Do not copy our divisor into new code; see
 
 Lunar text formats (`en_US.json`): FPS `$0 FPS` / reverse `FPS: $0`; memory `Mem: $0`;
 day counter `$0 Day` / `$0 Days`; keystrokes labels `LMB`, `RMB`, `Forward`, `Left`,
-`Back`, `Right`, `Jump`. Fixed element boxes: FPS/CPS 56x18, ping 56 wide x
+`Back`, `Right`, `Jump`. The typed content model (`crates/ojbs-core/src/hud_content`,
+commit `09e3426`) pins the literal pieces to the language values themselves - `" FPS"`,
+`"FPS: "`, `"CPS"`, `" ms"` (the leading space is in `shared_info.ms`), `" blocks"`,
+`"Blocks: "`, `"Mem: "`, `"Biome"`, `"Ping: "` - never retype them without the lang file.
+Ping colour tiers are `<65`, `<120`, `<250`, else extreme, with a negative ping on the
+plain text colour; ping bars are `<150 -> 5`, `<300 -> 4`, `<600 -> 3`, `<1000 -> 2`,
+else 1 (negative -> 0). Content caps: scoreboard 15 rows (`> 15` is skipped), potion rows
+32, armour entries 8, team markers 128, keystroke boxes 16. `chat` and `fov` are
+Unreachable and render nothing - never substitute a plausible format.
+Fixed element boxes: FPS/CPS 56x18, ping 56 wide x
 10/18/28 high by row count, reach 65x18, day counter 46x18, potion counter 56x18 - text
 is centred in the box, not left-aligned in a ragged chip. `brackets` defaults true; our
 port implements it only for ping today.

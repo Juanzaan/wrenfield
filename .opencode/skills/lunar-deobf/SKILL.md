@@ -273,6 +273,15 @@ HUD defaults are tabulated in `research/117` with a machine-readable twin at
 `research/data/lunar-hud-defaults.json` (112 elements, 1,213 option specs, three shipped
 profiles). Do not hand-copy HUD defaults from memory - read the table.
 
+Element bodies are mapped one by one in `crates/ojbs-core/src/hud_content/spec.rs`
+(`SPECS`, commit `09e3426`): 20 modelled ids, each with the corpus class its format was
+recovered from, its option fields and a recovery status. 16 are Recovered, 2 Partial -
+`keystrokes` (`mcbprrhorsyjvs#qbktdjeawytlvh / wopwowcpwtdbjs`) and `teamview`
+(`sbmhhurucwazbr#iwjenyegsuypqh#wdebywiiotfkba`) - and 2 Unreachable: `chat`
+(`iuribgnvrjlohh`, the overlay body is not in the corpus slice) and `fov`
+(`gxkoyhklezuosf#ugdhzfyyddozku`, a camera mod with no HUD text). An Unreachable
+element's formatter returns `None`; do not re-hunt it looking for a made-up format.
+
 ### Module framework (`research/127`)
 
 - 176 Reversal module entries plus 10 installed-only ones (186 rows). **No module class carries

@@ -87,6 +87,24 @@ cargo run -p ojbs-replay -- from-capture <capture> <out.rewind|out.mcpr> [--serv
 - Login success UUID: online from the session server, offline from the MD5 of
   `OfflinePlayer:<name>` (version 3 UUID). 1.8.9 expects the dashed lowercase form.
 
+### Chunk sections (`crates/ojbs-proto/src/world.rs`, commit `296cd28`)
+
+- A 1.8.9 `ChunkData` column is 16 sections (`SECTIONS_PER_CHUNK`, world height 256).
+- Two layouts decode. **Legacy**, the fixed 1.8.9 wire shape: per section 4096 block
+  shorts, then metadata nibbles, then light nibbles. **Paletted**: per section
+  bits-per-block, palette, packed longs, then the light flag and nibbles.
+- `SectionFormat::Auto` (default) selects legacy only when the payload length matches
+  the exact legacy size, and paletted otherwise; force `Legacy` / `Palette` when trailing
+  bytes make the two ambiguous.
+- `WorldConfig` caps: 256 palette entries per section, 65,536 light bytes per column
+  (16 sections x both nibble arrays), 4,194,304 stored full-section blocks across all
+  chunks (64 full columns), 65,536 sparse non-air entries per chunk, 1,024 chunks, 4,096
+  entities, 32 effects. `store_full_sections` defaults false: only the sparse non-air map
+  and per-section counts are kept.
+- Fail closed: a malformed chunk, invalid block state, non-finite coordinate or cap
+  breach refuses the packet and leaves the world state unchanged.
+- Tests: `cargo test -p ojbs-proto --test world_sections --offline`.
+
 ### Legacy Lunar plugin-channel ids (pre-Apollo)
 
 Corroborated by the 2021 `lunar.js` protodef gist (`research/138`) and

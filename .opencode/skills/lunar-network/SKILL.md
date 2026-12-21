@@ -47,6 +47,26 @@ module:"lunar"}` with `User-Agent: LunarClient/<version>`. The response's
 out of it with a HEAD for length plus HTTP Range reads over the ZIP EOCD,
 central directory and local header (no full download).
 
+## Profile sharing (`research/147`)
+
+Five game REST routes, implemented in `crates/ojbs-accounts/src/profile_share/`:
+
+| Method | Path | Auth | Body / reply |
+|---|---|---|---|
+| `POST` | `/game/profile/share` | yes | `{name, files:[{path, content}]}` -> `{id:"LCPS-..."}` |
+| `GET` | `/profile-share/list` | yes | the caller's shares |
+| `POST` | `/profile-share/delete` | yes | delete one share |
+| `GET` | `/profile-share/view` | no | shared profile preview |
+| `GET` | `/profile-share/download` | no | zip download |
+
+- The code is `LCPS-` plus 12 ASCII letters, parsed case-insensitively with an
+  alphanumeric boundary rule; it is the access secret (view/download need no auth).
+- The authenticator request is service `GAME_PROFILE_SHARE` over the `/game` websocket,
+  and the token goes on the wire **raw** (no `Bearer`) with `X-Initiator:
+  GAME_PROFILE_SHARE`. A `401` forces a token refresh and one retry.
+- Share caps: 200 files, 1 MiB per file, 8 MiB total, 256-char path, 8 segments,
+  extensions `json`/`txt`; the download cap is 9 MiB (8 MiB plus zip overhead).
+
 ## Websocket envelope and services
 
 Transport: the `ws` package (8.21.3), `Accept: application/x-protobuf`,

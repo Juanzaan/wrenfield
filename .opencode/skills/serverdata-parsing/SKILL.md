@@ -62,6 +62,10 @@ when the label has a letter, so a bare clock (`12:34`) stays whole. Leading bull
 header (`KOTH`) pairs with the next plain line; an explicit empty value (`Label:`) ends the
 section. Read with `find_line`, `find_prefixed`, `value_for`, `value_for_any`, `find_value`.
 
+The same sidebar is what the SCOREBOARD HUD element renders: its typed content is
+`ScoreboardData` / `ScoreRow` and it draws at most 15 rows (`> 15` is skipped,
+`MAX_SCOREBOARD_ROWS` in `crates/ojbs-core/src/hud_content/format.rs`, commit `09e3426`).
+
 ## Mode detection (`mode.rs`)
 
 Weighted keyword scoring: address 5, sidebar title 4, tab header 3, chat 2 (max 4 hits per

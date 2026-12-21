@@ -1,0 +1,14 @@
+{
+  "lastCommit": "296cd28f71936434838068feaf4edbbc47a803a5",
+  "lastCommitShort": "296cd28",
+  "lastPassAt": "2026-12-20",
+  "skillsTouched": [
+    "lunar-deobf",
+    "lunar-design",
+    "lunar-runtime-hud",
+    "serverdata-parsing",
+    "packet-hunting",
+    "replay-craft",
+    "lunar-network"
+  ]
+}

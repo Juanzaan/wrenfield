@@ -86,6 +86,7 @@ cap before allocating.
 cargo run -p ojbs-replay -- info <file> [--json]
 cargo run -p ojbs-replay -- convert <in.mcpr|dir> <out> [--json]
 cargo run -p ojbs-replay -- dump <file> [--packets] [--snapshots] [--limit N] [--all] [--json]
+cargo run -p ojbs-replay -- snapshots <file> [--json]
 cargo run -p ojbs-replay -- play <file> --dry-run [--speed N] [--from MS] [--to MS] [--limit N] [--all] [--json]
 cargo run -p ojbs-replay -- from-capture <capture> <out.rewind|out.mcpr> [--server S] [--user U]
 ```
@@ -110,6 +111,35 @@ cargo run -p ojbs-replay -- from-capture <capture> <out.rewind|out.mcpr> [--serv
 - `seek(target)` drops the playhead after the target and selects the newest
   snapshot at or before it, reporting the gap in ms to replay forward.
 - `EventFilter`: `ALL`, `RAW_ONLY`, `LUNAR_ONLY`.
+
+## World snapshots (`snapshot.rs`, commit `3e1c4f1`)
+
+A Rewind keyframe stream (`snapshots/<id>/packets.dat`) can carry one `WorldSnapshot`
+under registry id **60** (`WORLD_SNAPSHOT_ID`, event name `WorldSnapshot`). The id is
+outside the documented 0-49 group-0 table, so the existing event codec carries it
+verbatim.
+
+```text
+OJBSSNAP            magic, 8 bytes
+version u8          1
+encoding u8         1 = binary blocks, 2 = json
+tag u8              1 player, 2 entities, 3 chunks, 4 scoreboard, 0 end
+len varint
+payload             len bytes
+crc32 u32           big endian, over payload
+```
+
+JSON is the same header followed by the `WorldSnapshot` document. A malformed block is
+an error, never a half-restored world. `.mcpr` has no snapshot streams; its `KEYFRAME`
+markers map onto the same `SnapshotPoint`, so a seek behaves the same. `ReplaySession::seek`
+restores the selected snapshot and then the gap must be replayed forward.
+
+- `snapshots <file> [--json]` lists every keyframe point with a contents summary
+  (player, entities, chunks, scoreboard); `dump --snapshots` prints the streams and
+  `play --dry-run` prints the snapshot a seek would restore.
+- Snapshot limits on top of the container caps: 8 MiB per block, 256 MiB decoded per
+  session, 65,536 entities, 1,024 objectives, 100,000 scores, 32,767-char strings.
+- Tests: `cargo test -p ojbs-replay --test snapshots --offline`.
 
 ## Limits (crates/ojbs-replay/src/limits.rs)
 

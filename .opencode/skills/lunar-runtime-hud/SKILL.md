@@ -59,6 +59,16 @@ Two vocabularies, both in the mapping table comment:
 Never upgrade an INERT row by inventing a plausible value; name the getter instead. New rows
 go in both tables with the Lunar source method and our draw function.
 
+## Content model (Rust side)
+
+`crates/ojbs-core/src/hud_content/` owns what an element prints - `TextLine`, `Bar`,
+`Icon`, `Rows`, `HudContent` - plus the typed `HudData` inputs and the formatter
+(commit `09e3426`). It covers 20 elements: 16 Recovered, 2 Partial (`keystrokes`,
+`teamview`), 2 Unreachable (`chat`, `fov`). A formatter returns `None` when its data is
+absent or its body was not recovered; it never substitutes a plausible value - the same
+rule as INERT. `SPECS` in `hud_content/spec.rs` names the Lunar source class per element.
+Tests: `cargo test -p ojbs-core hud_content --offline`.
+
 HUD textures (`research/129`): elements draw from ~40 named textures; `lunar:icons/icons.png`
 is the only true atlas and its UV space is 256x256 logical even though the file is 512x512.
 The helper already ships vanilla's `icons.png` byte-identical, so real bossbar, attack,
